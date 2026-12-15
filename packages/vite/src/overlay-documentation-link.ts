@@ -174,17 +174,21 @@ const buildClientScript = (
 
 const hot = createHotContext("/@lunora/overlay-docs");
 
+// Never throws: any of these reads can hit a throwing getter, and a throw from a window listener
+// would raise a second uncaught error while the overlay reports the first.
 const report = (error) => {
-    if (error === null || typeof error !== "object" || typeof error.message !== "string") {
-        return;
-    }
+    try {
+        if (error === null || typeof error !== "object" || typeof error.message !== "string") {
+            return;
+        }
 
-    const code = typeof error.code === "string" ? error.code : undefined;
-    const docsUrl = typeof error.docsUrl === "string" ? error.docsUrl : undefined;
+        const code = typeof error.code === "string" ? error.code : undefined;
+        const docsUrl = typeof error.docsUrl === "string" ? error.docsUrl : undefined;
 
-    if (code !== undefined || docsUrl !== undefined) {
-        hot.send(${JSON.stringify(OVERLAY_DOCS_EVENT)}, { code, docsUrl, message: error.message, name: error.name, stack: error.stack });
-    }
+        if (code !== undefined || docsUrl !== undefined) {
+            hot.send(${JSON.stringify(OVERLAY_DOCS_EVENT)}, { code, docsUrl, message: error.message, name: error.name, stack: error.stack });
+        }
+    } catch {}
 };
 
 // The overlay's documented manual API calls its internal sender directly, past every hook above.
@@ -194,9 +198,7 @@ if (overlayApi !== undefined && typeof overlayApi.sendError === "function") {
     const sendError = overlayApi.sendError;
 
     overlayApi.sendError = function (...args) {
-        try {
-            report(args[0]);
-        } catch {}
+        report(args[0]);
 
         return sendError.apply(this, args);
     };
@@ -209,9 +211,7 @@ for (const method of ${JSON.stringify(consoleMethods)}) {
     const original = console[method];
 
     console[method] = (...args) => {
-        try {
-            args.forEach(report);
-        } catch {}
+        args.forEach(report);
 
         return original.apply(console, args);
     };

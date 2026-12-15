@@ -179,6 +179,37 @@ describe("overlayDocumentationLinkPlugin", () => {
         expect(returned).toBe(overlayApi);
         expect(original).toHaveBeenCalledTimes(1);
     });
+
+    it("keeps a throwing getter on a thrown error or rejection reason inside its window listener", () => {
+        expect.assertions(3);
+
+        const send = vi.fn<(event: string, payload: unknown) => void>();
+        const listeners = new Map<string, (event: unknown) => void>();
+        const body = clientScript().split("\n").slice(1).join("\n");
+
+        // eslint-disable-next-line sonarjs/code-eval -- runs the generated client script, the one way to exercise it without a browser
+        runInNewContext(body, {
+            console: { error: () => undefined },
+            createHotContext: () => {
+                return { send };
+            },
+            window: {
+                addEventListener: (type: string, listener: (event: unknown) => void) => {
+                    listeners.set(type, listener);
+                },
+            },
+        });
+
+        const hostile = Object.defineProperty(new Error("boom"), "docsUrl", {
+            get: () => {
+                throw new Error("getter");
+            },
+        });
+
+        expect(() => listeners.get("error")?.({ error: hostile })).not.toThrow();
+        expect(() => listeners.get("unhandledrejection")?.({ reason: hostile })).not.toThrow();
+        expect(send).not.toHaveBeenCalled();
+    });
 });
 
 describe("recordOverlayDocumentationUrl", () => {
