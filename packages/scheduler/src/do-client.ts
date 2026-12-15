@@ -128,7 +128,14 @@ const ensureRegistered = async (options: LunoraSchedulerOptions): Promise<void> 
 const requestDO = async <T>(options: LunoraSchedulerOptions, path: string, init: RequestInit): Promise<T> => {
     // Resolved once for the whole call: a declaration made while registration is in flight must not send the job to a
     // namespace whose primary never registered this instance, or a deployment pause would miss it.
-    const routed: LunoraSchedulerOptions = { ...options, jurisdiction: resolveJurisdiction(options.jurisdiction) ?? false };
+    // Read field by field rather than spread: options exposed through getters or a prototype would not survive a spread.
+    const routed: LunoraSchedulerOptions = {
+        env: options.env,
+        instanceName: options.instanceName,
+        jurisdiction: resolveJurisdiction(options.jurisdiction) ?? false,
+        namespace: options.namespace,
+        primaryInstanceName: options.primaryInstanceName,
+    };
 
     await ensureRegistered(routed);
 

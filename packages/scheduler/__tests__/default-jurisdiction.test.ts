@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { declareAppJurisdiction, resetAppJurisdiction } from "../../../shared/app-jurisdiction";
 import createScheduler from "../src/create-scheduler";
 import { createSchedulerHost } from "../src/scheduler-host";
-import type { DurableObjectNamespaceLike, FunctionReference } from "../src/types";
+import type { DurableObjectNamespaceLike, FunctionReference, LunoraSchedulerOptions } from "../src/types";
 
 /** Declare the app's jurisdiction, or leave the app declaring none. */
 const declareWhenGiven = (declared: "eu" | "fedramp" | "us" | undefined): void => {
@@ -155,6 +155,26 @@ describe("named scheduler registration across jurisdictions of one binding", () 
         );
 
         expect(requests.map((request) => request.split(":")[0])).toStrictEqual(["global", "global"]);
+    });
+
+    it("reads options a caller exposes through getters", async () => {
+        expect.assertions(1);
+
+        declareAppJurisdiction("eu");
+
+        const { namespace, requests } = createRequestLog();
+        const options = Object.create({
+            get instanceName() {
+                return "tenant-c";
+            },
+            get namespace() {
+                return namespace;
+            },
+        }) as LunoraSchedulerOptions;
+
+        await createScheduler(options).runAfter(1000, fnRef, {});
+
+        expect(requests).toStrictEqual(["eu:default /instances/register", expect.stringMatching(/^eu:tenant-c \//)]);
     });
 
     it("registers once per jurisdiction, however many calls follow", async () => {
