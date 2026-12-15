@@ -120,6 +120,43 @@ describe("named scheduler registration across jurisdictions of one binding", () 
         ]);
     });
 
+    it("registers and dispatches in one namespace when the app declares a jurisdiction mid-call", async () => {
+        expect.assertions(1);
+
+        const requests: string[] = [];
+        const view = (label: string): DurableObjectNamespaceLike => {
+            return {
+                get: (id) => {
+                    return {
+                        fetch: async (url: RequestInfo | URL) => {
+                            const { pathname } = new URL(url instanceof Request ? url.url : url);
+
+                            requests.push(`${String(id)} ${pathname}`);
+
+                            if (pathname === "/instances/register") {
+                                // The generated app finishes loading while the registration is in flight.
+                                declareAppJurisdiction("eu");
+
+                                return Response.json({ paused: false });
+                            }
+
+                            return Response.json({ id: "id-1", scheduledFor: 1 });
+                        },
+                    };
+                },
+                idFromName: (name) => `${label}:${name}`,
+            };
+        };
+
+        await createScheduler({ instanceName: "tenant-b", namespace: { ...view("global"), jurisdiction: (jurisdiction) => view(jurisdiction) } }).runAfter(
+            1000,
+            fnRef,
+            {},
+        );
+
+        expect(requests.map((request) => request.split(":")[0])).toStrictEqual(["global", "global"]);
+    });
+
     it("registers once per jurisdiction, however many calls follow", async () => {
         expect.assertions(1);
 

@@ -126,9 +126,13 @@ const ensureRegistered = async (options: LunoraSchedulerOptions): Promise<void> 
 };
 
 const requestDO = async <T>(options: LunoraSchedulerOptions, path: string, init: RequestInit): Promise<T> => {
-    await ensureRegistered(options);
+    // Resolved once for the whole call: a declaration made while registration is in flight must not send the job to a
+    // namespace whose primary never registered this instance, or a deployment pause would miss it.
+    const routed: LunoraSchedulerOptions = { ...options, jurisdiction: resolveJurisdiction(options.jurisdiction) ?? false };
 
-    const stub = schedulerStub(options);
+    await ensureRegistered(routed);
+
+    const stub = schedulerStub(routed);
     const response = await stub.fetch(`https://scheduler.internal${path}`, init);
 
     if (!response.ok) {
