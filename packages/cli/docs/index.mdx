@@ -1749,8 +1749,11 @@ lunora rls explain --function docs:list --table docs --operation read --format j
 `--user` omitted explains the anonymous caller. `--claims` are the identity
 claims a policy reads; a `roles` (or `role`) claim sets `auth.roles`. Claims
 need `--user`: the anonymous caller has none. For a read, `--row` judges one
-row; without it you get the filter. For a write it is the inserted or pre-write
-row, and `--next-row` is an update's post-image. A `v.bigint()` or `v.bytes()`
+row; without it you get the filter. A write needs `--row`: the inserted row, or
+the current row for an update or a delete. An update also needs `--next-row`,
+the row after the update. On a `.rls("required")` schema, a read of a protected
+table that no `rls()` step has a read policy for, or a write to one no step has
+any policy for, is denied, as the guarded `ctx.db` refuses it. A `v.bigint()` or `v.bytes()`
 value goes in its wire-tagged form (`["$lunora.wire$","bigint","5"]`), and comes
 back in it in the output. Policies see `ctx.auth` for the named caller, but no
 other `ctx` value an upstream middleware would set. Targeting production works

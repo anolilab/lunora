@@ -369,6 +369,12 @@ allows. `steps` holds each step's `explainAccess` result, in chain order, and
 stops at the first step that denies. A procedure with no `rls()` step throws
 `BAD_REQUEST`: no policy decides its access.
 
+On a `.rls("required")` schema, pass `rlsRequired: true` for a table that is
+not `.public()`. The answer is then `deny`, with empty `steps` and a reason
+saying the table requires RLS, wherever the guarded `ctx.db` would throw
+`RLS_REQUIRED`: a read when no step has a read policy for the table, and a
+write when no step has any policy for it.
+
 ```ts
 import { explainProcedureAccess } from "lunorash/server";
 import { list } from "./lunora/docs";
@@ -389,10 +395,18 @@ The same answer is reachable without writing code, from a running app:
 
 All three call the admin-gated `__lunora_admin__:explainAccess` op, which the
 worker answers from the procedure's own policies with `explainProcedureAccess`.
-It runs no procedure and reads no stored row. Its procedure `ctx` holds only
-`ctx.auth` for the named caller, so a policy that reads a value an upstream
-middleware sets sees it as absent. Identity claims need a user id: the
-anonymous caller has none.
+It runs no procedure and reads no stored row. A few rules of the op:
+
+- A write needs `row`: the inserted row, or the current row for an update or
+  a delete. An update also needs `nextRow`, the row after the update, which a
+  request checks too. Without them the op answers `BAD_REQUEST`.
+- On a `.rls("required")` schema, codegen hands the worker the list of
+  protected tables, so the op denies what the guarded `ctx.db` refuses (see
+  `rlsRequired` above).
+- Its procedure `ctx` holds only `ctx.auth` for the named caller. A policy
+  that reads a value an upstream middleware sets on `ctx` sees it as absent,
+  and may get a different answer than a real request.
+- Identity claims need a user id: the anonymous caller has none.
 
 ## See also
 
