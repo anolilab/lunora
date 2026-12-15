@@ -24,11 +24,8 @@ const OPTIONS: ReadonlyArray<AuthOption> = ["secret", "baseURL"];
 /** The package or one of its subpaths, as an import specifier. */
 const AUTH_SPECIFIER = /^@lunora\/auth(?:\/.*)?$/u;
 
-/** The same, quoted anywhere in a file's text: a pre-filter, before anything is parsed. */
+/** The same, quoted anywhere in a file's text: a pre-filter, before anything is parsed. A load or a re-export of the package need not spell `createAuth`. */
 const AUTH_QUOTED = /["']@lunora\/auth(?:\/[^"']*)?["']/u;
-
-/** Pre-filter: a file is parsed only when its text could matter. */
-const CREATE_AUTH_NAME = /\bcreateAuth\b/u;
 
 /** The registry's own auth key names, as whole words: `BETTER_AUTH_SECRET` does not mention `AUTH_SECRET`. */
 const AUTH_SECRET_MENTION = /\bAUTH_SECRET\b/u;
@@ -58,7 +55,7 @@ const staticKey = (name: ts.BindingName | ts.PropertyName): string | undefined =
 /** One option's resolution per member seen: a name, or `undefined` for a member whose value this cannot name. A missing key was never set. */
 type Options = Map<AuthOption, string | undefined>;
 
-/** Bounds a chain of aliases, spreads and helper calls, so a self-referential one ends instead of looping. */
+/** Bounds a chain of aliases and spreads, so a self-referential one ends instead of looping. */
 const MAX_DEPTH = 8;
 
 /** The options a value this cannot read might set: every one of them, to something unknown. */
@@ -81,12 +78,20 @@ const checkerOf = (file: ts.SourceFile): ts.TypeChecker => {
     return ts.createProgram({ host, options: { allowJs: true, noLib: true, noResolve: true, types: [] }, rootNames: [file.fileName] }).getTypeChecker();
 };
 
-/** The one declaration a name resolves to by lexical scope (a parameter shadows an import); `undefined` when it is global or merged. */
+/**
+ * The one declaration a name resolves to by lexical scope (a parameter shadows an import); `undefined` when it is global or merged. The name in a
+ * local export list (`export { make }`) is the binding it exports, so an export counts as a use of it.
+ */
 const declarationOf = (checker: ts.TypeChecker, use: ts.Identifier): ts.Declaration | undefined => {
-    const symbol =
-        ts.isShorthandPropertyAssignment(use.parent) && use.parent.name === use
-            ? checker.getShorthandAssignmentValueSymbol(use.parent)
-            : checker.getSymbolAtLocation(use);
+    let symbol: ts.Symbol | undefined;
+
+    if (ts.isShorthandPropertyAssignment(use.parent) && use.parent.name === use) {
+        symbol = checker.getShorthandAssignmentValueSymbol(use.parent);
+    } else if (ts.isExportSpecifier(use.parent) && use.parent.parent.parent.moduleSpecifier === undefined) {
+        symbol = checker.getExportSpecifierLocalTargetSymbol(use.parent);
+    } else {
+        symbol = checker.getSymbolAtLocation(use);
+    }
 
     return symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
 };
@@ -94,6 +99,86 @@ const declarationOf = (checker: ts.TypeChecker, use: ts.Identifier): ts.Declarat
 /** Whether a declaration list is `const`: `let` and `var` may be reassigned, so what they hold at the call is unknown. */
 // eslint-disable-next-line no-bitwise -- `NodeFlags` is a bit set; the public API has no `isConst` predicate
 const isConstList = (list: ts.Node): boolean => ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.Const) !== 0;
+
+/** The outermost parenthesis or cast around an expression, which is where its parent sees it. */
+const wrapped = (node: ts.Expression): ts.Expression => {
+    const { parent } = node;
+
+    return ts.isParenthesizedExpression(parent) ||
+        ts.isAsExpression(parent) ||
+        ts.isSatisfiesExpression(parent) ||
+        ts.isNonNullExpression(parent) ||
+        ts.isTypeAssertionExpression(parent)
+        ? wrapped(parent)
+        : node;
+};
+
+/** Every reference to a declaration in its file, indexed once per file: a walk per lookup would repeat for each options object and call. */
+const referenceIndexes = new WeakMap<ts.SourceFile, Map<ts.Declaration, ts.Identifier[]>>();
+
+/** The identifiers in the declaration's file that resolve to it, its own name included; a name in a type query (`typeof o`) reads nothing and is left out. */
+const referencesTo = (checker: ts.TypeChecker, declaration: ts.Declaration): ReadonlyArray<ts.Identifier> => {
+    const file = declaration.getSourceFile();
+    let index = referenceIndexes.get(file);
+
+    if (index === undefined) {
+        const built = new Map<ts.Declaration, ts.Identifier[]>();
+
+        const visit = (node: ts.Node): void => {
+            const target = ts.isIdentifier(node) && !ts.findAncestor(node, ts.isTypeQueryNode) ? declarationOf(checker, node) : undefined;
+
+            if (target !== undefined && ts.isIdentifier(node)) {
+                const references = built.get(target) ?? [];
+
+                references.push(node);
+                built.set(target, references);
+            }
+
+            ts.forEachChild(node, visit);
+        };
+
+        visit(file);
+        index = built;
+        referenceIndexes.set(file, built);
+    }
+
+    return index.get(declaration) ?? [];
+};
+
+/** Whether a reference is assigned to: `x = …`, `x += …`, `x++`, `[x] = …`, `({ x } = …)`, `for (x of …)`. */
+const isWritten = (reference: ts.Expression): boolean => {
+    let node: ts.Node = wrapped(reference);
+
+    for (;;) {
+        const { parent } = node;
+
+        if (ts.isBinaryExpression(parent) && parent.left === node) {
+            return parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+        }
+
+        if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) {
+            return parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken;
+        }
+
+        if (ts.isForInStatement(parent) || ts.isForOfStatement(parent)) {
+            return parent.initializer === node;
+        }
+
+        // A pattern nests: `[{ a: x }] = …` reaches the assignment through the array, the object and the property.
+        if (
+            ts.isArrayLiteralExpression(parent) ||
+            ts.isObjectLiteralExpression(parent) ||
+            ts.isSpreadElement(parent) ||
+            ts.isSpreadAssignment(parent) ||
+            ts.isShorthandPropertyAssignment(parent) ||
+            (ts.isPropertyAssignment(parent) && parent.initializer === node)
+        ) {
+            node = parent;
+        } else {
+            return false;
+        }
+    }
+};
 
 /** The initializer of the `const` an identifier names. */
 const constInitializer = (checker: ts.TypeChecker, use: ts.Identifier): ts.Expression | undefined => {
@@ -103,9 +188,9 @@ const constInitializer = (checker: ts.TypeChecker, use: ts.Identifier): ts.Expre
 };
 
 /**
- * An `env` read root: a property named `env` (`this.env`, `c.env`, `process.env`), or the identifier `env`. A variable named `env` that the
- * file initialises is the Worker's only when it is a `const` whose initializer is itself an `env` root: `const env = { KEY: readSecret(bindings) }`
- * is the app's own object, whose keys are not the Worker's variables. A parameter or an ambient declaration has no initializer and stays trusted.
+ * An `env` read root: a property named `env` (`this.env`, `c.env`, `process.env`), or an identifier `env` that is the Worker's: a parameter (or a
+ * destructured one) never assigned and without a default, an ambient `const`, a `const` aliasing another root, or `env` from `cloudflare:workers`.
+ * Any other binding named `env` is the app's own object, whose keys are not the Worker's variables.
  */
 const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0): boolean => {
     const inner = unwrap(expression);
@@ -118,14 +203,41 @@ const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0
         return false;
     }
 
-    const declaration = declarationOf(checker, inner);
+    const declarations = checker.getSymbolAtLocation(inner)?.declarations ?? [];
+    const [declaration] = declarations;
 
-    if (declaration !== undefined && ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) {
-        // A `let` or `var` may hold another object by the read, whatever it was first set from.
-        return isConstList(declaration.parent) && isEnvRoot(checker, declaration.initializer, depth + 1);
+    // No declaration at all is the runtime's global; two are a redeclaration whose last write wins.
+    if (declaration === undefined) {
+        return true;
     }
 
-    return true;
+    if (declarations.length > 1) {
+        return false;
+    }
+
+    if (ts.isImportSpecifier(declaration)) {
+        const { moduleSpecifier } = declaration.parent.parent.parent;
+
+        return (
+            (declaration.propertyName ?? declaration.name).text === "env" &&
+            ts.isStringLiteral(moduleSpecifier) &&
+            moduleSpecifier.text === "cloudflare:workers"
+        );
+    }
+
+    if (ts.isVariableDeclaration(declaration)) {
+        // A `let` or `var` may hold another object by the read, whatever it was first set from; an ambient `const` has no initializer.
+        return isConstList(declaration.parent) && (declaration.initializer === undefined || isEnvRoot(checker, declaration.initializer, depth + 1));
+    }
+
+    // What is left is a parameter, or a name destructured from one: the Worker's when no default can stand in for it and nothing assigns it.
+    if (ts.isBindingElement(declaration) ? declaration.initializer !== undefined || declaration.dotDotDotToken !== undefined : !ts.isParameter(declaration)) {
+        return false;
+    }
+
+    const parameter = ts.isParameter(declaration) ? declaration : ts.findAncestor(declaration, ts.isParameter);
+
+    return parameter !== undefined && parameter.initializer === undefined && !referencesTo(checker, declaration).some((reference) => isWritten(reference));
 };
 
 /** `const { NAME } = env` (no default, no rest): the env name the binding reads. */
@@ -189,54 +301,6 @@ const envReadName = (checker: ts.TypeChecker, expression: ts.Expression): string
     return undefined;
 };
 
-/**
- * The one expression a function returns, when it has exactly one `return` and that return is a statement of the body itself (an arrow with an
- * expression body returns that). A `return` inside an `if` or a loop leaves a path that falls off the end and returns nothing.
- */
-const returnedExpression = (routine: ts.FunctionLikeDeclaration): ts.Expression | undefined => {
-    if (routine.body === undefined || !ts.isBlock(routine.body)) {
-        return routine.body;
-    }
-
-    const returns: ts.ReturnStatement[] = [];
-
-    const visit = (node: ts.Node): void => {
-        if (ts.isReturnStatement(node)) {
-            returns.push(node);
-        }
-
-        if (!ts.isFunctionLike(node)) {
-            ts.forEachChild(node, visit);
-        }
-    };
-
-    for (const statement of routine.body.statements) {
-        visit(statement);
-    }
-
-    return returns.length === 1 && returns[0]?.parent === routine.body ? returns[0].expression : undefined;
-};
-
-/**
- * What a call to a local function returns: `options(env)` where `options` is a function declaration or a `const` arrow or function expression.
- * The body reads its parameters as whatever the call passed, so every argument must be the Worker's `env`: `options({ KEY: env.REAL })` makes
- * `env.KEY` inside the helper something else.
- */
-const helperResult = (checker: ts.TypeChecker, call: ts.CallExpression, callee: ts.Identifier): ts.Expression | undefined => {
-    if (call.arguments.some((argument) => ts.isSpreadElement(argument) || !isEnvRoot(checker, argument))) {
-        return undefined;
-    }
-
-    const declaration = declarationOf(checker, callee);
-    const initializer =
-        declaration !== undefined && ts.isVariableDeclaration(declaration) && isConstList(declaration.parent) ? declaration.initializer : undefined;
-    const routine = initializer === undefined ? declaration : unwrap(initializer);
-
-    return routine !== undefined && (ts.isFunctionDeclaration(routine) || ts.isArrowFunction(routine) || ts.isFunctionExpression(routine))
-        ? returnedExpression(routine)
-        : undefined;
-};
-
 /** The key a member names when it is a plain name or string, including a computed string literal (`["secret"]`). */
 const memberKey = (name: ts.PropertyName): string | undefined => {
     if (!ts.isComputedPropertyName(name)) {
@@ -289,15 +353,6 @@ const isFactoryCall = (checker: ts.TypeChecker, callee: ts.Expression): boolean 
           ts.isIdentifier(callee.expression) &&
           isNamespaceImport(checker, callee.expression);
 
-/** The outermost parenthesis or cast around an expression, which is where its parent sees it. */
-const wrapped = (node: ts.Expression): ts.Expression => {
-    const { parent } = node;
-
-    return ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent) || ts.isSatisfiesExpression(parent) || ts.isNonNullExpression(parent)
-        ? wrapped(parent)
-        : node;
-};
-
 /** Whether a reference is the options argument of a call to the factory, however it is wrapped in casts. */
 const isFactoryArgument = (checker: ts.TypeChecker, reference: ts.Expression): boolean => {
     const outer = wrapped(reference);
@@ -306,41 +361,36 @@ const isFactoryArgument = (checker: ts.TypeChecker, reference: ts.Expression): b
     return ts.isCallExpression(call) && call.arguments[0] === outer && isFactoryCall(checker, unwrap(call.expression));
 };
 
+/** Whether a declaration is exported from its module, where another module could change what it holds. */
+const isExported = (declaration: ts.VariableDeclaration): boolean => {
+    const statement = declaration.parent.parent;
+
+    return ts.canHaveModifiers(statement) && ts.getModifiers(statement)?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) === true;
+};
+
 /**
  * The initializer of a `const` options object, when nothing in the file can change it before the call reads it. A `const` fixes the binding,
- * not the object: a write (`o.secret = …`), a pass to another function or an alias could all change what it holds. Every use must be the
- * options argument of a factory call or a spread of it into one.
+ * not the object: a write (`o.secret = …`), a pass to another function, an alias, or an export another module imports could all change what it
+ * holds. Every use must be the options argument of a factory call or a spread of it into one.
  */
 const stableOptions = (checker: ts.TypeChecker, use: ts.Identifier): ts.Expression | undefined => {
     const declaration = declarationOf(checker, use);
 
-    if (declaration === undefined || !ts.isVariableDeclaration(declaration) || !isConstList(declaration.parent) || !ts.isIdentifier(declaration.name)) {
+    if (
+        declaration === undefined ||
+        !ts.isVariableDeclaration(declaration) ||
+        !isConstList(declaration.parent) ||
+        !ts.isIdentifier(declaration.name) ||
+        isExported(declaration)
+    ) {
         return undefined;
     }
 
-    const { name } = declaration;
-    const uses: ts.Identifier[] = [];
+    const uses = referencesTo(checker, declaration).filter((reference) => reference !== declaration.name);
 
-    const visit = (node: ts.Node): void => {
-        if (ts.isIdentifier(node) && node !== name && node.text === name.text && declarationOf(checker, node) === declaration) {
-            uses.push(node);
-        }
-
-        ts.forEachChild(node, visit);
-    };
-
-    visit(use.getSourceFile());
-
-    return uses.every((reference) => ts.isSpreadAssignment(reference.parent) || isFactoryArgument(checker, reference)) ? declaration.initializer : undefined;
-};
-
-/** The expression a name or a call to a local function stands for, to read in its place; `undefined` for anything else. */
-const referencedExpression = (checker: ts.TypeChecker, target: ts.Expression): ts.Expression | undefined => {
-    if (ts.isIdentifier(target)) {
-        return stableOptions(checker, target);
-    }
-
-    return ts.isCallExpression(target) && ts.isIdentifier(target.expression) ? helperResult(checker, target, target.expression) : undefined;
+    return uses.every((reference) => ts.isSpreadAssignment(wrapped(reference).parent) || isFactoryArgument(checker, reference))
+        ? declaration.initializer
+        : undefined;
 };
 
 /** The member's value when it carries a plain one: a shorthand carries its own identifier, a method or accessor none. */
@@ -370,8 +420,8 @@ const memberOptions = (checker: ts.TypeChecker, member: Exclude<ts.ObjectLiteral
 
 /**
  * What an options argument sets for `secret` and `baseURL`. Members apply in source order, so a later spread or computed key this cannot
- * read (it may carry either option) unsets what came before, and a later definite member sets it again. Anything but an object literal,
- * a `const` holding one, or a call to a local function returning one is opaque: both options unknown.
+ * read (it may carry either option) unsets what came before, and a later definite member sets it again. Anything but an object literal
+ * or a `const` holding one (a call, a helper's return) is opaque: both options unknown.
  */
 const optionsOf = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0): Options => {
     const target = unwrap(expression);
@@ -381,7 +431,7 @@ const optionsOf = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0
     }
 
     if (!ts.isObjectLiteralExpression(target)) {
-        const next = referencedExpression(checker, target);
+        const next = ts.isIdentifier(target) ? stableOptions(checker, target) : undefined;
 
         return next === undefined ? unknownOptions() : optionsOf(checker, next, depth + 1);
     }
@@ -429,6 +479,21 @@ const escapesFactory = (checker: ts.TypeChecker, name: ts.Identifier): boolean =
     );
 };
 
+/** Whether an export declaration hands the package's factory (or all of it) to other modules: `export * from`, `export { createAuth as make } from`. */
+const reexportsAuth = (node: ts.ExportDeclaration): boolean => {
+    const { exportClause, moduleSpecifier } = node;
+
+    return (
+        !node.isTypeOnly &&
+        moduleSpecifier !== undefined &&
+        ts.isStringLiteral(moduleSpecifier) &&
+        AUTH_SPECIFIER.test(moduleSpecifier.text) &&
+        (exportClause === undefined ||
+            ts.isNamespaceExport(exportClause) ||
+            exportClause.elements.some((element) => (element.propertyName ?? element.name).text === "createAuth"))
+    );
+};
+
 /** The name a callee spells out: `make` in `make(…)`, `createAuth` in `auth.createAuth(…)`. */
 const calleeName = (callee: ts.Expression): string | undefined => {
     if (ts.isIdentifier(callee)) {
@@ -443,7 +508,7 @@ const calleeName = (callee: ts.Expression): string | undefined => {
  * import of `createAuth` from `@lunora/auth` (aliased or not) or to `createAuth` on a namespace import of it: a parameter that shadows
  * the alias is another function. A call this cannot attribute (named `createAuth` but bound elsewhere, or a run-time load of the
  * package, whose bindings are not followed) contributes unknown options, and so does a reference to the factory that is not a call this
- * reads (`const make = createAuth`, `ns["createAuth"]`): the registry's keys stay.
+ * reads (`const make = createAuth`, `ns["createAuth"]`, `export { createAuth as make } from "@lunora/auth"`): the registry's keys stay.
  */
 const authCalls = (file: ts.SourceFile, checker: ts.TypeChecker): Options[] => {
     const calls: Options[] = [];
@@ -467,7 +532,7 @@ const authCalls = (file: ts.SourceFile, checker: ts.TypeChecker): Options[] => {
             if (loadsAuth(node) || calleeName(callee) === "createAuth") {
                 calls.push(unknownOptions());
             }
-        } else if (ts.isIdentifier(node) && escapesFactory(checker, node)) {
+        } else if ((ts.isIdentifier(node) && escapesFactory(checker, node)) || (ts.isExportDeclaration(node) && reexportsAuth(node))) {
             calls.push(unknownOptions());
         }
 
@@ -526,7 +591,7 @@ const scanFile = (path: string): FileScan => {
     const text = readFileSync(path, "utf8");
     const maybeSecret = AUTH_SECRET_MENTION.test(text);
     const maybeUrl = AUTH_URL_MENTION.test(text);
-    const maybeAuthCall = CREATE_AUTH_NAME.test(text) && AUTH_QUOTED.test(text);
+    const maybeAuthCall = AUTH_QUOTED.test(text);
 
     if (!maybeSecret && !maybeUrl && !maybeAuthCall) {
         return { calls: [], mentionsSecret: false, mentionsUrl: false };

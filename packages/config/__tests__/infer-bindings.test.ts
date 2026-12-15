@@ -2764,8 +2764,9 @@ describe("the auth keys an app reads", () => {
 
         auth(
             [
-                "const options = (env: Env) => ({ secret: env.BETTER_AUTH_SECRET, baseURL: env.BETTER_AUTH_URL });",
-                "export const make = (env: Env) => createAuth({ ...options(env) });",
+                "declare const env: Env;",
+                "const options = { secret: env.BETTER_AUTH_SECRET, baseURL: env.BETTER_AUTH_URL };",
+                "export const make = () => createAuth({ ...options });",
             ].join("\n"),
         );
 
@@ -2781,9 +2782,10 @@ describe("the auth keys an app reads", () => {
 
         auth(
             [
-                "const options = (env: Env) => ({ secret: env.BETTER_AUTH_SECRET, baseURL: env.BETTER_AUTH_URL });",
-                "const client = (env: Env) => ({ baseURL: env.API_URL, secret: env.WEBHOOK_SECRET });",
-                "export const make = (env: Env) => createAuth({ ...options(env) });",
+                "declare const env: Env;",
+                "const options = { secret: env.BETTER_AUTH_SECRET, baseURL: env.BETTER_AUTH_URL };",
+                "const client = { baseURL: env.API_URL, secret: env.WEBHOOK_SECRET };",
+                "export const make = () => createAuth({ ...options });",
             ].join("\n"),
         );
 
@@ -3012,7 +3014,7 @@ describe("the auth keys an app reads", () => {
         ["a defaulted value on the next line", "const a = {\n    secret: env.APP_SECRET\n        ?? env.FALLBACK_SECRET,\n};"],
         ["one plain read beside a computed one", "const a = { secret: env.ONE_SECRET }; const b = { secret: getSecret(env) };"],
         ["the registry's own name referenced elsewhere", "const a = { secret: env.OTHER_SECRET }; const legacy = env.AUTH_SECRET;"],
-    ])("keeps AUTH_SECRET for %s", async (_name, body) => {
+    ])("keeps both registry names for %s", async (_name, body) => {
         expect.assertions(1);
 
         // Only the options a call receives are evidence, so each object the row builds is passed to one.
@@ -3020,7 +3022,8 @@ describe("the auth keys an app reads", () => {
 
         auth(`declare const env: Env;\n${body}\nexport const make = () => ${calls};`);
 
-        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+        // The `baseURL` row has no secret to trust: its `API_URL` must not replace `AUTH_URL` either.
+        await expect(authKeys()).resolves.toStrictEqual(["AUTH_SECRET", "AUTH_URL"]);
     });
 
     // Every extension the scan reads parses into the one-file program the resolver asks about scope.
@@ -3197,61 +3200,30 @@ describe("the auth keys an app reads", () => {
         await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
     });
 
-    // A helper's parameter named `env` is the Worker's only when the call hands it the Worker's `env`.
-    it("keeps AUTH_SECRET when a helper is handed an object that remaps its `env`", async () => {
+    // A call's result is not an options literal: what a helper returns depends on what runs in it, which this does not follow.
+    it.each([
+        ["a helper that returns the options", "const options = (env: Env) => ({ secret: env.SIGNING_KEY });", "createAuth(options(env))"],
+        [
+            "a helper whose `env` defaults to a local object",
+            "const options = (env: Env = { SIGNING_KEY: 'x' } as Env) => ({ secret: env.SIGNING_KEY });",
+            "createAuth(options())",
+        ],
+        [
+            "a helper that reassigns its `env` before it returns",
+            "const options = (env: Env) => { env = { SIGNING_KEY: 'x' } as Env; return { secret: env.SIGNING_KEY }; };",
+            "createAuth(options(env))",
+        ],
+        [
+            "an async helper spread over a plain secret",
+            "const options = async (env: Env) => ({ secret: env.OVERRIDE_SECRET });",
+            "createAuth({ secret: env.DEFAULT_SECRET, ...options(env) })",
+        ],
+    ])("keeps both registry names for %s", async (_name, helper, call) => {
         expect.assertions(1);
 
-        auth(
-            [
-                "declare const env: Env;",
-                "const options = (env: Env) => ({ secret: env.SIGNING_KEY });",
-                "export const run = () => createAuth(options({ SIGNING_KEY: env.REAL_AUTH_SECRET }));",
-            ].join("\n"),
-        );
+        auth(["declare const env: Env;", helper, `export const run = () => ${call};`].join("\n"));
 
-        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
-    });
-
-    it("keeps AUTH_SECRET when a helper is handed a spread argument", async () => {
-        expect.assertions(1);
-
-        auth(
-            [
-                "declare const args: [Env];",
-                "const options = (env: Env) => ({ secret: env.SIGNING_KEY });",
-                "export const run = () => createAuth(options(...args));",
-            ].join("\n"),
-        );
-
-        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
-    });
-
-    // Falling off the end of a helper returns nothing: a spread of it leaves what came before in place.
-    it("keeps AUTH_SECRET when a helper with a single conditional return is spread over an explicit secret", async () => {
-        expect.assertions(1);
-
-        auth(
-            [
-                "declare const flag: boolean;",
-                "const single = (env: Env) => { if (flag) { return { secret: env.OVERRIDE_SECRET }; } };",
-                "export const run = (env: Env) => createAuth({ secret: env.DEFAULT_SECRET, ...single(env) });",
-            ].join("\n"),
-        );
-
-        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
-    });
-
-    it("still reads a helper that declares a local before its one return", async () => {
-        expect.assertions(1);
-
-        auth(
-            [
-                "const options = (env: Env) => { const s = env.ONE_AUTH_SECRET; return { secret: s }; };",
-                "export const run = (env: Env) => createAuth(options(env));",
-            ].join("\n"),
-        );
-
-        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
+        await expect(authKeys()).resolves.toStrictEqual(["AUTH_SECRET", "AUTH_URL"]);
     });
 
     // A `let` or `var` named `env` may hold anything by the read, whatever it was first set from.
@@ -3277,6 +3249,93 @@ describe("the auth keys an app reads", () => {
 
         auth(
             ["export const run = (c: { env: Env }) => {", "    const env = c.env;", "    return createAuth({ secret: env.ONE_AUTH_SECRET });", "};"].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // A parameter, or a name destructured from one, is the Worker's only while nothing can put another object in its place.
+    it.each([
+        ["a parameter that is assigned another object", "export const run = (env: Env) => { env = local; return createAuth({ secret: env.SIGNING_KEY }); };"],
+        [
+            "a parameter that is assigned by a destructuring",
+            "export const run = (env: Env) => { [env] = [local]; return createAuth({ secret: env.SIGNING_KEY }); };",
+        ],
+        ["a parameter with a default", "export const run = (env: Env = local) => createAuth({ secret: env.SIGNING_KEY });"],
+        [
+            "a let that is assigned after its declaration",
+            "export const run = () => { let env: Env; env = local; return createAuth({ secret: env.SIGNING_KEY }); };",
+        ],
+        ["a name destructured from an app object", "export const run = () => { const { env } = config; return createAuth({ secret: env.SIGNING_KEY }); };"],
+        ["an import from another module", 'import { env } from "./config";\nexport const run = () => createAuth({ secret: env.SIGNING_KEY });'],
+    ])("keeps both registry names when `env` is %s", async (_name, body) => {
+        expect.assertions(1);
+
+        auth(["declare const local: Env;", "declare const config: { env: Env };", body].join("\n"));
+
+        await expect(authKeys()).resolves.toStrictEqual(["AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    it("reads a name through the `env` the Workers runtime exports", async () => {
+        expect.assertions(1);
+
+        auth(['import { env } from "cloudflare:workers";', "export const run = () => createAuth({ secret: env.ONE_AUTH_SECRET });"].join("\n"));
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // Another module can import an exported object and write to it before the call: this file's reference list cannot see that.
+    it.each([
+        ["an exported const", "export const o = { secret: env.OLD_AUTH_SECRET };"],
+        ["a const in an export list", "const o = { secret: env.OLD_AUTH_SECRET };\nexport { o };"],
+        ["a const exported under another name", "const o = { secret: env.OLD_AUTH_SECRET };\nexport { o as options };"],
+    ])("keeps both registry names when the options object is %s", async (_name, declaration) => {
+        expect.assertions(1);
+
+        auth(["declare const env: Env;", declaration, "export const run = () => createAuth(o);"].join("\n"));
+
+        await expect(authKeys()).resolves.toStrictEqual(["AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // A type that names the object, and the casts the resolver already looks through, are not writes or escapes.
+    it.each([
+        ["a type query on it", "type Same = typeof o;", "createAuth(o)"],
+        ["an angle-bracket assertion", "", "createAuth(<object>o)"],
+        ["a parenthesised spread", "", "createAuth({ ...(o) })"],
+        ["a spread through `as`", "", "createAuth({ ...(o as object) })"],
+    ])("still reads a const options object used through %s", async (_name, extra, call) => {
+        expect.assertions(1);
+
+        auth(["declare const env: Env;", "const o = { secret: env.ONE_AUTH_SECRET };", extra, `export const run = () => ${call};`].join("\n"));
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // Another module that takes the factory from here, or loads the package without naming it, can call it with any options.
+    it.each([
+        ["a named re-export", 'export { createAuth as make } from "@lunora/auth";'],
+        ["a star re-export", 'export * from "@lunora/auth";'],
+        ["a namespace re-export", 'export * as lunoraAuth from "@lunora/auth";'],
+        ["a local export list", 'import { createAuth } from "@lunora/auth";\nexport { createAuth };'],
+        ["an exported namespace import", 'import * as lunoraAuth from "@lunora/auth";\nexport { lunoraAuth };'],
+        ["a lazy load that never names createAuth", 'export const load = () => import("@lunora/auth");'],
+    ])("keeps AUTH_SECRET when another file exposes the factory through %s", async (_name, other) => {
+        expect.assertions(1);
+
+        auth("export const a = (env: Env) => createAuth({ secret: env.ONE_AUTH_SECRET });");
+        writeFileSync(join(root, "lunora", "other.ts"), `${other}\n`, "utf8");
+
+        await expect(authKeys()).resolves.toStrictEqual(["AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    it("still reads the call when another file re-exports the package's other members and types", async () => {
+        expect.assertions(1);
+
+        auth("export const a = (env: Env) => createAuth({ secret: env.ONE_AUTH_SECRET });");
+        writeFileSync(
+            join(root, "lunora", "other.ts"),
+            'export { handleAuthRequest } from "@lunora/auth";\nexport type * from "@lunora/auth";\nexport type { AuthOptions } from "@lunora/auth";\n',
+            "utf8",
         );
 
         await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
