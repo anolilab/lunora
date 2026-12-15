@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { lunora, resolveOverlayOption, VERSION } from "../src/index";
-import { lunoraSolutionFinder } from "../src/solution-finders";
+import { lunoraSolutionFinder, lunoraSolutionFinders } from "../src/solution-finders";
 
 let workdir: string;
 
@@ -221,11 +221,11 @@ describe("index", () => {
             const resolved = resolveOverlayOption({ solutionFinders: [userFinder] });
             const finders = resolved === false ? [] : (resolved.solutionFinders ?? []);
 
-            expect(finders).toHaveLength(2);
+            expect(finders).toHaveLength(lunoraSolutionFinders.length + 1);
             // Lunora is first, so at an equal priority it wins the overlay's stable
             // sort — a user must use a strictly higher priority to outrank it.
             expect(finders[0]).toBe(lunoraSolutionFinder);
-            expect(finders[1]).toBe(userFinder);
+            expect(finders.at(-1)).toBe(userFinder);
         });
 
         it("defaults forwardedConsoleMethods but lets a partial user object override it", () => {

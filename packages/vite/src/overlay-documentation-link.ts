@@ -65,9 +65,13 @@ const overlayDocumentationUrlFor = (message: string): string | undefined => docu
  * The browser half. It has to send before the overlay's own report of the same error so the
  * link is recorded by the time the finder runs: Vite delivers one socket's messages in order,
  * the window listeners use the capture phase (which runs before the overlay's bubble-phase
- * ones), and the console wrappers are installed after the overlay's, so they run first.
+ * ones), and the console wrappers are installed after the overlay's, so they run first. The
+ * overlay's tag also precedes this one, so its manual API already exists when it is wrapped.
  */
-const buildClientScript = (consoleMethods: ReadonlyArray<string>): string => `import { createHotContext } from "/@vite/client";
+const buildClientScript = (
+    consoleMethods: ReadonlyArray<string>,
+    base: string,
+): string => `import { createHotContext } from ${JSON.stringify(`${base}@vite/client`)};
 
 const hot = createHotContext("/@lunora/overlay-docs");
 
@@ -83,6 +87,21 @@ const report = (error) => {
         hot.send(${JSON.stringify(OVERLAY_DOCS_EVENT)}, { code, docsUrl, message: error.message });
     }
 };
+
+// The overlay's documented manual API calls its internal sender directly, past every hook above.
+const overlayApi = window.__visulima_overlay__;
+
+if (overlayApi !== undefined && typeof overlayApi.sendError === "function") {
+    const sendError = overlayApi.sendError;
+
+    overlayApi.sendError = function (...args) {
+        try {
+            report(args[0]);
+        } catch {}
+
+        return sendError.apply(this, args);
+    };
+}
 
 window.addEventListener("error", (event) => report(event.error), true);
 window.addEventListener("unhandledrejection", (event) => report(event.reason), true);
@@ -106,14 +125,20 @@ for (const method of ${JSON.stringify(consoleMethods)}) {
  * `index.html` tag, so nothing reaches a production bundle.
  */
 const overlayDocumentationLinkPlugin = (consoleMethods: ReadonlyArray<string>): Plugin => {
+    // A post-order tag skips Vite's HTML import rewriting, so the client URL must carry the base itself.
+    let base = "/";
+
     return {
         apply: "serve",
+        configResolved(config) {
+            base = config.base;
+        },
         configureServer(server: ViteDevServer) {
             server.ws.on(OVERLAY_DOCS_EVENT, recordOverlayDocumentationUrl);
         },
         name: "lunora:overlay-docs",
         transformIndexHtml: {
-            handler: () => [{ attrs: { type: "module" }, children: buildClientScript(consoleMethods), injectTo: "head", tag: "script" }],
+            handler: () => [{ attrs: { type: "module" }, children: buildClientScript(consoleMethods, base), injectTo: "head", tag: "script" }],
             // After the overlay's own tag (it is `enforce: "pre"`), so these console wrappers wrap its.
             order: "post",
         },

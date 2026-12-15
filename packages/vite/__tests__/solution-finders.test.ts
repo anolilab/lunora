@@ -24,10 +24,10 @@ const CODEGEN_MESSAGES = {
 } as const;
 
 describe("lunoraSolutionFinder", () => {
-    it("exposes a single finder with a high priority and a stable name", () => {
+    it("exposes the fix finder with a high priority and a stable name, plus a docs fallback", () => {
         expect.assertions(3);
 
-        expect(lunoraSolutionFinders).toHaveLength(1);
+        expect(lunoraSolutionFinders).toHaveLength(2);
         expect(lunoraSolutionFinder.name).toBe("lunora");
         expect(lunoraSolutionFinder.priority).toBeGreaterThanOrEqual(100);
     });

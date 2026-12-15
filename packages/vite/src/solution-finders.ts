@@ -52,25 +52,37 @@ const lunoraSolutionFinder: SolutionFinder = {
     handle: (error: NormalizedError): Promise<Solution | undefined> => {
         const message = typeof error.message === "string" ? error.message : "";
         const solution = findLunoraSolution(message);
-        const documentationUrl = overlayDocumentationUrlFor(message);
-
-        if (documentationUrl === undefined) {
-            return Promise.resolve(solution ? { body: solution.body, header: solution.header } : undefined);
+        if (!solution) {
+            return Promise.resolve(undefined);
         }
 
-        const documentationLine = `**Docs:** <${documentationUrl}>`;
+        const documentationUrl = overlayDocumentationUrlFor(message);
 
         return Promise.resolve({
-            body: solution ? `${solution.body}\n\n${documentationLine}` : documentationLine,
-            header: solution?.header,
+            body: documentationUrl === undefined ? solution.body : `${solution.body}\n\n**Docs:** <${documentationUrl}>`,
+            header: solution.header,
         });
     },
     name: "lunora",
     priority: 100,
 };
 
+/**
+ * Shows a Lunora error's docs link alone when no finder has a fix for it. Lowest priority,
+ * because the overlay stops at the first answer and a link must not hide an actionable hint.
+ */
+const lunoraDocumentationFinder: SolutionFinder = {
+    handle: (error: NormalizedError): Promise<Solution | undefined> => {
+        const documentationUrl = typeof error.message === "string" ? overlayDocumentationUrlFor(error.message) : undefined;
+
+        return Promise.resolve(documentationUrl === undefined ? undefined : { body: `**Docs:** <${documentationUrl}>` });
+    },
+    name: "lunora-docs",
+    priority: Number.MIN_SAFE_INTEGER,
+};
+
 /** The finders Lunora injects into the overlay by default. */
-const lunoraSolutionFinders: ReadonlyArray<SolutionFinder> = [lunoraSolutionFinder];
+const lunoraSolutionFinders: ReadonlyArray<SolutionFinder> = [lunoraSolutionFinder, lunoraDocumentationFinder];
 
 export type { Solution, SolutionFinder };
 export { lunoraSolutionFinder, lunoraSolutionFinders };

@@ -61,7 +61,7 @@
         "@cloudflare/vite-plugin": "catalog:vite",
         "@lunora/codegen": "^1.0.0-alpha.468",
         "@lunora/config": "^1.0.0-alpha.489",
-        "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
+        "@lunora/errors": ">=1.0.0-alpha.99 <2.0.0-0",
         "@visulima/vite-overlay": "catalog:vite"
     },
     "devDependencies": {
