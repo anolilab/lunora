@@ -14,10 +14,17 @@ type GitSecretFileStatus = "ignored" | "not-ignored" | "outside-repository" | "t
 
 const GIT_TIMEOUT_MS = 5000;
 
+/**
+ * Variables that point git at another repository, work tree or index than the one owning the file. A dev server started
+ * from a git hook or wrapper inherits them, and an alternate index that lacks a tracked `.dev.vars` would read as untracked.
+ */
+const CHECKOUT_REDIRECTS: ReadonlySet<string> = new Set(["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"]);
+
 /** Run git in `path`'s folder on its base name: its exit status (`null` when it never ran), and whether it timed out. */
 const runGit = (path: string, gitArguments: string[]): { status: number | null; timedOut: boolean } => {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !CHECKOUT_REDIRECTS.has(key)));
     // eslint-disable-next-line sonarjs/no-os-command-from-path -- `git` must resolve from PATH (install location varies); args are fixed and no shell is involved
-    const { error, status } = spawnSync("git", [...gitArguments, "--", basename(path)], { cwd: dirname(path), stdio: "ignore", timeout: GIT_TIMEOUT_MS });
+    const { error, status } = spawnSync("git", [...gitArguments, "--", basename(path)], { cwd: dirname(path), env, stdio: "ignore", timeout: GIT_TIMEOUT_MS });
 
     return { status, timedOut: error !== undefined && "code" in error && error.code === "ETIMEDOUT" };
 };

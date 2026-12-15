@@ -1,6 +1,8 @@
 /* eslint-disable no-secrets/no-secrets -- fixtures intentionally contain placeholder secret-like strings */
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import type { Server } from "node:net";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -38,6 +40,9 @@ let onBeforePublish: (() => void) | undefined;
  */
 let linkError: NodeJS.ErrnoException | undefined;
 
+/** Fired with the path right before `openSync` opens it — lets a test remove a file between its selection and its read. */
+let onOpenSync: ((path: string) => void) | undefined;
+
 // eslint-disable-next-line vitest/prefer-import-in-mock -- `vi.mock(import("node:fs"), ...)` type-checks the mock's shape too strictly against `statSync`'s (Stats | BigIntStats | undefined) overloads
 vi.mock("node:fs", async (importOriginal) => {
     const actual = await importOriginal<typeof import("node:fs")>();
@@ -52,6 +57,11 @@ vi.mock("node:fs", async (importOriginal) => {
             }
 
             actual.linkSync(...args);
+        },
+        openSync: (...args: Parameters<typeof actual.openSync>): number => {
+            onOpenSync?.(String(args[0]));
+
+            return actual.openSync(...args);
         },
         renameSync: (...args: Parameters<typeof actual.renameSync>): void => {
             onBeforePublish?.();
@@ -938,7 +948,7 @@ describe("which dev-vars file the dev hosts may write", () => {
     });
 
     it("writes no dev value into the .dev.vars.<env> that env push uploads, nor into the base file the worker does not read", async () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         vi.stubEnv("CLOUDFLARE_ENV", "staging");
         writeFileSync(join(dir, ".dev.vars"), "AUTH_SECRET=base\n", "utf8");
@@ -953,6 +963,8 @@ describe("which dev-vars file the dev hosts may write", () => {
         expect(readFileSync(join(dir, ".dev.vars.staging"), "utf8")).toBe("AUTH_SECRET=staging\n");
         expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toBe("AUTH_SECRET=base\n");
         expect(info).toHaveBeenLastCalledWith(expect.stringContaining("`lunora env push --env staging` uploads every entry in it"));
+        // A generated value would replace a secret the deployed worker already holds on the next push.
+        expect(info).not.toHaveBeenCalledWith(expect.stringContaining("env generate"));
     });
 
     it("prepares the file of the worker's explicit environment, not the one CLOUDFLARE_ENV names", () => {
@@ -976,6 +988,50 @@ describe("which dev-vars file the dev hosts may write", () => {
 
         expect(fillDevSecrets({ cwd: dir, info, randomHex: fixedHex }).status).toBe("unchanged");
         expect(info).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("reads its bindings from process.env"));
+    });
+
+    it("skips a .env link that loops instead of throwing", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify({ name: "app" }), "utf8");
+        symlinkSync(join(dir, ".env"), join(dir, ".env"));
+
+        expect(() => fillDevSecrets({ cwd: dir, info: () => undefined, randomHex: fixedHex })).not.toThrow();
+    });
+
+    it("counts another environment's .env that is a pipe as a source, without blocking on it", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify({ env: { staging: {} }, name: "app" }), "utf8");
+        // eslint-disable-next-line sonarjs/no-os-command-from-path -- `mkfifo` must resolve from PATH; fixed args, no shell.
+        spawnSync("mkfifo", [join(dir, ".env.staging")]);
+
+        expect(fillDevSecrets({ cwd: dir, info: () => undefined, randomHex: fixedHex }).status).toBe("unchanged");
+        expect(existsSync(join(dir, ".dev.vars"))).toBe(false);
+    });
+
+    it("creates .dev.vars beside a .env that holds no entry, which it hides nothing from", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(dir, ".env"), "# fill in when needed\n", "utf8");
+
+        expect(fillDevSecrets({ cwd: dir, info: () => undefined, randomHex: fixedHex }).status).toBe("created");
+    });
+
+    it("does not create .dev.vars for a var the shell overrides under a secrets block", () => {
+        expect.assertions(2);
+
+        writeFileSync(
+            join(dir, "wrangler.jsonc"),
+            JSON.stringify({ name: "app", secrets: { required: [] }, vars: { API_URL: "https://api.example.com" } }),
+            "utf8",
+        );
+        vi.stubEnv("API_URL", "http://localhost:8787");
+
+        const info = vi.fn<(message: string) => void>();
+
+        expect(fillDevSecrets({ cwd: dir, info, randomHex: fixedHex }).status).toBe("unchanged");
+        expect(existsSync(join(dir, ".dev.vars"))).toBe(false);
     });
 
     it("does not create a base .dev.vars that would hide another configured environment's .env file", () => {
@@ -1016,6 +1072,81 @@ describe("which dev-vars file the dev hosts may write", () => {
         expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(".dev.vars.staging is not a readable file (not a regular file)"));
     });
 
+    it("does not recreate a .dev.vars.<env> that is removed between its selection and its read", async () => {
+        expect.assertions(3);
+
+        vi.stubEnv("CLOUDFLARE_ENV", "staging");
+        writeFileSync(join(dir, ".dev.vars.staging"), "AUTH_SECRET=staging\n", "utf8");
+        writeFileSync(join(dir, ".dev.vars.example"), EXAMPLE, "utf8");
+
+        onOpenSync = (path) => {
+            if (path.endsWith(".dev.vars.staging")) {
+                onOpenSync = undefined;
+                rmSync(path);
+            }
+        };
+
+        const warn = vi.fn<(message: string) => void>();
+
+        try {
+            const result = await ensureDevVariables({ confirm: async () => true, cwd: dir, info: () => undefined, randomHex: fixedHex, warn, yes: true });
+
+            expect(result.status).toBe("refused");
+            expect(existsSync(join(dir, ".dev.vars.staging"))).toBe(false);
+            expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(".dev.vars.staging was replaced or removed"));
+        } finally {
+            onOpenSync = undefined;
+        }
+    });
+
+    it.each([
+        ["is", ".dev.vars.example", (): void => undefined],
+        [
+            "links to",
+            "shared.sock",
+            (): void => {
+                symlinkSync(join(dir, "shared.sock"), join(dir, ".dev.vars.example"));
+            },
+        ],
+    ])("skips an example that %s a socket instead of throwing", async (_label, socketFile, place) => {
+        expect.assertions(2);
+
+        const socket = join(dir, socketFile);
+        const server = await new Promise<Server>((resolve) => {
+            const listening = createServer().listen(socket, () => {
+                resolve(listening);
+            });
+        });
+
+        place();
+
+        try {
+            const warn = vi.fn<(message: string) => void>();
+            const result = await ensureDevVariables({ confirm: async () => true, cwd: dir, info: () => undefined, warn });
+
+            expect(result.status).toBe("unreadable");
+            expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(".dev.vars.example is not a readable file (not a regular file)"));
+        } finally {
+            await new Promise((resolve) => {
+                server.close(resolve);
+            });
+        }
+    });
+
+    it("skips an example that links to a pipe instead of blocking on it", async () => {
+        expect.assertions(2);
+
+        // eslint-disable-next-line sonarjs/no-os-command-from-path -- `mkfifo` must resolve from PATH; fixed args, no shell.
+        spawnSync("mkfifo", [join(dir, "shared.fifo")]);
+        symlinkSync(join(dir, "shared.fifo"), join(dir, ".dev.vars.example"));
+
+        const warn = vi.fn<(message: string) => void>();
+        const result = await ensureDevVariables({ confirm: async () => true, cwd: dir, info: () => undefined, warn });
+
+        expect(result.status).toBe("unreadable");
+        expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(".dev.vars.example is not a readable file (not a regular file)"));
+    });
+
     it("keeps a key an editor adds while the fill plans, instead of rewriting from the stale read", () => {
         expect.assertions(2);
 
@@ -1037,6 +1168,37 @@ describe("which dev-vars file the dev hosts may write", () => {
 
         expect(content).toContain("PEER_KEY=kept");
         expect(content).toContain(`BETTER_AUTH_SECRET="${"a".repeat(64)}"`);
+    });
+
+    it("leaves a link that replaces .dev.vars while the fill plans, keeping the file it moved", () => {
+        expect.assertions(3);
+
+        const shared = join(dir, "shared.vars");
+
+        writeFileSync(join(dir, ".dev.vars"), "BETTER_AUTH_SECRET=\n", "utf8");
+
+        // The 2nd `statSync` is the rewrite's check right before its rename, after it read and planned.
+        let statCalls = 0;
+
+        onStatSync = () => {
+            statCalls += 1;
+
+            if (statCalls === 2) {
+                // Moved and linked back: the same inode, mtime and size as the file the fill read.
+                renameSync(join(dir, ".dev.vars"), shared);
+                symlinkSync(shared, join(dir, ".dev.vars"));
+            }
+        };
+
+        try {
+            fillDevSecrets({ cwd: dir, randomHex: fixedHex, warn: () => undefined });
+        } finally {
+            onStatSync = undefined;
+        }
+
+        expect(lstatSync(join(dir, ".dev.vars")).isSymbolicLink()).toBe(true);
+        expect(readFileSync(shared, "utf8")).toBe("BETTER_AUTH_SECRET=\n");
+        expect(readdirSync(dir).filter((name) => name.includes(".tmp-"))).toStrictEqual([]);
     });
 
     it("does not follow a link that replaces .dev.vars while the prompt is open", async () => {

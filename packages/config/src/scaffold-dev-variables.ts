@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, linkSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
@@ -8,10 +8,17 @@ import { devVariablesFileFor } from "../../../shared/dev-vars-file";
 import { atomicWrite, temporaryPathFor } from "./atomic-write";
 // The concrete module, not the `./cloudflare` barrel, which imports back into this package's root modules.
 import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path";
-import { DEV_VARS_EXAMPLE_FILE, DEV_VARS_FILE, DEV_VARS_NEWLINE, parseDevVariableEntries, parseDevVariableLine } from "./dev-variables-format";
+import {
+    DEV_VARS_EXAMPLE_FILE,
+    DEV_VARS_FILE,
+    DEV_VARS_NEWLINE,
+    parseDevVariableEntries,
+    parseDevVariableLine,
+    wranglerDotenvFiles,
+} from "./dev-variables-format";
 import { gitSecretFileStatus } from "./git-check-ignore";
-import type { LocalWorkerEnvOptions } from "./local-worker-env";
-import { activeWranglerEnvironment, devVariablesFileName, resolveLocalWorkerEnv } from "./local-worker-env";
+import type { LocalWorkerEnv, LocalWorkerEnvOptions } from "./local-worker-env";
+import { activeScope, activeWranglerEnvironment, devVariablesFileName, resolveLocalWorkerEnv } from "./local-worker-env";
 import type { SecretEntry } from "./package-secrets-registry";
 import {
     CORE_SECRETS,
@@ -470,10 +477,18 @@ interface FileFingerprint {
     size: number;
 }
 
-/** `undefined` when the path doesn't exist (e.g. it was deleted between attempts). */
+/**
+ * `undefined` when the path doesn't exist (e.g. it was deleted between attempts), or is now a link: a file moved aside and
+ * linked back keeps its inode, mtime and size, and the rename would replace the link with a copy.
+ */
 const fingerprintOf = (path: string): FileFingerprint | undefined => {
     try {
         const stats = statSync(path);
+        const entry = lstatSync(path);
+
+        if (entry.isSymbolicLink() || entry.nlink > 1) {
+            return undefined;
+        }
 
         return { ino: stats.ino, mtimeMs: stats.mtimeMs, size: stats.size };
     } catch {
@@ -569,6 +584,19 @@ const withLinesAppended = (content: string, lines: string[]): string => {
     return `${content}${separator}${lines.join("\n")}\n`;
 };
 
+// Windows has no O_NONBLOCK, though the type says it always does.
+// eslint-disable-next-line no-bitwise -- open(2) flags combine as a bit mask
+const NONBLOCKING_READ = constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NONBLOCK);
+
+/** `path`'s stats, or `undefined` when it is missing or cannot be stat'ed (a link that loops). */
+const statQuietly = (path: string): ReturnType<typeof statSync> | undefined => {
+    try {
+        return statSync(path, { throwIfNoEntry: false });
+    } catch {
+        return undefined;
+    }
+};
+
 /** Read failures meaning the path exists but is not a file this process can read. */
 const UNREADABLE_FILE_CODES: ReadonlySet<string> = new Set(["EACCES", "EISDIR", "EPERM"]);
 
@@ -581,15 +609,12 @@ type DevFileRead = { code: string; kind: "unreadable" } | { content: string; kin
  * failure still throws.
  */
 const readDevFile = (path: string): DevFileRead => {
+    let descriptor: number;
+
     try {
-        const stats = lstatSync(path);
-
-        // A named pipe with no writer would block this synchronous read, in a dev-server startup hook, for ever.
-        if (stats.isFIFO() || stats.isSocket() || stats.isCharacterDevice() || stats.isBlockDevice()) {
-            return { code: "not a regular file", kind: "unreadable" };
-        }
-
-        return { content: readFileSync(path, "utf8"), kind: "read" };
+        // Nonblocking, and judged by what was opened: a named pipe with no writer, reached directly or through a link,
+        // would otherwise block this synchronous read, in a dev-server startup hook, for ever.
+        descriptor = openSync(path, NONBLOCKING_READ);
     } catch (error: unknown) {
         const { code } = error as NodeJS.ErrnoException;
 
@@ -601,7 +626,30 @@ const readDevFile = (path: string): DevFileRead => {
             return { code, kind: "unreadable" };
         }
 
+        // A socket, reached directly or through a link, fails to open (ENXIO, EOPNOTSUPP on macOS) before fstat can judge it.
+        const special = statQuietly(path);
+
+        if (special !== undefined && !special.isFile() && !special.isDirectory()) {
+            return { code: "not a regular file", kind: "unreadable" };
+        }
+
         throw error;
+    }
+
+    try {
+        const stats = fstatSync(descriptor);
+
+        if (stats.isDirectory()) {
+            return { code: "EISDIR", kind: "unreadable" };
+        }
+
+        if (!stats.isFile()) {
+            return { code: "not a regular file", kind: "unreadable" };
+        }
+
+        return { content: readFileSync(descriptor, "utf8"), kind: "read" };
+    } finally {
+        closeSync(descriptor);
     }
 };
 
@@ -657,11 +705,12 @@ const selectedFile = (target: DevVariablesTarget): { environment: string | undef
 
 /**
  * Why a named dev-vars file gets no generated secret: `lunora env push --env <name>` uploads every entry in it, so a
- * value minted for local dev would replace the deployed secret on the next push.
+ * value minted for local dev would replace the deployed secret on the next push. No generator is suggested for the same
+ * reason: a key missing from the file can still be set on the deployed worker.
  */
 const namedFileMessage = (shown: string, environment: string, missing: string): string =>
     `${shown} was left as it is: \`lunora env push --env ${environment}\` uploads every entry in it, so a dev value written there would replace the deployed one. ` +
-    `Add ${missing} yourself, or run \`lunora env generate --set --env ${environment}\`.`;
+    `Add ${missing} yourself, with the values the deployed worker uses.`;
 
 /** A wrangler config's slice that decides what the local env reads, or `undefined` when there is none or it does not parse. */
 const readWorkerConfig = (target: DevVariablesTarget): LocalWorkerEnvOptions["config"] => {
@@ -679,10 +728,56 @@ const readWorkerConfig = (target: DevVariablesTarget): LocalWorkerEnvOptions["co
 };
 
 /**
+ * The scope's `.env` files that are neither a file nor a directory, such as a named pipe a secrets manager serves. Reading
+ * one with no writer would block dev startup for ever, so each counts as a source without being read.
+ */
+const irregularDotenvFiles = (cwd: string, scope: string | undefined): string[] => {
+    if (process.env["CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV"]?.toLowerCase() === "false") {
+        return [];
+    }
+
+    return wranglerDotenvFiles(scope).filter((file) => {
+        // A link that loops is skipped here as the dotenv loader skips a file it cannot read.
+        const stats = statQuietly(join(cwd, file));
+
+        return stats !== undefined && !stats.isFile() && !stats.isDirectory();
+    });
+};
+
+/** Whether the worker keeps a shell value: any, without a `secrets` block; with one, a required key or one overriding a `var`. */
+const readsShell = (resolved: LocalWorkerEnv, scopeVariables: Record<string, unknown> | null | undefined): boolean =>
+    resolved.secrets === undefined || [...resolved.secrets.required, ...Object.keys(scopeVariables ?? {})].some((key) => process.env[key] !== undefined);
+
+/** What a new base `.dev.vars` would hide from `scope`, which has no dev-vars file of its own. */
+const scopeFallbackSources = (cwd: string, config: LocalWorkerEnvOptions["config"], scope: string | undefined): string[] => {
+    const irregular = irregularDotenvFiles(cwd, scope);
+
+    if (irregular.length > 0) {
+        return irregular;
+    }
+
+    try {
+        const resolved = resolveLocalWorkerEnv({ config, configPath: undefined, environment: scope, projectRoot: cwd });
+
+        // A dev-vars file that already applies (a peer created one) hides the fallbacks itself; a new one changes nothing.
+        if (resolved.devVariablesFile !== undefined) {
+            return [];
+        }
+
+        const shellCounts = readsShell(resolved, activeScope(config, scope).vars);
+
+        return resolved.sources.filter((source) => source !== "wrangler vars" && (source !== "process.env" || shellCounts));
+    } catch {
+        // A malformed wrangler flag makes wrangler refuse to start, and it says why; there is nothing here to keep.
+        return [];
+    }
+};
+
+/**
  * What a new `.dev.vars` in `target.cwd` would hide: wrangler reads the `.env` files (and, with a `secrets` block or
  * `CLOUDFLARE_INCLUDE_PROCESS_ENV`, the shell) only while no dev-vars file applies. Asked for every scope the base file
  * would apply to: the active one, the top level, and each configured environment without its own `.dev.vars.<env>`.
- * Wrangler `vars` are read either way, and the shell counts under a `secrets` block only for a required key it sets.
+ * Wrangler `vars` are read either way, and the shell counts as {@link readsShell} decides.
  */
 const fallbackSources = (target: DevVariablesTarget, environment: string | undefined): string[] => {
     const config = readWorkerConfig(target);
@@ -692,27 +787,8 @@ const fallbackSources = (target: DevVariablesTarget, environment: string | undef
     for (const scope of scopes) {
         const own = devVariablesFileFor(scope);
 
-        if (own === undefined || (scope !== undefined && existsSync(join(target.cwd, own)))) {
-            continue;
-        }
-
-        try {
-            const resolved = resolveLocalWorkerEnv({ config, configPath: undefined, environment: scope, projectRoot: target.cwd });
-
-            // A dev-vars file that already applies (a peer created one) hides the fallbacks itself; a new one changes nothing.
-            if (resolved.devVariablesFile !== undefined) {
-                continue;
-            }
-
-            const shellCounts = resolved.secrets === undefined || [...resolved.secrets.required].some((key) => process.env[key] !== undefined);
-
-            for (const source of resolved.sources) {
-                if (source !== "wrangler vars" && (source !== "process.env" || shellCounts)) {
-                    found.add(source);
-                }
-            }
-        } catch {
-            // A malformed wrangler flag makes wrangler refuse to start, and it says why; there is nothing here to keep.
+        if (own !== undefined && (scope === undefined || !existsSync(join(target.cwd, own)))) {
+            scopeFallbackSources(target.cwd, config, scope).forEach((source) => found.add(source));
         }
     }
 
@@ -935,6 +1011,14 @@ const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureD
 
     // File missing entirely → offer to generate the whole thing.
     if (devVariables.kind !== "read") {
+        // A `.dev.vars.<env>` is selected only because it existed. Gone by the read, it is still what
+        // `lunora env push --env` uploads once it is back, so it is never recreated with dev values.
+        if (devVariablesFile !== DEV_VARS_FILE) {
+            (deps.warn ?? deps.info)(unusableFileMessage("gone", devVariablesName));
+
+            return { addedKeys: [], generatedKeys: [], status: "refused" };
+        }
+
         return generateDevVariables(deps, { devVariables: devVariablesName, example: exampleName }, devVariablesPath, exampleContent, environment);
     }
 

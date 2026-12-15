@@ -15,7 +15,7 @@
  * server closing only starts a short countdown, and the databases stop when no
  * server has come back by the end of it.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
 import { lunoraLine } from "@lunora/config/cli";
@@ -57,7 +57,8 @@ const sessions = new Map<string, Session>();
 /**
  * The config `vite preview` runs: the one the build wrote, which `@cloudflare/vite-plugin` finds through
  * `.wrangler/deploy/config.json` under Vite's root. The build already flattened it to the environment it was built
- * for, so its bindings are the preview's, whatever `CLOUDFLARE_ENV` says now. `undefined` before a build.
+ * for, so its bindings are the preview's, whatever `CLOUDFLARE_ENV` says now. `undefined` before a build, and for a
+ * pointer whose output was cleaned since: the starter would fail on it and take `vite preview` down before it starts.
  */
 const builtWorkerConfig = (root: string): string | undefined => {
     const redirect = resolve(root, ".wrangler", "deploy", "config.json");
@@ -65,7 +66,13 @@ const builtWorkerConfig = (root: string): string | undefined => {
     try {
         const { configPath } = JSON.parse(readFileSync(redirect, "utf8")) as { configPath?: unknown };
 
-        return typeof configPath === "string" ? resolve(dirname(redirect), configPath) : undefined;
+        if (typeof configPath !== "string" || configPath === "") {
+            return undefined;
+        }
+
+        const target = resolve(dirname(redirect), configPath);
+
+        return statSync(target, { throwIfNoEntry: false })?.isFile() === true ? target : undefined;
     } catch {
         return undefined;
     }

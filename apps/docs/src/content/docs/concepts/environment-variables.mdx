@@ -61,12 +61,16 @@ With `CLOUDFLARE_ENV` set and a `.dev.vars.<env>` beside the config, the
 worker reads that file, and the studio reads its admin token from it alone.
 Lunora never writes to it: `lunora env push --env <env>` uploads every entry in
 it, so a value generated for local dev would replace the deployed secret. The
-dev server names the keys it lacks instead; add them yourself, or run
-`lunora env generate --set --env <env>`. No secret is written to a file that is
+dev server names the keys it lacks instead; add them yourself, with the values
+the deployed worker uses. `lunora env generate --set --env <env>` is for
+provisioning or rotating the deployed secrets, not for a local session: it
+mints a fresh value for every key the file lacks, and the next push replaces a
+secret the worker already holds with it. No secret is written to a file that is
 a link, one git tracks or does not ignore, or one in a repository git cannot
 answer for (say, git is not installed); the dev server says which file to
 protect instead. And when there is no `.dev.vars` but the worker reads its
-bindings from `.env` files (or the shell, for a key in `secrets.required`),
+bindings from `.env` files (or the shell, for a key in `secrets.required` or
+one that overrides a `var` under a `secrets` block),
 Lunora does not create one, because a new `.dev.vars` would hide them. That
 includes the `.env.<env>` files of the other environments in the config that
 have no `.dev.vars.<env>` of their own.

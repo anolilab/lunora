@@ -133,13 +133,15 @@ describe("devVariablesPlugin", () => {
     });
 
     it("scaffolds, fills and marks the .dev.vars beside a worker config in a subdirectory, where wrangler reads it", async () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         const worker = join(dir, "worker");
 
         mkdirSync(worker);
         writeFileSync(join(worker, "wrangler.jsonc"), JSON.stringify({ name: "app" }), "utf8");
         writeFileSync(join(worker, ".dev.vars"), "BETTER_AUTH_SECRET=\n", "utf8");
+        // The scaffold reads the example beside the worker's config too: offered (and, without a TTY, declined) from there.
+        writeFileSync(join(worker, ".dev.vars.example"), 'AUTH_URL="http://localhost:5173"\n', "utf8");
 
         const info = vi.spyOn(console, "info").mockImplementation(() => {});
 
@@ -153,6 +155,7 @@ describe("devVariablesPlugin", () => {
         // Nothing reads a `.dev.vars` in the root for this worker, so none is created there.
         expect(existsSync(join(dir, ".dev.vars"))).toBe(false);
         expect(info.mock.calls.some(([line]) => String(line).includes(`dev secret(s) in ${join("worker", ".dev.vars")}`))).toBe(true);
+        expect(info.mock.calls.some(([line]) => String(line).includes(`add AUTH_URL to ${join("worker", ".dev.vars")}`))).toBe(true);
     });
 
     it("does not create a .dev.vars beside a worker config whose bindings come from a .env there", async () => {
