@@ -353,7 +353,9 @@ const explainWrites = (
     const explained: ExplainedStep[] = [];
 
     for (let wrapper = wrappers.length - 1; wrapper >= (refusal === undefined ? 0 : 1); wrapper -= 1) {
-        const sight = readsCurrentRow && wrapper > 0 ? currentRowSight(steps, input, wrappers, masks, wrapper) : { seen: true };
+        // A wrapper with no policy for the table hands the write on without looking the row up.
+        const gates = (wrappers[wrapper] ?? []).some((index) => steps[index]?.policies.some((policy) => policy.table === input.table));
+        const sight = readsCurrentRow && wrapper > 0 && gates ? currentRowSight(steps, input, wrappers, masks, wrapper) : { seen: true };
 
         if ("refused" in sight) {
             return maskDenial(reasonOf, explained, sight.refused, `the ${input.operation}'s lookup of the current row fails with MASK_UNSUPPORTED`);

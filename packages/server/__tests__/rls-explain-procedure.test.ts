@@ -375,6 +375,26 @@ describe("explainProcedureAccess", () => {
             expect(seen.steps.map((step) => step.step)).toStrictEqual([2]);
         });
 
+        it("looks no row up for a wrapper with no policy for the table, as its write goes straight on", () => {
+            expect.assertions(2);
+
+            const relationRead = definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { author: { is: { name: "ada" } } };
+                },
+            });
+            const trailingMask = (builders.query as unknown as Chain)
+                .use(rls(definePolicies([relationRead, allowDelete])))
+                .use(mask({ notes: { body: "redact" } } as never))
+                .query(() => null) as never;
+            const explanation = explainProcedureAccess(trailingMask, { ...remove, row: {} });
+
+            expect(explanation.decision).toBe("allow");
+            expect(explanation.steps.map((step) => step.step)).toStrictEqual([1]);
+        });
+
         it("refuses to guess whether a relation read policy shows the row", () => {
             expect.assertions(1);
 
