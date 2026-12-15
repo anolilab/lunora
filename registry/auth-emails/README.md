@@ -73,6 +73,16 @@ items build their own template, so make the same swap in `lunora/auth/magic-link
 (`const { magicLink: email } = createStyledAuthEmails({ product: "Acme" })`) and
 `lunora/auth/otp.ts` (`const { otp: email } = …`) to style those too.
 
+The swap assumes files scaffolded with localized mail: a `createAuthEmails()`
+call, an `emailLocale` helper, and callbacks that forward the rendered
+`subject`, `html` and `text`. An older `lunora/auth/index.ts`,
+`magic-link.ts` or `otp.ts` sends a fixed subject and a text body instead, and
+swapping a factory changes nothing there. Run `lunora registry add` for the
+`auth` item (and `auth-magic-link` / `auth-otp` if you use them) first: an
+unedited file is upgraded, an edited one gets the new version beside it as `.new`
+to merge by hand, and one lunora did not write is left alone unless you pass
+`--overwrite`.
+
 `render` returns both halves, and `sendAuthEmail` passes both through to
 `@lunora/mail` — so the message degrades to the plain-text body in a client that
 refuses HTML. The template carries the JSX, so the module that calls it can stay

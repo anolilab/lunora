@@ -381,7 +381,10 @@ base `auth` item already uses, so swapping one call for the other styles the
 verification and reset mail. The `auth-magic-link` and `auth-otp` items build their
 own template in `lunora/auth/magic-link.ts` and `lunora/auth/otp.ts`; make the same
 swap there (`const { magicLink: email } = createStyledAuthEmails({ product: "Acme" })`)
-to style those too.
+to style those too. The swap needs callbacks that already forward the rendered
+`subject`, `html` and `text`; an app scaffolded before localized mail sends a
+fixed subject and text body, so re-run `lunora registry add` for those items
+first and merge any `.new` file it writes beside one you edited.
 
 They are a separate item rather than part of the screens because they pull in
 `react` + `@react-email/render` server-side, which an app happy with the base
