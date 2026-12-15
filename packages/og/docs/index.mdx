@@ -19,19 +19,19 @@ The package is experimental: it is published as an alpha (`1.0.0-alpha.*`), and 
 <Tabs items={["pnpm","npm","yarn","bun"]}>
 
 ```bash tab="pnpm"
-pnpm add @lunora/og
+pnpm add @lunora/og@alpha
 ```
 
 ```bash tab="npm"
-npm install @lunora/og
+npm install @lunora/og@alpha
 ```
 
 ```bash tab="yarn"
-yarn add @lunora/og
+yarn add @lunora/og@alpha
 ```
 
 ```bash tab="bun"
-bun add @lunora/og
+bun add @lunora/og@alpha
 ```
 
 </Tabs>
@@ -51,7 +51,14 @@ const app = httpRouter();
 app.get(
     "/og/:slug",
     httpAction(async (_ctx, request) => {
-        const slug = new URL(request.url).pathname.split("/").pop() ?? "";
+        const segment = new URL(request.url).pathname.split("/").pop() ?? "";
+        let slug: string;
+
+        try {
+            slug = decodeURIComponent(segment);
+        } catch {
+            return new Response("Bad Request", { status: 400 });
+        }
 
         return ogImageResponse(
             {
@@ -78,6 +85,15 @@ app.get(
 export default app;
 ```
 
+Mount the router on the Worker in `lunora/server.ts`, or add the route to the router it already mounts:
+
+```ts title="lunora/server.ts"
+import { defineApp } from "./_generated/app";
+import ogRouter from "./http";
+
+const app = defineApp().httpRouter(ogRouter).build();
+```
+
 Point the page's `og:image` meta tag at the route. The element is a React element (JSX) or a plain
 `{ type, props }` object, so the Worker needs no JSX runtime. Layout follows satori's CSS subset: every
 element with more than one child needs `display: "flex"`. See satori's documentation for the supported
@@ -85,8 +101,8 @@ properties.
 
 ### How the engines load on Workers
 
-workerd refuses to compile WebAssembly from bytes at runtime. The package's `workerd` export condition
-therefore imports `satori/layout.wasm` and `@resvg/resvg-wasm/index_bg.wasm` as `.wasm` modules, which
+workerd refuses to compile WebAssembly from bytes at runtime. The package's `default` export condition,
+the Workers entry, therefore imports `satori/layout.wasm` and `@resvg/resvg-wasm/index_bg.wasm` as `.wasm` modules, which
 wrangler and `@cloudflare/vite-plugin` precompile at bundle time. Both engines are instantiated on the first
 render in an isolate and reused after that; a failed set-up is retried on the next render. Under Node, the
 `node` export condition reads the same two files from disk, so tests and the Node host render the same
@@ -167,6 +183,6 @@ Renders `element` and answers `200` with the PNG, `content-type: image/png` and
 ### `OgNode` and `OgElement`
 
 **Type:** `OgElement | string | number | bigint | boolean | null | undefined | ReadonlyArray<OgNode>`, where
-`OgElement` is `{ type: string | Component; props: object; key?: string | number | null }`
+`OgElement` is `{ type: string | Component; props: unknown; key?: string | number | null }`
 
 The tree to render. A React element has this shape, so JSX output can be passed directly.

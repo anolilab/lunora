@@ -25,7 +25,7 @@ compile wasm from bytes at runtime. Under Node the `node` export condition reads
 ## Install
 
 ```bash
-pnpm add @lunora/og
+pnpm add @lunora/og@alpha
 ```
 
 ## Use
@@ -43,7 +43,14 @@ const app = httpRouter();
 app.get(
     "/og/:slug",
     httpAction(async (_ctx, request) => {
-        const slug = new URL(request.url).pathname.split("/").pop() ?? "";
+        const segment = new URL(request.url).pathname.split("/").pop() ?? "";
+        let slug: string;
+
+        try {
+            slug = decodeURIComponent(segment);
+        } catch {
+            return new Response("Bad Request", { status: 400 });
+        }
 
         return ogImageResponse(
             {
@@ -68,6 +75,15 @@ app.get(
 );
 
 export default app;
+```
+
+Mount the router on the Worker in `lunora/server.ts`, or add the route to the router it already mounts:
+
+```ts
+import { defineApp } from "./_generated/app";
+import ogRouter from "./http";
+
+const app = defineApp().httpRouter(ogRouter).build();
 ```
 
 - `renderOgImage(element, { fonts, width?, height? })` resolves the PNG bytes (`Uint8Array`), 1200x630 by
