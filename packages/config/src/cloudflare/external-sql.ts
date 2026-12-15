@@ -25,13 +25,25 @@ interface SqlSections {
     hyperdrive?: Entries;
 }
 
-/** An empty host is a Unix socket, which is on this machine by definition. */
-const isLocalHost = (host: string): boolean => host === "" || host === "localhost" || host === "::1" || host === "[::1]" || host.startsWith("127.");
+/** A dotted-quad in 127.0.0.0/8, not a DNS name that merely starts with `127.` (`127.example.com`). */
+const LOOPBACK_IPV4 = /^127(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/u;
 
-/** Whether a connection string names this machine. One that does not parse is taken as off it. */
+/** A Unix socket directory (`/var/run/postgresql`) is on this machine by definition. */
+const isLocalHost = (host: string): boolean => host.startsWith("/") || host === "localhost" || host === "::1" || host === "[::1]" || LOOPBACK_IPV4.test(host);
+
+/**
+ * Whether a connection string names this machine. One that does not parse is taken as off it. libpq and `pg` also
+ * take the host from `?host=` (with an empty authority, a socket directory or any host), so both must be local; an
+ * empty authority with no `?host=` is the default local socket.
+ */
 const isLocalConnectionString = (value: string): boolean => {
     try {
-        return isLocalHost(new URL(value).hostname);
+        const url = new URL(value);
+        // `postgres:` and `mysql:` are not special schemes, so their host stays percent-encoded.
+        const hostname = decodeURIComponent(url.hostname);
+        const hosts = [...(hostname === "" ? [] : [hostname]), ...url.searchParams.getAll("host")];
+
+        return hosts.every((host) => isLocalHost(host));
     } catch {
         return false;
     }

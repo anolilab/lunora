@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { externalSqlBindings } from "../src/cloudflare/external-sql";
+import { externalSqlBindings, isLocalConnectionString } from "../src/cloudflare/external-sql";
 
 describe("externalSqlBindings", () => {
     let root: string;
@@ -74,5 +74,38 @@ describe("externalSqlBindings", () => {
         config({ d1_databases: [{ binding: "DB" }], env: { staging: { d1_databases: [{ binding: "DB", remote: true }] } } });
 
         expect(externalSqlBindings({ configPath, env: {}, environment: "staging" })).toStrictEqual(["DB (D1)"]);
+    });
+});
+
+describe("isLocalConnectionString", () => {
+    it("takes loopback addresses, localhost and a Unix socket as local", () => {
+        expect.assertions(1);
+
+        expect(
+            [
+                "postgres://127.0.0.1:5432/app",
+                "postgres://127.10.0.2/app",
+                "postgres://localhost/app",
+                "postgres://[::1]:5432/app",
+                "postgres:///app",
+                "postgres:///app?host=%2Fvar%2Frun%2Fpostgresql",
+                "postgres://localhost/app?host=127.0.0.1",
+            ].map((value) => isLocalConnectionString(value)),
+        ).toStrictEqual([true, true, true, true, true, true, true]);
+    });
+
+    it("does not take a DNS name that starts with 127. or a remote ?host= as local", () => {
+        expect.assertions(1);
+
+        expect(
+            [
+                "postgres://127.example.com/app",
+                "postgres://127.0.0.1.nip.io/app",
+                "postgres://127.0.0.256/app",
+                "postgres:///app?host=db.example.com",
+                "postgres://localhost/app?host=db.example.com",
+                "not a url",
+            ].map((value) => isLocalConnectionString(value)),
+        ).toStrictEqual([false, false, false, false, false, false]);
     });
 });
