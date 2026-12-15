@@ -174,6 +174,17 @@ const catalogEntryOf = (shape: ObjectLiteralExpression, event: string, visiting:
     return entry;
 };
 
+/** Whether any node of `validator` stands for source codegen could not model. */
+const holdsOpaqueValidator = (validator: ValidatorIR): boolean => {
+    if (validator.sourceText !== undefined || validator.unresolvedShape === true) {
+        return true;
+    }
+
+    const children = [validator.inner, validator.keyType, validator.valueType, ...(validator.members ?? []), ...Object.values(validator.shape ?? {})];
+
+    return children.some((child) => child !== undefined && holdsOpaqueValidator(child));
+};
+
 const isDefineEventsCall = (call: CallExpression): boolean => {
     const callee = call.getExpression();
 
@@ -234,7 +245,15 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
         throw new LunoraError("LISTENER_EVENT_UNRESOLVED", `defineListener listens to "${event}", which lunora/events.ts does not declare.`);
     }
 
-    return entry.known && entry.value !== undefined ? parseValidator(entry.value) : unread;
+    if (!entry.known || entry.value === undefined) {
+        return unread;
+    }
+
+    const payload = parseValidator(entry.value);
+
+    // A validator codegen reads only in part (a helper's return, an unreadable shape) may carry a
+    // `v.sensitive` marker the IR cannot see, so the payload is masked as a whole.
+    return holdsOpaqueValidator(payload) ? { ...payload, sensitive: true } : payload;
 };
 
 /** Whether `path` is its own URL pathname and outside the reserved `/_lunora` prefix (the `defineWebSocket` rule). */

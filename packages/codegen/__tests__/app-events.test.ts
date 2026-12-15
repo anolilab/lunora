@@ -372,6 +372,31 @@ describe("app-events fixture", () => {
         expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
     }, 300_000);
 
+    it("masks the payload of an event declared with a validator a helper returns", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            readFileSync(join(workdir, "lunora", "events.ts"), "utf8")
+                .replace("export default defineEvents({", "const secret = () => v.object({ token: v.sensitive(v.string()) });\n\nexport default defineEvents({")
+                .replace("defineEvents({", "defineEvents({\n    tokenIssued: v.object({ issued: secret() }),"),
+        );
+        writeFileSync(
+            join(workdir, "lunora", "tokens.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import events from "./events.js";',
+                "",
+                "export const onToken = defineListener(events.tokenIssued, { handler: () => undefined });",
+                "",
+            ].join("\n"),
+        );
+
+        expect(generate(workdir).functions).toMatch(/"tokens:onToken": \{ \.\.\.lunora_tokens_\d+\.onToken, sensitiveArgs: \["payload"\] \}/u);
+    }, 300_000);
+
     it("masks the payload of a listener whose event it reaches through a const", () => {
         expect.assertions(1);
 
