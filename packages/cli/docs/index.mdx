@@ -1933,7 +1933,9 @@ local worker as `lunora import --mode replace`. That decides what you get:
   anywhere else.
 - **Production is read only when you name it.** `--from` has no default. It
   resolves the worker from the `lunora link` record for that environment (or
-  `--url`), and refuses the production worker's URL under any other name.
+  `--url`), and refuses the worker of a production link under any other name.
+  `.lunora/project.json` holds one link, so once it points at another
+  environment that check has nothing to compare against.
 - **Schema tables only.** KV and file storage are left out (`lunora dev --remote`
   reads them live), and so are the auth tables, which hold password hashes.
 - **Each pulled table ends up holding exactly the snapshot's rows**; a table with
