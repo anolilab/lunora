@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -542,8 +542,8 @@ describe(localHyperdrive, () => {
             rmSync(root, { force: true, recursive: true });
         });
 
-        /** Run `vite dev --mode development` with `root` as Vite's root, and answer the bindings the starter found without a database. */
-        const bindingsJudged = async (): Promise<string[]> => {
+        /** Run `vite dev --mode development` (or `vite preview`) with `root` as Vite's root, and answer the bindings the starter found without a database. */
+        const bindingsJudged = async (isPreview = false): Promise<string[]> => {
             let judged: string[] = [];
             const start = vi.fn<Start>(async (options) => {
                 judged = bindingsNeedingDatabase(options.projectRoot, process.env, undefined, options.wranglerConfigPath);
@@ -553,7 +553,7 @@ describe(localHyperdrive, () => {
             const hook = localHyperdrive({ projectRoot: root, start }).config;
             const run = typeof hook === "function" ? hook : hook?.handler;
 
-            await run?.call({} as never, { root } as never, { command: "serve", isPreview: false, mode: "development" } as never);
+            await run?.call({} as never, { root } as never, { command: "serve", isPreview, mode: "development" } as never);
 
             return judged;
         };
@@ -572,6 +572,29 @@ describe(localHyperdrive, () => {
             process.env["CLOUDFLARE_ENV"] = "";
 
             await expect(bindingsJudged()).resolves.toStrictEqual([]);
+        });
+
+        it("serves the bindings of the config the build wrote under `vite preview`, not the environment .env.<mode> names now", async () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(root, "wrangler.jsonc"),
+                JSON.stringify({
+                    env: { other: { hyperdrive: [{ binding: "PG_OTHER", id: "o" }] }, staging: { hyperdrive: [{ binding: "PG", id: "x" }] } },
+                    name: "app",
+                }),
+            );
+            // What a build for the staging environment leaves: its config, flattened, and the pointer the Cloudflare plugin previews.
+            mkdirSync(join(root, "dist", "app"), { recursive: true });
+            writeFileSync(join(root, "dist", "app", "wrangler.json"), JSON.stringify({ hyperdrive: [{ binding: "PG", id: "x" }], name: "app" }));
+            mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });
+            writeFileSync(
+                join(root, ".wrangler", "deploy", "config.json"),
+                JSON.stringify({ auxiliaryWorkers: [], configPath: "../../dist/app/wrangler.json" }),
+            );
+            writeFileSync(join(root, ".env.development"), "CLOUDFLARE_ENV=other\n");
+
+            await expect(bindingsJudged(true)).resolves.toStrictEqual(["PG"]);
         });
 
         it("starts no database for a binding .env.<mode> already gives a connection string", async () => {

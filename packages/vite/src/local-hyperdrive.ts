@@ -15,7 +15,8 @@
  * server closing only starts a short countdown, and the databases stop when no
  * server has come back by the end of it.
  */
-import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 
 import { lunoraLine } from "@lunora/config/cli";
 import type { LocalHyperdrive } from "@lunora/config/cloudflare";
@@ -52,6 +53,23 @@ interface Session {
 }
 
 const sessions = new Map<string, Session>();
+
+/**
+ * The config `vite preview` runs: the one the build wrote, which `@cloudflare/vite-plugin` finds through
+ * `.wrangler/deploy/config.json` under Vite's root. The build already flattened it to the environment it was built
+ * for, so its bindings are the preview's, whatever `CLOUDFLARE_ENV` says now. `undefined` before a build.
+ */
+const builtWorkerConfig = (root: string): string | undefined => {
+    const redirect = resolve(root, ".wrangler", "deploy", "config.json");
+
+    try {
+        const { configPath } = JSON.parse(readFileSync(redirect, "utf8")) as { configPath?: unknown };
+
+        return typeof configPath === "string" ? resolve(dirname(redirect), configPath) : undefined;
+    } catch {
+        return undefined;
+    }
+};
 
 const sessionFor = (projectRoot: string): Session => {
     const existing = sessions.get(projectRoot);
@@ -155,7 +173,7 @@ const localHyperdrive = ({ projectRoot, start = startLocalHyperdrive, wranglerCo
                         console.warn(lunoraLine(message));
                     },
                     projectRoot,
-                    wranglerConfigPath: wranglerConfigPath?.(root),
+                    wranglerConfigPath: (env.isPreview === true ? builtWorkerConfig(root) : undefined) ?? wranglerConfigPath?.(root),
                 });
 
                 if (local !== undefined) {
