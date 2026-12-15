@@ -598,6 +598,17 @@ describe(localHyperdrive, () => {
             await expect(bindingsJudged(true)).resolves.toStrictEqual(["PG"]);
         });
 
+        it("falls back to the project's config under `vite preview` when the build's pointer names a config that is gone", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ hyperdrive: [{ binding: "PG", id: "x" }], name: "app" }));
+            // A cleaned output directory leaves the pointer behind.
+            mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });
+            writeFileSync(join(root, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/app/wrangler.json" }));
+
+            await expect(bindingsJudged(true)).resolves.toStrictEqual(["PG"]);
+        });
+
         it("starts no database for a binding .env.<mode> already gives a connection string", async () => {
             expect.assertions(1);
 
