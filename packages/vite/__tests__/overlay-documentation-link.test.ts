@@ -417,8 +417,14 @@ describe("withOverlayDocumentationContext", () => {
         expect(payload.solution?.body).toContain("https://lunora.sh/docs/errors#not_unique");
     });
 
-    it("renders the link outside a code block the user's fix leaves open", async () => {
-        expect.assertions(2);
+    it.each([
+        ["a fence it leaves open", "Run:\n\n```sh\npnpm lunora dev"],
+        ["a fence it opens after carriage returns", "Run:\r\r```sh\rpnpm lunora dev"],
+        ["a fence whose apparent closer ends in a nonbreaking space", "```sh\npnpm lunora dev\n```\u00A0\n```"],
+        ["a fence that opens on a list item's bullet", "- ```sh\n  pnpm lunora dev\n  ```"],
+        ["a fence left open inside a list item", "- Run:\n\n  ```sh\n  pnpm lunora dev"],
+    ])("renders the link outside the code block of a user's fix with %s", async (_label, fix) => {
+        expect.assertions(3);
 
         const listeners = new Map<string, Listener>();
         const sent = Promise.withResolvers<{ solution?: Solution }>();
@@ -434,7 +440,7 @@ describe("withOverlayDocumentationContext", () => {
                 send: () => undefined,
             },
         } as unknown as ViteDevServer;
-        const custom: SolutionFinder = { handle: () => Promise.resolve({ body: "Run:\n\n```sh\npnpm lunora dev" }), name: "custom", priority: 200 };
+        const custom: SolutionFinder = { handle: () => Promise.resolve({ body: fix }), name: "custom", priority: 200 };
         const resolved = resolveOverlayOption({ solutionFinders: [custom] });
         const overlay = errorOverlayPlugin({
             interceptUnhandledRejection: false,
@@ -449,9 +455,13 @@ describe("withOverlayDocumentationContext", () => {
 
         const { solution } = await sent.promise;
         const body = solution?.body ?? "";
+        const anchor = body.indexOf('<a href="https://lunora.sh/docs/errors#not_unique">');
+        const before = body.slice(0, Math.max(anchor, 0));
 
-        expect(body).toContain('<a href="https://lunora.sh/docs/errors#not_unique">');
-        expect(body.indexOf("<a href=")).toBeGreaterThan(body.indexOf("</pre>"));
+        expect(anchor).toBeGreaterThanOrEqual(0);
+        // Every code block opened before the link is closed before it, so the link is not code.
+        expect(before.split("<pre")).toHaveLength(before.split("</pre>").length);
+        expect(body).toMatch(/<pre[^>]*>(?:(?!<\/pre>)[\s\S])*pnpm lunora dev/u);
     });
 });
 
@@ -481,7 +491,7 @@ describe("lunoraSolutionFinder docs link", () => {
         expect(solution?.body).toBe("use .first()");
     });
 
-    it("appends the docs link under the fix of a user's finder that outranks Lunora's", async () => {
+    it("puts the docs link above the fix of a user's finder that outranks Lunora's", async () => {
         expect.assertions(1);
 
         const custom: SolutionFinder = { handle: () => Promise.resolve({ body: "use .first()" }), name: "custom", priority: 200 };
@@ -492,7 +502,7 @@ describe("lunoraSolutionFinder docs link", () => {
 
         const [solution] = await harness.settle();
 
-        expect(solution?.body).toBe("use .first()\n\n**Docs:** <https://lunora.sh/docs/errors#not_unique>");
+        expect(solution?.body).toBe("**Docs:** <https://lunora.sh/docs/errors#not_unique>\n\nuse .first()");
     });
 
     it("keeps the docs link on the fix of a user's finder that rewrites the error's message", async () => {
@@ -514,7 +524,7 @@ describe("lunoraSolutionFinder docs link", () => {
 
         const [solution] = await harness.settle();
 
-        expect(solution?.body).toBe("use .first()\n\n**Docs:** <https://lunora.sh/docs/errors#not_unique>");
+        expect(solution?.body).toBe("**Docs:** <https://lunora.sh/docs/errors#not_unique>\n\nuse .first()");
     });
 
     it("leaves a user's lowest-priority fix in place of a docs-only answer", async () => {
@@ -530,7 +540,7 @@ describe("lunoraSolutionFinder docs link", () => {
             // eslint-disable-next-line no-await-in-loop -- each priority gets its own harness, settled before the next
             const [solution] = await harness.settle();
 
-            expect(solution?.body).toBe("use .first()\n\n**Docs:** <https://lunora.sh/docs/errors#not_unique>");
+            expect(solution?.body).toBe("**Docs:** <https://lunora.sh/docs/errors#not_unique>\n\nuse .first()");
         }
     });
 
@@ -569,7 +579,7 @@ describe("lunoraSolutionFinder docs link", () => {
         expect(solution?.body).toBe("custom fix");
     });
 
-    it("keeps a class-based solution's prototype header when it appends the docs link", async () => {
+    it("keeps a class-based solution's prototype header when it adds the docs link", async () => {
         expect.assertions(2);
 
         class CustomSolution {
@@ -591,10 +601,10 @@ describe("lunoraSolutionFinder docs link", () => {
         const [solution] = await harness.settle();
 
         expect(solution?.header).toBe("Custom");
-        expect(solution?.body).toBe("use .first()\n\n**Docs:** <https://lunora.sh/docs/errors#not_unique>");
+        expect(solution?.body).toBe("**Docs:** <https://lunora.sh/docs/errors#not_unique>\n\nuse .first()");
     });
 
-    it("appends the docs link under a matched codegen solution", async () => {
+    it("puts the docs link above a matched codegen solution", async () => {
         expect.assertions(2);
 
         const harness = createOverlayHarness([lunoraSolutionFinder]);
@@ -610,6 +620,6 @@ describe("lunoraSolutionFinder docs link", () => {
         const [solution] = await harness.settle();
 
         expect(solution?.header).toBeDefined();
-        expect(solution?.body.endsWith("\n\n**Docs:** <https://lunora.sh/docs/errors#conflict>")).toBe(true);
+        expect(solution?.body.startsWith("**Docs:** <https://lunora.sh/docs/errors#conflict>\n\n")).toBe(true);
     });
 });
