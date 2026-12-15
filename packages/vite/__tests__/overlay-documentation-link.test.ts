@@ -369,6 +369,41 @@ describe("lunoraSolutionFinder docs link", () => {
         expect(solution?.body).toBe("use .first()\n\n**Docs:** <https://lunora.sh/docs/errors#not_unique>");
     });
 
+    it("keeps a class-based user finder's prototype priority, so it still outranks Lunora's fix", async () => {
+        expect.assertions(2);
+
+        class CustomFinder {
+            readonly #fix = "custom fix";
+
+            readonly #label = "custom";
+
+            readonly #rank = 200;
+
+            public get name(): string {
+                return this.#label;
+            }
+
+            public get priority(): number {
+                return this.#rank;
+            }
+
+            public handle(): Promise<Solution> {
+                return Promise.resolve({ body: this.#fix });
+            }
+        }
+
+        const resolved = resolveOverlayOption({ solutionFinders: [new CustomFinder()] });
+        const finders = resolved === false ? [] : (resolved.solutionFinders ?? []);
+        const harness = createOverlayHarness(finders);
+
+        harness.throwError(harness.newClient(), { message: 'unique constraint violation on "todos"', name: "LunoraError" });
+
+        const [solution] = await harness.settle();
+
+        expect(finders.at(-1)).toMatchObject({ name: "custom", priority: 200 });
+        expect(solution?.body).toBe("custom fix");
+    });
+
     it("appends the docs link under a matched codegen solution", async () => {
         expect.assertions(2);
 

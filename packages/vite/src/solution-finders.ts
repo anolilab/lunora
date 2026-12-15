@@ -40,7 +40,6 @@ interface NormalizedError {
  */
 const withDocumentationLink = (finder: SolutionFinder): SolutionFinder => {
     return {
-        ...finder,
         handle: async (error: NormalizedError, file) => {
             // A plain-JS finder may answer synchronously, which the overlay's own `await` accepts too.
             const solution = await finder.handle(error, file);
@@ -49,6 +48,14 @@ const withDocumentationLink = (finder: SolutionFinder): SolutionFinder => {
             return solution === undefined || documentationUrl === undefined
                 ? solution
                 : { ...solution, body: `${solution.body}\n\n**Docs:** <${documentationUrl}>` };
+        },
+        // Read through rather than copied: a class-based finder's `name` and `priority` can be
+        // prototype getters, which a spread drops, and the overlay sorts on `priority`.
+        get name() {
+            return finder.name;
+        },
+        get priority() {
+            return finder.priority;
         },
     };
 };
