@@ -48,7 +48,8 @@ interface ProcedureAccessExplanation {
     /**
      * One explanation per `rls()` step a request runs, in chain order. A read runs every step; a write
      * runs the steps after the chain's last mask() first and stops at the first that denies, as a
-     * request does. Empty when the `.rls("required")` guard refuses the operation before any policy runs.
+     * request does. When the `.rls("required")` guard refuses the operation, only the steps that ran
+     * before it: none, except an insert's steps after a mask(), which judge the row first.
      */
     readonly steps: ReadonlyArray<AccessExplanation>;
 }
@@ -103,6 +104,16 @@ const guardRefusal = (
         : undefined;
 };
 
+/** The `.rls("required")` guard's refusal, after the `steps` that ran before the operation reached it. */
+const guardDenial = (input: ExplainProcedureAccessInput, refusal: string, steps: ReadonlyArray<AccessExplanation>): ProcedureAccessExplanation => {
+    return {
+        allowed: false,
+        decision: "deny",
+        reason: `table "${input.table}" requires RLS (the schema is .rls("required") and the table is not .public()), and ${refusal}, so ctx.db refuses the ${input.operation} with RLS_REQUIRED`,
+        steps,
+    };
+};
+
 /**
  * Explain each step and AND them: one denial denies, the filters of the steps that
  * filter all apply, and only a chain whose every step allows allows.
@@ -126,19 +137,18 @@ const explainRlsSteps = (
     const wrappers = wrappersOf(layers, input);
     const refusal = rlsRequired === true ? guardRefusal(steps, input, wrappers) : undefined;
 
-    if (refusal !== undefined) {
-        return {
-            allowed: false,
-            decision: "deny",
-            reason: `table "${input.table}" requires RLS (the schema is .rls("required") and the table is not .public()), and ${refusal}, so ctx.db refuses the ${input.operation} with RLS_REQUIRED`,
-            steps: [],
-        };
+    // An insert reaches the guard only once the wrappers outside the innermost one have judged the row
+    // against their own policies, so their denial comes first. Every other operation reads through the
+    // innermost wrapper before any outer policy runs.
+    if (refusal !== undefined && input.operation !== "insert") {
+        return guardDenial(input, refusal, []);
     }
 
     // A request's read computes every step's read filter, so a later policy that throws fails the read
     // even after an earlier step admitted no row. A write is checked by the outermost wrapper first, each
     // wrapper's steps in chain order, and stops at the first denial.
-    const order = input.operation === "read" ? steps.map((_, index) => index) : wrappers.toReversed().flat();
+    const writeWrappers = refusal === undefined ? wrappers : wrappers.slice(1);
+    const order = input.operation === "read" ? steps.map((_, index) => index) : writeWrappers.toReversed().flat();
     const explained: { explanation: AccessExplanation; index: number }[] = [];
 
     for (const index of order) {
@@ -162,6 +172,10 @@ const explainRlsSteps = (
 
     if (denied !== undefined) {
         return { allowed: false, decision: "deny", reason: reasonOf(denied), steps: stepExplanations };
+    }
+
+    if (refusal !== undefined) {
+        return guardDenial(input, refusal, stepExplanations);
     }
 
     const filtering = explained.filter(({ explanation }) => explanation.decision === "filter");

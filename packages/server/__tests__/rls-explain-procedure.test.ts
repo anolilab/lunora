@@ -224,6 +224,24 @@ describe("explainProcedureAccess", () => {
         expect(explainProcedureAccess(procedure(definePolicies([anyUpdate, anyRead])), update).decision).toBe("allow");
     });
 
+    it('reports the denial of an insert policy after a mask() before the .rls("required") guard it never reaches', () => {
+        expect.assertions(3);
+
+        const notesRead = definePolicy({ on: "read", table: "notes", when: () => true });
+        const procedure = (outer: Parameters<typeof rls>[0]): never =>
+            (builders.query as unknown as Chain)
+                .use(rls(definePolicies([notesRead])))
+                .use(mask({ docs: { ownerId: "redact" } } as never))
+                .use(rls(outer))
+                .query(() => null) as never;
+        const insert = { identity: { userId: "ada" }, operation: "insert" as const, rlsRequired: true, row: {}, table: "docs" };
+        const denied = explainProcedureAccess(procedure(definePolicies([neverInsert])), insert);
+
+        expect(denied.reason).toMatch(/^rls\(\) step 2 of 2: /u);
+        expect(denied.steps).toHaveLength(1);
+        expect(explainProcedureAccess(procedure(definePolicies([signedInInsert])), insert).reason).toMatch(/RLS_REQUIRED/u);
+    });
+
     it("hoists the same explainer onto fn.rls for transports that cannot import @lunora/server", () => {
         expect.assertions(1);
 
