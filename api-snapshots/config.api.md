@@ -580,6 +580,7 @@ type DevServerPhase = "launching" | "ready" | "starting";
 interface DevServerState {
     background?: boolean;
     exitedAt?: string;
+    externalSql?: string[];
     launcherPid?: number;
     logFile?: string;
     mode: DevServerMode;
@@ -2799,6 +2800,17 @@ interface ExportGap {
 }
 ```
 
+### `ExternalSqlOptions` (interface)
+
+```ts
+interface ExternalSqlOptions {
+    configPath: string | undefined;
+    env?: NodeJS.ProcessEnv;
+    environment?: string;
+    remoteProxy?: boolean;
+}
+```
+
 ### `GLOBAL_FETCH_STRICTLY_PUBLIC_FLAG` (const)
 
 ```ts
@@ -3666,6 +3678,12 @@ const detectCloudflareCliConfig: (projectRoot: string) => CloudflareCliConfigFin
 const emitProjectAssetHeaders: (input: ProjectAssetHeadersInput, logger: AssetHeadersLogger) => ProjectAssetHeadersOutcome;
 ```
 
+### `externalSqlBindings` (const)
+
+```ts
+const externalSqlBindings: (options: ExternalSqlOptions) => string[] | undefined;
+```
+
 ### `findWranglerFile` (const)
 
 ```ts
@@ -3690,6 +3708,12 @@ const injectRemoteFlags: (text: string, plans: ReadonlyArray<RemoteBindingPlan>)
 const isCacheEnabled: (parsed: WranglerCacheShape | null | undefined) => boolean;
 ```
 
+### `isLocalConnectionString` (const)
+
+```ts
+const isLocalConnectionString: (value: string) => boolean;
+```
+
 ### `isOwnedStudioAssets` (const)
 
 ```ts
@@ -3700,12 +3724,6 @@ const isOwnedStudioAssets: (assets: unknown) => boolean;
 
 ```ts
 const isRemoteEnvEnabled: (value: string | undefined) => boolean;
-```
-
-### `liveRemoteD1Bindings` (const)
-
-```ts
-const liveRemoteD1Bindings: (projectRoot: string) => string[];
 ```
 
 ### `materializeDevWranglerConfig` (const)
