@@ -1,3 +1,7 @@
+## @lunora/testing [1.0.0-alpha.347](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.346...@lunora/testing@1.0.0-alpha.347) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
 ## @lunora/testing [1.0.0-alpha.346](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.345...@lunora/testing@1.0.0-alpha.346) (2026-12-06)
 
 - fix(server): judge write policies on the row the store writes (#1865)

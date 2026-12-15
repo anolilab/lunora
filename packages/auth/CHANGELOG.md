@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.293](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.292...@lunora/auth@1.0.0-alpha.293) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
 ## @lunora/auth [1.0.0-alpha.292](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.291...@lunora/auth@1.0.0-alpha.292) (2026-12-04)
 
 - feat(payment)!: gate the dev provider on the shared dev rule (#1841)
