@@ -225,21 +225,44 @@ const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandDa
     return { tables: tables.join(",") };
 };
 
+/** One snapshot line as a record (a blank line is an empty one), or `undefined` when it is not a JSON object. */
+const parseRecord = (line: string): { table?: unknown } | undefined => {
+    if (line.trim() === "") {
+        return {};
+    }
+
+    try {
+        const parsed = JSON.parse(line) as unknown;
+
+        return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : undefined;
+    } catch {
+        return undefined;
+    }
+};
+
 /**
- * The first table in the snapshot that pull did not ask for, or a reserved section (`$kv`, `$auth`): the export
- * request names its tables and no section, but the replace import trusts whatever the file holds, so a deployed
- * worker that ignores the request (an older version, say) must not get to overwrite or prune any other table.
+ * What the snapshot holds that pull did not ask for: the first table outside the request, or a reserved section
+ * (`$kv`, `$auth`). The export request names its tables and no section, but the replace import trusts whatever the
+ * file holds, so a deployed worker that ignores the request (an older version, say) must not get to overwrite or prune
+ * any other table. A line that is not a record is named by its number, as the importer would.
  */
-const unrequestedTable = async (snapshot: string, tables: string): Promise<string | undefined> => {
+const unrequestedContent = async (snapshot: string, tables: string): Promise<string | undefined> => {
     const requested = new Set(tables.split(",").map((entry) => entry.trim()));
     const lines = createInterface({ crlfDelay: Number.POSITIVE_INFINITY, input: createReadStream(snapshot, "utf8") });
+    let number = 0;
 
     try {
         for await (const line of lines) {
-            const { table } = (line.trim() === "" ? {} : JSON.parse(line)) as { table?: unknown };
+            number += 1;
 
-            if (typeof table === "string" && (table.startsWith("$") || !requested.has(table))) {
-                return table;
+            const record = parseRecord(line);
+
+            if (record === undefined) {
+                return `line ${String(number)}, which is not a JSON record`;
+            }
+
+            if (typeof record.table === "string" && (record.table.startsWith("$") || !requested.has(record.table))) {
+                return `rows of ${record.table}, which pull did not ask for`;
             }
         }
     } finally {
@@ -321,14 +344,10 @@ const exportSnapshot = async (
         return { code: exported.code, error: exported.error ?? `pull: reading ${from} failed` };
     }
 
-    const unrequested = await unrequestedTable(snapshot, tables);
+    const unrequested = await unrequestedContent(snapshot, tables);
 
     if (unrequested !== undefined) {
-        return fail(
-            options.logger,
-            EXIT_CODE.FAILURE,
-            `pull: the ${from} export holds rows of ${unrequested}, which pull did not ask for; nothing was written locally`,
-        );
+        return fail(options.logger, EXIT_CODE.FAILURE, `pull: the ${from} export holds ${unrequested}; nothing was written locally`);
     }
 
     return { rows: exported.rows };

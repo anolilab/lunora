@@ -423,6 +423,25 @@ export default defineSchema({
         expect(workers.ids(LOCAL, "posts")).toStrictEqual(["p1"]);
     });
 
+    it.each(["{oops", "null"])("names the line of an export record that is not a JSON object (%s), and writes nothing", async (bad) => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const body = `${JSON.stringify({ doc: { _id: "u1", name: "deployed" }, table: "users" })}\n${bad}\n${exportEndLine(2)}`;
+        const fetchImpl: StreamingFetchLike = async (url, init) =>
+            new URL(url).origin === DEPLOYED
+                ? { body: stream(body), json: async () => undefined, ok: true, status: 200, text: async () => "" }
+                : workers.fetchImpl(url, init);
+        const { lines, logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl, from: "production", logger, tables: "users", yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.FAILURE);
+        expect(lines.join("\n")).toMatch(/export holds line 2, which is not a JSON record/u);
+        expect(workers.seen.filter((request) => new URL(request.url).origin === LOCAL)).toHaveLength(0);
+    });
+
     it("refuses to guess the tables when the project has no schema to read", async () => {
         expect.assertions(2);
 
