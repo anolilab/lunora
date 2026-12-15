@@ -390,6 +390,27 @@ describe("explainProcedureAccess", () => {
         });
     });
 
+    it("lets a deeply nested filter through a mask() that masks no column, as the mask skips its check", () => {
+        expect.assertions(2);
+
+        let deep: Record<string, unknown> = { ownerId: "ada" };
+
+        for (let level = 0; level < 70; level += 1) {
+            deep = { NOT: deep };
+        }
+
+        const deepRead = definePolicy({ on: "read", table: "docs", when: () => deep as never });
+        const procedure = (builders.query as unknown as Chain)
+            .use(rls(definePolicies([definePolicy({ on: "read", table: "docs", when: () => true })])))
+            .use(mask({}))
+            .use(rls(definePolicies([deepRead])))
+            .query(() => null) as never;
+        const explanation = explainProcedureAccess(procedure, { identity: { userId: "ada" }, operation: "read", table: "docs" });
+
+        expect(explanation.decision).toBe("filter");
+        expect(explanation.reason).not.toMatch(/MASK_UNSUPPORTED/u);
+    });
+
     it("reads the masked columns off a middleware that carries only a mask tag", () => {
         expect.assertions(1);
 

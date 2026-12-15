@@ -100,7 +100,8 @@ const wrappersOf = (
 
 /** The mask's refusal of a read filter, as the live mask words it, or `undefined` when it lets the filter through. */
 const maskRefusal = (where: WhereInput | undefined, scope: MaskScope | undefined, table: string): string | undefined => {
-    if (scope === undefined) {
+    // A mask that masks no column skips its where check entirely, the depth limit included.
+    if (scope === undefined || scope.anywhere.size === 0) {
         return undefined;
     }
 
