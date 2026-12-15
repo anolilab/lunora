@@ -50,7 +50,7 @@ import type { ReadinessProbe } from "../../util/dev-probe";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import { forceJsonLogging } from "../../util/logger";
-import { describePulledSnapshot, readPulledSnapshot } from "../../util/pulled-snapshot";
+import { describePulledSnapshots, readPulledSnapshots } from "../../util/pulled-snapshot";
 import type { StudioServerHandle } from "../../util/studio-server";
 import { startStudioServer } from "../../util/studio-server";
 import { createTuiConfirm } from "../../util/tui-prompts";
@@ -116,10 +116,10 @@ const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUr
         logger.warn(`  ➜  ${describeWithheld(binding)}`);
     }
 
-    const pulled = readPulledSnapshot(cwd);
+    const pulled = readPulledSnapshots(cwd);
 
-    if (pulled !== undefined) {
-        logger.warn(`  ➜  Data:       ${describePulledSnapshot(pulled)}`);
+    if (pulled.length > 0) {
+        logger.warn(`  ➜  Data:       ${describePulledSnapshots(pulled)}`);
     }
 
     logger.info("");

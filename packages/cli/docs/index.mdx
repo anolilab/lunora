@@ -1957,8 +1957,10 @@ local worker as `lunora import --mode replace`. That decides what you get:
 The deployed worker's admin token comes from `--token` or `LUNORA_ADMIN_TOKEN`;
 the local worker's comes from `.dev.vars`, so the deployed token is never sent
 to it. The snapshot is staged in a private temp directory and deleted when the
-run ends. Afterwards `lunora dev` prints which environment the local data came
-from and when, until `lunora reset` clears it.
+run ends. Afterwards `lunora dev` prints which environments the local data came
+from and when, until `lunora reset` clears it: every source a pull has written
+stays listed (a `--tables` pull leaves the other tables as they were), and a
+pull that failed or was interrupted part-way is marked incomplete.
 
 ### `lunora backup`
 

@@ -300,6 +300,8 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
 
         logger.info(`pull: replacing the local rows of the pulled tables at ${target} with the ${from} snapshot`);
 
+        const record = { from, pulledAt: new Date().toISOString(), rows: exported.rows, source: source.baseUrl };
+
         const imported = await runImportCommand({
             confirm: options.confirm,
             cwd,
@@ -309,6 +311,10 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
             format: options.format,
             logger,
             mode: "replace",
+            // Batches land one by one, so a failed or interrupted import can leave part of the snapshot behind.
+            onWriteStart: () => {
+                writePulledSnapshot(cwd, { ...record, incomplete: true });
+            },
             token: targetToken,
             url: target,
             yes: options.yes,
@@ -329,8 +335,8 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
         };
 
         if (options.dryRun !== true) {
-            writePulledSnapshot(cwd, { from, pulledAt: new Date().toISOString(), rows: exported.rows, source: source.baseUrl });
-            logger.success(`pull: local data is now a snapshot of ${from} (${String(exported.rows)} rows); writes stay local`);
+            writePulledSnapshot(cwd, record);
+            logger.success(`pull: the pulled tables now hold a snapshot of ${from} (${String(exported.rows)} rows)`);
         }
 
         return { code: 0, data };

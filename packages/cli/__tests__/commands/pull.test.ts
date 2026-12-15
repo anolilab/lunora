@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,12 +10,13 @@ import { runPullCommand } from "../../src/commands/data-transfer/pull";
 import { runResetCommand } from "../../src/commands/reset/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
-import { describePulledSnapshot, PULLED_SNAPSHOT_FILE } from "../../src/util/pulled-snapshot";
+import { describePulledSnapshots, PULLED_SNAPSHOT_FILE, readPulledSnapshots } from "../../src/util/pulled-snapshot";
 
 type Doc = Record<string, unknown> & { _id: string };
 
 const DEPLOYED = "https://app.example.workers.dev";
 const LOCAL = "http://localhost:8787";
+const STAGING = "https://staging.example.workers.dev";
 const LOCAL_TOKEN = "local-token";
 
 const stream = (text: string): ReadableStream<Uint8Array> =>
@@ -99,7 +100,7 @@ const importInto = (stored: Store, searchParams: URLSearchParams, body: string):
 const fakeWorkers = (deployed: Record<string, Doc[]>, local: Record<string, Doc[]>) => {
     const toStore = (rows: Record<string, Doc[]>): Store =>
         new Map(Object.entries(rows).map(([table, docs]) => [table, new Map(docs.map((doc) => [doc._id, doc]))]));
-    const stores: Record<string, Store | undefined> = { [DEPLOYED]: toStore(deployed), [LOCAL]: toStore(local) };
+    const stores: Record<string, Store | undefined> = { [DEPLOYED]: toStore(deployed), [LOCAL]: toStore(local), [STAGING]: toStore(deployed) };
     const seen: SeenRequest[] = [];
 
     const fetchImpl: StreamingFetchLike = async (url, init) => {
@@ -286,7 +287,7 @@ describe("lunora pull", () => {
         // `replace` touches only the tables the snapshot carries.
         expect(workers.ids(LOCAL, "posts")).toStrictEqual(["p1"]);
         expect(workers.ids(DEPLOYED, "users")).toStrictEqual(["u1", "u3"]);
-        expect(JSON.parse(readFileSync(join(cwd, PULLED_SNAPSHOT_FILE), "utf8"))).toMatchObject({ from: "staging", rows: 2, source: DEPLOYED });
+        expect(readPulledSnapshots(cwd)).toStrictEqual([{ from: "staging", pulledAt: expect.any(String), rows: 2, source: DEPLOYED }]);
     });
 
     it("leaves the auth tables a schema declares out of the export, unless --tables names one", async () => {
@@ -481,9 +482,62 @@ describe("lunora pull", () => {
         expect.assertions(1);
 
         // The session may run with --remote now, so the record of a past pull cannot say writes stay local.
-        expect(describePulledSnapshot({ from: "production", pulledAt: "2026-01-01T00:00:00.000Z", rows: 2, source: DEPLOYED })).toBe(
+        expect(describePulledSnapshots([{ from: "production", pulledAt: "2026-01-01T00:00:00.000Z", rows: 2, source: DEPLOYED }])).toBe(
             `snapshot of production (${DEPLOYED}), 2 rows pulled 2026-01-01T00:00:00.000Z`,
         );
+    });
+
+    it("keeps naming an earlier source after a --tables pull from another one", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+
+        await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, tables: "users", yes: true });
+        await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "staging", logger, tables: "posts", url: STAGING, yes: true });
+
+        // `posts` came from staging, but `users` still holds the production rows.
+        expect(readPulledSnapshots(cwd).map((snapshot) => snapshot.from)).toStrictEqual(["production", "staging"]);
+        expect(describePulledSnapshots(readPulledSnapshots(cwd))).toContain(`production (${DEPLOYED}), 2 rows pulled`);
+        expect(describePulledSnapshots(readPulledSnapshots(cwd))).toContain(`; staging (${STAGING}), 0 rows pulled`);
+    });
+
+    it("records a pull that failed part-way as incomplete, and none when nothing was written", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        // The local worker refuses the write pass, after the plan and the check went through.
+        const failing: StreamingFetchLike = async (url, init) => {
+            const { origin, pathname, searchParams } = new URL(url);
+
+            if (origin === LOCAL && pathname === "/_lunora/admin/import" && searchParams.get("onConflict") === "replace" && !searchParams.has("dryRun")) {
+                return {
+                    body: null,
+                    json: async () => {
+                        return { error: "boom" };
+                    },
+                    ok: false,
+                    status: 500,
+                    text: async () => "boom",
+                };
+            }
+
+            return workers.fetchImpl(url, init);
+        };
+        const { logger } = capture();
+
+        await runPullCommand({ confirm: async () => false, cwd, fetchImpl: failing, from: "production", logger });
+
+        expect(existsSync(join(cwd, PULLED_SNAPSHOT_FILE))).toBe(false);
+
+        const result = await runPullCommand({ cwd, fetchImpl: failing, from: "production", logger, yes: true });
+
+        expect(result.code).not.toBe(0);
+        expect(describePulledSnapshots(readPulledSnapshots(cwd))).toMatch(/production .*\(incomplete: the pull stopped part-way\)$/u);
     });
 
     it("lunora reset drops the snapshot record with the rows it describes", async () => {
