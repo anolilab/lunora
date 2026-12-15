@@ -38,6 +38,8 @@ interface RlsCommandOptions {
     claims?: string;
     /** Project root, so the running dev server's recorded URL can be found when `--url` is absent. */
     cwd?: string;
+    /** Positional arguments after the subcommand; any is a usage error. */
+    extraArguments?: ReadonlyArray<string>;
     fetchImpl?: FetchLike;
     format?: OutputFormat;
     functionPath?: string;
@@ -65,14 +67,17 @@ const rlsFailure = (logger: Logger, error: string, code: number): RlsCommandResu
     return { code, error };
 };
 
-/** Parse a JSON-object flag into `value`, or say why it is not one. */
+/**
+ * Parse a JSON-object flag into `value`, or say why it is not one. Wire-decoded, as the Studio's
+ * fields are, so a `v.bigint()` or `v.bytes()` column can be given in its tagged form.
+ */
 const parseObjectFlag = (name: string, raw: string | undefined): { error?: string; value?: Record<string, unknown> } => {
     if (raw === undefined) {
         return {};
     }
 
     try {
-        const parsed: unknown = JSON.parse(raw);
+        const parsed: unknown = decodeWire(JSON.parse(raw));
 
         if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
             return { value: parsed as Record<string, unknown> };
@@ -82,6 +87,23 @@ const parseObjectFlag = (name: string, raw: string | undefined): { error?: strin
     }
 
     return { error: `--${name} must be a JSON object` };
+};
+
+/** Why the invocation is malformed before any flag value is read, if it is. */
+const usageError = (options: RlsCommandOptions): string | undefined => {
+    if (options.extraArguments !== undefined && options.extraArguments.length > 0) {
+        return `rls: unexpected argument "${options.extraArguments.join(" ")}" after "${options.subcommand ?? ""}"`;
+    }
+
+    if (!RLS_SUBCOMMANDS.includes(options.subcommand as (typeof RLS_SUBCOMMANDS)[number])) {
+        return `rls: unknown subcommand "${options.subcommand ?? ""}" — expected ${RLS_SUBCOMMANDS.join(" | ")}`;
+    }
+
+    if (options.functionPath === undefined || options.table === undefined || options.operation === undefined) {
+        return "rls explain needs --function, --table and --operation";
+    }
+
+    return undefined;
 };
 
 /** The explanation as text: the verdict, its reason, and each step's policies by position. */
@@ -128,12 +150,10 @@ const errorText = (text: string): string => {
 const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResult> => {
     const { logger } = options;
 
-    if (!RLS_SUBCOMMANDS.includes(options.subcommand as (typeof RLS_SUBCOMMANDS)[number])) {
-        return rlsFailure(logger, `rls: unknown subcommand "${options.subcommand ?? ""}" — expected ${RLS_SUBCOMMANDS.join(" | ")}`, EXIT_CODE.USAGE);
-    }
+    const usage = usageError(options);
 
-    if (options.functionPath === undefined || options.table === undefined || options.operation === undefined) {
-        return rlsFailure(logger, "rls explain needs --function, --table and --operation", EXIT_CODE.USAGE);
+    if (usage !== undefined) {
+        return rlsFailure(logger, usage, EXIT_CODE.USAGE);
     }
 
     const parsed = {
@@ -188,7 +208,8 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
     let explanation: AccessExplanation | undefined;
 
     try {
-        explanation = decodeWire((JSON.parse(text) as { result?: unknown }).result) as AccessExplanation | undefined;
+        // Left wire-encoded: both outputs are JSON, where a decoded bigint throws and bytes lose their type.
+        explanation = (JSON.parse(text) as { result?: unknown }).result as AccessExplanation | undefined;
     } catch {
         return rlsFailure(logger, `rls explain failed: worker returned non-JSON: ${text}`, 1);
     }
@@ -209,6 +230,7 @@ const execute: CommandHandler<RlsOptions> = defineHandler<RlsOptions, AccessExpl
     const result = await runRlsCommand({
         claims: options.claims,
         cwd,
+        extraArguments: argument.slice(1),
         format,
         functionPath: options.function,
         logger,

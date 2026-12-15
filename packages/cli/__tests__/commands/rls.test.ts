@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { encodeWire } from "@lunora/wire";
+import { decodeWire, encodeWire } from "@lunora/wire";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { AccessExplanation, FetchLike } from "../../src/commands/rls/handler";
@@ -96,6 +96,54 @@ describe("runRlsCommand", () => {
 
         const calls: { body: unknown; url: string }[] = [];
         const result = await runRlsCommand({ ...baseOptions, cwd: workdir, fetchImpl: replyWith(200, {}, calls), logger: capturingLogger(), row: "[1]" });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(calls).toHaveLength(0);
+    });
+
+    it("prints and returns a bigint in a filter instead of throwing", async () => {
+        expect.assertions(3);
+
+        const lines: string[] = [];
+        const result = await runRlsCommand({
+            ...baseOptions,
+            cwd: workdir,
+            fetchImpl: replyWith(200, { result: encodeWire({ ...filtered, filter: { size: 5n } }) }, []),
+            logger: capturingLogger(lines),
+        });
+
+        expect(result.code).toBe(0);
+        expect(lines.join("\n")).toContain('reads are narrowed to: {"size":["$lunora.wire$","bigint","5"]}');
+        expect(JSON.stringify(result.explanation)).toContain('"bigint","5"');
+    });
+
+    it("sends a tagged --row value as the typed value, not as an array", async () => {
+        expect.assertions(1);
+
+        const calls: { body: unknown; url: string }[] = [];
+
+        await runRlsCommand({
+            ...baseOptions,
+            cwd: workdir,
+            fetchImpl: replyWith(200, { result: encodeWire(filtered) }, calls),
+            logger: capturingLogger(),
+            row: '{"size":["$lunora.wire$","bigint","5"]}',
+        });
+
+        expect(decodeWire((calls[0]?.body as { args: unknown }).args)).toMatchObject({ row: { size: 5n } });
+    });
+
+    it("refuses extra positional arguments before contacting the worker", async () => {
+        expect.assertions(2);
+
+        const calls: { body: unknown; url: string }[] = [];
+        const result = await runRlsCommand({
+            ...baseOptions,
+            cwd: workdir,
+            extraArguments: ["docs"],
+            fetchImpl: replyWith(200, {}, calls),
+            logger: capturingLogger(),
+        });
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
         expect(calls).toHaveLength(0);
