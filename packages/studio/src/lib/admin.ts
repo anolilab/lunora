@@ -581,8 +581,8 @@ export interface AccessExplanationResult {
     decision: "allow" | "deny" | "filter";
     filter?: unknown;
     reason: string;
-    /** One explanation per `.use(rls(...))` step, in chain order. */
-    steps: { decision: "allow" | "deny" | "filter"; evaluated: RlsPolicyEvaluation[]; reason: string }[];
+    /** One explanation per `.use(rls(...))` step a request runs, in chain order; `step` is its 1-based place in the chain. */
+    steps: { decision: "allow" | "deny" | "filter"; evaluated: RlsPolicyEvaluation[]; reason: string; step: number }[];
 }
 
 /** Payload of a `__lunora_admin__:rlsPolicies` call, mirroring `@lunora/do`'s `RlsPoliciesResult`. */

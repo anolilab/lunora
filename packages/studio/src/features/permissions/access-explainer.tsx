@@ -1,6 +1,6 @@
-import { decodeWire, encodeWire, isPlainObject } from "@lunora/wire";
+import { encodeWire } from "@lunora/wire";
 import type { ChangeEvent, ReactElement } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
@@ -12,9 +12,8 @@ import { useT } from "../../i18n/i18n-context";
 import type { AccessExplanationResult, RlsOperation } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { adminRef, errorMessage, fireAndForget } from "../../lib/internal";
-
-/** `restore` is `ctx.db.restore`, which the update policies gate on the current row only. */
-type ExplainOperation = RlsOperation | "restore";
+import type { ExplainField, ExplainOperation } from "./access-explainer-input";
+import { prepareExplain, verdictVariant } from "./access-explainer-input";
 
 const OPERATIONS: ReadonlyArray<ExplainOperation> = ["read", "insert", "update", "delete", "restore"];
 
@@ -33,66 +32,15 @@ interface AccessExplainerProps {
     readonly onCallerChange?: (caller: ExplainCaller) => void;
 }
 
-/**
- * A JSON-object field: `undefined` when blank, the object, or `null` when it is not one. Wire-decoded
- * like the probe's arguments, so a `v.bigint()` or `v.bytes()` column can be given in its tagged form.
- */
-const parseObject = (text: string): Record<string, unknown> | null | undefined => {
-    if (text.trim() === "") {
-        return undefined;
-    }
-
-    try {
-        const parsed: unknown = decodeWire(JSON.parse(text));
-
-        // A tag that decodes to a Date, Map or bytes is no object of fields: the worker refuses it too.
-        return isPlainObject(parsed) ? parsed : null;
-    } catch {
-        return null;
-    }
-};
-
-/**
- * The field an Explain lacks, with what to put there. The op refuses each of these too; checked here so
- * the form points at the field.
- */
-const missingInput = (
-    input: { claims: unknown; nextRow: unknown; operation: ExplainOperation; row: unknown; userId: string },
-    t: ReturnType<typeof useT>,
-): undefined | { field: string; message: string } => {
-    if (input.claims !== undefined && input.userId.trim() === "") {
-        return {
-            field: "ae-user",
-            message: t("Identity claims need a user id: enter the id of the user they belong to, or clear the claims for the anonymous caller."),
-        };
-    }
-
-    if (input.operation !== "read" && input.row === undefined) {
-        return { field: "ae-row", message: t("A write needs its row: the document an insert passes, or the current row.") };
-    }
-
-    return input.nextRow === undefined && input.operation === "update"
-        ? { field: "ae-next-row", message: t("An update also needs the row after the update.") }
-        : undefined;
-};
-
 /** What the form shows while its state belongs to a client it no longer has. */
-const NOTHING_SHOWN = { explanation: null, failure: null, invalid: [] as ReadonlyArray<string>, running: false };
-
-const verdictVariant = (verdict: string): "destructive" | "outline" | "secondary" => {
-    if (verdict === "deny") {
-        return "destructive";
-    }
-
-    return verdict === "allow" ? "secondary" : "outline";
-};
+const NOTHING_SHOWN = { explanation: null, failure: null, invalid: [] as ReadonlyArray<ExplainField>, running: false };
 
 const ExplanationView = ({ explanation }: { readonly explanation: AccessExplanationResult }): ReactElement => {
     const t = useT();
     const label = { allow: t("Allowed"), deny: t("Denied"), filter: t("Filtered") }[explanation.decision];
-    // A step has no identity but its place in the chain, which is fixed within one result.
-    const numberedSteps = explanation.steps.map((step, index) => {
-        return { number: String(index + 1), step };
+    // A write that stops early leaves out the steps it never ran, so each step carries its own place in the chain.
+    const numberedSteps = explanation.steps.map((step) => {
+        return { number: String(step.step), step };
     });
 
     return (
@@ -155,7 +103,7 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
     const [explanation, setExplanation] = useState<AccessExplanationResult | null>(null);
     const [failure, setFailure] = useState<null | string>(null);
     // The ids of the fields the last Explain refused.
-    const [invalid, setInvalid] = useState<ReadonlyArray<string>>([]);
+    const [invalid, setInvalid] = useState<ReadonlyArray<ExplainField>>([]);
     // The client the shown verdict, error and pending request belong to: an embedding Studio can swap
     // the client without remounting this form, and another deployment's verdict must not stay up.
     const [answeredBy, setAnsweredBy] = useState(client);
@@ -163,6 +111,9 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
     // A slower earlier request must not paint its answer over a later one.
     const requestSeq = useRef(0);
     const [seenClient, setSeenClient] = useState(client);
+    // Per instance, so two forms on one page never share a label, an alert or the field a refusal focuses.
+    const formId = useId();
+    const fieldId = (field: string): string => `${formId}-${field}`;
 
     // Back on a client it showed before, the form must not bring that client's old answer back.
     if (seenClient !== client) {
@@ -179,39 +130,16 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
     }, [client]);
 
     const explain = async (): Promise<void> => {
-        const claims = parseObject(claimsText);
-        const row = parseObject(rowText);
-        // Hidden and never sent for any other operation, so a draft left in it must not block them.
-        const nextRow = operation === "update" ? parseObject(nextRowText) : undefined;
-
-        const unparsed = [
-            { id: "ae-claims", label: t("Identity claims"), value: claims },
-            { id: "ae-row", label: t("Row"), value: row },
-            { id: "ae-next-row", label: t("Row after the update"), value: nextRow },
-        ].filter((field) => field.value === null);
+        const prepared = prepareExplain({ claimsText, functionPath, nextRowText, operation, rowText, table, userId }, t);
 
         // Marks the fields, points them at the alert and focuses the first, so the operator lands on it.
-        const refuse = (fields: ReadonlyArray<string>, message: string): void => {
-            setInvalid(fields);
+        if ("fields" in prepared) {
+            setInvalid(prepared.fields);
             setAnsweredBy(client);
             setExplanation(null);
-            setFailure(message);
-            document.querySelector<HTMLElement>(`#${fields[0] ?? ""}`)?.focus();
-        };
-
-        if (unparsed.length > 0) {
-            refuse(
-                unparsed.map((field) => field.id),
-                t("Not a JSON object: {fields}. Each must be a JSON object or left empty.", { fields: unparsed.map((field) => field.label).join(", ") }),
-            );
-
-            return;
-        }
-
-        const missing = missingInput({ claims, nextRow, operation, row, userId }, t);
-
-        if (missing !== undefined) {
-            refuse([missing.field], missing.message);
+            setFailure(prepared.message);
+            // eslint-disable-next-line unicorn/prefer-query-selector -- a useId id holds characters a CSS selector would need escaped
+            document.getElementById(fieldId(prepared.fields[0] ?? ""))?.focus();
 
             return;
         }
@@ -228,16 +156,7 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
 
         // No `finally`: React Compiler cannot memoize a component holding one.
         try {
-            const args = {
-                functionPath: functionPath.trim(),
-                operation,
-                table: table.trim(),
-                ...(userId.trim() === "" ? {} : { userId: userId.trim() }),
-                ...(claims === undefined ? {} : { identity: claims }),
-                ...(row === undefined ? {} : { row }),
-                ...(nextRow === undefined ? {} : { nextRow }),
-            };
-            const result = (await client.query(EXPLAIN_ACCESS, args)) as AccessExplanationResult;
+            const result = (await client.query(EXPLAIN_ACCESS, prepared.args)) as AccessExplanationResult;
 
             if (seq === requestSeq.current) {
                 setExplanation(result);
@@ -268,7 +187,7 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
     };
 
     // The alert names the fields it is about; each invalid field points at it.
-    const describedBy = (id: string): string | undefined => (shown.invalid.includes(id) ? "ae-error" : undefined);
+    const describedBy = (field: ExplainField): string | undefined => (shown.invalid.includes(field) ? fieldId("error") : undefined);
 
     const onUserId = (event: ChangeEvent<HTMLInputElement>): void => {
         onText(setUserId, event);
@@ -284,11 +203,11 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
         <div className="flex flex-col gap-3" data-testid="lunora-access-explainer">
             <div className="grid grid-cols-1 gap-3 rounded-md border border-border p-3 md:grid-cols-3">
                 <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="ae-function">{t("Procedure")}</Label>
+                    <Label htmlFor={fieldId("function")}>{t("Procedure")}</Label>
                     <Input
                         className="font-mono text-xs"
                         data-testid="ae-function"
-                        id="ae-function"
+                        id={fieldId("function")}
                         onChange={(event) => {
                             onText(setFunctionPath, event);
                         }}
@@ -297,11 +216,11 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                     />
                 </div>
                 <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="ae-table">{t("Table")}</Label>
+                    <Label htmlFor={fieldId("table")}>{t("Table")}</Label>
                     <Input
                         className="font-mono text-xs"
                         data-testid="ae-table"
-                        id="ae-table"
+                        id={fieldId("table")}
                         onChange={(event) => {
                             onText(setTable, event);
                         }}
@@ -309,11 +228,11 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                     />
                 </div>
                 <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="ae-operation">{t("Operation")}</Label>
+                    <Label htmlFor={fieldId("operation")}>{t("Operation")}</Label>
                     <select
                         className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
                         data-testid="ae-operation"
-                        id="ae-operation"
+                        id={fieldId("operation")}
                         onChange={(event) => {
                             invalidate();
                             setOperation(event.target.value as ExplainOperation);
@@ -328,39 +247,39 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                     </select>
                 </div>
                 <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="ae-user">{t("User id")}</Label>
+                    <Label htmlFor={fieldId("user")}>{t("User id")}</Label>
                     <Input
-                        aria-describedby={describedBy("ae-user")}
-                        aria-invalid={shown.invalid.includes("ae-user")}
+                        aria-describedby={describedBy("user")}
+                        aria-invalid={shown.invalid.includes("user")}
                         className="font-mono text-xs"
                         data-testid="ae-user"
-                        id="ae-user"
+                        id={fieldId("user")}
                         onChange={onUserId}
                         placeholder={t("Empty for the anonymous caller")}
                         value={userId}
                     />
                 </div>
                 <div className="flex flex-col gap-1.5 md:col-span-2">
-                    <Label htmlFor="ae-claims">{t("Identity claims (JSON)")}</Label>
+                    <Label htmlFor={fieldId("claims")}>{t("Identity claims (JSON)")}</Label>
                     <Textarea
-                        aria-describedby={describedBy("ae-claims")}
-                        aria-invalid={shown.invalid.includes("ae-claims")}
+                        aria-describedby={describedBy("claims")}
+                        aria-invalid={shown.invalid.includes("claims")}
                         className="font-mono text-xs"
                         data-testid="ae-claims"
-                        id="ae-claims"
+                        id={fieldId("claims")}
                         onChange={onClaims}
                         placeholder='{"roles":["admin"]}'
                         value={claimsText}
                     />
                 </div>
                 <div className="flex flex-col gap-1.5 md:col-span-3">
-                    <Label htmlFor="ae-row">{operation === "read" ? t("Row (JSON, optional)") : t("Row (JSON, required)")}</Label>
+                    <Label htmlFor={fieldId("row")}>{operation === "read" ? t("Row (JSON, optional)") : t("Row (JSON, required)")}</Label>
                     <Textarea
-                        aria-describedby={describedBy("ae-row")}
-                        aria-invalid={shown.invalid.includes("ae-row")}
+                        aria-describedby={describedBy("row")}
+                        aria-invalid={shown.invalid.includes("row")}
                         className="font-mono text-xs"
                         data-testid="ae-row"
-                        id="ae-row"
+                        id={fieldId("row")}
                         onChange={(event) => {
                             onText(setRowText, event);
                         }}
@@ -370,13 +289,13 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                 </div>
                 {operation === "update" && (
                     <div className="flex flex-col gap-1.5 md:col-span-3">
-                        <Label htmlFor="ae-next-row">{t("Row after the update (JSON, required)")}</Label>
+                        <Label htmlFor={fieldId("next-row")}>{t("Row after the update (JSON, required)")}</Label>
                         <Textarea
-                            aria-describedby={describedBy("ae-next-row")}
-                            aria-invalid={shown.invalid.includes("ae-next-row")}
+                            aria-describedby={describedBy("next-row")}
+                            aria-invalid={shown.invalid.includes("next-row")}
                             className="font-mono text-xs"
                             data-testid="ae-next-row"
-                            id="ae-next-row"
+                            id={fieldId("next-row")}
                             onChange={(event) => {
                                 onText(setNextRowText, event);
                             }}
@@ -401,7 +320,7 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
             </div>
 
             {shown.failure !== null && (
-                <p className="text-sm text-destructive" data-testid="ae-error" id="ae-error" role="alert">
+                <p className="text-sm text-destructive" data-testid="ae-error" id={fieldId("error")} role="alert">
                     {shown.failure}
                 </p>
             )}

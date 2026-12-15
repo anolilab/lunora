@@ -20,6 +20,7 @@ const FILTERED: AccessExplanationResult = {
             decision: "filter",
             evaluated: [{ decision: { ownerId: "ada" }, index: 0, reason: "a predicate narrows the rows", verdict: "filter" }],
             reason: "reads are narrowed by the read policies",
+            step: 1,
         },
     ],
 };
@@ -53,6 +54,52 @@ const explainClient = (calls: unknown[], answer: () => unknown = () => FILTERED)
     });
 
 describe("accessExplainer", () => {
+    it("labels each step by its place in the chain, not by its place in the answer", async () => {
+        expect.assertions(2);
+
+        const partial: AccessExplanationResult = {
+            allowed: false,
+            decision: "deny",
+            reason: "rls() step 3 of 3: returned false",
+            steps: [
+                { decision: "allow", evaluated: [], reason: "no policy", step: 1 },
+                { decision: "deny", evaluated: [{ decision: false, index: 0, reason: "returned false", verdict: "deny" }], reason: "returned false", step: 3 },
+            ],
+        };
+
+        render(
+            <LunoraProvider client={explainClient([], () => partial).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:remove", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        const step = await screen.findByTestId("ae-step-3");
+
+        expect(step.textContent).toContain("rls() step 3");
+        expect(screen.queryByTestId("ae-step-2")).toBeNull();
+    });
+
+    it("focuses the refused field of its own form when two forms share a page", () => {
+        expect.assertions(2);
+
+        render(
+            <LunoraProvider client={explainClient([]).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        const second = screen.getAllByTestId("ae-claims")[1] as HTMLElement;
+
+        fireEvent.change(second, { target: { value: "not json" } });
+        fireEvent.click(screen.getAllByTestId("ae-run")[1] as HTMLElement);
+
+        expect(second.matches(":focus")).toBe(true);
+        expect(second.getAttribute("aria-describedby")).toBe(screen.getByTestId("ae-error").id);
+    });
+
     it("asks explainAccess for the caller it is given and shows the decision", async () => {
         expect.assertions(3);
 
