@@ -714,6 +714,7 @@ interface EnsureDevVariablesDeps {
     confirm: (message: string) => Promise<boolean>;
     cwd: string;
     info: (message: string) => void;
+    projectRoot?: string;
     randomHex?: (bytes: number) => string;
     warn?: (message: string) => void;
     yes?: boolean;
@@ -1670,6 +1671,7 @@ const execArgsFor: (manager: PackageManager, command: string, args: ReadonlyArra
 const fillDevSecrets: (deps: {
     cwd: string;
     info?: (message: string) => void;
+    projectRoot?: string;
     randomHex?: (bytes: number) => string;
     secretSources?: ReadonlyArray<string>;
 }) => FillDevSecretsResult;
@@ -4082,6 +4084,7 @@ interface StudioHtmlConfig {
 ```ts
 interface StudioMiddlewareOptions extends LocalEndpointContext {
     base?: string;
+    devVariablesDirectory?: string;
     isNonLoopbackBind: boolean;
     logger?: WarnLogger;
     projectRoot: string;
