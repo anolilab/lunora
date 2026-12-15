@@ -334,6 +334,28 @@ class TestSubscriptionRetry(unittest.TestCase):
 
         self.assertEqual(sent, [gone], "the next call writes what is still owed")
 
+    def test_an_interrupt_as_the_due_retries_are_taken_leaves_them_due(self):
+        client, sent, _errors, _unsubscribe = _open()
+        client._pending_retries["sub_1"] = 0.0
+        lock = _ReleaseHookedLock()
+        client._lock = lock
+
+        def interrupt() -> None:
+            # The release of the critical section that took the due retries, before any is written.
+            if "sub_1" not in client._pending_retries:
+                lock.after_release = None
+                raise KeyboardInterrupt
+
+        lock.after_release = interrupt
+        with self.assertRaises(KeyboardInterrupt):
+            client.retry_due_subscriptions(time.monotonic())
+        self.assertEqual(sent, [], "the interrupt lands before any retry is written")
+        self.assertIsNotNone(client.next_subscription_retry_at(), "the retry is still due")
+
+        client.retry_due_subscriptions(time.monotonic())
+
+        self.assertEqual(_subscribes(sent), [RETRY["retryFrame"]])
+
     def test_a_replacement_socket_retries_while_the_old_one_is_stuck_writing_what_it_owed(self):
         new_sent: list = []
         entered = threading.Event()

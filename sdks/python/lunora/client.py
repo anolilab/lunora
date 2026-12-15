@@ -1967,52 +1967,54 @@ class LunoraClient:
         # Made before the claim is published, so the ``finally`` that releases it is in place first and
         # releases only this call's claim.
         claim = object()
-        try:
-            with self._lock:
-                sender = self._send
-                attachment = self._attachment
-                # A call made while another writes what this socket owes (from its sender, or another
-                # thread) returns at once: the replies that write hears decide the due retries.
-                if sender is None or self._owed_flush_claimed(attachment, claim):
-                    return 0
-                current = time.monotonic() if now is None else now
-                flush = self._owed_flush_at is not None and self._owed_flush_at <= current
-                if flush:
-                    self._owed_flush_at = None
-                flush = flush and attachment is not None
-                if flush:
-                    self._owed_flush_claim = (attachment, claim)
-
-            # Before the due retries are taken: an owed write that raises a cancellation leaves them pending.
-            if flush and attachment is not None:
-                self._flush_owed(attachment)
-            with self._lock:
-                # An owed write's sender call may have closed the client or replaced the socket, whose
-                # retries and pacing are its own. A call that found no flush to make may have been
-                # overtaken by one now writing what is owed, whose replies decide the due retries.
-                if self._send is not sender or self._owed_flush_claimed(self._attachment, claim):
-                    return 0
-                due = {sub_id: deadline for sub_id, deadline in self._pending_retries.items() if deadline <= current}
-                for sub_id in due:
-                    del self._pending_retries[sub_id]
-                frames = []
-                for sub_id in due:
-                    sub = self._subs.get(sub_id)
-                    if sub is None:
-                        continue
-                    sub.acked = False
-                    sub.server_cursor = None
-                    sub.server_epoch = None
-                    frames.append(build_subscribe_frame(sub.id, sub.function_path, sub.args))
-        finally:
-            # Released only once the due retries are taken, so no other call takes them while the
-            # owed frames are written.
-            with self._lock:
-                if self._owed_flush_claim is not None and self._owed_flush_claim[1] is claim:
-                    self._owed_flush_claim = None
-
+        frames: list = []
+        due: dict = {}
         sent = 0
         try:
+            try:
+                with self._lock:
+                    sender = self._send
+                    attachment = self._attachment
+                    # A call made while another writes what this socket owes (from its sender, or another
+                    # thread) returns at once: the replies that write hears decide the due retries.
+                    if sender is None or self._owed_flush_claimed(attachment, claim):
+                        return 0
+                    current = time.monotonic() if now is None else now
+                    flush = self._owed_flush_at is not None and self._owed_flush_at <= current
+                    if flush:
+                        self._owed_flush_at = None
+                    flush = flush and attachment is not None
+                    if flush:
+                        self._owed_flush_claim = (attachment, claim)
+
+                # Before the due retries are taken: an owed write that raises a cancellation leaves them pending.
+                if flush and attachment is not None:
+                    self._flush_owed(attachment)
+                with self._lock:
+                    # An owed write's sender call may have closed the client or replaced the socket, whose
+                    # retries and pacing are its own. A call that found no flush to make may have been
+                    # overtaken by one now writing what is owed, whose replies decide the due retries.
+                    if self._send is not sender or self._owed_flush_claimed(self._attachment, claim):
+                        return 0
+                    due = {sub_id: deadline for sub_id, deadline in self._pending_retries.items() if deadline <= current}
+                    for sub_id in due:
+                        del self._pending_retries[sub_id]
+                    frames = []
+                    for sub_id in due:
+                        sub = self._subs.get(sub_id)
+                        if sub is None:
+                            continue
+                        sub.acked = False
+                        sub.server_cursor = None
+                        sub.server_epoch = None
+                        frames.append(build_subscribe_frame(sub.id, sub.function_path, sub.args))
+            finally:
+                # Released only once the due retries are taken, so no other call takes them while the
+                # owed frames are written.
+                with self._lock:
+                    if self._owed_flush_claim is not None and self._owed_flush_claim[1] is claim:
+                        self._owed_flush_claim = None
+            # Inside the handler below: an interrupt landing once the batch is taken puts it back too.
             for frame in frames:
                 sender(frame)
                 sent += 1

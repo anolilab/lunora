@@ -1670,6 +1670,32 @@ class TestSocketSession < Minitest::Test
     assert_empty sent.select { |frame| frame["type"] == "subscribe" }, "the newer hint defers the retry"
   end
 
+  # A Thread#raise pending as the due retries are taken lands once the handler that puts them back is
+  # installed, before any of them is written.
+  def test_an_interrupt_as_the_due_retries_are_taken_leaves_them_due
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    written = []
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(frame) { written << frame })
+    client.subscribe("messages:list", {}, ->(_value) {})
+    id = client.instance_variable_get(:@subscriptions).keys.first
+    client.instance_variable_get(:@pending_retries)[id] = 0.0
+    armed = true
+    interrupt_after(client, :take_due_retries, interrupted, lambda do |_batch|
+      fire = armed
+      armed = false
+      fire
+    end)
+    written.clear
+
+    assert_raises(interrupted) { client.retry_due_subscriptions(Lunora.monotonic_now) }
+    assert_empty written, "the interrupt lands before any retry is written"
+    refute_nil client.next_subscription_retry_at, "the retry is still due"
+    client.retry_due_subscriptions(Lunora.monotonic_now)
+
+    assert_equal [Lunora.build_subscribe_frame(id, "messages:list", {})], written
+  end
+
   def test_a_replacement_socket_retries_while_the_old_one_is_stuck_writing_what_it_owed
     retry_frames = fixture("ws-frames.json")["subscriptionRetry"]
     client = Lunora::Client.new("https://app.example", client_id: "client-test")

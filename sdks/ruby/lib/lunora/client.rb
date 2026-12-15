@@ -1116,46 +1116,53 @@ module Lunora
     # raised, which otherwise wait for the next frame sent on the socket.
     def retry_due_subscriptions(now = Lunora.monotonic_now)
       claim = Object.new
-      sender, generation, batch = Thread.handle_interrupt(Object => :never) do
-        claimed = @mutex.synchronize do
-          # A call made while another writes what this socket owes (from its sender, or another thread)
-          # returns at once: the replies that write hears decide the due retries.
-          next nil if @send.nil? || owed_flush_claimed?(@attachment, claim)
+      sender = generation = batch = nil
+      sent = unsent = 0
+      begin
+        Thread.handle_interrupt(Object => :never) do
+          claimed = @mutex.synchronize do
+            # A call made while another writes what this socket owes (from its sender, or another thread)
+            # returns at once: the replies that write hears decide the due retries.
+            next nil if @send.nil? || owed_flush_claimed?(@attachment, claim)
 
-          flush = @owed_flush_at && @owed_flush_at <= now
-          @owed_flush_at = nil if flush
-          @owed_flush_claim = [@attachment, claim] if flush && @attachment
-          [@send, @attach_generation, (@attachment if flush)]
+            flush = @owed_flush_at && @owed_flush_at <= now
+            @owed_flush_at = nil if flush
+            @owed_flush_claim = [@attachment, claim] if flush && @attachment
+            [@send, @attach_generation, (@attachment if flush)]
+          end
+          next if claimed.nil?
+
+          begin
+            # Before the due retries are taken: a reply handled while an owed frame is written (an ack,
+            # an applied frame, a terminal error or a newer hint) decides them, and an owed write that
+            # raises leaves them pending.
+            flush_owed(claimed[2]) if claimed[2]
+            sender = claimed[0]
+            generation = claimed[1]
+            # Held outside this block: an interrupt deferred until now lands as it exits, and the rescue
+            # below must find the batch to put it back.
+            batch = take_due_retries(generation, claim, now)
+          ensure
+            # Released only once the due retries are taken, so no other call takes them while the owed
+            # frames are written.
+            @mutex.synchronize { @owed_flush_claim = nil if @owed_flush_claim&.last.equal?(claim) }
+          end
         end
-        next if claimed.nil?
+        return 0 if batch.nil?
 
-        begin
-          # Before the due retries are taken: a reply handled while an owed frame is written (an ack,
-          # an applied frame, a terminal error or a newer hint) decides them, and an owed write that
-          # raises leaves them pending.
-          flush_owed(claimed[2]) if claimed[2]
-          [claimed[0], claimed[1], take_due_retries(claimed[1], claim, now)]
-        ensure
-          # Released only once the due retries are taken, so no other call takes them while the owed
-          # frames are written.
-          @mutex.synchronize { @owed_flush_claim = nil if @owed_flush_claim&.last.equal?(claim) }
-        end
-      end
-      return 0 if batch.nil?
+        batch.each_with_index do |(id, frame), index|
+          unsent = index
+          current, registered = @mutex.synchronize { [@attach_generation == generation, @subscriptions.key?(id)] }
+          break unless current
+          next unless registered
 
-      sent = 0
-      batch.each_with_index do |(id, frame), index|
-        current, registered = @mutex.synchronize { [@attach_generation == generation, @subscriptions.key?(id)] }
-        break unless current
-        next unless registered
-
-        begin
           sender.call(frame)
-        rescue Exception # rubocop:disable Lint/RescueException -- re-raised; an interrupted write ahead of the frame leaves it unsent too
-          restore_unsent_retries(batch.drop(index), generation, now)
-          raise
+          sent += 1
         end
-        sent += 1
+        unsent = batch.size
+      rescue Exception # rubocop:disable Lint/RescueException -- re-raised; an interrupted write ahead of the frame leaves it unsent too
+        restore_unsent_retries(batch.drop(unsent), generation, now) if batch
+        raise
       end
 
       # Pumped only now: a slot claimed before a write above raised would keep its
