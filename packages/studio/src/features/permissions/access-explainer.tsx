@@ -41,6 +41,19 @@ interface AccessExplainerProps {
 /** The field a deployment's refusal is about, by the refusal's code. */
 const REFUSED_FIELDS: Readonly<Record<string, ExplainField>> = { FUNCTION_NOT_FOUND: "function", UNKNOWN_TABLE: "table" };
 
+/** The form's fields as a matrix click or the page's kept draft starts them. */
+const draftOf = (initial: AccessExplainerProps["initial"]): ExplainDraft => {
+    return {
+        claims: initial?.claims ?? "",
+        functionPath: initial?.functionPath ?? "",
+        nextRow: initial?.nextRow ?? "",
+        operation: initial?.operation ?? "read",
+        row: initial?.row ?? "",
+        table: initial?.table ?? "",
+        userId: initial?.userId ?? "",
+    };
+};
+
 /** What the form shows while its state belongs to a client it no longer has. */
 const NOTHING_SHOWN = { explanation: null, failure: null, invalid: [] as ReadonlyArray<ExplainField>, running: false };
 
@@ -118,13 +131,10 @@ const Announcement = ({ explanation, running }: { readonly explanation: AccessEx
 export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps = {}): ReactElement => {
     const client = useStudioClient();
     const t = useT();
-    const [functionPath, setFunctionPath] = useState(initial?.functionPath ?? "");
-    const [table, setTable] = useState(initial?.table ?? "");
-    const [operation, setOperation] = useState<ExplainOperation>(initial?.operation ?? "read");
-    const [userId, setUserId] = useState(initial?.userId ?? "");
-    const [claimsText, setClaimsText] = useState(initial?.claims ?? "");
-    const [rowText, setRowText] = useState(initial?.row ?? "");
-    const [nextRowText, setNextRowText] = useState(initial?.nextRow ?? "");
+    const [draft, setDraft] = useState(() => draftOf(initial));
+    const { functionPath, table, userId } = draft;
+    // The select offers only these.
+    const operation = draft.operation as ExplainOperation;
     const [running, setRunning] = useState(false);
     const [explanation, setExplanation] = useState<AccessExplanationResult | null>(null);
     const [failure, setFailure] = useState<null | string>(null);
@@ -171,7 +181,10 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
     };
 
     const explain = async (): Promise<void> => {
-        const prepared = prepareExplain({ claimsText, functionPath, nextRowText, operation, rowText, table, userId }, t);
+        const prepared = prepareExplain(
+            { claimsText: draft.claims, functionPath, nextRowText: draft.nextRow, operation, rowText: draft.row, table, userId },
+            t,
+        );
 
         if ("fields" in prepared) {
             refuse(prepared.fields, prepared.message);
@@ -217,17 +230,13 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
         setRunning(false);
     };
 
-    const onEdit = (field: keyof ExplainDraft, set: (value: string) => void, value: string): void => {
-        invalidate();
-        set(value);
-        onDraftChange?.({ claims: claimsText, functionPath, nextRow: nextRowText, operation, row: rowText, table, userId, [field]: value });
-    };
+    const onEdit = (field: keyof ExplainDraft, event: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>): void => {
+        const next = { ...draft, [field]: event.target.value };
 
-    const onText =
-        (field: keyof ExplainDraft, set: (value: string) => void) =>
-        (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>): void => {
-            onEdit(field, set, event.target.value);
-        };
+        invalidate();
+        setDraft(next);
+        onDraftChange?.(next);
+    };
 
     // The alert names the fields it is about; each invalid field points at it.
     const describedBy = (field: ExplainField): string | undefined => (shown.invalid.includes(field) ? fieldId("error") : undefined);
@@ -243,7 +252,9 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
                         className="font-mono text-xs"
                         data-testid="ae-function"
                         id={fieldId("function")}
-                        onChange={onText("functionPath", setFunctionPath)}
+                        onChange={(event) => {
+                            onEdit("functionPath", event);
+                        }}
                         placeholder="documents:list"
                         value={functionPath}
                     />
@@ -256,7 +267,9 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
                         className="font-mono text-xs"
                         data-testid="ae-table"
                         id={fieldId("table")}
-                        onChange={onText("table", setTable)}
+                        onChange={(event) => {
+                            onEdit("table", event);
+                        }}
                         value={table}
                     />
                 </div>
@@ -267,13 +280,7 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
                         data-testid="ae-operation"
                         id={fieldId("operation")}
                         onChange={(event) => {
-                            onEdit(
-                                "operation",
-                                (value) => {
-                                    setOperation(value as ExplainOperation);
-                                },
-                                event.target.value,
-                            );
+                            onEdit("operation", event);
                         }}
                         value={operation}
                     >
@@ -292,7 +299,9 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
                         className="font-mono text-xs"
                         data-testid="ae-user"
                         id={fieldId("user")}
-                        onChange={onText("userId", setUserId)}
+                        onChange={(event) => {
+                            onEdit("userId", event);
+                        }}
                         placeholder={t("Empty for the anonymous caller")}
                         value={userId}
                     />
@@ -305,9 +314,11 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
                         className="font-mono text-xs"
                         data-testid="ae-claims"
                         id={fieldId("claims")}
-                        onChange={onText("claims", setClaimsText)}
+                        onChange={(event) => {
+                            onEdit("claims", event);
+                        }}
                         placeholder='{"roles":["admin"]}'
-                        value={claimsText}
+                        value={draft.claims}
                     />
                 </div>
                 <div className="flex flex-col gap-1.5 md:col-span-3">
@@ -318,9 +329,11 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
                         className="font-mono text-xs"
                         data-testid="ae-row"
                         id={fieldId("row")}
-                        onChange={onText("row", setRowText)}
+                        onChange={(event) => {
+                            onEdit("row", event);
+                        }}
                         required={operation !== "read"}
-                        value={rowText}
+                        value={draft.row}
                     />
                 </div>
                 {operation === "update" && (
@@ -332,9 +345,11 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
                             className="font-mono text-xs"
                             data-testid="ae-next-row"
                             id={fieldId("next-row")}
-                            onChange={onText("nextRow", setNextRowText)}
+                            onChange={(event) => {
+                                onEdit("nextRow", event);
+                            }}
                             required
-                            value={nextRowText}
+                            value={draft.nextRow}
                         />
                     </div>
                 )}
