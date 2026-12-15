@@ -86,6 +86,40 @@ describe("index", () => {
             expect(functions.includes('import * as lunora_messages_0 from "../messages.js"')).toBe(!expected);
         });
 
+        it("records the remote D1 binding of the temp config remote bindings inject, which the project's own declares local", async () => {
+            expect.assertions(1);
+
+            vi.stubEnv("LUNORA_REMOTE", "1");
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                JSON.stringify({ ...JSON.parse(VALID_WRANGLER), d1_databases: [{ binding: "DB", database_id: "db-id", database_name: "app" }] }),
+                "utf8",
+            );
+
+            const plugins = lunora({ overlay: false, projectRoot: workdir, validateWrangler: false });
+            const remote = plugins.find((plugin) => plugin.name === "lunora:remote-bindings");
+            const devState = plugins.find((plugin) => plugin.name === "lunora:dev-state");
+
+            (remote?.config as (this: unknown, config: object, env: object) => void).call(undefined, {}, { command: "serve", mode: "development" });
+
+            const server = {
+                config: { logger: { error: () => {}, warn: () => {} }, mode: "development", root: workdir },
+                httpServer: { address: () => undefined, once: () => {} },
+                printUrls: () => {},
+                resolvedUrls: { local: ["http://localhost:5173/"], network: [] },
+            };
+            const post = (devState?.configureServer as (this: unknown, server: object) => (() => void) | undefined).call(undefined, server);
+
+            post?.();
+            server.printUrls();
+
+            try {
+                expect(JSON.parse(readFileSync(join(workdir, ".lunora", "dev.json"), "utf8")).externalSql).toStrictEqual(["DB (D1)"]);
+            } finally {
+                (remote?.buildEnd as (this: unknown) => void).call(undefined);
+            }
+        });
+
         it("starts the local Hyperdrive database for a project that brings its own Cloudflare plugin too", () => {
             expect.assertions(2);
 
