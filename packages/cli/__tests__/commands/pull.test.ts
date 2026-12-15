@@ -195,6 +195,27 @@ describe("lunora pull", () => {
         expect(workers.seen).toHaveLength(0);
     });
 
+    it("recognises the production worker spelled with another host case or its default port", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+        const result = await runPullCommand({
+            cwd,
+            fetchImpl: workers.fetchImpl,
+            from: "staging",
+            logger,
+            url: "https://APP.example.workers.dev:443/",
+            yes: true,
+        });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(workers.seen).toHaveLength(0);
+        expect(lines.join("\n")).toMatch(/production worker/u);
+    });
+
     it("refuses a local --url as the source", async () => {
         expect.assertions(2);
 

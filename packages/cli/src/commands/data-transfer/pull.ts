@@ -71,11 +71,20 @@ const fail = (logger: Logger, code: number, error: string): CommandResult<PullCo
     return { code, error };
 };
 
+/** `URL` lowercases the host and drops a default port, as the request itself does, so two spellings of one worker match. */
+const canonicalUrl = (url: string): string => {
+    try {
+        return normalizeAdminBaseUrl(new URL(url).href);
+    } catch {
+        return normalizeAdminBaseUrl(url);
+    }
+};
+
 /** The production link's worker, when `url` is it, so a production URL cannot be pulled under another name. */
 const isLinkedProduction = (cwd: string, url: string): boolean => {
     const production = resolveProductionWorkerUrl({ cwd, prod: true });
 
-    return production !== undefined && normalizeAdminBaseUrl(production) === normalizeAdminBaseUrl(url);
+    return production !== undefined && canonicalUrl(production) === canonicalUrl(url);
 };
 
 const resolveSource = (options: PullCommandOptions, from: string): CommandResult<PullCommandData> | Source => {
