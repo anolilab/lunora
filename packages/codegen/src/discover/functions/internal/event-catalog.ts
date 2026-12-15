@@ -53,7 +53,10 @@ const catalogCallOf = (declaration: TsNode | undefined): CallExpression | undefi
             return expression;
         }
 
-        current = Node.isIdentifier(expression) ? expression.getSymbol()?.getValueDeclaration() : undefined;
+        // An imported binding is an alias with no value declaration of its own; its target has one.
+        const symbol = Node.isIdentifier(expression) ? expression.getSymbol() : undefined;
+
+        current = (symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol)?.getValueDeclaration();
     }
 
     return undefined;
