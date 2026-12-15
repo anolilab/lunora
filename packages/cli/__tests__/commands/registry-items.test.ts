@@ -486,6 +486,26 @@ describe("shipped registry items", () => {
         expect(renders.filter(({ fields }) => !/\bhtml\b/u.test(fields)).map(({ site }) => site)).toStrictEqual([]);
     });
 
+    it.each(["auth", "auth-emails", "auth-magic-link", "auth-otp", "mail"])(
+        "`%s` refuses an app pinned to a mail release without the localized templates it imports",
+        async (name) => {
+            expect.assertions(2);
+
+            writeFileSync(
+                join(workdir, "package.json"),
+                JSON.stringify({ dependencies: { "@lunora/mail": "1.0.0-alpha.144" }, name: "demo" }, undefined, 4),
+                "utf8",
+            );
+
+            const lines: string[] = [];
+            const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+            const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: [name], yes: true });
+
+            expect(result.code).toBe(1);
+            expect(lines.join("\n")).toContain("Update @lunora/mail to at least 1.0.0-alpha.145 first");
+        },
+    );
+
     it("`list` reads the catalog and reports every item", async () => {
         // eslint-disable-next-line vitest/prefer-expect-assertions -- one assertion per discovered item; data-driven, so not a literal
         expect.assertions(itemNames.length);
