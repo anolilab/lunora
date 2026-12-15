@@ -185,11 +185,25 @@ const createEvents = (
 
             validateArgs({ payload: definition.payload }, { payload });
 
+            // A copy taken now: inside a mutation the scheduler encodes the outbox record at
+            // the emit but hands the live call its args after the commit, so a payload the
+            // caller changed in between would reach listeners only when no replay was needed.
+            let snapshot: unknown;
+
+            try {
+                snapshot = structuredClone(payload);
+            } catch (error) {
+                throw new LunoraError(
+                    "INVALID_INPUT",
+                    `ctx.events.emit: the "${name}" payload holds a value no scheduled job can carry (${(error as Error).message})`,
+                );
+            }
+
             const paths = Object.hasOwn(listeners, name) ? listeners[name] : undefined;
 
             for (const path of paths ?? []) {
                 // eslint-disable-next-line no-await-in-loop -- sequential so a failed hand-off stops the rest, which is what the action-side contract documents
-                await scheduler.runAfter(0, path, { payload });
+                await scheduler.runAfter(0, path, { payload: snapshot });
             }
         },
     };

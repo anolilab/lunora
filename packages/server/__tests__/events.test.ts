@@ -97,6 +97,31 @@ describe(createEvents, () => {
         // @ts-expect-error -- `name` must be a string
         expectTypeOf(emitter.emit).toBeCallableWith("userSignedUp", { name: 1 });
     });
+
+    it("schedules the payload as it was at the emit, not as the caller changes it after", async () => {
+        expect.assertions(1);
+
+        const scheduler = recordingScheduler();
+        const payload = { name: "Ada" };
+
+        await createEvents(events, { userSignedUp: ["welcome:send"] }, scheduler).emit("userSignedUp", payload);
+        payload.name = "Grace";
+
+        expect(scheduler.calls).toStrictEqual([[0, "welcome:send", { payload: { name: "Ada" } }]]);
+    });
+
+    it("refuses, before scheduling anything, a payload a scheduled job cannot carry", async () => {
+        expect.assertions(2);
+
+        const scheduler = recordingScheduler();
+        const loose = defineEvents({ anything: v.any() });
+        const failure = createEvents(loose, { anything: ["audit:record"] }, scheduler)
+            .emit("anything", { notify: () => undefined })
+            .catch((error: unknown) => error);
+
+        await expect(failure).resolves.toMatchObject({ code: "INVALID_INPUT" });
+        expect(scheduler.calls).toStrictEqual([]);
+    });
 });
 
 describe(defineListener, () => {
