@@ -12,6 +12,8 @@ import type { LunoraMailOptions, Mailer, MailTransport, SendOptions, SendPayload
 
 const DEFAULT_SEND_TIMEOUT_MS = 60_000;
 
+const TEMPLATE_CONTENT_FIELDS = ["html", "react", "subject", "text"] as const;
+
 /** Render a template send into a plain one, so every check below sees the subject and body it produced. */
 const fromTemplate = async (options: SendOptions | TemplateSendOptions): Promise<SendOptions> => {
     if (options.template === undefined) {
@@ -19,9 +21,20 @@ const fromTemplate = async (options: SendOptions | TemplateSendOptions): Promise
     }
 
     const { locale, template, ...addressing } = options;
-    const { html, subject, text } = await template.render({ locale });
+    // The types forbid these beside a template, but a spread of an existing send's options or an untyped caller can
+    // still carry them, and `react` would fill a body part the template left out.
+    const carried: Readonly<Record<string, unknown>> = addressing;
 
-    return { ...addressing, html, subject, text };
+    if (TEMPLATE_CONTENT_FIELDS.some((field) => carried[field] !== undefined)) {
+        throw new MailSendError({
+            message: "@lunora/mail: a template renders its own subject and body — pass `subject`/`html`/`text`/`react` or `template`, not both",
+            retryable: false,
+        });
+    }
+
+    const rendered = await template.render({ locale });
+
+    return { ...addressing, html: rendered.html, subject: rendered.subject, text: rendered.text };
 };
 
 /** `setTimeout`'s largest delay: anything above it fires at once, failing every send as outcome-unknown. */
@@ -142,6 +155,11 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         // fields get. Validated here so both send() and queue() are covered.
         assertSafeHeaderValue("subject", options_.subject);
 
+        // Both providers refuse an empty subject, so refuse it here too, before dev capture or a queue accepts it.
+        if (options_.subject === "") {
+            throw new MailSendError({ message: "@lunora/mail: a message needs a non-empty `subject`", retryable: false });
+        }
+
         // Checked at enqueue too, so a key the provider would refuse never reaches the consumer.
         assertValidIdempotencyKey(options_.idempotencyKey);
 
@@ -217,8 +235,6 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
     };
 
     const queue: Mailer["queue"] = async (input) => {
-        const plain = await fromTemplate(input);
-
         if (!options.queue) {
             // Dev capture mode has no Queue binding, so a real enqueue is
             // impossible. Rather than throw (which would break any auth/registry
@@ -227,8 +243,8 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
             // studio inbox. Production paths always pass a real `queue` binding
             // and never hit this branch, so real-queue behavior is unchanged.
             if (isCaptureTransport(transport)) {
-                // Through `send()`, so the capture gets the same deadline and key as a real send.
-                await send(plain);
+                // Through `send()`, so the capture gets the same deadline and key as a real send, and a template renders once.
+                await send(input);
 
                 return { queued: true };
             }
@@ -240,6 +256,8 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         // cannot carry the raw `react` field. We render to html/text up
         // front and serialise only the rendered output — the consumer
         // pattern intentionally works on pre-rendered payloads.
+        // Rendered only once a binding exists, so a missing one is reported without running the template.
+        const plain = await fromTemplate(input);
         const payload = await buildPayload(plain);
 
         // Mint the idempotency key HERE, at enqueue time — never inside the

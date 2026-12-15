@@ -1,8 +1,10 @@
+import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { BUILT_IN_AUTH_EMAIL_LOCALIZATIONS, createAuthEmails, DEFAULT_AUTH_EMAIL_LOCALIZATION } from "../src/auth-emails";
 import createMailer from "../src/create-mailer";
-import type { MailTransport, SendPayload } from "../src/types";
+import type { PreparedEmail } from "../src/localize";
+import type { MailTransport, QueueLike, SendOptions, SendPayload, TemplateSendOptions } from "../src/types";
 
 const PLACEHOLDER = /\{\w+\}/gu;
 const tokens = (message: string): string[] => [...message.matchAll(PLACEHOLDER)].map(([token]) => token).toSorted((a, b) => a.localeCompare(b));
@@ -75,22 +77,22 @@ describe(createAuthEmails, () => {
     });
 });
 
-describe("a localized send", () => {
-    const capture = (): { sent: SendPayload[]; transport: MailTransport } => {
-        const sent: SendPayload[] = [];
+const capture = (): { sent: SendPayload[]; transport: MailTransport } => {
+    const sent: SendPayload[] = [];
 
-        return {
-            sent,
-            transport: {
-                send: vi.fn<MailTransport["send"]>(async (payload) => {
-                    sent.push(payload);
+    return {
+        sent,
+        transport: {
+            send: vi.fn<MailTransport["send"]>(async (payload) => {
+                sent.push(payload);
 
-                    return { id: "id" };
-                }),
-            },
-        };
+                return { id: "id" };
+            }),
+        },
     };
+};
 
+describe("a localized send", () => {
     it("renders the template in the send's locale", async () => {
         expect.assertions(1);
 
@@ -128,5 +130,65 @@ describe("a localized send", () => {
 
         expect(enqueued[0]).toMatchObject({ subject: "Ihr Einmalcode", text: expect.stringContaining("424242") });
         expect(enqueued[0]).not.toHaveProperty("template");
+    });
+});
+
+describe("a template send's guards", () => {
+    const textOnly = (subject = "Hi"): { render: ReturnType<typeof vi.fn<PreparedEmail["render"]>> } => {
+        return {
+            render: vi.fn<PreparedEmail["render"]>(async () => {
+                return { locale: "en", subject, text: "body" };
+            }),
+        };
+    };
+
+    it("refuses raw content carried in beside a template, without rendering the leftover component", async () => {
+        expect.assertions(3);
+
+        const { sent, transport } = capture();
+        const leftover = { react: createElement("p", null, "old body"), subject: "Old" } as unknown as Pick<TemplateSendOptions, "react" | "subject">;
+
+        await expect(createMailer({ from: "noreply@x.test", transport }).send({ ...leftover, template: textOnly(), to: "ada@x.dev" })).rejects.toThrow(
+            "not both",
+        );
+        await expect(
+            createMailer({ from: "noreply@x.test", transport }).send({ react: leftover.react, template: textOnly(), to: "ada@x.dev" }),
+        ).rejects.toThrow("not both");
+        expect(sent).toStrictEqual([]);
+    });
+
+    it("rejects spreading a plain send's options into a template send at compile time", async () => {
+        expect.assertions(1);
+
+        const plain: SendOptions = { react: createElement("p"), subject: "Old", to: "ada@x.dev" };
+        const mailer = createMailer({ from: "noreply@x.test", transport: capture().transport });
+
+        await expect(
+            // @ts-expect-error -- a template send takes no subject or body of its own
+            mailer.send({ ...plain, template: textOnly() }),
+        ).rejects.toThrow("not both");
+    });
+
+    it("reports a missing queue binding without rendering the template", async () => {
+        expect.assertions(2);
+
+        const template = textOnly();
+
+        await expect(createMailer({ from: "noreply@x.test", transport: capture().transport }).queue({ template, to: "ada@x.dev" })).rejects.toThrow(
+            "`queue` binding is required",
+        );
+        expect(template.render).not.toHaveBeenCalled();
+    });
+
+    it("refuses an empty rendered subject on send and on queue", async () => {
+        expect.assertions(3);
+
+        const { sent, transport } = capture();
+        const enqueue = vi.fn<QueueLike["send"]>(async () => undefined);
+        const mailer = createMailer({ from: "noreply@x.test", queue: { send: enqueue }, transport });
+
+        await expect(mailer.send({ template: textOnly(""), to: "ada@x.dev" })).rejects.toThrow("non-empty `subject`");
+        await expect(mailer.queue({ template: textOnly(""), to: "ada@x.dev" })).rejects.toThrow("non-empty `subject`");
+        expect([sent, enqueue.mock.calls]).toStrictEqual([[], []]);
     });
 });

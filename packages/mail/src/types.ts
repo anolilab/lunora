@@ -88,17 +88,23 @@ export interface SendOptions {
 /**
  * A send whose subject and body come from a localized template. It is rendered
  * before anything else happens, so `queue()` enqueues the rendered mail and the
- * consumer never needs the template.
+ * consumer never needs the template. The content fields are `never` so a spread of a
+ * plain send's options cannot carry a subject or body in beside the template.
  */
 export interface TemplateSendOptions extends Omit<SendOptions, "html" | "locale" | "react" | "subject" | "template" | "text"> {
+    html?: never;
+
     /**
      * BCP 47 tag to render in (`de-AT`, `de_AT`, `de`). Each string falls back
      * along `de-at` → `de` → the template's default locale, so an unknown or
      * omitted locale sends the default-locale mail.
      */
     locale?: string;
+    react?: never;
+    subject?: never;
     /** `template.with(vars)` — the variables are checked there, against the template. */
     template: PreparedEmail;
+    text?: never;
 }
 
 export interface LunoraMailOptions {
