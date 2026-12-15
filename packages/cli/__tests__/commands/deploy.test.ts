@@ -45,7 +45,7 @@ vi.mock("@lunora/codegen", async (importOriginal) => {
 /**
  * The fixture schema has a `.shardBy()` table, so codegen writes a shard registry and the
  * deploy requires its `LUNORA_RELAY_SECRET`. The fixture's `@lunora/notify` reads provider keys (VAPID, FCM) that only an
- * operator can set, and a deploy missing one now stops in a terminal too. Marking them all deployed keeps the missing-secret
+ * operator can set, and a deploy missing one stops in a terminal too. Marking them all deployed keeps the missing-secret
  * tests on the one secret they are about: the core admin token, which a terminal mints.
  */
 const REGISTRY_SECRET_DEPLOYED = ["LUNORA_RELAY_SECRET", "FCM_SERVICE_ACCOUNT", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"];

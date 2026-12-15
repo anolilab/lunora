@@ -3033,7 +3033,6 @@ describe("the auth keys an app reads", () => {
         await expect(authKeys()).resolves.toContain("AUTH_SECRET");
     });
 
-    // A wrong substitution drops a key the app needs, so anything ambiguous keeps the registry's name.
     it.each([
         ["two different names", "const a = { secret: env.ONE_SECRET }; const b = { secret: env.TWO_SECRET };"],
         ["a computed value", "const a = { secret: getSecret(env) };"],

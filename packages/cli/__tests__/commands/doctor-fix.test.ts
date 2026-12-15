@@ -110,11 +110,7 @@ describe("lunora doctor --fix", () => {
 
         vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
 
-        try {
-            await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
-        } finally {
-            vi.unstubAllEnvs();
-        }
+        await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
 
         expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toContain('"database_id": "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e"');
         expect(calls.filter((call) => call[0] === "d1")).toStrictEqual([]);
@@ -138,13 +134,7 @@ describe("lunora doctor --fix", () => {
 
         vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
 
-        let result: Awaited<ReturnType<typeof applyDoctorFixes>>;
-
-        try {
-            result = await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
-        } finally {
-            vi.unstubAllEnvs();
-        }
+        const result = await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
 
         expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toBe(config);
         expect(result.skipped.join("\n")).toContain("another environment");
@@ -169,13 +159,7 @@ describe("lunora doctor --fix", () => {
 
         vi.stubEnv("LUNORA_D1_ID_AUDIT_LOG", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
 
-        let result: Awaited<ReturnType<typeof applyDoctorFixes>>;
-
-        try {
-            result = await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
-        } finally {
-            vi.unstubAllEnvs();
-        }
+        const result = await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
 
         expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toBe(config);
         expect(result.skipped).toHaveLength(2);
@@ -203,13 +187,7 @@ describe("lunora doctor --fix", () => {
 
         vi.stubEnv("LUNORA_D1_ID_AUDIT_LOG", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
 
-        let result: Awaited<ReturnType<typeof applyDoctorFixes>>;
-
-        try {
-            result = await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
-        } finally {
-            vi.unstubAllEnvs();
-        }
+        const result = await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
 
         expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toBe(config);
         expect(result.skipped).toHaveLength(1);

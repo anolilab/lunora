@@ -564,7 +564,7 @@ describe("runDoctor", () => {
         expect(result.code).toBe(0);
     });
 
-    // What `lunora env doctor` checked, now part of the preflight: every finding is a warning, so the exit code only moves under --strict.
+    // `.dev.vars` against its example: every finding is a warning, so the exit code only moves under --strict.
     describe(".dev.vars against its example", () => {
         const codesOf = async (options: { env?: string; strict?: boolean } = {}): Promise<{ code: number; codes: string[] }> => {
             const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger, ...options });

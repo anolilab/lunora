@@ -441,8 +441,6 @@ const refuseUnconfirmedMints = (context: EnvContext): EnvCommandResult | undefin
 /** An optional key left empty: intended, so there is nothing to upload and nothing to flag. */
 const isEmptyOptional = (optional: ReadonlySet<string>, key: string, value: string): boolean => optional.has(key) && value.trim() === "";
 
-/** Arguments a POSIX shell passes through unchanged when left unquoted. */
-/** One word for a POSIX shell, so a name taken from the wrangler config pastes back as the single argument it is. */
 /** A name the wrangler config requires that the pushed file does not carry is not uploaded: say so, since the Worker throws on it. */
 const warnRequiredNotInFile = (context: EnvContext, declared: ReturnType<typeof readAppSecretDeclarations>, pushed: ReadonlyMap<string, unknown>): void => {
     const notInFile = declared.required.filter((key) => !pushed.has(key));
