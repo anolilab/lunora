@@ -92,8 +92,12 @@ describe("app-events fixture", () => {
         const workdir = freshWorkdir();
         const welcome = join(workdir, "lunora", "welcome.ts");
 
-        // The listener keeps its import so only the missing declaration is under test.
-        writeFileSync(join(workdir, "lunora", "catalog.ts"), readFileSync(join(workdir, "lunora", "events.ts"), "utf8"));
+        // The listener keeps its import so only the missing declaration is under test. The catalog is
+        // built by a factory, which discovery does not read, so the collector is what refuses it.
+        writeFileSync(
+            join(workdir, "lunora", "catalog.ts"),
+            `${readFileSync(join(workdir, "lunora", "events.ts"), "utf8").replace("export default defineEvents(", "const build = () => defineEvents(")}\nexport default build();\n`,
+        );
         writeFileSync(welcome, readFileSync(welcome, "utf8").replace('from "./events.js"', 'from "./catalog.js"'));
         unlinkSync(join(workdir, "lunora", "events.ts"));
         writeFileSync(
@@ -216,6 +220,114 @@ describe("app-events fixture", () => {
         );
 
         expect(generate(workdir).functions).toMatch(/sensitiveArgs/u);
+    }, 300_000);
+
+    it("reads a listener's payload when the catalog also declares a hyphenated event", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            readFileSync(join(workdir, "lunora", "events.ts"), "utf8").replace(
+                "defineEvents({",
+                'defineEvents({\n    "order-paid": v.object({ orderId: v.string() }),',
+            ),
+        );
+        writeFileSync(
+            join(workdir, "lunora", "orders.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import events from "./events.js";',
+                "",
+                'export const onPaid = defineListener(events["order-paid"], { handler: () => undefined });',
+                "",
+            ].join("\n"),
+        );
+
+        const { internal } = generate(workdir);
+
+        expect(internal).toContain('onPaid: FunctionReference<"action", { payload: { orderId: string } }, void>;');
+        expect(internal).toContain('sendWelcome: FunctionReference<"action", { payload: { name: string; userId: Id<"users"> } }, void>;');
+    }, 300_000);
+
+    it("installs no compiled parser for a payload a spread it cannot read may replace", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            readFileSync(join(workdir, "lunora", "events.ts"), "utf8").replace(
+                'userId: v.id("users") }),',
+                'userId: v.id("users") }),\n    ...(Math.random() > 2 ? { userSignedUp: v.any() } : {}),',
+            ),
+        );
+
+        const { functions } = generate(workdir);
+
+        expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_1\.sendWelcome\.args/u);
+        expect(functions).toMatch(/sensitiveArgs/u);
+    }, 300_000);
+
+    it("masks the payload of a listener whose event it reaches through a const", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "aliased.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import events from "./events.js";',
+                "",
+                "const signedUp = events.userSignedUp;",
+                "",
+                "export const viaAlias = defineListener(signedUp, { handler: () => undefined });",
+                "",
+            ].join("\n"),
+        );
+
+        expect(generate(workdir).functions).toMatch(/sensitiveArgs/u);
+    }, 300_000);
+
+    it("refuses a listener whose event comes from a catalog outside lunora/events.ts", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(join(workdir, "lunora", "catalog.ts"), readFileSync(join(workdir, "lunora", "events.ts"), "utf8"));
+        writeFileSync(
+            join(workdir, "lunora", "foreign.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import events from "./catalog.js";',
+                "",
+                "export const foreign = defineListener(events.userSignedUp, { handler: () => undefined });",
+                "",
+            ].join("\n"),
+        );
+
+        expect(() => generate(workdir)).toThrow(/catalog in catalog\.ts, but only the default export of lunora\/events\.ts is wired/u);
+    }, 300_000);
+
+    it("refuses a listener whose event lunora/events.ts does not declare", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "typo.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import events from "./events.js";',
+                "",
+                "export const typo = defineListener(events.userSignedIn, { handler: () => undefined });",
+                "",
+            ].join("\n"),
+        );
+
+        expect(() => generate(workdir)).toThrow(/listens to "userSignedIn", which lunora\/events\.ts does not declare/u);
     }, 300_000);
 
     it("refuses a listener whose event is not written as events.<name>", () => {

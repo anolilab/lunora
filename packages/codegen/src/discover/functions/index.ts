@@ -1,15 +1,18 @@
+import { join } from "node:path";
+
 import { LunoraError } from "@lunora/errors";
-import type { CallExpression, Project, SourceFile, VariableStatement } from "ts-morph";
+import type { CallExpression, Expression, ObjectLiteralElementLike, ObjectLiteralExpression, Project, SourceFile, VariableStatement } from "ts-morph";
 import { Node } from "ts-morph";
 
 import declaredOutputWins from "../../declared-output";
 import type { ExposeCacheIR, FunctionIR, ValidatorIR } from "../../ir";
-import { parseObjectShape, resolveObjectLiteral } from "../../parse-validator";
+import { parseValidator, resolveObjectLiteral } from "../../parse-validator";
 import { sanitizeNamespace } from "../../paths";
 import { listLunoraSourceFiles, lunoraRelativePath } from "../ast";
 import { exportNamesByLocalOf, isAddressableExportName } from "../attribution";
 import { collectErasures, reportErasures } from "../erased-returns";
 import mayReadIp from "../ip-reads";
+import { staticPropertyName } from "../property-name";
 import type { LifecycleMoment, ProcedureClassification } from "./classify-procedure-call";
 import { classifyProcedureCall } from "./classify-procedure-call";
 import { procedureHandler } from "./handler";
@@ -113,15 +116,90 @@ const listenerEventOf = (call: CallExpression): string => {
     );
 };
 
+/** What a `defineEvents` shape says about one event: its validator, or `known: false` when codegen cannot tell. */
+interface CatalogEntry {
+    known: boolean;
+    value?: Expression;
+}
+
+const UNREAD_ENTRY: CatalogEntry = { known: false };
+
+/** What one shape member says about `event`; undefined when it names another event. */
+const entryOfMember = (member: ObjectLiteralElementLike, event: string, visiting: Set<ObjectLiteralExpression>): CatalogEntry | undefined => {
+    if (Node.isSpreadAssignment(member)) {
+        const spread = resolveObjectLiteral(member.getExpression());
+
+        // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: a spread's members are read by the same walk
+        return spread === undefined ? UNREAD_ENTRY : catalogEntryOf(spread, event, visiting);
+    }
+
+    if (!Node.isPropertyAssignment(member) && !Node.isShorthandPropertyAssignment(member)) {
+        return UNREAD_ENTRY;
+    }
+
+    const name = staticPropertyName(member.getNameNode());
+
+    if (name === undefined) {
+        return UNREAD_ENTRY;
+    }
+
+    if (name !== event) {
+        return undefined;
+    }
+
+    return { known: true, value: Node.isShorthandPropertyAssignment(member) ? member.getNameNode() : member.getInitializer() };
+};
+
+/**
+ * The entry `event` has in a `defineEvents({ … })` shape: the last member that sets it,
+ * in source order, as the object literal resolves it. Not known when a spread or a
+ * computed key codegen cannot read may set it, since a stale entry would hand the
+ * listener a compiled parser for a validator the catalog no longer uses.
+ */
+const catalogEntryOf = (shape: ObjectLiteralExpression, event: string, visiting: Set<ObjectLiteralExpression>): CatalogEntry | undefined => {
+    if (visiting.has(shape)) {
+        return UNREAD_ENTRY;
+    }
+
+    visiting.add(shape);
+
+    let entry: CatalogEntry | undefined;
+
+    for (const member of shape.getProperties()) {
+        entry = entryOfMember(member, event, visiting) ?? entry;
+    }
+
+    visiting.delete(shape);
+
+    return entry;
+};
+
+const isDefineEventsCall = (call: CallExpression): boolean => {
+    const callee = call.getExpression();
+
+    if (Node.isPropertyAccessExpression(callee)) {
+        return callee.getName() === "defineEvents";
+    }
+
+    return Node.isIdentifier(callee) && callee.getText() === "defineEvents";
+};
+
 /**
  * The payload validator a listener's event declares, read from the `defineEvents` call
  * its `events.<name>` argument comes from, so the generated internal reference, lazy
  * stub and redaction metadata describe the `payload` argument the listener parses.
- * Undefined when that call cannot be reached statically; the listener still parses its
- * payload at run time.
+ *
+ * When that entry cannot be read statically the payload is recorded as an unread
+ * value marked sensitive: the listener still parses it at run time, the request log
+ * masks it rather than guessing it holds no secret, and `sourceText` keeps the AOT
+ * compiler from installing a pass-through parser over the real validator.
+ *
+ * A catalog other than the one in `lunora/events.ts` is refused: the shard schedules
+ * listeners off that catalog alone, so an emit would never reach this one.
  */
-const listenerPayloadOf = (call: CallExpression, event: string): ValidatorIR | undefined => {
+const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: string): ValidatorIR => {
     const argument = call.getArguments()[0];
+    const unread: ValidatorIR = { kind: "any", sensitive: true, sourceText: argument?.getText() ?? "payload" };
     const catalog = Node.isPropertyAccessExpression(argument) || Node.isElementAccessExpression(argument) ? argument.getExpression() : undefined;
     const symbol = catalog?.getSymbol();
     const declaration = (symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol)?.getDeclarations()[0];
@@ -133,11 +211,28 @@ const listenerPayloadOf = (call: CallExpression, event: string): ValidatorIR | u
         expression = declaration.getInitializer();
     }
 
-    const shapeArgument = expression === undefined ? undefined : resolveExpressionToCall(expression)?.getArguments()[0];
-    const shape = shapeArgument !== undefined && Node.isExpression(shapeArgument) ? resolveObjectLiteral(shapeArgument) : undefined;
-    const payloads = shape === undefined ? {} : parseObjectShape(shape);
+    const catalogCall = expression === undefined ? undefined : resolveExpressionToCall(expression);
 
-    return Object.hasOwn(payloads, event) ? payloads[event] : undefined;
+    if (catalogCall === undefined || !isDefineEventsCall(catalogCall)) {
+        return unread;
+    }
+
+    if (catalogCall.getSourceFile() !== call.getProject().getSourceFile(eventsFile)) {
+        throw new LunoraError(
+            "LISTENER_EVENT_UNRESOLVED",
+            `defineListener listens to "${event}" from the defineEvents catalog in ${catalogCall.getSourceFile().getBaseName()}, but only the default export of lunora/events.ts is wired. Declare the event there.`,
+        );
+    }
+
+    const shapeArgument = catalogCall.getArguments()[0];
+    const shape = shapeArgument !== undefined && Node.isExpression(shapeArgument) ? resolveObjectLiteral(shapeArgument) : undefined;
+    const entry = shape === undefined ? UNREAD_ENTRY : catalogEntryOf(shape, event, new Set());
+
+    if (entry === undefined) {
+        throw new LunoraError("LISTENER_EVENT_UNRESOLVED", `defineListener listens to "${event}", which lunora/events.ts does not declare.`);
+    }
+
+    return entry.known && entry.value !== undefined ? parseValidator(entry.value) : unread;
 };
 
 /** Whether `path` is its own URL pathname and outside the reserved `/_lunora` prefix (the `defineWebSocket` rule). */
@@ -236,7 +331,7 @@ const discoverBuilderTerminal = (call: CallExpression, receiver: Node, classifie
     };
 };
 
-const discoverFromCall = (call: CallExpression, lazyFunctions: boolean): DiscoveredFunction | undefined => {
+const discoverFromCall = (call: CallExpression, lazyFunctions: boolean, eventsFile: string): DiscoveredFunction | undefined => {
     const classified = classifyProcedureCall(call, lazyFunctions);
 
     if (!classified) {
@@ -255,10 +350,8 @@ const discoverFromCall = (call: CallExpression, lazyFunctions: boolean): Discove
 
     if (classified.listener) {
         const event = listenerEventOf(call);
-        const payload = listenerPayloadOf(call, event);
-
         return {
-            args: payload === undefined ? {} : { payload },
+            args: { payload: listenerPayloadOf(call, event, eventsFile) },
             kind: classified.kind,
             listener: { event },
             returnType: "void",
@@ -342,9 +435,10 @@ const functionIrFromCall = (
     exportName: string,
     relativePath: string,
     lazyFunctions: boolean,
+    eventsFile: string,
     exportedDescription?: string,
 ): FunctionIR | undefined => {
-    const discovered = discoverFromCall(call, lazyFunctions);
+    const discovered = discoverFromCall(call, lazyFunctions, eventsFile);
 
     if (!discovered) {
         return undefined;
@@ -387,7 +481,12 @@ const functionIrFromCall = (
  * (`export default cronJobs()`, a workflow registry) classify to `undefined`
  * and are skipped like any other non-registration call.
  */
-const defaultExportFunctions = (source: SourceFile, relativePath: string, lazyFunctions: boolean): { call: CallExpression; entry: FunctionIR }[] => {
+const defaultExportFunctions = (
+    source: SourceFile,
+    relativePath: string,
+    lazyFunctions: boolean,
+    eventsFile: string,
+): { call: CallExpression; entry: FunctionIR }[] => {
     const found: { call: CallExpression; entry: FunctionIR }[] = [];
 
     for (const assignment of source.getExportAssignments()) {
@@ -396,7 +495,7 @@ const defaultExportFunctions = (source: SourceFile, relativePath: string, lazyFu
         }
 
         const call = resolveExpressionToCall(assignment.getExpression());
-        const entry = call ? functionIrFromCall(call, "default", relativePath, lazyFunctions) : undefined;
+        const entry = call ? functionIrFromCall(call, "default", relativePath, lazyFunctions, eventsFile) : undefined;
 
         if (call && entry) {
             found.push({ call, entry });
@@ -416,7 +515,7 @@ const defaultExportFunctions = (source: SourceFile, relativePath: string, lazyFu
  * A name that is not an identifier (`export { run as "kebab-name" }`) cannot be
  * emitted that way and is left to `procedure_not_registered`.
  */
-const discoverFileFunctions = (source: SourceFile, relativePath: string, lazyFunctions: boolean): FunctionIR[] => {
+const discoverFileFunctions = (source: SourceFile, relativePath: string, lazyFunctions: boolean, eventsFile: string): FunctionIR[] => {
     const exportNames = exportNamesByLocalOf(source);
     const exportedDescriptionOf = exportedDescriptionsOf(source);
     // The call each room name was first registered by. Two export names of one call are aliases of
@@ -466,7 +565,10 @@ const discoverFileFunctions = (source: SourceFile, relativePath: string, lazyFun
             (exportNames.get(localName) ?? [])
                 .filter((name) => isAddressableExportName(name))
                 .flatMap((name) => {
-                    const entry = oneListenerPerCall(functionIrFromCall(call, name, relativePath, lazyFunctions, exportedDescriptionOf(name)), call);
+                    const entry = oneListenerPerCall(
+                        functionIrFromCall(call, name, relativePath, lazyFunctions, eventsFile, exportedDescriptionOf(name)),
+                        call,
+                    );
                     rememberRoomCall(entry, call);
 
                     return entry ? [entry] : [];
@@ -489,7 +591,7 @@ const discoverFileFunctions = (source: SourceFile, relativePath: string, lazyFun
     }
 
     // `export default <expression>`, including a local registration alias.
-    for (const { call, entry } of defaultExportFunctions(source, relativePath, lazyFunctions)) {
+    for (const { call, entry } of defaultExportFunctions(source, relativePath, lazyFunctions, eventsFile)) {
         if (named.has(entry.exportName)) {
             continue;
         }
@@ -578,7 +680,7 @@ const discoverFunctions = (project: Project, lunoraDirectory: string, options: {
         const source: SourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
         const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
 
-        functions.push(...discoverFileFunctions(source, relativePath, options.lazyFunctions === true));
+        functions.push(...discoverFileFunctions(source, relativePath, options.lazyFunctions === true, join(lunoraDirectory, "events.ts")));
     }
 
     functions.sort((a, b) => `${a.filePath}:${a.exportName}`.localeCompare(`${b.filePath}:${b.exportName}`));
