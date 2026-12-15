@@ -201,4 +201,4 @@ const externalSqlBindings = (options: ExternalSqlOptions): string[] | undefined 
 };
 
 export type { ExternalSqlOptions };
-export { externalSqlBindings, isLocalConnectionString };
+export { externalSqlBindings, isLocalConnectionString, wranglerDefaultConfig };

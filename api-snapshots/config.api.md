@@ -3901,6 +3901,12 @@ const withheldBindings: (config: RemoteOnlyBindings | undefined, hasCredentials:
 const wranglerCodegenInputs: (projectRoot: string, target?: string) => WranglerCodegenInputs;
 ```
 
+### `wranglerDefaultConfig` (const)
+
+```ts
+const wranglerDefaultConfig: (projectRoot: string) => string | undefined;
+```
+
 ### `wranglerToAlchemy` (const)
 
 ```ts

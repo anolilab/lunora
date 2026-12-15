@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 
 import { activeWranglerEnvironment, updateDevServerState } from "@lunora/config";
-import { externalSqlBindings, findWranglerFile } from "@lunora/config/cloudflare";
+import { externalSqlBindings, wranglerDefaultConfig } from "@lunora/config/cloudflare";
 
 import type { DevCommandOptions, DevCommandPlan } from "./types";
 
@@ -46,7 +46,8 @@ const recordSessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptio
     const externalSql = sessionExternalSql(plan, options, cwd, target);
 
     if (externalSql !== undefined) {
-        const configPath = configArgs(plan.wrangler.args)[0] ?? findWranglerFile(cwd);
+        // The config {@link sessionExternalSql} classified: with no `--config`, the one wrangler finds from here up.
+        const configPath = configArgs(plan.wrangler.args)[0] ?? wranglerDefaultConfig(cwd);
         const environment = activeWranglerEnvironment();
 
         updateDevServerState(

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -96,6 +96,18 @@ describe("sessionExternalSql", () => {
         recordSessionExternalSql(plan(), options({ local: true }), cwd, "cloudflare");
 
         expect(readDevServerState(cwd)).toMatchObject({ devVariables: { directory: cwd, environment: "staging" }, externalSql: [] });
+    });
+
+    it("records the dev vars beside the parent directory's config, which wrangler finds from a nested project", () => {
+        expect.assertions(1);
+
+        const child = join(cwd, "app");
+
+        mkdirSync(child);
+        writeDevServerState(child, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        recordSessionExternalSql(plan(), options({ local: true }), child, "cloudflare");
+
+        expect(readDevServerState(child)?.devVariables?.directory).toBe(cwd);
     });
 
     it("says nothing for a session whose worker it does not run", () => {
