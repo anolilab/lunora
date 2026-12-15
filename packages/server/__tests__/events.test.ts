@@ -307,6 +307,54 @@ describe(createEvents, () => {
         expect(scheduler.calls).toStrictEqual([[0, "audit:record", { payload: { note: "first read" } }]]);
     });
 
+    it("keeps a caller's Date and bytes out of reach of a validator that edits them in place", async () => {
+        expect.assertions(3);
+
+        // Accepts the payload after zeroing its date and first byte in place, as a normalising schema might.
+        const zeroing = v.from({
+            "~standard": {
+                validate: (value: unknown) => {
+                    const record = value as { at: Date; bytes: Uint8Array };
+
+                    record.at.setTime(0);
+                    record.bytes[0] = 0;
+
+                    return { value: record };
+                },
+                vendor: "test",
+                version: 1,
+            },
+        });
+        const scheduler = recordingScheduler();
+        const payload = { at: new Date(1000), bytes: new Uint8Array([7]) };
+
+        await createEvents(defineEvents({ stamped: zeroing }), { stamped: ["audit:record"] }, scheduler).emit("stamped", payload);
+
+        const { payload: scheduled } = scheduler.calls[0]?.[2] as { payload: { at: Date; bytes: Uint8Array } };
+
+        expect(payload.at.getTime()).toBe(1000);
+        expect(payload.bytes[0]).toBe(7);
+        expect([scheduled.at.getTime(), scheduled.bytes[0]]).toStrictEqual([1000, 7]);
+    });
+
+    it("validates a native error subtype as that subtype", async () => {
+        expect.assertions(1);
+
+        const typeErrors = v.from({
+            "~standard": {
+                validate: (value: unknown) =>
+                    (value as { failure?: unknown }).failure instanceof TypeError ? { value } : { issues: [{ message: "failure must be a TypeError" }] },
+                vendor: "test",
+                version: 1,
+            },
+        });
+        const scheduler = recordingScheduler();
+
+        await createEvents(defineEvents({ failed: typeErrors }), { failed: ["audit:record"] }, scheduler).emit("failed", { failure: new TypeError("bad") });
+
+        expect(scheduler.calls).toHaveLength(1);
+    });
+
     it("refuses a class instance instead of handing listeners a plain copy of it", async () => {
         expect.assertions(2);
 

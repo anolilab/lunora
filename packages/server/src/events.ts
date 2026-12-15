@@ -56,7 +56,7 @@ import type { Infer, InferInput, Validator } from "@lunora/values";
 import { isStandardSchema } from "@lunora/values";
 import { decodeWire, encodeWire } from "@lunora/wire";
 
-import { classifyNode, nativeMapEntries, nativeSetValues } from "../../../shared/classify-node";
+import { classifyNode, nativeHref, nativeMapEntries, nativeSetValues, nativeTime, nativeViewBytes } from "../../../shared/classify-node";
 import { admitSensitiveArgs, validateArgs } from "./functions";
 import type { ActionCtx as ActionContext, RegisteredInternalAction } from "./types";
 
@@ -129,6 +129,50 @@ interface EventScheduler {
     runAfter: (delayMs: number, target: string, args: Record<string, unknown>) => Promise<string>;
 }
 
+/** The native error constructors, matched by prototype so a caller's subclass constructor is never run. */
+const NATIVE_ERRORS = [EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError] as const;
+
+/** Typed-array constructors by the name their internal slot reports, which no subclass or look-alike can change. */
+const TYPED_ARRAYS: Readonly<Record<string, new (buffer: ArrayBuffer) => ArrayBufferView>> = {
+    BigInt64Array,
+    BigUint64Array,
+    Float32Array,
+    Float64Array,
+    Int8Array,
+    Int16Array,
+    Int32Array,
+    Uint8Array,
+    Uint8ClampedArray,
+    Uint16Array,
+    Uint32Array,
+};
+
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype) as object;
+
+/** The nearest native error constructor on `error`'s chain, so the copy passes the `instanceof` checks the decoded job's does. */
+const nativeErrorConstructorOf = (error: Error): ErrorConstructor => {
+    for (let proto = Object.getPrototypeOf(error) as object | null; proto !== null; proto = Object.getPrototypeOf(proto) as object | null) {
+        const found = NATIVE_ERRORS.find((constructor) => constructor.prototype === proto);
+
+        if (found !== undefined) {
+            return found;
+        }
+    }
+
+    return Error;
+};
+
+/** A copy of a view's bytes in a view of the same kind: a validator editing it must not reach the caller's buffer. */
+const copyView = (view: object): ArrayBufferView => {
+    // The constructor copies the bytes, so the copy shares no buffer with the caller's view.
+    const { buffer } = new Uint8Array(nativeViewBytes(view));
+    // The tag getter reads the view's internal slot: undefined for a DataView, never a subclass's name.
+    const name = Reflect.get(typedArrayPrototype, Symbol.toStringTag, view) as string | undefined;
+    const TypedArray = name === undefined ? undefined : TYPED_ARRAYS[name];
+
+    return TypedArray === undefined ? new DataView(buffer) : new TypedArray(buffer);
+};
+
 /** Defines each own enumerable field of `source` on `target` as a carried copy; defined, so a `__proto__` field stays a field. */
 const copyFields = <Target extends object>(source: object, target: Target): Target => {
     for (const [key, item] of Object.entries(source)) {
@@ -142,8 +186,9 @@ const copyFields = <Target extends object>(source: object, target: Target): Targ
 /**
  * A copy of `value` that reads every field once, refusing a function or a symbol, which the
  * wire codec drops from a record without a word. The codec then encodes the copy, so a getter
- * cannot answer one thing to the check and another to the encoder. Leaves the codec has no
- * fields to read for (a Date, a URL, bytes, a class instance it refuses) are passed through.
+ * cannot answer one thing to the check and another to the encoder. A Date, URL or bytes is
+ * copied too, so a validator that edits its input in place cannot reach the caller's value; a
+ * class instance the codec refuses is passed through for the codec to refuse.
  */
 const carriedCopy = (value: unknown): unknown => {
     if (typeof value === "function" || typeof value === "symbol") {
@@ -160,11 +205,18 @@ const carriedCopy = (value: unknown): unknown => {
             // `map` keeps a hole a hole, which the JSON hop then turns into the null the listener sees.
             return (value as unknown[]).map((item: unknown) => carriedCopy(item));
         }
+        case "builtin-array-buffer": {
+            // The outer constructor copies the bytes the inner view reads.
+            return new Uint8Array(new Uint8Array(value as ArrayBuffer)).buffer;
+        }
+        case "builtin-date": {
+            return new Date(nativeTime(value));
+        }
         case "builtin-error": {
             // The codec carries an Error's name, message, own enumerable fields and `cause`.
             const error = value as Error;
             const { message, name } = error;
-            const copy = new Error(message);
+            const copy = new (nativeErrorConstructorOf(error))(message);
 
             // Defined as read, since the constructor stringifies a message the codec coerces itself.
             // Configurable, so an error that carries them as own enumerable fields (a LunoraError's
@@ -188,6 +240,12 @@ const carriedCopy = (value: unknown): unknown => {
         }
         case "builtin-set": {
             return new Set(nativeSetValues(value).map((item) => carriedCopy(item)));
+        }
+        case "builtin-url": {
+            return new URL(nativeHref(value));
+        }
+        case "builtin-view": {
+            return copyView(value);
         }
         case "plain": {
             return copyFields(value, {});
