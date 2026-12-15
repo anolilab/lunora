@@ -42,6 +42,8 @@ interface Watcher {
 }
 
 interface Harness {
+    /** Delivers the server's `close` event, as Vite does on shutdown. */
+    close: () => void;
     /** Resolves on the next HMR notification the plugin sends after a regeneration. */
     nextNotify: () => Promise<void>;
     server: ViteDevServer;
@@ -69,6 +71,7 @@ const makeWatcher = (): Watcher => {
 
 const makeHarness = (root: string): Harness => {
     const watcher = makeWatcher();
+    const closeListeners: (() => void)[] = [];
     let notify: (() => void) | undefined;
     // Only the client's notification counts: the worker is told first, and a save is done once the browser hears of it.
     const notifyClient = (): void => {
@@ -85,12 +88,23 @@ const makeHarness = (root: string): Harness => {
         config: { logger: { error: noop, info: noop, warn: noop }, root, server: {} },
         environments: { client: environment("client", notifyClient), worker: environment("worker", noop) },
         hot: { send: noop },
-        httpServer: { once: noop },
+        httpServer: {
+            once: (event: string, listener: () => void): void => {
+                if (event === "close") {
+                    closeListeners.push(listener);
+                }
+            },
+        },
         restart: async (): Promise<void> => {},
         watcher,
     } as unknown as ViteDevServer;
 
     return {
+        close: (): void => {
+            for (const listener of closeListeners.splice(0)) {
+                listener();
+            }
+        },
         nextNotify: async () =>
             new Promise<void>((resolve) => {
                 notify = resolve;
@@ -107,6 +121,9 @@ interface Started {
     plugin: Plugin;
 }
 
+/** Every started instance, closed before its fixture is removed. */
+const running: Started[] = [];
+
 /** Run the plugin through Vite's serve startup: config → configResolved → configureServer → buildStart. */
 const start = async (fixture: string): Promise<Started> => {
     const plugin = codegenPlugin(resolvedOptions(fixture));
@@ -116,10 +133,20 @@ const start = async (fixture: string): Promise<Started> => {
 
     call(plugin.config, {}, { command: "serve", mode: "development" });
     call(plugin.configResolved, {});
-    call(plugin.configureServer, harness.server);
+    // The post hook registers the close teardown that cancels a pending regeneration.
+    const postConfigure = call(plugin.configureServer, harness.server);
+
+    if (typeof postConfigure === "function") {
+        postConfigure();
+    }
+
     await call(plugin.buildStart, {});
 
-    return { fixture, harness, plugin };
+    const started = { fixture, harness, plugin };
+
+    running.push(started);
+
+    return started;
 };
 
 // Edits the instance's OWN project: CodSpeed's runner calls `beforeAll` a second
@@ -166,6 +193,10 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+    for (const started of running.splice(0)) {
+        started.harness.close();
+    }
+
     removeFixture(fixture);
     removeFixture(schedulingFixture);
 });
@@ -178,9 +209,14 @@ describe("watcher handlers (synchronous part)", () => {
     });
 
     test("Lunora function change (schedules a regeneration)", async ({ bench }) => {
-        await bench("Lunora function change (schedules a regeneration)", () => {
-            scheduling.harness.watcher.emit("change", join(schedulingFixture, "lunora", "mod0.ts"));
-        }).run();
+        try {
+            await bench("Lunora function change (schedules a regeneration)", () => {
+                scheduling.harness.watcher.emit("change", join(schedulingFixture, "lunora", "mod0.ts"));
+            }).run();
+        } finally {
+            // Its debounced regeneration would otherwise run codegen during a later row's measurement.
+            scheduling.harness.close();
+        }
     });
 });
 
