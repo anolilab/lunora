@@ -17,6 +17,15 @@
  * `@react-email/render` when it actually wants styled mail. Without the item,
  * the base `auth` item's plain-text bodies still work.
  *
+ * # Languages
+ *
+ * The strings come from `@lunora/mail`'s auth email tables — English and German
+ * built in, the same set auth-ui ships for its screens — so the plain-text
+ * `createAuthEmails()` and these styled templates always say the same thing.
+ * {@link createStyledAuthEmails} returns them as localized templates under the
+ * same names, with the same variables; render one with a `locale` and each
+ * string falls back `de-AT` → `de` → English.
+ *
  * # Styling
  *
  * Inline styles only, and a table-free single-column layout. Every serious mail
@@ -24,6 +33,9 @@
  * unreliable. This is the subset that renders the same in Gmail, Outlook and
  * Apple Mail, so resist moving it to a stylesheet.
  */
+import type { AuthEmailLocalization, AuthEmails, EmailTemplate } from "@lunora/mail";
+// eslint-disable-next-line import/no-extraneous-dependencies -- emails/ is no package export: it ships as the auth-emails registry item, whose manifest adds @lunora/mail
+import { BUILT_IN_AUTH_EMAIL_LOCALIZATIONS, DEFAULT_AUTH_EMAIL_LOCALIZATION, defineEmailTemplate, formatMessage } from "@lunora/mail";
 import type { ReactElement } from "react";
 
 /** The one place the palette lives, so all six templates stay a set. */
@@ -42,6 +54,8 @@ interface LayoutProps {
     /** Shown small and grey under the main content. */
     footer?: string;
     heading: string;
+    /** The `lang` of the document, so a screen reader reads the mail in the right voice. */
+    locale: string;
     /** Your app's name, used in the masthead. */
     product?: string;
 }
@@ -51,8 +65,8 @@ interface LayoutProps {
  * table: the table trick exists for Outlook 2007-2013, which is below the floor
  * this package targets, and it makes every template three times longer.
  */
-const Layout = ({ children, footer, heading, product = "Lunora" }: LayoutProps): ReactElement => (
-    <html lang="en">
+const Layout = ({ children, footer, heading, locale, product = "Lunora" }: LayoutProps): ReactElement => (
+    <html lang={locale}>
         <body style={{ backgroundColor: COLORS.background, fontFamily: FONT, margin: 0, padding: "32px 16px" }}>
             <div
                 style={{
@@ -126,70 +140,96 @@ const CodeBlock = ({ code }: { code: string }): ReactElement => (
     </p>
 );
 
-interface LinkEmailProps {
+/**
+ * What every template takes besides its own variables. Rendered through
+ * {@link createStyledAuthEmails} these are filled from the send's locale; set
+ * them yourself to render a component directly.
+ */
+interface LocalizedProps {
+    /** BCP 47 tag for `<html lang>`; defaults to `en`. */
+    locale?: string;
+    /** The resolved string table; defaults to English. */
+    localization?: AuthEmailLocalization;
     product?: string;
+}
+
+interface LinkEmailProps extends LocalizedProps {
     url: string;
 }
 
+type LinkEmailKind = "magicLink" | "resetPassword" | "verifyEmail";
+
+/** The three link emails differ only in their strings, so one body serves all of them. */
+const linkEmail =
+    (kind: LinkEmailKind) =>
+    ({ locale = "en", localization = DEFAULT_AUTH_EMAIL_LOCALIZATION, product, url }: LinkEmailProps): ReactElement => (
+        <Layout footer={localization[`${kind}Footer`]} heading={localization[`${kind}Subject`]} locale={locale} product={product}>
+            <Paragraph>{localization[`${kind}Body`]}</Paragraph>
+            <ActionButton label={localization[`${kind}Action`]} url={url} />
+        </Layout>
+    );
+
 /** Sent by `emailVerification.sendVerificationEmail`. */
-const VerifyEmail = ({ product, url }: LinkEmailProps): ReactElement => (
-    <Layout footer="If you didn't create this account, you can ignore this email." heading="Verify your email address" product={product}>
-        <Paragraph>Confirm this address to finish setting up your account.</Paragraph>
-        <ActionButton label="Verify email" url={url} />
-    </Layout>
-);
+const VerifyEmail = linkEmail("verifyEmail");
 
 /** Sent by `emailAndPassword.sendResetPassword`. */
-const ResetPasswordEmail = ({ product, url }: LinkEmailProps): ReactElement => (
-    <Layout footer="If you didn't ask to reset your password, ignore this email — nothing has changed." heading="Reset your password" product={product}>
-        <Paragraph>Choose a new password using the link below. It expires shortly.</Paragraph>
-        <ActionButton label="Reset password" url={url} />
-    </Layout>
-);
+const ResetPasswordEmail = linkEmail("resetPassword");
 
 /** Sent by the `magicLink` plugin. */
-const MagicLinkEmail = ({ product, url }: LinkEmailProps): ReactElement => (
-    <Layout footer="This link signs in whoever opens it, so don't forward it." heading="Your sign-in link" product={product}>
-        <Paragraph>Use the link below to sign in. It works once and expires shortly.</Paragraph>
-        <ActionButton label="Sign in" url={url} />
-    </Layout>
-);
+const MagicLinkEmail = linkEmail("magicLink");
 
-interface OtpEmailProps {
+const LINK_EMAILS: Readonly<Record<LinkEmailKind, typeof VerifyEmail>> = {
+    magicLink: MagicLinkEmail,
+    resetPassword: ResetPasswordEmail,
+    verifyEmail: VerifyEmail,
+};
+
+interface OtpEmailProps extends LocalizedProps {
     code: string;
-    product?: string;
 }
 
 /** Sent by the `emailOTP` plugin, for sign-in, verification, and password reset. */
-const OtpEmail = ({ code, product }: OtpEmailProps): ReactElement => (
-    <Layout footer="If you didn't request this code, you can ignore this email." heading="Your one-time code" product={product}>
-        <Paragraph>Enter this code to continue. It expires shortly.</Paragraph>
+const OtpEmail = ({ code, locale = "en", localization = DEFAULT_AUTH_EMAIL_LOCALIZATION, product }: OtpEmailProps): ReactElement => (
+    <Layout footer={localization.otpFooter} heading={localization.otpSubject} locale={locale} product={product}>
+        <Paragraph>{localization.otpBody}</Paragraph>
         <CodeBlock code={code} />
     </Layout>
 );
 
-interface InvitationEmailProps {
+interface InvitationEmailProps extends LocalizedProps {
     inviterEmail?: string;
     organizationName: string;
-    product?: string;
     url: string;
 }
 
 /** Sent when `organization.inviteMember` creates an invitation. */
-const OrganizationInvitationEmail = ({ inviterEmail, organizationName, product, url }: InvitationEmailProps): ReactElement => (
-    <Layout footer="If you weren't expecting this invitation, you can ignore this email." heading={`Join ${organizationName}`} product={product}>
+const OrganizationInvitationEmail = ({
+    inviterEmail,
+    locale = "en",
+    localization = DEFAULT_AUTH_EMAIL_LOCALIZATION,
+    organizationName,
+    product,
+    url,
+}: InvitationEmailProps): ReactElement => (
+    <Layout
+        footer={localization.invitationFooter}
+        heading={formatMessage(localization.invitationSubject, { organization: organizationName })}
+        locale={locale}
+        product={product}
+    >
         <Paragraph>
-            {inviterEmail === undefined ? `You've been invited to join ${organizationName}.` : `${inviterEmail} invited you to join ${organizationName}.`}
+            {inviterEmail === undefined
+                ? formatMessage(localization.invitationBody, { organization: organizationName })
+                : formatMessage(localization.invitationBodyFromInviter, { inviter: inviterEmail, organization: organizationName })}
         </Paragraph>
-        <ActionButton label="Accept invitation" url={url} />
+        <ActionButton label={localization.invitationAction} url={url} />
     </Layout>
 );
 
-interface NoticeEmailProps {
-    /** What changed, e.g. "Your password was changed". */
+interface NoticeEmailProps extends LocalizedProps {
+    /** What changed, e.g. "Your password was changed" — in the recipient's language, since only you know the event. */
     heading: string;
     message: string;
-    product?: string;
     /** Where to go if it wasn't them. */
     url?: string;
 }
@@ -202,12 +242,90 @@ interface NoticeEmailProps {
  * sentence: they all say "this happened, and here is what to do if it wasn't
  * you". Splitting them would be three files that drift apart.
  */
-const SecurityNoticeEmail = ({ heading, message, product, url }: NoticeEmailProps): ReactElement => (
-    <Layout footer="If this wasn't you, change your password and review your active sessions." heading={heading} product={product}>
+const SecurityNoticeEmail = ({
+    heading,
+    locale = "en",
+    localization = DEFAULT_AUTH_EMAIL_LOCALIZATION,
+    message,
+    product,
+    url,
+}: NoticeEmailProps): ReactElement => (
+    <Layout footer={localization.securityNoticeFooter} heading={heading} locale={locale} product={product}>
         <Paragraph>{message}</Paragraph>
-        {url === undefined ? <></> : <ActionButton label="Review your account" url={url} />}
+        {url === undefined ? <></> : <ActionButton label={localization.securityNoticeAction} url={url} />}
     </Layout>
 );
 
-export type { InvitationEmailProps, LinkEmailProps, NoticeEmailProps, OtpEmailProps };
-export { MagicLinkEmail, OrganizationInvitationEmail, OtpEmail, ResetPasswordEmail, SecurityNoticeEmail, VerifyEmail };
+/**
+ * The auth emails as localized templates — the same names and variables as
+ * `@lunora/mail`'s plain-text `createAuthEmails()`, rendered as styled HTML with
+ * a text part. `localizations` layers app tables over the built-in English and
+ * German ones; a key a table leaves out falls back per key.
+ *
+ * ```ts
+ * const emails = createStyledAuthEmails({ product: "Acme" });
+ * const { html, subject, text } = await emails.resetPassword.render({ url }, { locale: "de-AT" });
+ * ```
+ */
+
+const createStyledAuthEmails = (options: { localizations?: Readonly<Record<string, Partial<AuthEmailLocalization>>>; product?: string } = {}): AuthEmails => {
+    const { localizations, product } = options;
+    const localized = <V,>(template: EmailTemplate<V, AuthEmailLocalization>): EmailTemplate<V, AuthEmailLocalization> =>
+        localizations === undefined ? template : template.withMessages(localizations);
+
+    const linkTemplate = (kind: LinkEmailKind): EmailTemplate<{ url: string }, AuthEmailLocalization> =>
+        localized(
+            defineEmailTemplate({
+                messages: BUILT_IN_AUTH_EMAIL_LOCALIZATIONS,
+                render: ({ url }: { url: string }, { locale, messages }) => {
+                    const Email = LINK_EMAILS[kind];
+
+                    return {
+                        react: <Email locale={locale} localization={messages} product={product} url={url} />,
+                        subject: messages[`${kind}Subject`],
+                    };
+                },
+            }),
+        );
+
+    return {
+        magicLink: linkTemplate("magicLink"),
+        organizationInvitation: localized(
+            defineEmailTemplate({
+                messages: BUILT_IN_AUTH_EMAIL_LOCALIZATIONS,
+                render: (variables: { inviterEmail?: string; organizationName: string; url: string }, { locale, messages, t }) => {
+                    return {
+                        react: (
+                            <OrganizationInvitationEmail
+                                inviterEmail={variables.inviterEmail}
+                                locale={locale}
+                                localization={messages}
+                                organizationName={variables.organizationName}
+                                product={product}
+                                url={variables.url}
+                            />
+                        ),
+                        subject: t("invitationSubject", { organization: variables.organizationName }),
+                    };
+                },
+            }),
+        ),
+        otp: localized(
+            defineEmailTemplate({
+                messages: BUILT_IN_AUTH_EMAIL_LOCALIZATIONS,
+                render: ({ code }: { code: string }, { locale, messages }) => {
+                    return {
+                        react: <OtpEmail code={code} locale={locale} localization={messages} product={product} />,
+                        subject: messages.otpSubject,
+                    };
+                },
+            }),
+        ),
+        resetPassword: linkTemplate("resetPassword"),
+        verifyEmail: linkTemplate("verifyEmail"),
+    };
+};
+
+export type { InvitationEmailProps, LinkEmailProps, LocalizedProps, NoticeEmailProps, OtpEmailProps };
+// eslint-disable-next-line react-refresh/only-export-components -- rendered on the server per send, never an HMR boundary
+export { createStyledAuthEmails, MagicLinkEmail, OrganizationInvitationEmail, OtpEmail, ResetPasswordEmail, SecurityNoticeEmail, VerifyEmail };

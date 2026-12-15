@@ -342,14 +342,25 @@ fields on `ProfileCard` / `OrganizationSettingsCard` remain the way to set one.
 for the mail these flows send: verify address, reset password, magic link,
 one-time code, organization invitation, and the security notices after a change.
 They are rendered by your Worker through
-`@lunora/mail`, so they are the same mail whichever frontend framework you use:
+`@lunora/mail`, so they are the same mail whichever frontend framework you use.
+
+They are localized like the screens: English and German are built in, and
+`createStyledAuthEmails` returns them as templates that render in a given
+locale, falling back `de-AT` → `de` → English per string:
 
 ```tsx
-import { renderEmail } from "@lunora/mail";
-import { ResetPasswordEmail } from "./emails";
+import { negotiateLocale } from "@lunora/mail";
+import { createStyledAuthEmails } from "./emails";
 
-const { html, text } = await renderEmail(<ResetPasswordEmail url={url} />);
+const emails = createStyledAuthEmails({ product: "Acme" });
+const locale = negotiateLocale(request.headers.get("accept-language"), emails.resetPassword.locales);
+const { html, subject, text } = await emails.resetPassword.render({ url }, { locale });
 ```
+
+`localizations` adds a language or rewords a string, as the provider's prop does.
+The strings live in `@lunora/mail`, whose plain-text `createAuthEmails()` the
+base `auth` item already uses, so swapping one call for the other is the whole
+change.
 
 They are a separate item rather than part of the screens because they pull in
 `react` + `@react-email/render` server-side, which an app happy with the base

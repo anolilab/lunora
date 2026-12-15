@@ -1,7 +1,15 @@
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { MagicLinkEmail, OrganizationInvitationEmail, OtpEmail, ResetPasswordEmail, SecurityNoticeEmail, VerifyEmail } from "../../src/emails";
+import {
+    createStyledAuthEmails,
+    MagicLinkEmail,
+    OrganizationInvitationEmail,
+    OtpEmail,
+    ResetPasswordEmail,
+    SecurityNoticeEmail,
+    VerifyEmail,
+} from "../../src/emails";
 
 /**
  * These are rendered by `@react-email/render` in production, not by
@@ -71,5 +79,46 @@ describe("auth email templates", () => {
         expect.assertions(1);
 
         expect(html(<VerifyEmail product="Acme" url="https://x.dev/v" />)).toContain("Acme");
+    });
+});
+
+describe(createStyledAuthEmails, () => {
+    it("renders German markup, subject and lang for a regional German locale", async () => {
+        expect.assertions(4);
+
+        const {
+            html: markup,
+            subject,
+            text,
+        } = await createStyledAuthEmails({ product: "Acme" }).verifyEmail.render({ url: "https://x.dev/v" }, { locale: "de-AT" });
+
+        expect(subject).toBe("Bestätigen Sie Ihre E-Mail-Adresse");
+        expect(markup).toContain('lang="de"');
+        expect(markup).toContain("E-Mail-Adresse bestätigen");
+        expect(text).toContain("https://x.dev/v");
+    });
+
+    it("falls back to English per key under a partial app table", async () => {
+        expect.assertions(2);
+
+        const { html: markup, subject } = await createStyledAuthEmails({ localizations: { fr: { otpSubject: "Votre code" } } }).otp.render(
+            { code: "424242" },
+            { locale: "fr" },
+        );
+
+        expect(subject).toBe("Votre code");
+        expect(markup).toContain("Enter this code to continue.");
+    });
+
+    it("names the organization and inviter in the recipient's language", async () => {
+        expect.assertions(2);
+
+        const { html: markup, subject } = await createStyledAuthEmails().organizationInvitation.render(
+            { inviterEmail: "ada@x.dev", organizationName: "Acme", url: "https://x.dev/i" },
+            { locale: "de" },
+        );
+
+        expect(subject).toBe("Treten Sie Acme bei");
+        expect(markup).toContain("ada@x.dev hat Sie eingeladen, Acme beizutreten.");
     });
 });

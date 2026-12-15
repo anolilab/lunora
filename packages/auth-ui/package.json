@@ -53,6 +53,7 @@
         "@angular/compiler-cli": "catalog:angular",
         "@angular/core": "catalog:angular",
         "@angular/platform-browser": "catalog:angular",
+        "@lunora/mail": "workspace:*",
         "@solidjs/testing-library": "catalog:frontend",
         "@solidjs/web": "catalog:solid2",
         "@sveltejs/vite-plugin-svelte": "catalog:frontend",
