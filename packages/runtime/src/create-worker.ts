@@ -3283,6 +3283,13 @@ const assertX402Configurable = (options: WorkerOptions): void => {
 const isClaimDecline = (response: Response): boolean => response.status === 409 && response.headers.get(DISPATCH_DECLINED_HEADER) === "1";
 
 /**
+ * The request `env` a worker built from a request (`createLunoraHandler`) falls back to when its options carry none.
+ * Kept beside the options rather than written into them: the options object is the app's own (it may be frozen, read
+ * through getters, or have its auth callbacks swapped later), so it is neither copied nor wrapped.
+ */
+const requestEnvironments = new WeakMap<object, unknown>();
+
+/**
  * Build a Cloudflare Worker entry. Returns an object with `fetch` so it can
  * be re-exported directly as `export default createWorker(...)`.
  */
@@ -3327,7 +3334,10 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     // `options.env` is how the pin tells a development runtime (which cannot pin,
     // and runs un-pinned with one logged line) from a deployed one (which must pin
     // or fail). It is also recorded for the call sites downstream that have no `env`.
-    recordRuntimeEnvironment(options.env);
+    // A worker built from a request falls back to that request's `env`; a bare `createWorker` has none.
+    const workerEnvironment = options.env ?? requestEnvironments.get(options);
+
+    recordRuntimeEnvironment(workerEnvironment);
 
     // The declared one when the options carry none: a hand-written worker reaches the same objects as
     // the generated one, and `jurisdiction: false` keeps the un-pinned namespace. The generated worker
@@ -3339,7 +3349,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     // A worker that was given no `env` is judged strict, as `WorkerOptions.env` says. Passing `undefined` would let the pin
     // fall back to the isolate's record, so a worker built earlier in the same isolate with a development `env` could
     // make this one skip a pin it was never told it may skip. An empty `env` names no environment, which is strict.
-    const pinEnvironment = options.env ?? {};
+    const pinEnvironment = workerEnvironment ?? {};
 
     // Whether the shard pin was skipped (the local runtime cannot pin): then nothing is pinned, so placement hints apply.
     let shardPinSkipped = false;
@@ -7365,30 +7375,6 @@ const hostTriggers = (host: FrameworkHostHandler): Partial<FrameworkTriggers> =>
 };
 
 /**
- * `options` with `env` defaulted to the request's, for a worker built from a request. The pin reads `env` to tell
- * local development (which cannot pin, so falls back) from a deployed worker; the request's `env` is the
- * right answer here, while a bare `createWorker` without one stays strict. An explicit `env` wins.
- *
- * A view over `options`, not a copy: the worker reads `authorizeShard` / `authorizeFanOut` through its options on
- * every request, so a callback the app swaps on the object it returned still takes effect.
- */
-const withRequestEnv = <Options extends { env?: unknown }>(options: Options, env: unknown): Options => {
-    if (options.env !== undefined) {
-        return options;
-    }
-
-    return new Proxy(options, {
-        get: (target, key, receiver) => (key === "env" && target.env === undefined ? env : Reflect.get(target, key, receiver)),
-        getOwnPropertyDescriptor: (target, key) =>
-            key === "env" && target.env === undefined
-                ? { configurable: true, enumerable: true, value: env, writable: true }
-                : Reflect.getOwnPropertyDescriptor(target, key),
-        has: (target, key) => key === "env" || Reflect.has(target, key),
-        ownKeys: (target) => [...new Set([...Reflect.ownKeys(target), "env"])],
-    });
-};
-
-/**
  * Build a worker once per `env` object and reuse it. Composing one costs more
  * than dispatching a request through it, and a fresh worker starts with every
  * per-isolate cache and memo empty. Workers hands the same `env` to every
@@ -7445,8 +7431,9 @@ const withFrameworkWorker = (host: FrameworkHostHandler, optionsInput: Framework
     const httpRouter = toHttpRouter(host);
     const { email: hostEmail, queue: hostQueue, scheduled: hostScheduled } = hostTriggers(host);
 
-    const build = (options: FrameworkWorkerOptions): LunoraWorker => {
-        const lunora = composeWorker({ ...options, httpRouter });
+    // `requestEnv` is the env a factory was called with: the worker falls back to it when the options carry none.
+    const build = (options: FrameworkWorkerOptions, requestEnv?: unknown): LunoraWorker => {
+        const lunora = composeWorker({ ...options, ...(options.env === undefined && requestEnv !== undefined ? { env: requestEnv } : {}), httpRouter });
 
         // Spread `lunora` so `fetch`/`serverQuery` are kept and only the triggers
         // it does not own are handed back to the host.
@@ -7477,7 +7464,7 @@ const withFrameworkWorker = (host: FrameworkHostHandler, optionsInput: Framework
         return build(optionsInput);
     }
 
-    const workerFor = workerPerEnv((env) => build(withRequestEnv(optionsInput(env), env)));
+    const workerFor = workerPerEnv((env) => build(optionsInput(env), env));
 
     return {
         fetch: (request, env, context) => workerFor(env).fetch(request, env, context),
@@ -7515,7 +7502,7 @@ type LunoraHandlerOptions = ((env: unknown) => FrameworkWorkerOptions) | Partial
  */
 const resolveLunoraOptions = (options: LunoraHandlerOptions, env: unknown): FrameworkWorkerOptions => {
     if (typeof options === "function") {
-        return withRequestEnv(options(env), env);
+        return options(env);
     }
 
     const shardDO = options.shardDO ?? (env as { SHARD?: ShardNamespaceLike } | undefined)?.SHARD;
@@ -7526,7 +7513,7 @@ const resolveLunoraOptions = (options: LunoraHandlerOptions, env: unknown): Fram
         );
     }
 
-    return withRequestEnv({ ...options, shardDO }, env);
+    return { ...options, shardDO };
 };
 
 /**
@@ -7565,7 +7552,13 @@ const resolveLunoraOptions = (options: LunoraHandlerOptions, env: unknown): Fram
  * @param options Partial worker options (default `shardDO: env.SHARD`), or an `(env) => options` factory.
  */
 const createLunoraHandler = (options: LunoraHandlerOptions = {}): ((request: Request, env: unknown, context?: ExecutionContextLike) => Promise<Response>) => {
-    const workerFor = workerPerEnv((env) => createWorker(resolveLunoraOptions(options, env)));
+    const workerFor = workerPerEnv((env) => {
+        const resolved = resolveLunoraOptions(options, env);
+
+        requestEnvironments.set(resolved, env);
+
+        return createWorker(resolved);
+    });
 
     return (request, env, context) => workerFor(env).fetch(request, env, context ?? NOOP_EXECUTION_CONTEXT);
 };

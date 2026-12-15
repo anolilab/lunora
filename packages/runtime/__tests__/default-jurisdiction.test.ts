@@ -336,6 +336,34 @@ describe("request-built workers on a runtime that cannot pin the declared jurisd
                 }),
         ],
         [
+            "createLunoraHandler with a factory whose options read a private field",
+            () =>
+                createLunoraHandler((env) => {
+                    class Options {
+                        readonly #shard = (env as { SHARD: ShardNamespaceLike }).SHARD;
+
+                        public readonly allowUnauthenticatedShardAccess = true;
+
+                        public get shardDO(): ShardNamespaceLike {
+                            return this.#shard;
+                        }
+                    }
+
+                    return new Options();
+                }),
+        ],
+        [
+            "withFrameworkWorker with a factory returning frozen options",
+            () => {
+                const worker = withFrameworkWorker(
+                    async () => new Response("framework"),
+                    (env) => Object.freeze({ allowUnauthenticatedShardAccess: true, shardDO: (env as { SHARD: ShardNamespaceLike }).SHARD }),
+                );
+
+                return async (request: Request, env: unknown) => worker.fetch(request, env, fakeContext);
+            },
+        ],
+        [
             "withFrameworkWorker with an options factory",
             () => {
                 const worker = withFrameworkWorker(
