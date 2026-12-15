@@ -206,8 +206,24 @@ describe("overlayDocumentationLinkPlugin", () => {
             },
         });
 
-        expect(() => listeners.get("error")?.({ error: hostile })).not.toThrow();
-        expect(() => listeners.get("unhandledrejection")?.({ reason: hostile })).not.toThrow();
+        const listener = (type: string): ((event: unknown) => void) => {
+            const registered = listeners.get(type);
+
+            if (registered === undefined) {
+                throw new Error(`no ${type} listener registered`);
+            }
+
+            return registered;
+        };
+        const onError = listener("error");
+        const onRejection = listener("unhandledrejection");
+
+        expect(() => {
+            onError({ error: hostile });
+        }).not.toThrow();
+        expect(() => {
+            onRejection({ reason: hostile });
+        }).not.toThrow();
         expect(send).not.toHaveBeenCalled();
     });
 });
