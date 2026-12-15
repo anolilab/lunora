@@ -1942,6 +1942,34 @@ describe("lunora dev", () => {
             // The interactive path must not be blocked — worker still exited cleanly.
             expect(infos.some((line) => line.includes("hint:"))).toBe(true);
         });
+
+        it("fills no secret behind a scaffold that refused the dev-vars file", async () => {
+            expect.assertions(1);
+
+            const fillSecrets = vi.fn<() => { addedKeys: string[]; filledKeys: string[]; status: "unchanged" }>(() => {
+                return { addedKeys: [], filledKeys: [], status: "unchanged" };
+            });
+
+            await runDevCommand({
+                cwd: workdir,
+                ensureEnv: async () => {
+                    return { addedKeys: [], generatedKeys: [], status: "refused" };
+                },
+                fillSecrets,
+                logger: { error: () => {}, info: () => {}, success: () => {}, warn: () => {} },
+                startCodegen: () => {
+                    return { close: async () => {}, ready: Promise.resolve(), generation: idleGeneration, watchAvailable: true };
+                },
+                startStudio: async () => {
+                    return { close: async () => {}, url: "http://127.0.0.1:6173" };
+                },
+                startWorker: () => {
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            expect(fillSecrets).not.toHaveBeenCalled();
+        });
     });
 
     describe("--emit-bindings", () => {

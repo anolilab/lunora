@@ -287,7 +287,7 @@ const fixD1Placeholders = async (options: DoctorFixOptions, result: DoctorFixRes
  * `.dev.vars` holds plaintext secrets, so it is written only when git already
  * ignores it. Git answers that for any ignore file in the tree (a root `.gitignore`
  * of a monorepo, a `/.dev.vars` pattern); outside a repository, the project's own
- * `.gitignore` must carry the exact line. Unknown is a refusal, never a write.
+ * `.gitignore` must carry the exact line. A repository git cannot answer for is a refusal, never a write.
  * @returns Why no secret may be written, or `undefined` when git ignores the file.
  */
 const devVariablesRefusal = (cwd: string): string | undefined => {
@@ -304,8 +304,12 @@ const devVariablesRefusal = (cwd: string): string | undefined => {
         return `git did not say in time whether ${DEV_VARS_FILE} is ignored, so no secret is written there. Run \`lunora doctor --fix\` again.`;
     }
 
+    if (status === "unverified") {
+        return `git could not say whether ${DEV_VARS_FILE} is ignored (is git installed?), so no secret is written there. Run \`lunora doctor --fix\` again once \`git check-ignore ${DEV_VARS_FILE}\` works.`;
+    }
+
     if (status === "tracked") {
-        return `${DEV_VARS_FILE} is tracked by git, so no secret is written there. Run \`git rm --cached ${DEV_VARS_FILE}\` first.`;
+        return `${DEV_VARS_FILE} is tracked by git, so no secret is written there. Run \`git rm --cached ${DEV_VARS_FILE}\` and make sure .gitignore lists it.`;
     }
 
     if (status === "not-ignored") {
