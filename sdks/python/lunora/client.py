@@ -2124,13 +2124,19 @@ class LunoraClient:
         """The ``time.monotonic()`` deadline of the earliest pending retry, paced re-subscribe or owed frame, or ``None`` when none is pending."""
 
         with self._lock:
+            now = time.monotonic()
             if (self._owed_unsubscribes or self._owed_whisper_leaves) and self._owed_flush_at is None:
                 # Owed frames ride ahead of the next frame written. On a socket that stays idle they go
                 # out one ack window after this is first asked, so a write that keeps raising is not
                 # retried in a tight loop. Paying the last of them forgets the deadline; see
                 # _drop_paid_owed_deadline.
-                self._owed_flush_at = time.monotonic() + RESUBSCRIBE_ACK_TIMEOUT
+                self._owed_flush_at = now + RESUBSCRIBE_ACK_TIMEOUT
             owed = [] if self._owed_flush_at is None else [self._owed_flush_at]
+            if owed and owed[0] <= now and self._attachment is not None and self._attachment.draining is not None:
+                # A drain under way holds the flush off (see retry_due_subscriptions), so a deadline already
+                # passed is reported an ack window on: the caller's timer polls rather than spins, and the
+                # deadline itself stays for the first flush once the drain has ended.
+                owed = [now + RESUBSCRIBE_ACK_TIMEOUT]
             return min([*self._pending_retries.values(), *self._resubscribe_slots.values(), *owed], default=None)
 
     # --- Inbound frame dispatch (fixture-tested) ---------------------------

@@ -1199,8 +1199,14 @@ module Lunora
         # Owed frames ride ahead of the next frame sent. On a socket that stays idle they go out one
         # ack window after this is first asked, so a write that keeps raising is not retried in a tight
         # loop. Paying the last of them forgets the deadline; see +drop_paid_owed_deadline+.
-        @owed_flush_at ||= Lunora.monotonic_now + RESUBSCRIBE_ACK_TIMEOUT unless @owed_unsubscribes.empty? && @owed_whisper_leaves.empty?
-        [*@pending_retries.values, *@resubscribe_slots.values, *@owed_flush_at].min
+        now = Lunora.monotonic_now
+        @owed_flush_at ||= now + RESUBSCRIBE_ACK_TIMEOUT unless @owed_unsubscribes.empty? && @owed_whisper_leaves.empty?
+        owed = @owed_flush_at
+        # A drain under way holds the flush off (see +claim_owed_flush+), so a deadline already passed
+        # is reported an ack window on: the caller's timer polls rather than spins, and the deadline
+        # itself stays for the first flush once the drain has ended.
+        owed = now + RESUBSCRIBE_ACK_TIMEOUT if owed && owed <= now && @attachment&.draining
+        [*@pending_retries.values, *@resubscribe_slots.values, *owed].min
       end
     end
 

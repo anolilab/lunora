@@ -17,7 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from lunora.client import LunoraClient, SubscriptionError, build_subscribe_frame, build_unsubscribe_frame
+from lunora.client import LunoraClient, SubscriptionError, build_subscribe_frame, build_unsubscribe_frame, build_whisper_unsubscribe_frame
 from lunora.wire import TAG
 from tests._fixtures import load
 from tests.test_socket_session import _ReleaseHookedLock
@@ -391,6 +391,36 @@ class TestSubscriptionRetry(unittest.TestCase):
 
         self.assertEqual(sent, [], "the interrupt lands before any retry is written")
         self.assertEqual(set(client._pending_retries), set(client._subs), "every retry taken is due again")
+
+    def test_an_expired_owed_deadline_is_not_due_while_a_drain_holds_the_flush(self):
+        """A retry call skips the flush while another thread drains, so the deadline must not read as due."""
+
+        entered = threading.Event()
+        release = threading.Event()
+        leave = build_whisper_unsubscribe_frame("cursors")
+
+        def send(frame: dict) -> None:
+            if frame == leave and not entered.is_set():
+                entered.set()
+                release.wait(WAIT)
+
+        client = LunoraClient("https://app.example", client_id="client-test")
+        client.attach_socket(send)
+        client._owed_whisper_leaves["cursors"] = None
+        client._owed_whisper_leaves["other"] = None
+        client._owed_flush_at = time.monotonic() - 1
+        drainer = threading.Thread(target=client.whisper, args=("typing", "hi"), daemon=True)
+        drainer.start()
+        try:
+            self.assertTrue(entered.wait(WAIT), "the drain writes the owed leave")
+            now = time.monotonic()
+            due = client.next_subscription_retry_at()
+        finally:
+            release.set()
+            drainer.join(WAIT)
+        self.assertFalse(drainer.is_alive(), "the drain ends")
+
+        self.assertGreater(due, now, "the timer polls instead of spinning on the expired deadline")
 
     def test_an_interrupt_as_the_due_retries_are_taken_leaves_them_due(self):
         client, sent, _errors, _unsubscribe = _open()

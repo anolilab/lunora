@@ -2012,6 +2012,35 @@ class TestSocketSession < Minitest::Test
                  "the next call sends both retries the killed thread never delivered"
   end
 
+  # A retry call skips the flush while another thread drains, so the deadline must not read as due.
+  def test_an_expired_owed_deadline_is_not_due_while_a_drain_holds_the_flush
+    client = Lunora::Client.new("https://app.example")
+    leave = Lunora.build_whisper_unsubscribe_frame("cursors")
+    entered = Queue.new
+    release = Queue.new
+    blocking = true
+    client.attach_socket(lambda do |frame|
+      next unless frame == leave && blocking
+
+      blocking = false
+      entered << true
+      release.pop(timeout: WAIT)
+    end)
+    client.instance_variable_get(:@owed_whisper_leaves) << "cursors" << "other"
+    client.instance_variable_set(:@owed_flush_at, Lunora.monotonic_now - 1)
+    drainer = Thread.new { client.whisper("typing", "hi") }
+    begin
+      assert entered.pop(timeout: WAIT), "the drain sends the owed leave"
+      now = Lunora.monotonic_now
+      due = client.next_subscription_retry_at
+    ensure
+      release << true
+      assert drainer.join(WAIT), "the drain ends"
+    end
+
+    assert_operator due, :>, now, "the timer polls instead of spinning on the expired deadline"
+  end
+
   def test_a_paced_replay_whose_writer_is_killed_behind_an_owed_unsubscribe_goes_out_later
     client = Lunora::Client.new("https://app.example")
     gone = Lunora.build_unsubscribe_frame("gone")
