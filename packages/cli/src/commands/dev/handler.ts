@@ -815,9 +815,6 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
             handles.hyperdrive = await startEmbeddedHyperdrive(options, cwd, logger);
         }
 
-        // After the embedded Hyperdrive start, which sets the connection strings this reads.
-        recordSessionExternalSql(plan, options, cwd, target);
-
         await offerDevVariablesScaffold(options, cwd, discoveryCache);
 
         await reportDevEnv(logger, cwd, plan);
@@ -931,6 +928,10 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
         }
 
         ensureSidecarGenerated(plan, options, cwd, logger, target);
+
+        // Just before the spawn: after the embedded Hyperdrive start, which sets the connection strings this reads, and
+        // after the startup `postcodegen` hook, which can rewrite the wrangler config the worker then loads.
+        recordSessionExternalSql(plan, options, cwd, target);
 
         const spawn = options.startWorker ?? defaultWorkerSpawner;
         const worker = await startPlannedWorker(plan, options, spawn, cwd, logger, { codegen: handles.codegen, reload: nodeReload });

@@ -1688,6 +1688,47 @@ describe("lunora dev", () => {
             expect(readDevServerState(workdir)).toBeUndefined();
         });
 
+        it("records the SQL of the wrangler config the startup postcodegen hook leaves, which the worker then loads", async () => {
+            expect.assertions(1);
+
+            let resolveExit: (code: number) => void = () => {};
+            const exited = new Promise<number>((resolve) => {
+                resolveExit = resolve;
+            });
+            const spawned = Promise.withResolvers<undefined>();
+
+            const runPromise = runDevCommand({
+                cwd: workdir,
+                findFreePort: async () => 8787,
+                logger: silentLogger(),
+                startCodegen: () => {
+                    // The startup hook finishes inside `ready`, and switches the D1 binding to the deployed database.
+                    const ready = (async () => {
+                        writeFileSync(join(workdir, "wrangler.json"), JSON.stringify({ d1_databases: [{ binding: "DB", remote: true }], name: "app" }), "utf8");
+                    })();
+
+                    return { close: async () => {}, ready, generation: idleGeneration, watchAvailable: true };
+                },
+                startStudio: async () => {
+                    return { close: async () => {}, url: "http://127.0.0.1:6173" };
+                },
+                startWorker: () => {
+                    spawned.resolve(undefined);
+
+                    return { exited, kill: () => {} };
+                },
+            });
+
+            await spawned.promise;
+
+            const recorded = readDevServerState(workdir)?.externalSql;
+
+            resolveExit(0);
+            await runPromise;
+
+            expect(recorded).toStrictEqual(["DB (D1)"]);
+        });
+
         it("claims a provisional record for the vite flavor and hands off via env", async () => {
             expect.assertions(5);
 
