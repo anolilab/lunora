@@ -95,8 +95,10 @@ itself; without it an action's emit rejects and a mutation's listener jobs never
 leave the schedule outbox. Codegen does not set the values delivery needs:
 `LUNORA_ORIGIN_URL` on the `SchedulerDO`, the origin it calls back, and a
 `LUNORA_SCHEDULER_SECRET` (or `LUNORA_ADMIN_TOKEN`) that matches on the
-`SchedulerDO` and the Worker. Where a listener job fails depends on which side
-is missing them:
+`SchedulerDO` and the Worker. A `SchedulerDO` that holds the secret signs each
+dispatch with it and sends no token, so a Worker that has only the token refuses
+it: to rely on the token, leave the secret unset on the `SchedulerDO`. Where a
+listener job fails depends on which side is missing them:
 
 - **Missing on the `SchedulerDO`**, it refuses every job. An emit in an action
   rejects. A mutation still commits, and its listener jobs stay in the shard's
