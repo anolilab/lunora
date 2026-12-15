@@ -1228,6 +1228,9 @@ export interface ScheduleRecord {
     /** Per-job retry policy; absent means the scheduler's built-in defaults. */
     retry?: ScheduleRetryPolicy;
     scheduledFor: number;
+
+    /** Set when the job's args hold `v.sensitive` values: the scheduler answers them as `"[redacted]"`. */
+    sensitive?: true;
     shardKey?: string;
 
     /**

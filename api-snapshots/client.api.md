@@ -1162,6 +1162,7 @@ interface ScheduleRecord {
     pool?: string;
     retry?: ScheduleRetryPolicy;
     scheduledFor: number;
+    sensitive?: true;
     shardKey?: string;
     workflow?: string;
 }
