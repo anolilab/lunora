@@ -470,10 +470,18 @@ interface FileFingerprint {
     size: number;
 }
 
-/** `undefined` when the path doesn't exist (e.g. it was deleted between attempts). */
+/**
+ * `undefined` when the path doesn't exist (e.g. it was deleted between attempts), or is now a link: a file moved aside and
+ * linked back keeps its inode, mtime and size, and the rename would replace the link with a copy.
+ */
 const fingerprintOf = (path: string): FileFingerprint | undefined => {
     try {
         const stats = statSync(path);
+        const entry = lstatSync(path);
+
+        if (entry.isSymbolicLink() || entry.nlink > 1) {
+            return undefined;
+        }
 
         return { ino: stats.ino, mtimeMs: stats.mtimeMs, size: stats.size };
     } catch {

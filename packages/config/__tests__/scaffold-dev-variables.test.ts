@@ -1,6 +1,6 @@
 /* eslint-disable no-secrets/no-secrets -- fixtures intentionally contain placeholder secret-like strings */
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1086,6 +1086,37 @@ describe("which dev-vars file the dev hosts may write", () => {
 
         expect(content).toContain("PEER_KEY=kept");
         expect(content).toContain(`BETTER_AUTH_SECRET="${"a".repeat(64)}"`);
+    });
+
+    it("leaves a link that replaces .dev.vars while the fill plans, keeping the file it moved", () => {
+        expect.assertions(3);
+
+        const shared = join(dir, "shared.vars");
+
+        writeFileSync(join(dir, ".dev.vars"), "BETTER_AUTH_SECRET=\n", "utf8");
+
+        // The 2nd `statSync` is the rewrite's check right before its rename, after it read and planned.
+        let statCalls = 0;
+
+        onStatSync = () => {
+            statCalls += 1;
+
+            if (statCalls === 2) {
+                // Moved and linked back: the same inode, mtime and size as the file the fill read.
+                renameSync(join(dir, ".dev.vars"), shared);
+                symlinkSync(shared, join(dir, ".dev.vars"));
+            }
+        };
+
+        try {
+            fillDevSecrets({ cwd: dir, randomHex: fixedHex, warn: () => undefined });
+        } finally {
+            onStatSync = undefined;
+        }
+
+        expect(lstatSync(join(dir, ".dev.vars")).isSymbolicLink()).toBe(true);
+        expect(readFileSync(shared, "utf8")).toBe("BETTER_AUTH_SECRET=\n");
+        expect(readdirSync(dir).filter((name) => name.includes(".tmp-"))).toStrictEqual([]);
     });
 
     it("does not follow a link that replaces .dev.vars while the prompt is open", async () => {
