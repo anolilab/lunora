@@ -1027,7 +1027,7 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         client.resend_subscriptions()
 
         replays = [frame for frame in written if frame["type"] == "subscribe"]
-        self.assertEqual(replays[1]["query"]["sinceSeq"], 5, "the next replay resumes before the dropped change")
+        self.assertNotIn("sinceSeq", replays[1]["query"], "the next replay asks for a snapshot, not a resume past the dropped change")
 
     def test_a_queued_replay_that_raises_after_an_old_stream_frame_was_dropped_keeps_its_query_frozen(self):
         written: list = []
@@ -1063,7 +1063,73 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         client.retry_due_subscriptions(deadline)
 
         replay = next(frame for frame in written if frame["type"] == "subscribe")
-        self.assertEqual(replay["query"]["sinceSeq"], 5, "the next replay resumes before the dropped change")
+        self.assertNotIn("sinceSeq", replay["query"], "the next replay asks for a snapshot, not a resume past the dropped change")
+
+    def test_a_replay_that_raises_after_an_old_stream_delta_applied_keeps_that_delta_with_its_cursor(self):
+        """A mutation's confirmation is checked against the cursor: rewound under the delta, it would keep the overlay."""
+        written: list = []
+        armed = False
+        sub_id = None
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if armed and frame == build_whisper_unsubscribe_frame("cursors"):
+                # Dropped: the replay waits behind this leave.
+                client.handle_frame({"cursor": 7, "delta": ["older"], "id": sub_id, "type": "delta"})
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(frame["id"] for frame in written if frame["type"] == "subscribe")
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+
+        def delta_then_failing(frame: dict) -> bool:
+            if frame["type"] != "subscribe":
+                return False
+            # Applied by the old stream before the write fails.
+            client.handle_frame({"cursor": 9, "delta": ["newer"], "id": sub_id, "type": "delta"})
+            return True
+
+        self._raise_once(client, written, delta_then_failing)
+        del written[:]
+        armed = True
+
+        with self.assertRaises(OSError):
+            client.resend_subscriptions()
+        armed = False
+        sub = client._subs[sub_id]
+        self.assertEqual((sub.server_base, sub.server_cursor), (["newer"], 9), "the applied delta keeps its cursor")
+        client.resend_subscriptions()
+
+        replays = [frame for frame in written if frame["type"] == "subscribe"]
+        self.assertNotIn("sinceSeq", replays[1]["query"], "the next replay asks for a snapshot")
+
+    def test_a_replay_that_raises_after_an_identity_change_does_not_resume_the_old_identity(self):
+        written: list = []
+        armed = False
+        sub_id = None
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if armed and frame == build_whisper_unsubscribe_frame("cursors"):
+                client.identity = "someone-else"
+                # The old stream, dropped while the replay waits behind this leave.
+                client.handle_frame({"cursor": 7, "delta": ["older"], "epoch": "e1", "id": sub_id, "type": "delta"})
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        client.identity = "someone"
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(frame["id"] for frame in written if frame["type"] == "subscribe")
+        client.handle_frame({"cursor": 5, "data": ["seed"], "epoch": "e1", "id": sub_id, "type": "data"})
+        self._raise_once(client, written, lambda frame: frame["type"] == "subscribe")
+        del written[:]
+        armed = True
+
+        with self.assertRaises(OSError):
+            client.resend_subscriptions()
+        armed = False
+        client.resend_subscriptions()
+
+        replay = [frame for frame in written if frame["type"] == "subscribe"][-1]
+        self.assertNotIn("sinceSeq", replay["query"], "the new identity's replay resumes from nothing")
+        self.assertNotIn("sinceEpoch", replay["query"])
 
     def test_a_replay_that_raises_after_its_sender_replaced_the_socket_leaves_the_new_snapshot_alone(self):
         """The replacement's snapshot already holds the change the frozen query lacked: no rollback past it."""

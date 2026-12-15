@@ -934,7 +934,73 @@ class TestSocketSession < Minitest::Test
     client.resend_subscriptions
 
     replays = written.select { |frame| frame["type"] == "subscribe" }
-    assert_equal 5, replays[1]["query"]["sinceSeq"], "the next replay resumes before the dropped change"
+    refute replays[1]["query"].key?("sinceSeq"), "the next replay asks for a snapshot, not a resume past the dropped change"
+  end
+
+  # A mutation's confirmation is checked against the cursor: rewound under the delta, it would keep the
+  # overlay on a base that already holds the write.
+  def test_a_replay_that_raises_after_an_old_stream_delta_applied_keeps_that_delta_with_its_cursor
+    written = []
+    armed = false
+    raised = false
+    id = nil
+    client = owing_client(written, leave_failures: 2, on_write: lambda do |owner, frame|
+      next unless armed
+
+      if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+        # Dropped: the replay waits behind this leave.
+        owner.handle_frame(JSON.generate({ "cursor" => 7, "delta" => ["older"], "id" => id, "type" => "delta" }))
+      elsif frame["type"] == "subscribe" && !raised
+        raised = true
+        # Applied by the old stream before the write fails.
+        owner.handle_frame(JSON.generate({ "cursor" => 9, "delta" => ["newer"], "id" => id, "type" => "delta" }))
+        raise IOError, "subscribe failed"
+      end
+    end)
+    client.subscribe("messages:list", {}, ->(_value) {})
+    id, entry = client.instance_variable_get(:@subscriptions).first
+    client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
+    written.clear
+    armed = true
+
+    assert_raises(IOError) { client.resend_subscriptions }
+    armed = false
+    assert_equal [["newer"], 9], [entry[:state].server_base, entry[:cursor]], "the applied delta keeps its cursor"
+    client.resend_subscriptions
+
+    replays = written.select { |frame| frame["type"] == "subscribe" }
+    refute replays[1]["query"].key?("sinceSeq"), "the next replay asks for a snapshot"
+  end
+
+  def test_a_held_replay_that_raises_after_an_identity_change_does_not_resume_the_old_identity
+    written = []
+    armed = false
+    id = nil
+    client = owing_client(written, leave_failures: 2, on_write: lambda do |owner, frame|
+      next unless armed
+
+      if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+        owner.identity = "bob"
+        # The old stream, dropped while the replay waits behind this leave.
+        owner.handle_frame(JSON.generate({ "cursor" => 7, "delta" => ["older"], "epoch" => "e1", "id" => id, "type" => "delta" }))
+      elsif frame["type"] == "subscribe"
+        armed = false
+        raise IOError, "subscribe failed"
+      end
+    end)
+    client.identity = "alice"
+    client.subscribe("messages:list", {}, ->(_value) {})
+    id = written.find { |frame| frame["type"] == "subscribe" }["id"]
+    client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "epoch" => "e1", "id" => id, "type" => "data" }))
+    written.clear
+    armed = true
+
+    assert_raises(IOError) { client.resend_subscriptions }
+    client.resend_subscriptions
+
+    replay = written.select { |frame| frame["type"] == "subscribe" }.last
+    refute replay["query"].key?("sinceSeq"), "the new identity's replay resumes from nothing"
+    refute replay["query"].key?("sinceEpoch")
   end
 
   # The snapshot already holds the change the frozen query lacked: no rollback under it.
@@ -1009,7 +1075,7 @@ class TestSocketSession < Minitest::Test
     client.retry_due_subscriptions(deadline)
 
     replay = written.find { |frame| frame["type"] == "subscribe" }
-    assert_equal 5, replay["query"]["sinceSeq"], "the next replay resumes before the dropped change"
+    refute replay["query"].key?("sinceSeq"), "the next replay asks for a snapshot, not a resume past the dropped change"
   end
 
   # Nothing else pumps the line on a socket that stays open: the failed replay's own deadline sends it.

@@ -239,6 +239,8 @@ Future<void> main() async {
   await run(caseResendBehindAnOwedLeaveKeepsItsCursor);
   await run(caseOldStreamFramesLeaveAReplayHeldBehindAnOwedLeaveAlone);
   await run(caseReplayThatThrowsAfterAnOldStreamFrameWasDroppedKeepsItsQueryFrozen);
+  await run(caseReplayThatThrowsAfterAnOldStreamDeltaAppliedAsksForASnapshot);
+  await run(caseHeldReplayThatThrowsAfterAnIdentityChangeIsRebuiltCold);
   await run(caseReplayThatThrowsAfterASnapshotKeepsTheSnapshotsCursor);
   await run(caseReplayThatThrowsAfterAnIdentityChangeIsRebuiltCold);
   await run(caseQueuedReplayThatThrowsAfterAnOldStreamFrameWasDroppedKeepsItsQueryFrozen);

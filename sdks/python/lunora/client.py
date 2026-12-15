@@ -459,6 +459,9 @@ class _Subscription:
         #: or a resubscribe clears it, delta frames are ignored whole, so a later frame's cursor
         #: cannot move the resume position past the dropped change.
         self.poisoned = False
+        #: Set when a failed replay leaves ``server_base`` and the cursor past a dropped change: the
+        #: next replay asks for a snapshot rather than resuming. A ``data`` frame clears it.
+        self.snapshot_owed = False
         #: Row changes of an unfinished run (``more: true`` frames), merged but not committed. Held
         #: apart from ``server_base`` so the resume cursor only moves when the run's last frame lands;
         #: anything that ends the run drops it, and the server replays the whole run from the cursor.
@@ -1165,6 +1168,22 @@ class LunoraClient:
             if paced[1]:
                 paced[0].poisoned = False
 
+    @staticmethod
+    def _refreeze(sub: _Subscription, frame: dict) -> None:
+        """Freeze ``sub`` again once its replay ``frame``, sent with a dropped change unapplied, failed.
+
+        A frame of the old stream handled while the write was under way may have moved the base and the
+        cursor past that change together. Rewound alone, the cursor would no longer describe the base a
+        mutation's confirmation is checked against; left, a resume from it would skip the change. So
+        both stay and the next replay asks for a snapshot. A cursor an identity change cleared meanwhile
+        stays clear the same way. Runs with the lock held.
+        """
+
+        sub.poisoned = True
+        query = frame["query"]
+        if sub.server_cursor != query.get("sinceSeq") or sub.server_epoch != query.get("sinceEpoch"):
+            sub.snapshot_owed = True
+
     def _queued_frame_failed(self, attachment: _Attachment, frame: dict, cause: Optional[BaseException] = None) -> None:
         """Undo what the writer of a queued frame that raised recorded: it counted the frame written.
 
@@ -1207,10 +1226,7 @@ class LunoraClient:
                 del self._paced_resends[frame["id"]]
                 self._unsent_replays.discard(frame["id"])
                 if paced[1]:
-                    paced[0].poisoned = True
-                    # As in _send_resubscribes: the cursor goes back to where the frame resumes from.
-                    paced[0].server_cursor = frame["query"].get("sinceSeq")
-                    paced[0].server_epoch = frame["query"].get("sinceEpoch")
+                    self._refreeze(paced[0], frame)
                 self._resubscribe_slots[frame["id"]] = time.monotonic() + RESUBSCRIBE_ACK_TIMEOUT
                 self._resubscribe_queue.insert(0, frame["id"])
                 return
@@ -1936,7 +1952,10 @@ class LunoraClient:
             # Built before any state moves: args the caller mutated into something the wire cannot
             # carry must not escape into the frame handler and stall the queue behind them.
             try:
-                frame = build_subscribe_frame(sub.id, sub.function_path, sub.args, since_seq=sub.server_cursor, since_epoch=sub.server_epoch)
+                if sub.snapshot_owed:
+                    frame = build_subscribe_frame(sub.id, sub.function_path, sub.args)
+                else:
+                    frame = build_subscribe_frame(sub.id, sub.function_path, sub.args, since_seq=sub.server_cursor, since_epoch=sub.server_epoch)
             except (TypeError, ValueError):
                 _log.exception("lunora: subscription %s has args that no longer encode; not re-subscribed", sub.id)
                 continue
@@ -1978,11 +1997,7 @@ class LunoraClient:
                         # held (see handle_frame), and neither a snapshot nor an identity change since has
                         # superseded the change the query lacks.
                         if paced is not None and paced[0] is frame and paced[1]:
-                            unsent.poisoned = True
-                            # An old-stream frame handled while the write was under way may have moved the
-                            # cursor past the change the query lacks: resume from where the frame would have.
-                            unsent.server_cursor = frame["query"].get("sinceSeq")
-                            unsent.server_epoch = frame["query"].get("sinceEpoch")
+                            self._refreeze(unsent, frame)
                     unsent_ids = [unsent.id for unsent, _frame, _was_poisoned in batch[sent:]]
                     for sub_id in unsent_ids:
                         self._resubscribe_slots[sub_id] = time.monotonic() + RESUBSCRIBE_ACK_TIMEOUT
@@ -2328,6 +2343,7 @@ class LunoraClient:
                 # A snapshot is authoritative: it supersedes whatever change was dropped, so a replay
                 # whose write then fails keeps this snapshot's base and cursor together.
                 sub.poisoned = False
+                sub.snapshot_owed = False
                 sub.discard_run()
                 paced = self._paced_resends.get(sub.id)
                 if paced is not None:

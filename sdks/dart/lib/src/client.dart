@@ -98,6 +98,10 @@ class _Subscription implements OptimisticTarget {
   /// position past the dropped change. A `data` frame or a resend clears it.
   bool poisoned = false;
 
+  /// Set when a failed replay leaves [serverBase] and [cursor] past a dropped change: the next replay
+  /// asks for a snapshot rather than resuming. A `data` frame clears it.
+  bool snapshotOwed = false;
+
   /// The payload a run of `more` deltas has built so far, merged onto [serverBase]
   /// and not yet published. Null when no run is held; a merged payload is never
   /// null, so presence needs no flag. Held frames move neither the cursor nor the
@@ -1005,7 +1009,9 @@ class LunoraClient {
       // Built before any state moves: args the caller mutated into something the wire cannot
       // carry are skipped, rather than stalling the queue behind them.
       try {
-        frame = buildSubscribeFrame(id, entry.functionPath, entry.args, sinceSeq: entry.cursor, sinceEpoch: entry.epoch);
+        frame = entry.snapshotOwed
+            ? buildSubscribeFrame(id, entry.functionPath, entry.args)
+            : buildSubscribeFrame(id, entry.functionPath, entry.args, sinceSeq: entry.cursor, sinceEpoch: entry.epoch);
       } on WireFormatException {
         continue;
       }
@@ -1679,16 +1685,19 @@ class LunoraClient {
   }
 
   /// Freezes the query of a replay [frame] whose write threw after an old-stream frame was dropped
-  /// for it. A frame of the old stream handled while the write was under way may have moved the
-  /// cursor past the change the query lacks, so the cursor and epoch go back to those [frame] resumes
-  /// from.
+  /// for it. A frame of the old stream handled while the write was under way may have moved the base
+  /// and the cursor past the change the query lacks, together. Rewound alone, the cursor would no
+  /// longer describe the base a mutation's confirmation is checked against; left, a resume from it
+  /// would skip the change. So both stay and the next replay asks for a snapshot. A cursor an identity
+  /// change cleared meanwhile stays clear the same way.
   void _refreeze(_Subscription entry, Map<String, Object?> frame) {
     final query = frame['query']! as Map<String, Object?>;
 
-    entry
-      ..poisoned = true
-      ..cursor = query['sinceSeq']
-      ..epoch = query['sinceEpoch'];
+    entry.poisoned = true;
+
+    if (entry.cursor != query['sinceSeq'] || entry.epoch != query['sinceEpoch']) {
+      entry.snapshotOwed = true;
+    }
   }
 
   /// Lifts the freeze [_holdFreeze] put back, as [frame] goes out.
@@ -2174,7 +2183,9 @@ class LunoraClient {
           if (kind == 'data') {
             // A snapshot is authoritative, so it supersedes the dropped change, and a replay whose
             // write then fails keeps this snapshot's base and cursor together.
-            entry.poisoned = false;
+            entry
+              ..poisoned = false
+              ..snapshotOwed = false;
 
             final paced = _pacedResends[id];
 

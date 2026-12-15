@@ -1271,7 +1271,9 @@ module Lunora
         # Built before any state moves: args the caller mutated into something the
         # wire cannot carry are skipped, rather than stalling the queue behind them.
         frame = begin
-          Lunora.build_subscribe_frame(id, entry[:function_path], entry[:args], since_seq: entry[:cursor], since_epoch: entry[:epoch])
+          resume = !entry[:snapshot_owed]
+          Lunora.build_subscribe_frame(id, entry[:function_path], entry[:args], since_seq: (entry[:cursor] if resume),
+                                                                                since_epoch: (entry[:epoch] if resume))
         rescue WireFormatError
           next
         end
@@ -1414,15 +1416,18 @@ module Lunora
     # deadline is the retry +next_subscription_retry_at+ reports. A replaced socket's resend owns the
     # queue by then, so nothing happens once the generation has moved on. Runs with the lock held.
     #
-    # A frame of the old stream handled while the replay was written can have moved the cursor past
-    # the change a frozen query lacks, so the cursor and epoch go back to those +frame+ resumes from.
+    # A frame of the old stream handled while the replay was written can have moved the base and the
+    # cursor of a frozen query past the change it lacks, together. Rewound alone, the cursor would no
+    # longer describe the base a mutation's confirmation is checked against; left, a resume from it
+    # would skip the change. So both stay and the next replay asks for a snapshot. A cursor an identity
+    # change cleared meanwhile stays clear the same way.
     def restore_unsent_resubscribe(id, entry, frame, was_poisoned, generation)
       return unless @attach_generation == generation
 
       if was_poisoned
         entry[:poisoned] = true
-        entry[:cursor] = frame["query"]["sinceSeq"]
-        entry[:epoch] = frame["query"]["sinceEpoch"]
+        query = frame["query"]
+        entry[:snapshot_owed] = true if entry[:cursor] != query["sinceSeq"] || entry[:epoch] != query["sinceEpoch"]
       end
       @unsent_replays.delete(id)
       @resubscribe_slots[id] = Lunora.monotonic_now + RESUBSCRIBE_ACK_TIMEOUT
@@ -1601,6 +1606,7 @@ module Lunora
         # A snapshot is authoritative, so it ends a poisoned run.
         if is_data
           entry[:poisoned] = false
+          entry[:snapshot_owed] = false
           entry[:run] = nil
           # It supersedes whatever change was dropped too, so a replay whose write then fails keeps this
           # snapshot's base and cursor together.
