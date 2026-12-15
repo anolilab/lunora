@@ -48,14 +48,12 @@ describe("sessionExternalSql", () => {
         expect(sessionExternalSql(plan(), options({ local: true }), cwd, "cloudflare")).toStrictEqual([]);
     });
 
-    it("reports the Node host's Hyperdrive binding only when DATABASE_URL names another host", () => {
-        expect.assertions(2);
-
-        expect(sessionExternalSql(plan({ nodeHost: true }), options(), cwd, "node")).toStrictEqual([]);
+    it("leaves the Node host's record to the host, which records each version it serves", () => {
+        expect.assertions(1);
 
         vi.stubEnv("DATABASE_URL", "postgres://db.example.com/app");
 
-        expect(sessionExternalSql(plan({ nodeHost: true }), options(), cwd, "node")).toStrictEqual(["PG (Hyperdrive)"]);
+        expect(sessionExternalSql(plan({ nodeHost: true }), options(), cwd, "node")).toBeUndefined();
     });
 
     it("says nothing for a session whose worker it does not run", () => {

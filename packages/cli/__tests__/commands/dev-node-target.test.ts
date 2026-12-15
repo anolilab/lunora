@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
+import { readDevServerState } from "@lunora/config";
 import { checkNodeAppHost, createNodeAppHost, createNodeHttpServer, createNodeHyperdrive, createNodeSecretBindings } from "@lunora/platform-node";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -650,6 +651,42 @@ export default crons;
             await afterConfig;
 
             await expect(readEnv(dev.origin)).resolves.toStrictEqual({ secret: "second", stage: "two" });
+        } finally {
+            await dev.stop();
+        }
+    });
+
+    it("records a Hyperdrive DATABASE_URL that only the wrangler vars set as external SQL", async () => {
+        expect.assertions(1);
+
+        writeFixture(workdir, { hyperdrive: [{ binding: "HYPERDRIVE", id: "local" }], vars: { DATABASE_URL: "postgres://app@db.example.com:5433/app" } });
+
+        const dev = await startDev(workdir);
+
+        try {
+            expect(readDevServerState(workdir)?.externalSql).toStrictEqual(["HYPERDRIVE (Hyperdrive)"]);
+        } finally {
+            await dev.stop();
+        }
+    });
+
+    it("records the external SQL of the version a reload serves, not the one it started with", async () => {
+        expect.assertions(2);
+
+        writeFixture(workdir, { hyperdrive: [{ binding: "HYPERDRIVE", id: "local" }] });
+        writeFileSync(join(workdir, ".dev.vars"), "DATABASE_URL=postgres://app@127.0.0.1:5433/app\n", "utf8");
+
+        const dev = await startDev(workdir);
+
+        try {
+            expect(readDevServerState(workdir)?.externalSql).toStrictEqual([]);
+
+            const reloaded = dev.next("node: reloaded");
+
+            editFile(join(workdir, ".dev.vars"), /127\.0\.0\.1/u, "db.example.com");
+            await reloaded;
+
+            expect(readDevServerState(workdir)?.externalSql).toStrictEqual(["HYPERDRIVE (Hyperdrive)"]);
         } finally {
             await dev.stop();
         }

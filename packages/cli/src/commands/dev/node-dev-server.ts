@@ -32,9 +32,9 @@ import type { FSWatcher } from "node:fs";
 import { existsSync, readFileSync, realpathSync, statSync, watch } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
-import { activeWranglerEnvironment, resolveLocalWorkerEnv, resolveSchemaDirectory, wranglerDotenvFiles } from "@lunora/config";
+import { activeWranglerEnvironment, resolveLocalWorkerEnv, resolveSchemaDirectory, updateDevServerState, wranglerDotenvFiles } from "@lunora/config";
 import type { WranglerConfig } from "@lunora/config/cloudflare";
-import { findWranglerFile, mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
+import { findWranglerFile, isLocalConnectionString, mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import {
     bindingNames,
@@ -539,6 +539,12 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
     };
 
     let hyperdriveWarned = false;
+    // The prepared version's Hyperdrive bindings that reach a database off this machine, as `lunora pull` reads them.
+    let preparedExternalSql: string[] = [];
+    // `undefined` clears it: `pull` refuses a session that does not say, which covers a version being swapped in.
+    const recordExternalSql = (externalSql: string[] | undefined): void => {
+        updateDevServerState(projectRoot, { externalSql }, { expectedPid: process.pid });
+    };
 
     // `.dev.vars` (or `.env`) over the shell, as the worker's own env has them. Read without a `secrets` block's filter, which
     // decides what reaches the worker as a plain var, not where a Secrets Store binding or `DATABASE_URL` may come from.
@@ -547,6 +553,8 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
         const source = { ...process.env, ...stringValues(local.env), ...stringValues(env) };
         let hyperdrive: Record<string, unknown> = {};
         const url = source["DATABASE_URL"];
+
+        preparedExternalSql = url === undefined || url === "" || isLocalConnectionString(url) ? [] : current.hyperdrive.map((name) => `${name} (Hyperdrive)`);
 
         if (current.hyperdrive.length > 0 && (url === undefined || url === "")) {
             if (!hyperdriveWarned) {
@@ -740,6 +748,7 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
 
     // After serving, not in `prepare`: a reload opens shards only once the previous version has closed them.
     running?.host.rearmPersistedAlarms();
+    recordExternalSql(preparedExternalSql);
 
     const startSequence = preparedSequence;
 
@@ -795,6 +804,8 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
             return;
         }
 
+        recordExternalSql(undefined);
+
         try {
             await shutdown();
         } catch (error: unknown) {
@@ -824,6 +835,7 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
         }
 
         host.rearmPersistedAlarms();
+        recordExternalSql(preparedExternalSql);
         logger.info("node: reloaded");
     };
 
