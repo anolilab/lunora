@@ -1,5 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 
+import { resolveJurisdiction } from "../../../shared/jurisdiction-pin";
 import applyJurisdiction from "./jurisdiction";
 import type { DurableObjectNamespaceLike, LunoraSchedulerOptions } from "./types";
 
@@ -67,7 +68,10 @@ const raiseDOFailure = (path: string, status: number, text: string): never => {
 const DEFAULT_INSTANCE = "default";
 
 /**
- * Names already registered, per namespace, by this isolate. Registration is
+ * Registrations this isolate already made, per binding, keyed by the jurisdiction
+ * the binding resolves to and the primary and named instance. One binding reaches
+ * a different SchedulerDO per jurisdiction (a default client and a `jurisdiction:
+ * false` one), and each must register with its own primary. Registration is
  * idempotent, so a cold isolate only repeats it; the memo keeps the common call
  * from paying a second round trip.
  */
@@ -90,10 +94,11 @@ const ensureRegistered = async (options: LunoraSchedulerOptions): Promise<void> 
     }
 
     const known = registered.get(options.namespace) ?? new Set<string>();
+    const key = JSON.stringify([resolveJurisdiction(options.jurisdiction) ?? "", primary, name]);
 
     registered.set(options.namespace, known);
 
-    if (known.has(name)) {
+    if (known.has(key)) {
         return;
     }
 
@@ -117,7 +122,7 @@ const ensureRegistered = async (options: LunoraSchedulerOptions): Promise<void> 
         await post(name, "/pause", { paused: true, ...(state.reason === undefined ? {} : { reason: state.reason }) });
     }
 
-    known.add(name);
+    known.add(key);
 };
 
 const requestDO = async <T>(options: LunoraSchedulerOptions, path: string, init: RequestInit): Promise<T> => {

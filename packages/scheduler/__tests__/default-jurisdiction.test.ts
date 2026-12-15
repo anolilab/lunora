@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { declareAppJurisdiction, resetAppJurisdiction } from "../../../shared/app-jurisdiction";
 import createScheduler from "../src/create-scheduler";
+import { createSchedulerHost } from "../src/scheduler-host";
 import type { DurableObjectNamespaceLike, FunctionReference } from "../src/types";
 
 /** Declare the app's jurisdiction, or leave the app declaring none. */
@@ -66,5 +67,88 @@ describe("createScheduler and the app's declared jurisdiction", () => {
         await createScheduler({ jurisdiction: option, namespace }).runAfter(1000, fnRef, {});
 
         expect(stubIds).toStrictEqual([expectedId]);
+    });
+});
+
+/** A SchedulerDO namespace that records every request as `<view>:<instance> <path>`. */
+const createRequestLog = (): { namespace: DurableObjectNamespaceLike; requests: string[] } => {
+    const requests: string[] = [];
+    const view = (label: string): DurableObjectNamespaceLike => {
+        return {
+            get: (id) => {
+                return {
+                    fetch: async (url: RequestInfo | URL) => {
+                        const { pathname } = new URL(url instanceof Request ? url.url : url);
+
+                        requests.push(`${String(id)} ${pathname}`);
+
+                        return Response.json(pathname === "/instances/register" ? { paused: false } : { id: "id-1", scheduledFor: 1 });
+                    },
+                };
+            },
+            idFromName: (name) => `${label}:${name}`,
+        };
+    };
+
+    return { namespace: { ...view("global"), jurisdiction: (jurisdiction) => view(jurisdiction) }, requests };
+};
+
+describe("named scheduler registration across jurisdictions of one binding", () => {
+    afterEach(() => {
+        resetAppJurisdiction();
+    });
+
+    it.each([
+        ["the default client first", [undefined, false]],
+        ["the opted-out client first", [false, undefined]],
+    ] as const)("registers each with its own primary, %s", async (_name, order) => {
+        expect.assertions(1);
+
+        declareAppJurisdiction("eu");
+
+        const { namespace, requests } = createRequestLog();
+
+        const [first, second] = order;
+
+        await createScheduler({ instanceName: "tenant-a", jurisdiction: first, namespace }).runAfter(1000, fnRef, {});
+        await createScheduler({ instanceName: "tenant-a", jurisdiction: second, namespace }).runAfter(1000, fnRef, {});
+
+        // The eu and the un-pinned "tenant-a" are different objects, so a deployment pause has to reach both.
+        expect(requests.filter((request) => request.endsWith("/instances/register")).toSorted((a, b) => a.localeCompare(b))).toStrictEqual([
+            "eu:default /instances/register",
+            "global:default /instances/register",
+        ]);
+    });
+
+    it("registers once per jurisdiction, however many calls follow", async () => {
+        expect.assertions(1);
+
+        declareAppJurisdiction("eu");
+
+        const { namespace, requests } = createRequestLog();
+        const scheduler = createScheduler({ instanceName: "tenant-a", namespace });
+
+        await scheduler.runAfter(1000, fnRef, {});
+        await scheduler.runAfter(1000, fnRef, {});
+
+        expect(requests.filter((request) => request.endsWith("/instances/register"))).toStrictEqual(["eu:default /instances/register"]);
+    });
+});
+
+describe("createSchedulerHost and the app's declared jurisdiction", () => {
+    afterEach(() => {
+        resetAppJurisdiction();
+    });
+
+    it("reaches the un-pinned jobs with `jurisdiction: false`, even when the app declared one", async () => {
+        expect.assertions(1);
+
+        declareAppJurisdiction("eu");
+
+        const { namespace, stubIds } = createNamespace();
+
+        await createSchedulerHost({ jurisdiction: false, namespace }).schedule("tasks:run", {});
+
+        expect(stubIds).toStrictEqual(["global:default"]);
     });
 });
