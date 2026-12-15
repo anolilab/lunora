@@ -1364,12 +1364,12 @@ module Lunora
     def restore_paced_resubscribe(item, generation)
       id, entry, frame, = item
       @mutex.synchronize do
-        # Unless the interrupt landed once another thread's drain had queued the replay: sending or
-        # restoring it is that drain's job, and its freeze holds until then.
         # Poisoned when claimed, or a frame of the old stream was dropped while the replay was held (see
         # +dispatch+), and neither a snapshot nor an identity change since has superseded the change the
         # query lacks.
         frozen = @paced_resends[id]&.first.equal?(frame) && @paced_resends[id][1]
+        # Unless the interrupt landed once another thread's drain had queued the replay: sending or
+        # restoring it is that drain's job, and its freeze holds until then.
         restore_unsent_resubscribe(id, entry, frame, frozen, generation) unless @queued_replays.delete(frame)
         stop_resubscribe_pump(generation)
       end

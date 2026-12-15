@@ -2067,11 +2067,11 @@ class LunoraClient:
                             self._owed_flush_claim = (attachment, claim)
 
                     # Before the due retries are taken: an owed write that raises a cancellation leaves them pending.
-                    if owed is not None and attachment is not None:
+                    if owed is not None:
                         self._write_owed(attachment, *owed)
                         flushed = True
                 finally:
-                    if owed is not None and attachment is not None:
+                    if owed is not None:
                         if not flushed:
                             with self._lock:
                                 # Cut short by a cancellation (a raising write is owed again and does not
@@ -2090,7 +2090,6 @@ class LunoraClient:
                     due = {sub_id: deadline for sub_id, deadline in self._pending_retries.items() if deadline <= current}
                     for sub_id in due:
                         del self._pending_retries[sub_id]
-                    frames = []
                     for sub_id in due:
                         sub = self._subs.get(sub_id)
                         if sub is None:

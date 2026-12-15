@@ -2078,8 +2078,6 @@ class TestSocketSession < Minitest::Test
                  "the next call sends both retries the killed thread never delivered"
   end
 
-  # A Thread#raise arriving as a retry's write returns does not put that retry back: the next call
-  # would send a second cold subscribe.
   # A Thread#raise reaching a retry's writer once another writer's drain has queued the frame leaves
   # the retry to that drain: put back as well, the next call would send a second cold subscribe.
   def test_an_interrupt_once_a_retry_is_queued_behind_a_drain_leaves_it_to_the_drain
@@ -2114,6 +2112,8 @@ class TestSocketSession < Minitest::Test
     assert_equal 1, written.count { |frame| frame["type"] == "subscribe" }, "the drain sends the one cold subscribe"
   end
 
+  # A Thread#raise arriving as a retry's write returns does not put that retry back: the next call
+  # would send a second cold subscribe.
   def test_an_interrupt_once_a_retry_is_written_does_not_send_it_again
     interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     written = []
