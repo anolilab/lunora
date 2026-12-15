@@ -15,7 +15,6 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 
-import { readLinkedProject } from "@lunora/config/cli";
 import { liveRemoteD1Bindings } from "@lunora/config/cloudflare";
 import { join } from "@visulima/path";
 
@@ -74,18 +73,15 @@ const fail = (logger: Logger, code: number, error: string): CommandResult<PullCo
 
 /** The production link's worker, when `url` is it, so a production URL cannot be pulled under another name. */
 const isLinkedProduction = (cwd: string, url: string): boolean => {
-    const link = readLinkedProject(cwd);
+    const production = resolveProductionWorkerUrl({ cwd, prod: true });
 
-    if (link?.workerUrl === undefined || (link.env !== undefined && link.env !== PRODUCTION)) {
-        return false;
-    }
-
-    return normalizeAdminBaseUrl(link.workerUrl) === normalizeAdminBaseUrl(url);
+    return production !== undefined && normalizeAdminBaseUrl(production) === normalizeAdminBaseUrl(url);
 };
 
 const resolveSource = (options: PullCommandOptions, from: string): CommandResult<PullCommandData> | Source => {
     const { cwd, logger } = options;
-    const url = options.url ?? (from === PRODUCTION ? resolveProductionWorkerUrl({ cwd, prod: true }) : resolveWorkerUrl({ cwd, env: from }));
+    const url =
+        from === PRODUCTION ? resolveProductionWorkerUrl({ cwd, prod: true, url: options.url }) : resolveWorkerUrl({ cwd, env: from, url: options.url });
 
     if (url === undefined) {
         return fail(logger, EXIT_CODE.USAGE, `pull: no worker is linked for "${from}" — run \`lunora link --url <url> --env ${from}\`, or pass --url`);

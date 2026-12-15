@@ -206,6 +206,17 @@ describe("lunora pull", () => {
         expect(workers.seen).toHaveLength(0);
     });
 
+    it("treats an empty --url as unset, not as the local machine", async () => {
+        expect.assertions(2);
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "staging", logger, url: "", yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(lines.join("\n")).toMatch(/no worker is linked for "staging"/u);
+    });
+
     it("reads the deployed worker only through the export and replaces the local rows with its snapshot", async () => {
         expect.assertions(7);
 
