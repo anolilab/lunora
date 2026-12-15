@@ -8,8 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordSessionExternalSql, sessionExternalSql } from "../../src/commands/dev/external-sql";
 import type { DevCommandOptions, DevCommandPlan } from "../../src/commands/dev/types";
 
-const plan = (overrides: Partial<DevCommandPlan> = {}): DevCommandPlan =>
-    ({ flavor: "wrangler", remote: { bindings: [], cleanup: () => {}, enabled: false, withheld: [] }, workerEnabled: true, ...overrides }) as DevCommandPlan;
+const plan = (overrides: Partial<DevCommandPlan> = {}, args: string[] = ["dev"]): DevCommandPlan =>
+    ({
+        flavor: "wrangler",
+        remote: { bindings: [], cleanup: () => {}, enabled: false, withheld: [] },
+        workerEnabled: true,
+        wrangler: { args, command: "wrangler", cwd: "", tag: "wrangler" },
+        ...overrides,
+    }) as DevCommandPlan;
 
 const options = (overrides: Partial<DevCommandOptions> = {}): DevCommandOptions => {
     return {
@@ -41,6 +47,16 @@ describe("sessionExternalSql", () => {
         expect.assertions(1);
 
         expect(sessionExternalSql(plan(), options(), cwd, "cloudflare")).toStrictEqual(["DB (D1)"]);
+    });
+
+    it("reads the config wrangler loads: the first --config, else wrangler.json before wrangler.jsonc", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(cwd, "local.jsonc"), JSON.stringify({ d1_databases: [{ binding: "DB" }] }), "utf8");
+        writeFileSync(join(cwd, "wrangler.json"), JSON.stringify({ r2_buckets: [{ binding: "FILES", remote: true }] }), "utf8");
+
+        expect(sessionExternalSql(plan({}, ["dev", "--config", join(cwd, "local.jsonc")]), options(), cwd, "cloudflare")).toStrictEqual([]);
+        expect(sessionExternalSql(plan(), options(), cwd, "cloudflare")).toStrictEqual(["FILES (R2)"]);
     });
 
     it("reports none for a --local session, which starts no remote proxy", () => {

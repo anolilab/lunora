@@ -8,10 +8,11 @@
  * `lunora pull` refuses to replace rows through a session that reports one.
  */
 import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 
 import join from "../path";
 import { LOCAL_CONNECTION_STRING_PREFIXES } from "./local-hyperdrive";
-import { findWranglerFile, readWranglerJsonc } from "./wrangler-path";
+import { readWranglerJsonc } from "./wrangler-path";
 
 interface ExternalSqlOptions {
     /** A config the session's worker runs instead of the project's own; `undefined` for the project's own. */
@@ -110,6 +111,28 @@ const readSqlSections = (configPath: string): (SqlSections & { env?: Record<stri
 };
 
 /**
+ * The config `wrangler dev` loads with no `--config`: the nearest `wrangler.json` from the project root up, else the
+ * nearest `wrangler.jsonc`, else `wrangler.toml`. Not the order `findWranglerFile` probes, which is the Vite plugin's.
+ */
+const wranglerDefaultConfig = (projectRoot: string): string | undefined => {
+    for (const name of ["wrangler.json", "wrangler.jsonc", "wrangler.toml"]) {
+        for (let directory = resolve(projectRoot); ; directory = dirname(directory)) {
+            const candidate = join(directory, name);
+
+            if (existsSync(candidate)) {
+                return candidate;
+            }
+
+            if (dirname(directory) === directory) {
+                break;
+            }
+        }
+    }
+
+    return undefined;
+};
+
+/**
  * The config the session's worker runs (`path` unset when there is none), or `undefined` when wrangler would load
  * one this JSONC reader cannot see into.
  */
@@ -123,10 +146,10 @@ const sessionConfig = (options: ExternalSqlOptions): { path: string | undefined 
         return undefined;
     }
 
-    const path = findWranglerFile(options.projectRoot);
+    const path = wranglerDefaultConfig(options.projectRoot);
 
-    // Wrangler also loads a `wrangler.toml`; with none of the three, there are no bindings.
-    return path === undefined && existsSync(join(options.projectRoot, "wrangler.toml")) ? undefined : { path };
+    // With none of the three, there are no bindings.
+    return path?.endsWith(".toml") === true ? undefined : { path };
 };
 
 /**

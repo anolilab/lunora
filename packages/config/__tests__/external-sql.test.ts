@@ -97,6 +97,20 @@ describe("externalSqlBindings", () => {
         expect(externalSqlBindings({ configPath: undefined, env: {}, projectRoot: root })).toBeUndefined();
     });
 
+    it("finds the project's config as wrangler dev does: wrangler.json first, looked up through the parents", () => {
+        expect.assertions(2);
+
+        config({ d1_databases: [{ binding: "DB" }] });
+        writeFileSync(join(root, "wrangler.json"), JSON.stringify({ d1_databases: [{ binding: "DB", remote: true }] }), "utf8");
+
+        expect(externalSqlBindings({ configPath: undefined, env: {}, projectRoot: root })).toStrictEqual(["DB (D1)"]);
+
+        rmSync(configPath);
+        mkdirSync(join(root, "app"));
+
+        expect(externalSqlBindings({ configPath: undefined, env: {}, projectRoot: join(root, "app") })).toStrictEqual(["DB (D1)"]);
+    });
+
     it("cannot tell when wrangler would follow a build's .wrangler/deploy/config.json redirect", () => {
         expect.assertions(2);
 
