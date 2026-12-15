@@ -485,6 +485,40 @@ describe("accessExplainer", () => {
         expect(screen.queryByTestId("ae-result")).toBeNull();
     });
 
+    it("marks and focuses the table or procedure the deployment does not have", async () => {
+        expect.assertions(4);
+
+        const refusing = (code: string) =>
+            explainClient([], () => {
+                throw Object.assign(new Error("explainAccess: not found"), { code });
+            }).asClient;
+        const { unmount } = render(
+            <LunoraProvider client={refusing("UNKNOWN_TABLE")}>
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "dcos" }} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        const error = await screen.findByTestId("ae-error");
+        const table = screen.getByTestId("ae-table");
+
+        expect(table.getAttribute("aria-describedby")).toBe(error.id);
+        expect(table.matches(":focus")).toBe(true);
+
+        unmount();
+        render(
+            <LunoraProvider client={refusing("FUNCTION_NOT_FOUND")}>
+                <AccessExplainer initial={{ functionPath: "documents:lst", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+        fireEvent.click(screen.getByTestId("ae-run"));
+        await screen.findByTestId("ae-error");
+
+        expect(screen.getByTestId("ae-function").getAttribute("aria-invalid")).toBe("true");
+        expect(screen.getByTestId("ae-function").matches(":focus")).toBe(true);
+    });
+
     it("leaves a malformed post-update row out of a read", async () => {
         expect.assertions(1);
 

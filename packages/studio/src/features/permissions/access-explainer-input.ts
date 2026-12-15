@@ -7,7 +7,7 @@ import type { RlsOperation } from "../../lib/admin";
 type ExplainOperation = RlsOperation | "restore";
 
 /** A form field an Explain can refuse. */
-type ExplainField = "claims" | "next-row" | "row" | "user";
+type ExplainField = "claims" | "function" | "next-row" | "row" | "table" | "user";
 
 /** The form as typed. */
 interface ExplainDraft {

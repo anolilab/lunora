@@ -356,7 +356,7 @@ describe("createWorker — __lunora_admin__:explainAccess", () => {
         const known = await explain({ ...args, table: "docs" }, { listSchemaTables });
         const unchecked = await explain({ ...args, table: "dcos" });
 
-        expect(misspelled.status).toBe(400);
+        expect(misspelled).toMatchObject({ body: { error: { code: "UNKNOWN_TABLE" } }, status: 404 });
         expect(known.status).toBe(200);
         expect(unchecked.status).toBe(200);
     });

@@ -225,7 +225,8 @@ const buildExplainAccess =
 
         // A table the schema lacks has no policy, so every step would allow what the store refuses.
         if (deps.knownTables !== undefined && !deps.knownTables().includes(input.table)) {
-            throw badRequest(`table "${input.table}" is not in the schema`);
+            // Its own code, as an unregistered function has, so a client can point at the field.
+            throw new LunoraError(`explainAccess: table "${input.table}" is not in the schema`, { code: "UNKNOWN_TABLE", status: 404 });
         }
 
         const registered = await deps.getFunction(functionPath);

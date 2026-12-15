@@ -12,7 +12,7 @@ import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
 import type { AccessExplanationResult, RlsOperation } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
-import { adminRef, errorMessage, fireAndForget } from "../../lib/internal";
+import { adminRef, errorCode, errorMessage, fireAndForget } from "../../lib/internal";
 import type { ExplainField, ExplainOperation } from "./access-explainer-input";
 import { prepareExplain, verdictVariant } from "./access-explainer-input";
 
@@ -37,6 +37,9 @@ interface AccessExplainerProps {
     /** Called on each edit, with every field as the edit leaves it. */
     readonly onDraftChange?: (draft: ExplainDraft) => void;
 }
+
+/** The field a deployment's refusal is about, by the refusal's code. */
+const REFUSED_FIELDS: Readonly<Record<string, ExplainField>> = { FUNCTION_NOT_FOUND: "function", UNKNOWN_TABLE: "table" };
 
 /** What the form shows while its state belongs to a client it no longer has. */
 const NOTHING_SHOWN = { explanation: null, failure: null, invalid: [] as ReadonlyArray<ExplainField>, running: false };
@@ -153,20 +156,25 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
         requestSeq.current += 1;
     }, [client]);
 
+    // Marks the fields, points them at the alert and focuses the first, so the operator lands on it.
+    const refuse = (fields: ReadonlyArray<ExplainField>, message: string): void => {
+        // Committed before the focus moves, so the field is announced invalid and with its error.
+        flushSync(() => {
+            setInvalid(fields);
+            setAnsweredBy(client);
+            setExplanation(null);
+            setFailure(message);
+            setRunning(false);
+        });
+        // eslint-disable-next-line unicorn/prefer-query-selector -- a useId id holds characters a CSS selector would need escaped
+        document.getElementById(fieldId(fields[0] ?? ""))?.focus();
+    };
+
     const explain = async (): Promise<void> => {
         const prepared = prepareExplain({ claimsText, functionPath, nextRowText, operation, rowText, table, userId }, t);
 
-        // Marks the fields, points them at the alert and focuses the first, so the operator lands on it.
         if ("fields" in prepared) {
-            // Committed before the focus moves, so the field is announced invalid and with its error.
-            flushSync(() => {
-                setInvalid(prepared.fields);
-                setAnsweredBy(client);
-                setExplanation(null);
-                setFailure(prepared.message);
-            });
-            // eslint-disable-next-line unicorn/prefer-query-selector -- a useId id holds characters a CSS selector would need escaped
-            document.getElementById(fieldId(prepared.fields[0] ?? ""))?.focus();
+            refuse(prepared.fields, prepared.message);
 
             return;
         }
@@ -191,9 +199,10 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
             }
         } catch (error) {
             if (seq === requestSeq.current) {
-                setExplanation(null);
-                setFailure(errorMessage(error));
-                setRunning(false);
+                // A procedure or table the deployment lacks is the field's error, as a malformed one is.
+                const field = REFUSED_FIELDS[errorCode(error) ?? ""];
+
+                refuse(field === undefined ? [] : [field], errorMessage(error));
             }
         }
     };
@@ -229,6 +238,8 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
                 <div className="flex flex-col gap-1.5">
                     <Label htmlFor={fieldId("function")}>{t("Procedure")}</Label>
                     <Input
+                        aria-describedby={describedBy("function")}
+                        aria-invalid={shown.invalid.includes("function")}
                         className="font-mono text-xs"
                         data-testid="ae-function"
                         id={fieldId("function")}
@@ -239,7 +250,15 @@ export const AccessExplainer = ({ initial, onDraftChange }: AccessExplainerProps
                 </div>
                 <div className="flex flex-col gap-1.5">
                     <Label htmlFor={fieldId("table")}>{t("Table")}</Label>
-                    <Input className="font-mono text-xs" data-testid="ae-table" id={fieldId("table")} onChange={onText("table", setTable)} value={table} />
+                    <Input
+                        aria-describedby={describedBy("table")}
+                        aria-invalid={shown.invalid.includes("table")}
+                        className="font-mono text-xs"
+                        data-testid="ae-table"
+                        id={fieldId("table")}
+                        onChange={onText("table", setTable)}
+                        value={table}
+                    />
                 </div>
                 <div className="flex flex-col gap-1.5">
                     <Label htmlFor={fieldId("operation")}>{t("Operation")}</Label>

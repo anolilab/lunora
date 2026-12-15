@@ -440,8 +440,9 @@ It runs no procedure and reads no stored row. A few rules of the op:
   with a `storageRules()` step ahead of an `rls()` step. One that comes before
   every `rls()` step splits nothing and is explained, unless the table is one
   the `.rls("required")` guard protects, which the copied `ctx.db` reaches.
-- The table must be in the schema, and a caller must pass the app's
-  `defineIdentity` contract; the op answers `BAD_REQUEST` otherwise.
+- The table must be in the schema, or the op answers `UNKNOWN_TABLE` (404),
+  and a caller must pass the app's `defineIdentity` contract, or it answers
+  `BAD_REQUEST`.
 - On a `.rls("required")` schema, codegen hands the worker the list of
   protected tables, so the op denies what the guarded `ctx.db` refuses (see
   `rlsRequired` above). A relation in a read filter reaches the table it
