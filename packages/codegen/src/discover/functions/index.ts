@@ -130,13 +130,19 @@ interface CatalogEntry {
 
 const UNREAD_ENTRY: CatalogEntry = { known: false };
 
+/** One lookup's walk: the shapes on the current path, for cycles, and each finished shape's entry. */
+interface CatalogWalk {
+    done: Map<ObjectLiteralExpression, CatalogEntry | undefined>;
+    visiting: Set<ObjectLiteralExpression>;
+}
+
 /** What one shape member says about `event`; undefined when it names another event. */
-const entryOfMember = (member: ObjectLiteralElementLike, event: string, visiting: Set<ObjectLiteralExpression>): CatalogEntry | undefined => {
+const entryOfMember = (member: ObjectLiteralElementLike, event: string, walk: CatalogWalk): CatalogEntry | undefined => {
     if (Node.isSpreadAssignment(member)) {
         const spread = resolveObjectLiteral(member.getExpression());
 
         // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: a spread's members are read by the same walk
-        return spread === undefined ? UNREAD_ENTRY : catalogEntryOf(spread, event, visiting);
+        return spread === undefined ? UNREAD_ENTRY : catalogEntryOf(spread, event, walk);
     }
 
     if (!Node.isPropertyAssignment(member) && !Node.isShorthandPropertyAssignment(member)) {
@@ -161,21 +167,29 @@ const entryOfMember = (member: ObjectLiteralElementLike, event: string, visiting
  * in source order, as the object literal resolves it. Not known when a spread or a
  * computed key codegen cannot read may set it, since a stale entry would hand the
  * listener a compiled parser for a validator the catalog no longer uses.
+ *
+ * A finished shape's entry is reused: shapes that spread one shape twice, level after level, would
+ * otherwise be walked once per path, which doubles with every level.
  */
-const catalogEntryOf = (shape: ObjectLiteralExpression, event: string, visiting: Set<ObjectLiteralExpression>): CatalogEntry | undefined => {
-    if (visiting.has(shape)) {
+const catalogEntryOf = (shape: ObjectLiteralExpression, event: string, walk: CatalogWalk): CatalogEntry | undefined => {
+    if (walk.done.has(shape)) {
+        return walk.done.get(shape);
+    }
+
+    if (walk.visiting.has(shape)) {
         return UNREAD_ENTRY;
     }
 
-    visiting.add(shape);
+    walk.visiting.add(shape);
 
     let entry: CatalogEntry | undefined;
 
     for (const member of shape.getProperties()) {
-        entry = entryOfMember(member, event, visiting) ?? entry;
+        entry = entryOfMember(member, event, walk) ?? entry;
     }
 
-    visiting.delete(shape);
+    walk.visiting.delete(shape);
+    walk.done.set(shape, entry);
 
     return entry;
 };
@@ -248,7 +262,7 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
 
     const shapeArgument = catalogCall.getArguments()[0];
     const shape = shapeArgument !== undefined && Node.isExpression(shapeArgument) ? resolveObjectLiteral(shapeArgument) : undefined;
-    const entry = shape === undefined ? UNREAD_ENTRY : catalogEntryOf(shape, event, new Set());
+    const entry = shape === undefined ? UNREAD_ENTRY : catalogEntryOf(shape, event, { done: new Map(), visiting: new Set() });
 
     if (entry === undefined) {
         throw new LunoraError("LISTENER_EVENT_UNRESOLVED", `defineListener listens to "${event}", which lunora/events.ts does not declare.`);

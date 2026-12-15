@@ -688,6 +688,25 @@ export default catalog;
         expect(generate(workdir).shard).toContain('{"userSignedUp":["welcome:auditSignUp","welcome:sendWelcome"]}');
     }, 300_000);
 
+    it("reads an event from shapes that spread one shape twice, level after level", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+        const eventsPath = join(workdir, "lunora", "events.ts");
+        // 40 levels: walked once per path, that is 2^40 visits of the first shape.
+        const levels = Array.from({ length: 40 }, (_, index) => `const s${String(index + 1)} = { ...s${String(index)}, ...s${String(index)} };`);
+
+        writeFileSync(
+            eventsPath,
+            readFileSync(eventsPath, "utf8").replace(
+                "export default defineEvents({",
+                ["const s0 = { other: v.string() };", ...levels, "", "export default defineEvents({", "    ...s40,"].join("\n"),
+            ),
+        );
+
+        expect(generate(workdir).shard).toContain('{"userSignedUp":["welcome:auditSignUp","welcome:sendWelcome"]}');
+    }, 120_000);
+
     it("refuses a listener whose event lunora/events.ts does not declare", () => {
         expect.assertions(1);
 
