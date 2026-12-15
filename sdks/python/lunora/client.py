@@ -1072,33 +1072,32 @@ class LunoraClient:
             for frame in dropped:
                 self._queued_frame_failed(attachment, frame)
 
-    def _flush_owed(self, attachment: _Attachment) -> bool:
-        """Write every owed unsubscribe and whisper leave on ``attachment``'s socket; returns whether it ran.
+    def _claim_owed_flush(self, attachment: _Attachment) -> Optional[tuple[int, list[str]]]:
+        """Claim ``attachment``'s drain to write every owed unsubscribe and whisper leave.
 
-        Skipped while a drain is under way: it writes what is owed ahead of its own frames.
+        Returns the count and topics for :meth:`_write_owed`, or ``None`` while a drain is under way: it
+        writes what is owed ahead of its own frames. Runs with the lock held.
         """
 
-        with self._lock:
-            if attachment.draining is not None or attachment.generation != self._attach_generation:
-                return False
-            unsubscribes = len(self._owed_unsubscribes)
-            topics = list(self._owed_whisper_leaves)
-            # A frame written meanwhile queues behind these, as behind an owed leave.
-            attachment.draining = threading.get_ident()
-        try:
-            # Counted, not drained: one that raises is owed again, at the back.
-            for _ in range(unsubscribes):
-                with self._lock:
-                    if attachment.generation != self._attach_generation or not self._owed_unsubscribes:
-                        break
-                    unsubscribe = self._owed_unsubscribes.pop(next(iter(self._owed_unsubscribes)))
-                    self._drop_paid_owed_deadline()
-                self._write_owed_unsubscribe(attachment, unsubscribe)
-            for topic in topics:
-                self._write_owed_leave(topic, attachment)
-        finally:
-            self._write_queued(attachment)
-        return True
+        if attachment.draining is not None or attachment.generation != self._attach_generation:
+            return None
+        # A frame written meanwhile queues behind these, as behind an owed leave.
+        attachment.draining = threading.get_ident()
+        return len(self._owed_unsubscribes), list(self._owed_whisper_leaves)
+
+    def _write_owed(self, attachment: _Attachment, unsubscribes: int, topics: list[str]) -> None:
+        """Write what :meth:`_claim_owed_flush` claimed; its caller then writes the frames queued behind it."""
+
+        # Counted, not drained: one that raises is owed again, at the back.
+        for _ in range(unsubscribes):
+            with self._lock:
+                if attachment.generation != self._attach_generation or not self._owed_unsubscribes:
+                    break
+                unsubscribe = self._owed_unsubscribes.pop(next(iter(self._owed_unsubscribes)))
+                self._drop_paid_owed_deadline()
+            self._write_owed_unsubscribe(attachment, unsubscribe)
+        for topic in topics:
+            self._write_owed_leave(topic, attachment)
 
     def _drop_paid_owed_deadline(self) -> None:
         """Forget the owed-frame deadline once the last owed frame is paid or superseded.
@@ -1978,34 +1977,38 @@ class LunoraClient:
         # Made before the claim is published, so the ``finally`` that releases it is in place first and
         # releases only this call's claim.
         claim = object()
+        owed: Optional[tuple[int, list[str]]] = None
         frames: list = []
         due: dict = {}
         sent = 0
         try:
             try:
-                with self._lock:
-                    sender = self._send
-                    attachment = self._attachment
-                    # A call made while another writes what this socket owes (from its sender, or another
-                    # thread) returns at once: the replies that write hears decide the due retries.
-                    if sender is None or self._owed_flush_claimed(attachment, claim):
-                        return 0
-                    current = time.monotonic() if now is None else now
-                    due_at = self._owed_flush_at
-                    flush = due_at is not None and due_at <= current
-                    if flush:
-                        self._owed_flush_at = None
-                    flush = flush and attachment is not None
-                    if flush:
-                        self._owed_flush_claim = (attachment, claim)
-
-                # Before the due retries are taken: an owed write that raises a cancellation leaves them pending.
-                if flush and attachment is not None and not self._flush_owed(attachment):
+                # The drain is claimed inside this handler, so it is released however the call unwinds.
+                try:
                     with self._lock:
-                        # A drain under way writes only what its own frames need, so what is still owed
-                        # keeps the deadline that came due rather than waiting a fresh ack window.
-                        if self._owed_flush_at is None and (self._owed_unsubscribes or self._owed_whisper_leaves):
-                            self._owed_flush_at = due_at
+                        sender = self._send
+                        attachment = self._attachment
+                        # A call made while another writes what this socket owes (from its sender, or another
+                        # thread) returns at once: the replies that write hears decide the due retries.
+                        if sender is None or self._owed_flush_claimed(attachment, claim):
+                            return 0
+                        current = time.monotonic() if now is None else now
+                        due_at = self._owed_flush_at
+                        # Decided with the drain claimed in one step: a drain under way leaves the deadline as
+                        # it is, so what it leaves owed is still due, and what it newly owes arms a window of
+                        # its own.
+                        if due_at is not None and due_at <= current and attachment is not None:
+                            owed = self._claim_owed_flush(attachment)
+                        if owed is not None:
+                            self._owed_flush_at = None
+                            self._owed_flush_claim = (attachment, claim)
+
+                    # Before the due retries are taken: an owed write that raises a cancellation leaves them pending.
+                    if owed is not None and attachment is not None:
+                        self._write_owed(attachment, *owed)
+                finally:
+                    if owed is not None and attachment is not None:
+                        self._write_queued(attachment)
                 with self._lock:
                     # An owed write's sender call may have closed the client or replaced the socket, whose
                     # retries and pacing are its own. A call that found no flush to make may have been

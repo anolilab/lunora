@@ -1108,6 +1108,58 @@ class TestSocketSessionBehaviour(unittest.TestCase):
 
         self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors")], "the owed leave goes out at that deadline")
 
+    def test_debt_owed_while_a_retry_call_skips_a_drain_waits_its_own_window(self):
+        """A retry call that finds a drain under way leaves the owed deadline alone.
+
+        When the drain pays the old debt and owes a new frame meanwhile, the new one waits an ack window
+        of its own.
+        """
+
+        gone = build_unsubscribe_frame("gone")
+        leave = build_whisper_unsubscribe_frame("cursors")
+        entered = threading.Event()
+        go = threading.Event()
+
+        def send(frame: dict) -> None:
+            if frame == gone:
+                entered.set()
+                go.wait()
+            if frame == leave:
+                raise OSError("leave failed")
+
+        client = _client()
+        client.attach_socket(send)
+        client._owed_unsubscribes["gone"] = gone
+        client._owed_whisper_leaves["cursors"] = None
+        due = time.monotonic()
+        client._owed_flush_at = due
+        lock = _ReleaseHookedLock()
+        client._lock = lock
+        # Writes the owed leave behind the owed unsubscribe, blocked in the transport on the latter.
+        drainer = threading.Thread(target=lambda: client.whisper("typing", "hi"))
+        drainer.start()
+        entered.wait()
+        caller = threading.current_thread()
+        releases: list = []
+
+        def after_release() -> None:
+            if threading.current_thread() is not caller:
+                return
+            releases.append(None)
+            if len(releases) == 2:
+                # Past the retry call's look at the drain: the drain pays the old debt, and its leave
+                # raises, so the leave is owed anew.
+                go.set()
+                drainer.join()
+
+        lock.after_release = after_release
+        client.retry_due_subscriptions(due)
+        lock.after_release = None
+
+        deadline = client.next_subscription_retry_at()
+        self.assertIsNotNone(deadline)
+        self.assertGreater(deadline, due, "the new debt does not inherit the deadline that came due")
+
     def test_a_replay_that_raises_after_its_cleanup_dropped_a_frame_is_written_at_the_retry_deadline(self):
         """Nothing else pumps the line on a socket that stays open: the failed replay's own deadline writes it."""
 

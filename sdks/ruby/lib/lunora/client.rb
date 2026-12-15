@@ -1126,10 +1126,14 @@ module Lunora
             next nil if @send.nil? || owed_flush_claimed?(@attachment, claim)
 
             due_at = @owed_flush_at
-            flush = due_at && due_at <= now
-            @owed_flush_at = nil if flush
-            @owed_flush_claim = [@attachment, claim] if flush && @attachment
-            [@send, @attach_generation, (@attachment if flush), due_at]
+            # Decided with the drain claimed in one step: a drain under way leaves the deadline as it is,
+            # so what it leaves owed is still due, and what it newly owes arms a window of its own.
+            owed = claim_owed_flush(@attachment) if due_at && due_at <= now && @attachment
+            if owed
+              @owed_flush_at = nil
+              @owed_flush_claim = [@attachment, claim]
+            end
+            [@send, @attach_generation, @attachment, owed]
           end
           next if claimed.nil?
 
@@ -1137,11 +1141,11 @@ module Lunora
             # Before the due retries are taken: a reply handled while an owed frame is written (an ack,
             # an applied frame, a terminal error or a newer hint) decides them, and an owed write that
             # raises leaves them pending.
-            if claimed[2] && !flush_owed(claimed[2])
-              @mutex.synchronize do
-                # A drain under way sends only what its own frames need, so what is still owed keeps
-                # the deadline that came due rather than waiting a fresh ack window.
-                @owed_flush_at ||= claimed[3] unless @owed_unsubscribes.empty? && @owed_whisper_leaves.empty?
+            if claimed[3]
+              begin
+                send_owed(claimed[2], *claimed[3])
+              ensure
+                finish_drain(claimed[2])
               end
             end
             sender = claimed[0]
@@ -1998,30 +2002,19 @@ module Lunora
       true
     end
 
-    # Send every owed unsubscribe and whisper leave on +attachment+'s socket, and return whether it ran.
-    # Skipped while a drain is under way: it sends what is owed ahead of its own frames.
-    def flush_owed(attachment)
-      # As in +write_frame+, interrupts are let in only inside a transport call.
-      Thread.handle_interrupt(Object => :never) do
-        count, topics = @mutex.synchronize do
-          next nil if attachment.draining || @attach_generation != attachment.generation
+    # Claim +attachment+'s drain to send every owed unsubscribe and whisper leave, and return
+    # [count, topics] for +send_owed+, or nil while a drain is under way: it sends what is owed ahead of
+    # its own frames. The caller defers interrupts until +finish_drain+'s handler is installed. Runs with
+    # the lock held.
+    def claim_owed_flush(attachment)
+      return nil if attachment.draining || @attach_generation != attachment.generation
 
-          # A frame sent meanwhile queues behind these, as behind an owed leave.
-          attachment.draining = Thread.current
-          [@owed_unsubscribes.size, @owed_whisper_leaves.to_a]
-        end
-        return false if count.nil?
-
-        begin
-          send_owed(attachment, count, topics)
-        ensure
-          finish_drain(attachment)
-        end
-        true
-      end
+      # A frame sent meanwhile queues behind these, as behind an owed leave.
+      attachment.draining = Thread.current
+      [@owed_unsubscribes.size, @owed_whisper_leaves.to_a]
     end
 
-    # Send +count+ owed unsubscribes and the owed leaves of +topics+ for +flush_owed+.
+    # Send +count+ owed unsubscribes and the owed leaves of +topics+ once +claim_owed_flush+ claimed them.
     def send_owed(attachment, count, topics)
       # Counted, not drained: one that raises is owed again, at the back.
       count.times do

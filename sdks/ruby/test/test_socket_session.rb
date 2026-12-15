@@ -1519,6 +1519,47 @@ class TestSocketSession < Minitest::Test
     assert client.whisper("cursors", "hi"), "the room takes whispers again"
   end
 
+  # A retry call that finds a drain under way leaves the owed deadline alone: when the drain pays the
+  # old debt and owes a new frame meanwhile, the new one waits an ack window of its own.
+  def test_debt_owed_while_a_retry_call_skips_a_drain_waits_its_own_window
+    client = Lunora::Client.new("https://app.example")
+    gone = Lunora.build_unsubscribe_frame("gone")
+    leave = Lunora.build_whisper_unsubscribe_frame("cursors")
+    entered = Queue.new
+    go = Queue.new
+    client.attach_socket(lambda do |frame|
+      if frame == gone
+        entered << true
+        go.pop
+      end
+      raise IOError, "leave failed" if frame == leave
+    end)
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = gone
+    client.instance_variable_get(:@owed_whisper_leaves) << "cursors"
+    due = Lunora.monotonic_now
+    client.instance_variable_set(:@owed_flush_at, due)
+    mutex = ReleaseHookedMutex.new
+    client.instance_variable_set(:@mutex, mutex)
+    # Drains the owed leave behind the owed unsubscribe, blocked in the transport on the latter.
+    drainer = Thread.new { client.whisper("typing", "hi") }
+    entered.pop
+    caller = Thread.current
+    releases = 0
+    mutex.after_release = lambda do
+      next unless Thread.current.equal?(caller) && (releases += 1) == 2
+
+      # Past the retry call's look at the drain: the drain pays the old debt, and its leave raises, so
+      # the leave is owed anew.
+      go << true
+      drainer.join
+    end
+
+    client.retry_due_subscriptions(due)
+    mutex.after_release = nil
+
+    assert_operator client.next_subscription_retry_at, :>, due, "the new debt does not inherit the deadline that came due"
+  end
+
   def test_an_owed_leave_interrupted_at_its_retry_deadline_is_sent_at_the_next
     written = []
     interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
