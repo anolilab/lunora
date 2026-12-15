@@ -6,7 +6,8 @@
  * wrapper a step lands in decides what reaches the `.rls("required")` guard and which policy a write
  * checks first, so the explainer needs the steps in order — including inside a composed bundle, whose
  * flat rls and mask tags lose it. A mask's `bypass` rides along: a mask that a caller bypasses wraps
- * nothing, so it ends no wrapper.
+ * nothing, so it ends no wrapper. A `storageRules()` step is recorded too: it replaces `ctx.db` only on a
+ * request that has `ctx.storage`, which the explainer cannot tell, and then splits the chain as a mask does.
  */
 import { readMaskTag } from "../mask/policy-tag";
 import type { RlsTag } from "./policy-tag";
@@ -21,7 +22,8 @@ type ExplainLayer =
           readonly kind: "mask";
           readonly roles: ReadonlyArray<Role>;
       }
-    | { readonly kind: "rls"; readonly tag: RlsTag };
+    | { readonly kind: "rls"; readonly tag: RlsTag }
+    | { readonly kind: "storage" };
 
 const LAYERS_TAG = Symbol.for("lunora.rls.explain-layers");
 

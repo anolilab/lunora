@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import composeMiddleware from "../src/builder/compose-middleware";
-import { definePolicies, definePolicy, explainProcedureAccess, initLunora, mask, rls } from "../src/index";
+import { definePolicies, definePolicy, explainProcedureAccess, initLunora, mask, rls, storageRules } from "../src/index";
 import { tagMaskMiddleware } from "../src/mask/policy-tag";
 
 const builders = initLunora.dataModel<unknown>().create();
@@ -523,6 +523,24 @@ describe("explainProcedureAccess", () => {
 
         expect(explanation.decision).toBe("filter");
         expect(explanation.reason).not.toMatch(/MASK_UNSUPPORTED/u);
+    });
+
+    it("refuses a chain whose storageRules() sits ahead of an rls() step, as it may split the chain as a mask() does", () => {
+        expect.assertions(2);
+
+        const read = definePolicies([definePolicy({ on: "read", table: "docs", when: () => true })]);
+        const procedure = (builders.query as unknown as Chain)
+            .use(rls(read))
+            .use(storageRules([]))
+            .use(rls(definePolicies([ownerRead])))
+            .query(() => null) as never;
+        const trailing = (builders.query as unknown as Chain)
+            .use(rls(read))
+            .use(storageRules([]))
+            .query(() => null) as never;
+
+        expect(() => explainProcedureAccess(procedure, { identity: { userId: "ada" }, operation: "read", table: "docs" })).toThrow(/storageRules\(\)/u);
+        expect(explainProcedureAccess(trailing, { identity: { userId: "ada" }, operation: "read", table: "docs" }).decision).toBe("allow");
     });
 
     it("reads the masked columns off a middleware that carries only a mask tag", () => {

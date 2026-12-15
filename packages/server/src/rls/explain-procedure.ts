@@ -86,9 +86,19 @@ const wrappersOf = (
     const wrappers: number[][] = [[]];
     const masks: (MaskScope | undefined)[] = [undefined];
     let step = 0;
+    let storageAhead = false;
 
     for (const layer of layers) {
-        if (layer.kind === "rls") {
+        if (layer.kind === "storage") {
+            storageAhead = true;
+        } else if (layer.kind === "rls") {
+            if (storageAhead) {
+                throw new LunoraError(
+                    "BAD_REQUEST",
+                    "cannot explain the procedure: a storageRules() step ahead of an rls() step replaces ctx.db on a request that has ctx.storage, which splits the rls() chain as a mask() does, and the explainer cannot tell whether the request has it",
+                );
+            }
+
             wrappers.at(-1)?.push(step);
             step += 1;
         } else if (layer.bypass?.(callerPolicyContext(input, layer.roles)) !== true) {
