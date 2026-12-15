@@ -1621,6 +1621,87 @@ class TestSocketSession < Minitest::Test
     end
   end
 
+  # A call that found nothing owed yet, paused before it takes the due retries while another thread
+  # starts writing what is owed, leaves them to that write: the newer hint it hears wins.
+  def test_a_retry_call_overtaken_by_an_owed_flush_leaves_the_due_retry_to_it
+    retry_frames = fixture("ws-frames.json")["subscriptionRetry"]
+    client = Lunora::Client.new("https://app.example", client_id: "client-test")
+    sent = []
+    gone = Lunora.build_unsubscribe_frame("gone")
+    paused = Queue.new
+    resume = Queue.new
+    first = nil
+    client.attach_socket(lambda do |frame|
+      sent << frame
+      next unless frame == gone
+
+      resume << true
+      first.join
+      hint = retry_frames["hintFrame"].merge("error" => retry_frames["hintFrame"]["error"].merge("retryAfterMs" => 3_600_000))
+      client.handle_frame(JSON.generate(hint))
+    end)
+    client.subscribe("messages:list", { "channel" => "general" }, ->(_value) {})
+    # Due for both calls; what is owed is due only for the second.
+    client.instance_variable_get(:@pending_retries)["sub_1"] = 0.0
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = gone
+    client.instance_variable_set(:@owed_flush_at, 100.0)
+    sent.clear
+    mutex = ReleaseHookedMutex.new
+    client.instance_variable_set(:@mutex, mutex)
+    hold = true
+    mutex.after_release = lambda do
+      # The first release is its look at the owed deadline, before it takes the due retries.
+      next unless hold && Thread.current.thread_variable_get(:overtaken)
+
+      hold = false
+      paused << true
+      resume.pop
+    end
+    first = Thread.new do
+      Thread.current.thread_variable_set(:overtaken, true)
+      client.retry_due_subscriptions(50.0)
+    end
+    paused.pop
+
+    assert_equal 0, client.retry_due_subscriptions(200.0)
+    assert_equal 0, first.value, "the overtaken call sends nothing"
+    assert_empty sent.select { |frame| frame["type"] == "subscribe" }, "the newer hint defers the retry"
+  end
+
+  def test_a_replacement_socket_retries_while_the_old_one_is_stuck_writing_what_it_owed
+    retry_frames = fixture("ws-frames.json")["subscriptionRetry"]
+    client = Lunora::Client.new("https://app.example", client_id: "client-test")
+    gone = Lunora.build_unsubscribe_frame("gone")
+    entered = Queue.new
+    release = Queue.new
+    client.attach_socket(lambda do |frame|
+      next unless frame == gone
+
+      entered << true
+      release.pop
+    end)
+    client.subscribe("messages:list", { "channel" => "general" }, ->(_value) {})
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = gone
+    client.instance_variable_set(:@owed_flush_at, 100.0)
+    stuck = Thread.new { client.retry_due_subscriptions(200.0) }
+    entered.pop
+    sent = []
+    begin
+      client.attach_socket(->(frame) { sent << frame })
+      client.handle_frame(JSON.generate(retry_frames["seedFrame"]))
+      client.handle_frame(JSON.generate(retry_frames["hintFrame"]))
+      sent.clear
+      client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+    ensure
+      release << true
+      stuck.join
+    end
+
+    assert_equal [retry_frames["retryFrame"]], sent.select { |frame| frame["type"] == "subscribe" },
+                 "the old socket's stuck write holds up nothing"
+  end
+
+
   def test_a_join_made_as_the_writer_finishes_is_sent
     client = Lunora::Client.new("https://app.example")
     written = []

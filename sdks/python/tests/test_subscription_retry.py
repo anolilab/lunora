@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 import unittest
 
@@ -18,6 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from lunora.client import LunoraClient, SubscriptionError, build_unsubscribe_frame
 from lunora.wire import TAG
 from tests._fixtures import load
+from tests.test_socket_session import _ReleaseHookedLock
 
 RETRY = load("ws-frames.json")["subscriptionRetry"]
 FAR_FUTURE = 3600.0
@@ -258,6 +260,107 @@ class TestSubscriptionRetry(unittest.TestCase):
         self.assertEqual(client.retry_due_subscriptions(time.monotonic() + FAR_FUTURE), 0)
         self.assertEqual(inner, [0], "the overlapping call sends nothing")
         self.assertEqual(_subscribes(sent), [], "the ack decides the retry")
+
+    def test_a_retry_call_overtaken_by_an_owed_flush_leaves_the_due_retry_to_it(self):
+        """A call that found nothing owed yet, paused before it takes the due retries while another
+        thread starts writing what is owed, leaves them to that write: the newer hint it hears wins."""
+
+        sent: list = []
+        results: dict = {}
+        client = LunoraClient("https://app.example", client_id="client-test")
+        gone = build_unsubscribe_frame("gone")
+        lock = _ReleaseHookedLock()
+        paused = threading.Event()
+        resume = threading.Event()
+        first = threading.Thread(target=lambda: results.update(first=client.retry_due_subscriptions(50.0)))
+
+        def pause_first() -> None:
+            # The first release is its look at the owed deadline, before it takes the due retries.
+            if threading.current_thread() is first and not paused.is_set():
+                paused.set()
+                resume.wait()
+
+        def sender(frame: dict) -> None:
+            sent.append(frame)
+            if frame == gone:
+                resume.set()
+                first.join()
+                client.handle_frame({**RETRY["hintFrame"], "error": {**RETRY["hintFrame"]["error"], "retryAfterMs": 3_600_000}})
+
+        client.attach_socket(sender)
+        client.subscribe("messages:list", {"channel": "general"}, lambda _value: None)
+        client.handle_frame(RETRY["seedFrame"])
+        client.handle_frame(RETRY["hintFrame"])
+        # Due for both calls; what is owed is due only for the second.
+        client._pending_retries["sub_1"] = 0.0
+        client._owed_unsubscribes["gone"] = gone
+        client._owed_flush_at = 100.0
+        sent.clear()
+        client._lock = lock
+        lock.after_release = pause_first
+        first.start()
+        paused.wait()
+
+        self.assertEqual(client.retry_due_subscriptions(200.0), 0)
+        self.assertEqual(results, {"first": 0}, "the overtaken call sends nothing")
+        self.assertEqual(_subscribes(sent), [], "the newer hint defers the retry")
+
+    def test_an_interrupt_as_the_owed_flush_is_claimed_leaves_later_retries_working(self):
+        sent: list = []
+        client = LunoraClient("https://app.example", client_id="client-test")
+        client.attach_socket(sent.append)
+        sent.clear()
+        gone = build_unsubscribe_frame("gone")
+        client._owed_unsubscribes["gone"] = gone
+        client._owed_flush_at = 100.0
+        lock = _ReleaseHookedLock()
+        client._lock = lock
+
+        def interrupt() -> None:
+            # The release that publishes the claim, in the critical section that takes the deadline.
+            if client._owed_flush_at is None and client._owed_unsubscribes:
+                lock.after_release = None
+                raise KeyboardInterrupt
+
+        lock.after_release = interrupt
+        with self.assertRaises(KeyboardInterrupt):
+            client.retry_due_subscriptions(200.0)
+        client.next_subscription_retry_at()
+
+        client.retry_due_subscriptions(time.monotonic() + FAR_FUTURE)
+
+        self.assertEqual(sent, [gone], "the next call writes what is still owed")
+
+    def test_a_replacement_socket_retries_while_the_old_one_is_stuck_writing_what_it_owed(self):
+        new_sent: list = []
+        entered = threading.Event()
+        release = threading.Event()
+        client = LunoraClient("https://app.example", client_id="client-test")
+        gone = build_unsubscribe_frame("gone")
+
+        def old_sender(frame: dict) -> None:
+            if frame == gone:
+                entered.set()
+                release.wait()
+
+        client.attach_socket(old_sender)
+        client.subscribe("messages:list", {"channel": "general"}, lambda _value: None)
+        client._owed_unsubscribes["gone"] = gone
+        client._owed_flush_at = 100.0
+        stuck = threading.Thread(target=client.retry_due_subscriptions, args=(200.0,))
+        stuck.start()
+        entered.wait()
+        try:
+            client.attach_socket(new_sent.append)
+            client.handle_frame(RETRY["seedFrame"])
+            client.handle_frame(RETRY["hintFrame"])
+            new_sent.clear()
+            client.retry_due_subscriptions(time.monotonic() + FAR_FUTURE)
+        finally:
+            release.set()
+            stuck.join()
+
+        self.assertEqual(_subscribes(new_sent), [RETRY["retryFrame"]], "the old socket's stuck write holds up nothing")
 
     def test_a_sender_that_raises_keeps_the_retry_pending(self):
         sent: list = []

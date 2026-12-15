@@ -516,8 +516,8 @@ module Lunora
       @owed_unsubscribes = {}
       # When +retry_due_subscriptions+ sends what is owed on a socket no frame has carried it on.
       @owed_flush_at = nil
-      # Whether a +retry_due_subscriptions+ call is writing what is owed.
-      @owed_flushing = false
+      # [attachment, claim] of the +retry_due_subscriptions+ call writing what that socket owes.
+      @owed_flush_claim = nil
       # The attached socket's writer state, which +retry_due_subscriptions+ sends owed frames through.
       @attachment = nil
       @next_listener_id = 0
@@ -1115,45 +1115,30 @@ module Lunora
     # (without counting) the unsubscribes and whisper leaves owed because their write
     # raised, which otherwise wait for the next frame sent on the socket.
     def retry_due_subscriptions(now = Lunora.monotonic_now)
-      sender, generation = Thread.handle_interrupt(Object => :never) do
+      claim = Object.new
+      sender, generation, batch = Thread.handle_interrupt(Object => :never) do
         claimed = @mutex.synchronize do
-          # A call made while another writes what is owed (from its sender, or another thread) returns
-          # at once: the replies that write hears decide the due retries.
-          next nil if @send.nil? || @owed_flushing
+          # A call made while another writes what this socket owes (from its sender, or another thread)
+          # returns at once: the replies that write hears decide the due retries.
+          next nil if @send.nil? || owed_flush_claimed?(@attachment, claim)
 
           flush = @owed_flush_at && @owed_flush_at <= now
           @owed_flush_at = nil if flush
-          @owed_flushing = true if flush && @attachment
+          @owed_flush_claim = [@attachment, claim] if flush && @attachment
           [@send, @attach_generation, (@attachment if flush)]
         end
-        next claimed if claimed.nil? || claimed[2].nil?
+        next if claimed.nil?
 
         begin
           # Before the due retries are taken: a reply handled while an owed frame is written (an ack,
           # an applied frame, a terminal error or a newer hint) decides them, and an owed write that
           # raises leaves them pending.
-          flush_owed(claimed[2])
+          flush_owed(claimed[2]) if claimed[2]
+          [claimed[0], claimed[1], take_due_retries(claimed[1], claim, now)]
         ensure
-          @mutex.synchronize { @owed_flushing = false }
-        end
-        claimed
-      end
-      return 0 if sender.nil?
-
-      batch = @mutex.synchronize do
-        # An owed write's sender call may have closed the client or replaced the socket, whose
-        # retries are its own.
-        next nil unless @attach_generation == generation
-
-        due = @pending_retries.select { |_id, deadline| deadline <= now }.keys
-        due.each { |id| @pending_retries.delete(id) }
-        due.filter_map do |id|
-          entry = @subscriptions[id]
-          next nil if entry.nil?
-
-          entry[:cursor] = nil
-          entry[:epoch] = nil
-          [id, Lunora.build_subscribe_frame(id, entry[:function_path], entry[:args])]
+          # Released only once the due retries are taken, so no other call takes them while the owed
+          # frames are written.
+          @mutex.synchronize { @owed_flush_claim = nil if @owed_flush_claim&.last.equal?(claim) }
         end
       end
       return 0 if batch.nil?
@@ -1201,6 +1186,34 @@ module Lunora
     end
 
     private
+
+    # Whether a call other than +claim+'s writes what +attachment+ owes. A retired socket's flush, still
+    # blocked in its transport, does not hold up the next socket's. Runs with the lock held.
+    def owed_flush_claimed?(attachment, claim)
+      !@owed_flush_claim.nil? && @owed_flush_claim[0].equal?(attachment) && !@owed_flush_claim[1].equal?(claim)
+    end
+
+    # Take the retries due at +now+ and build their cold subscribe frames, or nil when an owed write's
+    # sender call closed the client or replaced the socket (whose retries are its own), or when a call
+    # that found no flush to make was overtaken by one now writing what is owed, whose replies decide
+    # the due retries.
+    def take_due_retries(generation, claim, now)
+      @mutex.synchronize do
+        next nil unless @attach_generation == generation
+        next nil if owed_flush_claimed?(@attachment, claim)
+
+        due = @pending_retries.select { |_id, deadline| deadline <= now }.keys
+        due.each { |id| @pending_retries.delete(id) }
+        due.filter_map do |id|
+          entry = @subscriptions[id]
+          next nil if entry.nil?
+
+          entry[:cursor] = nil
+          entry[:epoch] = nil
+          [id, Lunora.build_subscribe_frame(id, entry[:function_path], entry[:args])]
+        end
+      end
+    end
 
     # Forget the paced re-subscribe. Runs with the lock held.
     def clear_resubscribes

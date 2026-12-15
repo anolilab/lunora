@@ -561,8 +561,8 @@ class LunoraClient:
         self._owed_unsubscribes: dict[str, dict] = {}
         #: When :meth:`retry_due_subscriptions` writes what is owed on a socket no frame has carried it on.
         self._owed_flush_at: Optional[float] = None
-        #: Whether a :meth:`retry_due_subscriptions` call is writing what is owed.
-        self._owed_flushing = False
+        #: ``(attachment, claim)`` of the :meth:`retry_due_subscriptions` call writing what that socket owes.
+        self._owed_flush_claim: Optional[tuple[_Attachment, object]] = None
         #: The attached socket's writer state, which :meth:`retry_due_subscriptions` writes owed frames through.
         self._attachment: Optional[_Attachment] = None
         #: Admin ticket, the only WS credential that rides ``?token=``.
@@ -1109,6 +1109,15 @@ class LunoraClient:
 
         if not (self._owed_unsubscribes or self._owed_whisper_leaves):
             self._owed_flush_at = None
+
+    def _owed_flush_claimed(self, attachment: Optional[_Attachment], claim: object) -> bool:
+        """Whether a call other than ``claim``'s writes what ``attachment`` owes. Runs with the lock held.
+
+        A retired socket's flush, still blocked in its transport, does not hold up the next socket's.
+        """
+
+        held = self._owed_flush_claim
+        return held is not None and held[0] is attachment and held[1] is not claim
 
     def _frame_still_wanted(self, frame: dict) -> bool:
         """Whether what ``frame`` subscribes is still registered. Runs with the lock held."""
@@ -1955,44 +1964,52 @@ class LunoraClient:
         otherwise wait for the next frame written on the socket.
         """
 
-        with self._lock:
-            sender = self._send
-            # A call made while another writes what is owed (from its sender, or another thread) returns
-            # at once: the replies that write hears decide the due retries.
-            if sender is None or self._owed_flushing:
-                return 0
-            current = time.monotonic() if now is None else now
-            flush = self._owed_flush_at is not None and self._owed_flush_at <= current
-            if flush:
-                self._owed_flush_at = None
-            attachment = self._attachment
-            flush = flush and attachment is not None
-            self._owed_flushing = flush
+        # Made before the claim is published, so the ``finally`` that releases it is in place first and
+        # releases only this call's claim.
+        claim = object()
+        try:
+            with self._lock:
+                sender = self._send
+                attachment = self._attachment
+                # A call made while another writes what this socket owes (from its sender, or another
+                # thread) returns at once: the replies that write hears decide the due retries.
+                if sender is None or self._owed_flush_claimed(attachment, claim):
+                    return 0
+                current = time.monotonic() if now is None else now
+                flush = self._owed_flush_at is not None and self._owed_flush_at <= current
+                if flush:
+                    self._owed_flush_at = None
+                flush = flush and attachment is not None
+                if flush:
+                    self._owed_flush_claim = (attachment, claim)
 
-        # Before the due retries are taken: an owed write that raises a cancellation leaves them pending.
-        if flush and attachment is not None:
-            try:
+            # Before the due retries are taken: an owed write that raises a cancellation leaves them pending.
+            if flush and attachment is not None:
                 self._flush_owed(attachment)
-            finally:
-                with self._lock:
-                    self._owed_flushing = False
-        with self._lock:
-            # An owed write's sender call may have closed the client or replaced the socket, whose
-            # retries and pacing are its own.
-            if self._send is not sender:
-                return 0
-            due = {sub_id: deadline for sub_id, deadline in self._pending_retries.items() if deadline <= current}
-            for sub_id in due:
-                del self._pending_retries[sub_id]
-            frames = []
-            for sub_id in due:
-                sub = self._subs.get(sub_id)
-                if sub is None:
-                    continue
-                sub.acked = False
-                sub.server_cursor = None
-                sub.server_epoch = None
-                frames.append(build_subscribe_frame(sub.id, sub.function_path, sub.args))
+            with self._lock:
+                # An owed write's sender call may have closed the client or replaced the socket, whose
+                # retries and pacing are its own. A call that found no flush to make may have been
+                # overtaken by one now writing what is owed, whose replies decide the due retries.
+                if self._send is not sender or self._owed_flush_claimed(self._attachment, claim):
+                    return 0
+                due = {sub_id: deadline for sub_id, deadline in self._pending_retries.items() if deadline <= current}
+                for sub_id in due:
+                    del self._pending_retries[sub_id]
+                frames = []
+                for sub_id in due:
+                    sub = self._subs.get(sub_id)
+                    if sub is None:
+                        continue
+                    sub.acked = False
+                    sub.server_cursor = None
+                    sub.server_epoch = None
+                    frames.append(build_subscribe_frame(sub.id, sub.function_path, sub.args))
+        finally:
+            # Released only once the due retries are taken, so no other call takes them while the
+            # owed frames are written.
+            with self._lock:
+                if self._owed_flush_claim is not None and self._owed_flush_claim[1] is claim:
+                    self._owed_flush_claim = None
 
         sent = 0
         try:
