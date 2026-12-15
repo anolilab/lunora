@@ -1986,7 +1986,9 @@ pull that failed or was interrupted part-way is marked incomplete, naming its ta
 until a later pull from that source replaces them. `reset` clears
 the embedded Hyperdrive database with the rest of `.wrangler/state`, but not a
 database of your own that a Hyperdrive binding points at: it says so, and the
-pulled `.global()` rows there are yours to clear.
+pulled `.global()` rows there are yours to clear. Run `reset` with `lunora dev` stopped:
+a running server keeps the deleted databases open and goes on serving the pulled
+rows, so `reset` keeps the record and says so.
 
 ### `lunora backup`
 

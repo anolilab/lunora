@@ -1,5 +1,6 @@
 import { existsSync, rmSync } from "node:fs";
 
+import { readLiveDevServerState } from "@lunora/config";
 import { findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 import { join, relative } from "@visulima/path";
 
@@ -42,6 +43,32 @@ const hyperdriveBindings = (cwd: string): string[] => {
         ];
     } catch {
         return [];
+    }
+};
+
+/** What reset says and does about the pulled-snapshot record once the local state is gone. */
+const settlePulledSnapshots = (cwd: string, logger: Logger): void => {
+    const hyperdrive = readPulledSnapshots(cwd).length > 0 ? hyperdriveBindings(cwd) : [];
+
+    // The embedded PGlite database lives in `.wrangler/state`, but a binding pointed at the developer's own database
+    // keeps the pulled `.global()` rows, and reset must not delete rows from a database it does not own.
+    if (hyperdrive.length > 0) {
+        logger.warn(
+            // eslint-disable-next-line no-secrets/no-secrets -- an environment variable name with a placeholder, not a credential
+            `reset: if Hyperdrive ${hyperdrive.join(", ")} uses your own database (localConnectionString, CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING>, or DATABASE_URL on --target node), the pulled .global() rows are still there; clear them in that database`,
+        );
+    }
+
+    const live = readLiveDevServerState(cwd);
+
+    // A running server keeps the deleted databases open and goes on serving the pulled rows from them, so the record
+    // that says where they came from stays until that server is gone.
+    if (live !== undefined && readPulledSnapshots(cwd).length > 0) {
+        logger.warn(
+            `reset: lunora dev (pid ${String(live.pid)}) still has the deleted databases open and serves the pulled rows until it stops; the snapshot record stays until you stop it and run lunora reset again`,
+        );
+    } else {
+        clearPulledSnapshot(cwd);
     }
 };
 
@@ -95,18 +122,7 @@ const runResetCommand = async (options: ResetCommandOptions): Promise<ResetComma
         }
     }
 
-    const hyperdrive = readPulledSnapshots(cwd).length > 0 ? hyperdriveBindings(cwd) : [];
-
-    // The embedded PGlite database lives in `.wrangler/state`, but a binding pointed at the developer's own database
-    // keeps the pulled `.global()` rows, and reset must not delete rows from a database it does not own.
-    if (hyperdrive.length > 0) {
-        options.logger.warn(
-            // eslint-disable-next-line no-secrets/no-secrets -- an environment variable name with a placeholder, not a credential
-            `reset: if Hyperdrive ${hyperdrive.join(", ")} uses your own database (localConnectionString, CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING>, or DATABASE_URL on --target node), the pulled .global() rows are still there; clear them in that database`,
-        );
-    }
-
-    clearPulledSnapshot(cwd);
+    settlePulledSnapshots(cwd, options.logger);
 
     return { code: 0, removed };
 };

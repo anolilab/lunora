@@ -829,6 +829,7 @@ export default defineSchema({
             "utf8",
         );
         writePulledSnapshot(cwd, { from: "production", pulledAt: "2026-01-01T00:00:00.000Z", rows: 2, source: DEPLOYED });
+        rmSync(join(cwd, ".lunora", "dev.json"));
 
         const { lines, logger } = capture();
 
@@ -847,8 +848,23 @@ export default defineSchema({
         const { logger } = capture();
 
         await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+        // The dev server has stopped: nothing holds the deleted databases open.
+        rmSync(join(cwd, ".lunora", "dev.json"));
         await runResetCommand({ cwd, logger, yes: true });
 
         expect(existsSync(join(cwd, PULLED_SNAPSHOT_DIR))).toBe(false);
+    });
+
+    it("lunora reset keeps the snapshot record while a running dev server still serves the deleted rows", async () => {
+        expect.assertions(2);
+
+        writePulledSnapshot(cwd, { from: "production", pulledAt: "2026-01-01T00:00:00.000Z", rows: 2, source: DEPLOYED });
+
+        const { lines, logger } = capture();
+
+        await runResetCommand({ cwd, logger, yes: true });
+
+        expect(readPulledSnapshots(cwd).map((snapshot) => snapshot.from)).toStrictEqual(["production"]);
+        expect(lines.join("\n")).toMatch(/warn: reset: lunora dev \(pid \d+\) still has the deleted databases open/u);
     });
 });
