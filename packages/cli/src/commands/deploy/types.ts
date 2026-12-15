@@ -294,7 +294,7 @@ interface DeployCommandResult {
     /** What was deployed and where — set once the wrangler invocation completed. */
     deployment?: DeployedIdentity;
     descriptor: SpawnDescriptor | undefined;
-    /** Set when the run aborted before reaching the wrangler invocation. */
+    /** Set when the run aborted before reaching the wrangler invocation, or when `emitBindings` was asked for and the manifest could not be written. */
     error?: string;
 
     /**

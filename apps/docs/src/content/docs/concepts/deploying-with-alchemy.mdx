@@ -118,11 +118,13 @@ and wrangler both see it; the file keeps the id afterwards, as it does for a Hyp
 - With `--env`, it fills the entry in that environment's own `d1_databases`, the array wrangler reads for it.
 - `lunora doctor` does not fail a placeholder whose variable is set, and `lunora doctor --fix` writes it instead of
   creating a database. One variable names one database, so `--fix` leaves a binding alone when its placeholder is in
-  more than one environment (the top level and `staging`, say), or another binding in the same array reads the same
-  variable; `lunora deploy --env <name>` fills just that one. A value that is not a UUID is skipped, never turned
+  more than one environment (the top level and `staging`, say): `lunora deploy --env <name>` fills just that one. It
+  also leaves a binding alone when another binding in the same array reads the same variable, which deploy refuses
+  too: rename one so the names differ in letters or digits. A value that is not a UUID is skipped, never turned
   into a new database.
 - It applies to the app's own `wrangler.jsonc` only. A companion Worker's config (a service) keeps its own
-  `database_id`, and `lunora preview` is left alone because its databases are made for the preview. The celld target
+  `database_id`, `lunora preview` is left alone because its databases are made for the preview, and so is
+  `lunora deploy --temporary`, whose Worker goes to an account that does not own the database. The celld target
   takes the id from the file.
 
 ## Migrations after the deploy
