@@ -15,11 +15,7 @@ const DEFAULT_SEND_TIMEOUT_MS = 60_000;
 const TEMPLATE_CONTENT_FIELDS = ["html", "react", "subject", "text"] as const;
 
 /** Render a template send into a plain one, so every check below sees the subject and body it produced. */
-const fromTemplate = async (options: SendOptions | TemplateSendOptions): Promise<SendOptions> => {
-    if (options.template === undefined) {
-        return options;
-    }
-
+const fromTemplate = async (options: TemplateSendOptions): Promise<SendOptions> => {
     const { locale, template, ...addressing } = options;
     // The types forbid these beside a template, but a spread of an existing send's options or an untyped caller can
     // still carry them, and `react` would fill a body part the template left out.
@@ -143,6 +139,10 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
     }
 
     const transport = options.transport ?? buildDefaultTransport(options);
+    // Both providers refuse an empty subject, and the dev capture stands in for one. A custom transport decides for
+    // itself, and a queue-only producer leaves it to the consumer's transport.
+    const refusesEmptySubject =
+        isCaptureTransport(transport) || (options.transport === undefined && (Boolean(options.cloudflareSend) || Boolean(options.apiKey)));
 
     const buildPayload = async (options_: SendOptions): Promise<SendPayload> => {
         let { html } = options_;
@@ -160,9 +160,7 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         // fields get. Validated here so both send() and queue() are covered.
         assertSafeHeaderValue("subject", options_.subject);
 
-        // Both providers refuse an empty subject, so refuse it here too, before dev capture or a queue accepts it. A
-        // custom transport decides for itself.
-        if (options_.subject === "" && (options.transport === undefined || isCaptureTransport(transport))) {
+        if (options_.subject === "" && refusesEmptySubject) {
             throw new MailSendError({ message: "@lunora/mail: a message needs a non-empty `subject`", retryable: false });
         }
 
@@ -213,7 +211,8 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
     };
 
     const send: Mailer["send"] = async (input) => {
-        const plain = await fromTemplate(input);
+        // A plain send is read before the first await, so a caller reusing one options object gets each call's fields.
+        const plain = input.template === undefined ? input : await fromTemplate(input);
         const payload = await buildPayload(plain);
         const { idempotencyKey } = plain;
 
@@ -263,7 +262,7 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         // front and serialise only the rendered output — the consumer
         // pattern intentionally works on pre-rendered payloads.
         // Rendered only once a binding exists, so a missing one is reported without running the template.
-        const plain = await fromTemplate(input);
+        const plain = input.template === undefined ? input : await fromTemplate(input);
         const payload = await buildPayload(plain);
 
         // Mint the idempotency key HERE, at enqueue time — never inside the

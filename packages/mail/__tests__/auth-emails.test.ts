@@ -208,6 +208,24 @@ describe("a template send's guards", () => {
         expect(enqueue).toHaveBeenCalledTimes(1);
     });
 
+    it("lets a queue-only producer enqueue a plain empty subject for the consumer's transport to judge", async () => {
+        expect.assertions(1);
+
+        const enqueue = vi.fn<QueueLike["send"]>(async () => undefined);
+
+        await createMailer({ from: "noreply@x.test", queue: { send: enqueue } }).queue({ subject: "", text: "Hi", to: "ada@x.dev" });
+
+        expect(enqueue).toHaveBeenCalledTimes(1);
+    });
+
+    it("still refuses a plain empty subject on a built-in provider", async () => {
+        expect.assertions(1);
+
+        const mailer = createMailer({ apiKey: "re_test", from: "noreply@x.test", queue: { send: vi.fn<QueueLike["send"]>(async () => undefined) } });
+
+        await expect(mailer.queue({ subject: "", text: "Hi", to: "ada@x.dev" })).rejects.toThrow("non-empty `subject`");
+    });
+
     it("still refuses a plain empty subject on the dev capture transport, which stands in for a provider", async () => {
         expect.assertions(2);
 

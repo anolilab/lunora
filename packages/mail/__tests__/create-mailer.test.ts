@@ -80,6 +80,22 @@ describe("createMailer", () => {
         });
     });
 
+    it("reads a plain send's fields when called, so a reused options object is not overwritten in flight", async () => {
+        expect.assertions(2);
+
+        const { sent, transport } = fakeTransport();
+        const enqueue = vi.fn<QueueLike["send"]>(async () => undefined);
+        const mailer = createMailer({ from: "noreply@x.test", queue: { send: enqueue }, transport });
+        const options = { subject: "Hi", text: "Hi", to: "a@x.dev" };
+        const pending = [mailer.send(options), mailer.queue(options)];
+
+        options.to = "b@x.dev";
+        await Promise.all(pending);
+
+        expect(sent.map(({ to }) => to)).toStrictEqual(["a@x.dev"]);
+        expect(enqueue.mock.calls.map(([body]) => (body as SendPayload).to)).toStrictEqual(["a@x.dev"]);
+    });
+
     it("send() honors a per-call `from` override", async () => {
         expect.assertions(1);
 
