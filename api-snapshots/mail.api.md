@@ -100,18 +100,18 @@ const DEFAULT_AUTH_EMAIL_LOCALIZATION: Readonly<AuthEmailLocalization>;
 ### `EmailContent` (type)
 
 ```ts
-type EmailContent = {
-    html?: string;
-    react?: ReactElement;
-    subject: string;
-    text?: string;
-} & ({
+type EmailContent = ({
     html: string;
 } | {
     react: ReactElement;
 } | {
     text: string;
-});
+}) & {
+    html?: string;
+    react?: ReactElement;
+    subject: string;
+    text?: string;
+};
 ```
 
 ### `EmailMessages` (type)
