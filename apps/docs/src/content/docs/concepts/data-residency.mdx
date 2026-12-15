@@ -295,7 +295,9 @@ does not move any of it.
   you switch, stop scheduling new work into the old namespace, then drain or cancel
   what is pending through a scheduler you opt out explicitly
   (`createScheduler({ jurisdiction: false, namespace })`), including repeating jobs.
-  After the switch, re-create only the jobs you still need.
+  Each named scheduler or workpool instance is its own object: do this once per
+  `instanceName` you use, passing it (and any `primaryInstanceName`) the way your app
+  does. After the switch, re-create only the jobs you still need.
 - **Crons.** Code-defined crons are started by the Worker's scheduled trigger, not by
   queued timers, so draining does not stop them, and their overlap leases and run
   history stay in the un-pinned scheduler. Pause the deployment before you switch and

@@ -434,7 +434,7 @@ unchanged, so pass the binding itself, not one you pinned with `applyJurisdictio
 (which follows the declaration too). For a hand-written worker, keep
 `jurisdiction: false` on `createWorker` while you revoke the named admin tokens that must
 stay dead and drain or cancel the old jobs through an explicitly unpinned scheduler
-(`createScheduler({ jurisdiction: false, ... })`). Pause the deployment so running crons
+(`createScheduler({ jurisdiction: false, ... })`), once for every `instanceName` you use. Pause the deployment so running crons
 finish, then remove the option to switch, and mint replacement named tokens with the root
 token through the upgraded worker. Do not copy token rows across: their revocations
 would not come with them.
