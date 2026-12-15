@@ -423,13 +423,21 @@ It runs no procedure and reads no stored row. A few rules of the op:
   it, so when the mask masks a column of the table, the op answers
   `BAD_REQUEST` rather than guess. A step after a mask that cannot see the
   current row (a step ahead of the mask hides it) hands the write on without
-  judging it, as the request does. A read whose step after a mask filters on a
+  judging it, as the request does. Whether a step ahead of the mask shows the
+  row is taken as SQL decides it; when only the store can say (a relation
+  predicate, or a text match whose case folding the store decides), or when a
+  `restore` looks its soft-deleted row up through such a filter, the op
+  answers `BAD_REQUEST`. A read whose step after a mask filters on a
   masked column, the table's own or, through a relation, any table's the mask
   masks, is denied whether or not a `row` is given: `findMany`, `findFirst`
   and `count` hand that filter to the mask, which refuses it with
   `MASK_UNSUPPORTED` before the steps ahead of it run. A `query()` read runs
   the filter over the masked rows instead, which the op cannot rebuild. The
   mask's `bypass` runs for the named caller, and a mask it skips wraps nothing.
+- A `storageRules()` step replaces `ctx.db` on a request that has
+  `ctx.storage`, which splits the `rls()` chain as a mask does. The op cannot
+  tell whether a request has it, so it answers `BAD_REQUEST` for a procedure
+  with a `storageRules()` step ahead of an `rls()` step.
 - The table must be in the schema, and a caller must pass the app's
   `defineIdentity` contract; the op answers `BAD_REQUEST` otherwise.
 - On a `.rls("required")` schema, codegen hands the worker the list of
