@@ -462,6 +462,20 @@ describe("explainProcedureAccess", () => {
             ).toThrow(/cannot explain the restore/u);
         });
 
+        it("refuses to guess whether a column compared with an empty object shows the row, as SQL tests equality", () => {
+            expect.assertions(1);
+
+            const emptyObjectRead = definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { meta: {} };
+                },
+            });
+
+            expect(() => explainProcedureAccess(procedure(emptyObjectRead), { ...remove, row: { meta: { a: 1 } } })).toThrow(/only the store resolves/u);
+        });
+
         it("refuses to guess whether a relation read policy shows the row", () => {
             expect.assertions(1);
 

@@ -537,7 +537,8 @@ const evaluateWhere = (document: Record<string, unknown>, where: WhereInput, rel
         // A dotted key reads into an object column, the same way the SQL path does.
         const documentValue = readFieldPath(document, key);
 
-        if (isOperatorBag(value)) {
+        // SQL reads an empty object as a value to equal, not as an empty operator bag.
+        if (isOperatorBag(value) && !(relationsUnknown && Object.keys(value).length === 0)) {
             result = kleeneAnd(result, matchesOperators(key, documentValue, value, relationsUnknown));
 
             continue;
