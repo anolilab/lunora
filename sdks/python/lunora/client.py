@@ -2023,6 +2023,7 @@ class LunoraClient:
         # releases only this call's claim.
         claim = object()
         owed: Optional[tuple[int, list[str]]] = None
+        flushed = False
         frames: list = []
         due: dict = {}
         sent = 0
@@ -2053,8 +2054,17 @@ class LunoraClient:
                     # Before the due retries are taken: an owed write that raises a cancellation leaves them pending.
                     if owed is not None and attachment is not None:
                         self._write_owed(attachment, *owed)
+                        flushed = True
                 finally:
                     if owed is not None and attachment is not None:
+                        if not flushed:
+                            with self._lock:
+                                # Cut short by a cancellation (a raising write is owed again and does not
+                                # end the flush): what it left owed was due already, so it keeps that
+                                # deadline rather than waiting a fresh ack window.
+                                owes = self._owed_unsubscribes or self._owed_whisper_leaves
+                                if owes and attachment.generation == self._attach_generation and self._owed_flush_at is None:
+                                    self._owed_flush_at = due_at
                         self._write_queued(attachment)
                 with self._lock:
                     # An owed write's sender call may have closed the client or replaced the socket, whose

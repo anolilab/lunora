@@ -272,6 +272,22 @@ class TestSubscriptionRetry < Minitest::Test
     end
   end
 
+  # A cancellation cut the flush short: the debts it did not reach keep the deadline that came due.
+  def test_an_interrupted_owed_flush_leaves_what_it_did_not_reach_due
+    first = Lunora.build_unsubscribe_frame("first")
+    client = Lunora::Client.new("https://app.example", client_id: "client-test")
+    client.attach_socket(->(frame) { raise Cancelled if frame == first })
+    owed = client.instance_variable_get(:@owed_unsubscribes)
+    owed["first"] = first
+    owed["second"] = Lunora.build_unsubscribe_frame("second")
+    client.instance_variable_set(:@owed_flush_at, 100.0)
+
+    assert_raises(Cancelled) { client.retry_due_subscriptions(200.0) }
+
+    assert_equal %w[second first], owed.keys, "both are still owed"
+    assert_in_delta 100.0, client.next_subscription_retry_at, 0, "still due, not a fresh ack window away"
+  end
+
   # A reply handled while the owed unsubscribe goes out at its deadline decides the retries it names.
   def test_a_reply_during_the_owed_flush_decides_the_due_retries
     client = nil

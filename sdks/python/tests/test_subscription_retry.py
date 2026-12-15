@@ -369,6 +369,28 @@ class TestSubscriptionRetry(unittest.TestCase):
 
         self.assertEqual([frame["type"] for frame in sent], ["unsubscribe", "subscribe"], "a later frame is written, not queued")
 
+    def test_an_interrupted_owed_flush_leaves_what_it_did_not_reach_due(self):
+        """A cancellation cut the flush short: the debts it did not reach keep the deadline that came due."""
+
+        first = build_unsubscribe_frame("first")
+        second = build_unsubscribe_frame("second")
+
+        def send(frame: dict) -> None:
+            if frame == first:
+                raise KeyboardInterrupt
+
+        client = LunoraClient("https://app.example", client_id="client-test")
+        client.attach_socket(send)
+        client._owed_unsubscribes["first"] = first
+        client._owed_unsubscribes["second"] = second
+        client._owed_flush_at = 100.0
+
+        with self.assertRaises(KeyboardInterrupt):
+            client.retry_due_subscriptions(200.0)
+
+        self.assertEqual(set(client._owed_unsubscribes), {"first", "second"}, "both are still owed")
+        self.assertEqual(client.next_subscription_retry_at(), 100.0, "still due, not a fresh ack window away")
+
     def test_a_write_while_an_owed_unsubscribe_is_written_does_not_send_it_again(self):
         """The owed unsubscribe stays owed until written, so a second writer meanwhile must queue."""
 

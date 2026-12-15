@@ -1133,7 +1133,7 @@ module Lunora
               @owed_flush_at = nil
               @owed_flush_claim = [@attachment, claim]
             end
-            [@send, @attach_generation, @attachment, owed]
+            [@send, @attach_generation, @attachment, owed, due_at]
           end
           next if claimed.nil?
 
@@ -1141,13 +1141,7 @@ module Lunora
             # Before the due retries are taken: a reply handled while an owed frame is written (an ack,
             # an applied frame, a terminal error or a newer hint) decides them, and an owed write that
             # raises leaves them pending.
-            if claimed[3]
-              begin
-                send_owed(claimed[2], *claimed[3])
-              ensure
-                finish_drain(claimed[2])
-              end
-            end
+            flush_due_owed(claimed[2], claimed[3], claimed[4]) if claimed[3]
             sender = claimed[0]
             generation = claimed[1]
             # Held outside this block: an interrupt deferred until now lands as it exits, and the rescue
@@ -2090,6 +2084,27 @@ module Lunora
         nil
       ensure
         @mutex.synchronize { @owed_unsubscribes[frame["id"]] ||= frame if @attach_generation == attachment.generation } unless sent
+      end
+    end
+
+    # Send what +claim_owed_flush+ claimed, then release the drain. An interrupt or a kill that cuts the
+    # flush short (a write that raises is owed again and does not end it) puts back the deadline it took:
+    # what it left owed on +attachment+ was due already, so it does not wait a fresh ack window.
+    def flush_due_owed(attachment, owed, due_at)
+      flushed = false
+      begin
+        send_owed(attachment, *owed)
+        flushed = true
+      ensure
+        unless flushed
+          @mutex.synchronize do
+            next unless @attach_generation == attachment.generation
+            next if @owed_unsubscribes.empty? && @owed_whisper_leaves.empty?
+
+            @owed_flush_at ||= due_at
+          end
+        end
+        finish_drain(attachment)
       end
     end
 
