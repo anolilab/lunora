@@ -1,0 +1,52 @@
+import { Project } from "ts-morph";
+import { describe, expect, it } from "vitest";
+
+import discoverSchema from "../src/discover/schema";
+
+const discover = (body: string): ReturnType<typeof discoverSchema> => {
+    const project = new Project({ skipAddingFilesFromTsConfig: true, useInMemoryFileSystem: true });
+    const schemaPath = "/virtual/lunora/schema.ts";
+
+    project.createSourceFile(schemaPath, `import { defineSchema, defineTable, v } from "@lunora/server";\n${body}\n`);
+
+    return discoverSchema(project, schemaPath);
+};
+
+const TABLES = "{ docs: defineTable({ body: v.string() }) }";
+
+/** Each builder call returns a new schema, so only the calls that produce the default export count. */
+describe("discoverSchema — the exported schema's chain", () => {
+    it("ignores builder calls whose result the export never uses", () => {
+        expect.assertions(2);
+
+        const discarded = discover(`const schema = defineSchema(${TABLES});\nschema.rls("required");\nschema.jurisdiction("eu");\nexport default schema;`);
+        const unused = discover(`const schema = defineSchema(${TABLES});\nconst eu = schema.jurisdiction("eu").rls("required");\nexport default schema;`);
+
+        expect([discarded.rlsMode, discarded.jurisdiction]).toStrictEqual([undefined, undefined]);
+        expect([unused.rlsMode, unused.jurisdiction]).toStrictEqual([undefined, undefined]);
+    });
+
+    it("reads the calls on both sides of a local binding", () => {
+        expect.assertions(1);
+
+        const schema = discover(`const schema = defineSchema(${TABLES}).jurisdiction("eu");\nexport default schema.rls("required");`);
+
+        expect([schema.rlsMode, schema.jurisdiction]).toStrictEqual(["required", "eu"]);
+    });
+
+    it("reads pinAuth off the exported jurisdiction call through a local binding", () => {
+        expect.assertions(2);
+
+        const pinned = discover(`const schema = defineSchema(${TABLES});\nexport default schema.jurisdiction("eu", { pinAuth: true });`);
+        const unpinned = discover(`const schema = defineSchema(${TABLES});\nexport default schema.jurisdiction("eu");`);
+
+        expect(pinned.jurisdictionPinsAuth).toBe(true);
+        expect(unpinned.jurisdictionPinsAuth).toBeUndefined();
+    });
+
+    it("falls back to the chain around defineSchema(...) when nothing is default-exported", () => {
+        expect.assertions(1);
+
+        expect(discover(`export const schema = defineSchema(${TABLES}).rls("required");`).rlsMode).toBe("required");
+    });
+});

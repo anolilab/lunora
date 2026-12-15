@@ -9,7 +9,8 @@ import { diagnosticAt } from "../../diagnostics";
 import type { SchemaIR, TableIR, VectorIndexIR } from "../../ir";
 import { descendantsOfKind } from "../ast";
 import { applyExtensions, parseStandaloneVectorIndexes } from "./internal/extensions";
-import { chainedStringLiteralArgument, getBooleanProperty, getStringProperty } from "./internal/properties";
+import type { SchemaChainLink } from "./internal/properties";
+import { chainedStringLiteralArgument, exportedSchemaChain, getBooleanProperty, getStringProperty } from "./internal/properties";
 import { siteLocatorFor } from "./internal/sites";
 import { parseBaseTables } from "./internal/table-builder";
 
@@ -17,51 +18,34 @@ import { parseBaseTables } from "./internal/table-builder";
 const JURISDICTIONS = new Set<NonNullable<SchemaIR["jurisdiction"]>>(["eu", "fedramp", "us"]);
 
 /**
- * The `.jurisdiction("…")` link's literal on the chain wrapping a `defineSchema(...)`
- * call (`defineSchema(...).rls(...).jurisdiction("us").extend(...)`), or `undefined`
- * when absent. Throws on an unrecognised literal so a typo fails loudly rather than
- * emitting an invalid jurisdiction. See {@link chainedStringLiteralArgument}.
+ * The `.jurisdiction("…")` call on the exported schema's chain (see {@link exportedSchemaChain}) and
+ * its literal, or `undefined` when absent. Throws on an unrecognised literal so a typo fails loudly
+ * rather than emitting an invalid jurisdiction.
  */
-const jurisdictionOf = (defineSchemaCall: CallExpression): SchemaIR["jurisdiction"] =>
-    chainedStringLiteralArgument(defineSchemaCall, "jurisdiction", "jurisdiction", JURISDICTIONS, '"eu", "us", or "fedramp"');
+const jurisdictionOf = (chain: ReadonlyArray<SchemaChainLink>): { call: CallExpression; value: NonNullable<SchemaIR["jurisdiction"]> } | undefined =>
+    chainedStringLiteralArgument(chain, "jurisdiction", "jurisdiction", JURISDICTIONS, '"eu", "us", or "fedramp"');
 
 /**
- * Whether the chain's `.jurisdiction("…", { pinAuth: true })` carries the
- * acknowledgement that DO-backed auth moves into the jurisdiction. Only a
- * literal `true` counts: anything codegen cannot read is not an acknowledgement.
+ * Whether that `.jurisdiction("…", { pinAuth: true })` call carries the acknowledgement that DO-backed
+ * auth moves into the jurisdiction. Only a literal `true` counts: anything codegen cannot read is not
+ * an acknowledgement.
  */
-const pinsAuth = (defineSchemaCall: CallExpression): boolean => {
-    let current: TsNode = defineSchemaCall;
+const pinsAuth = (jurisdictionCall: CallExpression | undefined): boolean => {
+    const options = jurisdictionCall?.getArguments()[1];
 
-    for (;;) {
-        const access = current.getParent();
-        const call = access?.getParent();
-
-        if (!access || !Node.isPropertyAccessExpression(access) || !call || !Node.isCallExpression(call)) {
-            return false;
-        }
-
-        if (access.getName() === "jurisdiction") {
-            const options = call.getArguments()[1];
-
-            return options !== undefined && Node.isObjectLiteralExpression(options) && getBooleanProperty(options, "pinAuth") === true;
-        }
-
-        current = call;
-    }
+    return options !== undefined && Node.isObjectLiteralExpression(options) && getBooleanProperty(options, "pinAuth") === true;
 };
 
 /** Recognised `.rls(...)` mode literals — currently only `"required"`. */
 const RLS_MODES = new Set<NonNullable<SchemaIR["rlsMode"]>>(["required"]);
 
 /**
- * The `.rls("required")` link's literal on the chain wrapping a `defineSchema(...)`
- * call (`defineSchema(...).rls("required").extend(...)`), or `undefined` when absent.
+ * The `.rls("required")` link's literal on the exported schema's chain, or `undefined` when absent.
  * Throws on an unrecognised literal so a typo fails loudly rather than silently
  * treating the schema as RLS-unenforced. See {@link chainedStringLiteralArgument}.
  */
-const rlsModeOf = (defineSchemaCall: CallExpression): SchemaIR["rlsMode"] =>
-    chainedStringLiteralArgument(defineSchemaCall, "rls", "rls mode", RLS_MODES, '"required"');
+const rlsModeOf = (chain: ReadonlyArray<SchemaChainLink>): SchemaIR["rlsMode"] =>
+    chainedStringLiteralArgument(chain, "rls", "rls mode", RLS_MODES, '"required"')?.value;
 
 /**
  * The tables a standalone aggregate block names — `defineSchema(tables, vectors, { name:
@@ -167,10 +151,13 @@ const discoverSchema = (project: Project, schemaPath: string, projectRoot?: stri
         throw diagnosticAt(defineSchemaCall, globalVectorIndexMessage(globalVectorIndex.table, globalVectorIndex.name));
     }
 
+    const chain = exportedSchemaChain(defineSchemaCall);
+    const jurisdiction = jurisdictionOf(chain);
+
     return {
-        jurisdiction: jurisdictionOf(defineSchemaCall),
-        ...(pinsAuth(defineSchemaCall) ? { jurisdictionPinsAuth: true as const } : {}),
-        rlsMode: rlsModeOf(defineSchemaCall),
+        jurisdiction: jurisdiction?.value,
+        ...(pinsAuth(jurisdiction?.call) ? { jurisdictionPinsAuth: true as const } : {}),
+        rlsMode: rlsModeOf(chain),
         tables,
         vectorIndexes,
     };

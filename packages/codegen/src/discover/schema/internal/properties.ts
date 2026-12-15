@@ -78,91 +78,133 @@ const stringArrayPropertyOf = (object: ObjectLiteralExpression, property: string
     return items !== undefined && items.length > 0 ? items : undefined;
 };
 
+/** One `.name(...)` call on a schema's builder chain. */
+interface SchemaChainLink {
+    readonly call: CallExpression;
+    readonly name: string;
+}
+
+/** The chain links wrapped directly around `defineSchemaCall` (`defineSchema(...).rls(...).extend(...)`), innermost first. */
+const directChain = (defineSchemaCall: CallExpression): SchemaChainLink[] => {
+    const links: SchemaChainLink[] = [];
+    let current: TsNode = defineSchemaCall;
+
+    for (;;) {
+        const access = current.getParent();
+        const call = access?.getParent();
+
+        if (!access || !Node.isPropertyAccessExpression(access) || !call || !Node.isCallExpression(call)) {
+            return links;
+        }
+
+        links.push({ call, name: access.getName() });
+        current = call;
+    }
+};
+
+/** `node` without the parentheses, `as` and `satisfies` around it. */
+const withoutTypeWrappers = (node: TsNode): TsNode => {
+    let current = node;
+
+    while (Node.isParenthesizedExpression(current) || Node.isAsExpression(current) || Node.isSatisfiesExpression(current)) {
+        current = current.getExpression();
+    }
+
+    return current;
+};
+
+/** The initializer of the same-file variable `identifier` names, or `undefined` for anything else. */
+const localInitializer = (identifier: TsNode): TsNode | undefined => {
+    const declaration = identifier
+        .getSymbol()
+        ?.getDeclarations()
+        .find((candidate) => Node.isVariableDeclaration(candidate) && candidate.getSourceFile() === identifier.getSourceFile());
+
+    return declaration !== undefined && Node.isVariableDeclaration(declaration) ? declaration.getInitializer() : undefined;
+};
+
 /**
- * Walk the builder chain wrapping `defineSchemaCall` for a `.<methodName>("literal")`
- * link and return its validated string-literal argument, or `undefined` when the
- * method is absent from the chain (found regardless of where it sits, e.g.
- * `defineSchema(...).rls("required").jurisdiction("us").extend(...)`). Shared by
- * `jurisdictionOf` and `rlsModeOf`, which differ only in the method
- * name, the allowed-literal `Set`, and the diagnostic phrasing. Throws (via
- * {@link diagnosticAt}) on a non-literal argument or an unrecognised literal, so a
- * typo fails loudly rather than silently mis-modelling the schema.
- *
- * A schema bound to a local first (`const schema = defineSchema(...); export default
- * schema.rls("required")`) carries its chain on the binding's references, so those are walked too.
+ * The chain links that produce the schema the file default-exports, innermost first, followed through
+ * local `const` bindings: `const schema = defineSchema(...).jurisdiction("eu"); export default
+ * schema.rls("required")` yields both links. Each builder call returns a new schema, so a call whose
+ * result the export never uses (`schema.rls("required");` on its own, or an unused variant) does not
+ * count. When the default export cannot be traced back to `defineSchemaCall`, only the links wrapped
+ * directly around it count.
+ */
+const exportedSchemaChain = (defineSchemaCall: CallExpression): SchemaChainLink[] => {
+    const file = defineSchemaCall.getSourceFile();
+    const links: SchemaChainLink[] = [];
+    const visited = new Set<TsNode>();
+    let current: TsNode | undefined = file.getExportAssignment((assignment) => !assignment.isExportEquals())?.getExpression();
+
+    while (current !== undefined && !visited.has(current)) {
+        visited.add(current);
+
+        current = withoutTypeWrappers(current);
+
+        if (current === defineSchemaCall) {
+            return links.toReversed();
+        }
+
+        if (Node.isCallExpression(current)) {
+            const callee = current.getExpression();
+
+            if (!Node.isPropertyAccessExpression(callee)) {
+                break;
+            }
+
+            links.push({ call: current, name: callee.getName() });
+            current = callee.getExpression();
+        } else if (Node.isIdentifier(current)) {
+            current = localInitializer(current);
+        } else {
+            break;
+        }
+    }
+
+    return directChain(defineSchemaCall);
+};
+
+/**
+ * The first `.<methodName>("literal")` link of `chain` (see {@link exportedSchemaChain}) with its
+ * validated string-literal argument, or `undefined` when the method is absent from the chain. Shared
+ * by `jurisdictionOf` and `rlsModeOf`, which differ only in the method name, the allowed-literal
+ * `Set`, and the diagnostic phrasing. Throws (via {@link diagnosticAt}) on a non-literal argument or
+ * an unrecognised literal, so a typo fails loudly rather than silently mis-modelling the schema.
  */
 const chainedStringLiteralArgument = <T extends string>(
-    defineSchemaCall: CallExpression,
+    chain: ReadonlyArray<SchemaChainLink>,
     methodName: string,
     noun: string,
     allowed: ReadonlySet<T>,
     expected: string,
-): T | undefined => {
-    const fromChainOf = (start: TsNode): T | undefined => {
-        let current: TsNode = start;
+): { call: CallExpression; value: T } | undefined => {
+    const link = chain.find((candidate) => candidate.name === methodName);
 
-        for (;;) {
-            const parent = current.getParent();
-
-            if (!parent || !Node.isPropertyAccessExpression(parent)) {
-                break;
-            }
-
-            const callParent = parent.getParent();
-
-            if (!callParent || !Node.isCallExpression(callParent)) {
-                break;
-            }
-
-            if (parent.getName() === methodName) {
-                const argument = callParent.getArguments()[0];
-
-                if (!argument || !Node.isStringLiteral(argument)) {
-                    throw diagnosticAt(callParent, `\`.${methodName}(...)\` expects a string literal (${expected})`);
-                }
-
-                const value = argument.getLiteralText() as T;
-
-                if (!allowed.has(value)) {
-                    throw diagnosticAt(argument, `unknown ${noun} ${JSON.stringify(value)} — expected ${expected}`);
-                }
-
-                return value;
-            }
-
-            current = callParent;
-        }
-
-        return undefined;
-    };
-
-    const value = fromChainOf(defineSchemaCall);
-    const declaration = defineSchemaCall.getParent();
-
-    if (value !== undefined || !declaration || !Node.isVariableDeclaration(declaration)) {
-        return value;
-    }
-
-    const name = declaration.getNameNode();
-
-    if (!Node.isIdentifier(name)) {
+    if (link === undefined) {
         return undefined;
     }
 
-    for (const reference of name.findReferencesAsNodes()) {
-        const found = reference.getSourceFile() === defineSchemaCall.getSourceFile() ? fromChainOf(reference) : undefined;
+    const argument = link.call.getArguments()[0];
 
-        if (found !== undefined) {
-            return found;
-        }
+    if (!argument || !Node.isStringLiteral(argument)) {
+        throw diagnosticAt(link.call, `\`.${methodName}(...)\` expects a string literal (${expected})`);
     }
 
-    return undefined;
+    const value = argument.getLiteralText() as T;
+
+    if (!allowed.has(value)) {
+        throw diagnosticAt(argument, `unknown ${noun} ${JSON.stringify(value)} — expected ${expected}`);
+    }
+
+    return { call: link.call, value };
 };
 
+export type { SchemaChainLink };
 export {
     asMetric,
     chainedStringLiteralArgument,
+    exportedSchemaChain,
     getBooleanProperty,
     getNumberProperty,
     getStringArrayProperty,
