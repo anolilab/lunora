@@ -34,7 +34,6 @@
  * Apple Mail, so resist moving it to a stylesheet.
  */
 import type { AuthEmailLocalization, AuthEmails, EmailTemplate } from "@lunora/mail";
-// eslint-disable-next-line import/no-extraneous-dependencies -- emails/ is no package export: it ships as the auth-emails registry item, whose manifest adds @lunora/mail
 import { BUILT_IN_AUTH_EMAIL_LOCALIZATIONS, DEFAULT_AUTH_EMAIL_LOCALIZATION, defineEmailTemplate, formatMessage } from "@lunora/mail";
 import type { ReactElement } from "react";
 
@@ -267,7 +266,6 @@ const SecurityNoticeEmail = ({
  * const { html, subject, text } = await emails.resetPassword.render({ url }, { locale: "de-AT" });
  * ```
  */
-
 const createStyledAuthEmails = (options: { localizations?: Readonly<Record<string, Partial<AuthEmailLocalization>>>; product?: string } = {}): AuthEmails => {
     const { localizations, product } = options;
     const localized = <V,>(template: EmailTemplate<V, AuthEmailLocalization>): EmailTemplate<V, AuthEmailLocalization> =>
@@ -327,5 +325,4 @@ const createStyledAuthEmails = (options: { localizations?: Readonly<Record<strin
 };
 
 export type { InvitationEmailProps, LinkEmailProps, LocalizedProps, NoticeEmailProps, OtpEmailProps };
-// eslint-disable-next-line react-refresh/only-export-components -- rendered on the server per send, never an HMR boundary
 export { createStyledAuthEmails, MagicLinkEmail, OrganizationInvitationEmail, OtpEmail, ResetPasswordEmail, SecurityNoticeEmail, VerifyEmail };

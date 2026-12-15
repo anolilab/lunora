@@ -222,6 +222,21 @@ export default createConfig(
             "svelte/mustache-spacing": "off",
         },
     },
+    /*
+     * The email templates are no package export: they ship as the `auth-emails`
+     * registry item, copied verbatim into a project whose manifest gains
+     * `@lunora/mail` (a devDependency here, like `vue` for the Vue port). And
+     * the Worker renders them per send, so no module here is an HMR boundary.
+     * Off in config rather than inline so the shipped copy carries no directive
+     * for a plugin the project may not have.
+     */
+    {
+        files: ["src/emails/**/*.tsx"],
+        rules: {
+            "import/no-extraneous-dependencies": "off",
+            "react-refresh/only-export-components": "off",
+        },
+    },
     // Scoped allowances for the copy-in React templates.
     {
         files: ["**/*.tsx", "src/react/**/*.ts"],

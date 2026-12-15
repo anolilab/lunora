@@ -62,14 +62,14 @@ interface EmailTemplate<V, M extends EmailMessages<M> = EmailMessages> {
      */
     render: (variables: V, options?: { locale?: string }) => Promise<RenderedEmail>;
 
+    /** Bind `variables` for a send: `mailer.send({ locale, template: welcome.with({ name }), to })`. */
+    with: (variables: V) => PreparedEmail;
+
     /**
      * A copy with app catalogs layered over the template's own. They may be
      * partial: a key a catalog leaves out (or sets to `""`, as an i18n export does
      * for an untranslated string) falls back along the chain at render time.
      */
-    /** Bind `variables` for a send: `mailer.send({ locale, template: welcome.with({ name }), to })`. */
-    with: (variables: V) => PreparedEmail;
-
     withMessages: (localizations: Readonly<Record<string, Partial<M>>>) => EmailTemplate<V, M>;
 }
 
