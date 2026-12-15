@@ -147,8 +147,17 @@ const parseExplainAccessArgs = (raw: Record<string, unknown>): { functionPath: s
     }
 
     // As the worker forwards a request's identity: `userId` is the caller's only id, never a claim, and
-    // no claims left is null.
-    const rest = Object.fromEntries(Object.entries(claims ?? {}).filter(([key]) => key !== "userId"));
+    // no claims left is null. The claims cross to the shard as JSON, so a policy sees a date claim as
+    // its string, never a Date.
+    let rest: Record<string, unknown>;
+
+    try {
+        // eslint-disable-next-line unicorn/prefer-structured-clone -- the JSON round trip is the point: structuredClone keeps a Date a Date
+        rest = JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(claims ?? {}).filter(([key]) => key !== "userId")))) as Record<string, unknown>;
+    } catch {
+        throw badRequest("`identity` claims must be JSON values: a request forwards them to the shard as JSON");
+    }
+
     // eslint-disable-next-line unicorn/no-null -- null is the absent claims, as on a request
     const identity = Object.keys(rest).length > 0 ? rest : null;
 

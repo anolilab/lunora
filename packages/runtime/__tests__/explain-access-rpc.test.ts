@@ -71,10 +71,12 @@ const claimOwnerRead = definePolicy({
     },
 });
 const ownUpdate = definePolicy({ on: "update", table: "docs", when: ({ row }) => row?.["ownerId"] === "ada" });
+const stringSinceRead = definePolicy({ on: "read", table: "docs", when: ({ auth }) => typeof auth.identity?.["since"] === "string" });
 
 const functions = {
     "docs:bare": (builders.query as unknown as Chain).query(() => null),
     "docs:claimed": (builders.query as unknown as Chain).use(rls(definePolicies([claimOwnerRead]))).query(() => null),
+    "docs:since": (builders.query as unknown as Chain).use(rls(definePolicies([stringSinceRead]))).query(() => null),
     "docs:own": (builders.mutation as unknown as Chain).use(rls(definePolicies([ownUpdate]))).mutation(() => null),
     "docs:create": (builders.mutation as unknown as Chain).use(rls(definePolicies([bigEnough]))).mutation(() => null),
     "docs:list": (builders.query as unknown as Chain).use(rls(definePolicies([ownerRead]))).query(() => null),
@@ -185,6 +187,22 @@ describe("createWorker — __lunora_admin__:explainAccess", () => {
         });
 
         expect(body).toMatchObject({ decision: "allow" });
+    });
+
+    it("hands policies the claims as a request forwards them, as JSON", async () => {
+        expect.assertions(2);
+
+        const dated = await explain({
+            functionPath: "docs:since",
+            identity: encodeWire({ since: new Date(0) }),
+            operation: "read",
+            table: "docs",
+            userId: "ada",
+        });
+        const big = await explain({ functionPath: "docs:since", identity: encodeWire({ since: 5n }), operation: "read", table: "docs", userId: "ada" });
+
+        expect(dated.body).toMatchObject({ decision: "allow" });
+        expect(big.status).toBe(400);
     });
 
     it("refuses a caller without the admin bearer", async () => {
