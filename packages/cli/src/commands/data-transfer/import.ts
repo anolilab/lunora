@@ -81,9 +81,10 @@ interface ImportCommandOptions {
 
     /**
      * Called once, just before the first write reaches the target: after the plan, the confirmation and every
-     * refusal, so a caller can record that the target may now be partly written whatever happens next.
+     * refusal, so a caller can record that the target may now be partly written whatever happens next. Gets the
+     * tables the file has rows for, the only ones the import writes.
      */
-    onWriteStart?: () => void;
+    onWriteStart?: (tables: string[]) => void;
     prod?: boolean;
 
     /**
@@ -1340,7 +1341,7 @@ const runImportCommand = async (options: ImportCommandOptions): Promise<ImportCo
         return { body: undefined, code: 1, error, inserted: 0 };
     }
 
-    options.onWriteStart?.();
+    options.onWriteStart?.([...sourceIndex.keys()]);
 
     // Phase 2: move the files, so no imported document can reference an object
     // that is not there yet.

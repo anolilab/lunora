@@ -360,6 +360,15 @@ const exportSnapshot = async (
     return { rows: exported.rows };
 };
 
+/** Name the requested tables the replace left alone because the snapshot had no rows of them. */
+const reportUnwritten = (logger: Logger, from: string, pulled: ReadonlyArray<string>, written: ReadonlyArray<string>): void => {
+    const unwritten = pulled.filter((table) => !written.includes(table));
+
+    if (unwritten.length > 0) {
+        logger.info(`pull: ${from} has no rows in ${unwritten.join(", ")}, so their local rows were left as they were`);
+    }
+};
+
 /** Why a flag's value cannot be used, or `undefined` when every one can. */
 const unusableFlag = (options: PullCommandOptions): string | undefined => {
     // A flag given without its value arrives as `null`; read as absent, `--url` would fall back to another worker.
@@ -458,8 +467,8 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
             .split(",")
             .map((table) => table.trim())
             .filter((table) => table !== "");
-        // Only this pull's tables are repaired by it; an earlier one's others stay marked.
-        const left = unrepairedTables(cwd, source.baseUrl, pulled);
+        // The tables the import writes: the replace leaves a requested table the snapshot has no rows of as it was.
+        let written: string[] = [];
 
         const imported = await runImportCommand({
             confirm: options.confirm,
@@ -471,8 +480,11 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
             logger,
             mode: "replace",
             // Batches land one by one, so a failed or interrupted import can leave part of the snapshot behind.
-            onWriteStart: () => {
-                writePulledSnapshot(cwd, { ...record, incomplete: [...left, ...pulled] });
+            // The record is read again at each write, not once up front: another pull from this source may have marked
+            // tables while this one planned and asked.
+            onWriteStart: (tables) => {
+                written = tables;
+                writePulledSnapshot(cwd, { ...record, incomplete: [...unrepairedTables(cwd, source.baseUrl, written), ...written] });
             },
             token: targetToken,
             url: target,
@@ -494,7 +506,10 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
         };
 
         if (options.dryRun !== true) {
-            writePulledSnapshot(cwd, { ...record, incomplete: left });
+            reportUnwritten(logger, from, pulled, written);
+
+            // Only the tables this pull wrote are repaired by it; any other an earlier pull left incomplete stays marked.
+            writePulledSnapshot(cwd, { ...record, incomplete: unrepairedTables(cwd, source.baseUrl, written) });
             logger.success(`pull: the pulled tables now hold a snapshot of ${from} (${String(exported.rows)} rows)`);
         }
 

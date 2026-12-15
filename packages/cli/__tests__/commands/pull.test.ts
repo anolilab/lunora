@@ -801,7 +801,8 @@ export default defineSchema({
         const result = await runPullCommand({ cwd, fetchImpl: failing, from: "production", logger, yes: true });
 
         expect(result.code).not.toBe(0);
-        expect(describePulledSnapshots(readPulledSnapshots(cwd))).toMatch(/production .*\(incomplete: a pull stopped part-way through users, posts\)$/u);
+        // Production has no `posts` rows, so the import never wrote that table.
+        expect(describePulledSnapshots(readPulledSnapshots(cwd))).toMatch(/production .*\(incomplete: a pull stopped part-way through users\)$/u);
     });
 
     it("keeps a table an earlier pull left incomplete marked until a pull from that source replaces it", async () => {
@@ -841,6 +842,47 @@ export default defineSchema({
         await runPullCommand({ cwd, fetchImpl: flaky, from: "production", logger, tables: "users", yes: true });
 
         expect(describePulledSnapshots(readPulledSnapshots(cwd))).not.toMatch(/incomplete/u);
+    });
+
+    it("keeps a table marked incomplete when the source has no rows of it, since the replace left it untouched", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        writePulledSnapshot(cwd, { from: "production", incomplete: ["posts"], pulledAt: "2026-01-01T00:00:00.000Z", rows: 2, source: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+
+        await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, tables: "users,posts", yes: true });
+
+        expect(workers.ids(LOCAL, "posts")).toStrictEqual(["p1"]);
+        expect(describePulledSnapshots(readPulledSnapshots(cwd))).toMatch(/\(incomplete: a pull stopped part-way through posts\)$/u);
+        expect(lines.join("\n")).toMatch(/production has no rows in posts, so their local rows were left as they were/u);
+    });
+
+    it("keeps a table another pull from the same source marked while this one ran", async () => {
+        expect.assertions(2);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        let marked = false;
+        // A second pull of production starts writing `posts` after this one read the record and planned.
+        const concurrent: StreamingFetchLike = async (url, init) => {
+            const { origin, pathname, searchParams } = new URL(url);
+
+            if (!marked && origin === LOCAL && pathname === "/_lunora/admin/import" && !searchParams.has("dryRun")) {
+                marked = true;
+                writePulledSnapshot(cwd, { from: "production", incomplete: ["posts"], pulledAt: "2026-01-01T00:00:00.000Z", rows: 1, source: DEPLOYED });
+            }
+
+            return workers.fetchImpl(url, init);
+        };
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: concurrent, from: "production", logger, tables: "users", yes: true });
+
+        expect(result.code).toBe(0);
+        expect(describePulledSnapshots(readPulledSnapshots(cwd))).toMatch(/\(incomplete: a pull stopped part-way through posts\)$/u);
     });
 
     it("keeps each source's record to itself, so a damaged or concurrently rewritten one loses no other source", () => {
