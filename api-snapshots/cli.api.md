@@ -361,7 +361,7 @@ interface ImportCommandOptions {
     logger: Logger;
     missingUrlHint?: string;
     mode?: ImportMode;
-    onWriteStart?: () => void;
+    onWriteStart?: (tables: string[]) => void;
     prod?: boolean;
     scan?: boolean;
     storageDir?: string;
