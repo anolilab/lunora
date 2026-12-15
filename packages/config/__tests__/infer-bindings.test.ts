@@ -2958,13 +2958,17 @@ describe("the auth keys an app reads", () => {
 
     // A name is a read of `env` only where the declaration is in scope at the use.
     it.each([
-        ["a const in another function", "function f() { const s = env.ONE_SECRET; return s; }\nconst a = { secret: s };"],
-        ["a const in a block that has closed", "{ const s = env.ONE_SECRET; }\nconst a = { secret: s };"],
-        ["a parameter that shadows it", "const s = env.ONE_SECRET;\nconst make = (s: string) => ({ secret: s });"],
+        [
+            "a const in another function",
+            "function f() { const s = env.ONE_SECRET; return s; }\nconst a = { secret: s };\nexport const run = () => createAuth(a);",
+        ],
+        ["a const in a block that has closed", "{ const s = env.ONE_SECRET; }\nconst a = { secret: s };\nexport const run = () => createAuth(a);"],
+        // The call sits inside the function whose parameter shadows the outer alias, so `s` there is not `env.ONE_SECRET`.
+        ["a parameter that shadows it", "const s = env.ONE_SECRET;\nexport const run = (s: string) => createAuth({ secret: s });"],
     ])("keeps AUTH_SECRET for %s", async (_name, body) => {
         expect.assertions(1);
 
-        auth(`declare const env: Env;\n${body}\nexport const make = () => createAuth(a);`);
+        auth(`declare const env: Env;\n${body}`);
 
         await expect(authKeys()).resolves.toContain("AUTH_SECRET");
     });
@@ -3036,30 +3040,77 @@ describe("the auth keys an app reads", () => {
     it("does not attribute a call through a parameter that shadows the imported factory", async () => {
         expect.assertions(1);
 
-        auth(["export { createAuth };", "export const wrapped = (make: (o: object) => void, env: Env) => make({ secret: env.SHADOW_SECRET });"].join("\n"));
         writeFileSync(
             join(root, "lunora", "shadow.ts"),
-            'import { createAuth as make } from "@lunora/auth";\nexport const keep = make;\nexport const run = (make: (o: object) => void, env: Env) => make({ secret: env.SHADOW_SECRET });\n',
+            [
+                'import { createAuth as make } from "@lunora/auth";',
+                "export const real = (env: Env) => make({ secret: env.REAL_AUTH_SECRET });",
+                "export const run = (make: (o: object) => void, env: Env) => make({ secret: env.SHADOW_SECRET });",
+            ].join("\n"),
             "utf8",
         );
 
-        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+        await expect(authKeys()).resolves.toStrictEqual(["REAL_AUTH_SECRET", "AUTH_URL"]);
     });
 
-    it("does not attribute a namespace call whose receiver is shadowed", async () => {
+    // A `createAuth` call on a receiver that is not the import cannot be attributed to the package, so it keeps the registry's key.
+    it("keeps AUTH_SECRET for a createAuth call on a receiver that shadows the namespace import", async () => {
         expect.assertions(1);
 
         writeFileSync(
             join(root, "lunora", "auth.ts"),
             [
                 'import * as lunoraAuth from "@lunora/auth";',
-                "export const keep = lunoraAuth;",
+                "export const real = (env: Env) => lunoraAuth.createAuth({ secret: env.REAL_AUTH_SECRET });",
                 "export const run = (lunoraAuth: { createAuth: (o: object) => void }, env: Env) => lunoraAuth.createAuth({ secret: env.SHADOW_SECRET });",
             ].join("\n"),
             "utf8",
         );
 
         await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    // A second call the scan cannot attribute may read another key, so it must not be skipped: the call it does read cannot speak for it.
+    it.each([
+        [
+            "a local alias of the factory",
+            'import { createAuth } from "@lunora/auth";\nconst make = createAuth;\nexport const b = (env: Env) => make({ secret: env.TWO_SECRET });',
+        ],
+        [
+            "a namespace element access",
+            'import * as lunoraAuth from "@lunora/auth";\nexport const b = (env: Env) => lunoraAuth["createAuth"]({ secret: env.TWO_SECRET });',
+        ],
+        [
+            "a factory destructured off the namespace",
+            'import * as lunoraAuth from "@lunora/auth";\nconst { createAuth: make } = lunoraAuth;\nexport const b = (env: Env) => make({ secret: env.TWO_SECRET });',
+        ],
+    ])("keeps AUTH_SECRET when a second call reaches the factory through %s", async (_name, other) => {
+        expect.assertions(1);
+
+        auth("export const a = (env: Env) => createAuth({ secret: env.ONE_SECRET });");
+        writeFileSync(join(root, "lunora", "other.ts"), `${other}\n`, "utf8");
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    // The factory named in a type, or a sibling export of the namespace, is not a call: the call that is read still decides.
+    it("still reads the call when the file also names the factory in a type or takes another namespace member", async () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(root, "lunora", "auth.ts"),
+            [
+                'import * as lunoraAuth from "@lunora/auth";',
+                'import { createAuth } from "@lunora/auth";',
+                "export type Auth = ReturnType<typeof createAuth>;",
+                "export type Same = typeof lunoraAuth.createAuth;",
+                "export const handler = lunoraAuth.handleAuthRequest;",
+                "export const a = (env: Env) => createAuth({ secret: env.ONE_AUTH_SECRET });",
+            ].join("\n"),
+            "utf8",
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
     });
 
     // A file that loads the package at run time hands its factory out under a name this does not follow.
@@ -3113,6 +3164,122 @@ describe("the auth keys an app reads", () => {
         );
 
         await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    // A `const` fixes the binding, not the object: a write between the declaration and the call changes what the call reads.
+    it.each([
+        ["a property assignment", "const o = { secret: env.OLD_SECRET };\no.secret = env.NEW_SECRET;", "createAuth(o)"],
+        ["a property assignment before a spread", "const o = { secret: env.OLD_SECRET };\no.secret = env.NEW_SECRET;", "createAuth({ ...o })"],
+        ["a bracket write", "const o = { secret: env.OLD_SECRET };\no['secret'] = env.NEW_SECRET;", "createAuth(o)"],
+        ["an Object.assign", "const o = { secret: env.OLD_SECRET };\nObject.assign(o, overrides);", "createAuth(o)"],
+        ["a pass to another function", "const o = { secret: env.OLD_SECRET };\npatch(o);", "createAuth(o)"],
+    ])("keeps AUTH_SECRET when a const options object has %s", async (_name, setup, call) => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "declare const env: Env;",
+                "declare const overrides: object;",
+                "declare const patch: (o: object) => void;",
+                setup,
+                `export const run = () => ${call};`,
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    it.each([["createAuth(o)"], ["createAuth({ ...o })"]])("still reads a const options object nothing writes to, through %s", async (call) => {
+        expect.assertions(1);
+
+        auth(["declare const env: Env;", "const o = { secret: env.ONE_AUTH_SECRET };", `export const run = () => ${call};`].join("\n"));
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // A helper's parameter named `env` is the Worker's only when the call hands it the Worker's `env`.
+    it("keeps AUTH_SECRET when a helper is handed an object that remaps its `env`", async () => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "declare const env: Env;",
+                "const options = (env: Env) => ({ secret: env.SIGNING_KEY });",
+                "export const run = () => createAuth(options({ SIGNING_KEY: env.REAL_AUTH_SECRET }));",
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    it("keeps AUTH_SECRET when a helper is handed a spread argument", async () => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "declare const args: [Env];",
+                "const options = (env: Env) => ({ secret: env.SIGNING_KEY });",
+                "export const run = () => createAuth(options(...args));",
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    // Falling off the end of a helper returns nothing: a spread of it leaves what came before in place.
+    it("keeps AUTH_SECRET when a helper with a single conditional return is spread over an explicit secret", async () => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "declare const flag: boolean;",
+                "const single = (env: Env) => { if (flag) { return { secret: env.OVERRIDE_SECRET }; } };",
+                "export const run = (env: Env) => createAuth({ secret: env.DEFAULT_SECRET, ...single(env) });",
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    it("still reads a helper that declares a local before its one return", async () => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "const options = (env: Env) => { const s = env.ONE_AUTH_SECRET; return { secret: s }; };",
+                "export const run = (env: Env) => createAuth(options(env));",
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // A `let` or `var` named `env` may hold anything by the read, whatever it was first set from.
+    it.each([["let"], ["var"]])("keeps AUTH_SECRET when a %s `env` alias is reassigned to a local object", async (keyword) => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "declare const local: { SIGNING_KEY: string };",
+                `export const run = (c: { env: Env }) => {`,
+                `    ${keyword} env = c.env;`,
+                "    env = local as unknown as Env;",
+                "    return createAuth({ secret: env.SIGNING_KEY });",
+                "};",
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    it("still reads a const `env` alias of the Worker's env", async () => {
+        expect.assertions(1);
+
+        auth(
+            ["export const run = (c: { env: Env }) => {", "    const env = c.env;", "    return createAuth({ secret: env.ONE_AUTH_SECRET });", "};"].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
     });
 
     // The registry's rename source carries `\w+` and `.dev.vars` keys are written as `[A-Za-z_]\w*`: a name outside that is dropped after the fact.

@@ -104,8 +104,8 @@ const constInitializer = (checker: ts.TypeChecker, use: ts.Identifier): ts.Expre
 
 /**
  * An `env` read root: a property named `env` (`this.env`, `c.env`, `process.env`), or the identifier `env`. A variable named `env` that the
- * file initialises is the Worker's only when its initializer is itself an `env` root: `const env = { KEY: readSecret(bindings) }` is the
- * app's own object, whose keys are not the Worker's variables. A parameter or an ambient declaration has no initializer and stays trusted.
+ * file initialises is the Worker's only when it is a `const` whose initializer is itself an `env` root: `const env = { KEY: readSecret(bindings) }`
+ * is the app's own object, whose keys are not the Worker's variables. A parameter or an ambient declaration has no initializer and stays trusted.
  */
 const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0): boolean => {
     const inner = unwrap(expression);
@@ -120,10 +120,12 @@ const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0
 
     const declaration = declarationOf(checker, inner);
 
-    return (
-        !(declaration !== undefined && ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) ||
-        isEnvRoot(checker, declaration.initializer, depth + 1)
-    );
+    if (declaration !== undefined && ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) {
+        // A `let` or `var` may hold another object by the read, whatever it was first set from.
+        return isConstList(declaration.parent) && isEnvRoot(checker, declaration.initializer, depth + 1);
+    }
+
+    return true;
 };
 
 /** `const { NAME } = env` (no default, no rest): the env name the binding reads. */
@@ -187,7 +189,10 @@ const envReadName = (checker: ts.TypeChecker, expression: ts.Expression): string
     return undefined;
 };
 
-/** The one expression a function returns, when it has exactly one `return` (an arrow with an expression body returns that). */
+/**
+ * The one expression a function returns, when it has exactly one `return` and that return is a statement of the body itself (an arrow with an
+ * expression body returns that). A `return` inside an `if` or a loop leaves a path that falls off the end and returns nothing.
+ */
 const returnedExpression = (routine: ts.FunctionLikeDeclaration): ts.Expression | undefined => {
     if (routine.body === undefined || !ts.isBlock(routine.body)) {
         return routine.body;
@@ -209,11 +214,19 @@ const returnedExpression = (routine: ts.FunctionLikeDeclaration): ts.Expression 
         visit(statement);
     }
 
-    return returns.length === 1 ? returns[0]?.expression : undefined;
+    return returns.length === 1 && returns[0]?.parent === routine.body ? returns[0].expression : undefined;
 };
 
-/** What a call to a local function returns: `options(env)` where `options` is a function declaration or a `const` arrow or function expression. */
-const helperResult = (checker: ts.TypeChecker, callee: ts.Identifier): ts.Expression | undefined => {
+/**
+ * What a call to a local function returns: `options(env)` where `options` is a function declaration or a `const` arrow or function expression.
+ * The body reads its parameters as whatever the call passed, so every argument must be the Worker's `env`: `options({ KEY: env.REAL })` makes
+ * `env.KEY` inside the helper something else.
+ */
+const helperResult = (checker: ts.TypeChecker, call: ts.CallExpression, callee: ts.Identifier): ts.Expression | undefined => {
+    if (call.arguments.some((argument) => ts.isSpreadElement(argument) || !isEnvRoot(checker, argument))) {
+        return undefined;
+    }
+
     const declaration = declarationOf(checker, callee);
     const initializer =
         declaration !== undefined && ts.isVariableDeclaration(declaration) && isConstList(declaration.parent) ? declaration.initializer : undefined;
@@ -235,13 +248,99 @@ const memberKey = (name: ts.PropertyName): string | undefined => {
     return ts.isStringLiteralLike(key) ? key.text : undefined;
 };
 
+/** Whether the specifier binds the package's own export, not a type-only or foreign one. */
+const isAuthImport = (binding: ts.ImportSpecifier | ts.NamespaceImport): boolean => {
+    const clause = ts.isImportSpecifier(binding) ? binding.parent.parent : binding.parent;
+    const { moduleSpecifier } = clause.parent;
+
+    return (
+        clause.phaseModifier !== ts.SyntaxKind.TypeKeyword &&
+        !(ts.isImportSpecifier(binding) && binding.isTypeOnly) &&
+        ts.isStringLiteral(moduleSpecifier) &&
+        AUTH_SPECIFIER.test(moduleSpecifier.text)
+    );
+};
+
+/** Whether a name is the package's `createAuth` import (aliased or not), by lexical scope. */
+const isFactoryImport = (checker: ts.TypeChecker, name: ts.Identifier): boolean => {
+    const declaration = declarationOf(checker, name);
+
+    return (
+        declaration !== undefined &&
+        ts.isImportSpecifier(declaration) &&
+        (declaration.propertyName ?? declaration.name).text === "createAuth" &&
+        isAuthImport(declaration)
+    );
+};
+
+/** Whether a name is a namespace import of the package, by lexical scope. */
+const isNamespaceImport = (checker: ts.TypeChecker, name: ts.Identifier): boolean => {
+    const declaration = declarationOf(checker, name);
+
+    return declaration !== undefined && ts.isNamespaceImport(declaration) && isAuthImport(declaration);
+};
+
+/** Whether a call is the package's `createAuth`: its callee is the import (aliased or not) or the export off a namespace import. */
+const isFactoryCall = (checker: ts.TypeChecker, callee: ts.Expression): boolean =>
+    ts.isIdentifier(callee)
+        ? isFactoryImport(checker, callee)
+        : ts.isPropertyAccessExpression(callee) &&
+          callee.name.text === "createAuth" &&
+          ts.isIdentifier(callee.expression) &&
+          isNamespaceImport(checker, callee.expression);
+
+/** The outermost parenthesis or cast around an expression, which is where its parent sees it. */
+const wrapped = (node: ts.Expression): ts.Expression => {
+    const { parent } = node;
+
+    return ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent) || ts.isSatisfiesExpression(parent) || ts.isNonNullExpression(parent)
+        ? wrapped(parent)
+        : node;
+};
+
+/** Whether a reference is the options argument of a call to the factory, however it is wrapped in casts. */
+const isFactoryArgument = (checker: ts.TypeChecker, reference: ts.Expression): boolean => {
+    const outer = wrapped(reference);
+    const call = outer.parent;
+
+    return ts.isCallExpression(call) && call.arguments[0] === outer && isFactoryCall(checker, unwrap(call.expression));
+};
+
+/**
+ * The initializer of a `const` options object, when nothing in the file can change it before the call reads it. A `const` fixes the binding,
+ * not the object: a write (`o.secret = …`), a pass to another function or an alias could all change what it holds. Every use must be the
+ * options argument of a factory call or a spread of it into one.
+ */
+const stableOptions = (checker: ts.TypeChecker, use: ts.Identifier): ts.Expression | undefined => {
+    const declaration = declarationOf(checker, use);
+
+    if (declaration === undefined || !ts.isVariableDeclaration(declaration) || !isConstList(declaration.parent) || !ts.isIdentifier(declaration.name)) {
+        return undefined;
+    }
+
+    const { name } = declaration;
+    const uses: ts.Identifier[] = [];
+
+    const visit = (node: ts.Node): void => {
+        if (ts.isIdentifier(node) && node !== name && node.text === name.text && declarationOf(checker, node) === declaration) {
+            uses.push(node);
+        }
+
+        ts.forEachChild(node, visit);
+    };
+
+    visit(use.getSourceFile());
+
+    return uses.every((reference) => ts.isSpreadAssignment(reference.parent) || isFactoryArgument(checker, reference)) ? declaration.initializer : undefined;
+};
+
 /** The expression a name or a call to a local function stands for, to read in its place; `undefined` for anything else. */
 const referencedExpression = (checker: ts.TypeChecker, target: ts.Expression): ts.Expression | undefined => {
     if (ts.isIdentifier(target)) {
-        return constInitializer(checker, target);
+        return stableOptions(checker, target);
     }
 
-    return ts.isCallExpression(target) && ts.isIdentifier(target.expression) ? helperResult(checker, target.expression) : undefined;
+    return ts.isCallExpression(target) && ts.isIdentifier(target.expression) ? helperResult(checker, target, target.expression) : undefined;
 };
 
 /** The member's value when it carries a plain one: a shorthand carries its own identifier, a method or accessor none. */
@@ -298,19 +397,6 @@ const optionsOf = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0
     return options;
 };
 
-/** Whether the specifier binds the package's own export, not a type-only or foreign one. */
-const isAuthImport = (binding: ts.ImportSpecifier | ts.NamespaceImport): boolean => {
-    const clause = ts.isImportSpecifier(binding) ? binding.parent.parent : binding.parent;
-    const { moduleSpecifier } = clause.parent;
-
-    return (
-        clause.phaseModifier !== ts.SyntaxKind.TypeKeyword &&
-        !(ts.isImportSpecifier(binding) && binding.isTypeOnly) &&
-        ts.isStringLiteral(moduleSpecifier) &&
-        AUTH_SPECIFIER.test(moduleSpecifier.text)
-    );
-};
-
 /** Whether a call loads the package at run time (`import("@lunora/auth")`, `require("@lunora/auth")`): its bindings are not followed. */
 const loadsAuth = (call: ts.CallExpression): boolean => {
     const [first] = call.arguments;
@@ -323,27 +409,23 @@ const loadsAuth = (call: ts.CallExpression): boolean => {
     );
 };
 
-/** Whether a call is the package's `createAuth`: its callee resolves by lexical scope to the import (aliased or not) or to the export off a namespace import. */
-const isFactoryCall = (checker: ts.TypeChecker, callee: ts.Expression): boolean => {
-    if (ts.isIdentifier(callee)) {
-        const declaration = declarationOf(checker, callee);
-
-        return (
-            declaration !== undefined &&
-            ts.isImportSpecifier(declaration) &&
-            (declaration.propertyName ?? declaration.name).text === "createAuth" &&
-            isAuthImport(declaration)
-        );
+/**
+ * Whether a use of the package's factory (or of its namespace) is anything but a call this reads or a type: a local alias, a destructuring,
+ * `ns["createAuth"]`, an argument. Such a reference may be called elsewhere with options this never sees.
+ */
+const escapesFactory = (checker: ts.TypeChecker, name: ts.Identifier): boolean => {
+    if (ts.isImportSpecifier(name.parent) || ts.isNamespaceImport(name.parent) || ts.isImportClause(name.parent) || ts.findAncestor(name, ts.isTypeNode)) {
+        return false;
     }
 
-    const receiver = ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) ? declarationOf(checker, callee.expression) : undefined;
+    if (isFactoryImport(checker, name)) {
+        return true;
+    }
 
+    // A namespace is only read member by member; a member other than `createAuth` is another export, and `createAuth` itself is a call or an escape.
     return (
-        ts.isPropertyAccessExpression(callee) &&
-        callee.name.text === "createAuth" &&
-        receiver !== undefined &&
-        ts.isNamespaceImport(receiver) &&
-        isAuthImport(receiver)
+        isNamespaceImport(checker, name) &&
+        !(ts.isPropertyAccessExpression(name.parent) && name.parent.expression === name && name.parent.name.text !== "createAuth")
     );
 };
 
@@ -360,7 +442,8 @@ const calleeName = (callee: ts.Expression): string | undefined => {
  * The options each `createAuth` call in the file sets. A call is the package's factory when its callee resolves, by lexical scope, to the
  * import of `createAuth` from `@lunora/auth` (aliased or not) or to `createAuth` on a namespace import of it: a parameter that shadows
  * the alias is another function. A call this cannot attribute (named `createAuth` but bound elsewhere, or a run-time load of the
- * package, whose bindings are not followed) contributes unknown options, so the registry's keys stay.
+ * package, whose bindings are not followed) contributes unknown options, and so does a reference to the factory that is not a call this
+ * reads (`const make = createAuth`, `ns["createAuth"]`): the registry's keys stay.
  */
 const authCalls = (file: ts.SourceFile, checker: ts.TypeChecker): Options[] => {
     const calls: Options[] = [];
@@ -372,9 +455,20 @@ const authCalls = (file: ts.SourceFile, checker: ts.TypeChecker): Options[] => {
 
             if (isFactoryCall(checker, callee)) {
                 calls.push(argument === undefined ? unknownOptions() : optionsOf(checker, argument));
-            } else if (loadsAuth(node) || calleeName(callee) === "createAuth") {
+
+                // The callee is the call this just read; only what the call is handed can hold another reference.
+                for (const handed of node.arguments) {
+                    visit(handed);
+                }
+
+                return;
+            }
+
+            if (loadsAuth(node) || calleeName(callee) === "createAuth") {
                 calls.push(unknownOptions());
             }
+        } else if (ts.isIdentifier(node) && escapesFactory(checker, node)) {
+            calls.push(unknownOptions());
         }
 
         ts.forEachChild(node, visit);
