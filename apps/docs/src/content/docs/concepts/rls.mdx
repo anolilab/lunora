@@ -408,6 +408,16 @@ It runs no procedure and reads no stored row. A few rules of the op:
 - A live insert judges the document it is passed, then the stored row once
   defaults fill it in. The op judges the one `row` it is given, so when a
   default sets a column a policy reads, explain the stored row as well.
+- A write's verdict says whether the write policies let the caller write
+  that row. It does not say a predicate write selects it: `deleteWhere`,
+  `patchWhere` and other writes that pick rows by a filter only reach rows
+  the read policies show, so explain a `read` of the row as well.
+- Identity claims reach the policies as JSON, as a request forwards them: a
+  date claim arrives as its string, and a bigint claim is refused.
+- Under a `mask()` step, the steps after it wrap the mask, so a write checks
+  them first, and an update or delete they gate reads the current row through
+  the steps ahead of the mask. A mask the caller's `bypass` skips wraps
+  nothing.
 - The table must be in the schema, and a caller must pass the app's
   `defineIdentity` contract; the op answers `BAD_REQUEST` otherwise.
 - On a `.rls("required")` schema, codegen hands the worker the list of
