@@ -230,10 +230,7 @@ Re-exported from `@lunora/config` — signature tracked at its source.
 ### `devStatePlugin` (const)
 
 ```ts
-const devStatePlugin: (options: ResolvedLunoraPluginOptions, worker?: (environment: string | undefined) => {
-    devVariablesDirectory: string;
-    externalSql: string[] | undefined;
-} | undefined) => Plugin;
+const devStatePlugin: (options: ResolvedLunoraPluginOptions, worker?: SessionWorkerReader) => Plugin;
 ```
 
 ### `devVariablesPlugin` (const)
