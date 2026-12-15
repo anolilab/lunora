@@ -174,7 +174,7 @@ const devVariablesPlugin = (
             };
 
             // Wrangler reads `.dev.vars` beside the config the worker runs, so that is where it is scaffolded and filled.
-            const workerConfig = configPath();
+            const workerConfig = configPath(viteRoot);
             const devVariablesDirectory = workerConfig === undefined ? options.projectRoot : dirname(workerConfig);
             const scaffold = await ensureDevVariables({
                 configPath: workerConfig,
