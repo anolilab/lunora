@@ -86,20 +86,25 @@ const recordOverlayDocumentationUrl = (payload: unknown, client: WebSocketClient
 };
 
 /**
- * Every record sent since the overlay's previous report belongs to this report or to an error
- * the overlay did not report (a second console argument, say), so all of them are consumed.
+ * Consumes only the records this report matches. An earlier record can still await its own
+ * report: the overlay reads an error's `cause` chain before sending it, so a getter there that
+ * logs another error gets that inner report onto the socket first.
  */
 const takeDocumentation = (client: WebSocketClient, payload: unknown): DocumentedError | undefined => {
     const pending = pendingByClient.get(client);
     const reported = toReportedError(payload);
 
-    pendingByClient.delete(client);
-
     if (pending === undefined || reported === undefined) {
         return undefined;
     }
 
-    const matches = pending.filter((entry) => entry.message === reported.message && entry.name === reported.name && entry.stack === reported.stack);
+    const isMatch = (entry: DocumentedError): boolean => entry.message === reported.message && entry.name === reported.name && entry.stack === reported.stack;
+    const matches = pending.filter((entry) => isMatch(entry));
+
+    pendingByClient.set(
+        client,
+        pending.filter((entry) => !isMatch(entry)),
+    );
 
     // Errors built at one call site can match the report alike; if their links differ, nothing says which one the overlay reported.
     return matches.every((entry) => entry.url === matches[0]?.url) ? matches[0] : undefined;

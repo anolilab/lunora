@@ -476,6 +476,27 @@ describe("withOverlayDocumentationContext", () => {
         expect(solutions.map((solution) => solution?.body)).toStrictEqual(["**Docs:** <https://lunora.sh/docs/errors#a>"]);
     });
 
+    it("keeps an outer error's link when its cause getter logs another error that is reported first", async () => {
+        expect.assertions(1);
+
+        const harness = createOverlayHarness();
+        const client = harness.newClient();
+        const outer = { ...SHARED, stack: "at outer.ts:1" };
+        const inner = { message: "Not Found", name: "LunoraError", stack: "at inner.ts:2" };
+
+        harness.emit(OVERLAY_DOCS_EVENT, { ...outer, docsUrl: "https://lunora.sh/docs/errors#outer" }, client);
+        harness.emit(OVERLAY_DOCS_EVENT, { ...inner, docsUrl: "https://lunora.sh/docs/errors#inner" }, client);
+        harness.emit(OVERLAY_ERROR_EVENT, inner, client);
+        harness.emit(OVERLAY_ERROR_EVENT, outer, client);
+
+        const solutions = await harness.settle();
+
+        expect(solutions.map((solution) => solution?.body)).toStrictEqual([
+            "**Docs:** <https://lunora.sh/docs/errors#inner>",
+            "**Docs:** <https://lunora.sh/docs/errors#outer>",
+        ]);
+    });
+
     it("shows no link when records the report matches alike disagree on it", async () => {
         expect.assertions(1);
 
