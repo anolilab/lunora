@@ -73,9 +73,10 @@ const closeOpenFence = (markdown: string): string => {
 const withDocumentationLink = (finder: SolutionFinder): SolutionFinder => {
     return {
         handle: async (error: NormalizedError, file) => {
+            // Looked up first: the lookup matches on `error.message`, which the finder may rewrite.
+            const documentationUrl = overlayDocumentationUrlFor(error);
             // A plain-JS finder may answer synchronously, which the overlay's own `await` accepts too.
             const solution = await finder.handle(error, file);
-            const documentationUrl = overlayDocumentationUrlFor(error);
 
             // `header` is named outright because a spread drops a class-based solution's prototype getter.
             return solution === undefined || documentationUrl === undefined
