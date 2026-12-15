@@ -158,7 +158,11 @@ describe("externalSqlBindings", () => {
             "AI_SEARCH (AI Search namespace)",
             "ARTIFACTS (Artifacts)",
         ]);
-        expect(externalSqlBindings({ configPath, env: {}, projectRoot: root, remoteProxy: false })).toStrictEqual([]);
+        expect(externalSqlBindings({ configPath, env: {}, projectRoot: root, remoteProxy: false })).toStrictEqual([
+            "SEARCH (AI Search)",
+            "AI_SEARCH (AI Search namespace)",
+            "ARTIFACTS (Artifacts)",
+        ]);
     });
 
     it("reads the selected wrangler environment's own arrays", () => {

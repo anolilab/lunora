@@ -47,7 +47,7 @@ interface SqlSections {
  * local simulator and Artifacts is remote in the wrangler versions Lunora supports, so both reach the deployed service
  * with or without `remote: true`.
  */
-const remoteWriteBindings = (sections: SqlSections): string[] =>
+const remoteWriteBindings = (sections: SqlSections, remoteProxy: boolean): string[] =>
     (
         [
             [sections.kv_namespaces, "KV", false],
@@ -61,7 +61,7 @@ const remoteWriteBindings = (sections: SqlSections): string[] =>
         ] as const
     ).flatMap(([entries, kind, alwaysRemote]) =>
         (Array.isArray(entries) ? (entries as Entries) : []).flatMap((entry) =>
-            (alwaysRemote || entry?.remote === true) && typeof entry?.binding === "string" ? [`${entry.binding} (${kind})`] : [],
+            (alwaysRemote || (remoteProxy && entry?.remote === true)) && typeof entry?.binding === "string" ? [`${entry.binding} (${kind})`] : [],
         ),
     );
 
@@ -179,7 +179,7 @@ const externalSqlBindings = (options: ExternalSqlOptions): string[] | undefined 
     // Neither section inherits into a named environment: a session that selects one reads that block's own arrays.
     const named = options.environment === undefined || options.environment === "" ? undefined : parsed.env?.[options.environment];
     const sections: SqlSections = named ?? parsed;
-    const labels: string[] = options.remoteProxy === false ? [] : remoteWriteBindings(sections);
+    const labels: string[] = remoteWriteBindings(sections, options.remoteProxy !== false);
 
     for (const entry of options.remoteProxy === false ? [] : (sections.d1_databases ?? [])) {
         if (entry?.remote === true && typeof entry.binding === "string") {
