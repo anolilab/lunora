@@ -365,15 +365,18 @@ relation predicate only the store resolves (`decision: "filter"`), `can` and
 and explains every `.use(rls(...))` step its chain carries, combined the way a
 request combines them: one denying step denies, the filters of every filtering
 step are ANDed (`{ AND: [...] }`), and only a chain whose every step allows
-allows. `steps` holds each step's `explainAccess` result, in chain order, and
-stops at the first step that denies. A procedure with no `rls()` step throws
+allows. `steps` holds each step's `explainAccess` result, in chain order. A
+write's stops at the first step that denies, as a request's write does; a read
+runs every step, as a request's read does, so a later policy that throws still
+throws. A procedure with no `rls()` step throws
 `BAD_REQUEST`: no policy decides its access.
 
 On a `.rls("required")` schema, pass `rlsRequired: true` for a table that is
 not `.public()`. The answer is then `deny`, with empty `steps` and a reason
 saying the table requires RLS, wherever the guarded `ctx.db` would throw
 `RLS_REQUIRED`: a read when no step has a read policy for the table, and a
-write when no step has any policy for it.
+write when no step has any policy for it. Only the steps ahead of the chain's
+first `mask()` count here: a step after a mask reaches the guard through it.
 
 ```ts
 import { explainProcedureAccess } from "lunorash/server";
@@ -397,9 +400,16 @@ All three call the admin-gated `__lunora_admin__:explainAccess` op, which the
 worker answers from the procedure's own policies with `explainProcedureAccess`.
 It runs no procedure and reads no stored row. A few rules of the op:
 
-- A write needs `row`: the inserted row, or the current row for an update or
-  a delete. An update also needs `nextRow`, the row after the update, which a
-  request checks too. Without them the op answers `BAD_REQUEST`.
+- A write needs `row`: the document an insert passes, or the current row for
+  an update, a delete or a `restore`. An update also needs `nextRow`, the row
+  after the update, which a request checks too. Without them the op answers
+  `BAD_REQUEST`. A `restore` (`ctx.db.restore`) takes the update policies on
+  the current row only, with no post-image check.
+- A live insert judges the document it is passed, then the stored row once
+  defaults fill it in. The op judges the one `row` it is given, so when a
+  default sets a column a policy reads, explain the stored row as well.
+- The table must be in the schema, and a caller must pass the app's
+  `defineIdentity` contract; the op answers `BAD_REQUEST` otherwise.
 - On a `.rls("required")` schema, codegen hands the worker the list of
   protected tables, so the op denies what the guarded `ctx.db` refuses (see
   `rlsRequired` above).

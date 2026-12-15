@@ -121,7 +121,7 @@ describe("runRlsCommand", () => {
         expect(withoutRow.code).toBe(EXIT_CODE.USAGE);
         expect(withoutNextRow.code).toBe(EXIT_CODE.USAGE);
         expect(lines).toStrictEqual([
-            "rls explain --operation delete needs --row: the inserted row, or the current row for update and delete",
+            "rls explain --operation delete needs --row: the document an insert passes, or the current row",
             "rls explain --operation update needs --next-row: the row after the update",
         ]);
         expect(calls).toHaveLength(0);

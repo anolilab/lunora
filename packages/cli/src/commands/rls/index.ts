@@ -27,11 +27,11 @@ const rlsCommand: Command = {
     options: [
         { description: "Procedure whose .use(rls(...)) steps decide, e.g. docs:list", name: "function", type: String },
         { description: "Table the operation touches", name: "table", type: String },
-        { description: "read | insert | update | delete", name: "operation", type: String },
+        { description: "read | insert | update | delete | restore (the update policies, on the current row only)", name: "operation", type: String },
         { description: "The caller's user id (omit for the anonymous caller)", name: "user", type: String },
         { description: "The caller's identity claims as JSON; a roles claim sets auth.roles", name: "claims", type: String },
         {
-            description: "The row as JSON: for a read, the row to judge (optional); required for a write: the inserted or current row",
+            description: "The row as JSON: for a read, the row to judge (optional); required for a write: the document an insert passes, or the current row",
             name: "row",
             type: String,
         },

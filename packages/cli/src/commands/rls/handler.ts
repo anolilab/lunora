@@ -109,7 +109,7 @@ const usageError = (options: RlsCommandOptions): string | undefined => {
 /** The rows a write needs and was not given. The worker refuses these too; caught here so no token or worker is needed to learn it. */
 const missingRowError = (operation: string | undefined, row: object | undefined, nextRow: object | undefined): string | undefined => {
     if (operation !== "read" && row === undefined) {
-        return `rls explain --operation ${operation ?? ""} needs --row: the inserted row, or the current row for update and delete`;
+        return `rls explain --operation ${operation ?? ""} needs --row: the document an insert passes, or the current row`;
     }
 
     return operation === "update" && nextRow === undefined ? "rls explain --operation update needs --next-row: the row after the update" : undefined;
