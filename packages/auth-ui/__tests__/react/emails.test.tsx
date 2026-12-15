@@ -149,6 +149,14 @@ describe(createStyledAuthEmails, () => {
         expect(() => createStyledAuthEmails({ localizations: { fr: new French() } })).toThrow('the "fr" email catalog must be a plain object');
     });
 
+    it("names the locale of a null app table, as a JSON-loaded one can be", () => {
+        expect.assertions(1);
+
+        expect(() => createStyledAuthEmails({ localizations: JSON.parse('{ "fr": null }') as Record<string, never> })).toThrow(
+            'the "fr" email catalog must be a plain object',
+        );
+    });
+
     it("marks the strings that fell back to another language with their own lang", async () => {
         expect.assertions(4);
 

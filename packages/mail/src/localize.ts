@@ -120,7 +120,12 @@ const filled = <M extends EmailMessages<M>>(table: Partial<M> | undefined): Part
  * Catalogs are read by their own enumerable keys, so a class instance's getters would be missed and `t()` would
  * format `undefined`: such a table is refused here, when the template is made.
  */
-const isPlainObject = (value: object): boolean => {
+const isPlainObject = (value: unknown): boolean => {
+    // A JSON-loaded table can be `null`, which `getPrototypeOf` throws on before the refusal could name its locale.
+    if (typeof value !== "object" || value === null) {
+        return false;
+    }
+
     const prototype: unknown = Object.getPrototypeOf(value);
 
     return prototype === Object.prototype || prototype === null;

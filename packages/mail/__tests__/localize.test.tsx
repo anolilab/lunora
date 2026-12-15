@@ -268,6 +268,12 @@ describe(defineEmailTemplate, () => {
         expect(() => welcome.withMessages({ fr: new Greeting() })).toThrow('the "fr" email catalog must be a plain object');
     });
 
+    it("names the locale of a null catalog, as a JSON-loaded table can be", () => {
+        expect.assertions(1);
+
+        expect(() => welcome.withMessages(JSON.parse('{ "fr": null }') as Record<string, never>)).toThrow('the "fr" email catalog must be a plain object');
+    });
+
     it("rejects a missing translation key, an unknown key and wrong variables at compile time", () => {
         expect.assertions(0);
 

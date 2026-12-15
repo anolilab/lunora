@@ -148,6 +148,14 @@ describe("app localizations per auth email", () => {
 
         expect(() => createAuthEmails({ localizations: { fr: new French() } })).toThrow('the "fr" email catalog must be a plain object');
     });
+
+    it("names the locale of a null table, as a JSON-loaded one can be", () => {
+        expect.assertions(1);
+
+        expect(() => createAuthEmails({ localizations: JSON.parse('{ "fr": null }') as Record<string, never> })).toThrow(
+            'the "fr" email catalog must be a plain object',
+        );
+    });
 });
 
 const capture = (): { sent: SendPayload[]; transport: MailTransport } => {
