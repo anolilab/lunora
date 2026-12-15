@@ -252,6 +252,25 @@ describe("execute", () => {
     });
 });
 
+describe("execute — --prod values", () => {
+    it("refuses an inline --prod value that is not a boolean, which cerebro would read as true", async () => {
+        expect.assertions(2);
+
+        const exit = vi.fn<(code?: number) => void>();
+        const cli = new Cerebro("lunora", {
+            argv: ["rls", "explain", "--function", "docs:list", "--table", "docs", "--operation", "read", "--prod=flase", "--url", "https://example.invalid"],
+            env: {},
+            exit,
+        });
+
+        cli.addCommand({ ...rlsCommand, loader: undefined, execute } as never);
+        await cli.run({ shouldExitProcess: false });
+
+        expect(exit).toHaveBeenCalledWith(EXIT_CODE.USAGE);
+        expect(exit).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe("execute — unknown options", () => {
     it("refuses a mistyped option, which cerebro sets aside instead of refusing", async () => {
         expect.assertions(2);

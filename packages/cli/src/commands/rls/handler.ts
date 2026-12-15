@@ -260,10 +260,24 @@ const execute: CommandHandler<RlsOptions> = defineHandler<RlsOptions, AccessExpl
             return { code: EXIT_CODE.USAGE, error };
         }
 
+        const separator = rawArgv.indexOf("--");
+        // Cerebro reads any inline value but "false" as true, so a typo such as --prod=flase would
+        // target production.
+        const invalidProductionFlag = (separator === -1 ? rawArgv : rawArgv.slice(0, separator)).find(
+            (token) => token.startsWith("--prod=") && token !== "--prod=true" && token !== "--prod=false",
+        );
+
+        if (invalidProductionFlag !== undefined) {
+            const error = `rls explain: ${invalidProductionFlag} is not a boolean: write --prod, --prod=true or --prod=false`;
+
+            logger.error(error);
+
+            return { code: EXIT_CODE.USAGE, error };
+        }
+
         // Cerebro still parses an option written after `--` (`-- --prod=false` turns --prod off), so every
         // token there is refused as an extra argument rather than let it retarget the request. A mistyped
         // option (`--usr ada`) stops the parser, which sets it and what follows aside rather than refusing it.
-        const separator = rawArgv.indexOf("--");
         const result = await runRlsCommand({
             claims: options.claims,
             cwd,
