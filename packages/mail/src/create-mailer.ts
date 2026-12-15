@@ -14,6 +14,17 @@ const DEFAULT_SEND_TIMEOUT_MS = 60_000;
 
 const TEMPLATE_CONTENT_FIELDS = ["html", "react", "subject", "text"] as const;
 
+/** Copy the caller's recipient lists and headers, so one refilled for the next message while this one renders or waits is not sent. */
+const detach = <T extends Pick<SendOptions, "bcc" | "cc" | "headers" | "to">>(input: T): T => {
+    return {
+        ...input,
+        bcc: input.bcc && [...input.bcc],
+        cc: input.cc && [...input.cc],
+        headers: input.headers && { ...input.headers },
+        to: Array.isArray(input.to) ? [...input.to] : input.to,
+    };
+};
+
 /** Render a template send into a plain one, so every check below sees the subject and body it produced. */
 const fromTemplate = async (options: TemplateSendOptions): Promise<SendOptions> => {
     const { locale, template, ...addressing } = options;
@@ -211,8 +222,9 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
     };
 
     const send: Mailer["send"] = async (input) => {
-        // A plain send is read before the first await, so a caller reusing one options object gets each call's fields.
-        const plain = input.template === undefined ? input : await fromTemplate(input);
+        // Copied before the first await, so a caller reusing one options object, or its arrays, gets each call's fields.
+        const own = detach(input);
+        const plain = own.template === undefined ? own : await fromTemplate(own);
         const payload = await buildPayload(plain);
         const { idempotencyKey } = plain;
 
@@ -262,7 +274,8 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         // front and serialise only the rendered output — the consumer
         // pattern intentionally works on pre-rendered payloads.
         // Rendered only once a binding exists, so a missing one is reported without running the template.
-        const plain = input.template === undefined ? input : await fromTemplate(input);
+        const own = detach(input);
+        const plain = own.template === undefined ? own : await fromTemplate(own);
         const payload = await buildPayload(plain);
 
         // Mint the idempotency key HERE, at enqueue time — never inside the
