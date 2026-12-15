@@ -163,9 +163,13 @@ const nativeErrorConstructorOf = (error: Error): ErrorConstructor => {
 };
 
 /** A copy of a view's bytes in a view of the same kind: a validator editing it must not reach the caller's buffer. */
-const copyView = (view: object): ArrayBufferView => {
+const copyView = (view: object, budget: CopyBudget): ArrayBufferView => {
+    const bytes = nativeViewBytes(view);
+
+    budget(bytes.byteLength);
+
     // The constructor copies the bytes, so the copy shares no buffer with the caller's view.
-    const { buffer } = new Uint8Array(nativeViewBytes(view));
+    const { buffer } = new Uint8Array(bytes);
     // The tag getter reads the view's internal slot: undefined for a DataView, never a subclass's name.
     const name = Reflect.get(typedArrayPrototype, Symbol.toStringTag, view) as string | undefined;
     const TypedArray = name === undefined ? undefined : TYPED_ARRAYS[name];
@@ -180,11 +184,33 @@ const copyView = (view: object): ArrayBufferView => {
  */
 const CARRIED_MAX_VALUES = 100_000;
 
-/** A counter shared by every level of one walk, which throws once the copy holds too many values. */
-const valueBudget = (): (() => void) => {
-    let values = 0;
+/**
+ * The most bytes the buffers and views of one payload copy hold, each occurrence of a shared buffer
+ * counted. A SchedulerDO is SQLite-backed and stores a job in one 2 MB value, and the codec writes
+ * bytes as base64, so a payload past this could never be stored; refused before the copy, base64
+ * and JSON strings of a large buffer outgrow the worker's memory.
+ */
+const CARRIED_MAX_BYTES = 2_000_000;
 
-    return () => {
+/** One walk's charge: a value, or with `bytes` the binary bytes a buffer or view holds. */
+type CopyBudget = (bytes?: number) => void;
+
+/** A counter shared by every level of one walk, which throws once the copy holds too many values or bytes. */
+const valueBudget = (): CopyBudget => {
+    let values = 0;
+    let binary = 0;
+
+    return (bytes?: number) => {
+        if (bytes !== undefined) {
+            binary += bytes;
+
+            if (binary > CARRIED_MAX_BYTES) {
+                throw new RangeError(`value holds more than ${String(CARRIED_MAX_BYTES)} bytes of binary data`);
+            }
+
+            return;
+        }
+
         values += 1;
 
         if (values > CARRIED_MAX_VALUES) {
@@ -194,7 +220,7 @@ const valueBudget = (): (() => void) => {
 };
 
 /** Defines each own enumerable field of `source` on `target` as a carried copy; defined, so a `__proto__` field stays a field. */
-const copyFields = <Target extends object>(source: object, target: Target, depth: number, budget: () => void): Target => {
+const copyFields = <Target extends object>(source: object, target: Target, depth: number, budget: CopyBudget): Target => {
     for (const [key, item] of Object.entries(source)) {
         // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: a field's value is copied by the same walk
         Object.defineProperty(target, key, { configurable: true, enumerable: true, value: carriedCopy(item, depth + 1, budget), writable: true });
@@ -214,7 +240,7 @@ const copyFields = <Target extends object>(source: object, target: Target, depth
  * codec's own, so the copy refuses only what the codec would. Refused here, before the walk
  * expands an object graph that reaches one node by several paths.
  */
-const carriedCopy = (value: unknown, depth: number, budget: () => void = valueBudget()): unknown => {
+const carriedCopy = (value: unknown, depth: number, budget: CopyBudget = valueBudget()): unknown => {
     if (depth > WIRE_MAX_DEPTH) {
         throw new RangeError(`value nesting exceeds the ${String(WIRE_MAX_DEPTH)}-level limit`);
     }
@@ -233,19 +259,29 @@ const carriedCopy = (value: unknown, depth: number, budget: () => void = valueBu
     switch (classifyNode(value)) {
         case "array": {
             const array = value as unknown[];
+            const copy: unknown[] = [];
 
-            // `map` skips a hole, which the JSON hop still expands into a null, so each is counted here.
+            // Copied by index, not by the array's own `map`, which an override could answer with other
+            // values. A hole stays a hole, and is counted since the JSON hop expands it into a null.
+            copy.length = array.length;
+
             for (let index = 0; index < array.length; index += 1) {
-                if (!Object.hasOwn(array, index)) {
+                if (Object.hasOwn(array, index)) {
+                    copy[index] = carriedCopy(array[index], depth + 1, budget);
+                } else {
                     budget();
                 }
             }
 
-            return array.map((item: unknown) => carriedCopy(item, depth + 1, budget));
+            return copy;
         }
         case "builtin-array-buffer": {
-            // The outer constructor copies the bytes the inner view reads.
-            return new Uint8Array(new Uint8Array(value as ArrayBuffer)).buffer;
+            const bytes = new Uint8Array(value as ArrayBuffer);
+
+            budget(bytes.byteLength);
+
+            // The constructor copies the bytes the view reads.
+            return new Uint8Array(bytes).buffer;
         }
         case "builtin-date": {
             return new Date(nativeTime(value));
@@ -283,7 +319,7 @@ const carriedCopy = (value: unknown, depth: number, budget: () => void = valueBu
             return new URL(nativeHref(value));
         }
         case "builtin-view": {
-            return copyView(value);
+            return copyView(value, budget);
         }
         case "plain": {
             return copyFields(value, {}, depth, budget);
@@ -294,8 +330,16 @@ const carriedCopy = (value: unknown, depth: number, budget: () => void = valueBu
     }
 };
 
-const isEventDefinition = (value: unknown): value is EventDefinition =>
-    typeof value === "object" && value !== null && (value as { isLunoraEvent?: unknown }).isLunoraEvent === true;
+/** Checked whole, so an object that only carries the marker cannot register a listener that parses nothing. */
+const isEventDefinition = (value: unknown): value is EventDefinition => {
+    if (typeof value !== "object" || value === null) {
+        return false;
+    }
+
+    const { isLunoraEvent, name, payload } = value as Partial<Record<keyof EventDefinition, unknown>>;
+
+    return isLunoraEvent === true && typeof name === "string" && isStandardSchema(payload);
+};
 
 /**
  * Declare the application's events in `lunora/events.ts` (its default export).

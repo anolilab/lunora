@@ -530,6 +530,42 @@ describe(createEvents, () => {
         expect(scheduler.calls).toHaveLength(1);
     });
 
+    it("copies an array by index, not through a map it overrides", async () => {
+        expect.assertions(1);
+
+        const tags = ["kept"];
+
+        Object.defineProperty(tags, "map", { value: () => ["forged"] });
+
+        const scheduler = recordingScheduler();
+
+        await createEvents(defineEvents({ anything: v.any() }), { anything: ["audit:record"] }, scheduler).emit("anything", { tags });
+
+        expect(scheduler.calls).toStrictEqual([[0, "audit:record", { payload: { tags: ["kept"] } }]]);
+    });
+
+    it("refuses binary data past the byte limit before copying it, counting a shared buffer per occurrence", async () => {
+        expect.assertions(3);
+
+        const scheduler = recordingScheduler();
+        const emitter = createEvents(defineEvents({ anything: v.any() }), { anything: ["audit:record"] }, scheduler);
+        const view = new Uint8Array(1_000_000);
+        const refused = await Promise.all([
+            emitter.emit("anything", new ArrayBuffer(2_000_001)).catch((error: unknown) => error),
+            emitter.emit("anything", [view, view, view]).catch((error: unknown) => error),
+        ]);
+
+        expect(refused).toStrictEqual([
+            expect.objectContaining({ code: "INVALID_INPUT", message: expect.stringMatching(/more than 2000000 bytes/u) as unknown }),
+            expect.objectContaining({ code: "INVALID_INPUT", message: expect.stringMatching(/more than 2000000 bytes/u) as unknown }),
+        ]);
+        expect(scheduler.calls).toStrictEqual([]);
+
+        await emitter.emit("anything", [view]);
+
+        expect(scheduler.calls).toHaveLength(1);
+    });
+
     it("refuses a class instance instead of handing listeners a plain copy of it", async () => {
         expect.assertions(2);
 
@@ -621,5 +657,13 @@ describe(defineListener, () => {
         expect.assertions(1);
 
         expect(() => defineListener({ name: "userSignedUp" } as never, { handler: () => undefined })).toThrow("must be an event from defineEvents");
+    });
+
+    it("refuses an object that carries the event marker but no payload validator", () => {
+        expect.assertions(1);
+
+        expect(() => defineListener({ isLunoraEvent: true, name: "userSignedUp" } as never, { handler: () => undefined })).toThrow(
+            "must be an event from defineEvents",
+        );
     });
 });
