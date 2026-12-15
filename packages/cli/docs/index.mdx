@@ -1947,7 +1947,8 @@ local worker as `lunora import --mode replace`. That decides what you get:
   of a column (`password`, `apiKey`, `privateKey`, `headers`, `authorization`,
   a name ending in `token` or `secret`, or a `v.sensitive(...)` value, which
   catches renamed auth tables, an app's own invite tokens and stored request
-  headers), and any table an
+  headers), any table with a column whose contents discovery cannot read
+  (`v.any()`, `v.from(...)`, an object built at runtime), and any table an
   `authTables(...)` spread adds; those rows never leave the deployed worker. Name
   one with `--tables` to copy it anyway.
 - **Each pulled table ends up holding exactly the snapshot's rows**; a table with

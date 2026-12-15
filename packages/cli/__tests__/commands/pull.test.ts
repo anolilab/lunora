@@ -373,6 +373,39 @@ export default defineSchema({
         expect(exports.map((request) => (JSON.parse(request.body) as { tables?: string[] }).tables)).toStrictEqual([["users"]]);
     });
 
+    it("leaves out a table whose record keys are sensitive or whose column it cannot see into", async () => {
+        expect.assertions(1);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        writeFileSync(
+            join(cwd, "lunora", "schema.ts"),
+            `import { defineSchema, defineTable } from "@lunora/server";
+import { v } from "@lunora/values";
+import { z } from "zod";
+
+const authShape = () => ({ authorization: v.string() });
+
+export default defineSchema({
+    users: defineTable({ name: v.string() }),
+    keyring: defineTable({ entries: v.record(v.sensitive(v.string()), v.string()) }),
+    connectors: defineTable({ settings: v.object(authShape()) }),
+    blobs: defineTable({ payload: v.any() }),
+    adapters: defineTable({ config: v.from(z.object({ apiKey: z.string() })) }),
+});
+`,
+            "utf8",
+        );
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+
+        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
+
+        const exports = workers.seen.filter((request) => new URL(request.url).origin === DEPLOYED);
+
+        expect(exports.map((request) => (JSON.parse(request.body) as { tables?: string[] }).tables)).toStrictEqual([["users"]]);
+    });
+
     it("refuses to guess the tables when the project has no schema to read", async () => {
         expect.assertions(2);
 

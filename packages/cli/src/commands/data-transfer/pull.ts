@@ -69,11 +69,17 @@ const HEADER_FIELDS: ReadonlySet<string> = new Set(["authorization", "headers"])
 /** The slice of codegen's `ValidatorIR` that says what a field nests and whether it was declared sensitive. */
 interface FieldValidator {
     inner?: FieldValidator;
+    keyType?: FieldValidator;
+    kind?: string;
     members?: ReadonlyArray<FieldValidator>;
     sensitive?: boolean;
     shape?: Record<string, FieldValidator>;
+    unresolvedShape?: boolean;
     valueType?: FieldValidator;
 }
+
+/** `v.any()` and `v.from(schema)` carry no field tree static discovery can read, so what they hold is unknown. */
+const OPAQUE_KINDS: ReadonlySet<string> = new Set(["any", "from"]);
 
 const isCredentialField = (field: string): boolean => {
     const name = field.toLowerCase().replaceAll("_", "");
@@ -85,12 +91,15 @@ const isCredentialField = (field: string): boolean => {
  * A table renamed away from better-auth's names (`modelName`), or an app's own table of invite or reset tokens,
  * still holds credentials: one with a password, key, header, `…token` or `…secret` field, at any depth of an
  * object, array, union or record column (`mcpServers[].headers[].value`), or a `v.sensitive(...)` one, stays out of a
- * default pull.
+ * default pull. So does a column whose contents discovery cannot see (an object built at runtime, `v.any()`,
+ * `v.from(...)`): unknown is not safe, and `--tables` still copies it on purpose.
  */
 const nestsCredentials = (validator: FieldValidator): boolean =>
     validator.sensitive === true ||
+    validator.unresolvedShape === true ||
+    (validator.kind !== undefined && OPAQUE_KINDS.has(validator.kind)) ||
     Object.entries(validator.shape ?? {}).some(([field, child]) => isCredentialField(field) || nestsCredentials(child)) ||
-    [validator.inner, validator.valueType, ...(validator.members ?? [])].some((child) => child !== undefined && nestsCredentials(child));
+    [validator.inner, validator.keyType, validator.valueType, ...(validator.members ?? [])].some((child) => child !== undefined && nestsCredentials(child));
 
 const holdsCredentials = (shape: Readonly<Record<string, FieldValidator>>): boolean => nestsCredentials({ shape });
 
@@ -207,7 +216,9 @@ const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandDa
     }
 
     if (skipped.length > 0) {
-        logger.info(`pull: leaving out ${skipped.join(", ")}, which hold credentials or the auth identities; name one with --tables to copy it`);
+        logger.info(
+            `pull: leaving out ${skipped.join(", ")}, which hold credentials, the auth identities or columns pull cannot see into; name one with --tables to copy it`,
+        );
     }
 
     return { tables: tables.join(",") };
