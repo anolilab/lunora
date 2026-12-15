@@ -183,7 +183,8 @@ const isLunoraError = (error) => error[Symbol.for("@lunora/errors/LunoraError")]
 
 const report = (error) => {
     try {
-        if (error === null || typeof error !== "object" || typeof error.message !== "string") {
+        // The overlay reports any other value as a generic error, which no record could match.
+        if (!(error instanceof Error) || typeof error.message !== "string") {
             return;
         }
 

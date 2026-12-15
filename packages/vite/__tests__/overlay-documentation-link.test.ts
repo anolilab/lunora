@@ -159,6 +159,7 @@ describe("overlayDocumentationLinkPlugin", () => {
             createHotContext: () => {
                 return { send };
             },
+            Error,
             window: { __visulima_overlay__: overlayApi, addEventListener: () => undefined },
         });
 
@@ -193,6 +194,7 @@ describe("overlayDocumentationLinkPlugin", () => {
             createHotContext: () => {
                 return { send };
             },
+            Error,
             window: {
                 addEventListener: (type: string, listener: (event: unknown) => void) => {
                     listeners.set(type, listener);
@@ -227,6 +229,33 @@ describe("overlayDocumentationLinkPlugin", () => {
         expect(docsUrl).toHaveBeenCalledTimes(2);
         expect(send).not.toHaveBeenCalled();
     });
+
+    it("sends nothing for a rejection reason that is not an Error, which the overlay reports as a generic one", () => {
+        expect.assertions(2);
+
+        const send = vi.fn<(event: string, payload: unknown) => void>();
+        const listeners = new Map<string, (event: unknown) => void>();
+
+        // eslint-disable-next-line sonarjs/code-eval -- runs the generated client script, the one way to exercise it without a browser
+        runInNewContext(clientScript().split("\n").slice(1).join("\n"), {
+            console: { error: () => undefined },
+            createHotContext: () => {
+                return { send };
+            },
+            Error,
+            window: {
+                addEventListener: (type: string, listener: (event: unknown) => void) => {
+                    listeners.set(type, listener);
+                },
+            },
+        });
+
+        listeners.get("unhandledrejection")?.({ reason: { docsUrl: "https://lunora.sh/docs/errors#x", message: "rejected", name: "Error" } });
+        listeners.get("unhandledrejection")?.({ reason: Object.assign(new Error("rejected"), { docsUrl: "https://lunora.sh/docs/errors#x" }) });
+
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledWith(OVERLAY_DOCS_EVENT, expect.objectContaining({ message: "rejected", stack: expect.any(String) }));
+    });
 });
 
 describe("overlay docs client script", () => {
@@ -241,6 +270,7 @@ describe("overlay docs client script", () => {
             createHotContext: () => {
                 return { send };
             },
+            Error,
             window: { addEventListener: () => undefined },
         });
 
