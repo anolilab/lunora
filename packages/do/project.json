@@ -1,4 +1,10 @@
 {
     "name": "do",
-    "tags": ["type:package", "category:runtime"]
+    "tags": ["type:package", "category:runtime"],
+    "targets": {
+        "lint:types": {
+            "cache": true,
+            "dependsOn": ["build", "^build", "default", "^public"]
+        }
+    }
 }

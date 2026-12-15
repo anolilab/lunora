@@ -1,3 +1,11 @@
+## @lunora/config [1.0.0-alpha.490](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.489...@lunora/config@1.0.0-alpha.490) (2026-12-15)
+
+- fix(ci): stop type checks reading their own half-built dist (#1896)
+
+## @lunora/config [1.0.0-alpha.489](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.488...@lunora/config@1.0.0-alpha.489) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
 ## @lunora/config [1.0.0-alpha.488](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.487...@lunora/config@1.0.0-alpha.488) (2026-12-14)
 
 - fix!: close the remaining whisper refusal and join gaps (#1880)

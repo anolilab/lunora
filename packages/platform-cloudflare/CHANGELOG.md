@@ -1,3 +1,7 @@
+## @lunora/platform-cloudflare [1.0.0-alpha.127](https://github.com/anolilab/lunora/compare/@lunora/platform-cloudflare@1.0.0-alpha.126...@lunora/platform-cloudflare@1.0.0-alpha.127) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
 ## @lunora/platform-cloudflare [1.0.0-alpha.126](https://github.com/anolilab/lunora/compare/@lunora/platform-cloudflare@1.0.0-alpha.125...@lunora/platform-cloudflare@1.0.0-alpha.126) (2026-11-30)
 
 - fix(platform-node): let queries wait for an open mutation instead of failing with 503 (#1784)

@@ -1,3 +1,7 @@
+## @lunora/container [1.0.0-alpha.113](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.112...@lunora/container@1.0.0-alpha.113) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
 ## @lunora/container [1.0.0-alpha.112](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.111...@lunora/container@1.0.0-alpha.112) (2026-12-06)
 
 - fix(container): validate every exec option, not just command (#1860)

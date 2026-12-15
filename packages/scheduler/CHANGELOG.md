@@ -1,3 +1,7 @@
+## @lunora/scheduler [1.0.0-alpha.179](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.178...@lunora/scheduler@1.0.0-alpha.179) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
 ## @lunora/scheduler [1.0.0-alpha.178](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.177...@lunora/scheduler@1.0.0-alpha.178) (2026-12-06)
 
 - feat(workflow): reject bad workflow params before the run starts (#1854)

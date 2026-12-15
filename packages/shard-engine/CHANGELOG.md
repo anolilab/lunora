@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.224](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.223...@lunora/shard-engine@1.0.0-alpha.224) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
 ## @lunora/shard-engine [1.0.0-alpha.223](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.222...@lunora/shard-engine@1.0.0-alpha.223) (2026-12-10)
 
 - feat!: add migrate and report-bug skills, default error docsUrl (#1869)

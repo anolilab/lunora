@@ -1,7 +1,7 @@
-import { installDeliveryFence } from "@lunora/do";
 import { env, evictDurableObject, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 
+import { installDeliveryFence } from "../../src/delivery-authorization";
 import type { DeliveryAuthorizationTestDO } from "./delivery-authorization-worker";
 import { DELIVERY_TEST_SECRET } from "./delivery-authorization-worker";
 
