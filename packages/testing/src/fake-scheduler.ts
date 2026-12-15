@@ -12,6 +12,8 @@ interface FakeScheduledJob extends ScheduledJob {
     args: Record<string, unknown>;
     /** The caller's `RunOptions.dedupKey`, when it fixed one. */
     dedupKey?: string;
+    /** Set by `RunOptions.sensitive`: `ctx.scheduler.get`/`list` mask the args, as the SchedulerDO's readers do. */
+    sensitive?: true;
 }
 
 /**
@@ -147,6 +149,10 @@ type ScheduledDispatch = (kind: "action" | "mutation", reference: unknown, conte
  * `MAX_RETRY_ATTEMPTS` / `RETRY_BASE_DELAY_MS` verbatim, so a harness retries
  * exactly the way production does.
  */
+/** A job as `ctx.scheduler.get`/`list` answer it: the SchedulerDO's `readerView`, which shows each argument of a sensitive job as `"[redacted]"`. */
+const readerView = <T extends { args: Record<string, unknown>; sensitive?: true }>(job: T): T =>
+    job.sensitive === true ? { ...job, args: Object.fromEntries(Object.keys(job.args).map((name) => [name, "[redacted]"])) } : job;
+
 const createFakeScheduler = (
     getDispatch: () => ScheduledDispatch,
     getMutationContext: () => unknown,
@@ -168,7 +174,7 @@ const createFakeScheduler = (
     const running = new Map<string, FakeScheduledJob>();
 
     /** How each finished job ended, as `get` reports it. Read through the same retention window the scheduler applies. */
-    const finished = new Map<string, ScheduledJobView>();
+    const finished = new Map<string, Pick<FakeScheduledJob, "sensitive"> & ScheduledJobView>();
 
     /** Every captured TERMINAL job failure (retry budget exhausted), in execution order, across all sweeps. */
     const recordedFailures: ScheduledJobFailure[] = [];
@@ -181,7 +187,14 @@ const createFakeScheduler = (
      */
     const completedKeys = new Map<string, number>();
 
-    const enqueue = (scheduledFor: number, functionPath: string, args: Record<string, unknown> = {}, requestedId?: string, dedupKey?: string): string => {
+    const enqueue = (
+        scheduledFor: number,
+        functionPath: string,
+        args: Record<string, unknown> = {},
+        options: { dedupKey?: string; id?: string; sensitive?: boolean } = {},
+    ): string => {
+        const { dedupKey, id: requestedId, sensitive } = options;
+
         // Outside a transaction (an action) the deferral facade hands the call straight through
         // without its key check, so the fake applies the SchedulerDO's own grammar here.
         assertDedupKey(dedupKey);
@@ -224,6 +237,7 @@ const createFakeScheduler = (
             functionPath,
             id,
             scheduledFor,
+            ...(sensitive === true ? { sensitive: true as const } : {}),
         });
 
         return id;
@@ -264,7 +278,7 @@ const createFakeScheduler = (
         get: (id: string) => {
             const job = pending.get(id);
             const active = running.get(id);
-            let view: ScheduledJobView | undefined = finished.get(id);
+            let view = finished.get(id);
 
             if (view?.completedAt !== undefined && view.completedAt <= nowMs - TERMINAL_RETENTION_MS) {
                 view = undefined;
@@ -277,10 +291,10 @@ const createFakeScheduler = (
             }
 
             // eslint-disable-next-line unicorn/no-null -- Scheduler.get returns null when absent (public API contract)
-            return Promise.resolve(view ?? null);
+            return Promise.resolve(view === undefined ? null : readerView(view));
         },
 
-        list: () => Promise.resolve([...pending.values()]),
+        list: () => Promise.resolve([...pending.values()].map((job) => readerView(job))),
 
         // The fourth parameter is `@lunora/scheduler`'s `RunOptions`. `id` is the
         // deferred-schedule facade's (it decides the id before the call is made, so
@@ -291,14 +305,14 @@ const createFakeScheduler = (
             delayMs: number,
             target: Parameters<Scheduler["runAfter"]>[1],
             args?: Record<string, unknown>,
-            options?: { dedupKey?: string; id?: string; retry?: RetryPolicy },
+            options?: { dedupKey?: string; id?: string; retry?: RetryPolicy; sensitive?: boolean },
         ) => {
             // The same guard `@lunora/scheduler`'s `createScheduler().runAfter`
             // runs before the call reaches the DO — imported, not restated, so a
             // test cannot pass on a delay production refuses.
             assertScheduleDelay(delayMs, "ctx.scheduler.runAfter");
 
-            const id = enqueue(nowMs + delayMs, targetPath(target), args, options?.id, options?.dedupKey);
+            const id = enqueue(nowMs + delayMs, targetPath(target), args, options);
 
             return Promise.resolve(id);
         },
@@ -307,9 +321,9 @@ const createFakeScheduler = (
             timestampMs: number,
             target: Parameters<Scheduler["runAt"]>[1],
             args?: Record<string, unknown>,
-            options?: { dedupKey?: string; id?: string; retry?: RetryPolicy },
+            options?: { dedupKey?: string; id?: string; retry?: RetryPolicy; sensitive?: boolean },
         ) => {
-            const id = enqueue(timestampMs, targetPath(target), args, options?.id, options?.dedupKey);
+            const id = enqueue(timestampMs, targetPath(target), args, options);
 
             return Promise.resolve(id);
         },

@@ -149,6 +149,7 @@ interface FakeQueueControls {
 interface FakeScheduledJob extends ScheduledJob {
     args: Record<string, unknown>;
     dedupKey?: string;
+    sensitive?: true;
 }
 ```
 

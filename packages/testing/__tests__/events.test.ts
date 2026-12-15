@@ -129,4 +129,33 @@ describe("lunoraTest ctx.events", () => {
         expect(welcomed).toStrictEqual(["Cy"]);
         await expect(t.query(hasEvents, {})).resolves.toBe(false);
     });
+
+    it("masks a sensitive event's payload in ctx.scheduler.get and list, and hands the listener the original", async () => {
+        expect.assertions(2);
+
+        const secrets = defineEvents({ passwordReset: v.object({ token: v.sensitive(v.string()) }) });
+        const received: string[] = [];
+        const onReset = defineListener(secrets.passwordReset, {
+            handler: ({ payload }) => {
+                received.push(payload.token);
+            },
+        });
+        const reset = action.action(async ({ ctx }) => {
+            await (ctx as unknown as { events: EventEmitter<typeof secrets> }).events.emit("passwordReset", { token: "t0ken" });
+
+            const listed = await ctx.scheduler.list();
+            const fetched = await Promise.all(listed.map(async (job) => ctx.scheduler.get(job.id).then((view) => view?.args)));
+
+            return { fetched, listed: listed.map((job) => job.args) };
+        });
+        const t = lunoraTest(schema, { events: secrets, functions: { "reset:onReset": onReset } });
+
+        harnesses.track(t);
+
+        await expect(t.action(reset, {})).resolves.toStrictEqual({ fetched: [{ payload: "[redacted]" }], listed: [{ payload: "[redacted]" }] });
+
+        await t.scheduler.runPending();
+
+        expect(received).toStrictEqual(["t0ken"]);
+    });
 });
