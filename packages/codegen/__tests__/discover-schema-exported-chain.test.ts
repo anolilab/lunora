@@ -44,6 +44,25 @@ describe("discoverSchema — the exported schema's chain", () => {
         expect(unpinned.jurisdictionPinsAuth).toBeUndefined();
     });
 
+    it("refuses a default export it would trace through a let, whose initializer a later assignment can replace", () => {
+        expect.assertions(1);
+
+        expect(() =>
+            discover(`const base = defineSchema(${TABLES});\nlet schema = base.jurisdiction("eu", { pinAuth: true });\nschema = base;\nexport default schema;`),
+        ).toThrow(/"schema" is not a const/u);
+    });
+
+    it("follows a default export named by an export specifier", () => {
+        expect.assertions(2);
+
+        const secured = discover(
+            `const base = defineSchema(${TABLES});\nconst eu = base.jurisdiction("eu");\nconst secured = base.rls("required");\nexport { secured as default };`,
+        );
+
+        expect(secured.rlsMode).toBe("required");
+        expect(secured.jurisdiction).toBeUndefined();
+    });
+
     it("falls back to the chain around defineSchema(...) when nothing is default-exported", () => {
         expect.assertions(1);
 

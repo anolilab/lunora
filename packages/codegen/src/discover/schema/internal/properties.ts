@@ -1,5 +1,5 @@
-import type { CallExpression, Expression, Node as TsNode, ObjectLiteralExpression } from "ts-morph";
-import { Node } from "ts-morph";
+import type { CallExpression, Expression, Node as TsNode, ObjectLiteralExpression, SourceFile } from "ts-morph";
+import { Node, VariableDeclarationKind } from "ts-morph";
 
 import { diagnosticAt } from "../../../diagnostics";
 import type { VectorIndexIR } from "../../../ir";
@@ -113,15 +113,40 @@ const withoutTypeWrappers = (node: TsNode): TsNode => {
     return current;
 };
 
-/** The initializer of the same-file variable `identifier` names, or `undefined` for anything else. */
+/**
+ * The initializer of the same-file `const` `identifier` names, or `undefined` for anything else.
+ * Throws for a `let` or `var`: a later assignment can replace its initializer before the export,
+ * and guessing would route the deployment by a schema it does not export.
+ */
 const localInitializer = (identifier: TsNode): TsNode | undefined => {
     const declaration = identifier
         .getSymbol()
         ?.getDeclarations()
         .find((candidate) => Node.isVariableDeclaration(candidate) && candidate.getSourceFile() === identifier.getSourceFile());
 
-    return declaration !== undefined && Node.isVariableDeclaration(declaration) ? declaration.getInitializer() : undefined;
+    if (declaration === undefined || !Node.isVariableDeclaration(declaration)) {
+        return undefined;
+    }
+
+    if (declaration.getVariableStatement()?.getDeclarationKind() !== VariableDeclarationKind.Const) {
+        throw diagnosticAt(
+            identifier,
+            `the default-exported schema "${identifier.getText()}" is not a const: codegen reads its .rls(...) and .jurisdiction(...) only through const bindings, so declare it with const`,
+        );
+    }
+
+    return declaration.getInitializer();
 };
+
+/** The expression the file default-exports: `export default <expression>` or `export { name as default }`. */
+const defaultExport = (file: SourceFile): TsNode | undefined =>
+    file.getExportAssignment((assignment) => !assignment.isExportEquals())?.getExpression() ??
+    file
+        .getExportDeclarations()
+        .filter((declaration) => !declaration.hasModuleSpecifier())
+        .flatMap((declaration) => declaration.getNamedExports())
+        .find((specifier) => specifier.getAliasNode()?.getText() === "default")
+        ?.getNameNode();
 
 /**
  * The chain links that produce the schema the file default-exports, innermost first, followed through
@@ -135,7 +160,7 @@ const exportedSchemaChain = (defineSchemaCall: CallExpression): SchemaChainLink[
     const file = defineSchemaCall.getSourceFile();
     const links: SchemaChainLink[] = [];
     const visited = new Set<TsNode>();
-    let current: TsNode | undefined = file.getExportAssignment((assignment) => !assignment.isExportEquals())?.getExpression();
+    let current: TsNode | undefined = defaultExport(file);
 
     while (current !== undefined && !visited.has(current)) {
         visited.add(current);
