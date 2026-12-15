@@ -262,6 +262,8 @@ const buildCli = (options: RunCliOptions): BuildCliResult => {
         logger: options.logger,
         packageName: "@lunora/cli",
         packageVersion: VERSION,
+        // A mistyped flag is an error, not a silent no-op: `alchemy init --resources-onyl` would otherwise write the full program.
+        strictOptions: true,
     });
 
     for (const command of REGISTERED_COMMANDS) {
