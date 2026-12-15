@@ -1,5 +1,6 @@
 /* eslint-disable no-secrets/no-secrets -- fixtures intentionally contain placeholder secret-like strings */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -898,6 +899,109 @@ describe("fillDevSecrets", () => {
         expect(second.status).toBe("unchanged");
         // The second run must not regenerate (and so must not change) the values.
         expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toBe(afterFirst);
+    });
+});
+
+describe("which dev-vars file the dev hosts may write", () => {
+    let dir: string;
+
+    beforeEach(() => {
+        dir = mkdtempSync(join(tmpdir(), "lunora-devvars-target-"));
+        vi.stubEnv("CLOUDFLARE_ENV", "");
+        vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", undefined);
+        vi.stubEnv("CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV", undefined);
+    });
+
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        rmSync(dir, { force: true, recursive: true });
+    });
+
+    const git = (cwd: string, ...arguments_: string[]): void => {
+        // eslint-disable-next-line sonarjs/no-os-command-from-path -- `git` must resolve from PATH; fixed args, no shell.
+        spawnSync("git", arguments_, { cwd, stdio: "ignore" });
+    };
+
+    it("does not create .dev.vars where the worker reads its bindings from .env, which a new file would hide", () => {
+        expect.assertions(3);
+
+        const worker = join(dir, "worker");
+
+        mkdirSync(worker);
+        writeFileSync(join(worker, ".env"), "API_URL=http://localhost:8787\n", "utf8");
+
+        const info = vi.fn<(message: string) => void>();
+
+        expect(fillDevSecrets({ cwd: worker, info, projectRoot: dir, randomHex: fixedHex }).status).toBe("unchanged");
+        expect(existsSync(join(worker, ".dev.vars"))).toBe(false);
+        expect(info).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(`did not create ${join("worker", ".dev.vars")}`));
+    });
+
+    it("fills the .dev.vars.<env> that CLOUDFLARE_ENV selects, and leaves the base file alone", () => {
+        expect.assertions(2);
+
+        vi.stubEnv("CLOUDFLARE_ENV", "staging");
+        writeFileSync(join(dir, ".dev.vars"), "AUTH_SECRET=base\n", "utf8");
+        writeFileSync(join(dir, ".dev.vars.staging"), "AUTH_SECRET=staging\n", "utf8");
+
+        fillDevSecrets({ cwd: dir, randomHex: fixedHex });
+
+        expect(readFileSync(join(dir, ".dev.vars.staging"), "utf8")).toContain(`LUNORA_ADMIN_TOKEN="${"a".repeat(64)}"`);
+        expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toBe("AUTH_SECRET=base\n");
+    });
+
+    it("leaves a .dev.vars that links to a shared file a link, and says where to add the secret", async () => {
+        expect.assertions(4);
+
+        const shared = join(dir, "shared.vars");
+        const worker = join(dir, "worker");
+
+        mkdirSync(worker);
+        writeFileSync(shared, "AUTH_SECRET=shared\n", "utf8");
+        writeFileSync(join(worker, ".dev.vars.example"), "AUTH_SECRET=\nAUTH_URL=http://localhost:5173\n", "utf8");
+        symlinkSync(shared, join(worker, ".dev.vars"));
+
+        const warn = vi.fn<(message: string) => void>();
+        const scaffold = await ensureDevVariables({
+            confirm: async () => true,
+            cwd: worker,
+            info: vi.fn<(message: string) => void>(),
+            projectRoot: dir,
+            warn,
+            yes: true,
+        });
+
+        fillDevSecrets({ cwd: worker, projectRoot: dir, randomHex: fixedHex, warn });
+
+        expect(scaffold.status).toBe("refused");
+        expect(readFileSync(shared, "utf8")).toBe("AUTH_SECRET=shared\n");
+        expect(statSync(join(worker, ".dev.vars"), { throwIfNoEntry: false })).toBeDefined();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${join("worker", ".dev.vars")} is a link to another file`));
+    });
+
+    it("writes no secret into a .dev.vars git would stage: a root-only ignore rule, or a tracked file", () => {
+        expect.assertions(4);
+
+        const worker = join(dir, "worker");
+
+        mkdirSync(worker);
+        git(dir, "init", "-q");
+        writeFileSync(join(dir, ".gitignore"), "/.dev.vars\n", "utf8");
+
+        const warn = vi.fn<(message: string) => void>();
+
+        fillDevSecrets({ cwd: worker, projectRoot: dir, randomHex: fixedHex, warn });
+
+        expect(existsSync(join(worker, ".dev.vars"))).toBe(false);
+        expect(warn).toHaveBeenLastCalledWith(expect.stringContaining(`${join("worker", ".dev.vars")} is not ignored by git`));
+
+        writeFileSync(join(dir, ".dev.vars"), "AUTH_SECRET=\n", "utf8");
+        git(dir, "add", "-f", ".dev.vars");
+
+        fillDevSecrets({ cwd: dir, projectRoot: dir, randomHex: fixedHex, warn });
+
+        expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toBe("AUTH_SECRET=\n");
+        expect(warn).toHaveBeenLastCalledWith(expect.stringContaining(".dev.vars is tracked by git"));
     });
 });
 

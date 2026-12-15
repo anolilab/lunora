@@ -17,7 +17,7 @@
  * A `WORKER_ENV` the developer already declares — in `.dev.vars` or in the
  * wrangler config's `vars` — wins and is never overwritten.
  */
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { relative } from "node:path";
 
 import { devVariablesFileFor } from "../../../shared/dev-vars-file";
@@ -28,9 +28,9 @@ import type { WranglerConfig } from "./cloudflare/wrangler-config";
 import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path";
 import { DEV_VARS_FILE, parseDevVariableEntries } from "./dev-variables-format";
 import type { WorkerEnvScope } from "./local-worker-env";
-import { activeScope, activeWranglerEnvironment, localEnvDirectory } from "./local-worker-env";
+import { activeScope, activeWranglerEnvironment, devVariablesFileName, localEnvDirectory } from "./local-worker-env";
 import join from "./path";
-import { writeDevVariablesFileAtomically } from "./scaffold-dev-variables";
+import { inspectDevVariablesFile, writeDevVariablesFileAtomically } from "./scaffold-dev-variables";
 
 /**
  * Worker env var the dev tooling sets so the Lunora runtime recognises a
@@ -95,69 +95,6 @@ const wranglerScopeFacts = (projectRoot: string, environment: string | undefined
         declaresMarker,
         secretsFilterDropsMarker: scope.secrets !== undefined && scope.secrets !== null && !declaresMarker && !required.includes(DEV_WORKER_ENV_VAR),
     };
-};
-
-/**
- * The dev-vars file the dev worker reads. Wrangler loads `.dev.vars.<env>` INSTEAD of `.dev.vars` when a wrangler
- * environment is active (`CLOUDFLARE_ENV`) and that file exists, so a marker written to `.dev.vars` alone would never
- * reach the worker.
- *
- * `directory` is where wrangler reads it: beside the config the worker runs, else the project root.
- *
- * `undefined` when the environment name cannot name a dev-vars file (a path, or the reserved `example`): the name comes
- * from the shell, so it never reaches a path unchecked, and the caller then touches no file.
- */
-const devVariablesFileName = (directory: string, environment: string | undefined): string | undefined => {
-    const named = devVariablesFileFor(environment);
-
-    if (named === undefined) {
-        return undefined;
-    }
-
-    return named !== DEV_VARS_FILE && existsSync(join(directory, named)) ? named : DEV_VARS_FILE;
-};
-
-/** What a look at the dev-vars file found. */
-type DevVariablesFileState = { kind: "changed" } | { kind: "gone" } | { kind: "irregular" } | { kind: "linked" } | { content: string; kind: "plain" };
-
-/**
- * Read the dev-vars file only if it is a regular, unlinked file, checking before and after the read that it is still the
- * same one. The marker is written by replacing the file atomically, which turns a link into a regular copy of the linked
- * file's contents; `lunora env push` recognises a named file that is a link to another and refuses to send it, but would
- * not recognise the copy and would upload it. A file that is gone (or goes while it is being looked at) is a file with
- * nothing to top up, never an error: the marker is optional.
- */
-const inspectDevVariablesFile = (path: string): DevVariablesFileState => {
-    try {
-        const before = lstatSync(path);
-
-        if (before.isSymbolicLink() || before.nlink > 1) {
-            return { kind: "linked" };
-        }
-
-        // Only a regular file is ever read. A named pipe with no writer would block the synchronous read for ever, and
-        // this runs in a dev-server startup hook; a socket or device is no dev-vars file either.
-        if (!before.isFile()) {
-            return { kind: "irregular" };
-        }
-
-        const content = readFileSync(path, "utf8");
-        const after = lstatSync(path);
-
-        if (after.isSymbolicLink() || after.nlink > 1) {
-            return { kind: "linked" };
-        }
-
-        // Two regular, unlinked files, but not the same one: an editor or another tool replaced the file between the two looks.
-        // That is not a link, but the content just read may belong to the file that is gone, so it is not used either.
-        if (after.ino !== before.ino || after.dev !== before.dev) {
-            return { kind: "changed" };
-        }
-
-        return { content, kind: "plain" };
-    } catch {
-        return { kind: "gone" };
-    }
 };
 
 /** Why the marker is left out of a file that could not be used, for the states that are not "gone" or "plain". */

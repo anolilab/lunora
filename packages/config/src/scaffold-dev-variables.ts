@@ -1,11 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
 
 import { atomicWrite, temporaryPathFor } from "./atomic-write";
 import { DEV_VARS_EXAMPLE_FILE, DEV_VARS_FILE, DEV_VARS_NEWLINE, parseDevVariableEntries, parseDevVariableLine } from "./dev-variables-format";
+import { gitSecretFileStatus } from "./git-check-ignore";
+import { activeWranglerEnvironment, devVariablesFileName, resolveLocalWorkerEnv } from "./local-worker-env";
 import type { SecretEntry } from "./package-secrets-registry";
 import {
     CORE_SECRETS,
@@ -313,7 +315,9 @@ interface EnsureDevVariablesDeps {
 // `skipped-exists` = another process created `.dev.vars` between our existence
 // check and the atomic rename (a create-race), so we left its file untouched.
 // `unreadable` = `.dev.vars` or its example exists but is not a readable file.
-type EnsureDevVariablesStatus = "augmented" | "declined" | "exists" | "generated" | "no-example" | "skipped-exists" | "unreadable";
+// `refused` = the file may not take a secret (a link, not ignored or tracked by git, or no file CLOUDFLARE_ENV can
+// name); the reason was reported, and `fillDevSecrets` would be refused the same way.
+type EnsureDevVariablesStatus = "augmented" | "declined" | "exists" | "generated" | "no-example" | "refused" | "skipped-exists" | "unreadable";
 
 interface EnsureDevVariablesResult {
     /** Keys appended to an existing file, when `status` is `"augmented"`. */
@@ -395,6 +399,49 @@ const createExclusively = (path: string, content: string): boolean => {
  */
 const writeDevVariablesFileAtomically = (path: string, content: string): void => {
     atomicWrite(path, content, { mode: 0o600 });
+};
+
+/** What a look at the dev-vars file found. */
+type DevVariablesFileState = { kind: "changed" } | { kind: "gone" } | { kind: "irregular" } | { kind: "linked" } | { content: string; kind: "plain" };
+
+/**
+ * Read the dev-vars file only if it is a regular, unlinked file, checking before and after the read that it is still the
+ * same one. Every dev-vars writer replaces the file atomically, which turns a link into a regular copy of the linked
+ * file's contents; `lunora env push` recognises a named file that is a link to another and refuses to send it, but would
+ * not recognise the copy and would upload it. A file that is gone (or goes while it is being looked at) is a file with
+ * nothing to top up, never an error.
+ */
+const inspectDevVariablesFile = (path: string): DevVariablesFileState => {
+    try {
+        const before = lstatSync(path);
+
+        if (before.isSymbolicLink() || before.nlink > 1) {
+            return { kind: "linked" };
+        }
+
+        // Only a regular file is ever read. A named pipe with no writer would block the synchronous read for ever, and
+        // this runs in a dev-server startup hook; a socket or device is no dev-vars file either.
+        if (!before.isFile()) {
+            return { kind: "irregular" };
+        }
+
+        const content = readFileSync(path, "utf8");
+        const after = lstatSync(path);
+
+        if (after.isSymbolicLink() || after.nlink > 1) {
+            return { kind: "linked" };
+        }
+
+        // Two regular, unlinked files, but not the same one: an editor or another tool replaced the file between the two looks.
+        // That is not a link, but the content just read may belong to the file that is gone, so it is not used either.
+        if (after.ino !== before.ino || after.dev !== before.dev) {
+            return { kind: "changed" };
+        }
+
+        return { content, kind: "plain" };
+    } catch {
+        return { kind: "gone" };
+    }
 };
 
 /** Retry budget for {@link appendDevVariables}'s compare-and-swap loop. */
@@ -529,13 +576,97 @@ const shownFile = (deps: { cwd: string; projectRoot?: string }, file: string): s
     deps.projectRoot === undefined ? file : relative(deps.projectRoot, join(deps.cwd, file)) || file;
 
 /**
+ * Why no secret may be written to the dev-vars file at `path` (named `shown`), or `undefined` when one may. The file
+ * sits beside the wrangler config the worker runs, so git is asked about that exact path: a root-anchored `/.dev.vars`
+ * rule does not cover one in a subdirectory, and a tracked file is never written. Outside a repository nothing can stage
+ * it. A link is left alone, since the atomic rewrite would replace it with a copy of the file it points to.
+ */
+const secretWriteRefusal = (path: string, shown: string): string | undefined => {
+    if (inspectDevVariablesFile(path).kind === "linked") {
+        return `${shown} is a link to another file, so no secret was written there: writing it would replace the link with a copy. Add the keys to the file it links to.`;
+    }
+
+    switch (gitSecretFileStatus(path)) {
+        case "not-ignored": {
+            return `${shown} is not ignored by git, so no secret was written there. Add it to .gitignore first.`;
+        }
+        case "timed-out": {
+            return `git did not say in time whether ${shown} is ignored, so no secret was written there. It is tried again the next time the dev server starts.`;
+        }
+        case "tracked": {
+            return `${shown} is tracked by git, so no secret was written there. Run \`git rm --cached ${shown}\` first.`;
+        }
+        default: {
+            return undefined;
+        }
+    }
+};
+
+/**
+ * What the worker reads its bindings from while `cwd` holds no dev-vars file (the `.env` files, the shell), as
+ * wrangler falls back; a new `.dev.vars` would hide every one of them.
+ */
+const fallbackSources = (cwd: string, environment: string | undefined): string[] => {
+    try {
+        return resolveLocalWorkerEnv({ config: undefined, configPath: undefined, environment, projectRoot: cwd }).sources;
+    } catch {
+        // A malformed wrangler flag makes wrangler refuse to start, and it says why; there is nothing here to keep.
+        return [];
+    }
+};
+
+/** The `ensureDevVariables` branch for a missing file: offer to generate the whole thing from the example. */
+const generateDevVariables = async (
+    deps: EnsureDevVariablesDeps,
+    names: { devVariables: string; example: string },
+    devVariablesPath: string,
+    exampleContent: string,
+): Promise<EnsureDevVariablesResult> => {
+    const plan = planDevVariablesScaffold({ devVarsExists: false, exampleContent, randomHex: deps.randomHex });
+
+    if (plan.status !== "generate") {
+        return { addedKeys: [], generatedKeys: [], status: "no-example" };
+    }
+
+    const refusal = secretWriteRefusal(devVariablesPath, names.devVariables);
+
+    if (refusal !== undefined) {
+        (deps.warn ?? deps.info)(refusal);
+
+        return { addedKeys: [], generatedKeys: [], status: "refused" };
+    }
+
+    const proceed = deps.yes === true || (await deps.confirm(`No ${names.devVariables} found. Generate it from ${names.example} (secrets auto-filled)?`));
+
+    if (!proceed) {
+        deps.info(`Skipped — copy ${names.example} to ${names.devVariables} and fill it in when you're ready.`);
+
+        return { addedKeys: [], generatedKeys: [], status: "declined" };
+    }
+
+    // Create exclusively: a peer can create the file after the existence check
+    // above, and `createExclusively` refuses to replace it.
+    if (!createExclusively(devVariablesPath, plan.content)) {
+        return { addedKeys: [], generatedKeys: [], status: "skipped-exists" };
+    }
+
+    deps.info(`Created ${names.devVariables}${generatedSuffix(plan.generatedKeys)}.`);
+
+    return { addedKeys: [], generatedKeys: plan.generatedKeys, status: "generated" };
+};
+
+/**
  * Reconcile the project's `.dev.vars` with its `.dev.vars.example`:
  *
  * - file missing → offer to generate it (secret placeholders auto-filled);
  * - file present but missing keys the example lists → offer to append them;
  * - file present and complete → nothing to do;
  * - either one not a readable file (a directory, no permission) → one warning,
- * status `"unreadable"`, nothing written.
+ * status `"unreadable"`, nothing written;
+ * - a file that may not take a secret (a link, one git tracks or does not ignore) → one warning, status
+ * `"refused"`, nothing written.
+ *
+ * The file is the one wrangler reads: `.dev.vars.<env>` when `CLOUDFLARE_ENV` selects one that exists.
  *
  * Prompts via `confirm` (skipped when `yes`); never overwrites existing values.
  * Returns what happened so the caller can tailor any follow-up. Shared by
@@ -543,10 +674,22 @@ const shownFile = (deps: { cwd: string; projectRoot?: string }, file: string): s
  * through `confirm`/`info`/`randomHex`.
  */
 const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureDevVariablesResult> => {
-    const devVariablesPath = join(deps.cwd, DEV_VARS_FILE);
+    const environment = activeWranglerEnvironment();
+    // The file wrangler reads: `.dev.vars.<env>` when the active environment has one, else `.dev.vars`.
+    const devVariablesFile = devVariablesFileName(deps.cwd, environment);
+
+    if (devVariablesFile === undefined) {
+        (deps.warn ?? deps.info)(
+            `skipped the ${DEV_VARS_FILE} scaffold: CLOUDFLARE_ENV "${String(environment)}" cannot name a dev-vars file (use letters, digits, "_" and "-", and not "example").`,
+        );
+
+        return { addedKeys: [], generatedKeys: [], status: "refused" };
+    }
+
+    const devVariablesPath = join(deps.cwd, devVariablesFile);
     const devVariables = readDevFile(devVariablesPath);
     const example = readDevFile(join(deps.cwd, DEV_VARS_EXAMPLE_FILE));
-    const devVariablesName = shownFile(deps, DEV_VARS_FILE);
+    const devVariablesName = shownFile(deps, devVariablesFile);
     const exampleName = shownFile(deps, DEV_VARS_EXAMPLE_FILE);
 
     // `.dev.vars` is checked even without an example, so that `fillDevSecrets`,
@@ -570,29 +713,7 @@ const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureD
 
     // File missing entirely → offer to generate the whole thing.
     if (devVariables.kind !== "read") {
-        const plan = planDevVariablesScaffold({ devVarsExists: false, exampleContent, randomHex: deps.randomHex });
-
-        if (plan.status !== "generate") {
-            return { addedKeys: [], generatedKeys: [], status: "no-example" };
-        }
-
-        const proceed = deps.yes === true || (await deps.confirm(`No ${devVariablesName} found. Generate it from ${exampleName} (secrets auto-filled)?`));
-
-        if (!proceed) {
-            deps.info(`Skipped — copy ${exampleName} to ${devVariablesName} and fill it in when you're ready.`);
-
-            return { addedKeys: [], generatedKeys: [], status: "declined" };
-        }
-
-        // Create exclusively: a peer can create the file after the existence check
-        // above, and `createExclusively` refuses to replace it.
-        if (!createExclusively(devVariablesPath, plan.content)) {
-            return { addedKeys: [], generatedKeys: [], status: "skipped-exists" };
-        }
-
-        deps.info(`Created ${devVariablesName}${generatedSuffix(plan.generatedKeys)}.`);
-
-        return { addedKeys: [], generatedKeys: plan.generatedKeys, status: "generated" };
+        return generateDevVariables(deps, { devVariables: devVariablesName, example: exampleName }, devVariablesPath, exampleContent);
     }
 
     // File present → top up any keys the example lists but the file lacks.
@@ -600,6 +721,14 @@ const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureD
 
     if (augment.missingKeys.length === 0) {
         return { addedKeys: [], generatedKeys: [], status: "exists" };
+    }
+
+    const refusal = secretWriteRefusal(devVariablesPath, devVariablesName);
+
+    if (refusal !== undefined) {
+        (deps.warn ?? deps.info)(refusal);
+
+        return { addedKeys: [], generatedKeys: [], status: "refused" };
     }
 
     const list = augment.missingKeys.join(", ");
@@ -807,8 +936,18 @@ const fillDevSecrets = (deps: {
      * every registry key.
      */
     secretSources?: ReadonlyArray<string>;
+    /** Emit a warning; defaults to `info`. */
+    warn?: (message: string) => void;
 }): FillDevSecretsResult => {
-    const devVariablesPath = join(deps.cwd, DEV_VARS_FILE);
+    const environment = activeWranglerEnvironment();
+    const file = devVariablesFileName(deps.cwd, environment);
+
+    // Reported once, by `ensureDevVariables`, which every dev host runs first.
+    if (file === undefined) {
+        return { addedKeys: [], filledKeys: [], status: "unchanged" };
+    }
+
+    const devVariablesPath = join(deps.cwd, file);
     const read = readDevFile(devVariablesPath);
 
     // Reported once, by `ensureDevVariables`, which every dev host runs first.
@@ -836,6 +975,25 @@ const fillDevSecrets = (deps: {
         return { addedKeys: [], filledKeys: [], status: "unchanged" };
     }
 
+    const shown = shownFile(deps, file);
+    const fallback = exists ? [] : fallbackSources(deps.cwd, environment);
+
+    if (fallback.length > 0) {
+        deps.info?.(
+            `did not create ${shown}: while there is none the worker reads its bindings from ${fallback.join(", ")}, and a new ${shown} would hide them. Move them into ${shown} to have Lunora generate the dev secrets there.`,
+        );
+
+        return { addedKeys: [], filledKeys: [], status: "unchanged" };
+    }
+
+    const refusal = secretWriteRefusal(devVariablesPath, shown);
+
+    if (refusal !== undefined) {
+        (deps.warn ?? deps.info)?.(refusal);
+
+        return { addedKeys: [], filledKeys: [], status: "unchanged" };
+    }
+
     if (exists) {
         atomicWrite(devVariablesPath, plan.content, { mode: 0o600 });
     } else if (!createExclusively(devVariablesPath, plan.content)) {
@@ -846,7 +1004,7 @@ const fillDevSecrets = (deps: {
 
     const generated = [...plan.filledKeys, ...plan.addedKeys];
 
-    deps.info?.(`Generated ${String(generated.length)} dev secret(s) in ${shownFile(deps, DEV_VARS_FILE)}: ${generated.join(", ")}`);
+    deps.info?.(`Generated ${String(generated.length)} dev secret(s) in ${shown}: ${generated.join(", ")}`);
 
     return { addedKeys: plan.addedKeys, filledKeys: plan.filledKeys, status: exists ? "filled" : "created" };
 };
@@ -858,6 +1016,7 @@ export {
     ensureDevVariablesExample as ensureDevVarsExample,
     fillDevSecrets,
     generateSecretValue,
+    inspectDevVariablesFile,
     isMintableSecretKey,
     isPlaceholderValue,
     planDevSecretsFill,

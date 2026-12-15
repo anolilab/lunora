@@ -192,19 +192,20 @@ const prepareDevSession = async (options: ResolvedLunoraRspackOptions): Promise<
         consoleLogger.info(lunoraLine(message));
     };
 
-    const scaffold = await ensureDevVariables({
-        confirm: createConfirm("[lunora] "),
-        cwd: options.projectRoot,
-        info,
-        warn: (message) => {
-            consoleLogger.warn(lunoraLine(message));
-        },
-    });
+    const warn = (message: string): void => {
+        consoleLogger.warn(lunoraLine(message));
+    };
+
+    const scaffold = await ensureDevVariables({ confirm: createConfirm("[lunora] "), cwd: options.projectRoot, info, warn });
 
     // An unreadable dev-vars file was reported as "nothing written"; writing `.dev.vars` now would contradict it.
     if (scaffold.status !== "unreadable") {
-        const secretSources = await secretSourcesOrUndefined(options.projectRoot, options.schemaDir, info);
-        fillDevSecrets({ cwd: options.projectRoot, info, secretSources });
+        // A refusal (a link, a file git would stage) was reported, and the fill would be refused the same way.
+        if (scaffold.status !== "refused") {
+            const secretSources = await secretSourcesOrUndefined(options.projectRoot, options.schemaDir, info);
+            fillDevSecrets({ cwd: options.projectRoot, info, secretSources, warn });
+        }
+
         // `wrangler dev` loads `.dev.vars` but sets no `WORKER_ENV` of its own, and
         // this plugin never runs the Worker — so without this a developer running
         // plain `wrangler dev` alongside their build spends the session with

@@ -185,8 +185,12 @@ const devVariablesPlugin = (
 
             // An unreadable dev-vars file was reported as "nothing written"; writing `.dev.vars` now would contradict it.
             if (scaffold.status !== "unreadable") {
-                const secretSources = await secretSourcesOrUndefined(options.projectRoot, options.schemaDir, info);
-                fillDevSecrets({ cwd: devVariablesDirectory, info, projectRoot: options.projectRoot, secretSources });
+                // A refusal (a link, a file git would stage) was reported, and the fill would be refused the same way.
+                if (scaffold.status !== "refused") {
+                    const secretSources = await secretSourcesOrUndefined(options.projectRoot, options.schemaDir, info);
+                    fillDevSecrets({ cwd: devVariablesDirectory, info, projectRoot: options.projectRoot, secretSources, warn });
+                }
+
                 // Judge the wrangler config the worker runs (the Cloudflare plugin's `configPath`, a framework's dev sidecar),
                 // not whichever default config sits beside it: a `secrets` block in the unused one would otherwise decide.
                 const { configPath: workerConfigPath, vars } = devEnvCheckOptions(options, { configPath: configPath(viteRoot), withheld: [] });

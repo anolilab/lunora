@@ -150,6 +150,24 @@ describe("devVariablesPlugin", () => {
         expect(info.mock.calls.some(([line]) => String(line).includes(`dev secret(s) in ${join("worker", ".dev.vars")}`))).toBe(true);
     });
 
+    it("does not create a .dev.vars beside a worker config whose bindings come from a .env there", async () => {
+        expect.assertions(2);
+
+        const worker = join(dir, "worker");
+
+        mkdirSync(worker);
+        writeFileSync(join(worker, "wrangler.jsonc"), JSON.stringify({ name: "app" }), "utf8");
+        writeFileSync(join(worker, ".env"), "API_URL=http://localhost:8787\n", "utf8");
+
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+        await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(worker, "wrangler.jsonc") }));
+
+        // Wrangler reads .env only while there is no .dev.vars, so creating one would drop API_URL from the worker.
+        expect(existsSync(join(worker, ".dev.vars"))).toBe(false);
+        expect(info.mock.calls.some(([line]) => String(line).includes(`did not create ${join("worker", ".dev.vars")}`))).toBe(true);
+    });
+
     it("marks the dev worker's environment in .dev.vars, the one channel every host reads", async () => {
         expect.assertions(2);
 
