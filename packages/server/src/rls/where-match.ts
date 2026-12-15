@@ -519,6 +519,13 @@ const evaluateWhere = (document: Record<string, unknown>, where: WhereInput, rel
     for (const key of Object.keys(where)) {
         const value = where[key];
 
+        // The SQL compiler drops a list-less AND, where this matcher fails it: only the store can say.
+        if (relationsUnknown && key === "AND" && !Array.isArray(value)) {
+            result = kleeneAnd(result, UNKNOWN);
+
+            continue;
+        }
+
         if (isCombinatorKey(key)) {
             result = kleeneAnd(
                 result,
@@ -582,4 +589,12 @@ const provesWhere = (document: Record<string, unknown>, where: WhereInput): bool
 /** The mirror of {@link provesWhere}: the column branches alone rule the row out, whatever the relations resolve to. */
 const refutesWhere = (document: Record<string, unknown>, where: WhereInput): boolean => evaluateWhere(document, where, true) === FALSE;
 
-export { containsRelationPredicate, isOperatorBag, matchesWhere, provesWhere, refutesWhere };
+/**
+ * `true` when the query() wrapper's matcher and the SQL read are sure to agree on `document`: the SQL
+ * reading leaves open only what it cannot be sure of (a case-folded `contains`, a value compared in
+ * its stored form), so a verdict it shares with the matcher, an UNKNOWN from a NULL cell included, holds
+ * for both.
+ */
+const readersAgree = (document: Record<string, unknown>, where: WhereInput): boolean => evaluateWhere(document, where) === evaluateWhere(document, where, true);
+
+export { containsRelationPredicate, isOperatorBag, matchesWhere, provesWhere, readersAgree, refutesWhere };

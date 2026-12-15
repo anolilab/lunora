@@ -62,7 +62,8 @@ interface ProcedureAccessExplanation {
      * a mask() refuses the filters of the steps after it first; a write runs the steps after the
      * chain's last mask() first and stops at the first that denies, as a request does, and an update
      * or delete skips the steps that cannot see the current row. When the `.rls("required")` guard refuses the operation, only the steps that ran
-     * before it: none, except an insert's steps after a mask(), which judge the row first.
+     * before it: none, except the steps after a mask(), as an insert's judge the row and a read's
+     * compute their filters first.
      */
     readonly steps: ReadonlyArray<AccessExplanation & { /** The step's 1-based place among the chain's rls() steps. */ readonly step: number }>;
 }
@@ -88,16 +89,19 @@ interface ExplainedStep {
 const wrappersOf = (
     layers: ReadonlyArray<ExplainLayer>,
     input: ExplainProcedureAccessInput,
-): { masks: ReadonlyArray<MaskScope | undefined>; wrappers: number[][] } => {
+): { masks: ReadonlyArray<MaskScope | undefined>; storage: boolean; wrappers: number[][] } => {
     const wrappers: number[][] = [[]];
     const masks: (MaskScope | undefined)[] = [undefined];
     let step = 0;
     let storageAhead = false;
+    let storage = false;
 
     for (const layer of layers) {
-        // Ahead of every rls() step and with no guard to reach, a copied ctx.db changes no verdict.
+        // Ahead of every rls() step and with no guard to reach, a copied ctx.db changes no verdict,
+        // unless a read filter's relation reaches a protected table (see assertRelationsCovered).
         if (layer.kind === "storage") {
             storageAhead ||= step > 0 || input.rlsRequired === true;
+            storage ||= step === 0;
         } else if (layer.kind === "rls") {
             if (storageAhead) {
                 throw new LunoraError(
@@ -117,8 +121,10 @@ const wrappersOf = (
         }
     }
 
-    return { masks, wrappers };
+    return { masks, storage, wrappers };
 };
+
+type Chain = ReturnType<typeof wrappersOf>;
 
 /** The mask's refusal of a read filter, as the live mask words it, or `undefined` when it lets the filter through. */
 const maskRefusal = (where: WhereInput | undefined, scope: MaskScope | undefined, table: string): string | undefined => {
@@ -197,28 +203,42 @@ const assertPreImageExplainable = (
 
 /**
  * Throw when a read filter crosses a relation and a table the `.rls("required")` schema protects has no
- * read policy in the innermost wrapper: the store refuses a relation into such a table with
- * `RLS_REQUIRED` as it resolves it, and which table a relation reaches only the store knows.
+ * read policy in the wrappers whose relation filter reaches the store: the store refuses a relation into
+ * such a table with `RLS_REQUIRED` as it resolves it, and which table a relation reaches only the store
+ * knows. A list read hands every wrapper's relation filter down, joined; a row lookup (`reach` of
+ * `"lookup"`) reads through the innermost wrapper's alone.
  */
 const assertRelationsCovered = (
     steps: ReadonlyArray<RlsStep>,
     input: ExplainProcedureAccessInput,
-    wrappers: ReadonlyArray<ReadonlyArray<number>>,
+    { storage, wrappers }: Pick<Chain, "storage" | "wrappers">,
+    reach: "list" | "lookup",
     filters: ReadonlyArray<WhereInput | undefined>,
 ): void => {
-    if (input.rlsProtectedTables === undefined || !filters.some((filter) => filter !== undefined && containsRelationPredicate(filter))) {
+    if (
+        input.rlsProtectedTables === undefined ||
+        input.rlsProtectedTables.length === 0 ||
+        !filters.some((filter) => filter !== undefined && containsRelationPredicate(filter))
+    ) {
         return;
     }
 
-    const [innermost = []] = wrappers;
+    if (storage) {
+        throw new LunoraError(
+            "BAD_REQUEST",
+            `cannot explain the ${input.operation}: a read filter crosses a relation, which can reach a protected table, and a storageRules() step replaces ctx.db on a request that has ctx.storage with a copy whose relations the .rls("required") guard gates, and the explainer cannot tell whether the request has it`,
+        );
+    }
+
+    const covering = reach === "list" ? wrappers.flat() : (wrappers[0] ?? []);
     const uncovered = input.rlsProtectedTables.filter(
-        (table) => !innermost.some((index) => steps[index]?.policies.some((policy) => policy.table === table && policy.on === "read")),
+        (table) => !covering.some((index) => steps[index]?.policies.some((policy) => policy.table === table && policy.on === "read")),
     );
 
     if (uncovered.length > 0) {
         throw new LunoraError(
             "BAD_REQUEST",
-            `cannot explain the ${input.operation}: a read filter crosses a relation, which fails with RLS_REQUIRED if it reaches a protected table no rls() step${wrappers.length > 1 ? " ahead of the chain's first mask() step" : ""} has a read policy for (${uncovered.map((table) => `"${table}"`).join(", ")}), and which table it reaches only the store resolves`,
+            `cannot explain the ${input.operation}: a read filter crosses a relation, which fails with RLS_REQUIRED if it reaches a protected table no rls() step${reach === "lookup" && wrappers.length > 1 ? " ahead of the chain's first mask() step" : ""} has a read policy for (${uncovered.map((table) => `"${table}"`).join(", ")}), and which table it reaches only the store resolves`,
         );
     }
 };
@@ -245,7 +265,6 @@ const unvalidatedRead = (problem: string): AccessExplanation => {
 /** Explain one step's read; a filter whose operands the store would refuse is pushed onto `operandErrors` instead. */
 const explainReadStep = (step: RlsStep, index: number, input: ExplainProcedureAccessInput, operandErrors: LunoraError[]): ExplainedStep => {
     const read = { ...input, operation: "read" as const, policies: step.policies, roles: step.roles };
-
     try {
         return { index, ...explainAccessWithReadWhere(read) };
     } catch (error) {
@@ -394,10 +413,10 @@ const sqlSight = (row: Record<string, unknown> | undefined, filters: ReadonlyArr
 const currentRowSight = (
     steps: ReadonlyArray<RlsStep>,
     input: ExplainProcedureAccessInput,
-    wrappers: ReadonlyArray<ReadonlyArray<number>>,
-    masks: ReadonlyArray<MaskScope | undefined>,
+    chain: Chain,
     wrapper: number,
 ): { refused: { entry: ExplainedStep; message: string } } | { seen: boolean } => {
+    const { masks, wrappers } = chain;
     const indeterminate = (): LunoraError =>
         new LunoraError(
             "BAD_REQUEST",
@@ -424,7 +443,7 @@ const currentRowSight = (
                 );
             }
 
-            assertRelationsCovered(steps, input, wrappers, filters);
+            assertRelationsCovered(steps, input, chain, "lookup", filters);
 
             const seen = sqlSight(input.row, filters);
 
@@ -467,19 +486,27 @@ const READ_MASK_FAILURE =
     "a findMany, findFirst or count through ctx.db fails with MASK_UNSUPPORTED; a query() read runs the filter over the masked rows instead, which the explainer cannot rebuild";
 
 /**
- * A read's refusal by a mask() of the filters of the wrappers outside it, which a request meets on the
- * way to the `.rls("required")` guard; `undefined` when every mask() lets them through to it.
+ * A read the `.rls("required")` guard refuses `refusal`: first a mask()'s refusal of the filters of
+ * the wrappers outside it, which a request meets on the way to the guard, else the guard's denial after
+ * the steps of those outer wrappers, which computed their filters before it.
  */
-const readMaskDenialBeforeGuard = (
+const readGuardDenial = (
     steps: ReadonlyArray<RlsStep>,
     input: ExplainProcedureAccessInput,
-    { masks, wrappers }: ReturnType<typeof wrappersOf>,
-): ProcedureAccessExplanation | undefined => {
+    { masks, wrappers }: Chain,
+    refusal: string,
+): ProcedureAccessExplanation => {
     // An operand the store refuses would reach it only past the guard, which refuses the read first;
     // an error a policy throws itself is thrown as the outer wrapper computes its filter.
     const { explained, refused } = explainReads(steps, input, wrappers, masks, wrappers.length);
 
-    return refused === undefined ? undefined : maskDenial(reasonFor(steps), explained, refused, READ_MASK_FAILURE);
+    if (refused !== undefined) {
+        return maskDenial(reasonFor(steps), explained, refused, READ_MASK_FAILURE);
+    }
+
+    const [innermost = []] = wrappers;
+
+    return guardDenial(input, refusal, numbered(explained.filter(({ index }) => !innermost.includes(index))));
 };
 
 /** Explain one wrapper's steps of a write into `explained`, in chain order; `true` once one denies, where the write stops. */
@@ -511,9 +538,10 @@ const explainWrapperWrite = (
 const explainWrites = (
     steps: ReadonlyArray<RlsStep>,
     input: ExplainProcedureAccessInput,
-    { masks, wrappers }: ReturnType<typeof wrappersOf>,
+    chain: Chain,
     refusal: string | undefined,
 ): ProcedureAccessExplanation => {
+    const { masks, wrappers } = chain;
     const reasonOf = reasonFor(steps);
     const readsCurrentRow = input.operation === "update" || input.operation === "delete";
     const explained: ExplainedStep[] = [];
@@ -521,7 +549,7 @@ const explainWrites = (
     for (let wrapper = wrappers.length - 1; wrapper >= (refusal === undefined ? 0 : 1); wrapper -= 1) {
         // A wrapper with no policy for the table hands the write on without looking the row up.
         const gates = (wrappers[wrapper] ?? []).some((index) => steps[index]?.policies.some((policy) => policy.table === input.table));
-        const sight = readsCurrentRow && wrapper > 0 && gates ? currentRowSight(steps, input, wrappers, masks, wrapper) : { seen: true };
+        const sight = readsCurrentRow && wrapper > 0 && gates ? currentRowSight(steps, input, chain, wrapper) : { seen: true };
 
         if ("refused" in sight) {
             return maskDenial(reasonOf, explained, sight.refused, `the ${input.operation}'s lookup of the current row fails with MASK_UNSUPPORTED`);
@@ -569,10 +597,7 @@ const explainRlsSteps = (
     // against their own policies, so their denial comes first. Every other operation reads through the
     // innermost wrapper before any outer policy runs.
     if (refusal !== undefined && input.operation !== "insert") {
-        return (
-            (input.operation === "read" && chain.wrappers.length > 1 ? readMaskDenialBeforeGuard(steps, input, chain) : undefined) ??
-            guardDenial(input, refusal, [])
-        );
+        return input.operation === "read" && chain.wrappers.length > 1 ? readGuardDenial(steps, input, chain, refusal) : guardDenial(input, refusal, []);
     }
 
     if (input.operation !== "read") {
@@ -585,7 +610,8 @@ const explainRlsSteps = (
         assertRelationsCovered(
             steps,
             input,
-            chain.wrappers,
+            chain,
+            "list",
             explained.map(({ readWhere }) => readWhere),
         );
     }

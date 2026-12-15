@@ -338,7 +338,10 @@ A few cases to know:
   relation predicate also returns `filter`, because only the SQL read
   (`findMany` and friends) resolves it, unless the row's own columns already
   decide it. The `query()` wrapper checks the predicate against the row alone, so
-  it drops a row that only a related record admits.
+  it drops a row that only a related record admits. A `row` the two read paths
+  can judge differently (a `contains` term that matches only when case is
+  folded, as SQL folds it, or a value SQL compares in its stored form) also
+  returns `filter` rather than a verdict.
 - A table no policy names is allowed: this `rls()` step does not guard it. On a
   schema with `.rls("required")` the schema guard still refuses such a table, and
   a read of a table with no read policy. A table that
@@ -439,7 +442,8 @@ It runs no procedure and reads no stored row. A few rules of the op:
   tell whether a request has it, so it answers `BAD_REQUEST` for a procedure
   with a `storageRules()` step ahead of an `rls()` step. One that comes before
   every `rls()` step splits nothing and is explained, unless the table is one
-  the `.rls("required")` guard protects, which the copied `ctx.db` reaches.
+  the `.rls("required")` guard protects, which the copied `ctx.db` reaches, or
+  a read filter crosses a relation, which can reach such a table.
 - The table must be in the schema, or the op answers `UNKNOWN_TABLE` (404),
   and a caller must pass the app's `defineIdentity` contract, or it answers
   `BAD_REQUEST`.
@@ -448,7 +452,10 @@ It runs no procedure and reads no stored row. A few rules of the op:
   `rlsRequired` above). A relation in a read filter reaches the table it
   names through that guard too, and the op cannot tell which table a relation
   reaches, so it answers `BAD_REQUEST` for a read filter with a relation while
-  any protected table has no read policy in the steps ahead of the first mask.
+  any protected table has no read policy in the steps that reach the store: every
+  step for a read, and the steps ahead of the first mask for the lookup of an
+  update's or delete's current row. When the guard refuses a read, the
+  explanation lists the steps after a mask, which compute their filters first.
 - Its procedure `ctx` holds only `ctx.auth` for the named caller. A policy or
   a mask `bypass` that reads a value an upstream middleware sets on `ctx` sees
   it as absent,

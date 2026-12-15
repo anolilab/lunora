@@ -410,6 +410,14 @@ describe("explainProcedureAccess", () => {
             expect(() => explainProcedureAccess(procedure(caseRead), { ...remove, row: { title: "ada" } })).toThrow(/only the store resolves/u);
         });
 
+        it("refuses to guess whether a list-less AND shows the row, as SQL drops it where the matcher fails it", () => {
+            expect.assertions(1);
+
+            const junkRead = definePolicy({ on: "read", table: "docs", when: () => ({ AND: "junk" }) as never });
+
+            expect(() => explainProcedureAccess(procedure(junkRead), { ...remove, row: { ownerId: "ada" } })).toThrow(/only the store resolves/u);
+        });
+
         it("looks the row up innermost first, so a policy behind a wrapper that hides the row never runs", () => {
             expect.assertions(2);
 
@@ -704,6 +712,81 @@ describe("explainProcedureAccess", () => {
             .query(() => null) as never;
 
         expect(explainProcedureAccess(procedure, { identity: { userId: "ada" }, operation: "read", table: "docs" }).reason).toMatch(/MASK_UNSUPPORTED/u);
+    });
+
+    it("gives no verdict on a row SQL and query() read differently, as a case-only contains match", () => {
+        expect.assertions(4);
+
+        const titleRead = definePolicy({
+            on: "read",
+            table: "docs",
+            when: () => {
+                return { title: { contains: "ada" } };
+            },
+        });
+        const read = { identity: { userId: "ada" }, operation: "read" as const, table: "docs" };
+        const explain = (title: string) => explainProcedureAccess(guarded(definePolicies([titleRead])) as never, { ...read, row: { title } });
+
+        expect(explain("Ada").decision).toBe("filter");
+        expect(explain("Ada").steps[0]?.evaluated[0]?.verdict).toBe("filter");
+        expect(explain("ada").decision).toBe("allow");
+        expect(explain("bob").decision).toBe("deny");
+    });
+
+    describe('a read the .rls("required") guard refuses behind a mask()', () => {
+        const after = (outer: Parameters<typeof definePolicies>[0][number]): never =>
+            (builders.query as unknown as Chain)
+                .use(rls(definePolicies([signedInInsert])))
+                .use(mask({ docs: { body: "redact" } } as never))
+                .use(rls(definePolicies([outer])))
+                .query(() => null) as never;
+        const read = { identity: { userId: "ada" }, operation: "read" as const, rlsRequired: true, table: "docs" };
+
+        it("keeps the steps after the mask(), which compute their filters before the guard refuses", () => {
+            expect.assertions(3);
+
+            const explanation = explainProcedureAccess(after(ownerRead), read);
+
+            expect(explanation.decision).toBe("deny");
+            expect(explanation.reason).toMatch(/RLS_REQUIRED/u);
+            expect(explanation.steps.map((step) => step.step)).toStrictEqual([2]);
+        });
+    });
+
+    describe("a read filter that crosses a relation into a protected table", () => {
+        const byAuthor = definePolicy({
+            on: "read",
+            table: "docs",
+            when: () => {
+                return { author: { is: { name: "ada" } } };
+            },
+        });
+        const authorsRead = definePolicy({ on: "read", table: "authors", when: () => true });
+        const read = { identity: { userId: "ada" }, operation: "read" as const, rlsProtectedTables: ["authors"], table: "docs" };
+
+        it("counts a read policy after a mask(), as a list read hands both wrappers' relation filters down", () => {
+            expect.assertions(1);
+
+            const procedure = (builders.query as unknown as Chain)
+                .use(rls(definePolicies([byAuthor])))
+                .use(mask({ notes: { body: "redact" } } as never))
+                .use(rls(definePolicies([authorsRead])))
+                .query(() => null) as never;
+
+            expect(explainProcedureAccess(procedure, read).decision).toBe("filter");
+        });
+
+        it("refuses a chain whose storageRules() comes first, whose copied ctx.db the guard may gate the relation on", () => {
+            expect.assertions(2);
+
+            const procedure = (builders.query as unknown as Chain)
+                .use(storageRules([]))
+                .use(rls(definePolicies([byAuthor, authorsRead])))
+                .query(() => null) as never;
+
+            expect(() => explainProcedureAccess(procedure, read)).toThrow(/storageRules\(\)/u);
+            expect(explainProcedureAccess(procedure, { ...read, rlsProtectedTables: [] }).decision).toBe("filter");
+        });
     });
 
     it("hoists the same explainer onto fn.rls for transports that cannot import @lunora/server", () => {

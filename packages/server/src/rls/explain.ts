@@ -18,7 +18,7 @@ import type { AuthLike } from "./middleware";
 import { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, matchesWhere } from "./middleware";
 import { isDeny } from "./predicates";
 import type { Policy, PolicyContext, PolicyDecision, PolicyOperation, Role, WhereInput } from "./types";
-import { containsRelationPredicate, isOperatorBag, provesWhere, refutesWhere } from "./where-match";
+import { containsRelationPredicate, isOperatorBag, provesWhere, readersAgree, refutesWhere } from "./where-match";
 
 /**
  * The caller to explain a decision for. Roles are deliberately not a field:
@@ -147,6 +147,9 @@ const readersDisagree = (where: WhereInput): boolean =>
         return typeof value === "object" && value !== null && readersDisagree(value as WhereInput);
     });
 
+const READERS_SPLIT_ON_ROW =
+    "the SQL read and the query() wrapper can read this row differently (a contains match SQL folds case for, or a value SQL compares in its stored form)";
+
 const negate = (value: boolean | undefined): boolean | undefined => (value === undefined ? undefined : !value);
 
 /**
@@ -249,6 +252,10 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
         return { reason: "predicate narrows reads to matching rows", verdict: "filter" };
     }
 
+    if (!readersAgree(row, decision)) {
+        return { reason: READERS_SPLIT_ON_ROW, verdict: "filter" };
+    }
+
     return matchesWhere(row, decision)
         ? { reason: "row matches the predicate", verdict: "allow" }
         : { reason: "row does not match the predicate", verdict: "deny" };
@@ -337,6 +344,10 @@ const decideRead = <Context>(
 
     if (row === undefined || containsRelationPredicate(baseWhere)) {
         return { decision: "filter", filter: baseWhere, reason: "reads are narrowed to rows matching the read policies (any one may match)" };
+    }
+
+    if (!readersAgree(row, baseWhere)) {
+        return { decision: "filter", filter: baseWhere, reason: READERS_SPLIT_ON_ROW };
     }
 
     return matchesWhere(row, baseWhere)
