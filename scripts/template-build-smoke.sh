@@ -674,6 +674,30 @@ echo "==> Discovered ${#TEMPLATES[@]} templates: ${TEMPLATES[*]}"
 # versions (`lunora-server-1.0.0-alpha.17.tgz` would map to a bogus key).
 echo "==> Packing all @lunora/* + lunorash workspace packages into $PACK_DIR"
 PACK_MANIFEST="$SCRATCH/pack-manifest.tsv"
+
+# A tarball carries the version already published, but this checkout's code ships as the next one,
+# and a registry item that needs an export added here requires that next version (`workspace:^…`).
+# The CLI refuses an install below an item's range, so stamp each tarball with the next prerelease,
+# the version the release job gives this code, as a user installing that release would have.
+stamp_next_version() {
+    local tarball="$1"
+    local unpack="$SCRATCH/unpack"
+
+    rm -rf "$unpack"
+    mkdir -p "$unpack"
+    tar -xzf "$tarball" -C "$unpack"
+    node -e "
+const fs = require('fs');
+const file = process.argv[1];
+const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+
+pkg.version = pkg.version.replace(/\d+$/, (number) => String(Number(number) + 1));
+fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + '\n');
+" "$unpack/package/package.json"
+    tar -czf "$tarball" -C "$unpack" package
+    rm -rf "$unpack"
+}
+
 : > "$PACK_MANIFEST"
 for pkg_dir in "$REPO_ROOT"/packages/*/; do
     pkg_name="$(node -e "try{process.stdout.write(require('$pkg_dir/package.json').name||'')}catch{}" 2>/dev/null)"
@@ -683,6 +707,7 @@ for pkg_dir in "$REPO_ROOT"/packages/*/; do
         # last output line; normalize to an absolute path under PACK_DIR.
         tarball_out="$(pnpm pack --pack-destination "$PACK_DIR" | tail -1)"
         popd >/dev/null
+        stamp_next_version "$PACK_DIR/$(basename "$tarball_out")"
         printf '%s\t%s\n' "$pkg_name" "$PACK_DIR/$(basename "$tarball_out")" >> "$PACK_MANIFEST"
     fi
 done
@@ -773,6 +798,33 @@ for (const name of names) {
     if (pkg.dependencies?.[name] || pkg.devDependencies[name]) continue;
 
     pkg.devDependencies[name] = 'file:' + tarball.get(name);
+}
+
+fs.writeFileSync(file, JSON.stringify(pkg, null, 4) + '\n');
+"
+}
+
+# ---------------------------------------------------------------------------
+# Helper: pin the template's Lunora deps to the local tarballs.
+# ---------------------------------------------------------------------------
+# Templates declare them at the `^0.0.0` placeholder, which `lunora init` replaces with a concrete
+# version (stampLunoraDeps in packages/cli/src/commands/init/handler.ts). The overrides already install
+# the tarballs, but `lunora add` checks the declared specifier, and refuses a placeholder that cannot
+# reach an item's range, so the scaffold declares what it installs, as an initialized app does.
+stamp_lunora_deps() {
+    local scaffold_dir="$1"
+
+    node -e "
+const fs = require('fs');
+const rows = fs.readFileSync('$PACK_MANIFEST', 'utf8').trim().split('\n').filter(Boolean);
+const tarball = new Map(rows.map((row) => row.split('\t')));
+const file = '$scaffold_dir/package.json';
+const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+
+for (const section of [pkg.dependencies, pkg.devDependencies]) {
+    for (const name of Object.keys(section ?? {})) {
+        if (tarball.has(name)) section[name] = 'file:' + tarball.get(name);
+    }
 }
 
 fs.writeFileSync(file, JSON.stringify(pkg, null, 4) + '\n');
@@ -979,6 +1031,7 @@ for tname in "${TEMPLATES[@]}"; do
 
     # -- Inject overrides ---------------------------------------------------
     inject_overrides "$scaffold_dir"
+    stamp_lunora_deps "$scaffold_dir"
     inject_peer_deps "$scaffold_dir"
 
     # Resolve the checker for this template and add it to the manifest BEFORE the
