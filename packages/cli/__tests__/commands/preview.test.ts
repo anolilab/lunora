@@ -1262,6 +1262,35 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             expect(infos.join("\n")).not.toMatch(/ADVISOR_COMPANION|advisorCompanion/u);
         });
 
+        it("refuses a secret only the named environment requires, before creating anything", async () => {
+            expect.assertions(2);
+
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                PRODUCTION_WRANGLER.replace(
+                    `"name": "lunora-app-staging",`,
+                    `"name": "lunora-app-staging",\n            "secrets": { "required": ["STAGING_KEY"] },`,
+                ),
+                "utf8",
+            );
+
+            const account = fakeAccount();
+            const { logger } = silentLogger();
+
+            const result = await runPreviewCommand({
+                cwd: workdir,
+                env: "staging",
+                environment: CREDENTIALS,
+                fetch: account.fetch,
+                logger,
+                name: "42",
+                subcommand: "deploy",
+            });
+
+            expect(result.error).toMatch(/requires STAGING_KEY.*--secret STAGING_KEY/u);
+            expect(account.calls).toHaveLength(0);
+        });
+
         it("refuses a config's required secret that was not passed with --secret, before creating anything", async () => {
             expect.assertions(2);
 

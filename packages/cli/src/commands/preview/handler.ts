@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { readServiceBindings, SCHEMA_SNAPSHOT_FILENAME } from "@lunora/codegen";
+import { readAppSecretDeclarations } from "@lunora/config";
 import { generateSecretValue } from "@lunora/config/cli";
 import { applyModify, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
@@ -343,7 +344,6 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
  */
 const previewSecrets = async (
     cwd: string,
-    config: PreviewConfig,
     worker: string,
     options: PreviewCommandOptions,
 ): Promise<{ adminToken: string; error?: never; missing: string[]; values: Record<string, string> } | { error: string }> => {
@@ -372,11 +372,10 @@ const previewSecrets = async (
         }
     }
 
-    const missing = [...new Set([...fromPackages, ...fromLocal])].filter((key) => !values.has(key));
-    // Wrangler refuses a first deploy without the config's required secrets; say so before anything is created.
-    const required = Array.isArray(config.secrets?.required)
-        ? (config.secrets.required as unknown[]).filter((key): key is string => typeof key === "string")
-        : [];
+    const missing = [...new Set([...fromPackages, ...fromApp, ...fromLocal])].filter((key) => !values.has(key));
+    // Wrangler refuses a first deploy without the named environment's required secrets, which a named environment does not inherit
+    // from the top level; say so before anything is created.
+    const { required } = readAppSecretDeclarations({ environment: options.env, projectRoot: cwd });
     const unmet = required.filter((key) => !values.has(key));
 
     if (unmet.length > 0) {
@@ -871,14 +870,14 @@ const shipPreview = async (
     options: PreviewCommandOptions,
     request: Request,
 ): Promise<PreviewCommandResult> => {
-    const { appId, config, cwd } = context;
+    const { appId, cwd } = context;
     const { logger } = options;
 
     if (appId === undefined) {
         return fail(logger, "the project has no id to key the preview record by");
     }
 
-    const secrets = await previewSecrets(cwd, config, plan.worker, options);
+    const secrets = await previewSecrets(cwd, plan.worker, options);
 
     if (secrets.error !== undefined) {
         return fail(logger, secrets.error);
