@@ -274,7 +274,8 @@ const createTemplate = <V, M extends EmailMessages<M>>(
 // `t` take any key, so a typo would compile and fail at send time.
 function defineEmailTemplate<V, C extends Readonly<Record<string, object>>, L extends keyof C & string>(definition: {
     defaultLocale: L;
-    messages: C & Readonly<Record<string, EmailMessages<NoInfer<C[L]>>>>;
+    // `Record<L, object>` because `L extends keyof C` alone accepts any tag for a string-indexed map, which may lack it.
+    messages: C & Readonly<Record<L, object>> & Readonly<Record<string, EmailMessages<NoInfer<C[L]>>>>;
     render: string extends keyof C[L] ? never : TemplateRender<V, EmailMessages<NoInfer<C[L]>>>;
 }): EmailTemplate<V, EmailMessages<C[L]>>;
 function defineEmailTemplate<V, M extends EmailMessages<M>>(definition: {

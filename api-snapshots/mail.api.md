@@ -441,7 +441,7 @@ const createResendTransport: (apiKey: string, defaultFrom: string) => MailTransp
 ```ts
 function defineEmailTemplate<V, C extends Readonly<Record<string, object>>, L extends keyof C & string>(definition: {
     defaultLocale: L;
-    messages: C & Readonly<Record<string, EmailMessages<NoInfer<C[L]>>>>;
+    messages: C & Readonly<Record<L, object>> & Readonly<Record<string, EmailMessages<NoInfer<C[L]>>>>;
     render: string extends keyof C[L] ? never : TemplateRender<V, EmailMessages<NoInfer<C[L]>>>;
 }): EmailTemplate<V, EmailMessages<C[L]>>;
 

@@ -327,6 +327,18 @@ describe(defineEmailTemplate, () => {
         defineEmailTemplate({ defaultLocale: "de", messages: { de: broad }, render });
     });
 
+    it("rejects a string-indexed catalog map without the default locale at compile time, as creating it would throw", () => {
+        expect.assertions(1);
+
+        const loaded: Record<string, { subject: string }> = { en: { subject: "s" } };
+        const render = (_vars: object, { t }: { t: (key: "subject") => string }): { subject: string; text: string } => {
+            return { subject: t("subject"), text: "-" };
+        };
+
+        // @ts-expect-error -- the map need not hold "de"
+        expect(() => defineEmailTemplate({ defaultLocale: "de", messages: loaded, render })).toThrow('no catalog for its default locale "de"');
+    });
+
     it("names a key its catalogs lack when an untyped caller asks for one", async () => {
         expect.assertions(1);
 
