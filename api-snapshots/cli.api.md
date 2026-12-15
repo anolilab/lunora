@@ -61,6 +61,7 @@ const COMMANDS: readonly [
     "logs",
     "run",
     "insights",
+    "rls",
     "profile",
     "reset",
     "migrate",

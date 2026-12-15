@@ -889,6 +889,7 @@ interface FunctionRegistryEntry {
     kind: "action" | "mutation" | "query" | "stream";
     lifecycle?: "connect" | "disconnect" | "init" | "reactor" | "room" | "socket" | "whisper";
     readonly [PROCEDURE_META]?: unknown;
+    rls?: ExplainableFunction["rls"];
     socketPath?: string;
     visibility?: "internal" | "public";
     x402?: {
@@ -2566,6 +2567,7 @@ interface WorkerOptions {
     listSchemaTables?: () => ReadonlyArray<string>;
     liveStreamRoutes?: ReadonlyArray<string>;
     liveStreams?: boolean;
+    loadFunction?: (functionPath: string) => Promise<FunctionRegistryEntry | undefined>;
     logArchive?: LogArchiveConfig;
     notifySubscriptionStore?: NotifySubscriptionStoreLike;
     observability?: ObservabilitySink;
@@ -2582,6 +2584,7 @@ interface WorkerOptions {
     resolveTableSharding?: AdminTableResolver;
     restEdgeCache?: HttpCacheLike | null;
     restRateLimit?: RestRateLimit;
+    rlsProtectedTables?: ReadonlyArray<string>;
     routes?: Record<string, Route>;
     sampling?: TraceSamplingConfig;
     schedulerDO?: ShardNamespaceLike;
@@ -3225,6 +3228,40 @@ interface ErrorDetail {
     message: string;
     name: string;
     stack?: string;
+}
+```
+
+### `ExplainAccessRequest` (interface)
+
+```ts
+interface ExplainAccessRequest {
+    ctx: {
+        auth: {
+            getIdentity: () => Promise<Record<string, unknown> | null>;
+            userId: string | null;
+        };
+    };
+    identity: {
+        identity: Record<string, unknown> | null;
+        userId: string | null;
+    };
+    nextRow?: Record<string, unknown>;
+    operation: "delete" | "insert" | "read" | "update";
+    restore?: boolean;
+    rlsProtectedTables?: ReadonlyArray<string>;
+    rlsRequired?: boolean;
+    row?: Record<string, unknown>;
+    table: string;
+}
+```
+
+### `ExplainableFunction` (interface)
+
+```ts
+interface ExplainableFunction {
+    rls?: {
+        explain?: (input: ExplainAccessRequest) => unknown;
+    };
 }
 ```
 

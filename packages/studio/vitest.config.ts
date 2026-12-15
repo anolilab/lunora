@@ -29,6 +29,7 @@ const unitTestFiles = [
     "__tests__/features/functions/function-signature.test.ts",
     "__tests__/features/kv/kv-fields.test.ts",
     "__tests__/features/logs/log-level-variant.test.ts",
+    "__tests__/features/permissions/access-explainer-input.test.ts",
     "__tests__/features/logs/mail-selection.test.ts",
     "__tests__/features/queues/reliability.test.ts",
     "__tests__/features/reports/instrument-format.test.ts",

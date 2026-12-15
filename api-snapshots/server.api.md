@@ -597,6 +597,16 @@ interface ExplainAccessInput<Context = unknown> {
 }
 ```
 
+### `ExplainProcedureAccessInput` (type)
+
+```ts
+type ExplainProcedureAccessInput = Omit<ExplainAccessInput, "policies" | "roles"> & {
+    restore?: boolean;
+    rlsProtectedTables?: ReadonlyArray<string>;
+    rlsRequired?: boolean;
+};
+```
+
 ### `ExposeConfig` (interface)
 
 ```ts
@@ -1978,6 +1988,20 @@ interface PresenceMember {
 }
 ```
 
+### `ProcedureAccessExplanation` (interface)
+
+```ts
+interface ProcedureAccessExplanation {
+    readonly allowed: boolean;
+    readonly decision: "allow" | "deny" | "filter";
+    readonly filter?: WhereInput;
+    readonly reason: string;
+    readonly steps: ReadonlyArray<AccessExplanation & {
+        readonly step: number;
+    }>;
+}
+```
+
 ### `ProtectPublicOptions` (interface)
 
 ```ts
@@ -2406,11 +2430,31 @@ interface RlsOptions {
 }
 ```
 
+### `RlsProcedure` (type)
+
+```ts
+type RlsProcedure = object & {
+    readonly rls?: {
+        readonly explain?: (input: ExplainProcedureAccessInput) => ProcedureAccessExplanation;
+        readonly tags: ReadonlyArray<RlsStep>;
+    };
+};
+```
+
 ### `RlsReadRegistry` (interface)
 
 ```ts
 interface RlsReadRegistry {
     readonly byTable: ReadonlyMap<string, ReadonlyArray<ScopedReadPolicies>>;
+}
+```
+
+### `RlsStep` (interface)
+
+```ts
+interface RlsStep {
+    readonly policies: ReadonlyArray<Policy>;
+    readonly roles: ReadonlyArray<Role>;
 }
 ```
 
@@ -4003,6 +4047,12 @@ const documentHistoryExtension: SchemaExtension<{
 
 ```ts
 const explainAccess: <Context = unknown>(input: ExplainAccessInput<Context>) => AccessExplanation;
+```
+
+### `explainProcedureAccess` (const)
+
+```ts
+const explainProcedureAccess: (procedure: RlsProcedure, input: ExplainProcedureAccessInput) => ProcedureAccessExplanation;
 ```
 
 ### `flushDeferredDeletes` (const)

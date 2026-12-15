@@ -68,6 +68,7 @@ import { LunoraError } from "@lunora/errors";
 
 import type { Middleware } from "../builder/types";
 import { copyDatabaseEntries } from "../facade";
+import { tagExplainLayers } from "../rls/explain-layers";
 import type { AuthLike } from "../rls/middleware";
 import { indexRolePermissions, resolvePolicyAuth } from "../rls/middleware";
 import type { StorageOperation, StorageRule, StorageRuleContext, StorageRulesOptions } from "./types";
@@ -368,7 +369,7 @@ const storageRules = <Context extends StorageContextIn = StorageContextIn>(
 ): Middleware<Context, Context> => {
     const rolePermissions = indexRolePermissions(options.roles);
 
-    return async ({ ctx, next }) => {
+    const middleware: Middleware<Context, Context> = async ({ ctx, next }) => {
         const authContext: StorageRuleContext<Context>["auth"] = await resolvePolicyAuth(ctx.auth ?? {}, rolePermissions);
 
         /**
@@ -488,6 +489,9 @@ const storageRules = <Context extends StorageContextIn = StorageContextIn>(
 
         return next({ ctx: extension });
     };
+
+    // Its ctx.db copy drops the rls() chain marker, so the access explainer has to know where it sits.
+    return tagExplainLayers(middleware, [{ kind: "storage" }]);
 };
 
 // eslint-disable-next-line import/prefer-default-export -- mirrors `../rls/middleware`'s named `rls` export; the package index re-exports it by name

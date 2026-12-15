@@ -34,6 +34,7 @@ const ADMIN_FUNCTIONS: {
     readonly describeTable: "__lunora_admin__:describeTable";
     readonly describeTables: "__lunora_admin__:describeTables";
     readonly dropOutboxEntry: "__lunora_admin__:dropOutboxEntry";
+    readonly explainAccess: "__lunora_admin__:explainAccess";
     readonly explainIssue: "__lunora_admin__:explainIssue";
     readonly exportShard: "__lunora_admin__:exportShard";
     readonly facetColumn: "__lunora_admin__:facetColumn";

@@ -1,6 +1,8 @@
 import type { FunctionDescriptor, FunctionReference } from "@lunora/client";
 import type { LunoraAdminClient } from "@lunora/client/admin";
 import { LunoraError } from "@lunora/errors";
+import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
+import { decodeWire, encodeWire } from "@lunora/wire";
 
 import { callErrorTool, ERROR_TOOL_DEFINITIONS, ERROR_TOOL_NAMES } from "./error-tools";
 import { callObservabilityTool, OBSERVABILITY_TOOL_DEFINITIONS, OBSERVABILITY_TOOL_NAMES } from "./observability-tools";
@@ -45,6 +47,28 @@ const FUNCTION_PATH_INPUT_SCHEMA: ToolInputSchema = {
     type: "object",
 };
 
+const EXPLAIN_ACCESS_INPUT_SCHEMA: ToolInputSchema = {
+    properties: {
+        functionPath: { description: 'The procedure whose .use(rls(...)) steps decide, e.g. "messages:list"', type: "string" },
+        identity: { description: "The caller's identity claims; a roles (or role) claim sets auth.roles. Needs userId. Omit for none.", type: "object" },
+        nextRow: { description: "Required for update: the row after the write, checked as WITH CHECK.", type: "object" },
+        operation: {
+            description: "One of: read, insert, update, delete, restore (ctx.db.restore: the update policies on the current row only).",
+            enum: ["read", "insert", "update", "delete", "restore"],
+            type: "string",
+        },
+        row: {
+            description:
+                'For read: the row whose visibility to judge (omit to get the filter reads are narrowed by). Required for a write: the document an insert passes, or the current row. A live insert also judges the stored row once defaults fill it in: explain that row too when a default sets a policy column. A bigint, bytes or date value goes wire-tagged, e.g. ["$lunora.wire$","bigint","5"].',
+            type: "object",
+        },
+        table: { description: "The table the operation touches.", type: "string" },
+        userId: { description: "The caller's user id. Omit for the anonymous caller.", type: "string" },
+    },
+    required: ["functionPath", "table", "operation"],
+    type: "object",
+};
+
 /** Introspection and queries touch no state; every call goes to the deployment. */
 const READ_ONLY_ANNOTATIONS = { destructiveHint: false, idempotentHint: true, openWorldHint: true, readOnlyHint: true } as const;
 
@@ -68,6 +92,13 @@ const READ_ONLY_TOOL_DEFINITIONS: ReadonlyArray<ToolDefinition> = [
             "Return a function's argument descriptors (name, validator kind, whether it is optional) and its kind, so a caller can construct a valid arguments object. Call lunora_list_functions first to discover available function paths.",
         inputSchema: FUNCTION_PATH_INPUT_SCHEMA,
         name: "lunora_get_function_schema",
+    },
+    {
+        annotations: { ...READ_ONLY_ANNOTATIONS, title: "Explain an RLS decision" },
+        description:
+            "Explain whether row-level security lets a caller read or write a table through a procedure: the decision (allow, deny, or the filter reads are narrowed to), its reason, and which policies matched or refused. Runs the policies and any mask() bypass predicate only, never the procedure, and reads no stored rows. Use it to find out why a call was denied or returned fewer rows than expected. A bigint, bytes or date value in the result comes wire-tagged, as inputs do.",
+        inputSchema: EXPLAIN_ACCESS_INPUT_SCHEMA,
+        name: "lunora_explain_access",
     },
     {
         annotations: { ...READ_ONLY_ANNOTATIONS, title: "Run a query" },
@@ -297,6 +328,21 @@ const sensitiveArgumentNamesOf = (descriptor: FunctionDescriptor): string[] =>
 /** Dispatch a read-only tool: introspection and query, no gate. */
 const callReadOnlyTool = async (client: LunoraAdminClient, name: string, input: Record<string, unknown>): Promise<ToolResult> => {
     switch (name) {
+        case "lunora_explain_access": {
+            // The deployment validates the rest; only the arguments bag shape is checked here, as for the run tools.
+            // Decoded first, as the Studio and the CLI do: the client would encode a wire tag as a literal array.
+            const functionPath = readFunctionPath(input);
+            let args: Record<string, unknown>;
+
+            try {
+                args = decodeWire({ ...input, functionPath }) as Record<string, unknown>;
+            } catch {
+                throw new LunoraError("BAD_REQUEST", "the arguments are not valid wire-encoded values");
+            }
+
+            // Re-tagged, so a bigint or bytes operand in a filter does not read as the string it prints as.
+            return ok(encodeWire(await client.query(reference(ADMIN_FUNCTIONS.explainAccess), args)));
+        }
         case "lunora_get_function_schema": {
             const functionPath = readFunctionPath(input);
             const functions = await listFunctionsCached(client);

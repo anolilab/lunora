@@ -74,6 +74,8 @@ import { buildDataMovementAdminRoutes } from "./data-movement-admin-routes";
 import { createDeploymentPause, PAUSE_PATH, PAUSED_QUEUE_RETRY_SECONDS } from "./deployment-pause";
 import type { FunctionArgumentDescriptor } from "./describe-args";
 import { LunoraError, toErrorResponse } from "./errors";
+import type { ExplainableFunction } from "./explain-access-rpc";
+import { buildExplainAccess, EXPLAIN_ACCESS_OP } from "./explain-access-rpc";
 import type { AuthDataPort } from "./export-sections";
 import { exportSectionRows } from "./export-sections";
 import { prepareExportRows } from "./export-stream";
@@ -470,6 +472,14 @@ interface FunctionRegistryEntry {
 
     /** The function's `.meta(...)` (or `"unloaded"`), under `@lunora/server`'s `PROCEDURE_META` key. */
     readonly [PROCEDURE_META]?: unknown;
+
+    /**
+     * Hoisted by the builder from the chain's `.use(rls(...))` steps; its `explain`
+     * serves `__lunora_admin__:explainAccess` without this package importing
+     * `@lunora/server`. Absent on a function with no `rls()` step, and on a lazy
+     * registry's stub until its module loads (see {@link WorkerOptions.loadFunction}).
+     */
+    rls?: ExplainableFunction["rls"];
 
     /**
      * Set on a `defineWebSocket` route: the URL path it serves. The worker
@@ -1605,6 +1615,14 @@ interface WorkerOptions {
     liveStreams?: boolean;
 
     /**
+     * Codegen's lazy-registry loader: resolves a `functions` stub to the live
+     * registered function. Only an op that reads what the module itself carries
+     * (`fn.rls` for `__lunora_admin__:explainAccess`) needs it; without it the
+     * entry in `functions` is read as it is.
+     */
+    loadFunction?: (functionPath: string) => Promise<FunctionRegistryEntry | undefined>;
+
+    /**
      * The durable log archive's read config — the R2 Data Catalog (Iceberg)
      * table `pipelineLogSink` writes to, so the studio Logs panel's Archive feed
      * (and the `/_lunora/admin/logs/archive` route) can read it back via R2 SQL.
@@ -1791,6 +1809,13 @@ interface WorkerOptions {
      * is unaffected.
      */
     restRateLimit?: RestRateLimit;
+
+    /**
+     * The tables an `.rls("required")` schema protects (every table not `.public()`), as codegen
+     * emits them. The worker has no schema of its own; `__lunora_admin__:explainAccess` reads this
+     * so it refuses what the guarded `ctx.db` refuses. Absent for a schema without the mode.
+     */
+    rlsProtectedTables?: ReadonlyArray<string>;
 
     /**
      * Map of routes for custom HTTP handlers (auth callbacks etc.). Keys can
@@ -4527,6 +4552,23 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         getReader: () => options.authAuditReader,
     });
 
+    // Admin-gated like the audit read: it explains, for any caller the admin names, what the
+    // app's policies would decide.
+    const explainAccess = buildExplainAccess({
+        assertAdmin: assertAdminAuthorized,
+        // Own entries only: an inherited key such as `constructor` names no registered function.
+        getFunction: (functionPath) => {
+            if (options.functions === undefined || !Object.hasOwn(options.functions, functionPath)) {
+                return undefined;
+            }
+
+            return options.loadFunction === undefined ? options.functions[functionPath] : options.loadFunction(functionPath);
+        },
+        identityContract: options.identity,
+        knownTables: options.listSchemaTables,
+        rlsProtectedTables: options.rlsProtectedTables,
+    });
+
     // The auth jurisdiction-move ops (copy, purge): worker-served for the same reason —
     // the auth objects are reached through the injected move, not a shard. Root-only:
     // a forced copy overwrites pinned auth rows and a purge drops auth tables, writes
@@ -4671,7 +4713,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     /**
      * Handle the reserved single-shard RPCs the worker serves itself rather than
      * forwarding to a shard: the D1-backed auth-audit read, the notify
-     * device-list read, and the two assistant ops (`aiChat` and the `aiAvailable`
+     * device-list read, the RLS `explainAccess` op, and the two assistant ops (`aiChat` and the `aiAvailable`
      * probe that reports the level `aiChat` gates on) — all admin-gated and
      * default-closed. Returns a `Response`
      * to short-circuit `handleRpc`, or `undefined` to let normal shard dispatch
@@ -4706,6 +4748,10 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
         if (envelope.functionPath === LIST_PUSH_SUBSCRIPTIONS_OP) {
             return listPushSubscriptions(request, envelope.args);
+        }
+
+        if (envelope.functionPath === EXPLAIN_ACCESS_OP) {
+            return explainAccess(request, envelope.args ?? {});
         }
 
         if (envelope.functionPath === AI_CHAT_OP) {

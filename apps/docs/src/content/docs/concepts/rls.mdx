@@ -338,7 +338,10 @@ A few cases to know:
   relation predicate also returns `filter`, because only the SQL read
   (`findMany` and friends) resolves it, unless the row's own columns already
   decide it. The `query()` wrapper checks the predicate against the row alone, so
-  it drops a row that only a related record admits.
+  it drops a row that only a related record admits. A `row` the two read paths
+  can judge differently (a `contains` term that matches only when case is
+  folded, as SQL folds it, or a value SQL compares in its stored form) also
+  returns `filter` rather than a verdict.
 - A table no policy names is allowed: this `rls()` step does not guard it. On a
   schema with `.rls("required")` the schema guard still refuses such a table, and
   a read of a table with no read policy. A table that
@@ -351,16 +354,118 @@ A few cases to know:
 - An `update` explained without `nextRow` checks the current row only; the
   reason says so.
 - The explanation covers one `rls()` step. A procedure that stacks several
-  `.use(rls(...))` steps needs every step to allow, so explain each one.
+  `.use(rls(...))` steps needs every step to allow; `explainProcedureAccess`
+  below explains them all.
 
 `expectPolicy`'s `can(...)` is `explainAccess(...).allowed`, so a test and
 an explanation always give the same answer. When the answer depends on a
 relation predicate only the store resolves (`decision: "filter"`), `can` and
 `cannot` throw rather than guess; test that read against a store.
 
+#### For a whole procedure
+
+`explainProcedureAccess` takes a registered procedure instead of a policy list
+and explains every `.use(rls(...))` step its chain carries, combined the way a
+request combines them: one denying step denies, the filters of every filtering
+step are ANDed (`{ AND: [...] }`), and only a chain whose every step allows
+allows. `steps` holds each step's `explainAccess` result, in chain order, with
+`step`, its 1-based place among the chain's `rls()` steps. A write's stops at
+the first step that denies, as a request's write does, so it can leave steps
+out; a read runs every step, as a request's read does, so a later policy that
+throws still throws. A procedure with no `rls()` step throws
+`BAD_REQUEST`: no policy decides its access.
+
+On a `.rls("required")` schema, pass `rlsRequired: true` for a table that is
+not `.public()`. The answer is then `deny`, with a reason saying the table
+requires RLS and empty `steps` (an insert keeps those of the steps after a
+`mask()`, which judge the row first and deny before the guard when they deny), wherever the guarded `ctx.db` would throw
+`RLS_REQUIRED`: a read when no step has a read policy for the table, and a
+write when no step has any policy for it. Only the steps ahead of the chain's
+first `mask()` count here: a step after a mask reaches the guard through it.
+
+```ts
+import { explainProcedureAccess } from "lunorash/server";
+import { list } from "./lunora/docs";
+
+const result = explainProcedureAccess(list, { identity: { userId: "ada" }, table: "docs", operation: "read" });
+
+result.decision; // "filter"
+result.filter; // { ownerId: "ada" }
+```
+
+The same answer is reachable without writing code, from a running app:
+
+- **Studio**: the Permissions page's Explain form. "Explain this" on a matrix
+  cell fills in the procedure, table and operation.
+- **CLI**: `lunora rls explain --function docs:list --table docs --operation read --user ada`
+  (see the [CLI reference](/docs/packages/cli#lunora-rls-explain)).
+- **MCP**: the `lunora_explain_access` tool of the deployment server.
+
+All three call the admin-gated `__lunora_admin__:explainAccess` op, which the
+worker answers from the procedure's own policies with `explainProcedureAccess`.
+It runs no procedure and reads no stored row. A few rules of the op:
+
+- A write needs `row`: the document an insert passes, or the current row for
+  an update, a delete or a `restore`. An update also needs `nextRow`, the row
+  after the update, which a request checks too. Without them the op answers
+  `BAD_REQUEST`. A `restore` (`ctx.db.restore`) takes the update policies on
+  the current row only, with no post-image check.
+- A live insert judges the document it is passed, then the stored row once
+  defaults fill it in. The op judges the one `row` it is given, so when a
+  default sets a column a policy reads, explain the stored row as well.
+- A write's verdict says whether the write policies let the caller write
+  that row. It does not say a predicate write selects it: `deleteWhere`,
+  `patchWhere` and other writes that pick rows by a filter only reach rows
+  the read policies show, so explain a `read` of the row as well.
+- The `defineIdentity` contract judges the claims as decoded, as a request's
+  resolver does. They then reach the policies as JSON, as a request forwards
+  them: a date claim arrives as its string, and a bigint claim is refused.
+- Under a `mask()` step, the steps after it wrap the mask, so a write checks
+  them first, and an update or delete they gate reads the current row through
+  the steps ahead of the mask. Such a step judges the row as the mask returns
+  it, so when the mask masks a column of the table, the op answers
+  `BAD_REQUEST` rather than guess. A step after a mask that cannot see the
+  current row (a step ahead of the mask hides it) hands the write on without
+  judging it, as the request does. Whether a step ahead of the mask shows the
+  row is taken as SQL decides it; when only the store can say (a relation
+  predicate, or a text match whose case folding the store decides), or when a
+  `restore` looks its soft-deleted row up through any read filter, an empty
+  one included, the op answers `BAD_REQUEST`. A read whose step after a mask filters on a
+  masked column, the table's own or, through a relation, any table's the mask
+  masks, is denied whether or not a `row` is given: `findMany`, `findFirst`
+  and `count` hand that filter to the mask, which refuses it with
+  `MASK_UNSUPPORTED` before the steps ahead of it run. A `query()` read runs
+  the filter over the masked rows instead, which the op cannot rebuild. The
+  mask's `bypass` runs for the named caller, and a mask it skips wraps nothing.
+- A `storageRules()` step replaces `ctx.db` on a request that has
+  `ctx.storage`, which splits the `rls()` chain as a mask does. The op cannot
+  tell whether a request has it, so it answers `BAD_REQUEST` for a procedure
+  with a `storageRules()` step ahead of an `rls()` step. One that comes before
+  every `rls()` step splits nothing and is explained, unless the table is one
+  the `.rls("required")` guard protects, which the copied `ctx.db` reaches, or
+  a read filter crosses a relation, which can reach such a table.
+- The table must be in the schema, or the op answers `UNKNOWN_TABLE` (404),
+  and a caller must pass the app's `defineIdentity` contract, or it answers
+  `BAD_REQUEST`.
+- On a `.rls("required")` schema, codegen hands the worker the list of
+  protected tables, so the op denies what the guarded `ctx.db` refuses (see
+  `rlsRequired` above). A relation in a read filter reaches the table it
+  names through that guard too, and the op cannot tell which table a relation
+  reaches, so it answers `BAD_REQUEST` for a read filter with a relation while
+  any protected table has no read policy in the steps that reach the store: every
+  step for a read, and the steps ahead of the first mask for the lookup of an
+  update's or delete's current row. When the guard refuses a read, the
+  explanation lists the steps after a mask, which compute their filters first.
+- Its procedure `ctx` holds only `ctx.auth` for the named caller. A policy or
+  a mask `bypass` that reads a value an upstream middleware sets on `ctx` sees
+  it as absent,
+  and may get a different answer than a real request.
+- Identity claims need a user id: the anonymous caller has none.
+
 ## See also
 
 - [Data masking](/docs/concepts/masking): column-level redaction, the read-path
   companion that shares roles/permissions with RLS.
 - [Advisors](/docs/concepts/advisors): the `rls_uncovered_table` lint.
-- [Studio](/docs/packages/studio#advisors): the RLS Policies panel.
+- [Studio](/docs/packages/studio#advisors): the RLS Policies panel, and the
+  Permissions page's Explain form.
