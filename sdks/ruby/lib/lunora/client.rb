@@ -1640,7 +1640,14 @@ module Lunora
     # The first send is this caller's own, and its error propagates once the topic is put right;
     # a later one is made on behalf of other changes, so its error is dropped. When the first send
     # is listener +id+'s join, a failure takes +id+ with it.
+    #
+    # As in +write_frame+, interrupts are let in only inside a transport call: a writer claimed and
+    # interrupted before its release is installed would keep the topic busy for good.
     def sync_whisper_topic(topic, generation, id = nil, via: nil)
+      Thread.handle_interrupt(Object => :never) { write_whisper_topic(topic, generation, id, via) }
+    end
+
+    def write_whisper_topic(topic, generation, id, via)
       sender, state = claim_whisper_membership(topic, generation)
       return if sender.nil?
 
@@ -1716,7 +1723,7 @@ module Lunora
     # Send one membership frame. Returns the error a failed send raised, after taking the
     # listener +id+ (when given) with it.
     def send_whisper_membership(topic, sender, state, joining, id)
-      sender.call(joining ? Lunora.build_whisper_subscribe_frame(topic) : Lunora.build_whisper_unsubscribe_frame(topic))
+      transmit(sender, joining ? Lunora.build_whisper_subscribe_frame(topic) : Lunora.build_whisper_unsubscribe_frame(topic))
       @mutex.synchronize { state.joined = joining }
       nil
     rescue StandardError => e
@@ -1748,15 +1755,16 @@ module Lunora
     # sent (the next socket's resend carries what still matters), or when the leave's sender call
     # dropped what +frame+ subscribes.
     def write_frame(attachment, frame)
-      # Interrupts wait until a drain claimed here has its cleanup installed: claimed and then
-      # interrupted before it, the socket would stay draining with nobody to release it.
+      # Interrupts are deferred except inside a transport call (+transmit+): one landing between taking
+      # a drain or an owed frame and the handler that releases or restores it would leave the socket
+      # draining with nobody to release it, or the owed frame neither sent nor owed.
       Thread.handle_interrupt(Object => :never) do
         topic, unsubscribe = @mutex.synchronize { claim_write(attachment, frame) }
         return false if topic == :unsent
         return true if topic == :queued
 
         begin
-          Thread.handle_interrupt(Object => :immediate) { send_claimed_write(attachment, frame, topic, unsubscribe) }
+          send_claimed_write(attachment, frame, topic, unsubscribe)
         ensure
           finish_drain(attachment) if topic
         end
@@ -1792,15 +1800,26 @@ module Lunora
           # Its sender call may have replaced the socket or dropped what +frame+ subscribes.
           return false unless @mutex.synchronize { still_to_send?(attachment, frame) }
         end
-        attachment.sender.call(frame)
+        transmit(attachment.sender, frame)
         return true
       end
       send_owed_unsubscribe(attachment, unsubscribe) if unsubscribe
       send_owed_leave(topic, attachment)
       return false unless @mutex.synchronize { still_to_send?(attachment, frame) }
 
-      attachment.sender.call(frame)
+      transmit(attachment.sender, frame)
       true
+    end
+
+    # A transport call, interruptible though its caller defers interrupts: a socket write that blocks
+    # can still be stopped, and what the caller took is already covered by the handler that restores it.
+    def transmit(sender, frame)
+      Thread.handle_interrupt(Object => :immediate) do
+        # One deferred until now lands here, before the frame is handed over: Ruby checks for it only at
+        # the next method return, by when the transport would have sent the frame.
+        Thread.pass if Thread.pending_interrupt?
+        sender.call(frame)
+      end
     end
 
     # Send the frames queued during +attachment+'s owed leave, then let other writers in. Held until
@@ -1825,7 +1844,7 @@ module Lunora
           in_flight = later
         end
         begin
-          attachment.sender.call(later)
+          transmit(attachment.sender, later)
         rescue StandardError => e
           # Its caller has returned, so the failure is dropped, and what its writer recorded undone.
           queued_frame_failed(attachment, later, e)
@@ -1837,10 +1856,10 @@ module Lunora
     end
 
     # The cleanup of a drain this thread claimed, installed with the claim and so run with interrupts
-    # deferred: they are let in only while the queued frames are sent, and the drain is released even
-    # when one lands there.
+    # deferred: they are let in only inside a transport call, once the frame it sends is recorded in
+    # flight, and the drain is released even when one lands there.
     def finish_drain(attachment)
-      Thread.handle_interrupt(Object => :immediate) { send_queued(attachment) }
+      send_queued(attachment)
     ensure
       release_drain(attachment)
     end
@@ -1901,7 +1920,7 @@ module Lunora
     # Send every owed unsubscribe and whisper leave on +attachment+'s socket. Skipped while a drain is
     # under way: it sends what is owed ahead of its own frames.
     def flush_owed(attachment)
-      # As in +write_frame+, interrupts wait until the drain claimed here has its cleanup installed.
+      # As in +write_frame+, interrupts are let in only inside a transport call.
       Thread.handle_interrupt(Object => :never) do
         count, topics = @mutex.synchronize do
           next nil if attachment.draining || @attach_generation != attachment.generation
@@ -1913,7 +1932,7 @@ module Lunora
         return if count.nil?
 
         begin
-          Thread.handle_interrupt(Object => :immediate) { send_owed(attachment, count, topics) }
+          send_owed(attachment, count, topics)
         ensure
           finish_drain(attachment)
         end
@@ -1959,7 +1978,7 @@ module Lunora
 
     # Owed again when it raises, at the back; its own failure is not the frame's caller's.
     def send_owed_unsubscribe(attachment, frame)
-      attachment.sender.call(frame)
+      transmit(attachment.sender, frame)
     rescue Exception => e # rubocop:disable Lint/RescueException -- re-raised below unless a StandardError
       @mutex.synchronize { @owed_unsubscribes[frame["id"]] ||= frame if @attach_generation == attachment.generation }
       raise unless e.is_a?(StandardError)

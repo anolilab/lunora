@@ -1114,6 +1114,166 @@ class TestSocketSession < Minitest::Test
     assert_equal [["new"]], seen, "the replay's answer is applied"
   end
 
+  # Raises +exception+ on the calling thread as from another one, the next time +method+ returns while
+  # +armed+ answers true: at once unless interrupts are deferred there.
+  def interrupt_after(client, method, exception, armed)
+    client.define_singleton_method(method) do |*args, **opts|
+      result = super(*args, **opts)
+      Thread.current.raise(exception) if armed.call(result)
+      result
+    end
+  end
+
+  # A Thread#raise pending as a write takes an owed unsubscribe lands only once the handler that owes it
+  # again is installed.
+  def test_an_interrupt_as_a_write_takes_an_owed_unsubscribe_leaves_it_owed
+    written = []
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(frame) { written << frame })
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+    armed = true
+    # Arrives once the unsubscribe is taken, before the write that carries it starts.
+    client.define_singleton_method(:send_claimed_write) do |*args|
+      if armed
+        armed = false
+        Thread.current.raise(interrupted)
+      end
+      super(*args)
+    end
+    written.clear
+
+    assert_raises(interrupted) { client.whisper("typing", "hi") }
+    client.retry_due_subscriptions(client.next_subscription_retry_at)
+
+    assert_equal [Lunora.build_unsubscribe_frame("gone")], written.last(1), "the next retry sends it"
+  end
+
+  def test_an_interrupt_as_the_owed_flush_takes_an_unsubscribe_leaves_it_owed
+    written = []
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(frame) { written << frame })
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+    deadline = client.next_subscription_retry_at
+    armed = true
+    interrupt_after(client, :drop_paid_owed_deadline, interrupted, lambda { |_|
+      next false unless armed
+
+      armed = false
+      true
+    })
+    written.clear
+
+    assert_raises(interrupted) { client.retry_due_subscriptions(deadline) }
+    client.retry_due_subscriptions(client.next_subscription_retry_at)
+
+    assert_equal [Lunora.build_unsubscribe_frame("gone")], written.last(1), "the next retry sends it"
+  end
+
+  def test_an_interrupt_as_the_owed_flush_takes_a_leave_leaves_it_owed
+    written = []
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    client = owing_client(written)
+    deadline = client.next_subscription_retry_at
+    armed = true
+    interrupt_after(client, :drop_paid_owed_deadline, interrupted, lambda { |_|
+      next false unless armed
+
+      armed = false
+      true
+    })
+
+    assert_raises(interrupted) { client.retry_due_subscriptions(deadline) }
+    written.clear
+    client.retry_due_subscriptions(client.next_subscription_retry_at)
+
+    assert_equal [Lunora.build_whisper_unsubscribe_frame("cursors")], written, "the next retry sends it"
+  end
+
+  # An interrupt as an owed leave's retry claims the topic's writer must not keep the topic busy: the
+  # leave goes out at the next retry, and a later listener's join is sent.
+  def test_an_interrupt_as_an_owed_leave_claims_its_topic_leaves_the_topic_writable
+    written = []
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    client = owing_client(written)
+    deadline = client.next_subscription_retry_at
+    armed = true
+    interrupt_after(client, :claim_whisper_membership, interrupted, lambda { |claimed|
+      next false unless claimed && armed
+
+      armed = false
+      true
+    })
+
+    assert_raises(interrupted) { client.retry_due_subscriptions(deadline) }
+    written.clear
+    client.retry_due_subscriptions(client.next_subscription_retry_at)
+    client.whisper_subscribe("cursors") { |_value| nil }
+
+    assert_equal(%w[whisper_unsubscribe whisper_subscribe], written.map { |frame| frame["type"] })
+  end
+
+  def test_an_interrupt_as_a_join_claims_its_topic_leaves_the_topic_writable
+    written = []
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(frame) { written << frame })
+    armed = true
+    interrupt_after(client, :claim_whisper_membership, interrupted, lambda { |claimed|
+      next false unless claimed && armed
+
+      armed = false
+      true
+    })
+
+    assert_raises(interrupted) { client.whisper_subscribe("cursors") { |_value| nil } }
+
+    refute client.instance_variable_get(:@whisper_memberships)["cursors"]&.writing, "the topic has no writer left"
+  end
+
+  # An interrupt as a drain takes a queued replay off the queue, before it is recorded in flight, must not
+  # lose it: the replay is restored and goes out at a later retry, and its answer is applied.
+  def test_an_interrupt_as_a_drain_takes_a_queued_replay_restores_it
+    written = []
+    seen = []
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    resend = false
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(lambda do |frame|
+      written << frame
+      next unless resend && frame == Lunora.build_unsubscribe_frame("gone")
+
+      resend = false
+      # Queued behind the idle flush's drain.
+      client.resend_subscriptions
+    end)
+    client.subscribe("messages:list", {}, ->(value) { seen << value })
+    id = client.instance_variable_get(:@subscriptions).keys.first
+    client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+    deadline = client.next_subscription_retry_at
+    armed = true
+    interrupt_after(client, :next_queued, interrupted, lambda { |taken|
+      next false unless taken && taken[0]["type"] == "subscribe" && armed
+
+      armed = false
+      true
+    })
+    seen.clear
+    written.clear
+    resend = true
+
+    assert_raises(interrupted) { client.retry_due_subscriptions(deadline) }
+    client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+
+    replays = written.select { |frame| frame["type"] == "subscribe" }
+    assert_equal 1, replays.size, "the restored replay goes out"
+    assert_equal 5, replays.first["query"]["sinceSeq"]
+    client.handle_frame(JSON.generate({ "cursor" => 20, "data" => ["new"], "id" => id, "type" => "data" }))
+    assert_equal [["new"]], seen, "the replay's answer is applied"
+  end
+
   def test_an_owed_unsubscribe_goes_out_at_its_retry_deadline_on_an_idle_socket
     written = []
     client = Lunora::Client.new("https://app.example")
