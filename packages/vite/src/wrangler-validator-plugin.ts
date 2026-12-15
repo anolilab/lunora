@@ -74,7 +74,7 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
         // closing remedy differs.
         // `cloudflare({ configPath })` moves the config the dev worker boots from, and wrangler reads
         // `.dev.vars` / `.env*` beside it.
-        const localConfigPath = options.cloudflare === false ? undefined : cloudflareConfigPath(options.cloudflare, options.projectRoot);
+        const localConfigPath = cloudflareConfigPath(options);
         const modeEnvironment = loadEnv(config.mode, config.root, "CLOUDFLARE_")["CLOUDFLARE_ENV"];
 
         assertWranglerSatisfiesSchema(

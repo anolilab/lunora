@@ -1,10 +1,16 @@
 import { resolve } from "node:path";
 
-/** The Cloudflare plugin's `configPath`, made absolute against the project, or `undefined` for the project's own wrangler config. */
-const cloudflareConfigPath = (options: object, projectRoot: string): string | undefined => {
-    const { configPath } = options as { configPath?: unknown };
+import type { ResolvedLunoraPluginOptions } from "./types";
 
-    return typeof configPath === "string" && configPath !== "" ? resolve(projectRoot, configPath) : undefined;
+/**
+ * The wrangler config the worker runs, made absolute against the project, or `undefined` for the project's own one:
+ * Lunora's Cloudflare plugin's `configPath`, or with `cloudflare: false` the `wranglerConfigPath` naming what the
+ * project's own plugin runs.
+ */
+const cloudflareConfigPath = (options: Pick<ResolvedLunoraPluginOptions, "cloudflare" | "projectRoot" | "wranglerConfigPath">): string | undefined => {
+    const configPath: unknown = options.cloudflare === false ? options.wranglerConfigPath : (options.cloudflare as { configPath?: unknown }).configPath;
+
+    return typeof configPath === "string" && configPath !== "" ? resolve(options.projectRoot, configPath) : undefined;
 };
 
 export default cloudflareConfigPath;

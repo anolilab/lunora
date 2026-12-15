@@ -86,6 +86,17 @@ describe("index", () => {
             expect(functions.includes('import * as lunora_messages_0 from "../messages.js"')).toBe(!expected);
         });
 
+        it("rejects wranglerConfigPath unless the project brings its own Cloudflare plugin", () => {
+            expect.assertions(2);
+
+            expect(() => lunora({ overlay: false, projectRoot: workdir, validateWrangler: false, wranglerConfigPath: "wrangler.custom.jsonc" })).toThrow(
+                "pass `cloudflare: { configPath }`",
+            );
+            expect(() =>
+                lunora({ cloudflare: false, overlay: false, projectRoot: workdir, validateWrangler: false, wranglerConfigPath: "wrangler.custom.jsonc" }),
+            ).not.toThrow();
+        });
+
         it("starts the local Hyperdrive database for a project that brings its own Cloudflare plugin too", () => {
             expect.assertions(2);
 

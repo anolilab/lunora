@@ -36,6 +36,7 @@ import { isRunnableDevEnvironment } from "vite";
 
 import { createBindingDriftNotifier } from "./binding-drift";
 import { markBuildStarted, oncePerBuild } from "./build-session";
+import cloudflareConfigPath from "./cloudflare-config-path";
 import { computeConfigFingerprint } from "./config-fingerprint";
 import configFlipRegenerates from "./config-flip";
 import LUNORA_API_UPDATED_EVENT from "./hmr-events";
@@ -394,11 +395,8 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
     // copy of the project's config into the same options object. Resolved against
     // the project as the Cloudflare plugin resolves it, so a `configPath` that
     // names the project's own `wrangler.jsonc` is not counted as custom.
-    const workerConfigPath = options.cloudflare === false ? undefined : (options.cloudflare as { configPath?: unknown }).configPath;
-    const customWorkerConfig =
-        typeof workerConfigPath === "string" &&
-        workerConfigPath !== "" &&
-        !WRANGLER_FILES.some((file) => resolve(options.projectRoot, file) === resolve(options.projectRoot, workerConfigPath));
+    const workerConfigPath = cloudflareConfigPath(options);
+    const customWorkerConfig = workerConfigPath !== undefined && !WRANGLER_FILES.some((file) => resolve(options.projectRoot, file) === workerConfigPath);
 
     // Read once, at construction: the env cannot change under a running server,
     // and both consumers below (the dev-only `buildStart` skip and the watcher

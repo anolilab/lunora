@@ -322,7 +322,7 @@ describe("wrangler-validator-plugin", () => {
 
     describe("the local dev env", () => {
         it("reads .dev.vars beside the cloudflare plugin's configPath", async () => {
-            expect.assertions(3);
+            expect.assertions(4);
 
             writeSchema(SCHEMA_NO_GLOBAL);
             writeFileSync(
@@ -348,6 +348,12 @@ describe("wrangler-validator-plugin", () => {
 
                 warn.mockClear();
                 await runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "config/wrangler.jsonc" } }));
+
+                expect(originWarnings()).toStrictEqual([]);
+
+                // With `cloudflare: false`, `wranglerConfigPath` names the config the project's own plugin runs.
+                warn.mockClear();
+                await runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "config/wrangler.jsonc" }));
 
                 expect(originWarnings()).toStrictEqual([]);
 

@@ -76,6 +76,7 @@ interface LunoraPluginOptions {
     studio?: boolean;
     target?: string;
     validateWrangler?: boolean;
+    wranglerConfigPath?: string;
 }
 ```
 
@@ -140,6 +141,7 @@ interface ResolvedLunoraPluginOptions {
     studio: boolean;
     target: string;
     validateWrangler: boolean;
+    wranglerConfigPath?: string;
 }
 ```
 

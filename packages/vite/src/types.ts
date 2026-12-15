@@ -112,6 +112,14 @@ export interface LunoraPluginOptions {
     target?: string;
     /** Validate that `wrangler.jsonc` declares the bindings the schema implies. Defaults to `true`. */
     validateWrangler?: boolean;
+
+    /**
+     * The wrangler config your own `@cloudflare/vite-plugin` runs, with `cloudflare: false`: pass the same
+     * `configPath` you give that plugin. Lunora cannot read another plugin's options, and without this it
+     * checks bindings against, adds the dev marker beside, and reads Hyperdrive and asset settings from the
+     * project's default config. With Lunora's own Cloudflare plugin, use `cloudflare: { configPath }` instead.
+     */
+    wranglerConfigPath?: string;
 }
 
 /** Resolved options after merging defaults. */
@@ -141,6 +149,8 @@ export interface ResolvedLunoraPluginOptions {
     studio: boolean;
     target: string;
     validateWrangler: boolean;
+    /** `LunoraPluginOptions.wranglerConfigPath`, set only with `cloudflare: false`. */
+    wranglerConfigPath?: string;
 }
 
 /**

@@ -115,6 +115,10 @@ const resolveOptions = (options: LunoraPluginOptions | undefined): ResolvedLunor
         cloudflareOption = input.cloudflare;
     }
 
+    if (input.wranglerConfigPath !== undefined && cloudflareOption !== false) {
+        throw new Error("lunora(): `wranglerConfigPath` is for `cloudflare: false`. With Lunora's Cloudflare plugin, pass `cloudflare: { configPath }`.");
+    }
+
     const projectRoot = input.projectRoot ?? process.cwd();
     const target = resolveRunnableTargetOrThrow(projectRoot, input.target);
 
@@ -141,6 +145,7 @@ const resolveOptions = (options: LunoraPluginOptions | undefined): ResolvedLunor
         // fails here rather than emitting the default surface silently.
         target,
         validateWrangler: input.validateWrangler ?? true,
+        wranglerConfigPath: input.wranglerConfigPath,
     };
 };
 
@@ -159,6 +164,7 @@ const resolveOptions = (options: LunoraPluginOptions | undefined): ResolvedLunor
 
 const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     const resolved = resolveOptions(options);
+    const workerConfigPath = cloudflareConfigPath(resolved);
     // Shared, mutable context threaded through every Lunora sub-plugin so the
     // detected meta-framework is computed once and readable downstream.
     const context = createPluginContext();
@@ -188,7 +194,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         // Cloudflare plugin says nothing about who composes the worker.
         frameworkComposePlugin(resolved, context),
         devVariablesPlugin(resolved, {
-            configPath: resolved.cloudflare === false ? undefined : cloudflareConfigPath(resolved.cloudflare, resolved.projectRoot),
+            configPath: workerConfigPath,
             withheld: () => [...new Set([...withheld, ...withheldLocally])],
         }),
         // Writes the bindings the code implies into `wrangler.jsonc` from its
@@ -203,7 +209,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         bundleMetaPlugin(resolved.projectRoot),
         // Build-only: Lunora's default security headers for the static assets
         // Cloudflare serves without running the Worker, via the client build's `_headers`.
-        assetHeadersPlugin(resolved, resolved.cloudflare === false ? undefined : cloudflareConfigPath(resolved.cloudflare, resolved.projectRoot)),
+        assetHeadersPlugin(resolved, workerConfigPath),
         logStreamPlugin(),
         // Logs a SIGTERM shutdown, which Vite otherwise ends with exit 143 and
         // no output.
@@ -264,7 +270,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     // A project that brings its own `cloudflare()` plugin (`cloudflare: false`) still needs the local Hyperdrive
     // database before that plugin resolves its bindings; Lunora's own branch below registers it with its plugin.
     if (cloudflareOptions === undefined) {
-        plugins.push(localHyperdrive({ projectRoot: resolved.projectRoot }));
+        plugins.push(localHyperdrive({ projectRoot: resolved.projectRoot, wranglerConfigPath: workerConfigPath }));
     }
 
     if (cloudflareOptions !== undefined) {
@@ -285,7 +291,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         plugins.push(
             ...withoutDevWhen(
                 [
-                    localHyperdrive({ projectRoot: resolved.projectRoot, wranglerConfigPath: cloudflareConfigPath(cloudflareOptions, resolved.projectRoot) }),
+                    localHyperdrive({ projectRoot: resolved.projectRoot, wranglerConfigPath: workerConfigPath }),
                     localAiBinding(cloudflareOptions, {
                         onWithheld: (bindings) => {
                             withheldLocally = bindings;
