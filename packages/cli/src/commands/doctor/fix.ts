@@ -282,6 +282,33 @@ const resolveD1Id = async (
 };
 
 /**
+ * Why the environment's variable cannot fill this placeholder, or `undefined` when it can or is not set. Either way nothing is
+ * created: a database made instead would be the very resource the variable was meant to avoid.
+ */
+const suppliedIdRefusal = (placeholder: D1Placeholder, all: ReadonlyArray<D1Placeholder>, supplied: string | undefined, celld: boolean): string | undefined => {
+    // celld takes its id from the file.
+    if (celld) {
+        return undefined;
+    }
+
+    const variable = d1IdVariable(placeholder.binding);
+
+    // Set but no UUID: a typo.
+    if (supplied === undefined) {
+        return d1IdFromEnvironment(process.env, placeholder.binding) === undefined
+            ? undefined
+            : `D1 "${placeholder.binding}": ${variable} is not a D1 database id (a UUID), so nothing was written or created. Fix or unset it.`;
+    }
+
+    // One variable names one database, so it cannot fill two placeholders: the same binding in the top level and an environment or
+    // in two environments, or a binding whose name differs from another in the same array only in punctuation, whether or not that
+    // one is finished (`deploy` refuses those too, once the variable is set).
+    return placeholder.sharesVariableInScope || all.filter(({ binding }) => d1IdVariable(binding) === variable).length > 1
+        ? `D1 "${placeholder.binding}" shares ${variable} with another binding (the same binding in another environment, or a binding whose name differs only in punctuation), and one variable names a single database, so it is not written. Run \`lunora deploy --env <name>\` with it set, which fills only that environment, or set each database_id yourself.`
+        : undefined;
+};
+
+/**
  * Replace each placeholder `database_id` with the uuid of the D1 database of the
  * same `database_name`, creating the database first when the account has none.
  * An existing database is reused, never recreated. Edits go through `jsonc-parser`
@@ -302,16 +329,10 @@ const fixD1Placeholders = async (options: DoctorFixOptions, result: DoctorFixRes
         // An id the environment supplies is the database's identity, so there is nothing to look up or create. celld takes its id from the file.
         const supplied = celld ? undefined : suppliedD1Id(process.env, placeholder.binding);
 
-        // One variable names one database, so it cannot fill two placeholders: the same binding in the top level and an environment or
-        // in two environments, or a binding whose name differs from another in the same array only in punctuation, whether or not that
-        // one is finished (`deploy` refuses those too, once the variable is set).
-        if (
-            supplied !== undefined &&
-            (placeholder.sharesVariableInScope || placeholders.filter(({ binding }) => d1IdVariable(binding) === d1IdVariable(placeholder.binding)).length > 1)
-        ) {
-            result.skipped.push(
-                `D1 "${placeholder.binding}" shares ${d1IdVariable(placeholder.binding)} with another binding (the same binding in another environment, or a binding whose name differs only in punctuation), and one variable names a single database, so it is not written. Run \`lunora deploy --env <name>\` with it set, which fills only that environment, or set each database_id yourself.`,
-            );
+        const refusal = suppliedIdRefusal(placeholder, placeholders, supplied, celld);
+
+        if (refusal !== undefined) {
+            result.skipped.push(refusal);
 
             continue;
         }

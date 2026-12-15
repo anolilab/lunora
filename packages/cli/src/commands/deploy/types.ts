@@ -44,7 +44,8 @@ interface DeployCommandOptions {
 
     /**
      * Set when a client build ran for this deploy, whatever the environment: unlike `clientBuildEnvironment`, which is `undefined`
-     * for both the default environment and no build. The generated config it wrote is then for `env`.
+     * for both the default environment and no build. A generated config that records no environment is then taken to be this
+     * run's, for `env`; one that records an environment is judged by that record alone.
      */
     clientBuilt?: boolean;
 

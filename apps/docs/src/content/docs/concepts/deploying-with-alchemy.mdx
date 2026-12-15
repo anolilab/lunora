@@ -109,12 +109,17 @@ and wrangler both see it; the file keeps the id afterwards, as it does for a Hyp
 
 - A supplied id **wins** over a different real id already in the file, with a warning: a stage that deploys after another
   would otherwise be bound to the other stage's database without a word.
-- A blank value, or one that is itself a placeholder, is ignored. A `LUNORA_D1_ID_*` variable that matches no binding in
-  the config is reported, since it is almost always a typo.
+- A blank value, or one that is itself a placeholder, is ignored. A value that is not a UUID is refused, without being
+  printed, rather than written over the id the config has. A `LUNORA_D1_ID_*` variable that matches no binding in the
+  config is reported, since it is almost always a typo.
+- The run stops, rather than warns, when the copy wrangler deploys exists but cannot be written, since wrangler would
+  then ship the ids that copy holds. A copy that records another environment is left alone and reported.
 - With `--env`, it fills the entry in that environment's own `d1_databases`, the array wrangler reads for it.
 - `lunora doctor` does not fail a placeholder whose variable is set, and `lunora doctor --fix` writes it instead of
   creating a database. One variable names one database, so `--fix` leaves a binding alone when its placeholder is in
-  more than one environment (the top level and `staging`, say); `lunora deploy --env <name>` fills just that one.
+  more than one environment (the top level and `staging`, say), or another binding in the same array reads the same
+  variable; `lunora deploy --env <name>` fills just that one. A value that is not a UUID is skipped, never turned
+  into a new database.
 - It applies to the app's own `wrangler.jsonc` only. A companion Worker's config (a service) keeps its own
   `database_id`, and `lunora preview` is left alone because its databases are made for the preview. The celld target
   takes the id from the file.

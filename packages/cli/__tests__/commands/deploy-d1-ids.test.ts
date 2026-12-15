@@ -280,7 +280,8 @@ describe("d1 database_id supplied through the environment", () => {
         expect(warns.some((message) => message.includes("could not be updated"))).toBe(true);
     });
 
-    it("refuses when the copy wrangler deploys exists but cannot take the ids, rather than ship the ones it holds", () => {
+    // A superuser writes through a read-only mode, so there is no unwritable file to make.
+    it.skipIf(process.getuid?.() === 0)("refuses when the copy wrangler deploys exists but cannot take the ids, rather than ship the ones it holds", () => {
         expect.assertions(3);
 
         write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });

@@ -212,6 +212,29 @@ describe("lunora doctor --fix", () => {
         expect(result.skipped).toHaveLength(1);
     });
 
+    it("neither writes nor creates a database for a variable that holds no UUID", async () => {
+        expect.hasAssertions();
+
+        const config = `{
+    "name": "app",
+    "d1_databases": [{ "binding": "DB", "database_name": "app-db", "database_id": "${PLACEHOLDER}" }],
+}
+`;
+
+        writeFileSync(join(workdir, "wrangler.jsonc"), config);
+
+        const { calls, runner } = stubWrangler([]);
+
+        vi.stubEnv("LUNORA_D1_ID_DB", "not-a-uuid");
+
+        const result = await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
+
+        expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toBe(config);
+        expect(calls.filter((call) => call[0] === "d1")).toStrictEqual([]);
+        expect(result.skipped).toHaveLength(1);
+        expect(result.skipped[0]).not.toContain("not-a-uuid");
+    });
+
     it("fills a placeholder in an env block too, since deploy --env reads that block", async () => {
         expect.hasAssertions();
 

@@ -181,10 +181,16 @@ const applySuppliedD1Ids = (options: ApplyD1IdsOptions): string | undefined => {
     const bindings = entriesIn(scope === undefined ? parsed.d1_databases : parsed.env?.[scope]?.d1_databases).map(({ binding }) => binding);
     // A value that is no UUID is a typo, not a database: refused, since ignoring it would deploy the id the config has, or writing it
     // would replace a working one. The value is not echoed, as it may be a credential pasted into the wrong variable.
-    const malformed = bindings.filter((binding) => d1IdFromEnvironment(environment, binding) !== undefined && suppliedD1Id(environment, binding) === undefined);
+    const malformed = [
+        ...new Set(
+            bindings
+                .filter((binding) => d1IdFromEnvironment(environment, binding) !== undefined && suppliedD1Id(environment, binding) === undefined)
+                .map((binding) => d1IdVariable(binding)),
+        ),
+    ];
 
     if (malformed.length > 0) {
-        const message = `${options.command} blocked: ${malformed.map((binding) => d1IdVariable(binding)).join(", ")} ${malformed.length === 1 ? "is" : "are"} not a D1 database id (a UUID like 0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e). Fix or unset ${malformed.length === 1 ? "it" : "them"}.`;
+        const message = `${options.command} blocked: ${malformed.join(", ")} ${malformed.length === 1 ? "is" : "are"} not a D1 database id (a UUID like 0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e). Fix or unset ${malformed.length === 1 ? "it" : "them"}.`;
 
         options.logger.error(message);
 
