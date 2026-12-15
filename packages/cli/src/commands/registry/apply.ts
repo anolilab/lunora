@@ -481,11 +481,16 @@ const requiredRange = (range: string): string | undefined => {
     return MINIMUM_RANGE.test(effective) ? (validRange(effective) ?? undefined) : undefined;
 };
 
-/** What a planned specifier resolves to for a minimum check: a catalog reference becomes the catalog's entry for the package. */
+/**
+ * What a planned specifier resolves to for a minimum check: a catalog reference becomes the catalog's entry for the
+ * package, and a `workspace:` specifier that carries a version (`workspace:1.2.3`) becomes that version. A bare
+ * `workspace:` alias names no version and stays as it is.
+ */
 const effectiveSpecifier = (planned: string, name: string, projectRoot: string): string | undefined => {
     const catalogName = CATALOG_REFERENCE.exec(planned)?.groups?.name;
+    const specifier = catalogName === undefined ? planned : catalogEntries(readCatalogWorkspace(projectRoot) ?? {}, catalogName)?.[name];
 
-    return catalogName === undefined ? planned : catalogEntries(readCatalogWorkspace(projectRoot) ?? {}, catalogName)?.[name];
+    return specifier?.startsWith("workspace:") && !isBareWorkspaceRange(specifier) ? specifier.slice("workspace:".length) : specifier;
 };
 
 /**

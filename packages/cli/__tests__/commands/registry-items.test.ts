@@ -523,6 +523,24 @@ describe("shipped registry items", () => {
     });
 
     it.each([
+        ["workspace:1.0.0-alpha.144", 1],
+        ["workspace:>=1.0.0-alpha.144 <1.0.0-alpha.145", 1],
+        ["workspace:^1.0.0-alpha.145", 0],
+        ["workspace:*", 0],
+    ])("checks the version a declared %s carries against the localized templates' minimum", async (range, code) => {
+        expect.assertions(2);
+
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/mail": range }, name: "demo" }, undefined, 4), "utf8");
+
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+
+        expect(result.code).toBe(code);
+        expect(lines.join("\n").includes("Update @lunora/mail to at least 1.0.0-alpha.145 first")).toBe(code === 1);
+    });
+
+    it.each([
         ["24.0.0", 0],
         ["^24.0.0", 0],
         [">=23.5.0", 0],
