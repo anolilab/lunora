@@ -576,9 +576,23 @@ describe(createEvents, () => {
         ]);
         expect(scheduler.calls).toStrictEqual([]);
 
-        await emitter.emit("anything", [view]);
+        await emitter.emit("anything", [new Uint8Array(700_000)]);
 
         expect(scheduler.calls).toHaveLength(1);
+    });
+
+    it("refuses a payload whose encoded job is past the body a scheduler dispatch may carry", async () => {
+        expect.assertions(2);
+
+        const scheduler = recordingScheduler();
+        const emitter = createEvents(defineEvents({ anything: v.any() }), { anything: ["audit:record"] }, scheduler);
+
+        // Under the binary limit, but base64 makes its job about 1.2 MB, past the Worker's 1 MiB body cap.
+        await expect(emitter.emit("anything", new ArrayBuffer(900_000))).rejects.toMatchObject({
+            code: "INVALID_INPUT",
+            message: expect.stringMatching(/a dispatch carries/u) as unknown,
+        });
+        expect(scheduler.calls).toStrictEqual([]);
     });
 
     it("refuses a class instance instead of handing listeners a plain copy of it", async () => {

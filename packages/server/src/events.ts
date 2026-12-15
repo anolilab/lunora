@@ -192,6 +192,14 @@ const CARRIED_MAX_VALUES = 100_000;
  */
 const CARRIED_MAX_BYTES = 2_000_000;
 
+/**
+ * The most bytes a job's encoded `{ payload }` may take: the Worker refuses a scheduler dispatch
+ * body past 1 MiB (`MAX_BODY_BYTES` in `@lunora/runtime`), and the dispatch envelope (function
+ * path, job id, dedup key, shard key) needs room beside it. A job past this is stored, then
+ * refused on every attempt until it dead-letters.
+ */
+const DISPATCH_MAX_PAYLOAD_BYTES = 1_048_576 - 16_384;
+
 /** One walk's charge: a value, or with `bytes` the binary bytes a buffer or view holds. */
 type CopyBudget = (bytes?: number) => void;
 
@@ -425,6 +433,12 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
             try {
                 carried = carriedCopy(payload, 1);
                 wire = JSON.stringify(encodeWire({ payload: carried }));
+
+                const bytes = new TextEncoder().encode(wire).byteLength;
+
+                if (bytes > DISPATCH_MAX_PAYLOAD_BYTES) {
+                    throw new RangeError(`encoded it takes ${String(bytes)} bytes, past the ${String(DISPATCH_MAX_PAYLOAD_BYTES)} a dispatch carries`);
+                }
             } catch (error) {
                 throw new LunoraError(
                     "INVALID_INPUT",
