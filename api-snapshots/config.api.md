@@ -734,7 +734,7 @@ interface EnsureDevVariablesResult {
 ### `EnsureDevVariablesStatus` (type)
 
 ```ts
-type EnsureDevVariablesStatus = "augmented" | "declined" | "exists" | "generated" | "no-example" | "skipped-exists" | "unreadable";
+type EnsureDevVariablesStatus = "augmented" | "declined" | "exists" | "generated" | "no-example" | "refused" | "skipped-exists" | "unreadable";
 ```
 
 ### `EnvKeyFailure` (interface)
@@ -1674,6 +1674,7 @@ const fillDevSecrets: (deps: {
     projectRoot?: string;
     randomHex?: (bytes: number) => string;
     secretSources?: ReadonlyArray<string>;
+    warn?: (message: string) => void;
 }) => FillDevSecretsResult;
 ```
 
@@ -1704,6 +1705,12 @@ const generateSecretValue: (randomHex?: (bytes: number) => string) => string;
 const gitCheckIgnore: (path: string, options: {
     noIndex: boolean;
 }) => GitIgnoreStatus;
+```
+
+### `gitSecretFileStatus` (const)
+
+```ts
+const gitSecretFileStatus: (path: string) => GitIgnoreStatus | "tracked";
 ```
 
 ### `inferExportedClasses` (const)
@@ -4135,7 +4142,7 @@ const createStudioMiddleware: (options: StudioMiddlewareOptions) => ((request: I
 ### `devVariablesStamp` (const)
 
 ```ts
-const devVariablesStamp: (root: string) => string;
+const devVariablesStamp: (root: string, environment?: string | undefined) => string;
 ```
 
 ### `handleAdvisorProceduresRequest` (const)
@@ -4219,7 +4226,7 @@ const requestPathname: (url: string) => string;
 ### `resolveAdminToken` (const)
 
 ```ts
-const resolveAdminToken: (root: string) => string | undefined;
+const resolveAdminToken: (root: string, environment?: string | undefined) => string | undefined;
 ```
 
 ### `resolveStandaloneDirectory` (const)
