@@ -114,7 +114,8 @@ type WorkerEntryLocation = { origin: "absent" | "declared" | "probed"; path: str
  * Locate the worker entry the way `lunora deploy` bundles it: the class-B
  * composed entry when present (it is passed to wrangler as the positional
  * script, overriding `main`), else `wrangler.main` relative to the config file,
- * else the conventional fallbacks.
+ * else the conventional fallbacks. `composed: false` skips the composed entry,
+ * for a config that is not the one `lunora deploy` runs.
  *
  * Two routes reach `"probed"`, and both are layouts where nothing names the
  * authored entry: a `main` pointing at the framework adapter's build output (the
@@ -126,11 +127,11 @@ type WorkerEntryLocation = { origin: "absent" | "declared" | "probed"; path: str
  * `src/worker.js` — a supported entry, since {@link parseSource} sets `allowJs` —
  * to an unrelated `src/index.ts` and called its exported `ShardDO` missing.
  */
-const locateWorkerEntry = (main: string | undefined, projectRoot: string, wranglerPath: string): WorkerEntryLocation => {
-    const composed = join(projectRoot, COMPOSED_WORKER_ENTRY);
+const locateWorkerEntry = (main: string | undefined, projectRoot: string, wranglerPath: string, { composed = true } = {}): WorkerEntryLocation => {
+    const composedEntry = join(projectRoot, COMPOSED_WORKER_ENTRY);
 
-    if (existsSync(composed)) {
-        return { origin: "declared", path: composed };
+    if (composed && existsSync(composedEntry)) {
+        return { origin: "declared", path: composedEntry };
     }
 
     if (main === LUNORA_WORKER_VIRTUAL_ID) {
