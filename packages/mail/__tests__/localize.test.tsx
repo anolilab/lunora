@@ -101,28 +101,33 @@ describe(defineEmailTemplate, () => {
     it("refuses a definition with no catalog for its default locale", () => {
         expect.assertions(1);
 
+        // A variable, so the overload error lands on the one argument whichever checker reports it.
+        const definition = {
+            defaultLocale: "de" as const,
+            messages: { en: { subject: "x" } },
+            render: () => {
+                return { subject: "x" };
+            },
+        };
+
         expect(() =>
             // @ts-expect-error -- the default locale must have a catalog
-            defineEmailTemplate({
-                defaultLocale: "de",
-                messages: { en: { subject: "x" } },
-                render: (_vars: object, { t }) => {
-                    return { subject: t("subject") };
-                },
-            }),
+            defineEmailTemplate(definition),
         ).toThrow('no catalog for its default locale "de"');
     });
 
     it("rejects a missing translation key, an unknown key and wrong variables at compile time", () => {
         expect.assertions(0);
 
-        defineEmailTemplate({
+        const partial = {
             messages: { de: { subject: "x" }, en: { body: "b", subject: "s" } },
-            // @ts-expect-error -- `de` lacks `body`; the overload error lands on the last property
-            render: (_vars: object, { t }) => {
-                return { subject: t("subject") };
+            render: () => {
+                return { subject: "s" };
             },
-        });
+        };
+
+        // @ts-expect-error -- `de` lacks `body`
+        defineEmailTemplate(partial);
 
         defineEmailTemplate({
             messages: { en: { subject: "s" } },
