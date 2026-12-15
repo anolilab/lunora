@@ -629,6 +629,28 @@ describe("app-events fixture", () => {
         expect(generate(workdir).shard).toContain('{"userSignedUp":["copied:viaCopy","welcome:auditSignUp","welcome:sendWelcome"]}');
     }, 300_000);
 
+    it("masks and compiles nothing for a listener whose catalog is a reassigned let", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+        const eventsPath = join(workdir, "lunora", "events.ts");
+
+        // The initializer's validator is not the one the exported catalog holds, so codegen must not read it.
+        writeFileSync(
+            eventsPath,
+            `${readFileSync(eventsPath, "utf8").replace("export default defineEvents(", "let catalog = defineEvents(")}
+catalog = defineEvents({ userSignedUp: v.object({ token: v.sensitive(v.string()) }) });
+
+export default catalog;
+`,
+        );
+
+        const { functions } = generate(workdir);
+
+        expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
+        expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
+    }, 300_000);
+
     it("refuses a listener whose event comes from a catalog outside lunora/events.ts", () => {
         expect.assertions(1);
 
