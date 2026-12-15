@@ -1247,6 +1247,75 @@ void caseFrameForAQueuedResendThatThrewKeepsItsSlot() {
   equals(written.map((frame) => frame['type']).join(','), '', 'the replay waits for its retry deadline, not the old stream');
 }
 
+/// An owed write that attaches a replacement socket ends the retry run that flushed it: a hint already
+/// due on the replacement stays pending for the replacement's own run.
+void caseOwedFlushThatReplacesTheSocketLeavesTheReplacementsRetry() {
+  final written = <Map<String, Object?>>[];
+  final replacement = <Map<String, Object?>>[];
+  final client = _owingUnsubscribeClient(written, onWrite: (client, frame) {
+    if (frame['type'] == 'unsubscribe' && replacement.isEmpty) {
+      final handle = client.attachSocket(replacement.add);
+      client.subscribe('messages:list', args: <String, Object?>{}, onData: (_) {});
+      final id = replacement.firstWhere((sent) => sent['type'] == 'subscribe')['id'];
+      handle(jsonEncode(<String, Object?>{
+        'id': id,
+        'type': 'error',
+        'error': <String, Object?>{'code': 'SUBSCRIPTION_REFRESH_FAILED', 'message': 'refresh failed', 'retryAfterMs': 0},
+      }));
+    }
+  });
+
+  client.retryDueSubscriptions(nowMs: client.nextSubscriptionRetryAt);
+  final due = client.nextSubscriptionRetryAt;
+  check(due != null, "the replacement's retry is still pending");
+  replacement.clear();
+  equals(client.retryDueSubscriptions(nowMs: due), 1, 'the replacement retries its query');
+  equals(replacement.map((frame) => frame['type']).join(','), 'subscribe', 'on the replacement');
+}
+
+/// A replacement socket's owed frames wait a whole ack window: the deadline armed on the old socket is
+/// not carried over.
+void caseOwedFrameOnAReplacementSocketGetsAFreshDeadline() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final failures = <String, int>{};
+
+  void sender(Map<String, Object?> frame) {
+    final type = frame['type']! as String;
+
+    if ((failures[type] ?? 0) > 0) {
+      failures[type] = failures[type]! - 1;
+      throw StateError('$type failed');
+    }
+  }
+
+  void owe(String topic) {
+    failures
+      ..['whisper_subscribe'] = 1
+      ..['whisper_unsubscribe'] = 1;
+
+    try {
+      client.whisperSubscribe(topic, (_) {});
+    } on StateError {
+      // The join and its corrective leave threw, so the leave is owed.
+    }
+  }
+
+  client.attachSocket(sender);
+  owe('cursors');
+  final stale = client.nextSubscriptionRetryAt;
+  check(stale != null, 'the owed leave has a deadline');
+
+  // Past the millisecond the old deadline was armed in, so a fresh one is later than it.
+  final armedAt = client.retryClockMs;
+  while (client.retryClockMs == armedAt) {}
+
+  client.attachSocket(sender);
+  owe('room:b');
+  final fresh = client.nextSubscriptionRetryAt;
+
+  check(fresh != null && fresh > stale!, 'the replacement waits its own ack window, $fresh after $stale');
+}
+
 /// A queued join's failure reaches no listener once an earlier listener's onError replaced the socket.
 void caseQueuedJoinFailureStopsAtAReplacedSocket() {
   final written = <Map<String, Object?>>[];

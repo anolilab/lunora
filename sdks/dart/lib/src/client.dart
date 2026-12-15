@@ -346,6 +346,8 @@ class LunoraClient {
     // The server dropped the old socket's memberships with it.
     _owedWhisperLeaves.clear();
     _owedUnsubscribes.clear();
+    _owedFlushAt = null;
+    _attachment = null;
     final attachGeneration = ++_attachGeneration;
     String? handle(String raw) => _handleFrame(raw, attachGeneration);
 
@@ -413,6 +415,8 @@ class LunoraClient {
     _whisperRefusals.clear();
     _owedWhisperLeaves.clear();
     _owedUnsubscribes.clear();
+    _owedFlushAt = null;
+    _attachment = null;
 
     if (code == 4001) {
       _notifyTokenExpired();
@@ -581,6 +585,8 @@ class LunoraClient {
     _send = null;
     _owedWhisperLeaves.clear();
     _owedUnsubscribes.clear();
+    _owedFlushAt = null;
+    _attachment = null;
     _subscriptions.clear();
     _pendingRetries.clear();
     _clearResubscribes();
@@ -1122,6 +1128,11 @@ class LunoraClient {
     if (_owedFlushAt != null && _owedFlushAt! <= now && owed != null) {
       _owedFlushAt = null;
       _flushOwed(owed);
+
+      // An owed write may have closed the client or attached a replacement, whose due retries are its own.
+      if (_closed || generation != _attachGeneration) {
+        return 0;
+      }
     }
 
     // Built before any is sent, for the reason [resendSubscriptions] gives.
