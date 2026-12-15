@@ -170,6 +170,9 @@ const resolvingAliases = new Set<Identifier>();
  */
 const spreadingShapes = new Set<ObjectLiteralExpression>();
 
+/** The object literals {@link resolveObjectLiteral} found during a {@link parseValidatorReadingShapes} call. */
+let shapesRead: Set<ObjectLiteralExpression> | undefined;
+
 /**
  * Follow a bare identifier to the validator expression its `const` holds.
  *
@@ -251,6 +254,8 @@ const resolveObjectLiteral = (expression: Expression): ObjectLiteralExpression |
     }
 
     if (Node.isObjectLiteralExpression(expression)) {
+        shapesRead?.add(expression);
+
         return expression;
     }
 
@@ -573,6 +578,23 @@ const parseFrom = (schemaArgument: Node | undefined, schemaType?: Type): Validat
 };
 
 /**
+ * Parse as {@link parseValidator} does, and collect every object literal a shape was read from, so a
+ * caller can check that no code replaces a member of one after it is written.
+ */
+const parseValidatorReadingShapes = (expression: Expression): { shapes: ReadonlySet<ObjectLiteralExpression>; validator: ValidatorIR } => {
+    const outer = shapesRead;
+    const shapes = new Set<ObjectLiteralExpression>();
+
+    shapesRead = shapes;
+
+    try {
+        return { shapes, validator: parseValidator(expression) };
+    } finally {
+        shapesRead = outer;
+    }
+};
+
+/**
  * Parse a single `v.NAME(...)` builder call, dispatching on the member name.
  * `call` anchors a `diagnosticAt` when a member requires a static argument it
  * did not get (e.g. `v.id(...)`'s table-name literal) — it is the whole call
@@ -737,6 +759,7 @@ export {
     parseFrom,
     parseObjectShape,
     parseValidator,
+    parseValidatorReadingShapes,
     REFINEMENT_MODIFIERS,
     resolveObjectLiteral,
     setStandardTypeResolver,

@@ -18,7 +18,7 @@ import { Node, VariableDeclarationKind } from "ts-morph";
 
 import declaredOutputWins from "../../declared-output";
 import type { ExposeCacheIR, FunctionIR, ValidatorIR } from "../../ir";
-import { parseFrom, parseValidator, resolveObjectLiteral } from "../../parse-validator";
+import { parseFrom, parseValidatorReadingShapes, resolveObjectLiteral } from "../../parse-validator";
 import { sanitizeNamespace } from "../../paths";
 import { defaultExportDeclaration, listLunoraSourceFiles, lunoraRelativePath } from "../ast";
 import { exportNamesByLocalOf, isAddressableExportName } from "../attribution";
@@ -87,6 +87,13 @@ const roomNameOf = (call: CallExpression): string => {
 
 const isConstVariable = (node: Node | undefined): node is VariableDeclaration =>
     Node.isVariableDeclaration(node) && node.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const;
+
+/** A `v.<builder>(…)` call, matched by the namespace's conventional name as the validator parser matches it. */
+const isValidatorBuilderCall = (call: CallExpression): boolean => {
+    const callee = call.getExpression();
+
+    return Node.isPropertyAccessExpression(callee) && Node.isIdentifier(callee.getExpression()) && callee.getExpression().getText() === "v";
+};
 
 /** `node` without the parentheses, `!` and type assertions that leave its value as it is. */
 const unwrapExpression = (node: Node | undefined): Node | undefined => {
@@ -252,10 +259,10 @@ const outermostWrapper = (expression: Node): Node => {
 };
 
 /**
- * Whether no code but the catalog itself reads `shape`: it is written in a `defineEvents` call or a
- * spread, or a `const` holds it that only such calls and spreads read. Any other read (`shape.hit = …`,
- * a helper it is passed to) may replace a member, and a parser compiled from the written member
- * would then stand in for the live validator on an internal call.
+ * Whether no code but the catalog itself reads `shape`: it is written in a `defineEvents` call, a
+ * `v.*` builder call or a spread, or a `const` holds it that only such calls and spreads read. Any
+ * other read (`shape.hit = …`, a helper it is passed to) may replace a member, and a parser compiled
+ * from the written member would then stand in for the live validator on an internal call.
  */
 const isSealedShape = (shape: ObjectLiteralExpression): boolean => {
     const isCatalogRead = (node: Node): boolean => {
@@ -267,7 +274,7 @@ const isSealedShape = (shape: ObjectLiteralExpression): boolean => {
             // Where another module imports it, the reads checked are that module's.
             Node.isImportSpecifier(parent) ||
             Node.isExportSpecifier(parent) ||
-            (Node.isCallExpression(parent) && parent.getArguments().includes(outer) && isDefineEventsCall(parent))
+            (Node.isCallExpression(parent) && parent.getArguments().includes(outer) && (isDefineEventsCall(parent) || isValidatorBuilderCall(parent)))
         );
     };
 
@@ -407,13 +414,15 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
         return unread;
     }
 
-    const payload = parseValidator(entry.value);
+    // A payload's own object shapes are checked like the catalog's: `fields.secret = v.sensitive(…)`
+    // after `v.object(fields)` is written changes what the listener parses.
+    const { shapes, validator: payload } = parseValidatorReadingShapes(entry.value);
 
-    if (entry.sealed !== false && !holdsOpaqueValidator(payload)) {
+    if (entry.sealed !== false && [...shapes].every((read) => isSealedShape(read)) && !holdsOpaqueValidator(payload)) {
         return payload;
     }
 
-    // A member code may replace after the shape is written, or a validator codegen reads only in
+    // A member code may replace after its shape is written, or a validator codegen reads only in
     // part (a helper's return, an unreadable shape), may carry a `v.sensitive` marker the IR cannot
     // see, so the payload is masked as a whole. Its type comes from the event's Standard Schema
     // types, since one rendered from the partial IR would let a typed call leave out a field the

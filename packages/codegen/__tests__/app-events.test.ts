@@ -797,6 +797,51 @@ export default catalog;
         );
     }, 300_000);
 
+    it("masks and compiles nothing for a payload whose object fields code replaces after they are written", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            [
+                'import { defineEvents, v } from "@lunora/server";',
+                "",
+                'const fields = { name: v.string(), userId: v.id("users") };',
+                "",
+                "fields.name = v.sensitive(v.string());",
+                "",
+                "export default defineEvents({ userSignedUp: v.object(fields) });",
+                "",
+            ].join("\n"),
+        );
+
+        const { functions } = generate(workdir);
+
+        expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
+        expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
+    }, 300_000);
+
+    it("compiles the parser of a payload whose object fields a const holds that only the payload reads", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            [
+                'import { defineEvents, v } from "@lunora/server";',
+                "",
+                'const fields = { name: v.string(), userId: v.id("users") };',
+                "",
+                "export default defineEvents({ userSignedUp: v.object(fields) });",
+                "",
+            ].join("\n"),
+        );
+
+        expect(generate(workdir).functions).toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
+    }, 300_000);
+
     it("compiles the parser of a catalog shape a const holds that only the catalog reads", () => {
         expect.assertions(1);
 
