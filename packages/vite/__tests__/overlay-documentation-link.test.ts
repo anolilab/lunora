@@ -144,7 +144,7 @@ describe("overlayDocumentationLinkPlugin", () => {
     });
 
     it("reports an error passed to the overlay's manual sendError API, keeping its call intact", () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         const send = vi.fn<(event: string, payload: unknown) => void>();
         const original = vi.fn<(this: unknown, error: unknown, location: unknown) => unknown>(function sendError(this: unknown) {
@@ -174,6 +174,8 @@ describe("overlayDocumentationLinkPlugin", () => {
             stack: error.stack,
         });
         expect(original).toHaveBeenCalledWith(error, location);
+        // The overlay's report takes the link, so the record has to reach the socket first.
+        expect(send).toHaveBeenCalledBefore(original);
         expect(returned).toBe(overlayApi);
         expect(original).toHaveBeenCalledTimes(1);
     });
