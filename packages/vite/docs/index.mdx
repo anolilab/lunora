@@ -112,6 +112,18 @@ framework-specific failures and render a fix hint in the overlay:
 - a row that exceeds the storage engine's size limit (`lunora-row-too-big`)
 - runtime unique-constraint and optimistic-concurrency (`ConflictError`) conflicts
 
+A `LunoraError` that reaches the overlay from the browser also shows a docs
+link when it has one: its own `docsUrl` if that is an `http(s)` URL, else its
+code's section of the [error reference](/docs/errors). An internal code, or one
+the reference does not list, gets no link. The link goes above the fix from Lunora's
+finder or one of your own, or stands alone when no finder has a fix; a fix from
+one of the overlay's built-in finders shows without it. With the overlay's
+client forwarding off, no browser error reaches the overlay, so none gets a
+link. The deprecated `logClientRuntimeError` takes precedence over
+`forwardConsole`, so set `forwardConsole: false` and remove
+`logClientRuntimeError` (or set it to `false` as well). The browser half is a dev-only `index.html` script, so production
+bundles carry none of it.
+
 Pass an options object to forward overlay configuration, including your own
 `solutionFinders`, which run alongside Lunora's (each error resolves to the
 highest-`priority` finder that recognises it):
@@ -172,13 +184,13 @@ Options forwarded to `@cloudflare/vite-plugin`. Passed as the `cloudflare` optio
 
 **Type:** `NonNullable<Parameters<typeof errorOverlayPlugin>[0]>`
 
-Options forwarded to `@visulima/vite-overlay`. Passed as the `overlay` option. Lunora prepends its own solution finders to `solutionFinders`.
+Options forwarded to `@visulima/vite-overlay`. Passed as the `overlay` option. Lunora puts its fix finder ahead of your `solutionFinders` and its docs-only finder after them.
 
 ### `lunoraSolutionFinder` and `lunoraSolutionFinders`
 
 **Type:** `SolutionFinder` and `ReadonlyArray<SolutionFinder>`
 
-The solution finders that cover the failures listed in [Error overlay](#error-overlay). `lunoraSolutionFinder` is the single finder with priority `100`. `lunoraSolutionFinders` is the array the plugin registers.
+The solution finders that cover the failures listed in [Error overlay](#error-overlay). `lunoraSolutionFinder` is the fix finder with priority `100`. `lunoraSolutionFinders` holds that finder plus a lowest-priority one that shows a Lunora error's docs link alone when no finder has a fix. The plugin registers the docs-only finder after your own, so your finders win even a tie with it.
 
 ### `SolutionFinder` and `Solution`
 

@@ -29,11 +29,12 @@ import { createPluginContext, frameworkDetectPlugin } from "./framework-detect-p
 import localAiBinding from "./local-ai-binding";
 import localHyperdrive from "./local-hyperdrive";
 import logStreamPlugin from "./log-stream-plugin";
+import { overlayDocumentationLinkPlugin, withOverlayDocumentationContext } from "./overlay-documentation-link";
 import { proxyCheckPlugin } from "./proxy-check-plugin";
 import { remoteBindingsPlugin } from "./remote-bindings-plugin";
 import serviceWorkersPlugin from "./service-workers";
 import { signalDiagnosticsPlugin } from "./signal-diagnostics";
-import { lunoraSolutionFinders } from "./solution-finders";
+import { lunoraDocumentationFinder, lunoraSolutionFinder, lunoraSolutionFinders, withDocumentationLink } from "./solution-finders";
 import { studioPlugin } from "./studio-plugin";
 import type { CloudflarePluginOptions, LunoraPluginOptions, LunoraPlugins, OverlayPluginOptions, ResolvedLunoraPluginOptions } from "./types";
 import { withWorkerStartupHint } from "./worker-startup-hint";
@@ -44,10 +45,11 @@ const TOML_CONFIG = /\.toml[/\\]*$/i;
 
 /**
  * Resolve the `overlay` toggle into the overlay plugin's options — or `false` to
- * skip it. Lunora's solution finders are **prepended** so they run before the
- * overlay's built-ins; a user's own finders are appended and can still win per
+ * skip it. Lunora's fix finder is **prepended** so it runs before the
+ * overlay's built-ins; a user's own finders follow and can still win per
  * error via a strictly higher `priority` (equal priority keeps Lunora first,
- * since the overlay sorts stably). Lunora also forwards both `error` AND `warn`
+ * since the overlay sorts stably). Lunora's docs-only finder goes last, so a
+ * user's finder wins even a tie with it. Lunora also forwards both `error` AND `warn`
  * console calls by default (the overlay's own default is `["error"]` only) so
  * Lunora's branded `warn` advisories surface in the browser too — the user can
  * override `forwardedConsoleMethods`.
@@ -65,7 +67,12 @@ const resolveOverlayOption = (overlay: LunoraPluginOptions["overlay"]): false | 
         // After the spread + nullish-coalesce so an explicit `undefined` from the
         // user doesn't erase Lunora's default (the spread would otherwise win).
         forwardedConsoleMethods: userOverlay.forwardedConsoleMethods ?? ["error", "warn"],
-        solutionFinders: [...lunoraSolutionFinders, ...(userOverlay.solutionFinders ?? [])],
+        solutionFinders: [
+            lunoraSolutionFinder,
+            // Lunora's own finders are already registered, and a docs finder wrapped again would print its link twice.
+            ...(userOverlay.solutionFinders ?? []).filter((finder) => !lunoraSolutionFinders.includes(finder)).map((finder) => withDocumentationLink(finder)),
+            lunoraDocumentationFinder,
+        ],
     };
 };
 
@@ -247,7 +254,14 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     }
 
     if (resolved.overlay !== false) {
-        plugins.push(errorOverlayPlugin(resolved.overlay));
+        plugins.push(withOverlayDocumentationContext(errorOverlayPlugin(resolved.overlay)));
+
+        // With client forwarding off the overlay drops every browser report, so the bridge would only
+        // ship error details to the dev server for nothing. Same precedence as the overlay's own read.
+        // eslint-disable-next-line sonarjs/deprecation -- the overlay still honours the deprecated flag first, so this must too
+        if (resolved.overlay.logClientRuntimeError ?? resolved.overlay.forwardConsole ?? true) {
+            plugins.push(overlayDocumentationLinkPlugin(resolved.overlay.forwardedConsoleMethods ?? ["error"]));
+        }
     }
 
     // Docker runs the dev containers for whoever started them, so tailing their

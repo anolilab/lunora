@@ -1,5 +1,6 @@
 import { findLunoraSolution } from "@lunora/codegen";
 
+import { overlayDocumentationUrlFor } from "./overlay-documentation-link";
 import type { OverlayPluginOptions } from "./types";
 
 /**
@@ -32,6 +33,49 @@ interface NormalizedError {
     message?: unknown;
 }
 
+/** The wrappers {@link withDocumentationLink} made, so it never wraps its own output again. */
+const decorated = new WeakSet<SolutionFinder>();
+
+/**
+ * Puts the docs link of the error the overlay is reporting above whatever fix `finder` returns.
+ * The overlay shows only the first finder's answer, so a link left to its own finder would be
+ * lost whenever a fix wins. The overlay's built-in finders are internal and stay undecorated.
+ * Above, not below: text appended to a fix can land inside a code block or list the fix's
+ * Markdown leaves open, while a paragraph and a blank line ahead of it cannot be continued.
+ */
+const withDocumentationLink = (finder: SolutionFinder): SolutionFinder => {
+    // `resolveOverlayOption` is public and can be handed its own output, whose finders are already wrapped.
+    if (decorated.has(finder)) {
+        return finder;
+    }
+
+    const wrapped: SolutionFinder = {
+        handle: async (error: NormalizedError, file) => {
+            // Looked up first: the lookup matches on `error.message`, which the finder may rewrite.
+            const documentationUrl = overlayDocumentationUrlFor(error);
+            // A plain-JS finder may answer synchronously, which the overlay's own `await` accepts too.
+            const solution = await finder.handle(error, file);
+
+            // `header` is named outright because a spread drops a class-based solution's prototype getter.
+            return solution === undefined || documentationUrl === undefined
+                ? solution
+                : { body: `**Docs:** <${documentationUrl}>\n\n${solution.body}`, header: solution.header };
+        },
+        // Read through rather than copied: a class-based finder's `name` and `priority` can be
+        // prototype getters, which a spread drops, and the overlay sorts on `priority`.
+        get name() {
+            return finder.name;
+        },
+        get priority() {
+            return finder.priority;
+        },
+    };
+
+    decorated.add(wrapped);
+
+    return wrapped;
+};
+
 /**
  * Lunora's solution finder for the dev error overlay. A single finder that
  * delegates to `@lunora/codegen`'s shared rule table (the same table the
@@ -44,7 +88,7 @@ interface NormalizedError {
  * finder for the same error; a user's own finder can still outrank it with a
  * higher `priority`.
  */
-const lunoraSolutionFinder: SolutionFinder = {
+const lunoraSolutionFinder: SolutionFinder = withDocumentationLink({
     // Synchronous body wrapped in `Promise.resolve` rather than `async`: the
     // overlay's `handle` contract is promise-returning, but `require-await` is on
     // for src and there's nothing to await here.
@@ -56,10 +100,25 @@ const lunoraSolutionFinder: SolutionFinder = {
     },
     name: "lunora",
     priority: 100,
+});
+
+/**
+ * Shows a Lunora error's docs link alone when no finder has a fix for it. Lowest possible
+ * priority, and registered after a user's finders so it also loses their ties: the overlay stops
+ * at the first answer and a link must not hide an actionable hint.
+ */
+const lunoraDocumentationFinder: SolutionFinder = {
+    handle: (error: NormalizedError): Promise<Solution | undefined> => {
+        const documentationUrl = overlayDocumentationUrlFor(error);
+
+        return Promise.resolve(documentationUrl === undefined ? undefined : { body: `**Docs:** <${documentationUrl}>` });
+    },
+    name: "lunora-docs",
+    priority: Number.NEGATIVE_INFINITY,
 };
 
 /** The finders Lunora injects into the overlay by default. */
-const lunoraSolutionFinders: ReadonlyArray<SolutionFinder> = [lunoraSolutionFinder];
+const lunoraSolutionFinders: ReadonlyArray<SolutionFinder> = [lunoraSolutionFinder, lunoraDocumentationFinder];
 
 export type { Solution, SolutionFinder };
-export { lunoraSolutionFinder, lunoraSolutionFinders };
+export { lunoraDocumentationFinder, lunoraSolutionFinder, lunoraSolutionFinders, withDocumentationLink };
