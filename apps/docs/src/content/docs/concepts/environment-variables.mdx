@@ -66,7 +66,8 @@ dev server names the keys it lacks instead; add them yourself, or run
 a link, one git tracks or does not ignore, or one in a repository git cannot
 answer for (say, git is not installed); the dev server says which file to
 protect instead. And when there is no `.dev.vars` but the worker reads its
-bindings from `.env` files (or the shell, for a key in `secrets.required`),
+bindings from `.env` files (or the shell, for a key in `secrets.required` or
+one that overrides a `var` under a `secrets` block),
 Lunora does not create one, because a new `.dev.vars` would hide them. That
 includes the `.env.<env>` files of the other environments in the config that
 have no `.dev.vars.<env>` of their own.

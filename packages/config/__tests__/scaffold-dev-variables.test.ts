@@ -986,6 +986,22 @@ describe("which dev-vars file the dev hosts may write", () => {
         expect(info).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("reads its bindings from process.env"));
     });
 
+    it("does not create .dev.vars for a var the shell overrides under a secrets block", () => {
+        expect.assertions(2);
+
+        writeFileSync(
+            join(dir, "wrangler.jsonc"),
+            JSON.stringify({ name: "app", secrets: { required: [] }, vars: { API_URL: "https://api.example.com" } }),
+            "utf8",
+        );
+        vi.stubEnv("API_URL", "http://localhost:8787");
+
+        const info = vi.fn<(message: string) => void>();
+
+        expect(fillDevSecrets({ cwd: dir, info, randomHex: fixedHex }).status).toBe("unchanged");
+        expect(existsSync(join(dir, ".dev.vars"))).toBe(false);
+    });
+
     it("does not create a base .dev.vars that would hide another configured environment's .env file", () => {
         expect.assertions(2);
 

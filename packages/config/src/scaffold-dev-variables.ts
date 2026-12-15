@@ -10,8 +10,8 @@ import { atomicWrite, temporaryPathFor } from "./atomic-write";
 import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path";
 import { DEV_VARS_EXAMPLE_FILE, DEV_VARS_FILE, DEV_VARS_NEWLINE, parseDevVariableEntries, parseDevVariableLine } from "./dev-variables-format";
 import { gitSecretFileStatus } from "./git-check-ignore";
-import type { LocalWorkerEnvOptions } from "./local-worker-env";
-import { activeWranglerEnvironment, devVariablesFileName, resolveLocalWorkerEnv } from "./local-worker-env";
+import type { LocalWorkerEnv, LocalWorkerEnvOptions } from "./local-worker-env";
+import { activeScope, activeWranglerEnvironment, devVariablesFileName, resolveLocalWorkerEnv } from "./local-worker-env";
 import type { SecretEntry } from "./package-secrets-registry";
 import {
     CORE_SECRETS,
@@ -703,11 +703,15 @@ const readWorkerConfig = (target: DevVariablesTarget): LocalWorkerEnvOptions["co
     }
 };
 
+/** Whether the worker keeps a shell value: any, without a `secrets` block; with one, a required key or one overriding a `var`. */
+const readsShell = (resolved: LocalWorkerEnv, scopeVariables: Record<string, unknown> | null | undefined): boolean =>
+    resolved.secrets === undefined || [...resolved.secrets.required, ...Object.keys(scopeVariables ?? {})].some((key) => process.env[key] !== undefined);
+
 /**
  * What a new `.dev.vars` in `target.cwd` would hide: wrangler reads the `.env` files (and, with a `secrets` block or
  * `CLOUDFLARE_INCLUDE_PROCESS_ENV`, the shell) only while no dev-vars file applies. Asked for every scope the base file
  * would apply to: the active one, the top level, and each configured environment without its own `.dev.vars.<env>`.
- * Wrangler `vars` are read either way, and the shell counts under a `secrets` block only for a required key it sets.
+ * Wrangler `vars` are read either way, and the shell counts as {@link readsShell} decides.
  */
 const fallbackSources = (target: DevVariablesTarget, environment: string | undefined): string[] => {
     const config = readWorkerConfig(target);
@@ -729,7 +733,7 @@ const fallbackSources = (target: DevVariablesTarget, environment: string | undef
                 continue;
             }
 
-            const shellCounts = resolved.secrets === undefined || [...resolved.secrets.required].some((key) => process.env[key] !== undefined);
+            const shellCounts = readsShell(resolved, activeScope(config, scope).vars);
 
             for (const source of resolved.sources) {
                 if (source !== "wrangler vars" && (source !== "process.env" || shellCounts)) {
