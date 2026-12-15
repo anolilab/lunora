@@ -105,6 +105,7 @@ afterEach(() => {
 | `functions`         | `undefined`   | The registered functions by path, which the scheduler dispatches to. See [Scheduler](#scheduler).                                                                                                           |
 | `queues` / `topics` | `undefined`   | The export names of the queues and topics that `ctx.queues` and `ctx.topics` accept.                                                                                                                        |
 | `notify`            | `undefined`   | The `lunora/notify.ts` default export that builds `ctx.notify` and `ctx.push`.                                                                                                                              |
+| `events`            | `undefined`   | The `lunora/events.ts` default export that builds `ctx.events`. See [Application events](#application-events).                                                                                              |
 | `now`               | wall clock    | Epoch ms that `ctx.now` returns in every context. Defaults to the wall clock when the harness is created.                                                                                                   |
 | `shardKey`          | `"__root__"`  | What `ctx.shardKey` reports. The harness runs one database, so this does not partition rows.                                                                                                                |
 
@@ -319,6 +320,24 @@ Without the option, touching `ctx.notify` or `ctx.push` throws naming it, and
 so does `t.notify.sent()` — a handler that swallows the error cannot make "no
 notification was sent" pass by accident. `queues` and `topics` behave the same
 way.
+
+### Application events
+
+Pass your `lunora/events.ts` default export as the `events` option and mutation
+and action contexts get `ctx.events`, built by `@lunora/server`'s own
+`createEvents` over the fake scheduler. Register each listener in `functions`
+under its path: an emit schedules one job per listener found there, a mutation
+that rolls back drops its emits, and advancing the scheduler runs them.
+
+```ts
+import events from "../lunora/events";
+import { sendWelcome } from "../lunora/welcome";
+
+const t = lunoraTest(schema, { events, functions: { "welcome:sendWelcome": sendWelcome } });
+
+await t.mutation(signUp, { name: "Ada" });
+await t.scheduler.runPending();
+```
 
 ### Scheduler
 

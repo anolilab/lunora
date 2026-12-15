@@ -1,0 +1,97 @@
+import type { EventEmitter } from "@lunora/server";
+import { defineEvents, defineListener, defineSchema, defineTable, initLunora, v } from "@lunora/server";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { lunoraTest } from "../src/index";
+import trackHarnesses from "./harness-tracker";
+
+const { action, mutation, query } = initLunora.dataModel().create();
+
+const schema = defineSchema({
+    users: defineTable({ name: v.string() }),
+});
+
+const events = defineEvents({ userSignedUp: v.object({ name: v.string() }) });
+
+/** `ctx.events` is typed by the app's generated server, which this test has none of. */
+const eventsOf = (context: unknown): EventEmitter<typeof events> | undefined => (context as { events?: EventEmitter<typeof events> }).events;
+
+const welcomed: string[] = [];
+
+const sendWelcome = defineListener(events.userSignedUp, {
+    handler: ({ payload }) => {
+        welcomed.push(payload.name);
+    },
+});
+
+const signUp = mutation.input({ fail: v.optional(v.boolean()), name: v.string() }).mutation(async ({ args, ctx }) => {
+    await ctx.db.insert("users", { name: args.name });
+    await eventsOf(ctx)?.emit("userSignedUp", { name: args.name });
+
+    if (args.fail === true) {
+        throw new Error("sign-up rolled back");
+    }
+});
+
+const signUpFromAction = action.input({ name: v.string() }).action(async ({ args, ctx }) => {
+    await eventsOf(ctx)?.emit("userSignedUp", { name: args.name });
+});
+
+const hasEvents = query.query(({ ctx }) => eventsOf(ctx) !== undefined);
+
+const harnesses = trackHarnesses();
+
+const start = (): ReturnType<typeof lunoraTest> => {
+    const t = lunoraTest(schema, { events, functions: { "welcome:sendWelcome": sendWelcome } });
+
+    harnesses.track(t);
+
+    return t;
+};
+
+describe("lunoraTest ctx.events", () => {
+    afterEach(() => {
+        harnesses.closeAll();
+        welcomed.length = 0;
+    });
+
+    it("runs a mutation's listener once the scheduler is advanced", async () => {
+        expect.assertions(2);
+
+        const t = start();
+
+        await t.mutation(signUp, { name: "Ada" });
+
+        expect(welcomed).toStrictEqual([]);
+
+        await t.scheduler.runPending();
+
+        expect(welcomed).toStrictEqual(["Ada"]);
+    });
+
+    it("drops the emit of a mutation that rolls back", async () => {
+        expect.assertions(2);
+
+        const t = start();
+
+        await t.mutation(signUp, { name: "Ada" });
+
+        await expect(t.mutation(signUp, { fail: true, name: "Bob" })).rejects.toThrow("sign-up rolled back");
+
+        await t.scheduler.runPending();
+
+        expect(welcomed).toStrictEqual(["Ada"]);
+    });
+
+    it("schedules an action's emit, and keeps ctx.events off a query", async () => {
+        expect.assertions(2);
+
+        const t = start();
+
+        await t.action(signUpFromAction, { name: "Cy" });
+        await t.scheduler.runPending();
+
+        expect(welcomed).toStrictEqual(["Cy"]);
+        await expect(t.query(hasEvents, {})).resolves.toBe(false);
+    });
+});
