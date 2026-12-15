@@ -400,6 +400,40 @@ describe("withOverlayDocumentationContext", () => {
 
         expect(payload.solution?.body).toContain("https://lunora.sh/docs/errors#not_unique");
     });
+
+    it("renders the link outside a code block the user's fix leaves open", async () => {
+        expect.assertions(2);
+
+        const listeners = new Map<string, Listener>();
+        const sent = Promise.withResolvers<{ solution?: Solution }>();
+        const client = { send: sent.resolve } as unknown as WebSocketClient;
+        const server = {
+            config: { logger: { error: () => undefined, info: () => undefined }, root: "/project" },
+            moduleGraph: { idToModuleMap: new Map() },
+            transformRequest: () => Promise.resolve(null),
+            ws: {
+                on: (event: string, listener: Listener) => {
+                    listeners.set(event, listener);
+                },
+                send: () => undefined,
+            },
+        } as unknown as ViteDevServer;
+        const custom: SolutionFinder = { handle: () => Promise.resolve({ body: "Run:\n\n```sh\npnpm lunora dev" }), name: "custom", priority: 200 };
+        const resolved = resolveOverlayOption({ solutionFinders: [custom] });
+        const overlay = errorOverlayPlugin({ interceptUnhandledRejection: false, solutionFinders: resolved === false ? [] : [...resolved.solutionFinders] });
+
+        (withOverlayDocumentationContext(overlay).configureServer as (server: ViteDevServer) => void)(server);
+        (overlayDocumentationLinkPlugin(["error"]).configureServer as (server: ViteDevServer) => void)(server);
+
+        listeners.get(OVERLAY_DOCS_EVENT)?.({ ...SHARED, docsUrl: "https://lunora.sh/docs/errors#not_unique" }, client);
+        listeners.get(OVERLAY_ERROR_EVENT)?.(SHARED, client);
+
+        const { solution } = await sent.promise;
+        const body = solution?.body ?? "";
+
+        expect(body).toContain('<a href="https://lunora.sh/docs/errors#not_unique">');
+        expect(body.indexOf("<a href=")).toBeGreaterThan(body.indexOf("</pre>"));
+    });
 });
 
 describe("lunoraSolutionFinder docs link", () => {

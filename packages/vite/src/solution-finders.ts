@@ -33,6 +33,38 @@ interface NormalizedError {
     message?: unknown;
 }
 
+/** A fence opener or closer: up to three spaces, then three or more backticks or tildes. */
+const FENCE_MARKER = /^ {0,3}(?:`{3,}|~{3,})/u;
+
+const LINE_BREAK = /\r?\n/u;
+
+/**
+ * Closes a fenced code block the Markdown leaves open. CommonMark ends an unclosed fence at the
+ * end of the input, so text appended after it would render as code rather than as a link.
+ */
+const closeOpenFence = (markdown: string): string => {
+    let open: string | undefined;
+
+    for (const line of markdown.split(LINE_BREAK)) {
+        const [fence = ""] = FENCE_MARKER.exec(line) ?? [];
+        const marker = fence.trimStart();
+        const rest = line.slice(fence.length);
+
+        if (marker === "") {
+            continue;
+        }
+
+        if (open === undefined) {
+            // A backtick fence's info string cannot hold a backtick, so such a line opens nothing.
+            open = marker.startsWith("`") && rest.includes("`") ? undefined : marker;
+        } else if (marker[0] === open[0] && marker.length >= open.length && rest.trim() === "") {
+            open = undefined;
+        }
+    }
+
+    return open === undefined ? markdown : `${markdown}\n${open}`;
+};
+
 /**
  * Appends the docs link of the error the overlay is reporting to whatever fix `finder` returns.
  * The overlay shows only the first finder's answer, so a link left to its own finder would be
@@ -48,7 +80,7 @@ const withDocumentationLink = (finder: SolutionFinder): SolutionFinder => {
             // `header` is named outright because a spread drops a class-based solution's prototype getter.
             return solution === undefined || documentationUrl === undefined
                 ? solution
-                : { body: `${solution.body}\n\n**Docs:** <${documentationUrl}>`, header: solution.header };
+                : { body: `${closeOpenFence(solution.body)}\n\n**Docs:** <${documentationUrl}>`, header: solution.header };
         },
         // Read through rather than copied: a class-based finder's `name` and `priority` can be
         // prototype getters, which a spread drops, and the overlay sorts on `priority`.
