@@ -538,8 +538,8 @@ const defaultExportFunctions = (
  *
  * `listenerCalls` holds the `defineListener` calls this discovery pass already registered.
  * Two export names of one call, in one module or re-exported from another, are one listener:
- * only the first keeps the event, so an emit schedules it once, and the alias stays an
- * ordinary internal action.
+ * only the first is wired to the event, so an emit schedules it once; the alias is marked
+ * so it keeps the payload masking a listener's eager registry entry carries.
  */
 const discoverFileFunctions = (
     source: SourceFile,
@@ -575,11 +575,7 @@ const discoverFileFunctions = (
         }
 
         if (listenerCalls.has(call)) {
-            const alias: FunctionIR = { ...entry };
-
-            delete alias.listener;
-
-            return alias;
+            return { ...entry, listener: { ...entry.listener, alias: true } };
         }
 
         listenerCalls.add(call);

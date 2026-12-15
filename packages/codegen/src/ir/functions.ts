@@ -64,8 +64,11 @@ export interface FunctionIR {
      * A `defineListener` registration: the event it listens to. Such a function is
      * an internal action; emit collects it into the shard's event → listener-path
      * map, which `ctx.events.emit` schedules. Absent on every other function.
+     *
+     * `alias` marks a second export name of a registration already wired: it stays out of
+     * the map, so an emit schedules the registration once, but its payload is still masked.
      */
-    listener?: { event: string };
+    listener?: { alias?: true; event: string };
 
     /**
      * The chain's merged `.meta(...)`, read only for the lazy registry: its stub

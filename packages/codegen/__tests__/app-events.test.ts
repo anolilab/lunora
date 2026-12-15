@@ -414,6 +414,37 @@ describe("app-events fixture", () => {
         expect(generate(workdir).functions).toMatch(/"tokens:onToken": \{ \.\.\.lunora_tokens_\d+\.onToken, sensitiveArgs: \["payload"\] \}/u);
     }, 300_000);
 
+    it("masks the payload under every export name of a listener whose validator a helper returns", () => {
+        expect.assertions(3);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            readFileSync(join(workdir, "lunora", "events.ts"), "utf8")
+                .replace("export default defineEvents({", "const issued = () => v.object({ token: v.string() });\n\nexport default defineEvents({")
+                .replace("defineEvents({", "defineEvents({\n    tokenIssued: issued(),"),
+        );
+        writeFileSync(
+            join(workdir, "lunora", "tokens.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import events from "./events.js";',
+                "",
+                "export const onToken = defineListener(events.tokenIssued, { handler: () => undefined });",
+                "",
+                "export { onToken as onTokenAlias };",
+                "",
+            ].join("\n"),
+        );
+
+        const { functions, shard } = generate(workdir);
+
+        expect(functions).toMatch(/"tokens:onToken": \{ \.\.\.lunora_tokens_\d+\.onToken, sensitiveArgs: \["payload"\] \}/u);
+        expect(functions).toMatch(/"tokens:onTokenAlias": \{ \.\.\.lunora_tokens_\d+\.onTokenAlias, sensitiveArgs: \["payload"\] \}/u);
+        expect(shard).toMatch(/"tokenIssued":\["tokens:onToken(?:Alias)?"\]/u);
+    }, 300_000);
+
     it("installs no compiled parser for an event whose object fields a helper builds", () => {
         expect.assertions(1);
 

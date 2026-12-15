@@ -18,7 +18,7 @@ const collectEventListeners = (functions: ReadonlyArray<FunctionIR>, declaresEve
     const listeners = new Map<string, string[]>();
 
     for (const definition of functions) {
-        if (definition.listener === undefined) {
+        if (definition.listener === undefined || definition.listener.alias === true) {
             continue;
         }
 
