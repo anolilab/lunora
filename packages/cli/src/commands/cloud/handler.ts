@@ -462,7 +462,7 @@ const runEjectCommand = async (
     }
 
     if (result.unsupported.length > 0) {
-        logger.warn(`cloud eject: alchemy.run.ts does not carry: ${result.unsupported.join(", ")} (listed in the README)`);
+        logger.warn(`cloud eject: alchemy.run.ts does not carry these, or carries them with a caveat: ${result.unsupported.join("; ")} (listed in the README)`);
     }
 
     logger.success(`cloud eject: wrote ${String(result.files.length)} files — your deployment keeps serving.`);

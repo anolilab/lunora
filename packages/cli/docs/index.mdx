@@ -1441,8 +1441,9 @@ leads outside the project, or at the file itself, is refused even with `--force`
 missing or does not parse, and, without `--resources-only`, when it has no `main` entry.
 With `--resources-only` the program leaves out the Worker and the queue consumers and
 returns the ids `wrangler.jsonc` records (a D1 `database_id`, a KV `id`), so you paste
-them in and run `lunora deploy` as usual. Every run lists what the program does not
-carry over; `--format json` returns that list as `data.unsupported`. What the full
+them in and run `lunora deploy` as usual. A resources-only run also lists the `account_id` it does not read
+(the account comes from `CLOUDFLARE_ACCOUNT_ID`) and any queue only a consumer names. Every run lists what the program does not
+carry over, or carries with a caveat (an R2 entry with no `bucket_name`, a `tail_consumers` entry with an `environment`, a `vars` entry with a credential-shaped name whose value was copied into the source); `--format json` returns that list as `data.unsupported`. What the full
 program skips of `lunora deploy` is in [Deploying with Alchemy](/docs/concepts/deploying-with-alchemy).
 
 ### `lunora cloud`

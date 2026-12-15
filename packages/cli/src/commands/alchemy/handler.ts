@@ -65,6 +65,15 @@ const realAncestor = (path: string): string => {
     return realpathSync(current);
 };
 
+/** Always said, even when empty: a binding the program drops reaches the Worker as an undefined `env` entry. */
+const reportUnsupported = (logger: Logger, unsupported: ReadonlyArray<string>): void => {
+    if (unsupported.length === 0) {
+        logger.info("alchemy init: nothing from wrangler.jsonc was left out");
+    } else {
+        logger.warn(`alchemy init: not carried over, or carried with a caveat: ${unsupported.join("; ")}`);
+    }
+};
+
 const isWranglerConfig = (cwd: string, target: string): boolean => {
     const wranglerPath = findWranglerFile(cwd);
 
@@ -144,10 +153,7 @@ const runAlchemyInit = (options: AlchemyInitOptions): AlchemyInitResult => {
 
     logger.success(`alchemy init: wrote ${out}${resourcesOnly ? " (resources only)" : ""}`);
 
-    // Always said, even when empty: a binding the program drops reaches the Worker as an undefined `env` entry.
-    logger.info(
-        unsupported.length === 0 ? "alchemy init: nothing from wrangler.jsonc was left out" : `alchemy init: not carried over: ${unsupported.join(", ")}`,
-    );
+    reportUnsupported(logger, unsupported);
     logger.info(
         resourcesOnly
             ? "alchemy init: next, deploy it with Alchemy, paste the ids it returns into wrangler.jsonc, then run `lunora deploy` as usual"

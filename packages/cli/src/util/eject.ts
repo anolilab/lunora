@@ -237,6 +237,10 @@ const rebasePaths = (config: WranglerConfigShape, configDirectory: string): Wran
 const entriesOf = <T extends object>(list: ReadonlyArray<T | null | undefined> | undefined): T[] =>
     Array.isArray(list) ? list.filter((entry): entry is T => isObject(entry)) : [];
 
+/** A blank `bucket_name` names nothing, and the binding is not necessarily a valid bucket name, so the command asks for one. */
+const bucketName = (r2: { binding?: string; bucket_name?: string }): string =>
+    typeof r2.bucket_name === "string" && r2.bucket_name.trim() === "" ? "<bucket name>" : (r2.bucket_name ?? r2.binding ?? "");
+
 /**
  * The resources an account knows by name: the same name in two sections is one resource. A queue that is only a
  * consumer's dead-letter destination still has to exist.
@@ -251,9 +255,7 @@ const namedCommandsFor = (config: WranglerConfigShape): string[] => {
         ...entriesOf(config.d1_databases).map(
             (d1) => `wrangler d1 create ${shellArgument(databaseName(d1.database_name, d1.binding))}${jurisdictionFlag(d1.jurisdiction)}`,
         ),
-        ...entriesOf(config.r2_buckets).map(
-            (r2) => `wrangler r2 bucket create ${shellArgument(r2.bucket_name ?? r2.binding ?? "")}${jurisdictionFlag(r2.jurisdiction)}`,
-        ),
+        ...entriesOf(config.r2_buckets).map((r2) => `wrangler r2 bucket create ${shellArgument(bucketName(r2))}${jurisdictionFlag(r2.jurisdiction)}`),
         ...[...queues].filter((queue): queue is string => queue !== undefined).map((queue) => `wrangler queues create ${shellArgument(queue)}`),
         // The placeholders are quoted so a pasted line is one valid shell command, which wrangler then rejects until it is filled in.
         ...entriesOf(config.vectorize).map(
@@ -295,7 +297,7 @@ const README = (target: EjectTarget, config: WranglerConfigShape, unsupported: R
     const gaps =
         unsupported.length === 0
             ? ""
-            : `\nThe Alchemy program does not carry these sections — bind them by hand, or use the wrangler path:\n\n${unsupported.map((entry) => `- ${entry}`).join("\n")}\n`;
+            : `\nThe Alchemy program does not carry these, or carries them with a caveat — bind them by hand, use the wrangler path for what it cannot carry, and follow each note for the rest:\n\n${unsupported.map((entry) => `- ${entry}`).join("\n")}\n`;
 
     return `# Ejected: ${target.projectSlug}
 

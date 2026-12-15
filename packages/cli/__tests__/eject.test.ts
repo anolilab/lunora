@@ -136,6 +136,17 @@ describe(runEject, () => {
         expect(readme).toContain("alchemy@2.0.0-beta.88");
     });
 
+    it("asks for a bucket name instead of printing a create command with none", async () => {
+        expect.assertions(1);
+
+        const written = new Map<string, string>();
+        const project = { ...PROJECT, r2_buckets: [{ binding: "UPLOADS", bucket_name: "" }] };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        expect(written.get("README.md")).toContain("wrangler r2 bucket create '<bucket name>'");
+    });
+
     it("puts the jurisdiction in the config's database placeholder, top level and per environment", () => {
         expect.assertions(2);
 

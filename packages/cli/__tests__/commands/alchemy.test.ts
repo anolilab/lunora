@@ -18,18 +18,19 @@ const WRANGLER = JSON.stringify({
 
 describe("lunora alchemy init", () => {
     let root: string;
-    const lines: { errors: string[]; infos: string[] } = { errors: [], infos: [] };
+    const lines: { errors: string[]; infos: string[]; warns: string[] } = { errors: [], infos: [], warns: [] };
     const logger: Logger = {
         error: (message) => lines.errors.push(message),
         info: (message) => lines.infos.push(message),
         success: (message) => lines.infos.push(message),
-        warn: (message) => lines.infos.push(message),
+        warn: (message) => lines.warns.push(message),
     };
 
     beforeEach(() => {
         root = mkdtempSync(join(tmpdir(), "lunora-alchemy-init-"));
         lines.errors.length = 0;
         lines.infos.length = 0;
+        lines.warns.length = 0;
     });
 
     afterEach(() => {
@@ -48,7 +49,37 @@ describe("lunora alchemy init", () => {
         expect(program).toContain("Cloudflare.Workers.Worker");
         expect(program).toContain('Cloudflare.D1.Database("DB"');
         expect(result.data?.unsupported).toContain("send_email");
-        expect(lines.infos.join("\n")).toContain("not carried over: send_email");
+        expect(lines.warns.join("\n")).toContain("not carried over, or carried with a caveat: send_email");
+    });
+
+    it("warns about a credential-named var and an unnamed R2 bucket instead of passing them off as chosen", () => {
+        expect.assertions(3);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({ main: "lunora/server.ts", name: "app", r2_buckets: [{ binding: "FILES" }], vars: { SESSION_SECRET: "hunter2" } }),
+            "utf8",
+        );
+
+        const result = runAlchemyInit({ cwd: root, logger });
+        const output = lines.warns.join("\n");
+
+        expect(result.data?.unsupported).toHaveLength(2);
+        expect(output).toContain(`vars "SESSION_SECRET"`);
+        expect([...lines.infos, ...lines.warns, ...lines.errors].join("\n")).not.toContain("hunter2");
+    });
+
+    it("does not say nothing was left out when a resources-only program omits the account and a consumer-only queue", () => {
+        expect.assertions(3);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ account_id: "acct-1", name: "app", queues: { consumers: [{ queue: "inbox" }] } }), "utf8");
+
+        const result = runAlchemyInit({ cwd: root, logger, resourcesOnly: true });
+        const output = lines.warns.join("\n");
+
+        expect(result.data?.unsupported).toHaveLength(2);
+        expect(lines.infos.join("\n")).not.toContain("nothing from wrangler.jsonc was left out");
+        expect(output).toContain("CLOUDFLARE_ACCOUNT_ID");
     });
 
     it("writes the resources only, with the ids to paste back and no Worker", () => {
