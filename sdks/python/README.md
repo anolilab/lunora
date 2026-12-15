@@ -147,6 +147,8 @@ whose write raises may still have reached the shard, so the topic counts as left
 listener on it writes the join again. A join whose write raises may have reached the shard too:
 the call raises without a room, and the topic's leave is written once no listener is left on it;
 if that leave raises as well, the next frame written on the same socket writes it again first.
+On a socket nothing else is written on, `retry_due_subscriptions()` writes it at a deadline
+`next_subscription_retry_at()` reports.
 
 ## Optimistic updates and offline writes
 

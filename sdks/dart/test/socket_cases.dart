@@ -609,6 +609,26 @@ void caseJoinSupersedesAnOwedLeave() {
   );
 }
 
+/// A drain writes only what its own frames need: what it leaves owed is still due at the deadline that
+/// came due during it, not a fresh ack window later.
+void caseOwedFlushDueDuringADrainKeepsItsDeadline() {
+  final written = <Map<String, Object?>>[];
+  int? due;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (frame['type'] == 'whisper' && due == null) {
+      // The leave ahead of this frame threw again, so it is owed, and its deadline comes due mid-drain.
+      due = client.nextSubscriptionRetryAt;
+      client.retryDueSubscriptions(nowMs: due);
+    }
+  });
+
+  client.whisper('typing', 'hi');
+  written.clear();
+  client.retryDueSubscriptions(nowMs: due);
+
+  equals(canonical(written), canonical(<Object?>[LunoraClient.buildWhisperUnsubscribeFrame('cursors')]), 'the owed leave goes out at that deadline');
+}
+
 /// A join made by the sender while the owed leave is written follows that leave.
 void caseJoinMadeWhileAnOwedLeaveIsWrittenFollowsIt() {
   final written = <Map<String, Object?>>[];
@@ -1003,6 +1023,445 @@ void caseResendBehindAnOwedLeaveKeepsItsCursor() {
   equals(replays[1], replays[0], 'the next replay resumes from the same cursor');
 }
 
+/// A replay that throws after an old-stream frame was dropped while it was held leaves its query
+/// frozen, so a later settled cannot move the cursor past the dropped change.
+void caseReplayThatThrowsAfterAnOldStreamFrameWasDroppedKeepsItsQueryFrozen() {
+  final written = <Map<String, Object?>>[];
+  var armed = false;
+  var raised = false;
+  Object? id;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (!armed) {
+      return;
+    }
+
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      // Dropped: the replay waits behind this leave.
+      client.handleFrame(jsonEncode(<String, Object?>{
+        'cursor': 7,
+        'delta': ['older'],
+        'id': id,
+        'type': 'delta'
+      }));
+    } else if (frame['type'] == 'subscribe' && !raised) {
+      raised = true;
+      // Answered by the old stream before the write fails: it must not move the cursor either.
+      client.handleFrame(jsonEncode(<String, Object?>{'cursor': 9, 'id': id, 'type': 'settled'}));
+      throw StateError('subscribe failed');
+    }
+  })
+    ..subscribe('messages:list', args: <String, Object?>{}, onData: (_) {});
+  id = written.firstWhere((frame) => frame['type'] == 'subscribe')['id'];
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'cursor': 5,
+    'data': ['seed'],
+    'id': id,
+    'type': 'data'
+  }));
+  written.clear();
+  armed = true;
+
+  try {
+    client.resendSubscriptions();
+  } on StateError {
+    // The replay's own failure.
+  }
+  armed = false;
+  client
+    ..handleFrame(jsonEncode(<String, Object?>{'cursor': 10, 'id': id, 'type': 'settled'}))
+    ..resendSubscriptions();
+
+  final replays = written.where((frame) => frame['type'] == 'subscribe').toList();
+  equals((replays[1]['query']! as Map<String, Object?>)['sinceSeq'], null, 'the next replay asks for a snapshot, not a resume past the dropped change');
+}
+
+/// A replay that throws after an old-stream delta was applied during its write keeps that delta with
+/// its cursor, which a mutation's confirmation is checked against, and asks for a snapshot next.
+void caseReplayThatThrowsAfterAnOldStreamDeltaAppliedAsksForASnapshot() {
+  final written = <Map<String, Object?>>[];
+  var armed = false;
+  var raised = false;
+  Object? id;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (!armed) {
+      return;
+    }
+
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      // Dropped: the replay waits behind this leave.
+      client.handleFrame(jsonEncode(<String, Object?>{
+        'cursor': 7,
+        'delta': ['older'],
+        'id': id,
+        'type': 'delta'
+      }));
+    } else if (frame['type'] == 'subscribe' && !raised) {
+      raised = true;
+      // Applied by the old stream before the write fails.
+      client.handleFrame(jsonEncode(<String, Object?>{
+        'cursor': 9,
+        'delta': ['newer'],
+        'id': id,
+        'type': 'delta'
+      }));
+      throw StateError('subscribe failed');
+    }
+  })
+    ..subscribe('messages:list', args: <String, Object?>{}, onData: (_) {});
+  id = written.firstWhere((frame) => frame['type'] == 'subscribe')['id'];
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'cursor': 5,
+    'data': ['seed'],
+    'id': id,
+    'type': 'data'
+  }));
+  written.clear();
+  armed = true;
+
+  try {
+    client.resendSubscriptions();
+  } on StateError {
+    // The replay's own failure.
+  }
+  armed = false;
+  client.resendSubscriptions();
+
+  final replays = written.where((frame) => frame['type'] == 'subscribe').toList();
+  equals((replays[1]['query']! as Map<String, Object?>)['sinceSeq'], null, 'the next replay asks for a snapshot');
+}
+
+/// A held replay whose owed write changes the identity, then hears the old stream, resumes from
+/// nothing when it throws: the dropped frame does not bring the previous identity's position back.
+void caseHeldReplayThatThrowsAfterAnIdentityChangeIsRebuiltCold() {
+  final written = <Map<String, Object?>>[];
+  var armed = false;
+  Object? id;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (!armed) {
+      return;
+    }
+
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      client
+        ..authSubject = 'bob'
+        // The old stream, dropped while the replay waits behind this leave.
+        ..handleFrame(jsonEncode(<String, Object?>{
+          'cursor': 7,
+          'delta': ['older'],
+          'epoch': 'e1',
+          'id': id,
+          'type': 'delta'
+        }));
+    } else if (frame['type'] == 'subscribe') {
+      armed = false;
+      throw StateError('subscribe failed');
+    }
+  })
+    ..authSubject = 'alice'
+    ..subscribe('messages:list', args: <String, Object?>{}, onData: (_) {});
+  id = written.firstWhere((frame) => frame['type'] == 'subscribe')['id'];
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'cursor': 5,
+    'data': ['seed'],
+    'epoch': 'e1',
+    'id': id,
+    'type': 'data'
+  }));
+  written.clear();
+  armed = true;
+
+  try {
+    client.resendSubscriptions();
+  } on StateError {
+    // The replay's own failure.
+  }
+  client.resendSubscriptions();
+
+  final query = written.lastWhere((frame) => frame['type'] == 'subscribe')['query']! as Map<String, Object?>;
+  equals(query['sinceSeq'], null, "the new identity's replay resumes from nothing");
+  equals(query['sinceEpoch'], null, 'nor from its epoch');
+}
+
+/// A replay that throws after a snapshot reached its query keeps that snapshot: the snapshot already
+/// holds the change the query lacked, so the cursor is not rolled back under it.
+void caseReplayThatThrowsAfterASnapshotKeepsTheSnapshotsCursor() {
+  final written = <Map<String, Object?>>[];
+  var armed = false;
+  var raised = false;
+  Object? id;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (!armed) {
+      return;
+    }
+
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      // Dropped: the replay waits behind this leave.
+      client.handleFrame(jsonEncode(<String, Object?>{
+        'cursor': 7,
+        'delta': ['older'],
+        'id': id,
+        'type': 'delta'
+      }));
+    } else if (frame['type'] == 'subscribe' && !raised) {
+      raised = true;
+      client.handleFrame(jsonEncode(<String, Object?>{
+        'cursor': 9,
+        'data': ['new'],
+        'id': id,
+        'type': 'data'
+      }));
+      throw StateError('subscribe failed');
+    }
+  })
+    ..subscribe('messages:list', args: <String, Object?>{}, onData: (_) {});
+  id = written.firstWhere((frame) => frame['type'] == 'subscribe')['id'];
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'cursor': 5,
+    'data': ['seed'],
+    'id': id,
+    'type': 'data'
+  }));
+  written.clear();
+  armed = true;
+
+  try {
+    client.resendSubscriptions();
+  } on StateError {
+    // The replay's own failure.
+  }
+  armed = false;
+  client
+    ..handleFrame(jsonEncode(<String, Object?>{'cursor': 10, 'id': id, 'type': 'settled'}))
+    ..resendSubscriptions();
+
+  final replays = written.where((frame) => frame['type'] == 'subscribe').toList();
+  equals((replays[1]['query']! as Map<String, Object?>)['sinceSeq'], 10, 'the query moves on from the snapshot');
+}
+
+/// A replay that throws after the identity changed resumes from nothing: the previous identity's
+/// position is not restored.
+void caseReplayThatThrowsAfterAnIdentityChangeIsRebuiltCold() {
+  final written = <Map<String, Object?>>[];
+  var armed = false;
+  var raised = false;
+  Object? id;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (!armed) {
+      return;
+    }
+
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      // Dropped: the replay waits behind this leave.
+      client.handleFrame(jsonEncode(<String, Object?>{
+        'cursor': 7,
+        'delta': ['older'],
+        'id': id,
+        'type': 'delta'
+      }));
+    } else if (frame['type'] == 'subscribe' && !raised) {
+      raised = true;
+      client.authSubject = 'bob';
+      throw StateError('subscribe failed');
+    }
+  })
+    ..authSubject = 'alice'
+    ..subscribe('messages:list', args: <String, Object?>{}, onData: (_) {});
+  id = written.firstWhere((frame) => frame['type'] == 'subscribe')['id'];
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'cursor': 5,
+    'data': ['seed'],
+    'id': id,
+    'type': 'data'
+  }));
+  written.clear();
+  armed = true;
+
+  try {
+    client.resendSubscriptions();
+  } on StateError {
+    // The replay's own failure.
+  }
+  armed = false;
+  client.resendSubscriptions();
+
+  final replays = written.where((frame) => frame['type'] == 'subscribe').toList();
+  equals((replays[1]['query']! as Map<String, Object?>)['sinceSeq'], null, "the next replay does not resume the old identity's position");
+}
+
+/// The same for a replay queued behind the owed leave.
+void caseQueuedReplayThatThrowsAfterAnOldStreamFrameWasDroppedKeepsItsQueryFrozen() {
+  final written = <Map<String, Object?>>[];
+  var armed = false;
+  var raised = false;
+  Object? id;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (!armed) {
+      return;
+    }
+
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      // Dropped: the replay is queued behind this leave.
+      client
+        ..resendSubscriptions()
+        ..handleFrame(jsonEncode(<String, Object?>{
+          'cursor': 7,
+          'delta': ['older'],
+          'id': id,
+          'type': 'delta'
+        }));
+    } else if (frame['type'] == 'subscribe' && !raised) {
+      raised = true;
+      // Answered by the old stream before the write fails: it must not move the cursor either.
+      client.handleFrame(jsonEncode(<String, Object?>{'cursor': 9, 'id': id, 'type': 'settled'}));
+      throw StateError('subscribe failed');
+    }
+  })
+    ..subscribe('messages:list', args: <String, Object?>{}, onData: (_) {});
+  id = written.firstWhere((frame) => frame['type'] == 'subscribe')['id'];
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'cursor': 5,
+    'data': ['seed'],
+    'id': id,
+    'type': 'data'
+  }));
+  armed = true;
+  client.whisper('typing', 'hi');
+  armed = false;
+  client.handleFrame(jsonEncode(<String, Object?>{'cursor': 10, 'id': id, 'type': 'settled'}));
+
+  final deadline = client.nextSubscriptionRetryAt;
+  written.clear();
+  client.retryDueSubscriptions(nowMs: deadline);
+
+  final replay = written.firstWhere((frame) => frame['type'] == 'subscribe');
+  equals((replay['query']! as Map<String, Object?>)['sinceSeq'], null, 'the next replay asks for a snapshot, not a resume past the dropped change');
+}
+
+/// A replay that throws after its cleanup dropped an old-stream frame is written at its own retry
+/// deadline: nothing else pumps the line on a socket that stays open.
+void caseReplayThatThrowsAfterItsCleanupDroppedAFrameIsWrittenAtTheRetryDeadline() {
+  final written = <Map<String, Object?>>[];
+  var armed = false;
+  var raised = false;
+  Object? id;
+  final client = _owingUnsubscribeClient(
+    written,
+    leaveFailures: 3,
+    before: (client) => client.subscribe('messages:list', args: <String, Object?>{}, onData: (_) {}),
+    onWrite: (client, frame) {
+      if (!armed) {
+        return;
+      }
+
+      final query = frame['query'];
+
+      if (frame['type'] == 'unsubscribe') {
+        // Dropped: the replay waits behind this unsubscribe.
+        client.handleFrame(jsonEncode(<String, Object?>{
+          'cursor': 7,
+          'delta': ['older'],
+          'id': id,
+          'type': 'delta'
+        }));
+      } else if (frame['type'] == 'subscribe' && query is Map && query.containsKey('sinceSeq') && !raised) {
+        raised = true;
+        throw StateError('subscribe failed');
+      }
+    },
+  );
+
+  id = 'sub_1';
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'cursor': 5,
+    'data': ['seed'],
+    'id': id,
+    'type': 'data'
+  }));
+  armed = true;
+
+  try {
+    client.resendSubscriptions();
+  } on StateError {
+    // The replay's own failure.
+  }
+
+  check(raised, 'the replay threw');
+
+  final deadline = client.nextSubscriptionRetryAt;
+
+  check(deadline != null, 'the failed replay has a retry deadline of its own');
+  written.clear();
+  client.retryDueSubscriptions(nowMs: deadline);
+
+  final replays = written.where((frame) => frame['type'] == 'subscribe').map((frame) => (frame['query']! as Map<String, Object?>)['sinceSeq']);
+
+  equals(replays.join(','), '5', 'the replay goes out at its deadline, from before the dropped change');
+}
+
+/// While a replay waits behind an owed leave, the old stream's data, delta, resume and settled frames
+/// leave its base and cursor alone; the replay's own answer, handled before its write returns, applies.
+void caseOldStreamFramesLeaveAReplayHeldBehindAnOwedLeaveAlone() {
+  final written = <Map<String, Object?>>[];
+  final seen = <Object?>[];
+  var armed = false;
+  Object? id;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (!armed) {
+      return;
+    }
+
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      for (final old in <Map<String, Object?>>[
+        {
+          'cursor': 7,
+          'data': ['old'],
+          'type': 'data'
+        },
+        {
+          'cursor': 8,
+          'delta': ['older'],
+          'type': 'delta'
+        },
+        {'cursor': 9, 'type': 'resume'},
+        {'cursor': 10, 'type': 'settled'},
+      ]) {
+        client.handleFrame(jsonEncode(<String, Object?>{...old, 'id': id}));
+      }
+    } else if (frame['type'] == 'subscribe') {
+      client.handleFrame(jsonEncode(<String, Object?>{
+        'cursor': 20,
+        'data': ['new'],
+        'id': id,
+        'type': 'data'
+      }));
+    }
+  })
+    ..subscribe('messages:list', args: <String, Object?>{}, onData: seen.add);
+  id = written.firstWhere((frame) => frame['type'] == 'subscribe')['id'];
+  client.handleFrame(jsonEncode(<String, Object?>{
+    'cursor': 5,
+    'data': ['seed'],
+    'id': id,
+    'type': 'data'
+  }));
+  seen.clear();
+  written.clear();
+  armed = true;
+
+  client.resendSubscriptions();
+
+  equals(jsonEncode(seen), '[["new"]]', "only the replay's own answer is delivered");
+  final replay = written.firstWhere((frame) => frame['type'] == 'subscribe');
+  equals((replay['query']! as Map<String, Object?>)['sinceSeq'], 5, 'the replay resumes from the cursor it was built with');
+
+  final next = <Map<String, Object?>>[];
+  client
+    ..attachSocket(next.add)
+    ..resendSubscriptions();
+  final resumed = next.firstWhere((frame) => frame['type'] == 'subscribe');
+  equals((resumed['query']! as Map<String, Object?>)['sinceSeq'], 20, "the replay's answer moved the cursor");
+}
+
 /// A frame of the old stream does not free the slot of a replay still queued behind an owed leave.
 void caseFrameForAQueuedResendKeepsItsSlot() {
   final written = <Map<String, Object?>>[];
@@ -1094,6 +1553,270 @@ void caseDrainWritesAnOwedUnsubscribeBeforeAQueuedSubscribe() {
   client.whisper('typing', 'hi');
 
   equals(written.map((frame) => frame['type']).join(','), 'whisper_unsubscribe,whisper,unsubscribe,unsubscribe,subscribe', 'the owed unsubscribe goes first');
+}
+
+/// A paced re-subscribe queued behind an owed leave stays frozen while an owed unsubscribe goes out
+/// ahead of it, so an old delta handled meanwhile cannot move its cursor past the dropped change.
+void caseQueuedResendStaysFrozenWhileAnOwedUnsubscribeGoesAhead() {
+  final testCase = objectList(fixture('ws-frames.json')['pageDeltaPoisonCases']).first;
+  final steps = objectList(testCase['steps']);
+  final later = jsonEncode(steps[1]['frame']);
+  final written = <Map<String, Object?>>[];
+  final closes = <LunoraUnsubscribe>[];
+  final seen = <Object?>[];
+  var armed = false;
+  var unsubscribes = 0;
+  // The leave throws again on both subscribes, so it is still owed when the whisper goes out.
+  final client = _owingClient(written, leaveFailures: 3, onWrite: (client, frame) {
+    if (armed && frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      closes.removeLast()();
+      client.resendSubscriptions();
+    } else if (armed && frame['type'] == 'unsubscribe' && ++unsubscribes == 1) {
+      throw StateError('unsubscribe failed');
+    } else if (armed && frame['type'] == 'unsubscribe') {
+      client.handleFrame(later);
+    }
+  });
+
+  client
+    ..subscribe('messages:list', args: <String, Object?>{}, onData: seen.add)
+    ..handleFrame(jsonEncode(testCase['seedFrame']))
+    ..handleFrame(jsonEncode(steps[0]['frame']));
+  closes.add(client.subscribe('messages:other', args: <String, Object?>{}, onData: (_) {}));
+  armed = true;
+  seen.clear();
+  client.whisper('typing', 'hi');
+
+  equals(unsubscribes, 2, 'the unsubscribe threw in the queue and went out again ahead of the replay');
+  equals(seen.length, 0, 'the cursor stays frozen while the owed unsubscribe goes out ahead of the queued replay');
+}
+
+/// A client owing the unsubscribe of a query closed while a whisper's owed leave was written, whose
+/// queued write threw; no whisper leave is owed after it. [before] runs first, and each frame it writes
+/// needs one more leave failure, so the leave is still owed when the whisper goes out.
+LunoraClient _owingUnsubscribeClient(
+  List<Map<String, Object?>> written, {
+  int leaveFailures = 2,
+  void Function(LunoraClient)? before,
+  void Function(LunoraClient, Map<String, Object?>)? onWrite,
+}) {
+  final closes = <LunoraUnsubscribe>[];
+  var raised = false;
+  final client = _owingClient(written, leaveFailures: leaveFailures, onWrite: (client, frame) {
+    if (frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors' && closes.isNotEmpty) {
+      closes.removeLast()();
+    } else if (frame['type'] == 'unsubscribe' && !raised) {
+      raised = true;
+      throw StateError('unsubscribe failed');
+    } else {
+      onWrite?.call(client, frame);
+    }
+  });
+
+  before?.call(client);
+  closes.add(client.subscribe('messages:gone', args: <String, Object?>{}, onData: (_) {}));
+  client.whisper('typing', 'hi');
+  check(raised, 'the queued unsubscribe threw');
+  written.clear();
+
+  return client;
+}
+
+/// A paced re-subscribe written behind an owed unsubscribe stays frozen until it goes out.
+void caseResendBehindAnOwedUnsubscribeStaysFrozen() {
+  final testCase = objectList(fixture('ws-frames.json')['pageDeltaPoisonCases']).first;
+  final steps = objectList(testCase['steps']);
+  final later = jsonEncode(steps[1]['frame']);
+  final written = <Map<String, Object?>>[];
+  final seen = <Object?>[];
+  var armed = false;
+  final client = _owingUnsubscribeClient(
+    written,
+    leaveFailures: 3,
+    before: (client) => client
+      ..subscribe('messages:list', args: <String, Object?>{}, onData: seen.add)
+      ..handleFrame(jsonEncode(testCase['seedFrame']))
+      ..handleFrame(jsonEncode(steps[0]['frame'])),
+    onWrite: (client, frame) {
+      if (armed && frame['type'] == 'unsubscribe') {
+        client.handleFrame(later);
+      }
+    },
+  );
+
+  armed = true;
+  seen.clear();
+  client.resendSubscriptions();
+
+  equals(seen.length, 0, 'the cursor stays frozen until the replay is out');
+}
+
+/// An owed unsubscribe goes out at the retry deadline it reports, on a socket nothing else is written on.
+void caseOwedUnsubscribeGoesOutAtItsRetryDeadline() {
+  final written = <Map<String, Object?>>[];
+  final client = _owingUnsubscribeClient(written);
+
+  final deadline = client.nextSubscriptionRetryAt;
+  check(deadline != null, 'an owed frame has a deadline');
+  client.retryDueSubscriptions(nowMs: deadline! - 1);
+  equals(written.length, 0, 'not before it');
+  client.retryDueSubscriptions(nowMs: deadline);
+
+  equals(written.map((frame) => frame['type']).join(','), 'unsubscribe', 'the owed unsubscribe went out');
+  check(client.nextSubscriptionRetryAt == null, 'nothing is owed any more');
+}
+
+/// An owed leave that throws at its retry deadline is owed again, and goes out at the next.
+void caseOwedLeaveThatThrowsAtItsRetryDeadlineIsTriedAgain() {
+  final written = <Map<String, Object?>>[];
+  final client = _owingClient(written, leaveFailures: 2);
+
+  client.retryDueSubscriptions(nowMs: client.nextSubscriptionRetryAt);
+  equals(written.map((frame) => frame['type']).join(','), 'whisper_unsubscribe', 'the leave was tried');
+  final next = client.nextSubscriptionRetryAt;
+  check(next != null, 'it threw, so it is owed again');
+  client.retryDueSubscriptions(nowMs: next);
+
+  equals(written.map((frame) => frame['type']).join(','), 'whisper_unsubscribe,whisper_unsubscribe', 'it went out at the next');
+  check(client.nextSubscriptionRetryAt == null, 'nothing is owed any more');
+}
+
+/// A frame of the old stream does not free the slot of a queued replay whose write threw, so it does not
+/// send the replay early: it is back in line, and the slot's deadline is its retry.
+void caseFrameForAQueuedResendThatThrewKeepsItsSlot() {
+  final written = <Map<String, Object?>>[];
+  var armed = false;
+  var raised = false;
+  final client = _owingClient(written, leaveFailures: 2, onWrite: (client, frame) {
+    if (armed && frame['type'] == 'whisper_unsubscribe' && frame['topic'] == 'cursors') {
+      client.resendSubscriptions();
+    } else if (armed && frame['type'] == 'subscribe' && !raised) {
+      raised = true;
+      throw StateError('subscribe failed');
+    }
+  })
+    ..subscribe('messages:list', args: <String, Object?>{}, onData: (_) {});
+  final id = written.firstWhere((frame) => frame['type'] == 'subscribe')['id'];
+  armed = true;
+  client.whisper('typing', 'hi');
+
+  written.clear();
+  client.handleFrame(jsonEncode(<String, Object?>{'id': id, 'type': 'ack'}));
+
+  equals(written.map((frame) => frame['type']).join(','), '', 'the replay waits for its retry deadline, not the old stream');
+}
+
+/// An owed write that attaches a replacement socket ends the retry run that flushed it: a hint already
+/// due on the replacement stays pending for the replacement's own run.
+void caseOwedFlushThatReplacesTheSocketLeavesTheReplacementsRetry() {
+  final written = <Map<String, Object?>>[];
+  final replacement = <Map<String, Object?>>[];
+  final client = _owingUnsubscribeClient(written, onWrite: (client, frame) {
+    if (frame['type'] == 'unsubscribe' && replacement.isEmpty) {
+      final handle = client.attachSocket(replacement.add);
+      client.subscribe('messages:list', args: <String, Object?>{}, onData: (_) {});
+      final id = replacement.firstWhere((sent) => sent['type'] == 'subscribe')['id'];
+      handle(jsonEncode(<String, Object?>{
+        'id': id,
+        'type': 'error',
+        'error': <String, Object?>{'code': 'SUBSCRIPTION_REFRESH_FAILED', 'message': 'refresh failed', 'retryAfterMs': 0},
+      }));
+    }
+  });
+
+  client.retryDueSubscriptions(nowMs: client.nextSubscriptionRetryAt);
+  final due = client.nextSubscriptionRetryAt;
+  check(due != null, "the replacement's retry is still pending");
+  replacement.clear();
+  equals(client.retryDueSubscriptions(nowMs: due), 1, 'the replacement retries its query');
+  equals(replacement.map((frame) => frame['type']).join(','), 'subscribe', 'on the replacement');
+}
+
+/// An owed frame a later frame pays takes its deadline with it: a frame owed after it, before the
+/// deadline is read again, waits a whole ack window rather than going out at the old deadline.
+void caseOwedFramePaidByALaterFrameTakesItsDeadlineWithIt() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final written = <Map<String, Object?>>[];
+  final failures = <String, int>{};
+
+  client.attachSocket((frame) {
+    written.add(frame);
+
+    final type = frame['type']! as String;
+
+    if ((failures[type] ?? 0) > 0) {
+      failures[type] = failures[type]! - 1;
+      throw StateError('$type failed');
+    }
+  });
+
+  void owe(String topic) {
+    failures
+      ..['whisper_subscribe'] = 1
+      ..['whisper_unsubscribe'] = 1;
+
+    try {
+      client.whisperSubscribe(topic, (_) {});
+    } on StateError {
+      // The join and its corrective leave threw, so the leave is owed.
+    }
+  }
+
+  owe('cursors');
+  final armed = client.nextSubscriptionRetryAt;
+  check(armed != null, 'the owed leave has a deadline');
+  written.clear();
+  client.whisper('typing', 'hi');
+  equals(written.map((frame) => frame['type']).join(','), 'whisper_unsubscribe,whisper', 'the whisper paid the owed leave');
+  owe('room:b');
+  written.clear();
+
+  client.retryDueSubscriptions(nowMs: armed);
+
+  equals(written.map((frame) => frame['type']).join(','), '', 'a frame owed after the last one was paid waits a whole ack window');
+}
+
+/// A replacement socket's owed frames wait a whole ack window: the deadline armed on the old socket is
+/// not carried over.
+void caseOwedFrameOnAReplacementSocketGetsAFreshDeadline() {
+  final client = LunoraClient(url: 'https://app.example', clientId: 'client-test');
+  final failures = <String, int>{};
+
+  void sender(Map<String, Object?> frame) {
+    final type = frame['type']! as String;
+
+    if ((failures[type] ?? 0) > 0) {
+      failures[type] = failures[type]! - 1;
+      throw StateError('$type failed');
+    }
+  }
+
+  void owe(String topic) {
+    failures
+      ..['whisper_subscribe'] = 1
+      ..['whisper_unsubscribe'] = 1;
+
+    try {
+      client.whisperSubscribe(topic, (_) {});
+    } on StateError {
+      // The join and its corrective leave threw, so the leave is owed.
+    }
+  }
+
+  client.attachSocket(sender);
+  owe('cursors');
+  final stale = client.nextSubscriptionRetryAt;
+  check(stale != null, 'the owed leave has a deadline');
+
+  // Past the millisecond the old deadline was armed in, so a fresh one is later than it.
+  final armedAt = client.retryClockMs;
+  while (client.retryClockMs == armedAt) {}
+
+  client.attachSocket(sender);
+  owe('room:b');
+  final fresh = client.nextSubscriptionRetryAt;
+
+  check(fresh != null && fresh > stale!, 'the replacement waits its own ack window, $fresh after $stale');
 }
 
 /// A queued join's failure reaches no listener once an earlier listener's onError replaced the socket.

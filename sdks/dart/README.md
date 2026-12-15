@@ -106,7 +106,9 @@ the shard, so the topic counts as left and the next listener on it writes the
 join again. A join whose write throws may have reached the shard too: the call
 throws without a handle, and the topic's leave is written once no listener is
 left on it; if that leave throws as well, the next frame written on the same
-socket writes it again first.
+socket writes it again first. On a socket nothing else is written on,
+`retryDueSubscriptions()` writes it at a deadline `nextSubscriptionRetryAt`
+reports.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type). Each socket open sends the `connect` frame

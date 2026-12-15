@@ -98,6 +98,10 @@ class _Subscription implements OptimisticTarget {
   /// position past the dropped change. A `data` frame or a resend clears it.
   bool poisoned = false;
 
+  /// Set when a failed replay leaves [serverBase] and [cursor] past a dropped change: the next replay
+  /// asks for a snapshot rather than resuming. A `data` frame clears it.
+  bool snapshotOwed = false;
+
   /// The payload a run of `more` deltas has built so far, merged onto [serverBase]
   /// and not yet published. Null when no run is held; a merged payload is never
   /// null, so presence needs no flag. Held frames move neither the cursor nor the
@@ -204,6 +208,9 @@ class LunoraClient {
       return;
     }
 
+    // A replay of the previous identity that fails resumes from nothing: its query is rebuilt cold.
+    _pacedResends.updateAll((_, paced) => (frame: paced.frame, wasPoisoned: false));
+
     for (final entry in _subscriptions.values) {
       // A cached base belongs to the previous identity; a row change must not merge into it.
       entry
@@ -276,6 +283,16 @@ class LunoraClient {
   /// Query and shape unsubscribes, by id, that threw while queued behind an owed whisper leave. Their
   /// closes had returned, so each frame written on the socket writes the oldest one first.
   final Map<String, Map<String, Object?>> _owedUnsubscribes = <String, Map<String, Object?>>{};
+
+  /// When [retryDueSubscriptions] writes what is owed on a socket no frame has carried it on, on
+  /// [_retryClock].
+  int? _owedFlushAt;
+
+  /// Whether a [retryDueSubscriptions] call is writing what is owed.
+  var _owedFlushing = false;
+
+  /// The attached socket's writer state, which [retryDueSubscriptions] writes owed frames through.
+  _Attachment? _attachment;
   final Map<String, _Subscription> _subscriptions = <String, _Subscription>{};
 
   /// The live-query retry hint's deadline per query subscription id, in milliseconds on [_retryClock].
@@ -339,6 +356,8 @@ class LunoraClient {
     // The server dropped the old socket's memberships with it.
     _owedWhisperLeaves.clear();
     _owedUnsubscribes.clear();
+    _owedFlushAt = null;
+    _attachment = null;
     final attachGeneration = ++_attachGeneration;
     String? handle(String raw) => _handleFrame(raw, attachGeneration);
 
@@ -372,7 +391,7 @@ class LunoraClient {
       return handle;
     }
 
-    final attachment = _Attachment(sender, attachGeneration);
+    final attachment = _attachment = _Attachment(sender, attachGeneration);
 
     _send = (frame) => _writeFrame(attachment, frame);
     _socketGeneration = credential;
@@ -406,6 +425,8 @@ class LunoraClient {
     _whisperRefusals.clear();
     _owedWhisperLeaves.clear();
     _owedUnsubscribes.clear();
+    _owedFlushAt = null;
+    _attachment = null;
 
     if (code == 4001) {
       _notifyTokenExpired();
@@ -574,6 +595,8 @@ class LunoraClient {
     _send = null;
     _owedWhisperLeaves.clear();
     _owedUnsubscribes.clear();
+    _owedFlushAt = null;
+    _attachment = null;
     _subscriptions.clear();
     _pendingRetries.clear();
     _clearResubscribes();
@@ -986,7 +1009,9 @@ class LunoraClient {
       // Built before any state moves: args the caller mutated into something the wire cannot
       // carry are skipped, rather than stalling the queue behind them.
       try {
-        frame = buildSubscribeFrame(id, entry.functionPath, entry.args, sinceSeq: entry.cursor, sinceEpoch: entry.epoch);
+        frame = entry.snapshotOwed
+            ? buildSubscribeFrame(id, entry.functionPath, entry.args)
+            : buildSubscribeFrame(id, entry.functionPath, entry.args, sinceSeq: entry.cursor, sinceEpoch: entry.epoch);
       } on WireFormatException {
         continue;
       }
@@ -1049,11 +1074,18 @@ class LunoraClient {
           sender(item.frame);
         } on Object {
           if (!_closed && generation == _attachGeneration) {
-            if (item.wasPoisoned) {
-              item.entry.poisoned = true;
+            final paced = _pacedResends[item.id];
+
+            // Poisoned when claimed, or a frame of the old stream was dropped while the replay was held
+            // (see handleFrame), and neither a snapshot nor an identity change since has superseded the
+            // change the query lacks.
+            if (paced != null && identical(paced.frame, item.frame) && paced.wasPoisoned) {
+              _refreeze(item.entry, item.frame);
             }
 
-            _resubscribeSlots.remove(item.id);
+            // Held one more ack window rather than freed: nothing else pumps the line on a socket that
+            // stays open, and the slot's deadline is the retry [nextSubscriptionRetryAt] reports.
+            _resubscribeSlots[item.id] = _retryClock.elapsedMilliseconds + resubscribeAckTimeoutMs;
 
             if (identical(_subscriptions[item.id], item.entry)) {
               _resubscribeQueue.insert(0, item.id);
@@ -1097,15 +1129,48 @@ class LunoraClient {
   /// It also frees each slot of [resendSubscriptions]' pacing that has gone unanswered past its
   /// deadline, and sends (and counts) the queued re-subscribes that then fit. Those keep their
   /// resume cursor.
+  ///
+  /// Past the deadline [nextSubscriptionRetryAt] reports for them, it writes (without counting) the
+  /// unsubscribes and whisper leaves owed because their write threw, which otherwise wait for the
+  /// next frame written on the socket.
   int retryDueSubscriptions({int? nowMs}) {
     final sender = _send;
 
-    if (sender == null) {
+    // A call made from the sender of one writing what is owed returns at once: the replies that write
+    // hears decide the due retries.
+    if (sender == null || _owedFlushing) {
       return 0;
     }
 
     final now = nowMs ?? _retryClock.elapsedMilliseconds;
     final generation = _attachGeneration;
+    final owed = _attachment;
+
+    final dueAt = _owedFlushAt;
+
+    if (dueAt != null && dueAt <= now && owed != null) {
+      _owedFlushAt = null;
+      _owedFlushing = true;
+
+      final bool flushed;
+
+      try {
+        flushed = _flushOwed(owed);
+      } finally {
+        _owedFlushing = false;
+      }
+
+      // A drain under way writes only what its own frames need, so what is still owed keeps the
+      // deadline that came due rather than waiting a fresh ack window.
+      if (!flushed && (_owedUnsubscribes.isNotEmpty || _owedWhisperLeaves.isNotEmpty)) {
+        _owedFlushAt ??= dueAt;
+      }
+
+      // An owed write may have closed the client or attached a replacement, whose due retries are its own.
+      if (_closed || generation != _attachGeneration) {
+        return 0;
+      }
+    }
 
     // Built before any is sent, for the reason [resendSubscriptions] gives.
     final frames = <(String, Map<String, Object?>)>[];
@@ -1184,13 +1249,20 @@ class LunoraClient {
   /// milliseconds. A caller arms its timer for `nextSubscriptionRetryAt - retryClockMs` from now.
   int get retryClockMs => _retryClock.elapsedMilliseconds;
 
-  /// The earliest pending retry or paced re-subscribe deadline on [retryClockMs]'s clock, or null
-  /// when none is pending. A caller arms its timer for the difference to [retryClockMs], and re-arms
-  /// after each fire.
+  /// The earliest pending retry, paced re-subscribe or owed frame deadline on [retryClockMs]'s clock,
+  /// or null when none is pending. A caller arms its timer for the difference to [retryClockMs], and
+  /// re-arms after each fire.
   int? get nextSubscriptionRetryAt {
+    if (_owedUnsubscribes.isNotEmpty || _owedWhisperLeaves.isNotEmpty) {
+      // Owed frames ride ahead of the next frame written. On a socket that stays idle they go out one
+      // ack window after this is first read, so a write that keeps throwing is not retried in a loop.
+      // Paying the last of them forgets the deadline; see [_dropPaidOwedDeadline].
+      _owedFlushAt ??= _retryClock.elapsedMilliseconds + resubscribeAckTimeoutMs;
+    }
+
     int? next;
 
-    for (final deadline in <int>[..._pendingRetries.values, ..._resubscribeSlots.values]) {
+    for (final deadline in <int>[..._pendingRetries.values, ..._resubscribeSlots.values, if (_owedFlushAt case final owedAt?) owedAt]) {
       if (next == null || deadline < next) {
         next = deadline;
       }
@@ -1349,6 +1421,7 @@ class LunoraClient {
           _whisperRefusals.remove(topic);
           // Taken before the join is written, which writes owed leaves ahead of itself.
           _owedWhisperLeaves.remove(topic);
+          _dropPaidOwedDeadline();
         }
 
         try {
@@ -1454,12 +1527,17 @@ class LunoraClient {
     final generation = attachment.generation;
 
     if (generation == _attachGeneration && _owedUnsubscribes.isNotEmpty) {
-      _writeOwedUnsubscribe(attachment, _owedUnsubscribes.remove(_owedUnsubscribes.keys.first)!);
+      // A re-subscribe written behind the unsubscribe is not out yet: a frame of the old stream
+      // handled meanwhile must not move its query's cursor.
+      _holdFreeze(frame);
+      _writeOwedUnsubscribe(attachment, _takeOwedUnsubscribe());
 
       // Its sender call may have replaced the socket or dropped what [frame] subscribes.
       if (generation != _attachGeneration || !_frameStillWanted(frame)) {
         return false;
       }
+
+      _liftFreeze(frame);
     }
 
     if (generation != _attachGeneration || _owedWhisperLeaves.isEmpty) {
@@ -1505,8 +1583,6 @@ class LunoraClient {
           continue;
         }
 
-        _liftFreeze(later);
-
         if (later['type'] == 'whisper_subscribe' && _owedWhisperLeaves.isNotEmpty) {
           // A leave that threw earlier in this queue may hold the slot this join needs.
           _writeOwedLeave(_owedWhisperLeaves.first, attachment.sender, attachment.generation);
@@ -1516,7 +1592,7 @@ class LunoraClient {
           }
         } else if ((later['type'] == 'subscribe' || later['type'] == 'shape_subscribe') && _owedUnsubscribes.isNotEmpty) {
           // Likewise an unsubscribe that threw earlier, for the subscription slot this one needs.
-          _writeOwedUnsubscribe(attachment, _owedUnsubscribes.remove(_owedUnsubscribes.keys.first)!);
+          _writeOwedUnsubscribe(attachment, _takeOwedUnsubscribe());
 
           if (attachment.generation != _attachGeneration) {
             break;
@@ -1526,6 +1602,10 @@ class LunoraClient {
             continue;
           }
         }
+
+        // Only now: a frame of the old stream handled while a write above was under way must not move
+        // the cursor of a re-subscribe still waiting behind it.
+        _liftFreeze(later);
 
         try {
           attachment.sender(later);
@@ -1538,6 +1618,37 @@ class LunoraClient {
       attachment.draining = false;
       attachment.queued.clear();
     }
+  }
+
+  /// Writes every owed unsubscribe and whisper leave on [attachment]'s socket, and returns whether it
+  /// ran. Skipped while a drain is under way: it writes what is owed ahead of its own frames.
+  bool _flushOwed(_Attachment attachment) {
+    final generation = attachment.generation;
+
+    if (attachment.draining || generation != _attachGeneration) {
+      return false;
+    }
+
+    final unsubscribes = _owedUnsubscribes.length;
+    final topics = List<String>.of(_owedWhisperLeaves);
+
+    // A frame written meanwhile queues behind these, as behind an owed leave.
+    attachment.draining = true;
+
+    try {
+      // Counted, not drained: one that throws is owed again, at the back.
+      for (var index = 0; index < unsubscribes && generation == _attachGeneration && _owedUnsubscribes.isNotEmpty; index++) {
+        _writeOwedUnsubscribe(attachment, _takeOwedUnsubscribe());
+      }
+
+      for (final topic in topics) {
+        _writeOwedLeave(topic, attachment.sender, generation);
+      }
+    } finally {
+      _writeQueued(attachment);
+    }
+
+    return true;
   }
 
   bool _frameStillWanted(Map<String, Object?> frame) => switch (frame['type']) {
@@ -1570,6 +1681,22 @@ class LunoraClient {
 
     if (paced.wasPoisoned) {
       paced.entry.poisoned = true;
+    }
+  }
+
+  /// Freezes the query of a replay [frame] whose write threw after an old-stream frame was dropped
+  /// for it. A frame of the old stream handled while the write was under way may have moved the base
+  /// and the cursor past the change the query lacks, together. Rewound alone, the cursor would no
+  /// longer describe the base a mutation's confirmation is checked against; left, a resume from it
+  /// would skip the change. So both stay and the next replay asks for a snapshot. A cursor an identity
+  /// change cleared meanwhile stays clear the same way.
+  void _refreeze(_Subscription entry, Map<String, Object?> frame) {
+    final query = frame['query']! as Map<String, Object?>;
+
+    entry.poisoned = true;
+
+    if (entry.cursor != query['sinceSeq'] || entry.epoch != query['sinceEpoch']) {
+      entry.snapshotOwed = true;
     }
   }
 
@@ -1622,7 +1749,7 @@ class LunoraClient {
       _unsentReplays.remove(id);
 
       if (paced.wasPoisoned) {
-        paced.entry.poisoned = true;
+        _refreeze(paced.entry, frame);
       }
 
       // Its slot is held one more ack window rather than freed: nothing else pumps the line on a
@@ -1709,6 +1836,24 @@ class LunoraClient {
     }
   }
 
+  /// Takes the oldest owed unsubscribe off the owed frames, to write it.
+  Map<String, Object?> _takeOwedUnsubscribe() {
+    final frame = _owedUnsubscribes.remove(_owedUnsubscribes.keys.first)!;
+
+    _dropPaidOwedDeadline();
+
+    return frame;
+  }
+
+  /// Forgets the owed-frame deadline once the last owed frame is paid or superseded, so the next debt
+  /// waits a whole ack window of its own instead of inheriting a deadline that may have passed. One
+  /// whose write throws is owed again and arms a fresh one.
+  void _dropPaidOwedDeadline() {
+    if (_owedUnsubscribes.isEmpty && _owedWhisperLeaves.isEmpty) {
+      _owedFlushAt = null;
+    }
+  }
+
   /// Owed again when it throws, at the back; its own failure is not the frame's caller's.
   void _writeOwedUnsubscribe(_Attachment attachment, Map<String, Object?> frame) {
     try {
@@ -1724,6 +1869,8 @@ class LunoraClient {
     if (generation != _attachGeneration || !_owedWhisperLeaves.remove(topic)) {
       return;
     }
+
+    _dropPaidOwedDeadline();
 
     var state = _whisperMemberships[topic];
 
@@ -1934,6 +2081,20 @@ class LunoraClient {
       _pendingRetries.remove(id);
     }
 
+    // A frame of the old stream, handled while the query's replay waits behind an owed write: applied,
+    // it would move the base and cursor past the position the replay was built to resume from.
+    if (_unsentReplays.contains(id) && (kind == 'data' || kind == 'delta' || kind == 'resume' || kind == 'settled')) {
+      // Dropped, it is a change the query lacks: a replay that then fails leaves it frozen, as one
+      // poisoned before, so a later frame cannot move the cursor past the gap.
+      final paced = _pacedResends[id];
+
+      if (paced != null) {
+        _pacedResends[id!] = (frame: paced.frame, wasPoisoned: true);
+      }
+
+      return kind;
+    }
+
     switch (kind) {
       case 'data':
       case 'delta':
@@ -2020,8 +2181,17 @@ class LunoraClient {
           // confirmed write twice — once in the new base and once in its own
           // overlay.
           if (kind == 'data') {
-            // A snapshot is authoritative, so it supersedes the dropped change.
-            entry.poisoned = false;
+            // A snapshot is authoritative, so it supersedes the dropped change, and a replay whose
+            // write then fails keeps this snapshot's base and cursor together.
+            entry
+              ..poisoned = false
+              ..snapshotOwed = false;
+
+            final paced = _pacedResends[id];
+
+            if (paced != null) {
+              _pacedResends[id!] = (frame: paced.frame, wasPoisoned: false);
+            }
           }
 
           // Whatever is held was built on a base this frame replaces or settles.
