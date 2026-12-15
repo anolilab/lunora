@@ -79,8 +79,10 @@ interface LockContext {
 /** Options for one {@link LockComponent.run}. */
 interface LockRunOptions {
     /**
-     * How long (ms) the lease holds before another caller may take it over.
-     * Bounds how long a crashed holder blocks the key. Past it a second caller
+     * How long (ms) the lease holds before another caller may take it over, and
+     * the default for {@link LockLease.extend}. A crashed holder blocks the key
+     * until its stored expiry: `ttlMs` from the start, or from its last extend,
+     * with that extend's own `ttlMs` when it passed one. Past it a second caller
      * can run alongside, so `work` that may run longer must call
      * {@link LockLease.extend} before each TTL runs out. Defaults to one minute.
      */
@@ -253,9 +255,15 @@ const assertTtl = (operation: string, ttlMs: number): void => {
 
 /**
  * The {@link LockLease} for one held lease. `settled` reports whether `work` has
- * settled, after which the lease is released and must not be revived.
+ * settled, after which the lease is released and must not be revived. `idle`
+ * resolves once no extend is in flight.
  */
-const createLease = (context: LockContext, held: { expiresAt: number; id: LeaseId }, defaultTtlMs: number, settled: () => boolean): LockLease => {
+const createLease = (
+    context: LockContext,
+    held: { expiresAt: number; id: LeaseId },
+    defaultTtlMs: number,
+    settled: () => boolean,
+): { idle: () => Promise<unknown>; lease: LockLease } => {
     let { expiresAt } = held;
     let lost = false;
     // Extends run one at a time: two in flight would both compare against the same
@@ -286,9 +294,11 @@ const createLease = (context: LockContext, held: { expiresAt: number; id: LeaseI
             applied = false;
         }
 
-        // Same rule as `acquire`: a write that landed after its own new expiry
-        // leaves a lease someone may already have taken over.
-        if (!applied || next <= Date.now()) {
+        // Same rule as `acquire`: a write that landed after an expiry, its own new
+        // one or the one it replaced, may have raced a takeover that read the row as
+        // expired and is deleting it. A write answered after `work` settled belongs to
+        // a lease that is being released.
+        if (!applied || settled() || expiresAt <= Date.now() || next <= Date.now()) {
             lost = true;
 
             return false;
@@ -300,14 +310,17 @@ const createLease = (context: LockContext, held: { expiresAt: number; id: LeaseI
     };
 
     return {
-        extend: async (ttlMs = defaultTtlMs) => {
-            assertTtl("lease.extend", ttlMs);
+        idle: async () => queue,
+        lease: {
+            extend: async (ttlMs = defaultTtlMs) => {
+                assertTtl("lease.extend", ttlMs);
 
-            const result = queue.then(async () => extendOnce(ttlMs));
+                const result = queue.then(async () => extendOnce(ttlMs));
 
-            queue = result.catch(() => undefined);
+                queue = result.catch(() => undefined);
 
-            return result;
+                return result;
+            },
         },
     };
 };
@@ -342,14 +355,19 @@ const defineLock = (): LockComponent => {
         }
 
         let settled = false;
+        const { idle, lease } = createLease(context, held, ttlMs, () => settled);
 
         try {
-            return { ran: true, value: await work(createLease(context, held, ttlMs, () => settled)) };
+            return { ran: true, value: await work(lease) };
         } finally {
             settled = true;
+            // An extend `work` did not await may still be writing the row. The delete
+            // is guarded on the row it read, so that write would fail it with CONFLICT
+            // and leave the key blocked until the renewed expiry.
+            await idle();
             // Best effort on both paths: `work`'s value or error is what the caller
             // needs, and its side effects already happened. A lease whose release
-            // failed expires on its own after `ttlMs`.
+            // failed expires on its own at its stored expiry.
             await context.db.delete(LOCK_TABLE, held.id).catch(() => undefined);
             await reapExpired(context).catch(() => undefined);
         }

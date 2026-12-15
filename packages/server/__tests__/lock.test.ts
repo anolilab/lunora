@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
+import { LunoraError } from "@lunora/errors";
 import type { SqlExec } from "@lunora/shard-engine";
 import { v } from "@lunora/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -478,7 +479,7 @@ describe("lease.extend", () => {
     };
 
     it("pushes the expiry forward so the key stays held past the original TTL", async () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         const context = createActionContext();
         const holder = holdLease(context, "reindex", 1000);
@@ -493,8 +494,9 @@ describe("lease.extend", () => {
         vi.setSystemTime(1_000_000 + 3000);
 
         await expect(lock.run(context, "reindex", async () => "second")).resolves.toStrictEqual({ ran: false });
-        // With no argument, an extend uses the run's own TTL.
+        // With no argument, an extend uses the run's own TTL, not the last override.
         await expect(lease.extend()).resolves.toBe(true);
+        await expect(context.leases()).resolves.toMatchObject([{ expiresAt: 1_000_000 + 3000 + 1000 }]);
 
         holder.release();
 
@@ -579,6 +581,125 @@ describe("lease.extend", () => {
 
         holder.release();
         await holder.result;
+    });
+
+    it("answers false when its write lands after the old expiry", async () => {
+        expect.assertions(1);
+
+        const context = createActionContext();
+        // The write lands after the expiry it replaces: a takeover may have read the row as
+        // expired in between and be deleting it, renewed or not.
+        const late: LockContext = {
+            db: {
+                ...context.db,
+                delete: async (table, id) => context.db.delete(table, id),
+                insert: async (table, document) => context.db.insert(table, document),
+                patchIf: async (table, id, args) => {
+                    vi.setSystemTime(1_000_000 + 1000);
+
+                    return context.db.patchIf(table, id, args);
+                },
+                query: (table) => context.db.query(table),
+            },
+        };
+        const holder = holdLease(late, "reindex", 1000);
+        const lease = await holder.entered;
+
+        vi.setSystemTime(1_000_000 + 900);
+
+        await expect(lease.extend(5000)).resolves.toBe(false);
+
+        holder.release();
+        await holder.result;
+    });
+
+    it("answers false to an extend whose write was still in flight when work settled", async () => {
+        expect.assertions(1);
+
+        const context = createActionContext();
+        const response = deferred();
+        const workDone = deferred();
+        // The write commits at once, but its answer arrives only after work has returned.
+        const slow: LockContext = {
+            db: {
+                ...context.db,
+                delete: async (table, id) => context.db.delete(table, id),
+                insert: async (table, document) => context.db.insert(table, document),
+                patchIf: async (table, id, args) => {
+                    const result = await context.db.patchIf(table, id, args);
+
+                    await response.promise;
+
+                    return result;
+                },
+                query: (table) => context.db.query(table),
+            },
+        };
+        let pending: Promise<boolean> | undefined;
+        const result = lock.run(slow, "reindex", async (lease) => {
+            pending = lease.extend();
+            workDone.resolve();
+
+            return "done";
+        });
+
+        await workDone.promise;
+        response.resolve();
+
+        await expect(pending).resolves.toBe(false);
+
+        await result;
+    });
+
+    it("frees the key when an extend was in flight as work settled", async () => {
+        expect.assertions(3);
+
+        const context = createActionContext();
+        const gate = deferred();
+        const workDone = deferred();
+        let inFlight: Promise<unknown> | undefined;
+        // Models the engine's guarded delete: a patch that commits between the delete's
+        // snapshot and its write makes the delete fail with CONFLICT.
+        const racing: LockContext = {
+            db: {
+                ...context.db,
+                delete: async (table, id) => {
+                    if (inFlight !== undefined) {
+                        gate.resolve();
+                        await inFlight;
+
+                        throw new LunoraError("CONFLICT", "row changed");
+                    }
+
+                    await context.db.delete(table, id);
+                },
+                insert: async (table, document) => context.db.insert(table, document),
+                patchIf: async (table, id, args) => {
+                    inFlight = gate.promise.then(async () => context.db.patchIf(table, id, args));
+
+                    try {
+                        return (await inFlight) as { applied: boolean };
+                    } finally {
+                        inFlight = undefined;
+                    }
+                },
+                query: (table) => context.db.query(table),
+            },
+        };
+        let extended: Promise<boolean> | undefined;
+        const run = lock.run(racing, "reindex", async (lease) => {
+            extended = lease.extend();
+            workDone.resolve();
+
+            return "done";
+        });
+
+        await workDone.promise;
+        gate.resolve();
+
+        await expect(run).resolves.toStrictEqual({ ran: true, value: "done" });
+        await expect(extended).resolves.toBe(false);
+        await expect(lock.run(context, "reindex", async () => "next")).resolves.toStrictEqual({ ran: true, value: "next" });
     });
 
     it("answers false once work has settled, and refuses a TTL that would expire on arrival", async () => {

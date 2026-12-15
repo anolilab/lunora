@@ -169,8 +169,9 @@ export const rebuildIndex = internalAction.action(async ({ ctx }) => {
 - When no one holds `key`, it runs `work` and resolves `{ ran: true, value }`.
 - When another caller holds `key`, it resolves `{ ran: false }` at once and does not call `work`.
 - The lease is released when `work` settles. If `work` throws, the lease is released and the error propagates. A release that fails
-  does not change the result: the lease expires after `ttlMs`.
-- `ttlMs` (default `60000`, one minute) bounds how long a crashed holder blocks the key. After it, the next caller takes the lease over.
+  does not change the result: the lease expires on its own.
+- `ttlMs` (default `60000`, one minute) sets the lease's first expiry and the default for `lease.extend()`. A crashed holder blocks the
+  key until its current expiry, which an extend with a longer `ttlMs` pushes further out. After it, the next caller takes the lease over.
   A holder that outlives its TTL cannot release its successor's lease, because each release deletes its own lease row by id.
 - `work` receives the lease. `lease.extend(ttlMs?)` pushes its expiry to `ttlMs` from now (default: the run's `ttlMs`) and resolves
   `true` while this run still holds the key. It resolves `false` once the lease has expired, been taken over or been released, and stays
