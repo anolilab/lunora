@@ -209,7 +209,7 @@ const unvalidatedRead = (problem: string): AccessExplanation => {
 };
 
 /** Explain one step's read; a filter whose operands the store would refuse is pushed onto `operandErrors` instead. */
-const explainReadStep = (step: RlsStep, index: number, input: ExplainProcedureAccessInput, operandErrors: unknown[]): ExplainedStep => {
+const explainReadStep = (step: RlsStep, index: number, input: ExplainProcedureAccessInput, operandErrors: LunoraError[]): ExplainedStep => {
     const read = { ...input, operation: "read" as const, policies: step.policies, roles: step.roles };
 
     try {
@@ -236,10 +236,10 @@ const explainReads = (
     wrappers: ReadonlyArray<ReadonlyArray<number>>,
     masks: ReadonlyArray<MaskScope | undefined>,
     upTo: number,
-): { explained: ExplainedStep[]; refused?: { entry: ExplainedStep; message: string } } => {
+): { explained: ExplainedStep[]; operandError?: LunoraError; refused?: { entry: ExplainedStep; message: string } } => {
     const explained: ExplainedStep[] = [];
     // A row's operand error surfaces only once the filter reaches the store, after every mask() passed it.
-    const operandErrors: unknown[] = [];
+    const operandErrors: LunoraError[] = [];
     // The filter each mask() is handed: a wrapper ANDs its own steps' filters ahead of the ones handed to it.
     let handed: WhereInput | undefined;
 
@@ -267,11 +267,19 @@ const explainReads = (
         }
     }
 
-    if (operandErrors.length > 0) {
-        throw operandErrors[0];
+    // Returned, not thrown: only the store reports it, so a guard ahead of the store refuses first.
+    return operandErrors.length > 0 ? { explained, operandError: operandErrors[0] } : { explained };
+};
+
+/** As {@link explainReads}, but throws the operand error the store reports when no mask() refuses the read first. */
+const explainReadsToStore = (...args: Parameters<typeof explainReads>): ReturnType<typeof explainReads> => {
+    const result = explainReads(...args);
+
+    if (result.refused === undefined && result.operandError !== undefined) {
+        throw result.operandError;
     }
 
-    return { explained };
+    return result;
 };
 
 /** The explained steps, in chain order, each with its 1-based place among the chain's rls() steps. */
@@ -365,7 +373,7 @@ const currentRowSight = (
     for (let inner = 0; inner < wrapper; inner += 1) {
         const members = wrappers[inner] ?? [];
         // This wrapper's filter goes through every mask() inside it, joined with the filters of the ones inside.
-        const { explained, refused } = explainReads(steps, input, wrappers, masks, inner + 1);
+        const { explained, refused } = explainReadsToStore(steps, input, wrappers, masks, inner + 1);
         const filters = explained.flatMap(({ index, readWhere }) => (members.includes(index) && readWhere !== undefined ? [readWhere] : []));
 
         // No read filter of its own: it returns the row it got from inside. An empty filter is still a
@@ -431,18 +439,11 @@ const readMaskDenialBeforeGuard = (
     input: ExplainProcedureAccessInput,
     { masks, wrappers }: ReturnType<typeof wrappersOf>,
 ): ProcedureAccessExplanation | undefined => {
-    try {
-        const { explained, refused } = explainReads(steps, input, wrappers, masks, wrappers.length);
+    // An operand the store refuses would reach it only past the guard, which refuses the read first;
+    // an error a policy throws itself is thrown as the outer wrapper computes its filter.
+    const { explained, refused } = explainReads(steps, input, wrappers, masks, wrappers.length);
 
-        return refused === undefined ? undefined : maskDenial(reasonFor(steps), explained, refused, READ_MASK_FAILURE);
-    } catch (error) {
-        // An operand the store refuses would reach it only past the guard, which refuses the read first.
-        if (error instanceof LunoraError && error.code === "BAD_REQUEST") {
-            return undefined;
-        }
-
-        throw error;
-    }
+    return refused === undefined ? undefined : maskDenial(reasonFor(steps), explained, refused, READ_MASK_FAILURE);
 };
 
 /** Explain one wrapper's steps of a write into `explained`, in chain order; `true` once one denies, where the write stops. */
@@ -542,7 +543,7 @@ const explainRlsSteps = (
         return explainWrites(steps, input, chain, refusal);
     }
 
-    const { explained, refused } = explainReads(steps, input, chain.wrappers, chain.masks, chain.wrappers.length);
+    const { explained, refused } = explainReadsToStore(steps, input, chain.wrappers, chain.masks, chain.wrappers.length);
 
     // Only the filter-based reads hand the filter to the mask; query() runs it over the masked rows instead.
     return refused === undefined

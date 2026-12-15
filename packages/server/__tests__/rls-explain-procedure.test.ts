@@ -1,3 +1,4 @@
+import { LunoraError } from "@lunora/errors";
 import { describe, expect, it } from "vitest";
 
 import composeMiddleware from "../src/builder/compose-middleware";
@@ -559,6 +560,26 @@ describe("explainProcedureAccess", () => {
 
         expect(explainProcedureAccess(procedure, read).reason).toMatch(/MASK_UNSUPPORTED/u);
         expect(explainProcedureAccess(unmasked, read).reason).toMatch(/RLS_REQUIRED/u);
+    });
+
+    it("throws a policy's own BAD_REQUEST ahead of the guard's refusal, as the outer wrapper runs it first", () => {
+        expect.assertions(1);
+
+        const throwing = definePolicy({
+            on: "read",
+            table: "docs",
+            when: () => {
+                throw new LunoraError("BAD_REQUEST", "the policy refuses this caller");
+            },
+        });
+        const procedure = (builders.query as unknown as Chain)
+            .use(mask({ docs: { secret: "redact" } } as never))
+            .use(rls(definePolicies([throwing])))
+            .query(() => null) as never;
+
+        expect(() => explainProcedureAccess(procedure, { identity: { userId: "ada" }, operation: "read", rlsRequired: true, table: "docs" })).toThrow(
+            /the policy refuses this caller/u,
+        );
     });
 
     it("calls a mask()'s bypass on its options, as the request does", () => {
