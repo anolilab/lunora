@@ -267,8 +267,12 @@ upgrade fixes the split. If your app relied on that data, move it or keep readin
    the auth copy (`__lunora_admin__:copyAuthToJurisdiction`) moves DO-backed auth
    and nothing else. Moving the rows is therefore your own code: read them through
    a client with `jurisdiction: false` (a function that returns the rows) and write
-   them through a default client (a function that inserts them). Do it once, check
-   the counts, then drop the `jurisdiction: false` clients.
+   them through a default client (a function that inserts them). Stop every writer
+   to the un-pinned shards first (functions, webhooks, auth hooks, scheduled jobs)
+   and let in-flight writes finish: a row updated after it was copied leaves the
+   counts unchanged and the pinned copy stale. Copy, verify the rows (counts and
+   spot reads, not counts alone), switch every caller to the default clients, then
+   resume writes and drop the `jurisdiction: false` clients.
 
 To find the clients this changes, search your code for `createShardClient(` and for
 hand-written `createWorker(` and `createScheduler(` calls, and look for ones that pass

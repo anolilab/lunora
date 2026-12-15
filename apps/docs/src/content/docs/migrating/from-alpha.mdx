@@ -428,7 +428,8 @@ call `declareAppJurisdiction` with the schema's value, or pass `jurisdiction`, o
 stays un-pinned.
 
 **Migration:** pass `jurisdiction: false` to keep addressing the un-pinned namespace,
-or copy the rows across with your own code, then drop the option. Lunora has no tool
+or copy the rows across with your own code while nothing writes to the un-pinned
+shards, then drop the option. Lunora has no tool
 that moves shard rows between the two. `false` leaves the namespace it is given
 unchanged, so pass the binding itself, not one you pinned with `applyJurisdiction`
 (which follows the declaration too). For a hand-written worker, keep
