@@ -220,6 +220,56 @@ describe(createEvents, () => {
         expect(scheduler.calls).toStrictEqual([]);
     });
 
+    it("keeps the caller's object and the job's payload out of reach of a validator that edits its input", async () => {
+        expect.assertions(2);
+
+        // Accepts only a string count and normalises it to a number in place, as some third-party schemas do.
+        const counting = v.from({
+            "~standard": {
+                validate: (value: unknown) => {
+                    const record = value as { count: unknown };
+
+                    if (typeof record.count !== "string") {
+                        return { issues: [{ message: "count must be a string" }] };
+                    }
+
+                    record.count = Number(record.count);
+
+                    return { value: record };
+                },
+                vendor: "test",
+                version: 1,
+            },
+        });
+        const scheduler = recordingScheduler();
+        const payload = { count: "3" };
+
+        await createEvents(defineEvents({ counted: counting }), { counted: ["audit:record"] }, scheduler).emit("counted", payload);
+
+        expect(payload).toStrictEqual({ count: "3" });
+        expect(scheduler.calls).toStrictEqual([[0, "audit:record", { payload: { count: "3" } }]]);
+    });
+
+    it("carries the value a getter gave on its one read, not a function it turns into later", async () => {
+        expect.assertions(2);
+
+        const scheduler = recordingScheduler();
+        const loose = defineEvents({ anything: v.any() });
+        let reads = 0;
+        const payload = {
+            get note(): unknown {
+                reads += 1;
+
+                return reads === 1 ? "first read" : () => undefined;
+            },
+        };
+
+        await createEvents(loose, { anything: ["audit:record"] }, scheduler).emit("anything", payload);
+
+        expect(reads).toBe(1);
+        expect(scheduler.calls).toStrictEqual([[0, "audit:record", { payload: { note: "first read" } }]]);
+    });
+
     it("refuses a class instance instead of handing listeners a plain copy of it", async () => {
         expect.assertions(2);
 

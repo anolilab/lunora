@@ -54,8 +54,9 @@
 import { LunoraError } from "@lunora/errors";
 import type { Infer, InferInput, Validator } from "@lunora/values";
 import { isStandardSchema } from "@lunora/values";
-import { decodeWire, encodeWire, isPlainObject } from "@lunora/wire";
+import { decodeWire, encodeWire } from "@lunora/wire";
 
+import { classifyNode, nativeMapEntries, nativeSetValues } from "../../../shared/classify-node";
 import { admitSensitiveArgs, validateArgs } from "./functions";
 import type { ActionCtx as ActionContext, RegisteredInternalAction } from "./types";
 
@@ -128,26 +129,68 @@ interface EventScheduler {
     runAfter: (delayMs: number, target: string, args: Record<string, unknown>) => Promise<string>;
 }
 
-/** Whether `value` holds a function or a symbol, which the wire codec drops from a record without a word. */
-const holdsDroppedValue = (value: unknown): boolean => {
+/** Defines each own enumerable field of `source` on `target` as a carried copy; defined, so a `__proto__` field stays a field. */
+const copyFields = <Target extends object>(source: object, target: Target): Target => {
+    for (const [key, item] of Object.entries(source)) {
+        // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: a field's value is copied by the same walk
+        Object.defineProperty(target, key, { configurable: true, enumerable: true, value: carriedCopy(item), writable: true });
+    }
+
+    return target;
+};
+
+/**
+ * A copy of `value` that reads every field once, refusing a function or a symbol, which the
+ * wire codec drops from a record without a word. The codec then encodes the copy, so a getter
+ * cannot answer one thing to the check and another to the encoder. Leaves the codec has no
+ * fields to read for (a Date, a URL, bytes, a class instance it refuses) are passed through.
+ */
+const carriedCopy = (value: unknown): unknown => {
     if (typeof value === "function" || typeof value === "symbol") {
-        return true;
+        throw new TypeError("a function or symbol is dropped on the way to the job");
     }
 
-    if (Array.isArray(value) || value instanceof Set) {
-        return [...value].some((item) => holdsDroppedValue(item));
+    if (typeof value !== "object" || value === null) {
+        return value;
     }
 
-    if (value instanceof Map) {
-        return [...value].some(([key, item]) => holdsDroppedValue(key) || holdsDroppedValue(item));
-    }
+    // Classified the way the codec classifies, so the copy is of the kind it would have encoded.
+    switch (classifyNode(value)) {
+        case "array": {
+            // `map` keeps a hole a hole, which the JSON hop then turns into the null the listener sees.
+            return (value as unknown[]).map((item: unknown) => carriedCopy(item));
+        }
+        case "builtin-error": {
+            // The codec carries an Error's name, message, own enumerable fields and `cause`.
+            const error = value as Error;
+            const { message, name } = error;
+            const copy = new Error(message);
 
-    // The codec carries an Error's own enumerable fields and its `cause`, so it drops a function there too.
-    if (value instanceof Error) {
-        return Object.values(value).some((item) => holdsDroppedValue(item)) || holdsDroppedValue(value.cause);
-    }
+            // Defined as read, since the constructor stringifies a message the codec coerces itself.
+            Object.defineProperties(copy, { message: { value: message }, name: { value: name } });
+            copyFields(error, copy);
 
-    return isPlainObject(value) && Object.values(value).some((item) => holdsDroppedValue(item));
+            const { cause } = error;
+
+            if (cause !== undefined) {
+                Object.defineProperty(copy, "cause", { value: carriedCopy(cause) });
+            }
+
+            return copy;
+        }
+        case "builtin-map": {
+            return new Map(nativeMapEntries(value).map(([key, item]) => [carriedCopy(key), carriedCopy(item)]));
+        }
+        case "builtin-set": {
+            return new Set(nativeSetValues(value).map((item) => carriedCopy(item)));
+        }
+        case "plain": {
+            return copyFields(value, {});
+        }
+        default: {
+            return value;
+        }
+    }
 };
 
 const isEventDefinition = (value: unknown): value is EventDefinition =>
@@ -224,25 +267,19 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
                 throw new LunoraError("INVALID_INPUT", `ctx.events.emit: "${name}" is not declared in lunora/events.ts`);
             }
 
-            validateArgs({ payload: definition.payload }, { payload });
-
             // A copy taken now: inside a mutation the scheduler encodes the outbox record at
             // the emit but hands the live call its args after the commit, so a payload the
             // caller changed in between would reach listeners only when no replay was needed.
             // Copied through the scheduler's own codec, so the listener gets what a job carries:
             // it refuses a class instance, keeps an Error's fields and a URL, and the walk
             // refuses the functions it would drop. The JSON hop is the one the scheduler's request
-            // makes, which turns an array hole into `null`; the copy is validated as well, so a
-            // payload the listener would refuse fails the emit, not every attempt after a commit.
-            let snapshot: unknown;
+            // makes, which turns an array hole into `null`.
+            let encoded: unknown;
+            let wire: string;
 
             try {
-                if (holdsDroppedValue(payload)) {
-                    throw new TypeError("a function or symbol is dropped on the way to the job");
-                }
-
-                // eslint-disable-next-line unicorn/prefer-structured-clone -- the JSON hop is the point: structuredClone keeps the holes the request turns into null
-                snapshot = decodeWire(JSON.parse(JSON.stringify(encodeWire(payload))) as unknown);
+                encoded = encodeWire(carriedCopy(payload));
+                wire = JSON.stringify(encoded);
             } catch (error) {
                 throw new LunoraError(
                     "INVALID_INPUT",
@@ -250,7 +287,14 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
                 );
             }
 
-            validateArgs({ payload: definition.payload }, { payload: snapshot });
+            // Each validation gets a copy of its own: a validator that normalises its input in
+            // place would otherwise change the caller's object or the job's payload. The payload
+            // as given is checked, and so is the copy after the JSON hop, so a payload the listener
+            // would refuse fails the emit, not every attempt after a commit.
+            validateArgs({ payload: definition.payload }, { payload: decodeWire(encoded) });
+            validateArgs({ payload: definition.payload }, { payload: decodeWire(JSON.parse(wire) as unknown) });
+
+            const snapshot: unknown = decodeWire(JSON.parse(wire) as unknown);
 
             const paths = Object.hasOwn(listeners, name) ? listeners[name] : undefined;
 
