@@ -194,6 +194,63 @@ const isWritten = (reference: ts.Expression): boolean => {
     }
 };
 
+/** The `Object` / `Reflect` functions that put members on, or swap, the object they are handed first. */
+const MUTATORS = new Set(["assign", "defineProperties", "defineProperty", "set", "setPrototypeOf"]);
+
+/** Whether an expression is the first argument of a call that writes to it (`Object.assign(x, …)`). */
+const handedToMutator = (outer: ts.Expression): boolean => {
+    const { parent } = outer;
+
+    return (
+        ts.isCallExpression(parent) &&
+        parent.arguments[0] === outer &&
+        ts.isPropertyAccessExpression(parent.expression) &&
+        ts.isIdentifier(parent.expression.expression) &&
+        (parent.expression.expression.text === "Object" || parent.expression.expression.text === "Reflect") &&
+        MUTATORS.has(parent.expression.name.text)
+    );
+};
+
+/** Whether a member of an expression is assigned to (`x.k = …`, `x[k] += …`). */
+const writtenThrough = (outer: ts.Expression): boolean => {
+    const { parent } = outer;
+
+    return (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === outer && isWritten(parent);
+};
+
+/**
+ * Whether the context a reference names may carry an `env` that is not the runtime's: its `env` is assigned (`c.env = …`, `c["env"] = …`,
+ * `({ env: c.env } = …)`), has a member written (`c.env.NAME = …`) or is handed to `Object.assign`, or the context itself is. A computed key this
+ * cannot read (`c[key] = …`) may name `env` too. A read that names a member such a write added is not a binding the Worker supplies.
+ */
+const replacesEnv = (reference: ts.Expression): boolean => {
+    const outer = wrapped(reference);
+    const member = outer.parent;
+
+    if (handedToMutator(outer)) {
+        return true;
+    }
+
+    if ((!ts.isPropertyAccessExpression(member) && !ts.isElementAccessExpression(member)) || member.expression !== outer) {
+        return false;
+    }
+
+    // `undefined` is a key this cannot read, which may be `env`.
+    let name: string | undefined;
+
+    if (ts.isPropertyAccessExpression(member)) {
+        name = member.name.text;
+    } else if (ts.isStringLiteralLike(member.argumentExpression)) {
+        name = member.argumentExpression.text;
+    }
+
+    if (name !== undefined && name !== "env") {
+        return false;
+    }
+
+    return isWritten(member) || writtenThrough(wrapped(member)) || handedToMutator(wrapped(member));
+};
+
 /** The initializer of the `const` an identifier names. */
 const constInitializer = (checker: ts.TypeChecker, use: ts.Identifier): ts.Expression | undefined => {
     const declaration = declarationOf(checker, use);
@@ -235,8 +292,8 @@ const ownsEnv = (owner: ts.ClassLikeDeclaration): boolean => {
     let assigned = false;
 
     const visit = (node: ts.Node): void => {
-        if (!assigned && ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword && node.name.text === "env") {
-            assigned = isWritten(node);
+        if (!assigned && node.kind === ts.SyntaxKind.ThisKeyword) {
+            assigned = replacesEnv(node as ts.Expression);
         }
 
         ts.forEachChild(node, visit);
@@ -264,7 +321,11 @@ const isWorkerContext = (checker: ts.TypeChecker, expression: ts.Expression): bo
 
     const [declaration, ...others] = checker.getSymbolAtLocation(inner)?.declarations ?? [];
 
-    return declaration === undefined || (others.length === 0 && isUnassignedParameter(checker, declaration));
+    // A parameter whose `env` member the function replaces hands the read an object of the app's own, though the parameter itself is untouched.
+    return (
+        declaration === undefined ||
+        (others.length === 0 && isUnassignedParameter(checker, declaration) && !referencesTo(checker, declaration).some((reference) => replacesEnv(reference)))
+    );
 };
 
 /**
@@ -533,7 +594,14 @@ const loadsAuth = (call: ts.CallExpression): boolean => {
  * `ns["createAuth"]`, an argument. Such a reference may be called elsewhere with options this never sees.
  */
 const escapesFactory = (checker: ts.TypeChecker, name: ts.Identifier): boolean => {
-    if (ts.isImportSpecifier(name.parent) || ts.isNamespaceImport(name.parent) || ts.isImportClause(name.parent) || ts.findAncestor(name, ts.isTypeNode)) {
+    if (
+        ts.isImportSpecifier(name.parent) ||
+        ts.isNamespaceImport(name.parent) ||
+        ts.isImportClause(name.parent) ||
+        ts.findAncestor(name, ts.isTypeNode) ||
+        // `export { type createAuth }` and `export type { createAuth }` hand out a type, not the function.
+        (ts.isExportSpecifier(name.parent) && (name.parent.isTypeOnly || name.parent.parent.parent.isTypeOnly))
+    ) {
         return false;
     }
 
@@ -559,7 +627,7 @@ const reexportsAuth = (node: ts.ExportDeclaration): boolean => {
         AUTH_SPECIFIER.test(moduleSpecifier.text) &&
         (exportClause === undefined ||
             ts.isNamespaceExport(exportClause) ||
-            exportClause.elements.some((element) => (element.propertyName ?? element.name).text === "createAuth"))
+            exportClause.elements.some((element) => !element.isTypeOnly && (element.propertyName ?? element.name).text === "createAuth"))
     );
 };
 

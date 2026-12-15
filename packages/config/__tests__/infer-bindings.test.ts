@@ -2943,8 +2943,9 @@ describe("the auth keys an app reads", () => {
 
     // A file that reaches `createAuth` by a lazy import, a require or a type-only import is still a file that sets auth options.
     it.each([
-        ["a lazy import", 'const { createAuth } = await import("@lunora/auth");\nexport const b = (env: Env) => createAuth({ secret: getSecret(env) });'],
-        ["a require", 'const { createAuth } = require("@lunora/auth");\nexport const b = (env: Env) => createAuth({ secret: getSecret(env) });'],
+        // The factory is called under a name other than `createAuth`, so only the run-time load itself can keep the registry's key.
+        ["a lazy import", 'const { createAuth: make } = await import("@lunora/auth");\nexport const b = (env: Env) => make({ secret: getSecret(env) });'],
+        ["a require", 'const { createAuth: make } = require("@lunora/auth");\nexport const b = (env: Env) => make({ secret: getSecret(env) });'],
         [
             "a type-only import beside a wrapper",
             'import type { AuthOptions } from "@lunora/auth";\nexport const b = (env: Env, createAuth: (o: AuthOptions) => void) => createAuth({ secret: getSecret(env) });',
@@ -3290,6 +3291,42 @@ describe("the auth keys an app reads", () => {
         ],
         ["a `this.env` on an object literal's method", "const holder = { env: local, sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } };"],
         [
+            'a name in a class that assigns `this["env"]`',
+            'class Gate { constructor() { this["env"] = local; } sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }',
+        ],
+        [
+            "a context whose `env` is assigned another object",
+            "export const run = (c: { env: Env }) => { c.env = local; return createAuth({ secret: c.env.SIGNING_KEY }); };",
+        ],
+        [
+            "a name destructured from a context whose `env` is replaced",
+            "export const run = (c: { env: Env }) => { c.env = local; const { SIGNING_KEY } = c.env; return createAuth({ secret: SIGNING_KEY }); };",
+        ],
+        [
+            "a context whose `env` is assigned through a bracket",
+            'export const run = (c: { env: Env }) => { c["env"] = local; return createAuth({ secret: c.env.SIGNING_KEY }); };',
+        ],
+        [
+            "a context whose `env` a destructuring assignment replaces",
+            "export const run = (c: { env: Env }) => { ({ env: c.env } = { env: local }); return createAuth({ secret: c.env.SIGNING_KEY }); };",
+        ],
+        [
+            "a context handed to Object.assign",
+            "export const run = (c: { env: Env }) => { Object.assign(c, { env: local }); return createAuth({ secret: c.env.SIGNING_KEY }); };",
+        ],
+        [
+            "a context assigned through a computed key",
+            'export const run = (c: { env: Env }, key: "env") => { c[key] = local; return createAuth({ secret: c.env.SIGNING_KEY }); };',
+        ],
+        [
+            "a context whose `env` gains a member",
+            'export const run = (c: { env: Env }) => { c.env.SIGNING_KEY = "set here"; return createAuth({ secret: c.env.SIGNING_KEY }); };',
+        ],
+        [
+            "a context whose `env` is handed to Object.assign",
+            "export const run = (c: { env: Env }) => { Object.assign(c.env, local); return createAuth({ secret: c.env.SIGNING_KEY }); };",
+        ],
+        [
             "a name in a class with an `env` constructor parameter property",
             "class Gate { constructor(private env: Env) {} sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
         ],
@@ -3305,6 +3342,15 @@ describe("the auth keys an app reads", () => {
         expect.assertions(1);
 
         auth("export const run = ({ ctx: { env } }: { ctx: { env: Env } }) => createAuth({ secret: env.ONE_AUTH_SECRET });");
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // Writing to the context other than its `env` leaves the Worker's `env` as it was.
+    it("still reads a context that has another member written", async () => {
+        expect.assertions(1);
+
+        auth('export const run = (c: { env: Env; user?: string }) => { c.user = "a"; return createAuth({ secret: c.env.ONE_AUTH_SECRET }); };');
 
         await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
     });
@@ -3358,6 +3404,7 @@ describe("the auth keys an app reads", () => {
         ["a star re-export", 'export * from "@lunora/auth";'],
         ["a namespace re-export", 'export * as lunoraAuth from "@lunora/auth";'],
         ["a local export list", 'import { createAuth } from "@lunora/auth";\nexport { createAuth };'],
+        ["a named re-export beside a type-only one", 'export { type AuthOptions, createAuth as make } from "@lunora/auth";'],
         ["an exported namespace import", 'import * as lunoraAuth from "@lunora/auth";\nexport { lunoraAuth };'],
         ["a lazy load that never names createAuth", 'export const load = () => import("@lunora/auth");'],
         ["a lazy load through a template literal", "export const load = () => import(`@lunora/auth`);"],
@@ -3410,6 +3457,21 @@ describe("the auth keys an app reads", () => {
         writeFileSync(join(root, "lunora", "other.ts"), `${other}\n`, "utf8");
 
         await expect(authKeys()).resolves.toStrictEqual(["AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // A type export hands another module no function to call, so it adds no call this cannot read.
+    it.each([
+        ["a type-only re-export specifier", 'export { type createAuth } from "@lunora/auth";'],
+        ["a type-only re-export statement", 'export type { createAuth } from "@lunora/auth";'],
+        ["a type-only specifier in a local export list", 'import { createAuth } from "@lunora/auth";\nexport { type createAuth };'],
+        ["a type-only local export list", 'import { createAuth } from "@lunora/auth";\nexport type { createAuth };'],
+    ])("still reads the options when another file exports the factory as %s", async (_name, other) => {
+        expect.assertions(1);
+
+        auth("export const a = (env: Env) => createAuth({ secret: env.ONE_AUTH_SECRET });");
+        writeFileSync(join(root, "lunora", "other.ts"), `${other}\n`, "utf8");
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
     });
 
     // The registry's rename source carries `\w+` and `.dev.vars` keys are written as `[A-Za-z_]\w*`: a name outside that is dropped after the fact.
