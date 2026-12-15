@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { declareAppJurisdiction, getAppJurisdiction, resetAppJurisdiction } from "../../../shared/app-jurisdiction";
+import { resetJurisdictionPinState } from "../../../shared/jurisdiction-pin";
 import type { ExecutionContextLike } from "../src/create-worker";
-import { createWorker } from "../src/create-worker";
+import { createLunoraHandler, createWorker, withFrameworkWorker } from "../src/create-worker";
 import { createDynamicShardRegistry } from "../src/dynamic-shard-registry";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
 import { applyJurisdiction } from "../src/resolve-shard";
@@ -282,5 +283,106 @@ describe("a hand-written worker and the declared jurisdiction", () => {
         await serveOne(namespace);
 
         expect(recorder.pinnedTo).toStrictEqual([]);
+    });
+});
+
+describe("request-built workers on a runtime that cannot pin the declared jurisdiction", () => {
+    const WORKERD_ERROR = "Jurisdiction restrictions are not implemented in workerd.";
+    const fakeContext: ExecutionContextLike = { passThroughOnException: () => {}, waitUntil: () => {} };
+
+    /** The local workerd's namespace: `.jurisdiction()` throws, and every stub opened is recorded. */
+    const localNamespace = (served: string[]): ShardNamespaceLike => {
+        return {
+            get: (id) => {
+                return {
+                    fetch: async () => {
+                        served.push(String(id));
+
+                        return Response.json({ result: null });
+                    },
+                };
+            },
+            idFromName: (name) => name,
+            jurisdiction: () => {
+                throw new Error(WORKERD_ERROR);
+            },
+        };
+    };
+
+    const rpc = (): Request =>
+        new Request("https://app.example/_lunora/rpc", {
+            body: JSON.stringify({ args: {}, functionPath: "messages:list", shardKey: "org_1" }),
+            headers: { "content-type": "application/json" },
+            method: "POST",
+        });
+
+    const development = (served: string[]) => {
+        return { SHARD: localNamespace(served), WORKER_ENV: "development" };
+    };
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        resetAppJurisdiction();
+        resetJurisdictionPinState();
+    });
+
+    it.each([
+        ["createLunoraHandler with an options object", () => createLunoraHandler({ allowUnauthenticatedShardAccess: true })],
+        [
+            "createLunoraHandler with an options factory",
+            () =>
+                createLunoraHandler((env) => {
+                    return { allowUnauthenticatedShardAccess: true, shardDO: (env as { SHARD: ShardNamespaceLike }).SHARD };
+                }),
+        ],
+        [
+            "withFrameworkWorker with an options factory",
+            () => {
+                const worker = withFrameworkWorker(
+                    async () => new Response("framework"),
+                    (env) => {
+                        return { allowUnauthenticatedShardAccess: true, shardDO: (env as { SHARD: ShardNamespaceLike }).SHARD };
+                    },
+                );
+
+                return async (request: Request, env: unknown) => worker.fetch(request, env, fakeContext);
+            },
+        ],
+    ])("%s judges the pin by the request's env, so development falls back", async (_name, makeHandler) => {
+        expect.assertions(2);
+
+        declareAppJurisdiction("eu");
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        const served: string[] = [];
+        const response = await makeHandler()(rpc(), development(served), fakeContext);
+
+        expect(response.status).toBe(200);
+        expect(served).toStrictEqual(["org_1"]);
+    });
+
+    it("still refuses to run un-pinned when the request's env is a deployed one", async () => {
+        expect.assertions(2);
+
+        declareAppJurisdiction("eu");
+
+        const served: string[] = [];
+
+        await expect(
+            Promise.resolve().then(async () => createLunoraHandler()(rpc(), { SHARD: localNamespace(served), WORKER_ENV: "production" }, fakeContext)),
+        ).rejects.toThrow(WORKERD_ERROR);
+        expect(served).toStrictEqual([]);
+    });
+
+    it("lets an explicit `env` win over the request's", async () => {
+        expect.assertions(2);
+
+        declareAppJurisdiction("eu");
+
+        const served: string[] = [];
+        const handler = createLunoraHandler({ allowUnauthenticatedShardAccess: true, env: { WORKER_ENV: "production" } });
+
+        await expect(Promise.resolve().then(async () => handler(rpc(), development(served), fakeContext))).rejects.toThrow(WORKERD_ERROR);
+        expect(served).toStrictEqual([]);
     });
 });

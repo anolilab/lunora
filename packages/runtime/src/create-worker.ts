@@ -7365,6 +7365,14 @@ const hostTriggers = (host: FrameworkHostHandler): Partial<FrameworkTriggers> =>
 };
 
 /**
+ * `options` with `env` defaulted to the request's, for a worker built from a request. The pin reads `env` to tell
+ * local development (which cannot pin, so falls back) from a deployed worker; the request's `env` is the
+ * right answer here, while a bare `createWorker` without one stays strict. An explicit `env` wins.
+ */
+const withRequestEnv = <Options extends { env?: unknown }>(options: Options, env: unknown): Options =>
+    options.env === undefined ? { ...options, env } : options;
+
+/**
  * Build a worker once per `env` object and reuse it. Composing one costs more
  * than dispatching a request through it, and a fresh worker starts with every
  * per-isolate cache and memo empty. Workers hands the same `env` to every
@@ -7453,7 +7461,7 @@ const withFrameworkWorker = (host: FrameworkHostHandler, optionsInput: Framework
         return build(optionsInput);
     }
 
-    const workerFor = workerPerEnv((env) => build(optionsInput(env)));
+    const workerFor = workerPerEnv((env) => build(withRequestEnv(optionsInput(env), env)));
 
     return {
         fetch: (request, env, context) => workerFor(env).fetch(request, env, context),
@@ -7491,7 +7499,7 @@ type LunoraHandlerOptions = ((env: unknown) => FrameworkWorkerOptions) | Partial
  */
 const resolveLunoraOptions = (options: LunoraHandlerOptions, env: unknown): FrameworkWorkerOptions => {
     if (typeof options === "function") {
-        return options(env);
+        return withRequestEnv(options(env), env);
     }
 
     const shardDO = options.shardDO ?? (env as { SHARD?: ShardNamespaceLike } | undefined)?.SHARD;
@@ -7502,7 +7510,7 @@ const resolveLunoraOptions = (options: LunoraHandlerOptions, env: unknown): Fram
         );
     }
 
-    return { ...options, shardDO };
+    return withRequestEnv({ ...options, shardDO }, env);
 };
 
 /**
