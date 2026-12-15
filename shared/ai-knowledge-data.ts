@@ -338,6 +338,12 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Error tracking",
     },
     {
+        headings: ["Declaring events", "Emitting an event", "Listening to an event", "Delivery", "When to use something else", "Platform support"],
+        id: "concepts/events",
+        summary: "Declare typed application events, emit them from mutations and actions with ctx.events, and handle them in listeners that run after the…",
+        title: "Events",
+    },
+    {
         headings: [
             "External provider or @lunora/auth",
             "The resolver",
