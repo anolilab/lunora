@@ -99,17 +99,24 @@ interface AuthEmails {
 
 type AuthEmailLocalizations = Readonly<Record<string, Partial<AuthEmailLocalization>>>;
 
+const isPlainObject = (value: object): boolean => {
+    const prototype: unknown = Object.getPrototypeOf(value);
+
+    return prototype === Object.prototype || prototype === null;
+};
+
 /**
  * The strings of one auth email (its keys share a prefix), so a table that translates only, say,
  * verification does not offer its language for the reset mail, where it would outrank a language
  * that translates it. `*Action` is a styled button label the plain text never shows, so it is left
- * out for the same reason.
+ * out for the same reason. A table that is not a plain object goes through whole, for `withMessages`
+ * to refuse: filtering would copy away a class instance's getters and render English without a word.
  */
 const ownStrings = (localizations: AuthEmailLocalizations, prefix: string): AuthEmailLocalizations =>
     Object.fromEntries(
         Object.entries(localizations).map(([tag, table]) => [
             tag,
-            Object.fromEntries(Object.entries(table).filter(([key]) => key.startsWith(prefix) && !key.endsWith("Action"))),
+            isPlainObject(table) ? Object.fromEntries(Object.entries(table).filter(([key]) => key.startsWith(prefix) && !key.endsWith("Action"))) : table,
         ]),
     );
 

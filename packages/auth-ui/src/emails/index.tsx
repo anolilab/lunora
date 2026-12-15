@@ -313,6 +313,12 @@ const SecurityNoticeEmail = ({
     </Layout>
 );
 
+const isPlainObject = (value: object): boolean => {
+    const prototype: unknown = Object.getPrototypeOf(value);
+
+    return prototype === Object.prototype || prototype === null;
+};
+
 /**
  * The auth emails as localized templates — the same names and variables as
  * `@lunora/mail`'s plain-text `createAuthEmails()`, rendered as styled HTML with
@@ -328,6 +334,8 @@ const createStyledAuthEmails = (options: { localizations?: Readonly<Record<strin
     const { localizations, product } = options;
     // Each template gets only its own strings (its keys share a prefix), so a table that translates only one email
     // does not offer its language for the others, where it would outrank a language that translates them.
+    // A table that is not a plain object goes through whole, for `withMessages` to refuse: filtering would copy away
+    // a class instance's getters and render English without a word.
     const localized = <V,>(template: EmailTemplate<V, AuthEmailLocalization>, prefix: string): EmailTemplate<V, AuthEmailLocalization> =>
         localizations === undefined
             ? template
@@ -335,7 +343,7 @@ const createStyledAuthEmails = (options: { localizations?: Readonly<Record<strin
                   Object.fromEntries(
                       Object.entries(localizations).map(([tag, table]) => [
                           tag,
-                          Object.fromEntries(Object.entries(table).filter(([key]) => key.startsWith(prefix))),
+                          isPlainObject(table) ? Object.fromEntries(Object.entries(table).filter(([key]) => key.startsWith(prefix))) : table,
                       ]),
                   ),
               );

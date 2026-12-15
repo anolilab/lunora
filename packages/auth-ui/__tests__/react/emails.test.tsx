@@ -135,6 +135,20 @@ describe(createStyledAuthEmails, () => {
         ).toStrictEqual([]);
     });
 
+    it("refuses an app table that is not a plain object instead of sending English", () => {
+        expect.assertions(1);
+
+        class French {
+            readonly #subject = "Réinitialisez votre mot de passe";
+
+            public get resetPasswordSubject(): string {
+                return this.#subject;
+            }
+        }
+
+        expect(() => createStyledAuthEmails({ localizations: { fr: new French() } })).toThrow('the "fr" email catalog must be a plain object');
+    });
+
     it("marks the strings that fell back to another language with their own lang", async () => {
         expect.assertions(4);
 

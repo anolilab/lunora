@@ -134,6 +134,20 @@ describe("app localizations per auth email", () => {
         expect(negotiateLocale("fr, de;q=0.8", emails.resetPassword.locales)).toBe("de");
         expect(negotiateLocale("fr, de;q=0.8", emails.organizationInvitation.locales)).toBe("de");
     });
+
+    it("refuses a table that is not a plain object instead of sending English", () => {
+        expect.assertions(1);
+
+        class French {
+            readonly #subject = "Réinitialisez votre mot de passe";
+
+            public get resetPasswordSubject(): string {
+                return this.#subject;
+            }
+        }
+
+        expect(() => createAuthEmails({ localizations: { fr: new French() } })).toThrow('the "fr" email catalog must be a plain object');
+    });
 });
 
 const capture = (): { sent: SendPayload[]; transport: MailTransport } => {
