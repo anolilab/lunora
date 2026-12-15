@@ -292,10 +292,7 @@ const defineEvents = <const Shape extends Record<string, EventPayloadValidator>>
  * from any module under `lunora/` and codegen wires it to the event. It runs the
  * way every scheduled function does, with no caller identity.
  */
-const defineListener = <Event extends EventDefinition, Context = ActionContext>(
-    event: Event,
-    config: ListenerConfig<Event, Context>,
-): RegisteredListener<Event> => {
+const defineListener = <Event extends EventDefinition>(event: Event, config: ListenerConfig<Event, ActionContext>): RegisteredListener<Event> => {
     if (!isEventDefinition(event)) {
         throw new TypeError("defineListener: the first argument must be an event from defineEvents(...), e.g. events.userSignedUp");
     }
@@ -313,7 +310,7 @@ const defineListener = <Event extends EventDefinition, Context = ActionContext>(
 
             admitSensitiveArgs(context, args, parsed);
 
-            await config.handler({ ctx: context as Context, payload: parsed.payload });
+            await config.handler({ ctx: context as ActionContext, payload: parsed.payload });
         },
         kind: "action",
         listener: { event: event.name },

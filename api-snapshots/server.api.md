@@ -3944,7 +3944,7 @@ const defineListArgs: <TDocument>() => <F extends ListFilterShape<TDocument>, O 
 ### `defineListener` (const)
 
 ```ts
-const defineListener: <Event extends EventDefinition, Context = ActionCtx>(event: Event, config: ListenerConfig<Event, Context>) => RegisteredListener<Event>;
+const defineListener: <Event extends EventDefinition>(event: Event, config: ListenerConfig<Event, ActionCtx>) => RegisteredListener<Event>;
 ```
 
 ### `defineLiveStream` (const)

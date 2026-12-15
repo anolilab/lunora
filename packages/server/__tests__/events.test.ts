@@ -489,6 +489,19 @@ describe(defineListener, () => {
         expect(seen[1]).toStrictEqual({ orderId: "o1", total: 3 });
     });
 
+    it("refuses a handler that asks for a ctx dispatch does not hand it", () => {
+        expect.assertions(1);
+
+        const handler = ({ ctx }: { ctx: ActionCtx & { sendInvite: () => void } }): void => {
+            ctx.sendInvite();
+        };
+
+        // @ts-expect-error -- a listener runs with the action ctx, which has no `sendInvite`
+        const listener = defineListener(events.userSignedUp, { handler });
+
+        expect(listener.listener).toStrictEqual({ event: "userSignedUp" });
+    });
+
     it("admits the parsed payload of a sensitive event into the dispatch's redaction scope", async () => {
         expect.assertions(1);
 
