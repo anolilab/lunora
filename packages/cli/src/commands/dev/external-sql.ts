@@ -115,6 +115,8 @@ const recordSessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptio
 
     record();
 
+    const searchesAncestors = configArgs(plan.wrangler.args).length === 0;
+
     // Through the directory, so a config created later, or replaced by an editor's rename, is seen too.
     for (const [directory, names] of watchedConfigFiles(plan, cwd)) {
         try {
@@ -131,8 +133,13 @@ const recordSessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptio
             });
             watchers.push(watcher);
         } catch (error: unknown) {
+            const { code } = error as NodeJS.ErrnoException;
             // A missing directory holds no config yet, so nothing there can change what wrangler loads until it exists.
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            // An ancestor the developer cannot read (a shared or system parent) is not one they edit a config in; one
+            // already there was classified above. Exhausted watch limits still blind the session.
+            const unreadableAncestor = searchesAncestors && directory !== resolve(cwd) && (code === "EACCES" || code === "EPERM");
+
+            if (code !== "ENOENT" && !unreadableAncestor) {
                 stopWatching(error instanceof Error ? error.message : String(error));
             }
         }

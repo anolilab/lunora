@@ -1,7 +1,7 @@
 import type { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { readDevServerState, writeDevServerState } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +13,8 @@ import type { DevCommandOptions, DevCommandPlan } from "../../src/commands/dev/t
 const watched = vi.hoisted(
     () => new Map<string, { close: ReturnType<typeof vi.fn>; listener: (event: string, filename: string | null) => void; watcher: EventEmitter }>(),
 );
+/** The error code `fs.watch` throws for a directory, when it should refuse one. */
+const refused = vi.hoisted(() => new Map<string, string>());
 
 vi.mock(import("node:fs"), async (importOriginal) => {
     const actual = await importOriginal();
@@ -21,6 +23,12 @@ vi.mock(import("node:fs"), async (importOriginal) => {
     return {
         ...actual,
         watch: ((directory: string, listener: (event: string, filename: string | null) => void) => {
+            const code = refused.get(directory);
+
+            if (code !== undefined) {
+                throw Object.assign(new Error(`${code}: cannot watch ${directory}`), { code });
+            }
+
             const close = vi.fn<() => void>();
             const watcher = Object.assign(new Emitter(), { close });
 
@@ -63,6 +71,7 @@ describe("sessionExternalSql", () => {
 
     afterEach(() => {
         watched.clear();
+        refused.clear();
         vi.unstubAllEnvs();
         rmSync(cwd, { force: true, recursive: true });
     });
@@ -209,5 +218,20 @@ describe("sessionExternalSql", () => {
         stop?.();
 
         expect(watched.get(cwd)?.close).toHaveBeenCalledWith();
+    });
+
+    it("keeps the record when a parent directory cannot be read, but not when the project's own watch is refused", () => {
+        expect.assertions(2);
+
+        writeDevServerState(cwd, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        refused.set(dirname(cwd), "EACCES");
+        recordSessionExternalSql(plan(), options(), cwd, "cloudflare", options().logger);
+
+        expect(readDevServerState(cwd)?.externalSql).toStrictEqual(["DB (D1)"]);
+
+        refused.set(cwd, "EACCES");
+        recordSessionExternalSql(plan(), options(), cwd, "cloudflare", options().logger);
+
+        expect(readDevServerState(cwd)?.externalSql).toBeUndefined();
     });
 });
