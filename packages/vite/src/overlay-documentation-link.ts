@@ -301,9 +301,12 @@ const overlayDocumentationLinkPlugin = (consoleMethods: ReadonlyArray<string>): 
 
     return {
         apply: "serve",
+        // The overlay reads the mode here, before a later config hook can change the resolved one.
+        config(_config, environment) {
+            mode = environment.mode || "development";
+        },
         configResolved(config) {
             base = config.base;
-            mode = config.mode;
         },
         configureServer(server: ViteDevServer) {
             server.ws.on(OVERLAY_DOCS_EVENT, recordOverlayDocumentationUrl);

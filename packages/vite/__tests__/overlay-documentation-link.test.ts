@@ -2,7 +2,7 @@ import { createContext, runInContext, runInNewContext } from "node:vm";
 
 import { resolveDocumentationUrl } from "@lunora/errors";
 import errorOverlayPlugin from "@visulima/vite-overlay";
-import type { HtmlTagDescriptor, Plugin, ResolvedConfig, ViteDevServer, WebSocketClient } from "vite";
+import type { ConfigEnv, HtmlTagDescriptor, Plugin, ResolvedConfig, UserConfig, ViteDevServer, WebSocketClient } from "vite";
 import { describe, expect, it, vi } from "vitest";
 
 import { resolveOverlayOption } from "../src/index";
@@ -16,10 +16,11 @@ import {
 import type { Solution, SolutionFinder } from "../src/solution-finders";
 import { lunoraSolutionFinder, lunoraSolutionFinders } from "../src/solution-finders";
 
-const clientScript = (base?: string, mode = "development"): string => {
+const clientScript = (base?: string, mode = "development", resolvedMode = mode): string => {
     const plugin = overlayDocumentationLinkPlugin(["error"]);
 
-    (plugin.configResolved as (config: ResolvedConfig) => void)({ base: base ?? "/", mode } as ResolvedConfig);
+    (plugin.config as (config: UserConfig, environment: ConfigEnv) => void)({}, { command: "serve", mode });
+    (plugin.configResolved as (config: ResolvedConfig) => void)({ base: base ?? "/", mode: resolvedMode } as ResolvedConfig);
 
     return (plugin.transformIndexHtml as { handler: () => HtmlTagDescriptor[] }).handler()[0]?.children as string;
 };
@@ -257,13 +258,13 @@ describe("overlayDocumentationLinkPlugin", () => {
 });
 
 describe("overlay docs client script", () => {
-    const runClient = (mode?: string) => {
+    const runClient = (mode?: string, resolvedMode?: string) => {
         const send = vi.fn<(event: string, payload: unknown) => void>();
         const original = vi.fn<(...args: unknown[]) => undefined>();
         const consoleStub = { error: original };
 
         // eslint-disable-next-line sonarjs/code-eval -- runs the generated client script, the one way to exercise it without a browser
-        runInNewContext(clientScript(undefined, mode).split("\n").slice(1).join("\n"), {
+        runInNewContext(clientScript(undefined, mode, resolvedMode).split("\n").slice(1).join("\n"), {
             console: consoleStub,
             createHotContext: () => {
                 return { send };
@@ -361,6 +362,17 @@ describe("overlay docs client script", () => {
 
         consoleStub.error("Request failed", documented("a"));
         consoleStub.error(...REPLAY, documented("b"));
+        consoleStub.error(documented("c"));
+
+        expect(send.mock.calls.map(([, payload]) => (payload as { message: string }).message)).toStrictEqual(["c"]);
+    });
+
+    it("picks the argument by the config-time mode the overlay reads, not a later override", () => {
+        expect.assertions(1);
+
+        const { consoleStub, send } = runClient("production", "development");
+
+        consoleStub.error("Request failed", documented("a"));
         consoleStub.error(documented("c"));
 
         expect(send.mock.calls.map(([, payload]) => (payload as { message: string }).message)).toStrictEqual(["c"]);
