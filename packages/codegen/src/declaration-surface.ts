@@ -176,6 +176,13 @@ interface DeclarationSurface {
     featureUsage: FeatureUsage;
 
     /**
+     * `ctx.events` and the typed `defineListener`. Gated on the project declaring
+     * `lunora/events.ts`, whose default export the generated ShardDO imports to
+     * validate payloads, and on the target's `events` rating.
+     */
+    hasEvents: boolean;
+
+    /**
      * `ctx.flags`. Gated on the project declaring `lunora/flags.ts`, NOT on
      * `featureUsage.flags`: the generated ShardDO imports that module's default
      * export for its OpenFeature provider, so wiring the ctx without the module
@@ -258,6 +265,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     assertNoWorkflowAgentCollision(workflows, agents);
 
     const containers = discoverContainers(project, lunoraDirectory);
+    const declaresEvents = existsSync(join(lunoraDirectory, "events.ts"));
     const storageRulesMetadata = discoverStorageRulesMetadata(project, lunoraDirectory);
 
     // Crons are discovered here, beside the workflows and agents they resolve
@@ -337,6 +345,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         containerSandboxTools: containers.some((container) => container.sandbox === true),
         deliveryAuthorization: codeSignals.deliveryAuthorization,
         durableStreams: codeSignals.durableStreams,
+        events: declaresEvents,
         globalTables: schema.tables.some((table) => table.shardMode === "global"),
         liveContext: codeSignals.liveContext,
         liveStreams: codeSignals.liveStreams,
@@ -398,6 +407,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     });
 
     const hasFlags = existsSync(join(lunoraDirectory, "flags.ts"));
+    const hasEvents = declaresEvents && platformGate.signals.events !== false;
     const hasNotify = existsSync(join(lunoraDirectory, "notify.ts"));
 
     return {
@@ -412,6 +422,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         workerEntryCrons,
         env,
         featureUsage,
+        hasEvents,
         hasFlags,
         hasNotify,
         authClaims,
@@ -439,6 +450,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
             // declares the feature without importing anything, so `featureUsage`
             // never sees it. The emitter AND's it with `schema.vectorIndexes`.
             hasVectors: vectorStoreSupported,
+            hasEvents,
             hasFlags,
             authClaims,
             hasNotify,

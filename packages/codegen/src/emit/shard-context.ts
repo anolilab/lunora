@@ -21,6 +21,8 @@ interface BuildContextParts {
     everyContextField: string;
     facadeBlock: string;
     globalDatabaseLine: string;
+    /** The project declares events: `ctx.events` rides every ctx but a query's. */
+    hasEvents?: boolean;
     hasSensitiveArgs?: boolean;
     lazyFunctions?: boolean;
     notifyBuild: string;
@@ -50,6 +52,7 @@ const renderBuildContext = ({
     everyContextField,
     facadeBlock,
     globalDatabaseLine,
+    hasEvents = false,
     hasSensitiveArgs = false,
     lazyFunctions = false,
     notifyBuild,
@@ -93,6 +96,25 @@ ${actionOnlyBuild.replaceAll(/^(?=.)/gmu, "    ")}${actionOnlyFields.map((field)
         ? `
                 [Symbol.for("lunora.admitSensitiveArgs")]: (args: Record<string, unknown>, names: ReadonlySet<string>): void => this.admitSensitiveValues(options.sensitive, args, names),`
         : "";
+
+    // A getter rather than a value: a composed mutation's ctx is a descriptor copy of
+    // its caller's with its own deferring scheduler, and an emit there must go
+    // through that scheduler so it waits for the composed transaction's commit.
+    // A query cannot emit, so neither its ctx nor a composed query's view carries it.
+    const eventsBlock = hasEvents
+        ? `
+            if (contextKind !== "query") {
+                Object.defineProperty(ctx, "events", {
+                    configurable: true,
+                    enumerable: true,
+                    get(this: { scheduler: SchedulerLike }) {
+                        return createEvents(eventCatalog, LUNORA_EVENT_LISTENERS, this.scheduler);
+                    },
+                });
+            }
+`
+        : "";
+    const queryViewEventsDelete = hasEvents ? "                    delete descriptors.events;\n" : "";
 
     return `        private buildCtx(options: { bookmarks?: DispatchBookmark | undefined; functionPath?: string | undefined; headroom?: TransactionHeadroomTracker | undefined; identity?: SubscriptionIdentity | undefined; kind?: "query" | undefined; onRead?: ((table: string, idOrScan?: string) => void) | undefined; onReadRange?: ((range: KeyRange) => void) | undefined; readBookmark?: string | undefined; replayKey?: boolean | undefined; scope?: QueryReadScope | undefined; sensitive?: SensitiveScope | undefined; trusted?: boolean | undefined } = {}): unknown {
             const env = (this.env ?? {}) as Record<string, unknown>;
@@ -365,7 +387,7 @@ ${notifyBuild}
                 storage: contextStorage,
                 trace,${vectorsContextField}${everyContextField}${paymentsContextField}${containersContextField}${workflowsContextField}${queuesContextField}${topicsContextField}${agentsContextField}${sensitiveAdmitField}
             };
-${isActionLine}${actionOnlyBlock}
+${isActionLine}${actionOnlyBlock}${eventsBlock}
 ${
     lazyFunctions
         ? `            const captureScope = (): (() => void) => {
@@ -464,7 +486,7 @@ ${
 
                 if (queryView === undefined) {
                     const descriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(ctx);
-${actionOnlyFields.map((field) => `                    delete descriptors.${field};\n`).join("")}                    // Writable and configurable, like the plain fields they replace.
+${actionOnlyFields.map((field) => `                    delete descriptors.${field};\n`).join("")}${queryViewEventsDelete}                    // Writable and configurable, like the plain fields they replace.
                     const field = (value: unknown): PropertyDescriptor => ({ configurable: true, enumerable: true, value, writable: true });
 
                     queryView = Object.defineProperties({}, {

@@ -658,6 +658,12 @@ Acknowledge with `.jurisdiction("eu", { pinAuth: true })` and deploy, then copy 
 
 `400` — KV introspector not configured
 
+### `LISTENER_EVENT_UNRESOLVED`
+
+`500` — Listener event cannot be resolved
+
+Codegen reads the event a `defineListener` call listens to from its first argument, so write it as `events.<name>` on the default export of `lunora/events.ts`, and declare that file.
+
 ### `LIVE_CONNECTION_LIMIT`
 
 `503` — Live connection limit reached

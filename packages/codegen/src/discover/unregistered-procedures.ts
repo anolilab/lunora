@@ -53,6 +53,10 @@ const REGISTRATION_BY_TYPE_NAME = new Map<string, { call: string; file?: string;
             note: "Substitute the hook you called: `onConnect`, `onDisconnect` or `onShardInit`. A dropped hook has no caller to fail — it silently never fires.",
         },
     ],
+    [
+        "RegisteredListener",
+        { call: "defineListener(events.<name>, { handler })", note: "A dropped listener has no caller to fail — emits of its event silently never reach it." },
+    ],
     ["RegisteredMigration", { call: "defineMigration({ … })", note: "A dropped migration never runs, so `lunora migrate up` reports nothing to do." }],
     ["RegisteredMutation", { call: "mutation.input({ … }).mutation(handler)" }],
     ["RegisteredMutator", { call: "defineMutator({ … })", file: "mutators" }],

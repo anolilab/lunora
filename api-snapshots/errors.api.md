@@ -699,6 +699,10 @@ const ERROR_CATALOG: {
         readonly status: 500;
         readonly title: "Socket route path is not a string literal";
     };
+    readonly LISTENER_EVENT_UNRESOLVED: {
+        readonly status: 500;
+        readonly title: "Listener event cannot be resolved";
+    };
     readonly LIVE_STREAM_DUPLICATE: {
         readonly status: 500;
         readonly title: "Duplicate live stream id or export name";

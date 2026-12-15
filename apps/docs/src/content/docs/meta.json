@@ -34,6 +34,7 @@
         "concepts/modules",
         "concepts/services",
         "concepts/scheduling",
+        "concepts/events",
         "concepts/notifications",
         "concepts/error-handling",
         "concepts/runtime",

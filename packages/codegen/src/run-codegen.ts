@@ -22,6 +22,7 @@ import { listLunoraSourceFiles, withSourceListMemo } from "./discover/ast";
 import discoverCallEdges from "./discover/call-edges";
 import type { ErasedReturn } from "./discover/erased-returns";
 import { collectErasures, erasedReturnFindings } from "./discover/erased-returns";
+import collectEventListeners from "./discover/event-listeners";
 import { discoverFlagKeys } from "./discover/flag-keys";
 import discoverFunctions from "./discover/functions";
 import { warnUnwiredComponents } from "./discover/functions/internal/registered-type";
@@ -451,6 +452,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         workerEntryCrons,
         env,
         featureUsage,
+        hasEvents,
         hasFlags,
         hasNotify,
         identity,
@@ -734,6 +736,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     // client-side data with no host dependency, so a user module importing `_generated/live.ts` keeps resolving. Only the shard's
     // publish check and `ctx.live` follow the verdict (`liveStreams` below).
     const liveStreams = discoverLiveStreams(project, lunoraDirectory);
+    const eventListeners = collectEventListeners(functions, lunoraDirectory);
     const shardContent = emitShard({
         // `_generated/shard.ts` is committed, and this finding is a fact about
         // the machine codegen ran on rather than about the app — regenerating
@@ -749,6 +752,9 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         capabilities,
         containers,
         env,
+        // Withheld with `ctx.events` on a target that rejects events; the listeners stay
+        // ordinary internal actions, so nothing that imports one breaks.
+        eventListeners: hasEvents ? eventListeners : undefined,
         flagKeys,
         hasFlags,
         hasNotify,

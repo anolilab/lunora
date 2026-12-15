@@ -1,0 +1,125 @@
+---
+title: Events
+description: Declare typed application events, emit them from mutations and actions with ctx.events, and handle them in listeners that run after the commit.
+---
+
+An event says that something happened, such as a user signed up or an order was
+paid, without the code that made it happen knowing what should follow. You
+declare each event once with a validated payload, emit it with
+`ctx.events.emit`, and register any number of listeners for it. Each listener
+runs on its own, after the emitting mutation commits, with the scheduler's
+retries.
+
+## Declaring events
+
+Events live in `lunora/events.ts`, as its default export. Each key is an event
+name and each value validates that event's payload, with the same validators a
+function's arguments use:
+
+```ts title="lunora/events.ts"
+import { defineEvents, v } from "@lunora/server";
+
+export default defineEvents({
+    orderPaid: v.object({ amount: v.number(), orderId: v.id("orders") }),
+    userSignedUp: v.object({ userId: v.id("users") }),
+});
+```
+
+Declaring the file adds `ctx.events` to `MutationCtx` and `ActionCtx` and a
+typed `defineListener` to `_generated/server`. A query cannot emit: a re-run
+query must never schedule work.
+
+## Emitting an event
+
+`ctx.events.emit(name, payload)` checks both at compile time: an undeclared
+name or a payload of the wrong shape is a type error. The payload is validated
+again at runtime, before anything is scheduled, so a bad payload fails the
+emitting mutation instead of a job nobody watches.
+
+```ts title="lunora/users.ts"
+import { mutation, v } from "@/lunora/_generated/server";
+
+export const signUp = mutation.input({ email: v.string() }).mutation(async ({ ctx, args }) => {
+    const userId = await ctx.db.insert("users", { email: args.email });
+
+    await ctx.events.emit("userSignedUp", { userId });
+
+    return userId;
+});
+```
+
+## Listening to an event
+
+`defineListener(event, { handler })` registers a listener. Export it from any
+file under `lunora/`; codegen finds it and wires it to the event. Pass the event
+as `events.<name>` from the default export of `lunora/events.ts`: codegen reads
+the event name from that expression.
+
+```ts title="lunora/welcome.ts"
+import { internal } from "@/lunora/_generated/internal";
+import { defineListener } from "@/lunora/_generated/server";
+import events from "@/lunora/events";
+
+export const sendWelcomeEmail = defineListener(events.userSignedUp, {
+    handler: async ({ ctx, payload }) => {
+        const user = await ctx.runQuery(internal.users.byId, { userId: payload.userId });
+
+        await ctx.fetch("https://api.example.com/emails", { body: JSON.stringify({ to: user.email }), method: "POST" });
+    },
+});
+
+export const startTrial = defineListener(events.userSignedUp, {
+    handler: async ({ ctx, payload }) => {
+        await ctx.runMutation(internal.billing.startTrial, { userId: payload.userId });
+    },
+});
+```
+
+A listener is an [internal](/docs/concepts/internal-functions) action: clients
+cannot call it, and its `ctx` is the full `ActionCtx`, so it can call external
+APIs and compose mutations. `payload` is the validator's parsed output.
+
+## Delivery
+
+Events are delivered through [`ctx.scheduler`](/docs/concepts/scheduling), so
+the app must declare a scheduler. Each listener of the event becomes one
+`ctx.scheduler.runAfter(0, listener, { payload })` job:
+
+- **Inside a mutation, an emit is transactional.** The jobs are held until the
+  mutation commits and dropped if it rolls back, the same way
+  `ctx.scheduler.runAfter` is. The shard's schedule outbox keeps each job between
+  the commit and the scheduler accepting it, so a commit is never left without
+  its listeners. An emit inside a mutation that an action composes with
+  `ctx.runMutation` waits for that mutation's commit.
+- **Inside an action, an emit is immediate.** There is no transaction to wait
+  for. Listeners are scheduled one after another, so if `emit` rejects, the
+  listeners before the failing one may already be scheduled.
+- **Listeners are isolated.** Each is its own job with the default retry policy:
+  five retries with exponential backoff from 30 seconds, then a dead-letter park
+  you can see and retry in Studio's Schedule tab. One listener that keeps
+  failing does not block or re-run the others.
+- **No ordering.** Listeners of one emit, and listeners of two emits, can run in
+  any order and at the same time. Write each listener so a retry is harmless.
+
+A listener runs like any scheduled function: on the default shard, with no
+caller identity, so `ctx.auth` is anonymous. Put everything a listener needs to
+find its data in the payload. An event with no listeners is still validated and
+schedules nothing.
+
+## When to use something else
+
+- One follow-up that belongs to one mutation: call
+  [`ctx.scheduler.runAfter`](/docs/concepts/scheduling) directly.
+- A follow-up that must finish before the response: do it in the mutation, or
+  call it from an action with `ctx.runMutation`.
+- High-volume fan-out to separately deployed consumers, with batching:
+  use a [queue topic](/docs/packages/queue).
+- A reaction to the result of a query changing rather than to a specific write:
+  use a [reactor](/docs/concepts/reactors).
+
+## Platform support
+
+Events need what the scheduler needs, and every target rates them `emulated`:
+Lunora schedules the listeners itself rather than using a platform event bus.
+On Cloudflare and celld the jobs run on the `SchedulerDO`. On the Node host
+they go to whatever backs the app's scheduler binding.

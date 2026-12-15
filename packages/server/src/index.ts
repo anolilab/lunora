@@ -30,6 +30,20 @@ export type { DefineDocumentHistoryOptions, DocumentHistoryComponent, DocumentHi
 export { defineDocumentHistory, DOCUMENT_HISTORY_REDACTED_FIELDS, DOCUMENT_HISTORY_TABLE, documentHistoryExtension } from "./document-history";
 export type { EnvAccessor, EnvKeyFailure, EnvShape, InferEnv } from "./env";
 export { defineEnv, LunoraEnvError, redactSecrets } from "./env";
+export type {
+    DefineListener,
+    EventCatalog,
+    EventDefinition,
+    EventEmitter,
+    EventPayload,
+    EventPayloadInput,
+    EventPayloadValidator,
+    EventScheduler,
+    ListenerConfig,
+    ListenerInput,
+    RegisteredListener,
+} from "./events";
+export { createEvents, defineEvents, defineListener } from "./events";
 export type { FacadeEntry, FacadeWriterLike, OrmLike } from "./facade";
 export { bindOrm, bindTableFacade, installTableFacades, tableFacadeDescriptors } from "./facade";
 export type {

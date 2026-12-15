@@ -28,6 +28,8 @@ interface DiscoveredFunction {
     expose?: { cache?: ExposeCacheIR; rest?: boolean };
     kind: string;
     lifecycle?: LifecycleMoment;
+    /** A `defineListener` registration: the event it listens to. */
+    listener?: { event: string };
     /** The chain's literal `.meta(...)`, lazy builds only — see `FunctionIR.meta`. */
     meta?: FunctionIR["meta"];
     /** The `.output(validator)` declaration, when the chain has one. */
@@ -64,6 +66,40 @@ const roomNameOf = (call: CallExpression): string => {
     }
 
     return initializer.getLiteralValue();
+};
+
+/**
+ * The event a `defineListener(events.userSignedUp, …)` call listens to. Read at build
+ * time because the emitted event → listener map must not evaluate the listener's
+ * module. The property name is the event name: `defineEvents` names each event
+ * after its key. The registration's type is the fallback, for an event reached
+ * through a local alias.
+ */
+const listenerEventOf = (call: CallExpression): string => {
+    const event = call.getArguments()[0];
+
+    if (Node.isPropertyAccessExpression(event)) {
+        return event.getName();
+    }
+
+    if (Node.isElementAccessExpression(event)) {
+        const key = event.getArgumentExpression();
+
+        if (key && (Node.isStringLiteral(key) || Node.isNoSubstitutionTemplateLiteral(key))) {
+            return key.getLiteralValue();
+        }
+    }
+
+    const typed = call.getType().getProperty("listener")?.getTypeAtLocation(call).getProperty("event")?.getTypeAtLocation(call);
+
+    if (typed?.isStringLiteral()) {
+        return typed.getLiteralValue() as string;
+    }
+
+    throw new LunoraError(
+        "LISTENER_EVENT_UNRESOLVED",
+        "defineListener needs its event written as `events.<name>` (the default export of lunora/events.ts) so codegen can wire it to that event.",
+    );
 };
 
 /** Whether `path` is its own URL pathname and outside the reserved `/_lunora` prefix (the `defineWebSocket` rule). */
@@ -179,6 +215,12 @@ const discoverFromCall = (call: CallExpression, lazyFunctions: boolean): Discove
         };
     }
 
+    // A listener's args are the event's payload validator, which only the runtime
+    // object carries, so it is registered with none and parses its own payload.
+    if (classified.listener) {
+        return { args: {}, kind: classified.kind, listener: { event: listenerEventOf(call) }, returnType: "void", visibility: classified.visibility };
+    }
+
     // Builder terminal: pull args/return type from the chain; bare factory: from the call.
     const { receiver } = classified;
 
@@ -281,6 +323,7 @@ const functionIrFromCall = (
         ...(discovered.expose ? { expose: discovered.expose } : {}),
         ...(discovered.x402 ? { x402: discovered.x402 } : {}),
         ...(discovered.lifecycle ? { lifecycle: discovered.lifecycle } : {}),
+        ...(discovered.listener ? { listener: discovered.listener } : {}),
         ...(discovered.channel ? { channel: discovered.channel } : {}),
         ...(discovered.socket ? { socket: discovered.socket } : {}),
     };

@@ -1,0 +1,211 @@
+/**
+ * Application events: typed, validated notifications that decouple a write from
+ * the side effects that follow it.
+ *
+ * ```ts
+ * // lunora/events.ts
+ * import { defineEvents, v } from "@lunora/server";
+ *
+ * export default defineEvents({
+ *     userSignedUp: v.object({ userId: v.id("users") }),
+ * });
+ *
+ * // lunora/welcome.ts
+ * import events from "./events";
+ * import { defineListener } from "./_generated/server";
+ *
+ * export const sendWelcome = defineListener(events.userSignedUp, {
+ *     handler: async ({ ctx, payload }) => { … },
+ * });
+ *
+ * // in a mutation or an action
+ * await ctx.events.emit("userSignedUp", { userId });
+ * ```
+ *
+ * # Delivery
+ *
+ * An emit is not a delivery engine of its own. Each listener of the event is one
+ * `ctx.scheduler.runAfter(0, listener, { payload })` through the ctx's own
+ * scheduler, so an event inherits exactly what the scheduler promises:
+ *
+ * - **Transactional inside a mutation.** The mutation's scheduler buffers the
+ *   call and takes outbox custody inside the transaction, so a listener runs only
+ *   if the mutation commits, and a commit whose hand-off to the scheduler fails is
+ *   retried from the outbox rather than lost. A rollback drops every emit.
+ * - **Immediate inside an action.** An action has no transaction to wait for.
+ *   Listeners are scheduled one after another, so a rejected emit may already have
+ *   scheduled the listeners before the one that failed.
+ * - **Asynchronous and isolated.** Every listener is its own scheduler job with
+ *   the scheduler's retry ladder and `dead:` dead-letter, so one that keeps
+ *   throwing never blocks or re-runs the others.
+ *
+ * The payload is validated at the emit, so a bad payload fails the emitting
+ * mutation instead of a job nobody watches, and again by the listener, which
+ * receives the validator's parsed output. The raw payload is what travels: a
+ * transforming validator would otherwise be asked to parse its own output.
+ *
+ * Which listeners an event has is decided by codegen, not here: it reads every
+ * `defineListener` export and hands {@link createEvents} the event → function
+ * path map, because a listener in a lazily loaded module must be reachable without
+ * evaluating that module.
+ */
+
+import { LunoraError } from "@lunora/errors";
+import type { Infer, InferInput, Validator } from "@lunora/values";
+import { isStandardSchema } from "@lunora/values";
+
+import { validateArgs } from "./functions";
+import type { ActionCtx as ActionContext, RegisteredInternalAction } from "./types";
+
+/** What an event's payload may be declared with: anything a function argument may be. */
+type EventPayloadValidator = Validator;
+
+/** One declared event: its name and its payload validator. Produced by {@link defineEvents}, never written by hand. */
+interface EventDefinition<Name extends string = string, Payload extends EventPayloadValidator = EventPayloadValidator> {
+    readonly isLunoraEvent: true;
+    readonly name: Name;
+    readonly payload: Payload;
+}
+
+/** The result of {@link defineEvents}: one {@link EventDefinition} per declared name. */
+type EventCatalog<Shape extends Record<string, EventPayloadValidator>> = { readonly [Name in keyof Shape & string]: EventDefinition<Name, Shape[Name]> };
+
+/** The payload an emitter passes for `Event` (the validator's input). */
+type EventPayloadInput<Event extends EventDefinition> = InferInput<Event["payload"]>;
+
+/** The payload a listener receives for `Event` (the validator's parsed output). */
+type EventPayload<Event extends EventDefinition> = Infer<Event["payload"]>;
+
+/** `ctx.events`: emit a declared event to every listener registered for it. */
+interface EventEmitter<Catalog extends Readonly<Record<string, EventDefinition>> = Readonly<Record<string, EventDefinition>>> {
+    /**
+     * Validate `payload` against the event's declaration and schedule every listener
+     * of `name`. Inside a mutation nothing is scheduled until the transaction
+     * commits; see the module docblock for the delivery guarantees.
+     */
+    emit: <Name extends keyof Catalog & string>(name: Name, payload: EventPayloadInput<Catalog[Name]>) => Promise<void>;
+}
+
+/** What a listener's handler is handed. */
+interface ListenerInput<Event extends EventDefinition, Context> {
+    ctx: Context;
+    payload: EventPayload<Event>;
+}
+
+/** The second argument of {@link defineListener}. */
+interface ListenerConfig<Event extends EventDefinition, Context> {
+    handler: (input: ListenerInput<Event, Context>) => Promise<void> | void;
+}
+
+/**
+ * A registered listener: an internal action whose one argument is the event's
+ * payload, tagged with the event it listens to.
+ */
+type RegisteredListener<Event extends EventDefinition = EventDefinition> = RegisteredInternalAction<{ payload: Event["payload"] }, void> & {
+    readonly listener: { readonly event: Event["name"] };
+};
+
+/** {@link defineListener}'s signature with the handler's ctx fixed, which is how `_generated/server` re-exports it. */
+type DefineListener<Context> = <Event extends EventDefinition>(event: Event, config: ListenerConfig<Event, Context>) => RegisteredListener<Event>;
+
+/** The slice of `ctx.scheduler` an emit needs. */
+interface EventScheduler {
+    runAfter: (delayMs: number, target: string, args: Record<string, unknown>) => Promise<string>;
+}
+
+const isEventDefinition = (value: unknown): value is EventDefinition =>
+    typeof value === "object" && value !== null && (value as { isLunoraEvent?: unknown }).isLunoraEvent === true;
+
+/**
+ * Declare the application's events in `lunora/events.ts` (its default export).
+ * Each key is an event name and each value validates that event's payload.
+ */
+const defineEvents = <const Shape extends Record<string, EventPayloadValidator>>(shape: Shape): EventCatalog<Shape> => {
+    const catalog: Record<string, EventDefinition> = {};
+
+    for (const [name, payload] of Object.entries(shape)) {
+        if (!isStandardSchema(payload)) {
+            throw new TypeError(`defineEvents: the payload of "${name}" must be a validator such as v.object({ … })`);
+        }
+
+        catalog[name] = Object.freeze({ isLunoraEvent: true, name, payload });
+    }
+
+    return Object.freeze(catalog) as EventCatalog<Shape>;
+};
+
+/**
+ * Register a listener for one event. The result is an internal action: export it
+ * from any module under `lunora/` and codegen wires it to the event. It runs the
+ * way every scheduled function does, with no caller identity.
+ */
+const defineListener = <Event extends EventDefinition, Context = ActionContext>(
+    event: Event,
+    config: ListenerConfig<Event, Context>,
+): RegisteredListener<Event> => {
+    if (!isEventDefinition(event)) {
+        throw new TypeError("defineListener: the first argument must be an event from defineEvents(...), e.g. events.userSignedUp");
+    }
+
+    if (typeof config.handler !== "function") {
+        throw new TypeError("defineListener: `handler` must be a function");
+    }
+
+    const args = { payload: event.payload };
+
+    return {
+        args,
+        handler: async (context: unknown, raw: unknown): Promise<void> => {
+            const { payload } = validateArgs(args, raw as Record<string, unknown>) as { payload: EventPayload<Event> };
+
+            await config.handler({ ctx: context as Context, payload });
+        },
+        kind: "action",
+        listener: { event: event.name },
+        visibility: "internal",
+    };
+};
+
+/**
+ * Build `ctx.events` over a ctx's scheduler. `listeners` maps each event name to
+ * the function paths of its listeners, in the order codegen found them.
+ */
+const createEvents = (
+    catalog: Readonly<Record<string, unknown>>,
+    listeners: Readonly<Record<string, ReadonlyArray<string>>>,
+    scheduler: EventScheduler,
+): EventEmitter => {
+    return {
+        emit: async (name: string, payload: unknown): Promise<void> => {
+            const definition = Object.hasOwn(catalog, name) ? catalog[name] : undefined;
+
+            if (!isEventDefinition(definition)) {
+                throw new LunoraError("INVALID_INPUT", `ctx.events.emit: "${name}" is not declared in lunora/events.ts`);
+            }
+
+            validateArgs({ payload: definition.payload }, { payload });
+
+            const paths = Object.hasOwn(listeners, name) ? listeners[name] : undefined;
+
+            for (const path of paths ?? []) {
+                // eslint-disable-next-line no-await-in-loop -- sequential so a failed hand-off stops the rest, which is what the action-side contract documents
+                await scheduler.runAfter(0, path, { payload });
+            }
+        },
+    };
+};
+
+export { createEvents, defineEvents, defineListener };
+export type {
+    DefineListener,
+    EventCatalog,
+    EventDefinition,
+    EventEmitter,
+    EventPayload,
+    EventPayloadInput,
+    EventPayloadValidator,
+    EventScheduler,
+    ListenerConfig,
+    ListenerInput,
+    RegisteredListener,
+};

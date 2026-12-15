@@ -282,6 +282,7 @@ first, then run `lunora codegen` to wire the binding and typed context:
 | `ctx.flags`                                                         | `@lunora/flags` (OpenFeature) |
 | `ctx.queues.<name>`                                                 | `@lunora/queue`               |
 | `ctx.topics.<name>` (pub/sub, see below)                            | `@lunora/queue`               |
+| `ctx.events.emit` (mutations + actions; see below)                  | `@lunora/server`              |
 | `ctx.workflows` / `ctx.runStep`                                     | `@lunora/workflow`            |
 | `ctx.containers`                                                    | `@lunora/container`           |
 | `ctx.browser` (action-only)                                         | `@lunora/browser`             |
@@ -294,7 +295,7 @@ One exception to the usage scan, and one extra requirement:
 
 - **`ctx.flags` gates on a declaration file**, not on usage — codegen wires it
   only when `lunora/flags.ts` exists. `ctx.notify` / `ctx.push` work the same
-  way via `lunora/notify.ts`.
+  way via `lunora/notify.ts`, and `ctx.events` via `lunora/events.ts`.
 - **`ctx.sql` also needs the real resource.** Codegen types the field, but the
   connection needs a `HYPERDRIVE` binding (`wrangler hyperdrive create`) and an
   explicit `createHyperdrive(ctx.env.HYPERDRIVE)` + driver adapter in the
@@ -344,6 +345,43 @@ await ctx.topics.signups.publish({ userId });
   `lunora/queues.ts` or a module's `queues.ts` (import it from there).
 - Rate-limit public procedures that publish: one publish is one send per
   subscription (`privileged_fanout_from_public_procedure` flags it).
+
+### Events: decouple side effects from the write
+
+Declare events once in `lunora/events.ts` (default export), emit them from a
+mutation or action, and register listeners anywhere under `lunora/`:
+
+```ts
+// lunora/events.ts
+import { defineEvents, v } from "@lunora/server";
+
+export default defineEvents({ userSignedUp: v.object({ userId: v.id("users") }) });
+
+// lunora/welcome.ts
+import { internal } from "./_generated/internal.js";
+import { defineListener } from "./_generated/server.js";
+import events from "./events.js";
+
+export const sendWelcome = defineListener(events.userSignedUp, {
+    handler: async ({ ctx, payload }) => {
+        await ctx.runAction(internal.email.welcome, { userId: payload.userId });
+    },
+});
+
+// in a mutation or action
+await ctx.events.emit("userSignedUp", { userId });
+```
+
+- An unknown event name or a wrong payload is a type error; the payload is also
+  validated at runtime before anything is scheduled.
+- Each listener is one `ctx.scheduler.runAfter(0, …)` job: inside a mutation it
+  is scheduled only if the mutation commits; each listener retries and
+  dead-letters on its own. The app needs a scheduler.
+- A listener is an internal action on the default shard with no caller identity:
+  put what it needs in the payload, and make it idempotent.
+- Pass the event as `events.<name>`; codegen reads the name from that expression.
+- Prefer a topic when consumers are separate queues with batching; prefer events
+  for in-app side effects that must follow a commit.
 
 ## Modules: grouping `lunora/` folders
 

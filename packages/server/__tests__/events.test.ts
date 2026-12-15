@@ -1,0 +1,147 @@
+import { LunoraError } from "@lunora/errors";
+import { describe, expect, expectTypeOf, it } from "vitest";
+
+import type { ActionCtx, EventEmitter } from "../src/index";
+import { createEvents, defineEvents, defineListener, v } from "../src/index";
+
+const events = defineEvents({
+    orderPlaced: v.object({ orderId: v.string(), total: v.number() }),
+    userSignedUp: v.object({ name: v.string() }),
+});
+
+/** Records what an emit hands the scheduler. */
+const recordingScheduler = (): {
+    calls: [number, string, Record<string, unknown>][];
+    runAfter: (delay: number, target: string, args: Record<string, unknown>) => Promise<string>;
+} => {
+    const calls: [number, string, Record<string, unknown>][] = [];
+
+    return {
+        calls,
+        runAfter: async (delay, target, args) => {
+            calls.push([delay, target, args]);
+
+            return `job-${String(calls.length)}`;
+        },
+    };
+};
+
+describe(defineEvents, () => {
+    it("names each event after its key", () => {
+        expect.assertions(2);
+
+        expect(events.userSignedUp.name).toBe("userSignedUp");
+        expect(events.orderPlaced.isLunoraEvent).toBe(true);
+    });
+
+    it("refuses a payload that is not a validator", () => {
+        expect.assertions(1);
+
+        expect(() => defineEvents({ broken: { name: "x" } as never })).toThrow('the payload of "broken" must be a validator');
+    });
+});
+
+describe(createEvents, () => {
+    it("schedules one immediate job per listener, in order, carrying the payload", async () => {
+        expect.assertions(1);
+
+        const scheduler = recordingScheduler();
+        const emitter = createEvents(events, { userSignedUp: ["welcome:send", "audit:record"] }, scheduler);
+
+        await emitter.emit("userSignedUp", { name: "Ada" });
+
+        expect(scheduler.calls).toStrictEqual([
+            [0, "welcome:send", { payload: { name: "Ada" } }],
+            [0, "audit:record", { payload: { name: "Ada" } }],
+        ]);
+    });
+
+    it("validates the payload before scheduling anything", async () => {
+        expect.assertions(2);
+
+        const scheduler = recordingScheduler();
+        const emitter = createEvents(events, { orderPlaced: ["billing:charge"] }, scheduler);
+
+        await expect(emitter.emit("orderPlaced", { orderId: "o1", total: "12" as unknown as number })).rejects.toThrow(/total/u);
+        expect(scheduler.calls).toStrictEqual([]);
+    });
+
+    it("refuses an event the catalog does not declare", async () => {
+        expect.assertions(2);
+
+        const emitter = createEvents(events, {}, recordingScheduler());
+        const failure = emitter.emit("userDeleted", {}).catch((error: unknown) => error);
+
+        await expect(failure).resolves.toBeInstanceOf(LunoraError);
+        await expect(failure).resolves.toMatchObject({ code: "INVALID_INPUT" });
+    });
+
+    it("accepts a declared event that has no listeners", async () => {
+        expect.assertions(1);
+
+        const scheduler = recordingScheduler();
+
+        await createEvents(events, {}, scheduler).emit("userSignedUp", { name: "Ada" });
+
+        expect(scheduler.calls).toStrictEqual([]);
+    });
+
+    it("rejects an unknown event name or a wrong payload at the type level", () => {
+        expect.assertions(0);
+
+        const emitter = {} as EventEmitter<typeof events>;
+
+        expectTypeOf(emitter.emit).toBeCallableWith("userSignedUp", { name: "Ada" });
+        // @ts-expect-error -- not a declared event
+        expectTypeOf(emitter.emit).toBeCallableWith("userDeleted", { name: "Ada" });
+        // @ts-expect-error -- `name` must be a string
+        expectTypeOf(emitter.emit).toBeCallableWith("userSignedUp", { name: 1 });
+    });
+});
+
+describe(defineListener, () => {
+    it("registers an internal action tagged with its event", () => {
+        expect.assertions(3);
+
+        const listener = defineListener(events.userSignedUp, { handler: () => undefined });
+
+        expect(listener.kind).toBe("action");
+        expect(listener.visibility).toBe("internal");
+        expect(listener.listener).toStrictEqual({ event: "userSignedUp" });
+    });
+
+    it("hands the handler the parsed payload and the ctx", async () => {
+        expect.assertions(2);
+
+        const seen: unknown[] = [];
+        const context = { marker: true };
+        const listener = defineListener(events.orderPlaced, {
+            handler: ({ ctx, payload }) => {
+                expectTypeOf(payload.orderId).toEqualTypeOf<string>();
+                expectTypeOf(payload.total).toEqualTypeOf<number>();
+                expectTypeOf(ctx).toEqualTypeOf<ActionCtx>();
+
+                seen.push(ctx, payload);
+            },
+        });
+
+        await listener.handler(context, { payload: { orderId: "o1", total: 3 } });
+
+        expect(seen[0]).toBe(context);
+        expect(seen[1]).toStrictEqual({ orderId: "o1", total: 3 });
+    });
+
+    it("refuses a payload that fails the event's validator", async () => {
+        expect.assertions(1);
+
+        const listener = defineListener(events.orderPlaced, { handler: () => undefined });
+
+        await expect(listener.handler({}, { payload: { orderId: "o1" } } as never)).rejects.toThrow(/total/u);
+    });
+
+    it("refuses a first argument that is not a declared event", () => {
+        expect.assertions(1);
+
+        expect(() => defineListener({ name: "userSignedUp" } as never, { handler: () => undefined })).toThrow("must be an event from defineEvents");
+    });
+});

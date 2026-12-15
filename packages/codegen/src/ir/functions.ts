@@ -61,6 +61,13 @@ export interface FunctionIR {
     lifecycle?: "connect" | "disconnect" | "init" | "reactor" | "socket" | "whisper";
 
     /**
+     * A `defineListener` registration: the event it listens to. Such a function is
+     * an internal action; emit collects it into the shard's event → listener-path
+     * map, which `ctx.events.emit` schedules. Absent on every other function.
+     */
+    listener?: { event: string };
+
+    /**
      * The chain's merged `.meta(...)`, read only for the lazy registry: its stub
      * stands in for the function until the module loads, so it carries the
      * declaration `procedureMeta(fn)` reads. `"unloaded"` when the declaration is

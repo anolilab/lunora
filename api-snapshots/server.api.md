@@ -430,6 +430,12 @@ interface DefineListArgsConfig<F, O extends string> {
 }
 ```
 
+### `DefineListener` (type)
+
+```ts
+type DefineListener<Context> = <Event extends EventDefinition>(event: Event, config: ListenerConfig<Event, Context>) => RegisteredListener<Event>;
+```
+
 ### `DefinePluginOptions` (interface)
 
 ```ts
@@ -580,6 +586,58 @@ interface EnvKeyFailure {
 
 ```ts
 type EnvShape = Record<string, Validator>;
+```
+
+### `EventCatalog` (type)
+
+```ts
+type EventCatalog<Shape extends Record<string, EventPayloadValidator>> = {
+    readonly [Name in keyof Shape & string]: EventDefinition<Name, Shape[Name]>;
+};
+```
+
+### `EventDefinition` (interface)
+
+```ts
+interface EventDefinition<Name extends string = string, Payload extends EventPayloadValidator = EventPayloadValidator> {
+    readonly isLunoraEvent: true;
+    readonly name: Name;
+    readonly payload: Payload;
+}
+```
+
+### `EventEmitter` (interface)
+
+```ts
+interface EventEmitter<Catalog extends Readonly<Record<string, EventDefinition>> = Readonly<Record<string, EventDefinition>>> {
+    emit: <Name extends keyof Catalog & string>(name: Name, payload: EventPayloadInput<Catalog[Name]>) => Promise<void>;
+}
+```
+
+### `EventPayload` (type)
+
+```ts
+type EventPayload<Event extends EventDefinition> = Infer<Event["payload"]>;
+```
+
+### `EventPayloadInput` (type)
+
+```ts
+type EventPayloadInput<Event extends EventDefinition> = InferInput<Event["payload"]>;
+```
+
+### `EventPayloadValidator` (type)
+
+```ts
+type EventPayloadValidator = Validator;
+```
+
+### `EventScheduler` (interface)
+
+```ts
+interface EventScheduler {
+    runAfter: (delayMs: number, target: string, args: Record<string, unknown>) => Promise<string>;
+}
 ```
 
 ### `ExplainAccessInput` (interface)
@@ -1203,6 +1261,23 @@ type ListWhere<F> = {
 type ListWhereInput<F> = {
     [K in keyof F]?: ColumnWhere<InferInput<NonNullable<F[K]>>>;
 };
+```
+
+### `ListenerConfig` (interface)
+
+```ts
+interface ListenerConfig<Event extends EventDefinition, Context> {
+    handler: (input: ListenerInput<Event, Context>) => Promise<void> | void;
+}
+```
+
+### `ListenerInput` (interface)
+
+```ts
+interface ListenerInput<Event extends EventDefinition, Context> {
+    ctx: Context;
+    payload: EventPayload<Event>;
+}
 ```
 
 ### `LivePublishOptions` (interface)
@@ -2167,6 +2242,18 @@ type RegisteredInternalStream<A extends ArgsValidator, R> = RegisteredStream<A, 
 ```ts
 type RegisteredLifecycleHook<Moment extends LifecycleEventKind = LifecycleEventKind> = RegisteredFunction<Record<string, never>, void, "mutation", "internal"> & {
     readonly lifecycle: Moment;
+};
+```
+
+### `RegisteredListener` (type)
+
+```ts
+type RegisteredListener<Event extends EventDefinition = EventDefinition> = RegisteredInternalAction<{
+    payload: Event["payload"];
+}, void> & {
+    readonly listener: {
+        readonly event: Event["name"];
+    };
 };
 ```
 
@@ -3768,6 +3855,12 @@ const composePluginMiddleware: <ContextIn = unknown, const Plugins extends Reado
 const composeShapeReadWhere: (registry: RlsReadRegistry, request: ShapeReadWhereRequest) => WhereInput;
 ```
 
+### `createEvents` (const)
+
+```ts
+const createEvents: (catalog: Readonly<Record<string, unknown>>, listeners: Readonly<Record<string, ReadonlyArray<string>>>, scheduler: EventScheduler) => EventEmitter;
+```
+
 ### `createPolicyDsl` (const)
 
 ```ts
@@ -3820,6 +3913,12 @@ const defineDocumentHistory: (options?: DefineDocumentHistoryOptions) => Documen
 const defineEnv: <S extends EnvShape>(shape: S) => EnvAccessor<S>;
 ```
 
+### `defineEvents` (const)
+
+```ts
+const defineEvents: <const Shape extends Record<string, EventPayloadValidator>>(shape: Shape) => EventCatalog<Shape>;
+```
+
 ### `defineIdentity` (const)
 
 ```ts
@@ -3840,6 +3939,12 @@ const defineIdentityGuard: <Guard extends (...args: never[]) => void>(guard: Gua
 
 ```ts
 const defineListArgs: <TDocument>() => <F extends ListFilterShape<TDocument>, O extends keyof TDocument & string>(config: DefineListArgsConfig<F, O>) => ListArgsSpec<TDocument, F, O>;
+```
+
+### `defineListener` (const)
+
+```ts
+const defineListener: <Event extends EventDefinition, Context = ActionCtx>(event: Event, config: ListenerConfig<Event, Context>) => RegisteredListener<Event>;
 ```
 
 ### `defineLiveStream` (const)
