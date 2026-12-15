@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
 
@@ -293,9 +293,12 @@ interface EnsureDevVariablesDeps {
      * resolve `false` (we then report `"declined"` and the caller can hint).
      */
     confirm: (message: string) => Promise<boolean>;
+    /** The directory holding `.dev.vars` and its example: wrangler reads them beside the config the worker runs. */
     cwd: string;
     /** Emit a human-facing line (success / hint). */
     info: (message: string) => void;
+    /** What the file names in messages are relative to, when `cwd` is not the project root; defaults to `cwd`. */
+    projectRoot?: string;
     /** Injectable for tests; defaults to `crypto.randomBytes` hex. */
     randomHex?: (bytes: number) => string;
     /** Emit a warning; defaults to {@link EnsureDevVariablesDeps.info}. */
@@ -519,6 +522,13 @@ const readDevFile = (path: string): DevFileRead => {
 };
 
 /**
+ * `file` in `cwd` as a message names it: relative to the project root, so a `.dev.vars` beside a wrangler config in a
+ * subdirectory is not mistaken for one in the root.
+ */
+const shownFile = (deps: { cwd: string; projectRoot?: string }, file: string): string =>
+    deps.projectRoot === undefined ? file : relative(deps.projectRoot, join(deps.cwd, file)) || file;
+
+/**
  * Reconcile the project's `.dev.vars` with its `.dev.vars.example`:
  *
  * - file missing → offer to generate it (secret placeholders auto-filled);
@@ -536,15 +546,17 @@ const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureD
     const devVariablesPath = join(deps.cwd, DEV_VARS_FILE);
     const devVariables = readDevFile(devVariablesPath);
     const example = readDevFile(join(deps.cwd, DEV_VARS_EXAMPLE_FILE));
+    const devVariablesName = shownFile(deps, DEV_VARS_FILE);
+    const exampleName = shownFile(deps, DEV_VARS_EXAMPLE_FILE);
 
     // `.dev.vars` is checked even without an example, so that `fillDevSecrets`,
     // which skips an unreadable one silently, never leaves it unreported.
     for (const [file, read] of [
-        [DEV_VARS_FILE, devVariables],
-        [DEV_VARS_EXAMPLE_FILE, example],
+        [devVariablesName, devVariables],
+        [exampleName, example],
     ] as const) {
         if (read.kind === "unreadable") {
-            (deps.warn ?? deps.info)(`skipped the ${DEV_VARS_FILE} scaffold: ${file} is not a readable file (${read.code})`);
+            (deps.warn ?? deps.info)(`skipped the ${devVariablesName} scaffold: ${file} is not a readable file (${read.code})`);
 
             return { addedKeys: [], generatedKeys: [], status: "unreadable" };
         }
@@ -564,11 +576,10 @@ const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureD
             return { addedKeys: [], generatedKeys: [], status: "no-example" };
         }
 
-        const proceed =
-            deps.yes === true || (await deps.confirm(`No ${DEV_VARS_FILE} found. Generate it from ${DEV_VARS_EXAMPLE_FILE} (secrets auto-filled)?`));
+        const proceed = deps.yes === true || (await deps.confirm(`No ${devVariablesName} found. Generate it from ${exampleName} (secrets auto-filled)?`));
 
         if (!proceed) {
-            deps.info(`Skipped — copy ${DEV_VARS_EXAMPLE_FILE} to ${DEV_VARS_FILE} and fill it in when you're ready.`);
+            deps.info(`Skipped — copy ${exampleName} to ${devVariablesName} and fill it in when you're ready.`);
 
             return { addedKeys: [], generatedKeys: [], status: "declined" };
         }
@@ -579,7 +590,7 @@ const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureD
             return { addedKeys: [], generatedKeys: [], status: "skipped-exists" };
         }
 
-        deps.info(`Created ${DEV_VARS_FILE}${generatedSuffix(plan.generatedKeys)}.`);
+        deps.info(`Created ${devVariablesName}${generatedSuffix(plan.generatedKeys)}.`);
 
         return { addedKeys: [], generatedKeys: plan.generatedKeys, status: "generated" };
     }
@@ -594,10 +605,10 @@ const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureD
     const list = augment.missingKeys.join(", ");
     const proceed =
         deps.yes === true ||
-        (await deps.confirm(`${DEV_VARS_FILE} is missing ${String(augment.missingKeys.length)} key(s) from ${DEV_VARS_EXAMPLE_FILE} (${list}). Add them?`));
+        (await deps.confirm(`${devVariablesName} is missing ${String(augment.missingKeys.length)} key(s) from ${exampleName} (${list}). Add them?`));
 
     if (!proceed) {
-        deps.info(`Skipped — add ${list} to ${DEV_VARS_FILE} when you're ready.`);
+        deps.info(`Skipped — add ${list} to ${devVariablesName} when you're ready.`);
 
         return { addedKeys: [], generatedKeys: [], status: "declined" };
     }
@@ -622,7 +633,7 @@ const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureD
 
     const writtenGeneratedKeys = augment.generatedKeys.filter((key) => writtenKeys.includes(key));
 
-    deps.info(`Updated ${DEV_VARS_FILE} — added ${writtenKeys.join(", ")}${generatedSuffix(writtenGeneratedKeys)}.`);
+    deps.info(`Updated ${devVariablesName} — added ${writtenKeys.join(", ")}${generatedSuffix(writtenGeneratedKeys)}.`);
 
     return { addedKeys: writtenKeys, generatedKeys: writtenGeneratedKeys, status: "augmented" };
 };
@@ -784,8 +795,11 @@ interface FillDevSecretsResult {
  * just read and planned against.
  */
 const fillDevSecrets = (deps: {
+    /** The directory holding `.dev.vars`: wrangler reads it beside the config the worker runs. */
     cwd: string;
     info?: (message: string) => void;
+    /** What the file name in messages is relative to, when `cwd` is not the project root; defaults to `cwd`. */
+    projectRoot?: string;
     randomHex?: (bytes: number) => string;
 
     /**
@@ -832,7 +846,7 @@ const fillDevSecrets = (deps: {
 
     const generated = [...plan.filledKeys, ...plan.addedKeys];
 
-    deps.info?.(`Generated ${String(generated.length)} dev secret(s) in ${DEV_VARS_FILE}: ${generated.join(", ")}`);
+    deps.info?.(`Generated ${String(generated.length)} dev secret(s) in ${shownFile(deps, DEV_VARS_FILE)}: ${generated.join(", ")}`);
 
     return { addedKeys: plan.addedKeys, filledKeys: plan.filledKeys, status: exists ? "filled" : "created" };
 };

@@ -39,6 +39,13 @@ AUTH_URL="http://localhost:5173"
 STORAGE_SECRET="replace-with-openssl-rand-hex-32"
 ```
 
+Wrangler reads `.dev.vars` beside the wrangler config the worker runs. If that
+config is in a subdirectory
+(`lunora({ cloudflare: { configPath: "worker/wrangler.jsonc" } })`, or
+`wranglerConfigPath` with your own Cloudflare plugin), keep `.dev.vars.example`
+there too: the Vite plugin scaffolds and fills `worker/.dev.vars`, and the
+studio reads its admin token from that file.
+
 ### Auto-scaffolding
 
 When you run `lunora dev` (or start Vite) without a `.dev.vars`,

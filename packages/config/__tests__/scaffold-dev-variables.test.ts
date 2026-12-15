@@ -356,6 +356,26 @@ describe("ensureDevVariables", () => {
         expect(readdirSync(dir).toSorted((a, b) => a.localeCompare(b))).toStrictEqual([directory, ...files].toSorted((a, b) => a.localeCompare(b)));
     });
 
+    it("names the files relative to projectRoot when they sit beside a wrangler config in a subdirectory", async () => {
+        expect.assertions(3);
+
+        const worker = join(dir, "worker");
+
+        mkdirSync(worker);
+        writeFileSync(join(worker, ".dev.vars.example"), EXAMPLE, "utf8");
+
+        const confirm = vi.fn<Confirm>(async () => true);
+        const info = vi.fn<(message: string) => void>();
+
+        await ensureDevVariables({ confirm, cwd: worker, info, projectRoot: dir, randomHex: fixedHex });
+
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(
+            `No ${join("worker", ".dev.vars")} found. Generate it from ${join("worker", ".dev.vars.example")} (secrets auto-filled)?`,
+        );
+        expect(info.mock.calls[0]?.[0]).toMatch(/^Created worker[/\\]\.dev\.vars/u);
+        expect(existsSync(join(dir, ".dev.vars"))).toBe(false);
+    });
+
     it("does nothing when .dev.vars already has every example key", async () => {
         expect.assertions(2);
 
@@ -818,6 +838,21 @@ describe("fillDevSecrets", () => {
 
         // The Studio reads this token to skip its login gate in dev.
         expect(content).toContain(`LUNORA_ADMIN_TOKEN="${"a".repeat(64)}"`);
+    });
+
+    it("names the file relative to projectRoot when it sits beside a wrangler config in a subdirectory", () => {
+        expect.assertions(2);
+
+        const worker = join(dir, "worker");
+
+        mkdirSync(worker);
+
+        const info = vi.fn<(message: string) => void>();
+
+        fillDevSecrets({ cwd: worker, info, projectRoot: dir, randomHex: fixedHex });
+
+        expect(info).toHaveBeenCalledExactlyOnceWith(`Generated 1 dev secret(s) in ${join("worker", ".dev.vars")}: LUNORA_ADMIN_TOKEN`);
+        expect(existsSync(join(dir, ".dev.vars"))).toBe(false);
     });
 
     it("creates .dev.vars with a generated admin token when none exists", () => {

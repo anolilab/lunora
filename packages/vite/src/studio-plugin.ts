@@ -1,4 +1,5 @@
 import type { AddressInfo } from "node:net";
+import { dirname } from "node:path";
 
 // The `/__lunora` middleware is shared with `@lunora/rspack` through the
 // internal `@lunora/config` layer, so the studio is the same app at the same URL
@@ -8,6 +9,7 @@ import { devTriggerHints, formatDevBannerRow, targetRunsOwnDevServer } from "@lu
 import { createStudioMiddleware, isNonLoopbackHost, STUDIO_PATH, studioMountPath } from "@lunora/config/studio-host";
 import type { Plugin, ViteDevServer } from "vite";
 
+import cloudflareConfigPath from "./cloudflare-config-path";
 import type { ResolvedLunoraPluginOptions } from "./types";
 
 const TRAILING_SLASH = /\/$/;
@@ -70,6 +72,8 @@ const triggerHintLines = (options: ResolvedLunoraPluginOptions, studioUrl: strin
  * is served as a prebuilt static bundle, independent of the host app.
  */
 const studioPlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
+    const workerConfigPath = cloudflareConfigPath(options);
+
     return {
         apply: "serve",
         configureServer(server: ViteDevServer) {
@@ -86,6 +90,8 @@ const studioPlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
                     // match the prefixed path itself, or the announced URL falls
                     // through to the SPA fallback.
                     base: server.config.base,
+                    // The worker only verifies the token in the `.dev.vars` wrangler reads, beside its config.
+                    devVariablesDirectory: workerConfigPath === undefined ? undefined : dirname(workerConfigPath),
                     isNonLoopbackBind,
                     logger: server.config.logger,
                     // The plugin's own `projectRoot` — NOT Vite's `root`. `lunora()`

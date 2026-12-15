@@ -127,6 +127,29 @@ describe("devVariablesPlugin", () => {
         expect(content).toContain("BETTER_AUTH_SECRET=");
     });
 
+    it("scaffolds, fills and marks the .dev.vars beside a worker config in a subdirectory, where wrangler reads it", async () => {
+        expect.assertions(5);
+
+        const worker = join(dir, "worker");
+
+        mkdirSync(worker);
+        writeFileSync(join(worker, "wrangler.jsonc"), JSON.stringify({ name: "app" }), "utf8");
+        writeFileSync(join(worker, ".dev.vars"), "BETTER_AUTH_SECRET=\n", "utf8");
+
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+        await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(worker, "wrangler.jsonc") }));
+
+        const content = readFileSync(join(worker, ".dev.vars"), "utf8");
+
+        expect(content).toMatch(/BETTER_AUTH_SECRET="[a-f0-9]{64}"/u);
+        expect(content).toMatch(/LUNORA_ADMIN_TOKEN="[a-f0-9]{64}"/u);
+        expect(content).toMatch(/WORKER_ENV="development"/u);
+        // Nothing reads a `.dev.vars` in the root for this worker, so none is created there.
+        expect(existsSync(join(dir, ".dev.vars"))).toBe(false);
+        expect(info.mock.calls.some(([line]) => String(line).includes(`dev secret(s) in ${join("worker", ".dev.vars")}`))).toBe(true);
+    });
+
     it("marks the dev worker's environment in .dev.vars, the one channel every host reads", async () => {
         expect.assertions(2);
 
