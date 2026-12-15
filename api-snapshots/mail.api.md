@@ -97,15 +97,21 @@ interface ConsumeQueuedSendOptions {
 const DEFAULT_AUTH_EMAIL_LOCALIZATION: Readonly<AuthEmailLocalization>;
 ```
 
-### `EmailContent` (interface)
+### `EmailContent` (type)
 
 ```ts
-interface EmailContent {
+type EmailContent = {
     html?: string;
     react?: ReactElement;
     subject: string;
     text?: string;
-}
+} & ({
+    html: string;
+} | {
+    react: ReactElement;
+} | {
+    text: string;
+});
 ```
 
 ### `EmailMessages` (type)

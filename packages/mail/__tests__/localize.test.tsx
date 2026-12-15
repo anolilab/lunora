@@ -239,7 +239,7 @@ describe(defineEmailTemplate, () => {
             defaultLocale: "de" as const,
             messages: { en: { subject: "x" } },
             render: () => {
-                return { subject: "x" };
+                return { subject: "x", text: "-" };
             },
         };
 
@@ -260,8 +260,8 @@ describe(defineEmailTemplate, () => {
             }
         }
 
-        const render = (_variables: object, { t }: { t: (key: "subject") => string }): { subject: string } => {
-            return { subject: t("subject") };
+        const render = (_variables: object, { t }: { t: (key: "subject") => string }): { subject: string; text: string } => {
+            return { subject: t("subject"), text: "-" };
         };
 
         expect(() => defineEmailTemplate({ messages: { en: new Greeting() }, render })).toThrow('the "en" email catalog must be a plain object');
@@ -274,7 +274,7 @@ describe(defineEmailTemplate, () => {
         const partial = {
             messages: { de: { subject: "x" }, en: { body: "b", subject: "s" } },
             render: () => {
-                return { subject: "s" };
+                return { subject: "s", text: "-" };
             },
         };
 
@@ -285,7 +285,7 @@ describe(defineEmailTemplate, () => {
             messages: { en: { subject: "s" } },
             render: (_vars: object, { t }) => {
                 // @ts-expect-error -- no such key
-                return { subject: t("subjcet") };
+                return { subject: t("subjcet"), text: "-" };
             },
         });
 
@@ -294,7 +294,7 @@ describe(defineEmailTemplate, () => {
         const withOptionalKey = {
             messages: { en: optional },
             render: (_vars: object, { t }: { t: (key: "body" | "subject") => string }) => {
-                return { subject: t("body") };
+                return { subject: t("body"), text: "-" };
             },
         };
 
@@ -305,6 +305,18 @@ describe(defineEmailTemplate, () => {
         welcome.with({});
         // @ts-expect-error -- not a key of the catalog
         welcome.withMessages({ fr: { nope: "x" } });
+    });
+
+    it("rejects a renderer that returns no body at compile time, as send() and queue() refuse one", () => {
+        expect.assertions(0);
+
+        defineEmailTemplate({
+            messages: { en: { subject: "s" } },
+            // @ts-expect-error -- a subject alone is not a mail
+            render: (_vars: object, { t }) => {
+                return { subject: t("subject") };
+            },
+        });
     });
 });
 

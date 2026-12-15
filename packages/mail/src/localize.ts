@@ -33,13 +33,14 @@ interface EmailTemplateHelpers<M extends EmailMessages<M>> {
 /**
  * What a template's `render` returns. Give `html`/`text`, a `react` element, or
  * both — as in `send()`, a string you pass wins over the one rendered from `react`.
+ * At least one body is required: `send()` and `queue()` refuse a mail without one.
  */
-interface EmailContent {
+type EmailContent = ({ html: string } | { react: ReactElement } | { text: string }) & {
     html?: string;
     react?: ReactElement;
     subject: string;
     text?: string;
-}
+};
 
 interface RenderedEmail {
     html?: string;
