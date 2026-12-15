@@ -31,7 +31,8 @@
  * - **Transactional inside a mutation.** The mutation's scheduler buffers the
  *   call and takes outbox custody inside the transaction, so a listener runs only
  *   if the mutation commits, and a commit whose hand-off to the scheduler fails is
- *   retried from the outbox rather than lost. A rollback drops every emit.
+ *   retried from the outbox, then parked and logged if the scheduler keeps
+ *   refusing it. A rollback drops every emit.
  * - **Immediate inside an action.** An action has no transaction to wait for.
  *   Listeners are scheduled one after another, so a rejected emit may already have
  *   scheduled the listeners before the one that failed.

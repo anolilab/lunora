@@ -88,21 +88,35 @@ APIs and compose mutations. `payload` is the validator's parsed output.
 Events are delivered through [`ctx.scheduler`](/docs/concepts/scheduling), so
 declaring `lunora/events.ts` makes codegen wire the scheduler the way a cron
 does: install [`@lunora/scheduler`](/docs/packages/scheduler) and bind its
-`SchedulerDO`. Codegen does not set the two values the `SchedulerDO` needs to
-accept a job: `LUNORA_ORIGIN_URL`, the origin it calls back, and a
-`LUNORA_SCHEDULER_SECRET` (or `LUNORA_ADMIN_TOKEN`) set on both the
-`SchedulerDO` and the Worker. Without them every listener job is refused: an
-emit in an action rejects, and a mutation commits while its listener jobs wait
-in the outbox. `lunora dev` scaffolds the token locally; see the
+`SchedulerDO`. Codegen does not set the values delivery needs:
+`LUNORA_ORIGIN_URL` on the `SchedulerDO`, the origin it calls back, and a
+`LUNORA_SCHEDULER_SECRET` (or `LUNORA_ADMIN_TOKEN`) that matches on the
+`SchedulerDO` and the Worker. Where a listener job fails depends on which side
+is missing them:
+
+- **Missing on the `SchedulerDO`**, it refuses every job. An emit in an action
+  rejects. A mutation still commits, and its listener jobs stay in the shard's
+  schedule outbox, which retries the hand-off and parks a job the scheduler
+  keeps refusing.
+- **Missing or mismatched on the Worker**, the scheduler accepts the jobs but
+  each dispatch is refused, so every listener job retries and ends in the
+  scheduler's dead-letter park.
+
+`lunora dev` scaffolds the token locally; see the
 [scheduler setup](/docs/packages/scheduler) for production. Each listener of the event becomes one
 `ctx.scheduler.runAfter(0, listener, { payload })` job:
 
 - **Inside a mutation, an emit is transactional.** The jobs are held until the
   mutation commits and dropped if it rolls back, the same way
   `ctx.scheduler.runAfter` is. The shard's schedule outbox keeps each job between
-  the commit and the scheduler accepting it, so a commit is never left without
-  its listeners. An emit inside a mutation that an action composes with
-  `ctx.runMutation` waits for that mutation's commit.
+  the commit and the scheduler accepting it, and retries the hand-off if the
+  scheduler is unavailable. That is custody, not guaranteed delivery: a job the
+  scheduler refuses eight times is parked and logged, and stays parked after the
+  scheduler recovers until you retry it from Studio's **Schedule → Outbox** view
+  (see [scheduling](/docs/concepts/scheduling)). A parked outbox entry never
+  reached the scheduler; a dead-lettered listener job did, and ran and failed.
+  An emit inside a mutation that an action composes with `ctx.runMutation`
+  waits for that mutation's commit.
 - **Inside an action, an emit is immediate.** There is no transaction to wait
   for. Listeners are scheduled one after another, so if `emit` rejects, the
   listeners before the failing one may already be scheduled.
