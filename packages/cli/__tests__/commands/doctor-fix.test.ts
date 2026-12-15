@@ -179,6 +179,9 @@ describe("lunora doctor --fix", () => {
 
         expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toBe(config);
         expect(result.skipped).toHaveLength(2);
+        // `deploy --env` fills one array and deploy refuses this collision inside it, so the advice is to rename, not to pass `--env`.
+        expect(result.skipped.join("\n")).toContain("Rename one");
+        expect(result.skipped.join("\n")).not.toContain("--env");
         expect(calls.filter((call) => call[0] === "d1")).toStrictEqual([]);
     });
 

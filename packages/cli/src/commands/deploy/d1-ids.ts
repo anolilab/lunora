@@ -166,6 +166,10 @@ const writeIdsIntoGenerated = (
         return undefined;
     }
 
+    // Only the variables the config being deployed reads: one that matches a binding the stale copy alone still has was warned about
+    // as unused, and writing it there would ship the database of a binding the source dropped.
+    const read = Object.fromEntries(supplied.map((binding) => [d1IdVariable(binding), environment[d1IdVariable(binding)]]));
+
     try {
         const built = environmentOfCopy(generatedPath);
 
@@ -187,7 +191,7 @@ const writeIdsIntoGenerated = (
             return undefined;
         }
 
-        const unfit = whyCopyCannotTakeIds(generatedPath, supplied, environment);
+        const unfit = whyCopyCannotTakeIds(generatedPath, supplied, read);
 
         if (unfit !== undefined) {
             const message = `${options.command} blocked: the build output ${generatedPath} cannot take the D1 ids: ${unfit}`;
@@ -199,7 +203,7 @@ const writeIdsIntoGenerated = (
 
         const text = readFileSync(generatedPath, "utf8");
 
-        if (writeIdsInto(generatedPath, undefined, options, environment).length > 0) {
+        if (writeIdsInto(generatedPath, undefined, options, read).length > 0) {
             undo.push({ path: generatedPath, text });
         }
 

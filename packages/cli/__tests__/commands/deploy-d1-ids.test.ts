@@ -192,6 +192,34 @@ describe("d1 database_id supplied through the environment", () => {
         expect(idsOf(copy)).toStrictEqual([FIRST]);
     });
 
+    it("writes into the copy only the variables the source config's bindings read, not one that matches a binding only the copy has", () => {
+        expect.assertions(3);
+
+        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
+
+        const copy = leaveGeneratedCopy();
+
+        writeFileSync(
+            copy,
+            JSON.stringify({
+                d1_databases: [
+                    { binding: "DB", database_id: PLACEHOLDER },
+                    { binding: "OLD", database_id: PLACEHOLDER },
+                ],
+            }),
+            "utf8",
+        );
+
+        const { logger, warns } = recorder();
+
+        applySuppliedD1Ids({ clientBuilt: true, command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST, LUNORA_D1_ID_OLD: SECOND }, logger });
+
+        // OLD was warned about as matching nothing in the config being deployed, so it must not then be written anywhere.
+        expect(warns.join("\n")).toContain("LUNORA_D1_ID_OLD is set but no D1 binding");
+        expect(idsOf(copy)).toStrictEqual([FIRST, PLACEHOLDER]);
+        expect(idsOf(config)).toStrictEqual([FIRST]);
+    });
+
     it("leaves a generated copy an earlier build made alone when it does not say which environment it was built for", () => {
         expect.assertions(3);
 

@@ -303,8 +303,13 @@ const suppliedIdRefusal = (placeholder: D1Placeholder, all: ReadonlyArray<D1Plac
     // One variable names one database, so it cannot fill two placeholders: the same binding in the top level and an environment or
     // in two environments, or a binding whose name differs from another in the same array only in punctuation, whether or not that
     // one is finished (`deploy` refuses those too, once the variable is set).
-    return placeholder.sharesVariableInScope || all.filter(({ binding }) => d1IdVariable(binding) === variable).length > 1
-        ? `D1 "${placeholder.binding}" shares ${variable} with another binding (the same binding in another environment, or a binding whose name differs only in punctuation), and one variable names a single database, so it is not written. Run \`lunora deploy --env <name>\` with it set, which fills only that environment, or set each database_id yourself.`
+    // `--env` narrows deploy to one array, which clears the first case and cannot clear the second: deploy refuses that one itself.
+    if (placeholder.sharesVariableInScope) {
+        return `D1 "${placeholder.binding}" shares ${variable} with another binding in the same array, whose name differs only in punctuation, and one variable names a single database, so it is not written. Rename one so their names differ in letters or digits, or set each database_id yourself.`;
+    }
+
+    return all.filter(({ binding }) => d1IdVariable(binding) === variable).length > 1
+        ? `D1 "${placeholder.binding}" shares ${variable} with the same binding in another environment, and one variable names a single database, so it is not written. Run \`lunora deploy --env <name>\` with it set, which fills only that environment, or set each database_id yourself.`
         : undefined;
 };
 

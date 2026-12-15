@@ -1964,7 +1964,7 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
             if (error !== undefined) {
                 logger.error(error);
 
-                result = { ...result, code: EXIT_CODE.USAGE };
+                result = { ...result, code: EXIT_CODE.USAGE, error };
             }
         }
     } finally {
