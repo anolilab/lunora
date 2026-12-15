@@ -2964,7 +2964,7 @@ describe("the auth keys an app reads", () => {
     ])("keeps AUTH_SECRET for %s", async (_name, body) => {
         expect.assertions(1);
 
-        auth(`declare const env: Env;\n${body}\nexport const make = () => createAuth({});`);
+        auth(`declare const env: Env;\n${body}\nexport const make = () => createAuth(a);`);
 
         await expect(authKeys()).resolves.toContain("AUTH_SECRET");
     });
@@ -2983,14 +2983,18 @@ describe("the auth keys an app reads", () => {
         ["a destructured name with a default", "const { BETTER_AUTH_SECRET = 'x' } = env; const a = { secret: BETTER_AUTH_SECRET };"],
         ["a destructured rest", "const { ...rest } = env; const a = { secret: rest };"],
         ["a name bound with let, which may be reassigned", "let s = env.BETTER_AUTH_SECRET; const a = { secret: s };"],
-        ["a name bound twice", "const s = env.ONE_SECRET; function f() { const s = env.TWO_SECRET; return s; } const a = { secret: s };"],
+        ["a name declared twice in one scope", "var s = env.ONE_SECRET; var s = env.TWO_SECRET; const a = { secret: s };"],
+        [
+            "a name an inner function redeclares is not the outer one",
+            "const s = env.ONE_SECRET; function f() { const s = getSecret(); return s; } const a = { secret: f() };",
+        ],
         ["a destructuring of something other than env", "const { BETTER_AUTH_SECRET } = process; const a = { secret: BETTER_AUTH_SECRET };"],
         ["a computed read", "const a = { secret: env[name] };"],
         ["a defaulted bracket read", "const a = { secret: env['BETTER_AUTH_SECRET'] ?? '' };"],
     ])("keeps AUTH_SECRET for %s", async (_name, body) => {
         expect.assertions(1);
 
-        auth(`declare const env: Env;\ndeclare const name: string;\n${body}\nexport const make = () => createAuth({});`);
+        auth(`declare const env: Env;\ndeclare const name: string;\n${body}\nexport const make = () => createAuth(a);`);
 
         await expect(authKeys()).resolves.toContain("AUTH_SECRET");
     });
@@ -2999,7 +3003,7 @@ describe("the auth keys an app reads", () => {
     it.each([
         ["two different names", "const a = { secret: env.ONE_SECRET }; const b = { secret: env.TWO_SECRET };"],
         ["a computed value", "const a = { secret: getSecret(env) };"],
-        ["no secret option at all", "export const make = () => createAuth({});"],
+        ["no secret option at all", "const a = { baseURL: env.API_URL };"],
         ["a defaulted value, whose first read is not the whole value", "const a = { secret: env.NEXT_AUTH_SECRET ?? env.CURRENT_AUTH_SECRET };"],
         ["a defaulted value on the next line", "const a = {\n    secret: env.APP_SECRET\n        ?? env.FALLBACK_SECRET,\n};"],
         ["one plain read beside a computed one", "const a = { secret: env.ONE_SECRET }; const b = { secret: getSecret(env) };"],
@@ -3007,10 +3011,25 @@ describe("the auth keys an app reads", () => {
     ])("keeps AUTH_SECRET for %s", async (_name, body) => {
         expect.assertions(1);
 
-        // The call makes the file count; without one its options are no evidence either way.
-        auth(`declare const env: Env;\ndeclare const options: object;\n${body}\nexport const make = () => createAuth(options);`);
+        // Only the options a call receives are evidence, so each object the row builds is passed to one.
+        const calls = body.includes("const b =") ? "[createAuth(a), createAuth(b)]" : "createAuth(a)";
+
+        auth(`declare const env: Env;\n${body}\nexport const make = () => ${calls};`);
 
         await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    // Every extension the scan reads parses into the one-file program the resolver asks about scope.
+    it.each([[".mjs"], [".cjs"], [".mts"], [".cts"], [".jsx"], [".tsx"]])("resolves the names in a %s file", async (extension) => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(root, "lunora", `auth${extension}`),
+            'import { createAuth } from "@lunora/auth";\nexport const make = (env) => createAuth({ secret: env.BETTER_AUTH_SECRET });\n',
+            "utf8",
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "AUTH_URL"]);
     });
 
     // A parameter named like the import shadows it: that call is another function, whatever secret it is handed.
@@ -3069,6 +3088,14 @@ describe("the auth keys an app reads", () => {
                 "export const make = () => createAuth({ secret: env.SIGNING_KEY });",
             ].join("\n"),
         );
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    it.each([["let"], ["var"]])("keeps the registry's key when `env` is a %s object", async (keyword) => {
+        expect.assertions(1);
+
+        auth([`${keyword} env = { SIGNING_KEY: readSecret() };`, "export const make = () => createAuth({ secret: env.SIGNING_KEY });"].join("\n"));
 
         await expect(authKeys()).resolves.toContain("AUTH_SECRET");
     });

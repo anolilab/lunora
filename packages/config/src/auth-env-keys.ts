@@ -102,18 +102,28 @@ const constInitializer = (checker: ts.TypeChecker, use: ts.Identifier): ts.Expre
     return declaration !== undefined && ts.isVariableDeclaration(declaration) && isConstList(declaration.parent) ? declaration.initializer : undefined;
 };
 
-/** An `env` read root: a property named `env` (`this.env`, `c.env`, `process.env`), or the identifier `env` unless it is visibly a local object. */
-const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression): boolean => {
+/**
+ * An `env` read root: a property named `env` (`this.env`, `c.env`, `process.env`), or the identifier `env`. A variable named `env` that the
+ * file initialises is the Worker's only when its initializer is itself an `env` root: `const env = { KEY: readSecret(bindings) }` is the
+ * app's own object, whose keys are not the Worker's variables. A parameter or an ambient declaration has no initializer and stays trusted.
+ */
+const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0): boolean => {
     const inner = unwrap(expression);
 
     if (ts.isPropertyAccessExpression(inner)) {
         return inner.name.text === "env";
     }
 
-    // `const env = { KEY: readSecret(bindings) }` is the app's own object: its keys are not the Worker's variables.
-    const initializer = ts.isIdentifier(inner) && inner.text === "env" ? constInitializer(checker, inner) : undefined;
+    if (!ts.isIdentifier(inner) || inner.text !== "env" || depth >= MAX_DEPTH) {
+        return false;
+    }
 
-    return ts.isIdentifier(inner) && inner.text === "env" && (initializer === undefined || !ts.isObjectLiteralExpression(unwrap(initializer)));
+    const declaration = declarationOf(checker, inner);
+
+    return (
+        !(declaration !== undefined && ts.isVariableDeclaration(declaration) && declaration.initializer !== undefined) ||
+        isEnvRoot(checker, declaration.initializer, depth + 1)
+    );
 };
 
 /** `const { NAME } = env` (no default, no rest): the env name the binding reads. */
