@@ -284,6 +284,28 @@ describe("createWorker — __lunora_admin__:explainAccess", () => {
         expect(valid.status).toBe(200);
     });
 
+    it("checks the contract against the claims as decoded, then hands policies their JSON form", async () => {
+        expect.assertions(2);
+
+        const stringSince = {
+            onInvalid: "reject" as const,
+            validate: (identity: Record<string, unknown>) =>
+                typeof identity["since"] === "string" ? ({ ok: true } as const) : ({ error: "since must be a string", ok: false } as const),
+        };
+        const dateSince = {
+            onInvalid: "reject" as const,
+            validate: (identity: Record<string, unknown>) =>
+                identity["since"] instanceof Date ? ({ ok: true } as const) : ({ error: "since must be a Date", ok: false } as const),
+        };
+        const args = { functionPath: "docs:since", identity: encodeWire({ since: new Date(0) }), operation: "read", table: "docs", userId: "ada" };
+
+        await expect(explain(args, { identity: stringSince })).resolves.toMatchObject({
+            body: { error: { message: expect.stringMatching(/since must be a string/u) } },
+            status: 400,
+        });
+        await expect(explain(args, { identity: dateSince })).resolves.toMatchObject({ body: { decision: "allow" }, status: 200 });
+    });
+
     it("refuses a table the schema does not have, and checks none when the worker has no table list", async () => {
         expect.assertions(3);
 

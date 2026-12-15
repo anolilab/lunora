@@ -104,8 +104,48 @@ const assertWriteRows = (operation: string, row: Record<string, unknown> | undef
     }
 };
 
+/**
+ * The claims a policy sees for `caller`, as the worker forwards a request's identity: `userId` is the
+ * caller's only id, never a claim, and no claims left is null.
+ */
+const forwardedClaims = (
+    claims: Record<string, unknown> | undefined,
+    caller: string | null,
+    identityContract: IdentityContractLike | undefined,
+): Record<string, unknown> | null => {
+    const decoded = Object.fromEntries(Object.entries(claims ?? {}).filter(([key]) => key !== "userId"));
+
+    // A request's resolver checks the claims as decoded, before they cross to the shard as JSON, so the
+    // contract judges a Date claim as a Date here too.
+    if (identityContract !== undefined && caller !== null) {
+        const validation = identityContract.validate({ ...decoded, userId: caller });
+
+        if (!validation.ok) {
+            const outcome = identityContract.onInvalid === "reject" ? "is refused (401)" : "runs as the anonymous caller";
+
+            throw badRequest(`the identity fails the app's defineIdentity contract (${validation.error}), so a request with it ${outcome}`);
+        }
+    }
+
+    // The policies then see the claims as the shard does: a date claim is its string, never a Date.
+    let rest: Record<string, unknown>;
+
+    try {
+        // eslint-disable-next-line unicorn/prefer-structured-clone -- the JSON round trip is the point: structuredClone keeps a Date a Date
+        rest = JSON.parse(JSON.stringify(decoded)) as Record<string, unknown>;
+    } catch {
+        throw badRequest("`identity` claims must be JSON values: a request forwards them to the shard as JSON");
+    }
+
+    // eslint-disable-next-line unicorn/no-null -- null is the absent claims, as on a request
+    return Object.keys(rest).length > 0 ? rest : null;
+};
+
 /** Validate the op's arguments into the explainer's input; `functionPath` is returned beside it. */
-const parseExplainAccessArgs = (raw: Record<string, unknown>): { functionPath: string; input: ExplainAccessRequest } => {
+const parseExplainAccessArgs = (
+    raw: Record<string, unknown>,
+    identityContract: IdentityContractLike | undefined,
+): { functionPath: string; input: ExplainAccessRequest } => {
     let args: Record<string, unknown>;
 
     // Rows may carry a bigint, a Date or bytes, which reach the worker wire-encoded. A malformed
@@ -146,20 +186,7 @@ const parseExplainAccessArgs = (raw: Record<string, unknown>): { functionPath: s
         throw badRequest("`identity` claims need a `userId`: the anonymous caller has none");
     }
 
-    // As the worker forwards a request's identity: `userId` is the caller's only id, never a claim, and
-    // no claims left is null. The claims cross to the shard as JSON, so a policy sees a date claim as
-    // its string, never a Date.
-    let rest: Record<string, unknown>;
-
-    try {
-        // eslint-disable-next-line unicorn/prefer-structured-clone -- the JSON round trip is the point: structuredClone keeps a Date a Date
-        rest = JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(claims ?? {}).filter(([key]) => key !== "userId")))) as Record<string, unknown>;
-    } catch {
-        throw badRequest("`identity` claims must be JSON values: a request forwards them to the shard as JSON");
-    }
-
-    // eslint-disable-next-line unicorn/no-null -- null is the absent claims, as on a request
-    const identity = Object.keys(rest).length > 0 ? rest : null;
+    const identity = forwardedClaims(claims, caller, identityContract);
 
     return {
         functionPath,
@@ -183,7 +210,7 @@ const buildExplainAccess =
         // Before parsing, so a caller without a credential learns nothing about the registry.
         deps.assertAdmin(request);
 
-        const { functionPath, input } = parseExplainAccessArgs(args);
+        const { functionPath, input } = parseExplainAccessArgs(args, deps.identityContract);
 
         if (functionPath.startsWith("__lunora_")) {
             throw badRequest("cannot explain a reserved function");
@@ -192,16 +219,6 @@ const buildExplainAccess =
         // A table the schema lacks has no policy, so every step would allow what the store refuses.
         if (deps.knownTables !== undefined && !deps.knownTables().includes(input.table)) {
             throw badRequest(`table "${input.table}" is not in the schema`);
-        }
-
-        if (deps.identityContract !== undefined && input.identity.userId !== null) {
-            const validation = deps.identityContract.validate({ ...input.identity.identity, userId: input.identity.userId });
-
-            if (!validation.ok) {
-                const outcome = deps.identityContract.onInvalid === "reject" ? "is refused (401)" : "runs as the anonymous caller";
-
-                throw badRequest(`the identity fails the app's defineIdentity contract (${validation.error}), so a request with it ${outcome}`);
-            }
         }
 
         const registered = await deps.getFunction(functionPath);
