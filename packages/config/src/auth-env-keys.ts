@@ -21,10 +21,13 @@ type AuthOption = "baseURL" | "secret";
 
 const OPTIONS: ReadonlyArray<AuthOption> = ["secret", "baseURL"];
 
-/** The package or one of its subpaths, as an import specifier. */
-const AUTH_SPECIFIER = /^@lunora\/auth(?:\/.*)?$/u;
+/** The specifiers that export `createAuth` (see the package's `exports`): the root and `./worker`. A plugin or helper subpath cannot hand out the factory. */
+const AUTH_SPECIFIER = /^@lunora\/auth(?:\/worker)?$/u;
 
-/** The same, quoted anywhere in a file's text: a pre-filter, before anything is parsed. A load or a re-export of the package need not spell `createAuth`. */
+/**
+ * The package or any subpath, quoted anywhere in a file's text: a pre-filter, before anything is parsed. It is wider than the specifier on purpose,
+ * so a `createAuth` imported from a subpath that does not export it still reaches `calleeName` and keeps the registry's key.
+ */
 const AUTH_QUOTED = /["'`]@lunora\/auth(?:\/[^"'`]*)?["'`]/u;
 
 /** The registry's own auth key names, as whole words: `BETTER_AUTH_SECRET` does not mention `AUTH_SECRET`. */
@@ -51,6 +54,17 @@ const unwrap = (expression: ts.Expression): ts.Expression => {
 /** The key a binding element or member reads, when it is a plain name or string. */
 const staticKey = (name: ts.BindingName | ts.PropertyName): string | undefined =>
     ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : undefined;
+
+/** The key a member names when it is a plain name or string, including a computed string literal (`["secret"]`). */
+const memberKey = (name: ts.PropertyName): string | undefined => {
+    if (!ts.isComputedPropertyName(name)) {
+        return staticKey(name);
+    }
+
+    const key = unwrap(name.expression);
+
+    return ts.isStringLiteralLike(key) ? key.text : undefined;
+};
 
 /** One option's resolution per member seen: a name, or `undefined` for a member whose value this cannot name. A missing key was never set. */
 type Options = Map<AuthOption, string | undefined>;
@@ -187,15 +201,50 @@ const constInitializer = (checker: ts.TypeChecker, use: ts.Identifier): ts.Expre
     return declaration !== undefined && ts.isVariableDeclaration(declaration) && isConstList(declaration.parent) ? declaration.initializer : undefined;
 };
 
-/** Whether a declaration is a parameter, or a name destructured from one, that no default replaces and nothing assigns. */
+/**
+ * Whether a declaration is a parameter, or a name destructured from one, that no default replaces and nothing assigns. A default on any
+ * destructuring element on the way (`({ ctx: { env } = fallback })`) replaces what the name reads just as one on the name or parameter does.
+ */
 const isUnassignedParameter = (checker: ts.TypeChecker, declaration: ts.Declaration): boolean => {
-    if (ts.isBindingElement(declaration) ? declaration.initializer !== undefined || declaration.dotDotDotToken !== undefined : !ts.isParameter(declaration)) {
-        return false;
+    let node: ts.Node = declaration;
+
+    while (ts.isBindingElement(node)) {
+        if (node.initializer !== undefined || node.dotDotDotToken !== undefined) {
+            return false;
+        }
+
+        node = node.parent.parent;
     }
 
-    const parameter = ts.isParameter(declaration) ? declaration : ts.findAncestor(declaration, ts.isParameter);
+    return ts.isParameter(node) && node.initializer === undefined && !referencesTo(checker, declaration).some((reference) => isWritten(reference));
+};
 
-    return parameter !== undefined && parameter.initializer === undefined && !referencesTo(checker, declaration).some((reference) => isWritten(reference));
+/** Whether a class gives itself an `env` (a member, a constructor parameter property, or an assignment to `this.env`), so `this.env` is not the runtime's. */
+const ownsEnv = (owner: ts.ClassLikeDeclaration): boolean => {
+    if (
+        owner.members.some(
+            (member) =>
+                (member.name !== undefined && memberKey(member.name) === "env") ||
+                (ts.isConstructorDeclaration(member) &&
+                    member.parameters.some((parameter) => ts.isParameterPropertyDeclaration(parameter, member) && staticKey(parameter.name) === "env")),
+        )
+    ) {
+        return true;
+    }
+
+    let assigned = false;
+
+    const visit = (node: ts.Node): void => {
+        if (!assigned && ts.isPropertyAccessExpression(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword && node.name.text === "env") {
+            assigned = isWritten(node);
+        }
+
+        ts.forEachChild(node, visit);
+    };
+
+    visit(owner);
+
+    return assigned;
 };
 
 /** What carries the Worker's `env`: `this` (a Durable Object or entrypoint), a runtime global, or a parameter the handler was handed. An app's own object is none of these. */
@@ -203,7 +252,10 @@ const isWorkerContext = (checker: ts.TypeChecker, expression: ts.Expression): bo
     const inner = unwrap(expression);
 
     if (inner.kind === ts.SyntaxKind.ThisKeyword) {
-        return true;
+        // A class that supplies its own `env` is an app's object: the runtime hands one to a class that does not.
+        const owner = ts.findAncestor(inner, ts.isClassLike);
+
+        return owner === undefined || !ownsEnv(owner);
     }
 
     if (!ts.isIdentifier(inner)) {
@@ -327,17 +379,6 @@ const envReadName = (checker: ts.TypeChecker, expression: ts.Expression): string
     }
 
     return undefined;
-};
-
-/** The key a member names when it is a plain name or string, including a computed string literal (`["secret"]`). */
-const memberKey = (name: ts.PropertyName): string | undefined => {
-    if (!ts.isComputedPropertyName(name)) {
-        return staticKey(name);
-    }
-
-    const key = unwrap(name.expression);
-
-    return ts.isStringLiteralLike(key) ? key.text : undefined;
 };
 
 /** Whether the specifier binds the package's own export, not a type-only or foreign one. */
