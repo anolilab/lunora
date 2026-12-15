@@ -287,11 +287,14 @@ const negotiateLocale = (acceptLanguage: string | null | undefined, locales: Rea
         // Equal weights keep the header's order, which is the client's preference.
         .toSorted((a, b) => b.q - a.q || a.index - b.index);
 
-    // A broader catalog the client refused with q=0 is no fallback for a regional tag; its own exact catalog still is.
+    // `render` fills a regional catalog's gaps from the broader ones in its chain, so a tag with a broader catalog the
+    // client refused with q=0 is passed over: its mail could carry strings in the refused language.
     return ranked.find(({ tag }) => {
         const chain = localeChain(tag);
 
-        return chain.some((candidate, index) => available.has(candidate) && (index === chain.length - 1 || !rejected.has(candidate)));
+        return (
+            chain.some((candidate) => available.has(candidate)) && !chain.slice(0, -1).some((candidate) => available.has(candidate) && rejected.has(candidate))
+        );
     })?.tag;
 };
 

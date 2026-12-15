@@ -297,9 +297,20 @@ describe(negotiateLocale, () => {
     });
 
     it("does not fall back to a language the client refused with q=0", () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         expect(negotiateLocale("de-AT, de;q=0, en;q=0.8", ["de", "en"])).toBe("en");
-        expect(negotiateLocale("de-AT, de;q=0, en;q=0.8", ["de", "de-at", "en"])).toBe("de-AT");
+        expect(negotiateLocale("de-AT, de;q=0, en;q=0.8", ["de-at", "en"])).toBe("de-AT");
+        expect(negotiateLocale("de-AT, de;q=0, en;q=0.8", ["de", "de-at", "en"])).toBe("en");
+    });
+
+    it("sends no string from a refused language under a partial regional catalog", async () => {
+        expect.assertions(1);
+
+        // `de-AT` translates only the subject, so a de-AT render would take the body and footer from the refused `de`.
+        const austrian = welcome.withMessages({ "de-AT": { subject: "Grüß Gott" } });
+        const locale = negotiateLocale("de-AT, de;q=0, en;q=0.8", austrian.locales);
+
+        await expect(austrian.render({ name: "Ada" }, { locale })).resolves.toMatchObject({ subject: "Welcome", text: "Hi Ada. Bye" });
     });
 });
