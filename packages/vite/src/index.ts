@@ -34,7 +34,7 @@ import { proxyCheckPlugin } from "./proxy-check-plugin";
 import { remoteBindingsPlugin } from "./remote-bindings-plugin";
 import serviceWorkersPlugin from "./service-workers";
 import { signalDiagnosticsPlugin } from "./signal-diagnostics";
-import { lunoraDocumentationFinder, lunoraSolutionFinder, withDocumentationLink } from "./solution-finders";
+import { lunoraDocumentationFinder, lunoraSolutionFinder, lunoraSolutionFinders, withDocumentationLink } from "./solution-finders";
 import { studioPlugin } from "./studio-plugin";
 import type { CloudflarePluginOptions, LunoraPluginOptions, LunoraPlugins, OverlayPluginOptions, ResolvedLunoraPluginOptions } from "./types";
 import { withWorkerStartupHint } from "./worker-startup-hint";
@@ -66,7 +66,8 @@ const resolveOverlayOption = (overlay: LunoraPluginOptions["overlay"]): false | 
         forwardedConsoleMethods: userOverlay.forwardedConsoleMethods ?? ["error", "warn"],
         solutionFinders: [
             lunoraSolutionFinder,
-            ...(userOverlay.solutionFinders ?? []).map((finder) => withDocumentationLink(finder)),
+            // Lunora's own finders are already registered, and a docs finder wrapped again would print its link twice.
+            ...(userOverlay.solutionFinders ?? []).filter((finder) => !lunoraSolutionFinders.includes(finder)).map((finder) => withDocumentationLink(finder)),
             lunoraDocumentationFinder,
         ],
     };

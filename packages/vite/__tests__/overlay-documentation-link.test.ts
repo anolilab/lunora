@@ -521,6 +521,21 @@ describe("lunoraSolutionFinder docs link", () => {
         expect(solution?.body).toBe("**Docs:** <https://lunora.sh/docs/errors#not_unique>\n\nuse .first()");
     });
 
+    it("shows one docs line when the user's finders include Lunora's own", async () => {
+        expect.assertions(2);
+
+        const resolved = resolveOverlayOption({ solutionFinders: [...lunoraSolutionFinders] });
+        const finders = resolved === false ? [] : (resolved.solutionFinders ?? []);
+        const harness = createOverlayHarness(finders);
+
+        harness.throwError(harness.newClient(), { message: "no fix for this one", name: "LunoraError" }, { docsUrl: "https://lunora.sh/docs/errors#x" });
+
+        const [solution] = await harness.settle();
+
+        expect(solution?.body).toBe("**Docs:** <https://lunora.sh/docs/errors#x>");
+        expect(finders).toHaveLength(lunoraSolutionFinders.length);
+    });
+
     it("keeps the docs link on the fix of a user's finder that rewrites the error's message", async () => {
         expect.assertions(1);
 
