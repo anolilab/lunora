@@ -384,6 +384,16 @@ describe(negotiateLocale, () => {
         expect(negotiateLocale("de-AT, de;q=0, en;q=0.8", ["de", "de-at", "en"])).toBe("en");
     });
 
+    it("does not render a long tag through a catalog the client refused with q=0", () => {
+        expect.assertions(1);
+
+        // `refused` fits the prefix limit and `requested` does not, so the requested tag's chain ends at `refused`.
+        const refused = "de-AT-x-aaaaaaaa-bbbbbbbb-cccccccc";
+        const requested = `${refused}-dddddddd`;
+
+        expect(negotiateLocale(`${requested};q=1, ${refused};q=0, en;q=0.8`, ["en", refused])).toBe("en");
+    });
+
     it("sends no string from a refused language under a partial regional catalog", async () => {
         expect.assertions(1);
 

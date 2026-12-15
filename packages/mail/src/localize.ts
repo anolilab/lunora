@@ -304,12 +304,15 @@ const negotiateLocale = (acceptLanguage: string | null | undefined, locales: Rea
         .toSorted((a, b) => b.q - a.q || a.index - b.index);
 
     // `render` fills a regional catalog's gaps from the broader ones in its chain, so a tag with a broader catalog the
-    // client refused with q=0 is passed over: its mail could carry strings in the refused language.
+    // client refused with q=0 is passed over: its mail could carry strings in the refused language. Only the tag itself
+    // is exempt: a long tag's chain can end at a broader catalog, which renders in its place.
     return ranked.find(({ tag }) => {
+        const requested = normalizeTag(tag);
         const chain = localeChain(tag, available);
 
         return (
-            chain.some((candidate) => available.has(candidate)) && !chain.slice(0, -1).some((candidate) => available.has(candidate) && rejected.has(candidate))
+            chain.some((candidate) => available.has(candidate)) &&
+            !chain.some((candidate) => candidate !== requested && available.has(candidate) && rejected.has(candidate))
         );
     })?.tag;
 };
