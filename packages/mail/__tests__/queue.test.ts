@@ -771,4 +771,23 @@ describe("a consumer's mailer", () => {
 
         await expect(consumeQueuedSend({ send }, { idempotencyKey: "k", subject: "Hi", text: "Hi", to: "a@x.test" })).resolves.toMatchObject({ id: "plain" });
     });
+
+    it("may be an inline adapter that also queues", async () => {
+        expect.assertions(1);
+
+        // The object literal is the point: lint:types rejects `queue` as an excess property on a send-only parameter.
+        await expect(
+            consumeQueuedSend(
+                {
+                    queue: async () => {
+                        return { queued: true as const };
+                    },
+                    send: async () => {
+                        return { id: "inline" };
+                    },
+                },
+                { idempotencyKey: "k", subject: "Hi", text: "Hi", to: "a@x.test" },
+            ),
+        ).resolves.toMatchObject({ id: "inline" });
+    });
 });

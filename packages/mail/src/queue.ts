@@ -417,7 +417,8 @@ const markFailed = async (sent: SentMailStore, key: string, delivery: number, se
  * ```
  */
 const consumeQueuedSend = async (
-    mailer: PlainSender,
+    // `Mailer` in the union keeps an inline adapter that also has `queue` from being an excess-property error.
+    mailer: Mailer | PlainSender,
     payload: unknown,
     options: ConsumeQueuedSendOptions = {},
 ): Promise<{ deduplicated: boolean; id: string }> => {
