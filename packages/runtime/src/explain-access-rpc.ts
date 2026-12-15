@@ -139,8 +139,10 @@ const forwardedClaims = (
         throw badRequest("`identity` claims must be JSON values: a request forwards them to the shard as JSON");
     }
 
+    // Counted before the round trip, as the worker counts them: a claim that is undefined still makes
+    // the shard see an (empty) claims object rather than none.
     // eslint-disable-next-line unicorn/no-null -- null is the absent claims, as on a request
-    return Object.keys(rest).length > 0 ? rest : null;
+    return Object.keys(decoded).length > 0 ? rest : null;
 };
 
 /** Validate the op's arguments into the explainer's input; `functionPath` is returned beside it. */

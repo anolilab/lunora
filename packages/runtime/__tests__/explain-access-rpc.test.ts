@@ -269,6 +269,21 @@ describe("createWorker — __lunora_admin__:explainAccess", () => {
         expect(empty.body).toMatchObject({ filter: { ownerId: "ada", withClaims: false } });
     });
 
+    it("gives policies an empty claims object for claims that are all undefined, as the shard gets one", async () => {
+        expect.assertions(1);
+
+        const undefinedClaim = await explain({
+            functionPath: "docs:claimed",
+            // A tagged undefined, which the decoder keeps as a key holding undefined.
+            identity: { optional: ["$lunora.wire$", "undefined"] },
+            operation: "read",
+            table: "notes",
+            userId: "ada",
+        });
+
+        expect(undefinedClaim.body).toMatchObject({ filter: { ownerId: "ada", withClaims: true } });
+    });
+
     it("refuses a caller whose identity fails the app's defineIdentity contract", async () => {
         expect.assertions(3);
 
