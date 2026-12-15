@@ -98,6 +98,16 @@ describe(createEvents, () => {
         expectTypeOf(emitter.emit).toBeCallableWith("userSignedUp", { name: 1 });
     });
 
+    it("rejects a union-typed name whose payload fits only one of its events", () => {
+        expect.assertions(0);
+
+        const emitter = {} as EventEmitter<typeof events>;
+        const name = "userSignedUp" as "orderPlaced" | "userSignedUp";
+
+        // @ts-expect-error -- the payload must fit whichever event `name` holds
+        expectTypeOf(emitter.emit).toBeCallableWith(name, { name: "Ada" });
+    });
+
     it("schedules the payload as it was at the emit, not as the caller changes it after", async () => {
         expect.assertions(1);
 

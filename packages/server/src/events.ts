@@ -76,6 +76,14 @@ type EventPayloadInput<Event extends EventDefinition> = InferInput<Event["payloa
 /** The payload a listener receives for `Event` (the validator's parsed output). */
 type EventPayload<Event extends EventDefinition> = Infer<Event["payload"]>;
 
+/**
+ * `emit`'s arguments: one `[name, payload]` pair per event. A union of pairs rather than a
+ * generic name, so a name typed as a union of events cannot take a payload for only one.
+ */
+type EmitArguments<Catalog extends Readonly<Record<string, EventDefinition>>> = {
+    [Name in keyof Catalog & string]: [name: Name, payload: EventPayloadInput<Catalog[Name]>];
+}[keyof Catalog & string];
+
 /** `ctx.events`: emit a declared event to every listener registered for it. */
 interface EventEmitter<Catalog extends Readonly<Record<string, EventDefinition>> = Readonly<Record<string, EventDefinition>>> {
     /**
@@ -83,7 +91,7 @@ interface EventEmitter<Catalog extends Readonly<Record<string, EventDefinition>>
      * of `name`. Inside a mutation nothing is scheduled until the transaction
      * commits; see the module docblock for the delivery guarantees.
      */
-    emit: <Name extends keyof Catalog & string>(name: Name, payload: EventPayloadInput<Catalog[Name]>) => Promise<void>;
+    emit: (...args: EmitArguments<Catalog>) => Promise<void>;
 }
 
 /** What a listener's handler is handed. */

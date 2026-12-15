@@ -610,7 +610,7 @@ interface EventDefinition<Name extends string = string, Payload extends EventPay
 
 ```ts
 interface EventEmitter<Catalog extends Readonly<Record<string, EventDefinition>> = Readonly<Record<string, EventDefinition>>> {
-    emit: <Name extends keyof Catalog & string>(name: Name, payload: EventPayloadInput<Catalog[Name]>) => Promise<void>;
+    emit: (...args: EmitArguments<Catalog>) => Promise<void>;
 }
 ```
 
@@ -7026,6 +7026,17 @@ type DeleteVerifier = (row: Record<string, unknown>) => boolean;
 
 ```ts
 type DocPathValue<Doc, P extends string> = P extends `${infer Column}.${infer Rest}` ? Column extends keyof Doc ? PathValue<NonNullable<Doc[Column]>, Rest> : never : never;
+```
+
+### `EmitArguments` (type)
+
+```ts
+type EmitArguments<Catalog extends Readonly<Record<string, EventDefinition>>> = {
+    [Name in keyof Catalog & string]: [
+        name: Name,
+        payload: EventPayloadInput<Catalog[Name]>
+    ];
+}[keyof Catalog & string];
 ```
 
 ### `Exception` (type)
