@@ -1129,8 +1129,9 @@ describe("lunora env", () => {
                 const deliberate = await diffAgainst('WORKER_ENV="production"\nREAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"]);
                 const absent = await diffAgainst('WORKER_ENV="development"\nREAL_KEY="x"\n', ["REAL_KEY"]);
 
-                expect(deliberate.warnings).toStrictEqual([]);
-                expect(absent.warnings).toStrictEqual([]);
+                // Other required names (the admin token here) may still be missing on the target; only WORKER_ENV is under test.
+                expect(deliberate.warnings.filter((warning) => warning.includes("WORKER_ENV"))).toStrictEqual([]);
+                expect(absent.warnings.filter((warning) => warning.includes("WORKER_ENV"))).toStrictEqual([]);
             });
         });
 
