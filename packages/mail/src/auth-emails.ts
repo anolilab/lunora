@@ -36,7 +36,9 @@ interface AuthEmailLocalization {
     verifyEmailSubject: string;
 }
 
-const DEFAULT_AUTH_EMAIL_LOCALIZATION: AuthEmailLocalization = {
+// Frozen, like the other built-in tables: every template reads these objects, so an in-place edit would change mail
+// it was not meant for. `localizations` and `withMessages()` are the scoped ways to override a string.
+const DEFAULT_AUTH_EMAIL_LOCALIZATION: AuthEmailLocalization = Object.freeze({
     invitationAction: "Accept invitation",
     invitationBody: "You've been invited to join {organization}.",
     invitationBodyFromInviter: "{inviter} invited you to join {organization}.",
@@ -59,7 +61,7 @@ const DEFAULT_AUTH_EMAIL_LOCALIZATION: AuthEmailLocalization = {
     verifyEmailBody: "Confirm this address to finish setting up your account.",
     verifyEmailFooter: "If you didn't create this account, you can ignore this email.",
     verifyEmailSubject: "Verify your email address",
-};
+});
 
 /**
  * The tables that ship, keyed by lowercase BCP 47 language tag — the same set
@@ -67,10 +69,10 @@ const DEFAULT_AUTH_EMAIL_LOCALIZATION: AuthEmailLocalization = {
  * a language by adding a full table here; the parity test fails until it has
  * every key and the same `{placeholder}` tokens.
  */
-const BUILT_IN_AUTH_EMAIL_LOCALIZATIONS: Readonly<Record<"de" | "en", AuthEmailLocalization>> = {
+const BUILT_IN_AUTH_EMAIL_LOCALIZATIONS: Readonly<Record<"de" | "en", AuthEmailLocalization>> = Object.freeze({
     de: DE_AUTH_EMAIL_LOCALIZATION,
     en: DEFAULT_AUTH_EMAIL_LOCALIZATION,
-};
+});
 
 interface LinkEmailVariables {
     url: string;

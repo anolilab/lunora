@@ -4,7 +4,7 @@ import type { AuthEmailLocalization } from "./auth-emails";
  * German auth emails, formal "Sie" like `@lunora/auth-ui`'s German table — the
  * register a transactional email from a product is expected to use.
  */
-const DE_AUTH_EMAIL_LOCALIZATION: AuthEmailLocalization = {
+const DE_AUTH_EMAIL_LOCALIZATION: AuthEmailLocalization = Object.freeze({
     invitationAction: "Einladung annehmen",
     invitationBody: "Sie wurden eingeladen, {organization} beizutreten.",
     invitationBodyFromInviter: "{inviter} hat Sie eingeladen, {organization} beizutreten.",
@@ -27,6 +27,6 @@ const DE_AUTH_EMAIL_LOCALIZATION: AuthEmailLocalization = {
     verifyEmailBody: "Bestätigen Sie diese Adresse, um die Einrichtung Ihres Kontos abzuschließen.",
     verifyEmailFooter: "Wenn Sie dieses Konto nicht erstellt haben, können Sie diese E-Mail ignorieren.",
     verifyEmailSubject: "Bestätigen Sie Ihre E-Mail-Adresse",
-};
+});
 
 export default DE_AUTH_EMAIL_LOCALIZATION;

@@ -29,6 +29,25 @@ describe("built-in auth email localizations", () => {
     });
 });
 
+describe("built-in auth email tables", () => {
+    it("cannot be edited in place, so one template's customization cannot leak into another's mail", async () => {
+        expect.assertions(4);
+
+        const before = await createAuthEmails().verifyEmail.render({ url: "https://x.dev/v" });
+
+        expect(() => {
+            (DEFAULT_AUTH_EMAIL_LOCALIZATION as { verifyEmailSubject: string }).verifyEmailSubject = "Hacked";
+        }).toThrow(TypeError);
+        expect(() => {
+            (BUILT_IN_AUTH_EMAIL_LOCALIZATIONS.de as { verifyEmailSubject: string }).verifyEmailSubject = "Gehackt";
+        }).toThrow(TypeError);
+        expect(() => {
+            (BUILT_IN_AUTH_EMAIL_LOCALIZATIONS as Record<string, unknown>)["fr"] = {};
+        }).toThrow(TypeError);
+        await expect(createAuthEmails().verifyEmail.render({ url: "https://x.dev/v" })).resolves.toStrictEqual(before);
+    });
+});
+
 describe(createAuthEmails, () => {
     const emails = createAuthEmails();
 
