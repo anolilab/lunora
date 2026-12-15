@@ -158,6 +158,19 @@ describe("run-codegen", () => {
             expect(runCodegen({ dryRun: true, projectRoot: workdir, wranglerQueueProducers: [] }).generated.app).not.toContain("rlsProtectedTables");
         });
 
+        it('reads .rls("required") off the export when the schema is bound to a local first', () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(workdir, "lunora", "schema.ts"),
+                `import { defineSchema, defineTable, v } from "@lunora/server";\n\nconst schema = defineSchema({ docs: defineTable({ body: v.string() }) });\n\nexport default schema.rls("required");\n`,
+            );
+
+            expect(runCodegen({ dryRun: true, projectRoot: workdir, wranglerQueueProducers: [] }).generated.app).toMatch(
+                /^ {12}rlsProtectedTables: \["docs"\],$/mu,
+            );
+        });
+
         it("pins voice sessions without an acknowledgement, and refuses DO-backed auth until acknowledged", () => {
             expect.assertions(3);
 

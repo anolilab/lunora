@@ -87,6 +87,9 @@ const stringArrayPropertyOf = (object: ObjectLiteralExpression, property: string
  * name, the allowed-literal `Set`, and the diagnostic phrasing. Throws (via
  * {@link diagnosticAt}) on a non-literal argument or an unrecognised literal, so a
  * typo fails loudly rather than silently mis-modelling the schema.
+ *
+ * A schema bound to a local first (`const schema = defineSchema(...); export default
+ * schema.rls("required")`) carries its chain on the binding's references, so those are walked too.
  */
 const chainedStringLiteralArgument = <T extends string>(
     defineSchemaCall: CallExpression,
@@ -95,38 +98,63 @@ const chainedStringLiteralArgument = <T extends string>(
     allowed: ReadonlySet<T>,
     expected: string,
 ): T | undefined => {
-    let current: TsNode = defineSchemaCall;
+    const fromChainOf = (start: TsNode): T | undefined => {
+        let current: TsNode = start;
 
-    for (;;) {
-        const parent = current.getParent();
+        for (;;) {
+            const parent = current.getParent();
 
-        if (!parent || !Node.isPropertyAccessExpression(parent)) {
-            break;
-        }
-
-        const callParent = parent.getParent();
-
-        if (!callParent || !Node.isCallExpression(callParent)) {
-            break;
-        }
-
-        if (parent.getName() === methodName) {
-            const argument = callParent.getArguments()[0];
-
-            if (!argument || !Node.isStringLiteral(argument)) {
-                throw diagnosticAt(callParent, `\`.${methodName}(...)\` expects a string literal (${expected})`);
+            if (!parent || !Node.isPropertyAccessExpression(parent)) {
+                break;
             }
 
-            const value = argument.getLiteralText() as T;
+            const callParent = parent.getParent();
 
-            if (!allowed.has(value)) {
-                throw diagnosticAt(argument, `unknown ${noun} ${JSON.stringify(value)} — expected ${expected}`);
+            if (!callParent || !Node.isCallExpression(callParent)) {
+                break;
             }
 
-            return value;
+            if (parent.getName() === methodName) {
+                const argument = callParent.getArguments()[0];
+
+                if (!argument || !Node.isStringLiteral(argument)) {
+                    throw diagnosticAt(callParent, `\`.${methodName}(...)\` expects a string literal (${expected})`);
+                }
+
+                const value = argument.getLiteralText() as T;
+
+                if (!allowed.has(value)) {
+                    throw diagnosticAt(argument, `unknown ${noun} ${JSON.stringify(value)} — expected ${expected}`);
+                }
+
+                return value;
+            }
+
+            current = callParent;
         }
 
-        current = callParent;
+        return undefined;
+    };
+
+    const value = fromChainOf(defineSchemaCall);
+    const declaration = defineSchemaCall.getParent();
+
+    if (value !== undefined || !declaration || !Node.isVariableDeclaration(declaration)) {
+        return value;
+    }
+
+    const name = declaration.getNameNode();
+
+    if (!Node.isIdentifier(name)) {
+        return undefined;
+    }
+
+    for (const reference of name.findReferencesAsNodes()) {
+        const found = reference.getSourceFile() === defineSchemaCall.getSourceFile() ? fromChainOf(reference) : undefined;
+
+        if (found !== undefined) {
+            return found;
+        }
     }
 
     return undefined;
