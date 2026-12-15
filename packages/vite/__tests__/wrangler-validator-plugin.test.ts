@@ -502,6 +502,32 @@ describe("wrangler-validator-plugin", () => {
             spy.mockRestore();
         });
 
+        it("warns for a named image built from a local Dockerfile, not for a registry-only one", () => {
+            expect.assertions(2);
+
+            const wranglerPath = join(workdir, "wrangler.jsonc");
+            const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+            const write = (images: string): void => {
+                writeFileSync(
+                    wranglerPath,
+                    `{ "name": "x", "containers": [{ "class_name": "Job", "scheduling_policy": "durable_object", "images": ${images} }] }\n`,
+                    "utf8",
+                );
+            };
+
+            write('{ "worker": { "image": "docker.io/acme/worker:1" } }');
+            warnWhenDockerMissing(wranglerPath, undefined, () => false);
+
+            expect(spy).not.toHaveBeenCalled();
+
+            write('{ "worker": { "dockerfile": "./containers/worker/Dockerfile" } }');
+            warnWhenDockerMissing(wranglerPath, undefined, () => false);
+
+            expect(spy.mock.calls.join(" ")).toContain("no Docker-compatible engine is running");
+
+            spy.mockRestore();
+        });
+
         it("stays silent for registry-image containers and when docker is available", () => {
             expect.assertions(1);
 

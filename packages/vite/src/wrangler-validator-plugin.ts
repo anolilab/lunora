@@ -37,7 +37,12 @@ const warnWhenDockerMissing = (wranglerPath: string, environment: string | undef
     // The worker runs `env.<name>`'s containers, which are not inherited from the top level; an environment the
     // config does not declare falls back to the top level, as validation does.
     const containers = parsed === undefined ? [] : mergeWranglerEnvironment(parsed, environment).merged.containers;
-    const needsDocker = (containers ?? []).some((entry) => typeof entry?.image === "string" && isLocalImagePath(entry.image));
+    // A `durable_object`-scheduled container builds its named images, and one with a `dockerfile` is built locally.
+    const needsDocker = (containers ?? []).some(
+        (entry) =>
+            (typeof entry?.image === "string" && isLocalImagePath(entry.image)) ||
+            Object.values(entry?.images ?? {}).some((named) => typeof named?.dockerfile === "string"),
+    );
 
     if (!needsDocker || dockerAvailable()) {
         return;

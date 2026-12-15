@@ -153,7 +153,8 @@ const resolveOptions = (options: LunoraPluginOptions | undefined): ResolvedLunor
         // fails here rather than emitting the default surface silently.
         target,
         validateWrangler: input.validateWrangler ?? true,
-        wranglerConfigPath: input.wranglerConfigPath,
+        // An empty path (`cond ? "wrangler.local.jsonc" : ""`) names no config, as every reader of the path takes it.
+        wranglerConfigPath: input.wranglerConfigPath === "" ? undefined : input.wranglerConfigPath,
     };
 };
 

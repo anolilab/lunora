@@ -123,7 +123,7 @@ describe("index", () => {
         );
 
         it("offers no remote copy of the default config to a project that runs its own wranglerConfigPath", () => {
-            expect.assertions(2);
+            expect.assertions(3);
 
             vi.stubEnv("LUNORA_REMOTE", "1");
             writeFileSync(
@@ -155,6 +155,12 @@ describe("index", () => {
             serve(remote("wrangler.local.jsonc"));
 
             expect(announced()).toBe(false);
+
+            info.mockClear();
+            // An empty path names no config, as for every other reader of it.
+            serve(remote(""));
+
+            expect(announced()).toBe(true);
         });
 
         it("starts local Hyperdrive from a relative wranglerConfigPath under Vite's root, as the Cloudflare plugin reads it", async () => {
