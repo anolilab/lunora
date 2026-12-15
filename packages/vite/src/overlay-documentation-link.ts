@@ -1,22 +1,56 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { resolveDocumentationUrl } from "@lunora/errors";
-import type { Plugin, ViteDevServer } from "vite";
+import type { Plugin, ViteDevServer, WebSocketClient } from "vite";
 
 /** The dev-only HMR event the injected client script sends for an error that carries a docs link. */
 const OVERLAY_DOCS_EVENT = "lunora:overlay-docs";
 
 /**
- * Enough for every error on screen at once; the oldest entry goes first so a long dev
- * session cannot grow the map without bound.
+ * The event `@visulima/vite-overlay`'s client reports a browser error on. The package does not
+ * export it; the integration test runs the installed overlay, so a rename fails there.
  */
-const MAX_ENTRIES = 100;
+const OVERLAY_ERROR_EVENT = "visulima:vite-overlay:error";
+
+/** Bounds the records a page can send without a matching overlay report in between. */
+const MAX_PENDING = 20;
+
+interface ReportedError {
+    message: string;
+    name: string | undefined;
+    stack: string | undefined;
+}
+
+interface DocumentedError extends ReportedError {
+    url: string;
+}
 
 /**
- * Docs links keyed by error message. `@visulima/vite-overlay` rebuilds a client error from
- * `name`/`message`/`stack` alone before its solution finders run, so a `LunoraError`'s
- * `code` and `docsUrl` never reach them; the message is the one field both sides still share.
- * Module scope because the overlay calls the exported finder, which has no plugin instance.
+ * Docs links the client sent and the overlay has not reported yet, per socket. The client sends
+ * an error's record right before the overlay's own report of it on the same socket, and Vite
+ * runs a socket's listeners in arrival order, so the overlay's next report takes these.
  */
-const documentationUrls = new Map<string, string>();
+const pendingByClient = new WeakMap<WebSocketClient, DocumentedError[]>();
+
+/**
+ * The docs link of the report the overlay is handling. Its finders run inside that report's
+ * async chain and receive only `name`/`message`/`stack`, so this is how the link reaches them
+ * without being matched to some other error that shares the message.
+ */
+const reportContext = new AsyncLocalStorage<DocumentedError | undefined>();
+
+const optionalText = (value: unknown): string | undefined => (typeof value === "string" && value !== "" ? value : undefined);
+
+/** Reads the fields both the client's record and the overlay's report carry for one error. */
+const toReportedError = (payload: unknown): ReportedError | undefined => {
+    if (payload === null || typeof payload !== "object") {
+        return undefined;
+    }
+
+    const { message, name, stack } = payload as { message?: unknown; name?: unknown; stack?: unknown };
+
+    return typeof message === "string" ? { message, name: optionalText(name), stack: optionalText(stack) } : undefined;
+};
 
 /** Only an http(s) link is rendered: the payload comes from the page and becomes Markdown. */
 const toHttpUrl = (value: string): string | undefined => {
@@ -29,17 +63,14 @@ const toHttpUrl = (value: string): string | undefined => {
     }
 };
 
-const recordOverlayDocumentationUrl = (payload: unknown): void => {
-    if (payload === null || typeof payload !== "object") {
+const recordOverlayDocumentationUrl = (payload: unknown, client: WebSocketClient): void => {
+    const reported = toReportedError(payload);
+
+    if (reported === undefined) {
         return;
     }
 
-    const { code, docsUrl, message } = payload as { code?: unknown; docsUrl?: unknown; message?: unknown };
-
-    if (typeof message !== "string") {
-        return;
-    }
-
+    const { code, docsUrl } = payload as { code?: unknown; docsUrl?: unknown };
     const resolved = resolveDocumentationUrl({ code: typeof code === "string" ? code : undefined, docsUrl });
     const url = resolved === undefined ? undefined : toHttpUrl(resolved);
 
@@ -47,26 +78,91 @@ const recordOverlayDocumentationUrl = (payload: unknown): void => {
         return;
     }
 
-    documentationUrls.delete(message);
-    documentationUrls.set(message, url);
+    const pending = pendingByClient.get(client) ?? [];
 
-    if (documentationUrls.size > MAX_ENTRIES) {
-        const [oldest] = documentationUrls.keys();
-
-        if (oldest !== undefined) {
-            documentationUrls.delete(oldest);
-        }
-    }
+    pending.push({ ...reported, url });
+    pendingByClient.set(client, pending.slice(-MAX_PENDING));
 };
 
-const overlayDocumentationUrlFor = (message: string): string | undefined => documentationUrls.get(message);
+/**
+ * Every record sent since the overlay's previous report belongs to this report or to an error
+ * the overlay did not report (a second console argument, say), so all of them are consumed.
+ */
+const takeDocumentation = (client: WebSocketClient, payload: unknown): DocumentedError | undefined => {
+    const pending = pendingByClient.get(client);
+    const reported = toReportedError(payload);
+
+    pendingByClient.delete(client);
+
+    if (pending === undefined || reported === undefined) {
+        return undefined;
+    }
+
+    return pending.findLast((entry) => entry.message === reported.message && entry.name === reported.name && entry.stack === reported.stack);
+};
 
 /**
- * The browser half. It has to send before the overlay's own report of the same error so the
- * link is recorded by the time the finder runs: Vite delivers one socket's messages in order,
- * the window listeners use the capture phase (which runs before the overlay's bubble-phase
- * ones), and the console wrappers are installed after the overlay's, so they run first. The
- * overlay's tag also precedes this one, so its manual API already exists when it is wrapped.
+ * The docs link for the error a finder was handed, if the overlay is handling a report that has
+ * one. The message check keeps out any other error whose finders run in the same async chain.
+ */
+const overlayDocumentationUrlFor = (error: { message?: unknown }): string | undefined => {
+    const documented = reportContext.getStore();
+
+    return documented !== undefined && documented.message === error.message ? documented.url : undefined;
+};
+
+type OverlayErrorListener = (data: unknown, client: WebSocketClient) => unknown;
+
+const inReportContext =
+    (listener: OverlayErrorListener): OverlayErrorListener =>
+    (data, client) =>
+        reportContext.run(takeDocumentation(client, data), () => listener(data, client));
+
+/**
+ * Runs the overlay's handler for each browser error report inside that report's docs context.
+ * The overlay registers the handler on `server.ws` while its `configureServer` runs, which is
+ * synchronous, so `ws.on` is swapped for just that call.
+ */
+const withOverlayDocumentationContext = (overlay: Plugin): Plugin => {
+    const hook = overlay.configureServer;
+
+    if (hook === undefined) {
+        return overlay;
+    }
+
+    const handler = typeof hook === "function" ? hook : hook.handler;
+
+    const configureServer: typeof handler = function configureServer(this: ThisParameterType<typeof handler>, server: ViteDevServer) {
+        const { ws } = server;
+        const originalOn = Object.getOwnPropertyDescriptor(ws, "on");
+        const on = ws.on.bind(ws) as (event: string, listener: OverlayErrorListener) => void;
+
+        const wrappedOn = (event: string, listener: OverlayErrorListener): void => {
+            on(event, event === OVERLAY_ERROR_EVENT ? inReportContext(listener) : listener);
+        };
+
+        ws.on = wrappedOn as typeof ws.on;
+
+        try {
+            return handler.call(this, server);
+        } finally {
+            if (originalOn === undefined) {
+                delete (ws as Partial<typeof ws>).on;
+            } else {
+                Object.defineProperty(ws, "on", originalOn);
+            }
+        }
+    };
+
+    return { ...overlay, configureServer: typeof hook === "function" ? configureServer : { ...hook, handler: configureServer } };
+};
+
+/**
+ * The browser half. It has to send right before the overlay's own report of the same error so
+ * that report takes the link: Vite delivers one socket's messages in order, the window
+ * listeners use the capture phase (which runs before the overlay's bubble-phase ones), and the
+ * console wrappers are installed after the overlay's, so they run first. The overlay's tag also
+ * precedes this one, so its manual API already exists when it is wrapped.
  */
 const buildClientScript = (
     consoleMethods: ReadonlyArray<string>,
@@ -84,7 +180,7 @@ const report = (error) => {
     const docsUrl = typeof error.docsUrl === "string" ? error.docsUrl : undefined;
 
     if (code !== undefined || docsUrl !== undefined) {
-        hot.send(${JSON.stringify(OVERLAY_DOCS_EVENT)}, { code, docsUrl, message: error.message });
+        hot.send(${JSON.stringify(OVERLAY_DOCS_EVENT)}, { code, docsUrl, message: error.message, name: error.name, stack: error.stack });
     }
 };
 
@@ -145,4 +241,11 @@ const overlayDocumentationLinkPlugin = (consoleMethods: ReadonlyArray<string>): 
     };
 };
 
-export { OVERLAY_DOCS_EVENT, overlayDocumentationLinkPlugin, overlayDocumentationUrlFor, recordOverlayDocumentationUrl };
+export {
+    OVERLAY_DOCS_EVENT,
+    OVERLAY_ERROR_EVENT,
+    overlayDocumentationLinkPlugin,
+    overlayDocumentationUrlFor,
+    recordOverlayDocumentationUrl,
+    withOverlayDocumentationContext,
+};

@@ -56,7 +56,7 @@ const lunoraSolutionFinder: SolutionFinder = {
             return Promise.resolve(undefined);
         }
 
-        const documentationUrl = overlayDocumentationUrlFor(message);
+        const documentationUrl = overlayDocumentationUrlFor(error);
 
         return Promise.resolve({
             body: documentationUrl === undefined ? solution.body : `${solution.body}\n\n**Docs:** <${documentationUrl}>`,
@@ -73,7 +73,7 @@ const lunoraSolutionFinder: SolutionFinder = {
  */
 const lunoraDocumentationFinder: SolutionFinder = {
     handle: (error: NormalizedError): Promise<Solution | undefined> => {
-        const documentationUrl = typeof error.message === "string" ? overlayDocumentationUrlFor(error.message) : undefined;
+        const documentationUrl = overlayDocumentationUrlFor(error);
 
         return Promise.resolve(documentationUrl === undefined ? undefined : { body: `**Docs:** <${documentationUrl}>` });
     },

@@ -1,14 +1,16 @@
 import { runInNewContext } from "node:vm";
 
 import { resolveDocumentationUrl } from "@lunora/errors";
-import type { HtmlTagDescriptor, ResolvedConfig, ViteDevServer } from "vite";
+import errorOverlayPlugin from "@visulima/vite-overlay";
+import type { HtmlTagDescriptor, Plugin, ResolvedConfig, ViteDevServer, WebSocketClient } from "vite";
 import { describe, expect, it, vi } from "vitest";
 
 import {
     OVERLAY_DOCS_EVENT,
+    OVERLAY_ERROR_EVENT,
     overlayDocumentationLinkPlugin,
-    overlayDocumentationUrlFor,
     recordOverlayDocumentationUrl,
+    withOverlayDocumentationContext,
 } from "../src/overlay-documentation-link";
 import type { Solution, SolutionFinder } from "../src/solution-finders";
 import { lunoraSolutionFinder, lunoraSolutionFinders } from "../src/solution-finders";
@@ -37,6 +39,72 @@ const overlaySolution = async (finders: ReadonlyArray<SolutionFinder>, message: 
     return undefined;
 };
 
+type Listener = (data: unknown, client: WebSocketClient) => unknown;
+
+interface Reported {
+    message: string;
+    name?: string;
+    stack?: string;
+}
+
+/**
+ * A dev server socket plus a stand-in for the overlay: its handler for a browser report runs
+ * the finders only once `release` is called, the way the real one awaits source-map work first,
+ * so several reports can be in flight at once.
+ */
+const createOverlayHarness = (finders: ReadonlyArray<SolutionFinder> = lunoraSolutionFinders) => {
+    const listeners = new Map<string, Listener[]>();
+    const on = (event: string, listener: Listener): void => {
+        listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+    };
+    const ws = { on };
+    const server = { ws } as unknown as ViteDevServer;
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    const solutions: Promise<Solution | undefined>[] = [];
+    const overlay: Plugin = {
+        configureServer(devServer) {
+            devServer.ws.on(OVERLAY_ERROR_EVENT, (data: unknown) => {
+                solutions.push(released.then(() => overlaySolution(finders, (data as Reported).message)));
+            });
+        },
+        name: "fake-overlay",
+    };
+
+    (withOverlayDocumentationContext(overlay).configureServer as (server: ViteDevServer) => void)(server);
+    (overlayDocumentationLinkPlugin(["error"]).configureServer as (server: ViteDevServer) => void)(server);
+
+    const emit = (event: string, data: unknown, client: WebSocketClient): void => {
+        for (const listener of listeners.get(event) ?? []) {
+            listener(data, client);
+        }
+    };
+    const newClient = (): WebSocketClient => ({ send: () => undefined }) as unknown as WebSocketClient;
+
+    return {
+        newClient,
+        /** What the page sends for one thrown error: Lunora's record (if it has a link), then the overlay's report. */
+        throwError: (client: WebSocketClient, error: Reported, documentation?: { code?: string; docsUrl?: string }): void => {
+            if (documentation !== undefined) {
+                emit(OVERLAY_DOCS_EVENT, { ...documentation, ...error }, client);
+            }
+
+            emit(OVERLAY_ERROR_EVENT, { ...error }, client);
+        },
+        emit,
+        settle: async (): Promise<(Solution | undefined)[]> => {
+            release();
+
+            return Promise.all(solutions);
+        },
+        ws,
+    };
+};
+
+const SHARED = { message: "Only one document was expected", name: "LunoraError" };
+
 describe("overlayDocumentationLinkPlugin", () => {
     it("is dev-only, so the client script never reaches a production bundle", () => {
         expect.assertions(1);
@@ -47,7 +115,7 @@ describe("overlayDocumentationLinkPlugin", () => {
     it("listens for the client's docs event on the dev server socket", () => {
         expect.assertions(1);
 
-        const on = vi.fn<(event: string, listener: (payload: unknown) => void) => void>();
+        const on = vi.fn<(event: string, listener: (payload: unknown, client: WebSocketClient) => void) => void>();
         const plugin = overlayDocumentationLinkPlugin(["error"]);
 
         (plugin.configureServer as (server: ViteDevServer) => void)({ ws: { on } } as unknown as ViteDevServer);
@@ -97,7 +165,13 @@ describe("overlayDocumentationLinkPlugin", () => {
         const location = { filename: "a.ts" };
         const returned = overlayApi.sendError(error, location);
 
-        expect(send).toHaveBeenCalledWith(OVERLAY_DOCS_EVENT, { code: undefined, docsUrl: "https://lunora.sh/docs/errors#x", message: "caught" });
+        expect(send).toHaveBeenCalledWith(OVERLAY_DOCS_EVENT, {
+            code: undefined,
+            docsUrl: "https://lunora.sh/docs/errors#x",
+            message: "caught",
+            name: "Error",
+            stack: error.stack,
+        });
         expect(original).toHaveBeenCalledWith(error, location);
         expect(returned).toBe(overlayApi);
         expect(original).toHaveBeenCalledTimes(1);
@@ -105,23 +179,136 @@ describe("overlayDocumentationLinkPlugin", () => {
 });
 
 describe("recordOverlayDocumentationUrl", () => {
-    it("resolves a catalog code to its reference section when the error has no docsUrl", () => {
+    it("resolves a catalog code to its reference section when the error has no docsUrl", async () => {
         expect.assertions(2);
 
         const expected = resolveDocumentationUrl({ code: "NOT_UNIQUE" });
+        const harness = createOverlayHarness();
 
-        recordOverlayDocumentationUrl({ code: "NOT_UNIQUE", message: "code only" });
+        harness.throwError(harness.newClient(), SHARED, { code: "NOT_UNIQUE" });
+
+        const [solution] = await harness.settle();
 
         expect(expected).toBeDefined();
-        expect(overlayDocumentationUrlFor("code only")).toBe(expected);
+        expect(solution?.body).toBe(`**Docs:** <${String(expected)}>`);
     });
 
-    it("drops a link that is not http(s), since it is rendered as Markdown", () => {
+    it("drops a link that is not http(s), since it is rendered as Markdown", async () => {
         expect.assertions(1);
 
-        recordOverlayDocumentationUrl({ docsUrl: "data:text/html,<b>x</b>", message: "data link" });
+        const harness = createOverlayHarness();
 
-        expect(overlayDocumentationUrlFor("data link")).toBeUndefined();
+        harness.throwError(harness.newClient(), SHARED, { docsUrl: "data:text/html,<b>x</b>" });
+
+        await expect(harness.settle()).resolves.toStrictEqual([undefined]);
+    });
+});
+
+describe("withOverlayDocumentationContext", () => {
+    it("gives each of two in-flight errors that share a message its own link", async () => {
+        expect.assertions(1);
+
+        const harness = createOverlayHarness();
+        const client = harness.newClient();
+
+        harness.throwError(client, { ...SHARED, stack: "at a.ts:1" }, { docsUrl: "https://lunora.sh/docs/errors#a" });
+        harness.throwError(client, { ...SHARED, stack: "at b.ts:2" }, { docsUrl: "https://lunora.sh/docs/errors#b" });
+
+        const solutions = await harness.settle();
+
+        expect(solutions.map((solution) => solution?.body)).toStrictEqual([
+            "**Docs:** <https://lunora.sh/docs/errors#a>",
+            "**Docs:** <https://lunora.sh/docs/errors#b>",
+        ]);
+    });
+
+    it("keeps one page's link off another page's error with the same message", async () => {
+        expect.assertions(1);
+
+        const harness = createOverlayHarness();
+        const first = harness.newClient();
+        const second = harness.newClient();
+
+        harness.emit(OVERLAY_DOCS_EVENT, { ...SHARED, docsUrl: "https://lunora.sh/docs/errors#a" }, first);
+        harness.throwError(second, SHARED, { docsUrl: "https://lunora.sh/docs/errors#b" });
+        harness.emit(OVERLAY_ERROR_EVENT, SHARED, first);
+
+        const solutions = await harness.settle();
+
+        expect(solutions.map((solution) => solution?.body)).toStrictEqual([
+            "**Docs:** <https://lunora.sh/docs/errors#b>",
+            "**Docs:** <https://lunora.sh/docs/errors#a>",
+        ]);
+    });
+
+    it("shows no link for an error without one, even after another error with its message had one", async () => {
+        expect.assertions(1);
+
+        const harness = createOverlayHarness();
+        const client = harness.newClient();
+
+        harness.throwError(client, SHARED, { docsUrl: "https://lunora.sh/docs/errors#a" });
+        harness.throwError(client, SHARED);
+
+        const solutions = await harness.settle();
+
+        expect(solutions.map((solution) => solution?.body)).toStrictEqual(["**Docs:** <https://lunora.sh/docs/errors#a>", undefined]);
+    });
+
+    it("matches the reported error when one console call recorded several", async () => {
+        expect.assertions(1);
+
+        const harness = createOverlayHarness();
+        const client = harness.newClient();
+        const reported = { ...SHARED, stack: "at a.ts:1" };
+
+        harness.emit(OVERLAY_DOCS_EVENT, { ...reported, docsUrl: "https://lunora.sh/docs/errors#a" }, client);
+        harness.emit(OVERLAY_DOCS_EVENT, { ...SHARED, docsUrl: "https://lunora.sh/docs/errors#b", stack: "at b.ts:2" }, client);
+        harness.emit(OVERLAY_ERROR_EVENT, reported, client);
+
+        const solutions = await harness.settle();
+
+        expect(solutions.map((solution) => solution?.body)).toStrictEqual(["**Docs:** <https://lunora.sh/docs/errors#a>"]);
+    });
+
+    it("hands back the socket's own on() once the overlay is configured", () => {
+        expect.assertions(1);
+
+        const harness = createOverlayHarness();
+
+        expect(Object.hasOwn(harness.ws, "on") && harness.ws.on.name).toBe("on");
+    });
+
+    it("carries the link into the installed overlay's own finder run", async () => {
+        expect.assertions(1);
+
+        const listeners = new Map<string, Listener>();
+        const sent = Promise.withResolvers<{ err?: unknown; solution?: Solution }>();
+        const client = { send: sent.resolve } as unknown as WebSocketClient;
+        const server = {
+            config: { logger: { error: () => undefined, info: () => undefined }, root: "/project" },
+            moduleGraph: { idToModuleMap: new Map() },
+            transformRequest: () => Promise.resolve(null),
+            ws: {
+                on: (event: string, listener: Listener) => {
+                    listeners.set(event, listener);
+                },
+                send: () => undefined,
+            },
+        } as unknown as ViteDevServer;
+        const overlay = errorOverlayPlugin({ interceptUnhandledRejection: false, solutionFinders: [...lunoraSolutionFinders] });
+
+        (withOverlayDocumentationContext(overlay).configureServer as (server: ViteDevServer) => void)(server);
+        (overlayDocumentationLinkPlugin(["error"]).configureServer as (server: ViteDevServer) => void)(server);
+
+        const error = { message: "Only one document was expected", name: "LunoraError", stack: "LunoraError: Only one document was expected" };
+
+        listeners.get(OVERLAY_DOCS_EVENT)?.({ ...error, docsUrl: "https://lunora.sh/docs/errors#not_unique" }, client);
+        listeners.get(OVERLAY_ERROR_EVENT)?.(error, client);
+
+        const payload = await sent.promise;
+
+        expect(payload.solution?.body).toContain("https://lunora.sh/docs/errors#not_unique");
     });
 });
 
@@ -129,11 +316,11 @@ describe("lunoraSolutionFinder docs link", () => {
     it("shows the docs link alone when no finder has a fix for the error", async () => {
         expect.assertions(1);
 
-        const message = "Only one document was expected";
+        const harness = createOverlayHarness();
 
-        recordOverlayDocumentationUrl({ docsUrl: "https://lunora.sh/docs/errors#not_unique", message });
+        harness.throwError(harness.newClient(), SHARED, { docsUrl: "https://lunora.sh/docs/errors#not_unique" });
 
-        const solution = await overlaySolution(lunoraSolutionFinders, message);
+        const [solution] = await harness.settle();
 
         expect(solution?.body).toBe("**Docs:** <https://lunora.sh/docs/errors#not_unique>");
     });
@@ -141,12 +328,12 @@ describe("lunoraSolutionFinder docs link", () => {
     it("leaves a lower-priority finder's fix in place when Lunora has only a docs link", async () => {
         expect.assertions(1);
 
-        const message = "Only one row was expected";
         const builtIn: SolutionFinder = { handle: () => Promise.resolve({ body: "use .first()" }), name: "built-in", priority: 20 };
+        const harness = createOverlayHarness([...lunoraSolutionFinders, builtIn]);
 
-        recordOverlayDocumentationUrl({ docsUrl: "https://lunora.sh/docs/errors#not_unique", message });
+        harness.throwError(harness.newClient(), SHARED, { docsUrl: "https://lunora.sh/docs/errors#not_unique" });
 
-        const solution = await overlaySolution([...lunoraSolutionFinders, builtIn], message);
+        const [solution] = await harness.settle();
 
         expect(solution?.body).toBe("use .first()");
     });
@@ -154,11 +341,17 @@ describe("lunoraSolutionFinder docs link", () => {
     it("appends the docs link under a matched codegen solution", async () => {
         expect.assertions(2);
 
-        const message = 'unique constraint violation on "todos"';
+        const harness = createOverlayHarness([lunoraSolutionFinder]);
 
-        recordOverlayDocumentationUrl({ docsUrl: "https://lunora.sh/docs/errors#conflict", message });
+        harness.throwError(
+            harness.newClient(),
+            { message: 'unique constraint violation on "todos"', name: "LunoraError" },
+            {
+                docsUrl: "https://lunora.sh/docs/errors#conflict",
+            },
+        );
 
-        const solution = await lunoraSolutionFinder.handle({ message, name: "LunoraError" }, { file: "", line: 0 });
+        const [solution] = await harness.settle();
 
         expect(solution?.header).toBeDefined();
         expect(solution?.body.endsWith("\n\n**Docs:** <https://lunora.sh/docs/errors#conflict>")).toBe(true);
