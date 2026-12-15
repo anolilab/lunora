@@ -192,6 +192,21 @@ describe(createEvents, () => {
         expect(payload.failure.code).toBe("card_declined");
     });
 
+    it("carries a LunoraError, whose name is an own enumerable field", async () => {
+        expect.assertions(3);
+
+        const scheduler = recordingScheduler();
+        const loose = defineEvents({ anything: v.any() });
+
+        await createEvents(loose, { anything: ["audit:record"] }, scheduler).emit("anything", { failure: new LunoraError("NOT_FOUND", "gone") });
+
+        const { payload } = scheduler.calls[0]?.[2] as { payload: { failure: LunoraError } };
+
+        expect(payload.failure.name).toBe("LunoraError");
+        expect(payload.failure.message).toBe("gone");
+        expect(payload.failure.code).toBe("NOT_FOUND");
+    });
+
     it("refuses an Error whose fields hold a function the codec would drop", async () => {
         expect.assertions(2);
 

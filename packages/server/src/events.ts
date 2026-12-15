@@ -167,7 +167,12 @@ const carriedCopy = (value: unknown): unknown => {
             const copy = new Error(message);
 
             // Defined as read, since the constructor stringifies a message the codec coerces itself.
-            Object.defineProperties(copy, { message: { value: message }, name: { value: name } });
+            // Configurable, so an error that carries them as own enumerable fields (a LunoraError's
+            // `name`) can have the field copy below redefine them.
+            Object.defineProperties(copy, {
+                message: { configurable: true, value: message, writable: true },
+                name: { configurable: true, value: name, writable: true },
+            });
             copyFields(error, copy);
 
             const { cause } = error;
