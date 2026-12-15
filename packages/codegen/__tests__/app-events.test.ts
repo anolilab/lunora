@@ -772,6 +772,31 @@ export default catalog;
         expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
     }, 300_000);
 
+    it("types the payload of a catalog member code replaces by the type the catalog declares", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            [
+                'import type { Validator } from "@lunora/server";',
+                'import { defineEvents, v } from "@lunora/server";',
+                "",
+                "const shape: { userSignedUp: Validator<number | string> } = { userSignedUp: v.string() };",
+                "",
+                "shape.userSignedUp = v.number();",
+                "",
+                "export default defineEvents(shape);",
+                "",
+            ].join("\n"),
+        );
+
+        expect(generate(workdir).internal).toContain(
+            'sendWelcome: FunctionReference<"action", { payload: number | string }, void> & { readonly sensitive: true };',
+        );
+    }, 300_000);
+
     it("compiles the parser of a catalog shape a const holds that only the catalog reads", () => {
         expect.assertions(1);
 

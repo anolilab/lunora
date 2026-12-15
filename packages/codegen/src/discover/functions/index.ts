@@ -383,11 +383,13 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
         );
     }
 
+    // The event's type names the validator the catalog holds when the listener runs, which the
+    // written member need not be.
+    const payloadType = argument?.getType().getProperty("payload")?.getTypeAtLocation(argument);
+
     // A factory's shape is out of reach, but the event's type names its validator: the internal
     // reference is typed from it, while the payload stays masked and uncompiled as unread.
     if (!isDefineEvents) {
-        const payloadType = argument?.getType().getProperty("payload")?.getTypeAtLocation(argument);
-
         return argument === undefined || payloadType === undefined
             ? unread
             : { ...parseFrom(argument, payloadType), sensitive: true, sourceText: unread.sourceText };
@@ -413,10 +415,13 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
 
     // A member code may replace after the shape is written, or a validator codegen reads only in
     // part (a helper's return, an unreadable shape), may carry a `v.sensitive` marker the IR cannot
-    // see, so the payload is masked as a whole. Its type comes from the validator's Standard Schema
+    // see, so the payload is masked as a whole. Its type comes from the event's Standard Schema
     // types, since one rendered from the partial IR would let a typed call leave out a field the
-    // listener refuses; `sourceText` keeps the compiler off it.
-    return { ...parseFrom(entry.value), sensitive: true, sourceText: entry.value.getText() };
+    // listener refuses, and the written member's may not be the one a replaced member accepts;
+    // `sourceText` keeps the compiler off it.
+    const typed = argument === undefined || payloadType === undefined ? parseFrom(entry.value) : parseFrom(argument, payloadType);
+
+    return { ...typed, sensitive: true, sourceText: entry.value.getText() };
 };
 
 /** Whether `path` is its own URL pathname and outside the reserved `/_lunora` prefix (the `defineWebSocket` rule). */
