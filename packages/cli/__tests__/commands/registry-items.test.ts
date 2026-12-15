@@ -565,6 +565,11 @@ describe("shipped registry items", () => {
         ["workspace:^1.0.0-alpha.144", "1.0.0-alpha.144", 1],
         ["workspace:*", "1.0.0-alpha.144", 1],
         ["^1.0.0-alpha.145", "1.0.0-alpha.144", 0],
+        ["file:../mail", "1.0.0-alpha.144", 1],
+        ["link:../mail", "1.0.0-alpha.144", 1],
+        ["file:../mail", "1.0.0-alpha.145", 0],
+        ["npm:@lunora/mail@^1.0.0-alpha.144", "1.0.0-alpha.144", 1],
+        ["npm:@lunora/mail@^1.0.0-alpha.144", "1.0.0-alpha.145", 0],
     ])("checks a declared mail %s through the installed %s it keeps, before writing", async (range, installed, code) => {
         expect.assertions(3);
 

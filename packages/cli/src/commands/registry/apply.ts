@@ -521,6 +521,11 @@ const pinSource = (declared: string): string => {
     return `the "${catalogName === "" ? "default" : catalogName}" catalog`;
 };
 
+/** `npm:<package>@<range>`, as package managers write an alias. */
+const NPM_ALIAS = /^npm:(?<target>(?:@[^/]+\/)?[^@]+)@(?<range>.+)$/u;
+
+const LOCAL_PATH = /^(?:file|link|portal):/u;
+
 /** Whether `version` is in the `required` range an item states. */
 const satisfiesItem = (version: string, required: string): boolean =>
     satisfies(version, required, { includePrerelease: rangeOptionsIntoPrereleases(required) });
@@ -541,11 +546,23 @@ const rangeMeetsItem = (written: string, required: string): boolean => {
  * `workspace:` link, keeps that version while the range would admit a newer one.
  */
 const assertDeclarationReaches = (item: string, name: string, declared: string, required: string, projectRoot: string): void => {
-    const effective = effectiveSpecifier(declared, name, projectRoot);
+    const specifier = effectiveSpecifier(declared, name, projectRoot);
 
-    if (effective === undefined) {
+    if (specifier === undefined) {
         return;
     }
+
+    // An `npm:` alias is checked through the version it names, unless it names another package, whose versions say
+    // nothing about this one's. A path (`file:`, `link:`, `portal:`) names no version, and every install keeps the
+    // package it points at, so only that package's installed version can be checked.
+    const alias = NPM_ALIAS.exec(specifier)?.groups;
+
+    if (alias !== undefined && alias["target"] !== name) {
+        return;
+    }
+
+    const effective = alias?.["range"] ?? specifier;
+    const linked = isBareWorkspaceRange(effective) || LOCAL_PATH.test(effective);
 
     const refuse = (found: string): never => {
         throw new LunoraError(
@@ -571,8 +588,7 @@ const assertDeclarationReaches = (item: string, name: string, declared: string, 
     // An installed version outside the declared range is replaced by the next install, so only one the range keeps counts.
     const kept =
         installed !== undefined &&
-        (isBareWorkspaceRange(effective) ||
-            (validRange(effective) !== null && satisfies(installed, effective, { includePrerelease: rangeOptionsIntoPrereleases(effective) })));
+        (linked || (validRange(effective) !== null && satisfies(installed, effective, { includePrerelease: rangeOptionsIntoPrereleases(effective) })));
 
     if (kept && !satisfiesItem(installed, required)) {
         refuse(`${pinSource(declared)} declares ${name} as ${effective}, which keeps the installed ${installed}`);
