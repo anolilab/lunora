@@ -461,8 +461,11 @@ module Lunora
       # Per query, its last paced re-subscribe frame and whether claiming it lifted a freeze, so a
       # frame queued behind an owed whisper leave keeps the freeze until it goes out; see +write_frame+.
       @paced_resends = {}
-      # Paced re-subscribe frames another thread's drain has queued, until their pump sees its send return.
+      # Paced re-subscribe and cold retry frames another thread's drain has queued, until their writer sees
+      # its send return.
       @queued_replays = {}.compare_by_identity
+      # Cold retry frames +retry_due_subscriptions+ is writing, so a hand-off to a drain is recorded.
+      @retry_frames = {}.compare_by_identity
       # Ids whose paced re-subscribe waits behind an owed whisper leave, not yet handed to the socket.
       @unsent_replays = Set.new
       # Per client: the thread-local count +refusal_callbacks+ reads.
@@ -1174,7 +1177,7 @@ module Lunora
       ensure
         # An ensure, not a rescue: Thread#kill runs ensure clauses but no rescue. An interrupted write
         # ahead of the frame leaves it unsent too.
-        restore_unsent_retries(batch.drop(unsent), generation, now) if batch && unsent < batch.size
+        settle_retry_batch(batch, unsent, generation, now) if batch
       end
 
       # Pumped only now: a slot claimed before a write above raised would keep its
@@ -1235,7 +1238,9 @@ module Lunora
 
           entry[:cursor] = nil
           entry[:epoch] = nil
-          [id, Lunora.build_subscribe_frame(id, entry[:function_path], entry[:args])]
+          frame = Lunora.build_subscribe_frame(id, entry[:function_path], entry[:args])
+          @retry_frames[frame] = true
+          [id, frame]
         end
       end
     end
@@ -1469,13 +1474,21 @@ module Lunora
       kind
     end
 
-    # Put a failed batch's unwritten retries back, unless the socket has changed since
-    # (which cancels every retry) or a newer hint or an unsubscribe has decided them.
-    def restore_unsent_retries(unsent, generation, now)
+    # Forget a retry batch's frames and put its unwritten retries back, unless the socket has changed
+    # since (which cancels every retry) or a newer hint or an unsubscribe has decided them. A frame
+    # another thread's drain queued before an interrupt reached its writer is that drain's to send or
+    # put back.
+    def settle_retry_batch(batch, unsent, generation, now)
       @mutex.synchronize do
+        handed_off = batch.map do |(_id, frame)|
+          @retry_frames.delete(frame)
+          @queued_replays.delete(frame)
+        end
         next unless @attach_generation == generation
 
-        unsent.each do |(id, _frame)|
+        batch.each_with_index do |(id, _frame), index|
+          next if index < unsent || handed_off[index]
+
           @pending_retries[id] = now if @subscriptions.key?(id) && !@pending_retries.key?(id)
         end
       end
@@ -1886,7 +1899,7 @@ module Lunora
         attachment.queued << frame
         hold_freeze(frame)
         # Recorded with the hand-off, for +pump_resubscribes+ to tell from an interrupt landing after it.
-        @queued_replays[frame] = true if paced_resend(frame)
+        @queued_replays[frame] = true if paced_resend(frame) || @retry_frames.key?(frame)
         return [:queued, nil]
       end
       unsubscribe = @owed_unsubscribes.shift&.last if @attach_generation == attachment.generation

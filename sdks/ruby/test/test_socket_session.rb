@@ -2014,6 +2014,40 @@ class TestSocketSession < Minitest::Test
 
   # A Thread#raise arriving as a retry's write returns does not put that retry back: the next call
   # would send a second cold subscribe.
+  # A Thread#raise reaching a retry's writer once another writer's drain has queued the frame leaves
+  # the retry to that drain: put back as well, the next call would send a second cold subscribe.
+  def test_an_interrupt_once_a_retry_is_queued_behind_a_drain_leaves_it_to_the_drain
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    written = []
+    armed = false
+    owing = false
+    client = owing_client(written, on_write: lambda do |owner, frame|
+      next unless owing && frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+
+      owing = false
+      # The leave holds the drain, so the due retry's write queues behind it.
+      armed = true
+      assert_raises(interrupted) { owner.retry_due_subscriptions(Lunora.monotonic_now) }
+    end)
+    client.subscribe("messages:list", {}, ->(_value) {})
+    id = client.instance_variable_get(:@subscriptions).keys.first
+    client.instance_variable_get(:@pending_retries)[id] = 0.0
+    client.instance_variable_get(:@owed_whisper_leaves) << "cursors"
+    owing = true
+    interrupt_after(client, :hold_freeze, interrupted, lambda do |_result|
+      fire = armed
+      armed = false
+      fire
+    end)
+    written.clear
+
+    assert client.whisper("typing", "hi")
+    refute armed, "the interrupt arrived once the retry was queued"
+    client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+
+    assert_equal 1, written.count { |frame| frame["type"] == "subscribe" }, "the drain sends the one cold subscribe"
+  end
+
   def test_an_interrupt_once_a_retry_is_written_does_not_send_it_again
     interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
     written = []
