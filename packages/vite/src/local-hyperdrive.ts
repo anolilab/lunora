@@ -15,6 +15,8 @@
  * server closing only starts a short countdown, and the databases stop when no
  * server has come back by the end of it.
  */
+import { resolve } from "node:path";
+
 import { lunoraLine } from "@lunora/config/cli";
 import type { LocalHyperdrive } from "@lunora/config/cloudflare";
 import { startLocalHyperdrive } from "@lunora/config/cloudflare";
@@ -33,8 +35,8 @@ interface LocalHyperdriveOptions {
     projectRoot: string;
     /** Injection seam; defaults to the real PGlite. */
     start?: typeof startLocalHyperdrive;
-    /** The wrangler config the Cloudflare plugin runs, when it is not the project's own; read once Vite's root is known. */
-    wranglerConfigPath?: () => string | undefined;
+    /** The wrangler config the Cloudflare plugin runs, when it is not the project's own, given Vite's root. */
+    wranglerConfigPath?: (viteRoot: string) => string | undefined;
 }
 
 /** What a project has running in this process. */
@@ -120,7 +122,7 @@ const localHyperdrive = ({ projectRoot, start = startLocalHyperdrive, wranglerCo
     };
 
     return {
-        async config(_config, env) {
+        async config(config, env) {
             // A build's output is the deploy config; a dev server and a preview both run the worker.
             if (env.command !== "serve") {
                 return;
@@ -143,7 +145,8 @@ const localHyperdrive = ({ projectRoot, start = startLocalHyperdrive, wranglerCo
                         console.warn(lunoraLine(message));
                     },
                     projectRoot,
-                    wranglerConfigPath: wranglerConfigPath?.(),
+                    // The root as the plugins before this one left it, as the Cloudflare plugin reads it after them.
+                    wranglerConfigPath: wranglerConfigPath?.(config.root === undefined ? process.cwd() : resolve(config.root)),
                 });
 
                 if (local !== undefined) {

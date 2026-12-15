@@ -125,9 +125,13 @@ const reportDevEnv = (check: DevEnvCheck, schemaDirectory: string, log: Record<"
  */
 const devVariablesPlugin = (
     options: ResolvedLunoraPluginOptions,
-    { configPath = () => undefined, withheld = () => [] }: { configPath?: () => string | undefined; withheld?: () => ReadonlyArray<string> } = {},
+    {
+        configPath = () => undefined,
+        withheld = () => [],
+    }: { configPath?: (viteRoot: string) => string | undefined; withheld?: () => ReadonlyArray<string> } = {},
 ): Plugin => {
     let isPreview = false;
+    let viteRoot = options.projectRoot;
     let envInvalid = lastEnvInvalid.get(options.projectRoot) ?? false;
     // Bumped per check, so a check an `env.ts` save overtook neither logs nor sets `envInvalid`.
     let generation = 0;
@@ -136,7 +140,7 @@ const devVariablesPlugin = (
         generation += 1;
 
         const started = generation;
-        const check = await checkDevEnv(devEnvCheckOptions(options, { configPath: configPath(), withheld: withheld() }));
+        const check = await checkDevEnv(devEnvCheckOptions(options, { configPath: configPath(viteRoot), withheld: withheld() }));
 
         if (started === generation) {
             envInvalid = reportDevEnv(check, options.schemaDir, log, envInvalid);
@@ -150,10 +154,13 @@ const devVariablesPlugin = (
         config(_userConfig, env) {
             isPreview = env.isPreview === true;
         },
-        async configResolved() {
+        async configResolved(config) {
             if (isPreview) {
                 return;
             }
+
+            // The final root: a plugin's `config` hook can still move it after this one's.
+            viteRoot = config.root;
 
             const info = (message: string): void => {
                 // eslint-disable-next-line no-console -- dev-server startup notice, before Vite's logger is wired up
@@ -173,7 +180,7 @@ const devVariablesPlugin = (
                 fillDevSecrets({ cwd: options.projectRoot, info, secretSources });
                 // Judge the wrangler config the worker runs (the Cloudflare plugin's `configPath`, a framework's dev sidecar),
                 // not whichever default config sits beside it: a `secrets` block in the unused one would otherwise decide.
-                const { configPath: workerConfigPath, vars } = devEnvCheckOptions(options, { configPath: configPath(), withheld: [] });
+                const { configPath: workerConfigPath, vars } = devEnvCheckOptions(options, { configPath: configPath(viteRoot), withheld: [] });
 
                 ensureDevWorkerEnv(options.projectRoot, info, { configPath: workerConfigPath, vars });
             }

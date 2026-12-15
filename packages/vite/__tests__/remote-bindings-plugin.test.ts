@@ -304,15 +304,24 @@ describe("remoteBindingsPlugin", () => {
         expect(materializations).toBe(0);
     });
 
-    it("never overrides a user-supplied configPath", () => {
-        expect.assertions(1);
+    it("never overrides a user-supplied configPath, nor materializes a copy it would not run", () => {
+        expect.assertions(2);
 
+        let materializations = 0;
         const options: { configPath?: string } = { configPath: "/user/wrangler.jsonc" };
-        const plugin = remoteBindingsPlugin(options, remoteOnOptions(materializeWith("/work/wrangler.remote.jsonc")));
+        const plugin = remoteBindingsPlugin(
+            options,
+            remoteOnOptions(() => {
+                materializations += 1;
+
+                return { cleanup: (): void => {}, configPath: "/work/wrangler.remote.jsonc", remoteBindings: [], withheld: [] };
+            }),
+        );
 
         callConfig(plugin, "serve");
 
         expect(options.configPath).toBe("/user/wrangler.jsonc");
+        expect(materializations).toBe(0);
     });
 
     it('runs before the cloudflare plugin via enforce: "pre"', () => {

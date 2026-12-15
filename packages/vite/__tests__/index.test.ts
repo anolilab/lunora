@@ -67,6 +67,7 @@ describe("index", () => {
 
     afterEach(() => {
         vi.unstubAllEnvs();
+        vi.restoreAllMocks();
         rmSync(workdir, { force: true, recursive: true });
     });
 
@@ -178,11 +179,44 @@ describe("index", () => {
                 } as never);
             };
 
-            // Vite runs every `enforce: "pre"` plugin's `config` hook in order, before the Cloudflare plugin's.
-            await runConfig("lunora:vite-root");
             await runConfig("lunora:local-hyperdrive");
 
             expect(startLocalHyperdrive).toHaveBeenCalledWith(expect.objectContaining({ wranglerConfigPath: join(workdir, "app", "wrangler.local.jsonc") }));
+        });
+
+        it("marks the dev-vars file beside a relative wranglerConfigPath under the root Vite resolved, not the configured one", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars"), "AUTH_SECRET=\n", "utf8");
+            mkdirSync(join(workdir, "app"));
+            writeFileSync(join(workdir, "app", "wrangler.custom.jsonc"), '{ "name": "app" }\n', "utf8");
+            writeFileSync(join(workdir, "app", ".dev.vars"), "AUTH_SECRET=\n", "utf8");
+            vi.spyOn(console, "info").mockImplementation(() => {});
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            const plugins = lunora({
+                cloudflare: false,
+                overlay: false,
+                projectRoot: workdir,
+                validateWrangler: false,
+                wranglerConfigPath: "wrangler.custom.jsonc",
+            });
+
+            const devVariables = plugins.find((plugin) => plugin.name === "lunora:dev-vars");
+            const configHook = devVariables?.config;
+
+            // No `root` in the user config: a later plugin's `config` hook moves it to `app`.
+            await (typeof configHook === "function" ? configHook : configHook?.handler)?.call({} as never, {}, {
+                command: "serve",
+                mode: "development",
+            } as never);
+
+            const resolvedHook = devVariables?.configResolved;
+
+            await (typeof resolvedHook === "function" ? resolvedHook : resolvedHook?.handler)?.call({} as never, { root: join(workdir, "app") } as never);
+
+            expect(readFileSync(join(workdir, "app", ".dev.vars"), "utf8")).toMatch(/WORKER_ENV="development"/u);
+            expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).not.toContain("WORKER_ENV");
         });
 
         it("starts the local Hyperdrive database for a project that brings its own Cloudflare plugin too", () => {

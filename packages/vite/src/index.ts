@@ -1,5 +1,4 @@
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
 
 import { cloudflare } from "@cloudflare/vite-plugin";
 import {
@@ -173,10 +172,9 @@ const resolveOptions = (options: LunoraPluginOptions | undefined): ResolvedLunor
 
 const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     const resolved = resolveOptions(options);
-    // `@cloudflare/vite-plugin` resolves a relative `configPath` against Vite's root, which a vite.config can move
-    // off `projectRoot`. Taken in a `config` hook that runs ahead of local Hyperdrive's, which reads the path.
-    let viteRoot = process.cwd();
-    const workerConfigPath = (): string | undefined => cloudflareConfigPath(resolved, viteRoot);
+    // `@cloudflare/vite-plugin` resolves a relative `configPath` against Vite's root, which a vite.config (or a plugin's
+    // `config` hook) can move off `projectRoot`, so each consumer passes the root it sees at the hook that reads the path.
+    const workerConfigPath = (viteRoot: string): string | undefined => cloudflareConfigPath(resolved, viteRoot);
     // Shared, mutable context threaded through every Lunora sub-plugin so the
     // detected meta-framework is computed once and readable downstream.
     const context = createPluginContext();
@@ -196,13 +194,6 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     // log for the standalone (class-C) flow.
     const plugins: Plugin[] = [
         frameworkDetectPlugin(resolved, context),
-        {
-            config(userConfig) {
-                viteRoot = userConfig.root === undefined ? process.cwd() : resolve(userConfig.root);
-            },
-            enforce: "pre",
-            name: "lunora:vite-root",
-        },
         // Reads the detected framework off `context` and, for a class-A
         // framework, resolves the `virtual:lunora/worker` entry to a
         // `composeWorker`-based worker that routes `/_lunora/*` to Lunora and
@@ -270,7 +261,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     const cloudflareOptions = resolved.cloudflare === false ? undefined : { ...resolved.cloudflare };
 
     // A BYO project that names its config runs that file, as a `cloudflare: { configPath }` does: the
-    // remote copy of the default config is not what its worker loads, so nothing is withheld or announced.
+    // remote copy of the default config is not what its worker loads, so none is written.
     const remoteOptions = cloudflareOptions ?? (resolved.wranglerConfigPath === undefined ? undefined : { configPath: resolved.wranglerConfigPath });
 
     // Honor remote-binding dev (`LUNORA_REMOTE` / `lunora.config.*` `remote`) on the
