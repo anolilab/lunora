@@ -431,6 +431,7 @@ interface FunctionIR {
     kind: "action" | "mutation" | "query" | "stream";
     lifecycle?: "connect" | "disconnect" | "init" | "reactor" | "socket" | "whisper";
     listener?: {
+        alias?: true;
         event: string;
     };
     meta?: Record<string, unknown> | "unloaded";
