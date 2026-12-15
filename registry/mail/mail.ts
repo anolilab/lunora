@@ -54,7 +54,7 @@
  * every Lunora registry item uses for bindings, vars, and secrets.
  */
 import { createAuthEmails, createMailerFromEnv } from "@lunora/mail";
-import type { Mailer, RenderedEmail, SendOptions, TemplateSendOptions } from "@lunora/mail";
+import type { Mailer, PreparedEmail, SendOptions, TemplateSendOptions } from "@lunora/mail";
 import type { Infer } from "@lunora/server";
 import { LunoraError } from "@lunora/server";
 import { internalAction, v } from "#lunora/_generated/server.js";
@@ -151,16 +151,16 @@ const emailArgs = {
 type EmailArgs = Infer<ReturnType<typeof v.object<typeof emailArgs>>>;
 
 /** A switch rather than an index, so each branch's variables meet the template that takes them. */
-const renderTemplate = async (template: Infer<typeof templateArgs>, locale: string | undefined): Promise<RenderedEmail> => {
+const prepareTemplate = (template: Infer<typeof templateArgs>): PreparedEmail => {
     switch (template.name) {
         case "organizationInvitation": {
-            return templates.organizationInvitation.render(template.vars, { locale });
+            return templates.organizationInvitation.with(template.vars);
         }
         case "otp": {
-            return templates.otp.render(template.vars, { locale });
+            return templates.otp.with(template.vars);
         }
         default: {
-            return templates[template.name].render(template.vars, { locale });
+            return templates[template.name].with(template.vars);
         }
     }
 };
@@ -174,7 +174,7 @@ const toSendOptions = ({ locale, template, ...args }: EmailArgs): SendOptions | 
     const addressing = { bcc: args.bcc, cc: args.cc, from: args.from, headers: args.headers, replyTo: args.replyTo, to: args.to };
 
     if (template !== undefined) {
-        return { ...addressing, locale, template: { render: async (options) => renderTemplate(template, options?.locale) } };
+        return { ...addressing, locale, template: prepareTemplate(template) };
     }
 
     if (args.subject === undefined) {
