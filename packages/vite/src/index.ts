@@ -39,6 +39,9 @@ import type { CloudflarePluginOptions, LunoraPluginOptions, LunoraPlugins, Overl
 import { withWorkerStartupHint } from "./worker-startup-hint";
 import { wranglerValidatorPlugin } from "./wrangler-validator-plugin";
 
+/** A `wranglerConfigPath` naming a TOML file, trailing separators included: it still resolves to that file. */
+const TOML_CONFIG = /\.toml[/\\]*$/i;
+
 /**
  * Resolve the `overlay` toggle into the overlay plugin's options — or `false` to
  * skip it. Lunora's solution finders are **prepended** so they run before the
@@ -120,7 +123,7 @@ const resolveOptions = (options: LunoraPluginOptions | undefined): ResolvedLunor
     }
 
     // Every consumer parses JSONC, and would otherwise skip a TOML config's settings without a word.
-    if (input.wranglerConfigPath?.endsWith(".toml") === true) {
+    if (input.wranglerConfigPath !== undefined && TOML_CONFIG.test(input.wranglerConfigPath)) {
         throw new Error("lunora(): `wranglerConfigPath` must name a wrangler.jsonc or wrangler.json config; Lunora does not read wrangler.toml.");
     }
 
@@ -255,6 +258,10 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     // the remote plugin reports the materialized config instead of injecting it.
     const cloudflareOptions = resolved.cloudflare === false ? undefined : { ...resolved.cloudflare };
 
+    // A BYO project that names its config runs that file, as a `cloudflare: { configPath }` does: the
+    // remote copy of the default config is not what its worker loads, so nothing is withheld or announced.
+    const remoteOptions = cloudflareOptions ?? (resolved.wranglerConfigPath === undefined ? undefined : { configPath: resolved.wranglerConfigPath });
+
     // Honor remote-binding dev (`LUNORA_REMOTE` / `lunora.config.*` `remote`) on the
     // `vite dev` path too, exactly like `lunora dev`: materialize a temp wrangler
     // config with `"remote": true` on each eligible binding (DO shards stay local)
@@ -267,7 +274,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     // binding short. That is also why the provisioning plugin cannot be gated on
     // `validateWrangler`: this copy would go a binding short whenever it was off.
     plugins.push(
-        remoteBindingsPlugin(cloudflareOptions, { projectRoot: resolved.projectRoot }, (plan) => {
+        remoteBindingsPlugin(remoteOptions, { projectRoot: resolved.projectRoot }, (plan) => {
             withheld = plan.withheld.map((entry) => entry.binding);
         }),
     );

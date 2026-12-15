@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { Plugin } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { lunora, resolveOverlayOption, VERSION } from "../src/index";
@@ -97,12 +98,50 @@ describe("index", () => {
             ).not.toThrow();
         });
 
-        it("rejects a TOML wranglerConfigPath, which Lunora cannot read", () => {
-            expect.assertions(1);
+        it.each(["wrangler.toml", "./wrangler.toml/", "Wrangler.TOML"])(
+            "rejects a TOML wranglerConfigPath (%s), which Lunora cannot read",
+            (wranglerConfigPath) => {
+                expect.assertions(1);
 
-            expect(() =>
-                lunora({ cloudflare: false, overlay: false, projectRoot: workdir, validateWrangler: false, wranglerConfigPath: "wrangler.toml" }),
-            ).toThrow("does not read wrangler.toml");
+                expect(() => lunora({ cloudflare: false, overlay: false, projectRoot: workdir, validateWrangler: false, wranglerConfigPath })).toThrow(
+                    "does not read wrangler.toml",
+                );
+            },
+        );
+
+        it("offers no remote copy of the default config to a project that runs its own wranglerConfigPath", () => {
+            expect.assertions(2);
+
+            vi.stubEnv("LUNORA_REMOTE", "1");
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                VALID_WRANGLER.replace('"durable_objects"', '"kv_namespaces": [{ "binding": "CACHE", "id": "abc" }],\n    "durable_objects"'),
+                "utf8",
+            );
+
+            const info = vi.spyOn(console, "info").mockImplementation(() => {});
+            const remote = (wranglerConfigPath?: string): Plugin | undefined =>
+                lunora({ cloudflare: false, overlay: false, projectRoot: workdir, validateWrangler: false, wranglerConfigPath }).find(
+                    (plugin) => plugin.name === "lunora:remote-bindings",
+                );
+            const serve = (plugin: Plugin | undefined): void => {
+                const hook = plugin?.config;
+
+                // eslint-disable-next-line @typescript-eslint/no-floating-promises -- the remote plugin's config hook is synchronous
+                (typeof hook === "function" ? hook : hook?.handler)?.call({} as never, {} as never, { command: "serve", mode: "development" } as never);
+                // Disposes the materialized temp config.
+                (plugin?.buildEnd as (() => void) | undefined)?.();
+            };
+            const announced = (): boolean => info.mock.calls.some(([line]) => String(line).includes("are materialized at"));
+
+            serve(remote());
+
+            expect(announced()).toBe(true);
+
+            info.mockClear();
+            serve(remote("wrangler.local.jsonc"));
+
+            expect(announced()).toBe(false);
         });
 
         it("starts the local Hyperdrive database for a project that brings its own Cloudflare plugin too", () => {
