@@ -444,6 +444,19 @@ describe("wrangler-validator-plugin", () => {
             await expect(run).rejects.toThrow("Update wrangler.custom.jsonc and restart the dev server.");
         });
 
+        it("validates the project's own config when vite dev serves the worker on celld", async () => {
+            expect.assertions(2);
+
+            writeSchema(SCHEMA_NO_GLOBAL);
+            writeFileSync(join(workdir, "wrangler.jsonc"), WRANGLER_WITHOUT_D1, "utf8");
+
+            const options = { ...makeOptions(workdir), cloudflare: { configPath: "wrangler.cloudflare.jsonc" } };
+
+            // celld boots wrangler.jsonc; the Cloudflare plugin, and the file it names, are out of the dev server.
+            await expect(runHooks(wranglerValidatorPlugin(options, undefined, () => true))).resolves.toBeUndefined();
+            await expect(runHooks(wranglerValidatorPlugin(options, undefined, () => false))).rejects.toThrow("wrangler.cloudflare.jsonc not found");
+        });
+
         it("reads a relative path from Vite's root, as the Cloudflare plugin does, when it is not projectRoot", async () => {
             expect.assertions(1);
 

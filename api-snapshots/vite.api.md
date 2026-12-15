@@ -337,7 +337,7 @@ const withWorkerStartupHint: (plugins: ReadonlyArray<Plugin>) => Plugin[];
 ### `wranglerValidatorPlugin` (const)
 
 ```ts
-const wranglerValidatorPlugin: (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache) => Plugin;
+const wranglerValidatorPlugin: (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache, runsOnCelld?: () => boolean) => Plugin;
 ```
 
 ## Referenced internal declarations
