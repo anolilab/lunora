@@ -9,6 +9,7 @@ real socket is covered in ``test_connect_and_run.py``.
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import sys
@@ -16,6 +17,7 @@ import threading
 import time
 import traceback
 import unittest
+import weakref
 from functools import partial
 from typing import Callable, Optional
 from urllib.parse import parse_qs, urlsplit
@@ -1129,6 +1131,98 @@ class TestSocketSessionBehaviour(unittest.TestCase):
 
         self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors")] * 2)
         self.assertIsNone(client.next_subscription_retry_at())
+
+    def test_a_retry_whose_owed_write_replaces_the_socket_writes_nothing_more_on_the_old_one(self):
+        old: list = []
+        new: list = []
+        client = _client()
+
+        def send(frame: dict) -> None:
+            old.append(frame)
+            if frame == build_unsubscribe_frame("gone"):
+                client.attach_socket(new.append)
+                client.resend_subscriptions()
+
+        client.attach_socket(send)
+        for index in range(5):
+            client.subscribe("messages:list", {"channel": f"c{index}"}, lambda _value: None)
+        client._pending_retries[next(iter(client._subs))] = 0.0
+        client._owed_unsubscribes["gone"] = build_unsubscribe_frame("gone")
+        client.next_subscription_retry_at()
+        del old[:]
+
+        client.retry_due_subscriptions(time.monotonic() + 3600)
+
+        self.assertEqual(old, [build_unsubscribe_frame("gone")], "neither the hinted retry nor the new socket's paced replays")
+        self.assertEqual(len([frame for frame in new if frame["type"] == "subscribe"]), 3, "the new socket keeps its own pacing")
+
+    def test_a_cancelled_owed_write_at_its_retry_deadline_keeps_the_due_query_retries(self):
+        client = _client()
+
+        def send(frame: dict) -> None:
+            if frame == build_unsubscribe_frame("gone"):
+                raise asyncio.CancelledError
+
+        client.attach_socket(send)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(iter(client._subs))
+        client._pending_retries[sub_id] = 0.0
+        client._owed_unsubscribes["gone"] = build_unsubscribe_frame("gone")
+        client.next_subscription_retry_at()
+
+        with self.assertRaises(asyncio.CancelledError):
+            client.retry_due_subscriptions(time.monotonic() + 3600)
+
+        self.assertIn(sub_id, client._pending_retries, "the retry still has a deadline on this socket")
+
+    def test_a_close_during_an_owed_write_at_its_retry_deadline_writes_nothing_more(self):
+        written: list = []
+        client = _client()
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame == build_unsubscribe_frame("gone:1"):
+                client.close()
+
+        client.attach_socket(send)
+        for gone in ("gone:1", "gone:2"):
+            client._owed_unsubscribes[gone] = build_unsubscribe_frame(gone)
+        del written[:]
+
+        client.retry_due_subscriptions(client.next_subscription_retry_at())
+
+        self.assertEqual(written, [build_unsubscribe_frame("gone:1")])
+
+    def test_a_new_socket_does_not_inherit_the_old_ones_owed_frame_deadline(self):
+        written: list = []
+        client = _client()
+        client.attach_socket(lambda _frame: None)
+        client._owed_unsubscribes["gone"] = build_unsubscribe_frame("gone")
+        armed = client.next_subscription_retry_at()
+
+        client.attach_socket(written.append)
+        client._owed_unsubscribes["late"] = build_unsubscribe_frame("late")
+        del written[:]
+        client.retry_due_subscriptions(armed)
+
+        self.assertEqual(written, [], "a frame owed on the new socket waits a whole ack window")
+
+    def test_a_retired_socket_sender_is_not_kept_alive(self):
+        class _Sender:
+            def __call__(self, frame: dict) -> None:
+                pass
+
+        for name, retire in (("detach", LunoraClient.detach_socket), ("close", LunoraClient.close)):
+            with self.subTest(name):
+                client = _client()
+                sender = _Sender()
+                client.attach_socket(sender)
+                released = weakref.ref(sender)
+                del sender
+                retire(client)
+                gc.collect()
+
+                self.assertIsNone(released())
 
     def test_a_resend_queued_behind_an_owed_leave_keeps_its_slot_past_its_ack_deadline(self):
         written: list = []

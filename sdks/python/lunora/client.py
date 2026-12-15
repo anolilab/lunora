@@ -684,6 +684,7 @@ class LunoraClient:
             # `connect` goes out before the sender is visible, so no frame another thread
             # produces can reach the server ahead of it.
             self._send = None
+            self._attachment = None
             self._attach_generation += 1
             attach_generation = self._attach_generation
             # Nothing is joined on the new socket yet: the loop below joins every topic.
@@ -691,6 +692,7 @@ class LunoraClient:
             # The server dropped the old socket's memberships with it, and its subscriptions.
             self._owed_whisper_leaves.clear()
             self._owed_unsubscribes.clear()
+            self._owed_flush_at = None
             # The previous socket's run will not finish, and a failed connect below must not keep it either.
             for sub in self._subs.values():
                 sub.discard_run()
@@ -733,12 +735,14 @@ class LunoraClient:
 
         with self._lock:
             self._send = None
+            self._attachment = None
             self._attach_generation += 1
             self._pending_retries.clear()
             self._clear_resubscribes()
             self._whisper_refusals.clear()
             self._owed_whisper_leaves.clear()
             self._owed_unsubscribes.clear()
+            self._owed_flush_at = None
             # The cursor never moved for a held run, so the next resend replays it whole.
             for sub in self._subs.values():
                 sub.discard_run()
@@ -1937,6 +1941,15 @@ class LunoraClient:
             if flush:
                 self._owed_flush_at = None
             attachment = self._attachment
+
+        # Before the due retries are taken: an owed write that raises a cancellation leaves them pending.
+        if flush and attachment is not None:
+            self._flush_owed(attachment)
+        with self._lock:
+            # An owed write's sender call may have closed the client or replaced the socket, whose
+            # retries and pacing are its own.
+            if self._send is not sender:
+                return 0
             due = {sub_id: deadline for sub_id, deadline in self._pending_retries.items() if deadline <= current}
             for sub_id in due:
                 del self._pending_retries[sub_id]
@@ -1950,8 +1963,6 @@ class LunoraClient:
                 sub.server_epoch = None
                 frames.append(build_subscribe_frame(sub.id, sub.function_path, sub.args))
 
-        if flush and attachment is not None:
-            self._flush_owed(attachment)
         sent = 0
         try:
             for frame in frames:
