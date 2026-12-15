@@ -754,8 +754,10 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         capabilities,
         containers,
         env,
-        // Withheld with `ctx.events` on a target that rejects events; the listeners stay
-        // ordinary internal actions, so nothing that imports one breaks.
+        // Withheld with `ctx.events` on a target that rates events unsupported. No target does
+        // today; one that did would also drop the typed `defineListener` from `_generated/server`,
+        // so listener modules would stop compiling, with the gate's
+        // `platform_unsupported_feature` diagnostic naming the cause.
         eventListeners: hasEvents ? eventListeners : undefined,
         flagKeys,
         hasFlags,
