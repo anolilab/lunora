@@ -224,9 +224,30 @@ kind of fact:
     Lunora reads which env name your app passes to `@lunora/auth`. An app that passes
     `secret: env.BETTER_AUTH_SECRET` or `baseURL: env.BETTER_AUTH_URL` is asked for
     those keys instead of `AUTH_SECRET` and `AUTH_URL`, by the deploy gate, `env diff`,
-    `env generate` and the example file. Detection only trusts a single, literal name:
-    two different names, a computed value, or `AUTH_SECRET` still mentioned elsewhere
-    keep the registry's key. When it cannot tell, or the app does not need a package's
+    `env generate` and the example file. Detection reads the `createAuth` call from the
+    syntax tree, so an aliased import (`createAuth as make`), `auth.createAuth(...)` on a
+    namespace import, `env["NAME"]`, a cast, and a `const` bound from `env` (including
+    `const { NAME } = env`) all resolve, as do options passed as an object literal, or a
+    local `const` object that is not exported and that nothing else writes to or passes
+    along, or a spread of one. It only trusts a
+    single, literal name that is a valid variable name (letters, digits and underscores, not
+    starting with a digit): two different names, a computed or defaulted value, options built
+    by a function call (a helper's return value is not followed), a later spread or computed
+    key that might override `secret`, a `createAuth` loaded or re-exported at run time,
+    shadowed by a local name or aliased (`const make = createAuth`), an `env` that is a local
+    object, a reassigned or defaulted parameter (a default on an enclosing destructuring
+    element counts), an `env` or a context whose `env` is written (`c.env = …`,
+    `env.NAME = …`, or handed to any `Object` or `Reflect` function that may change it, such as
+    `Object.assign`, `Object.freeze` or `Reflect.deleteProperty`; a read-only one such as
+    `Object.keys` is fine), also through a name bound to it, an `env` read off a
+    global other than the runtime's `process` or `env` (`env` from `cloudflare:workers` is the
+    runtime's under any name), a `this.env` unless the class extends
+    `DurableObject`, `WorkerEntrypoint` or `WorkflowEntrypoint` (from `cloudflare:workers` or the
+    global) without setting its own `env`, or where `this` is an ordinary function's or an object
+    literal's, or a `let`/`var`, or `AUTH_SECRET` still
+    mentioned in code or a string elsewhere keep the registry's key. Only files under
+    `lunora/` and `src/` are read, so a `createAuth` call elsewhere neither sets nor
+    vetoes a name. When it cannot tell, or the app does not need a package's
     key at all, mark that key `lunora:optional` and the same commands leave it alone (take it out of
     `secrets.required` first if it is listed there, since a name wrangler requires is never
     optional); then list the key the app does read in `secrets.required`, so the gate still asks
