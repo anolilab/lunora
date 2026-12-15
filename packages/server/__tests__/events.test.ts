@@ -1,4 +1,5 @@
 import { LunoraError } from "@lunora/errors";
+import { encodeWire } from "@lunora/wire";
 import { describe, expect, expectTypeOf, it } from "vitest";
 
 import type { ActionCtx, EventEmitter } from "../src/index";
@@ -353,6 +354,37 @@ describe(createEvents, () => {
         await createEvents(defineEvents({ failed: typeErrors }), { failed: ["audit:record"] }, scheduler).emit("failed", { failure: new TypeError("bad") });
 
         expect(scheduler.calls).toHaveLength(1);
+    });
+
+    it("refuses a payload that fits the codec only outside the { payload } record the scheduler encodes", async () => {
+        expect.assertions(3);
+
+        const nest = (levels: number): unknown => (levels === 0 ? "leaf" : { next: nest(levels - 1) });
+        const fits = (value: unknown): boolean => {
+            try {
+                encodeWire(value);
+
+                return true;
+            } catch {
+                return false;
+            }
+        };
+        let levels = 1;
+
+        while (fits(nest(levels + 1))) {
+            levels += 1;
+        }
+
+        const deepest = nest(levels);
+        const scheduler = recordingScheduler();
+        const loose = defineEvents({ anything: v.any() });
+        const failure = createEvents(loose, { anything: ["audit:record"] }, scheduler)
+            .emit("anything", deepest)
+            .catch((error: unknown) => error);
+
+        expect(fits({ payload: deepest })).toBe(false);
+        await expect(failure).resolves.toMatchObject({ code: "INVALID_INPUT" });
+        expect(scheduler.calls).toStrictEqual([]);
     });
 
     it("refuses a class instance instead of handing listeners a plain copy of it", async () => {

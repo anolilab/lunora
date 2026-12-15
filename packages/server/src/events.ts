@@ -337,14 +337,14 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
             // it refuses a class instance, keeps an Error's fields and a URL, and the walk
             // refuses the functions it would drop. The JSON hop is the one the scheduler's request
             // makes, which turns an array hole into `null`.
+            // Encoded as the `{ payload }` record the scheduler encodes, a level deeper than the
+            // payload, so one at the codec's nesting limit fails here and not after a commit.
             let carried: unknown;
-            let encoded: unknown;
             let wire: string;
 
             try {
                 carried = carriedCopy(payload);
-                encoded = encodeWire(carried);
-                wire = JSON.stringify(encoded);
+                wire = JSON.stringify(encodeWire({ payload: carried }));
             } catch (error) {
                 throw new LunoraError(
                     "INVALID_INPUT",
@@ -358,9 +358,9 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
             // the copy after the JSON hop, so a payload the listener would refuse fails the emit,
             // not every attempt after a commit.
             validateArgs({ payload: definition.payload }, { payload: carriedCopy(carried) });
-            validateArgs({ payload: definition.payload }, { payload: decodeWire(JSON.parse(wire) as unknown) });
+            validateArgs({ payload: definition.payload }, decodeWire(JSON.parse(wire) as unknown) as Record<string, unknown>);
 
-            const snapshot: unknown = decodeWire(JSON.parse(wire) as unknown);
+            const { payload: snapshot } = decodeWire(JSON.parse(wire) as unknown) as { payload: unknown };
 
             const paths = Object.hasOwn(listeners, name) ? listeners[name] : undefined;
 
