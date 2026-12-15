@@ -7,6 +7,18 @@ import { parseDevVariableEntries, wranglerDotenvFiles } from "@lunora/config";
 const isCloudflareEnvKey = (key: string): boolean => (process.platform === "win32" ? key.toUpperCase() === "CLOUDFLARE_ENV" : key === "CLOUDFLARE_ENV");
 
 /**
+ * Expand `${NAME}` and `$NAME` references the way dotenv-expand does: a referenced value is itself expanded, against the same
+ * sources. A reference back into one still being expanded resolves to empty, so a cycle ends instead of recursing.
+ */
+const expandReferences = (raw: string, values: ReadonlyMap<string, string>, active: ReadonlySet<string> = new Set<string>()): string =>
+    raw.replaceAll(/\$\{(\w+)\}|\$(\w+)/gu, (_match: string, braced: string | undefined, bare: string | undefined) => {
+        const name = braced ?? bare ?? "";
+        const referenced = values.get(name) ?? process.env[name];
+
+        return referenced === undefined || active.has(name) ? "" : expandReferences(referenced, values, new Set([...active, name]));
+    });
+
+/**
  * The environment wrangler picks for itself: `CLOUDFLARE_ENV` from the process environment, else from the project's `.env` and
  * `.env.local`, which wrangler loads too (a later file wins, and an empty assignment clears an earlier one). Empty means unset.
  */
@@ -39,11 +51,7 @@ const ambientCloudflareEnvironment = (cwd: string): string | undefined => {
     }
 
     // Wrangler expands references before it reads the name, against the other `.env` values and then the process environment.
-    const expanded = raw.replaceAll(/\$\{(\w+)\}|\$(\w+)/gu, (_match: string, braced: string | undefined, bare: string | undefined) => {
-        const name = braced ?? bare ?? "";
-
-        return values.get(name) ?? process.env[name] ?? "";
-    });
+    const expanded = expandReferences(raw, values);
 
     return expanded === "" ? undefined : expanded;
 };

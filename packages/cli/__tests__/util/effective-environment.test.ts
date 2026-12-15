@@ -81,6 +81,14 @@ describe(effectiveEnvironment, () => {
         expect(effectiveEnvironment(undefined, root)).toBe("staging");
     });
 
+    it("expands a reference that points through another variable, the way wrangler does", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, ".env"), ["BASE=staging", `STAGE=\${BASE}`, `CLOUDFLARE_ENV="\${STAGE}"`, ""].join("\n"), "utf8");
+
+        expect(effectiveEnvironment(undefined, root)).toBe("staging");
+    });
+
     it("reads a reference that resolves to nothing as no environment, not as the reference", () => {
         expect.assertions(1);
 
