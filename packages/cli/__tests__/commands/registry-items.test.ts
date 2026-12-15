@@ -506,6 +506,22 @@ describe("shipped registry items", () => {
         },
     );
 
+    it.each([
+        [">=1.0.0-alpha.144 <1.0.0-alpha.145", 1],
+        ["^1.0.0-alpha.144", 0],
+    ])("checks a declared mail range %s against the localized templates' minimum", async (range, code) => {
+        expect.assertions(2);
+
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/mail": range }, name: "demo" }, undefined, 4), "utf8");
+
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+
+        expect(result.code).toBe(code);
+        expect(lines.join("\n").includes("Update @lunora/mail to at least 1.0.0-alpha.145 first")).toBe(code === 1);
+    });
+
     it("refuses an app whose catalog pins a mail release without the localized templates, before writing", async () => {
         expect.assertions(3);
 

@@ -488,11 +488,13 @@ const effectiveSpecifier = (planned: string, name: string, projectRoot: string):
     return catalogName === undefined ? planned : catalogEntries(readCatalogWorkspace(projectRoot) ?? {}, catalogName)?.[name];
 };
 
-/** The exact version a declared specifier pins, read through the catalog for a catalog reference, or `undefined`. */
-const declaredExactVersion = (declared: string, name: string, projectRoot: string): string | undefined => {
-    const effective = effectiveSpecifier(declared, name, projectRoot);
-
-    return effective === undefined ? undefined : exactVersion(effective);
+/** Whether `written` (a range) admits some version the item's `required` range also admits; an unparseable one is let through. */
+const rangeReachesMinimum = (written: string, required: string): boolean => {
+    try {
+        return validRange(written) === null || intersects(written, required, { includePrerelease: rangeOptionsIntoPrereleases(required) });
+    } catch {
+        return true;
+    }
 };
 
 /** Where a declared version comes from, for a refusal: package.json, or the catalog a reference names. */
@@ -506,11 +508,30 @@ const pinSource = (declared: string): string => {
     return `the "${catalogName === "" ? "default" : catalogName}" catalog`;
 };
 
+/** Refuse a declared specifier that cannot satisfy the `required` range `item` states for `name`. */
+const assertDeclarationReaches = (item: string, name: string, declared: string, required: string, projectRoot: string): void => {
+    const effective = effectiveSpecifier(declared, name, projectRoot);
+
+    if (effective === undefined) {
+        return;
+    }
+
+    const version = exactVersion(effective);
+
+    if (version === undefined ? !rangeReachesMinimum(effective, required) : isBelowMinimum(version, required)) {
+        throw new LunoraError(
+            "BAD_REQUEST",
+            `${item} needs ${name} ${required}, but ${pinSource(declared)} pins ${name} to ${version ?? effective}. Update ${name} to at least ${lowestVersion(required) ?? required} first and run the command again.`,
+        );
+    }
+};
+
 /**
- * Refuse, before any write, an item whose dependency the app already declares as an EXACT version
- * outside the range the item needs: `applyDeps` keeps a declared dependency as it is, so the item's
- * files would import something that version does not ship. A catalog reference is checked through
- * the catalog's entry. A declared range or tag is left to the package manager.
+ * Refuse, before any write, an item whose dependency the app already declares outside the range the
+ * item needs: `applyDeps` keeps a declared dependency as it is, so the item's files would import
+ * something that version does not ship. An exact version is compared with the item's floor, a range
+ * only has to be able to reach it, and a catalog reference is checked through the catalog's entry. A
+ * tag names no version and is left to the package manager.
  */
 const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest>, parsed: PackageManifest, projectRoot: string): void => {
     const useUmbrella = projectUsesUmbrella(projectRoot);
@@ -522,26 +543,11 @@ const assertDeclaredVersionsSatisfy = (manifests: ReadonlyArray<RegistryManifest
             const skipped = useUmbrella && UMBRELLA_REEXPORTED_DEPS.has(name);
             const required = skipped ? undefined : requiredRange(range);
             const declared = declaredSpecifier(parsed, name);
-            const version = declared === undefined ? undefined : declaredExactVersion(declared, name, projectRoot);
 
-            if (required !== undefined && version !== undefined && isBelowMinimum(version, required)) {
-                const minimum = lowestVersion(required) ?? required;
-
-                throw new LunoraError(
-                    "BAD_REQUEST",
-                    `${manifest.name} needs ${name} ${required}, but ${pinSource(declared ?? "")} pins ${name} to ${version}. Update ${name} to at least ${minimum} first and run the command again.`,
-                );
+            if (required !== undefined && declared !== undefined) {
+                assertDeclarationReaches(manifest.name, name, declared, required, projectRoot);
             }
         }
-    }
-};
-
-/** Whether `written` (a range) admits some version the item's `required` range also admits; an unparseable one is let through. */
-const rangeReachesMinimum = (written: string, required: string): boolean => {
-    try {
-        return validRange(written) === null || intersects(written, required, { includePrerelease: rangeOptionsIntoPrereleases(required) });
-    } catch {
-        return true;
     }
 };
 
