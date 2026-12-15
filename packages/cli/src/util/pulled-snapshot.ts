@@ -50,7 +50,7 @@ const clearPulledSnapshot = (cwd: string): void => {
 
 /** The `lunora dev` banner row for a pulled snapshot. */
 const describePulledSnapshot = (snapshot: PulledSnapshot): string =>
-    `snapshot of ${snapshot.from} (${snapshot.source}), ${String(snapshot.rows)} rows pulled ${snapshot.pulledAt}; writes stay local`;
+    `snapshot of ${snapshot.from} (${snapshot.source}), ${String(snapshot.rows)} rows pulled ${snapshot.pulledAt}`;
 
 export type { PulledSnapshot };
 export { clearPulledSnapshot, describePulledSnapshot, PULLED_SNAPSHOT_FILE, readPulledSnapshot, writePulledSnapshot };

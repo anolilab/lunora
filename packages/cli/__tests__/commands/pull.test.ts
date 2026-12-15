@@ -10,7 +10,7 @@ import { runPullCommand } from "../../src/commands/data-transfer/pull";
 import { runResetCommand } from "../../src/commands/reset/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
-import { PULLED_SNAPSHOT_FILE } from "../../src/util/pulled-snapshot";
+import { describePulledSnapshot, PULLED_SNAPSHOT_FILE } from "../../src/util/pulled-snapshot";
 
 type Doc = Record<string, unknown> & { _id: string };
 
@@ -393,6 +393,15 @@ describe("lunora pull", () => {
         const result = await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, format: "json", from: "production", logger });
 
         expect(result.data?.plan).toMatchObject([{ add: 1, delete: 1, matched: 1, table: "users" }]);
+    });
+
+    it("the dev banner names the snapshot without claiming where this session writes", () => {
+        expect.assertions(1);
+
+        // The session may run with --remote now, so the record of a past pull cannot say writes stay local.
+        expect(describePulledSnapshot({ from: "production", pulledAt: "2026-01-01T00:00:00.000Z", rows: 2, source: DEPLOYED })).toBe(
+            `snapshot of production (${DEPLOYED}), 2 rows pulled 2026-01-01T00:00:00.000Z`,
+        );
     });
 
     it("lunora reset drops the snapshot record with the rows it describes", async () => {
