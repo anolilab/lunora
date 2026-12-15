@@ -29,7 +29,7 @@ import { normalizeAdminBaseUrl, resolveAdminBaseUrl } from "../../util/admin-url
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { CommandResult, OutputFormat } from "../../util/output-format";
-import { writePulledSnapshot } from "../../util/pulled-snapshot";
+import { unrepairedTables, writePulledSnapshot } from "../../util/pulled-snapshot";
 import { resolveProductionWorkerUrl, resolveWorkerUrl } from "../../util/resolve-target";
 import guardCleanup from "../../util/termination-guard";
 import { runExportCommand } from "./export";
@@ -410,6 +410,12 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
         logger.info(`pull: replacing the local rows of the pulled tables at ${target} with the ${from} snapshot`);
 
         const record = { from, pulledAt: new Date().toISOString(), rows: exported.rows, source: source.baseUrl };
+        const pulled = selected.tables
+            .split(",")
+            .map((table) => table.trim())
+            .filter((table) => table !== "");
+        // Only this pull's tables are repaired by it; an earlier one's others stay marked.
+        const left = unrepairedTables(cwd, source.baseUrl, pulled);
 
         const imported = await runImportCommand({
             confirm: options.confirm,
@@ -422,7 +428,7 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
             mode: "replace",
             // Batches land one by one, so a failed or interrupted import can leave part of the snapshot behind.
             onWriteStart: () => {
-                writePulledSnapshot(cwd, { ...record, incomplete: true });
+                writePulledSnapshot(cwd, { ...record, incomplete: [...left, ...pulled] });
             },
             token: targetToken,
             url: target,
@@ -444,7 +450,7 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
         };
 
         if (options.dryRun !== true) {
-            writePulledSnapshot(cwd, record);
+            writePulledSnapshot(cwd, { ...record, incomplete: left });
             logger.success(`pull: the pulled tables now hold a snapshot of ${from} (${String(exported.rows)} rows)`);
         }
 

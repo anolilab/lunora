@@ -1982,7 +1982,8 @@ the deployed token is never sent to it. The snapshot is staged in a private temp
 run ends. Afterwards `lunora dev` prints which environments the local data came
 from and when, until `lunora reset` clears it: every source a pull has written
 stays listed (a `--tables` pull leaves the other tables as they were), and a
-pull that failed or was interrupted part-way is marked incomplete. `reset` clears
+pull that failed or was interrupted part-way is marked incomplete, naming its tables,
+until a later pull from that source replaces them. `reset` clears
 the embedded Hyperdrive database with the rest of `.wrangler/state`, but not a
 database of your own that a Hyperdrive binding points at: it says so, and the
 pulled `.global()` rows there are yours to clear.

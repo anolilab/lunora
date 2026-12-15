@@ -23,8 +23,12 @@ const PULLED_SNAPSHOT_DIR: string = join(DEV_STATE_DIR, "pulled-snapshots");
 interface PulledSnapshot {
     /** The environment the user named with `--from`. */
     from: string;
-    /** Set while the pull is writing, and left when it failed or was interrupted part-way. */
-    incomplete?: true;
+
+    /**
+     * The tables a pull from this source stopped part-way through: set while it writes, and kept until a later pull
+     * from the same source replaces those tables, since one that replaced other tables repaired none of them.
+     */
+    incomplete?: string[];
     /** ISO-8601 time the snapshot was taken. */
     pulledAt: string;
     rows: number;
@@ -55,8 +59,9 @@ const readSnapshot = (path: string): PulledSnapshot | undefined => {
         }
 
         const { from, incomplete, pulledAt, rows, source } = parsed;
+        const tables = Array.isArray(incomplete) ? incomplete.filter((table): table is string => typeof table === "string") : [];
 
-        return { from, ...(incomplete === true ? { incomplete } : {}), pulledAt, rows, source };
+        return { from, ...(tables.length > 0 ? { incomplete: tables } : {}), pulledAt, rows, source };
     } catch {
         return undefined;
     }
@@ -79,17 +84,26 @@ const readPulledSnapshots = (cwd: string): PulledSnapshot[] => {
         .toSorted((a, b) => a.pulledAt.localeCompare(b.pulledAt));
 };
 
+const snapshotPath = (cwd: string, source: string): string =>
+    join(cwd, PULLED_SNAPSHOT_DIR, `${createHash("sha256").update(source).digest("hex").slice(0, 16)}.json`);
+
+/** The tables an earlier pull from `source` left incomplete that a pull of `tables` does not replace. */
+const unrepairedTables = (cwd: string, source: string, tables: ReadonlyArray<string>): string[] =>
+    (readSnapshot(snapshotPath(cwd, source))?.incomplete ?? []).filter((table) => !tables.includes(table));
+
 /** Record a pull, replacing an earlier entry for the same source worker and leaving every other source's file alone. */
 const writePulledSnapshot = (cwd: string, snapshot: PulledSnapshot): void => {
     const directory = join(cwd, PULLED_SNAPSHOT_DIR);
-    const path = join(directory, `${createHash("sha256").update(snapshot.source).digest("hex").slice(0, 16)}.json`);
+    const path = snapshotPath(cwd, snapshot.source);
     // Not `.json`, so a reader never takes a half-written temp for a record.
     const temporary = `${path}.${String(process.pid)}-${randomBytes(6).toString("hex")}.tmp`;
 
     mkdirSync(directory, { recursive: true });
 
     try {
-        writeFileSync(temporary, `${JSON.stringify(snapshot, undefined, 4)}\n`, { encoding: "utf8", flag: "wx" });
+        const { incomplete, ...complete } = snapshot;
+
+        writeFileSync(temporary, `${JSON.stringify(incomplete?.length ? snapshot : complete, undefined, 4)}\n`, { encoding: "utf8", flag: "wx" });
         renameSync(temporary, path);
     } catch (error: unknown) {
         rmSync(temporary, { force: true });
@@ -108,9 +122,9 @@ const describePulledSnapshots = (snapshots: ReadonlyArray<PulledSnapshot>): stri
     `snapshot of ${snapshots
         .map(
             (snapshot) =>
-                `${snapshot.from} (${snapshot.source}), ${String(snapshot.rows)} rows pulled ${snapshot.pulledAt}${snapshot.incomplete === true ? " (incomplete: the pull stopped part-way)" : ""}`,
+                `${snapshot.from} (${snapshot.source}), ${String(snapshot.rows)} rows pulled ${snapshot.pulledAt}${snapshot.incomplete === undefined ? "" : ` (incomplete: a pull stopped part-way through ${snapshot.incomplete.join(", ")})`}`,
         )
         .join("; ")}`;
 
 export type { PulledSnapshot };
-export { clearPulledSnapshot, describePulledSnapshots, PULLED_SNAPSHOT_DIR, readPulledSnapshots, writePulledSnapshot };
+export { clearPulledSnapshot, describePulledSnapshots, PULLED_SNAPSHOT_DIR, readPulledSnapshots, unrepairedTables, writePulledSnapshot };

@@ -736,7 +736,46 @@ export default defineSchema({
         const result = await runPullCommand({ cwd, fetchImpl: failing, from: "production", logger, yes: true });
 
         expect(result.code).not.toBe(0);
-        expect(describePulledSnapshots(readPulledSnapshots(cwd))).toMatch(/production .*\(incomplete: the pull stopped part-way\)$/u);
+        expect(describePulledSnapshots(readPulledSnapshots(cwd))).toMatch(/production .*\(incomplete: a pull stopped part-way through users, posts\)$/u);
+    });
+
+    it("keeps a table an earlier pull left incomplete marked until a pull from that source replaces it", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        let failWrites = true;
+        // The local worker refuses the write pass, after the plan and the check went through.
+        const flaky: StreamingFetchLike = async (url, init) => {
+            const { origin, pathname, searchParams } = new URL(url);
+
+            if (failWrites && origin === LOCAL && pathname === "/_lunora/admin/import" && !searchParams.has("dryRun")) {
+                return {
+                    body: null,
+                    json: async () => {
+                        return { error: "boom" };
+                    },
+                    ok: false,
+                    status: 500,
+                    text: async () => "boom",
+                };
+            }
+
+            return workers.fetchImpl(url, init);
+        };
+        const { logger } = capture();
+
+        await runPullCommand({ cwd, fetchImpl: flaky, from: "production", logger, tables: "users", yes: true });
+        failWrites = false;
+        await runPullCommand({ cwd, fetchImpl: flaky, from: "production", logger, tables: "posts", yes: true });
+
+        expect(readPulledSnapshots(cwd)).toHaveLength(1);
+        expect(describePulledSnapshots(readPulledSnapshots(cwd))).toMatch(/\(incomplete: a pull stopped part-way through users\)$/u);
+
+        await runPullCommand({ cwd, fetchImpl: flaky, from: "production", logger, tables: "users", yes: true });
+
+        expect(describePulledSnapshots(readPulledSnapshots(cwd))).not.toMatch(/incomplete/u);
     });
 
     it("keeps each source's record to itself, so a damaged or concurrently rewritten one loses no other source", () => {
