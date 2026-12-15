@@ -142,6 +142,23 @@ describe("app-events fixture", () => {
         expect(generate(workdir).shard).toContain('{"userSignedUp":["welcome:auditSignUp","welcome:sendWelcome"]}');
     }, 300_000);
 
+    it("leaves a lunora/events.ts whose default export is type-only unwired", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+        const eventsPath = join(workdir, "lunora", "events.ts");
+
+        writeFileSync(join(workdir, "lunora", "catalog.ts"), readFileSync(eventsPath, "utf8"));
+        writeFileSync(eventsPath, 'export type { default } from "./catalog.js";\n');
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/server": "*" }, name: "app-events" }));
+        unlinkSync(join(workdir, "lunora", "welcome.ts"));
+
+        const { server, shard } = generate(workdir);
+
+        expect(shard).not.toContain("LUNORA_EVENT_LISTENERS");
+        expect(server).not.toContain("defineListener");
+    }, 300_000);
+
     it("refuses a listener when lunora/events.ts is missing", () => {
         expect.assertions(1);
 

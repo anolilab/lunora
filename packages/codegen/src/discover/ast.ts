@@ -930,14 +930,44 @@ const defaultExportExpression = (source: SourceFile): Expression | undefined => 
     return expression;
 };
 
+/** Whether an import or export binding is erased at runtime (`import type`, `export type`, `{ type x }`). */
+const isTypeOnlyAlias = (declaration: Node): boolean => {
+    if (Node.isExportSpecifier(declaration)) {
+        return declaration.isTypeOnly() || declaration.getExportDeclaration().isTypeOnly();
+    }
+
+    if (Node.isImportSpecifier(declaration)) {
+        return declaration.isTypeOnly() || declaration.getImportDeclaration().isTypeOnly();
+    }
+
+    if (Node.isImportClause(declaration)) {
+        return declaration.isTypeOnly();
+    }
+
+    if (Node.isNamespaceImport(declaration)) {
+        return declaration.getParentIfKindOrThrow(SyntaxKind.ImportClause).isTypeOnly();
+    }
+
+    return false;
+};
+
 /**
  * The declaration a module's default export resolves to, however it is written: `export default x`,
  * `export { x as default }` or a re-exported default. `undefined` for no default export or a
  * type-only one, which no runtime import can read.
  */
 const defaultExportDeclaration = (source: SourceFile): Node | undefined => {
-    const symbol = source.getDefaultExportSymbol();
-    const target = symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol;
+    let target = source.getDefaultExportSymbol();
+
+    // Hop by hop, since `getAliasedSymbol` jumps past an `export type` or `import type` on the
+    // way and lands on a value no runtime import of this module can reach.
+    while (target?.isAlias()) {
+        if (target.getDeclarations().some((declaration) => isTypeOnlyAlias(declaration))) {
+            return undefined;
+        }
+
+        target = target.getImmediatelyAliasedSymbol();
+    }
 
     return target?.getDeclarations().find((declaration) => !Node.isInterfaceDeclaration(declaration) && !Node.isTypeAliasDeclaration(declaration));
 };
