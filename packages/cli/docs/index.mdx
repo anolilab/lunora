@@ -1785,7 +1785,8 @@ Clears local dev data: the simulated Durable Objects, D1, R2, and KV that
 `lunora dev` persists under `.wrangler/state`, and the shard databases
 `lunora dev --target node` keeps under `.lunora/node`. This is the "start from an
 empty database" button for local development; it never touches a deployed
-worker.
+worker. It refuses while `lunora dev` runs for the project, which keeps those
+databases open: stop the server first.
 
 ```bash
 lunora reset          # clear local dev data (prompts to confirm)
@@ -1988,9 +1989,7 @@ until a later pull from that source replaces them (one with no rows of a table t
 leaves that table, and its mark, as they were). `reset` clears
 the embedded Hyperdrive database with the rest of `.wrangler/state`, but not a
 database of your own that a Hyperdrive binding points at: it says so, and the
-pulled `.global()` rows there are yours to clear. Run `reset` with `lunora dev` stopped:
-a running server keeps the deleted databases open and goes on serving the pulled
-rows, so `reset` keeps the record and says so.
+pulled `.global()` rows there are yours to clear.
 
 ### `lunora backup`
 

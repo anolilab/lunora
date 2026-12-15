@@ -960,16 +960,20 @@ export default defineSchema({
         expect(existsSync(join(cwd, PULLED_SNAPSHOT_DIR))).toBe(false);
     });
 
-    it("lunora reset keeps the snapshot record while a running dev server still serves the deleted rows", async () => {
-        expect.assertions(2);
+    it("lunora reset refuses while a dev server still has the databases open, and deletes nothing", async () => {
+        expect.assertions(4);
 
+        const nodeState = join(cwd, ".lunora", "node");
+
+        mkdirSync(nodeState, { recursive: true });
         writePulledSnapshot(cwd, { from: "production", pulledAt: "2026-01-01T00:00:00.000Z", rows: 2, source: DEPLOYED });
 
         const { lines, logger } = capture();
+        const result = await runResetCommand({ cwd, logger, yes: true });
 
-        await runResetCommand({ cwd, logger, yes: true });
-
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(existsSync(nodeState)).toBe(true);
         expect(readPulledSnapshots(cwd).map((snapshot) => snapshot.from)).toStrictEqual(["production"]);
-        expect(lines.join("\n")).toMatch(/warn: reset: lunora dev \(pid \d+\) still has the deleted databases open/u);
+        expect(lines.join("\n")).toMatch(/error: reset: lunora dev \(pid \d+\) is running for this project/u);
     });
 });

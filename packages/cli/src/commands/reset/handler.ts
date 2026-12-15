@@ -62,17 +62,7 @@ const settlePulledSnapshots = (cwd: string, logger: Logger): void => {
         );
     }
 
-    const live = readLiveDevServerState(cwd);
-
-    // A running server keeps the deleted databases open and goes on serving the pulled rows from them, so the record
-    // that says where they came from stays until that server is gone.
-    if (live !== undefined && pulled) {
-        logger.warn(
-            `reset: lunora dev (pid ${String(live.pid)}) still has the deleted databases open and serves the pulled rows until it stops; the snapshot record stays until you stop it and run lunora reset again`,
-        );
-    } else {
-        clearPulledSnapshot(cwd);
-    }
+    clearPulledSnapshot(cwd);
 };
 
 interface ResetCommandResult {
@@ -88,6 +78,16 @@ const runResetCommand = async (options: ResetCommandOptions): Promise<ResetComma
 
     if (options.all) {
         targets.push(join(cwd, ".lunora-cache"));
+    }
+
+    const live = readLiveDevServerState(cwd);
+
+    // A running server keeps the databases open: it goes on serving their rows after they are unlinked, and what it
+    // writes from then on is lost when it stops. Checked before anything is deleted, so a refusal leaves no half reset.
+    if (live !== undefined) {
+        options.logger.error(`reset: lunora dev (pid ${String(live.pid)}) is running for this project; stop it, then run lunora reset again`);
+
+        return { code: EXIT_CODE.USAGE, removed: [] };
     }
 
     if (!options.yes) {
