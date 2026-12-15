@@ -48,14 +48,15 @@ const hyperdriveBindings = (cwd: string): string[] => {
 
 /** What reset says and does about the pulled-snapshot record once the local state is gone. */
 const settlePulledSnapshots = (cwd: string, logger: Logger): void => {
-    const hyperdrive = readPulledSnapshots(cwd).length > 0 ? hyperdriveBindings(cwd) : [];
-
     // The embedded PGlite database lives in `.wrangler/state`, but a binding pointed at the developer's own database
-    // keeps the pulled `.global()` rows, and reset must not delete rows from a database it does not own.
-    if (hyperdrive.length > 0) {
+    // keeps the pulled `.global()` rows, and reset must not delete rows from a database it does not own. Said for every
+    // pull on record: the session that pulled may have run another config (a Vite `configPath`) than the one read here.
+    if (readPulledSnapshots(cwd).length > 0) {
+        const hyperdrive = hyperdriveBindings(cwd);
+
         logger.warn(
             // eslint-disable-next-line no-secrets/no-secrets -- an environment variable name with a placeholder, not a credential
-            `reset: if Hyperdrive ${hyperdrive.join(", ")} uses your own database (localConnectionString, CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING>, or DATABASE_URL on --target node), the pulled .global() rows are still there; clear them in that database`,
+            `reset: if ${hyperdrive.length > 0 ? `Hyperdrive ${hyperdrive.join(", ")}` : "a Hyperdrive binding of the session that pulled"} uses your own database (localConnectionString, CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING>, or DATABASE_URL on --target node), the pulled .global() rows are still there; clear them in that database`,
         );
     }
 

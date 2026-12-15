@@ -927,6 +927,22 @@ export default defineSchema({
         expect(readPulledSnapshots(cwd)).toStrictEqual([]);
     });
 
+    it("lunora reset says so even when the config it reads declares no Hyperdrive, since the pull may have run another", async () => {
+        expect.assertions(1);
+
+        // The session that pulled ran a Vite `configPath` with a Hyperdrive binding; the root has no wrangler config.
+        writePulledSnapshot(cwd, { from: "production", pulledAt: "2026-01-01T00:00:00.000Z", rows: 2, source: DEPLOYED });
+        rmSync(join(cwd, ".lunora", "dev.json"));
+
+        const { lines, logger } = capture();
+
+        await runResetCommand({ cwd, logger, yes: true });
+
+        expect(lines.join("\n")).toMatch(
+            /warn: reset: if a Hyperdrive binding of the session that pulled uses your own database .* the pulled \.global\(\) rows are still there/u,
+        );
+    });
+
     it("lunora reset drops the snapshot record with the rows it describes", async () => {
         expect.assertions(1);
 
