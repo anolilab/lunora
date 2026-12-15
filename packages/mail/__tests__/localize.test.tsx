@@ -156,6 +156,27 @@ describe(defineEmailTemplate, () => {
         await expect(extended.render({ name: "Ada" }, { locale: "fr" })).resolves.toMatchObject({ locale: "fr", subject: "Bienvenue" });
     });
 
+    it("keeps earlier catalogs in a template derived after the caller edits them", async () => {
+        expect.assertions(2);
+
+        const english = { body: "Hi {name}.", footer: "Bye", subject: "Welcome" };
+        const french = { subject: "Bienvenue" };
+        const parent = defineEmailTemplate({
+            messages: { en: english },
+            render: (vars: { name: string }, { t }) => {
+                return { subject: t("subject"), text: `${t("body", vars)} ${t("footer")}` };
+            },
+        }).withMessages({ fr: french });
+
+        english.body = "";
+        french.subject = "";
+
+        const derived = parent.withMessages({ it: { subject: "Benvenuto" } });
+
+        await expect(derived.render({ name: "Ada" }, { locale: "en" })).resolves.toMatchObject({ subject: "Welcome", text: "Hi Ada. Bye" });
+        await expect(derived.render({ name: "Ada" }, { locale: "fr" })).resolves.toMatchObject({ locale: "fr", subject: "Bienvenue" });
+    });
+
     it("merges catalogs whose tags differ only in case or separator", async () => {
         expect.assertions(1);
 

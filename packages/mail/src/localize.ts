@@ -138,13 +138,13 @@ const byTag = <M extends EmailMessages<M>>(tables: Readonly<Record<string, Parti
     return merged;
 };
 
+/** `layers` are {@link byTag}'s copies, so a template derived with `withMessages` reuses its parent's snapshots. */
 const createTemplate = <V, M extends EmailMessages<M>>(
     render: TemplateRender<V, M>,
     defaultLocale: string,
-    sources: ReadonlyArray<Readonly<Record<string, Partial<M>>>>,
+    layers: ReadonlyArray<Map<string, Partial<M>>>,
 ): EmailTemplate<V, M> => {
     const defaultTag = normalizeTag(defaultLocale);
-    const layers = sources.map((tables) => byTag(tables));
     const base = layers[0]?.get(defaultTag);
 
     if (base === undefined) {
@@ -219,7 +219,7 @@ const createTemplate = <V, M extends EmailMessages<M>>(
         with: (variables) => {
             return { render: async (options) => renderFor(variables, options) };
         },
-        withMessages: (localizations) => createTemplate(render, defaultLocale, [...sources, localizations]),
+        withMessages: (localizations) => createTemplate(render, defaultLocale, [...layers, byTag(localizations)]),
     };
 };
 
@@ -265,7 +265,7 @@ function defineEmailTemplate<V, M extends EmailMessages<M>>(definition: {
     messages: Readonly<Record<string, M>>;
     render: TemplateRender<V, M>;
 }): EmailTemplate<V, M> {
-    return createTemplate(definition.render, definition.defaultLocale ?? "en", [definition.messages]);
+    return createTemplate(definition.render, definition.defaultLocale ?? "en", [byTag(definition.messages)]);
 }
 
 /** RFC 9110's qvalue: 0 to 1, at most three decimals. The parameter name is case-insensitive. */
