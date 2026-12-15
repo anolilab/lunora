@@ -413,4 +413,32 @@ describe("request-built workers on a runtime that cannot pin the declared jurisd
         await expect(Promise.resolve().then(async () => handler(rpc(), development(served), fakeContext))).rejects.toThrow(WORKERD_ERROR);
         expect(served).toStrictEqual([]);
     });
+
+    it("keeps an explicit `env: null` strict despite a development request env", async () => {
+        expect.assertions(2);
+
+        declareAppJurisdiction("eu");
+
+        const served: string[] = [];
+
+        const handler = createLunoraHandler({ allowUnauthenticatedShardAccess: true, env: null });
+
+        await expect(Promise.resolve().then(async () => handler(rpc(), development(served), fakeContext))).rejects.toThrow(WORKERD_ERROR);
+        expect(served).toStrictEqual([]);
+    });
+
+    it("keeps a bare createWorker strict on options a handler built from a development request", async () => {
+        expect.assertions(2);
+
+        declareAppJurisdiction("eu");
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        const served: string[] = [];
+        const shared = { allowUnauthenticatedShardAccess: true, shardDO: localNamespace(served) };
+
+        await createLunoraHandler(() => shared)(rpc(), development(served), fakeContext);
+
+        expect(served).toStrictEqual(["org_1"]);
+        expect(() => createWorker(shared)).toThrow(WORKERD_ERROR);
+    });
 });

@@ -3283,17 +3283,12 @@ const assertX402Configurable = (options: WorkerOptions): void => {
 const isClaimDecline = (response: Response): boolean => response.status === 409 && response.headers.get(DISPATCH_DECLINED_HEADER) === "1";
 
 /**
- * The request `env` a worker built from a request (`createLunoraHandler`) falls back to when its options carry none.
- * Kept beside the options rather than written into them: the options object is the app's own (it may be frozen, read
- * through getters, or have its auth callbacks swapped later), so it is neither copied nor wrapped.
+ * `createWorker` with the request `env` a worker built from a request (`createLunoraHandler`) falls back to when its
+ * options carry none. Passed beside the options rather than written into them: the options object is the app's own (it
+ * may be frozen, read through getters, or have its auth callbacks swapped later), so it is neither copied nor wrapped.
+ * A bare `createWorker` passes none and stays strict.
  */
-const requestEnvironments = new WeakMap<object, unknown>();
-
-/**
- * Build a Cloudflare Worker entry. Returns an object with `fetch` so it can
- * be re-exported directly as `export default createWorker(...)`.
- */
-const createWorker = (options: WorkerOptions): LunoraWorker => {
+const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker => {
     assertX402Configurable(options);
 
     // Resolved once here rather than per request: the trust policy is fixed for
@@ -3335,7 +3330,9 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     // and runs un-pinned with one logged line) from a deployed one (which must pin
     // or fail). It is also recorded for the call sites downstream that have no `env`.
     // A worker built from a request falls back to that request's `env`; a bare `createWorker` has none.
-    const workerEnvironment = options.env ?? requestEnvironments.get(options);
+    // Only an absent `env` falls back: an explicit `null` keeps the pin strict.
+    const optionsEnvironment = options.env;
+    const workerEnvironment = optionsEnvironment === undefined ? requestEnv : optionsEnvironment;
 
     recordRuntimeEnvironment(workerEnvironment);
 
@@ -7265,6 +7262,12 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
 };
 
 /**
+ * Build a Cloudflare Worker entry. Returns an object with `fetch` so it can
+ * be re-exported directly as `export default createWorker(...)`.
+ */
+const createWorker = (options: WorkerOptions): LunoraWorker => buildWorker(options);
+
+/**
  * Compose a meta-framework SSR handler and Lunora into a single Cloudflare
  * Worker (PLAN4 §1, §2.2). Thin sugar over {@link createWorker} — a
  * near-pass-through whose value is naming and a documented, framework-neutral
@@ -7552,13 +7555,7 @@ const resolveLunoraOptions = (options: LunoraHandlerOptions, env: unknown): Fram
  * @param options Partial worker options (default `shardDO: env.SHARD`), or an `(env) => options` factory.
  */
 const createLunoraHandler = (options: LunoraHandlerOptions = {}): ((request: Request, env: unknown, context?: ExecutionContextLike) => Promise<Response>) => {
-    const workerFor = workerPerEnv((env) => {
-        const resolved = resolveLunoraOptions(options, env);
-
-        requestEnvironments.set(resolved, env);
-
-        return createWorker(resolved);
-    });
+    const workerFor = workerPerEnv((env) => buildWorker(resolveLunoraOptions(options, env), env));
 
     return (request, env, context) => workerFor(env).fetch(request, env, context ?? NOOP_EXECUTION_CONTEXT);
 };
