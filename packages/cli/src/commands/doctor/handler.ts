@@ -44,7 +44,7 @@ import { createMetadataIndexArgs, metadataTypeFor } from "../../util/vectorize-m
 import checkAi from "./ai-checks";
 import checkCimdFetchFlag from "./cimd-checks";
 import { checkCloudflareToken } from "./cloudflare-token-checks";
-import { applyDoctorFixes, isD1PlaceholderId, isUnfinishedD1Id } from "./fix";
+import { applyDoctorFixes, d1IdVariable, isD1PlaceholderId, isUnfinishedD1Id, suppliedD1Id } from "./fix";
 import type { DoctorOptions } from "./index";
 import checkObservabilitySampling from "./observability-checks";
 import checkQueryStringRedaction from "./observability-redaction-checks";
@@ -434,23 +434,29 @@ const declaredD1Databases = (config: unknown): D1Declaration[] => {
     return Array.isArray(declared) ? ((declared as (D1Declaration | null | undefined)[]).filter(Boolean) as D1Declaration[]) : [];
 };
 
+/** `lunora deploy` and `lunora prepare` write a supplied id into the config before they check it. Cloudflare only: celld takes the id from the file. */
+const isSuppliedByEnvironment = (binding: string, celld: boolean): boolean =>
+    !celld && binding !== "<unnamed>" && suppliedD1Id(process.env, binding) !== undefined;
+
 const d1PlaceholderFindings = (config: unknown, suffix: string, celld: boolean): Finding[] => {
     const databases = declaredD1Databases(config);
     const found: Finding[] = [];
+    const labelOf = (database: D1Declaration): string => (typeof database.binding === "string" && database.binding.length > 0 ? database.binding : "<unnamed>");
+    // Two bindings that read one variable are refused by `deploy` and `--fix`, so the variable is no answer for either.
+    const variableCounts = Map.groupBy(databases, (database) => d1IdVariable(labelOf(database)));
 
     for (const database of databases) {
         const databaseId = typeof database.database_id === "string" ? database.database_id : "";
         const blocks = celld ? isUnfinishedD1Id(databaseId) && databaseId !== D1_PLACEHOLDER_ID : isD1PlaceholderId(databaseId);
+        const label = labelOf(database);
 
-        if (blocks) {
-            const label = typeof database.binding === "string" && database.binding.length > 0 ? database.binding : "<unnamed>";
-
+        if (blocks && !(isSuppliedByEnvironment(label, celld) && (variableCounts.get(d1IdVariable(label))?.length ?? 0) === 1)) {
             found.push({
                 code: "d1-placeholder-id",
                 // celld takes the id as the database's identity, so there is no Cloudflare database to create.
                 fix: celld
                     ? "Set database_id to the database celld should use."
-                    : "Run `lunora doctor --fix` to create the database and write its id into wrangler.jsonc, or run `wrangler d1 create <name>` and paste the returned database_id in yourself.",
+                    : `Set ${d1IdVariable(label)} to the database's id (an IaC program's output works) and \`lunora deploy\` writes it into wrangler.jsonc, run \`lunora doctor --fix\` to create the database, or run \`wrangler d1 create <name>\` and paste the returned database_id in yourself.`,
                 level: "fail",
                 message: `D1 binding "${label}"${suffix} has a placeholder database_id ("${databaseId || "<empty>"}").`,
             });

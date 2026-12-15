@@ -44,8 +44,8 @@ goes with its data), not a handoff to wrangler. To hand one over, add `.pipe(Rem
 you approve it. Use this
 for an app with a framework client (Vite, TanStack Start, SvelteKit, Nuxt, Astro), because nothing in the generated
 program builds the client or its assets. Generate it with `lunora alchemy init --resources-only`: the program has no `Worker` block and no queue consumers, and returns the ids
-it created (`{ DB: DB.databaseId }`). Paste that id into `wrangler.jsonc`, and do the same for every other binding
-that needs one. For a KV namespace that is its `namespaceId`, but Alchemy adopts a namespace by title and the program
+it created (`{ DB: DB.databaseId }`). Hand each D1 id to `lunora deploy` and `lunora prepare` as `LUNORA_D1_ID_<BINDING>`
+(see [the D1 database id](#the-d1-database-id)), and paste any other id (a KV namespace's) into `wrangler.jsonc`. For a KV namespace that is its `namespaceId`, but Alchemy adopts a namespace by title and the program
 uses the binding name as the title, so set the namespace's real title in the declaration first. Otherwise Alchemy looks
 up or creates a different namespace, and pasting its id would switch the app away from the data in the existing one.
 Only the queues a producer binding names are declared here (the full program also declares the ones a Worker consumer names): a queue that is only a
@@ -89,8 +89,43 @@ Two things about `lunora prepare` matter here:
 - It refuses the placeholder D1 `database_id`, and Alchemy only gives you the real id once it provisions. The program
   can only declare a database `wrangler.jsonc` already lists, so on a fresh app with `.global()` tables run
   `lunora prepare` once first: it adds the `DB` entry with a placeholder id and stops there. Then generate the
-  program with `lunora alchemy init --resources-only` and run it, paste the id into `wrangler.jsonc`, run `lunora prepare` again,
-  then regenerate with `lunora alchemy init --force` and deploy it in full.
+  program with `lunora alchemy init --resources-only` and run it, run `lunora prepare` again with the database's id in
+  `LUNORA_D1_ID_DB`, then regenerate with `lunora alchemy init --force` and deploy it in full.
+
+## The D1 database id
+
+`lunora deploy` and `lunora prepare` take each D1 binding's `database_id` from an environment variable named after the
+binding, so an IaC program's output reaches them without editing `wrangler.jsonc` by hand:
+
+```bash
+LUNORA_D1_ID_DB=0b8f1a52-… lunora prepare       # the `DB` binding
+LUNORA_D1_ID_AUDIT_LOG=7c1d… lunora deploy      # a binding named `AUDIT_LOG` (or `audit-log`)
+```
+
+The name is `LUNORA_D1_ID_` plus the binding, upper-cased, with anything that is not a letter or digit as `_`. Two
+bindings that would read the same name are refused when that variable is set. The run writes the id into the config wrangler deploys (and into the
+generated copy a framework build left, when it was built for the environment being deployed), so the placeholder check
+and wrangler both see it; the file keeps the id afterwards, as it does for a Hyperdrive config.
+
+- A supplied id **wins** over a different real id already in the file, with a warning: a stage that deploys after another
+  would otherwise be bound to the other stage's database without a word.
+- A blank value, or one that is itself a placeholder, is ignored. A value that is not a UUID is refused, without being
+  printed, rather than written over the id the config has. A `LUNORA_D1_ID_*` variable that matches no binding in the
+  config is reported, since it is almost always a typo.
+- The run stops, rather than warns, when the copy wrangler deploys cannot take the ids, since wrangler would then ship
+  the ones that copy holds: it exists but cannot be written, it records another environment, it lacks a binding an id
+  is supplied for, or two of its bindings would read one variable. Rebuild, with the binding in the config, and deploy again.
+- With `--env`, it fills the entry in that environment's own `d1_databases`, the array wrangler reads for it.
+- `lunora doctor` does not fail a placeholder whose variable is set, and `lunora doctor --fix` writes it instead of
+  creating a database. One variable names one database, so `--fix` leaves a binding alone when its placeholder is in
+  more than one environment (the top level and `staging`, say): `lunora deploy --env <name>` fills just that one. It
+  also leaves a binding alone when another binding in the same array reads the same variable, which deploy refuses
+  too: rename one so the names differ in letters or digits. A value that is not a UUID is skipped, never turned
+  into a new database.
+- It applies to the app's own `wrangler.jsonc` only. A companion Worker's config (a service) keeps its own
+  `database_id`, `lunora preview` is left alone because its databases are made for the preview, and so is
+  `lunora deploy --temporary`, whose Worker goes to an account that does not own the database. The celld target
+  takes the id from the file.
 
 ## Migrations after the deploy
 

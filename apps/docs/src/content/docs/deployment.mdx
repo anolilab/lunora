@@ -43,6 +43,10 @@ The following `wrangler.jsonc` declares the Worker, its Durable Object classes, 
 }
 ```
 
+When another tool creates the database (an infrastructure program), `lunora deploy` and `lunora prepare` take its
+`database_id` from `LUNORA_D1_ID_DB` (the binding name, upper-cased) and write it into the config, so the placeholder
+need not be edited by hand. See [Deploying with Alchemy](/docs/concepts/deploying-with-alchemy#the-d1-database-id).
+
 :::note[Vite-first apps: the scheduler wires itself]
 `ctx.scheduler.runAfter` / `runAt` dispatch through a `SchedulerDO`, and wrangler
 binds only what the worker entry exports. In a Vite-first app (`"main":

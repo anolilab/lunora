@@ -69,6 +69,7 @@ import { clientBuildRefusal, clientBuildRuns, pluginBuildRuns, runClientBuild } 
 import type { ExportTarget } from "../data-transfer/export-rows";
 import type { PreDeployCommand } from "./checks";
 import { checkD1Placeholder, resolveComposedWorkerEntry, runOpenShardGate, runPreDeployChecks, validateMigrateDeployPreflight } from "./checks";
+import applySuppliedD1Ids from "./d1-ids";
 import { generatedConfigPath, hasHyperdrivePlaceholder, provisionDeployHyperdrive } from "./hyperdrive";
 import type { DeployOptions } from "./index";
 import { buildNodeContainer, readNodeDeployProject } from "./node-container";
@@ -825,6 +826,20 @@ const rowReaders = (
     command === "deploy" ? { checkStoredRows: storedRowChecker(cwd, options, codegen), countExpiringRows: expiringRowCounter(cwd, options) } : {};
 
 /**
+ * The D1 ids the environment supplies, written into the project's config and, when this run's client build made one, its generated copy.
+ * `options.env` is the environment wrangler deploys: `lunora deploy` resolves `CLOUDFLARE_ENV` into it at its entry (see
+ * `effectiveEnvironment`), so nothing here reads the variable itself. `lunora prepare` takes no `--env` and leaves it unset.
+ */
+const applyPipelineD1Ids = (cwd: string, options: DeployCommandOptions, command: PreDeployCommand): string | undefined =>
+    applySuppliedD1Ids({
+        clientBuilt: options.clientBuilt,
+        command,
+        cwd,
+        logger: options.logger,
+        wranglerEnvironment: options.env,
+    });
+
+/**
  * Everything both `lunora prepare` and `lunora deploy` must do before anything
  * ships: resolve the target, run codegen (with its post-hook, platform
  * diagnostics and ERROR-advisory gate), gate on schema drift, provision the
@@ -941,6 +956,16 @@ const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreD
         options.discoveryCache,
         serviceDeploySkipReason(options) !== undefined,
     );
+
+    // After provisioning, which is what writes the placeholder, and before the guard that refuses it. Not for a preview: its
+    // `env` block holds databases made for that preview alone, and a supplied id would point it at the shared one. Not for a
+    // temporary deploy either: its Worker goes to a throwaway account that does not own the supplied database.
+    const d1IdError =
+        target === "cloudflare" && options.isolatedPreview !== true && options.temporary !== true ? applyPipelineD1Ids(cwd, options, command) : undefined;
+
+    if (d1IdError !== undefined) {
+        return { code: EXIT_CODE.USAGE, error: d1IdError, target, validation: NO_VALIDATION };
+    }
 
     // Checks only, here: the Hyperdrive config is created just before wrangler runs (in `executeDeploy`),
     // so a later precheck or validation failure cannot leave an account resource behind.
@@ -1927,18 +1952,19 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
         result = await executeDeploy({
             ...options,
             clientBuildEnvironment: clientBuildEnvironmentFor(projectRoot, options),
+            clientBuilt: clientBuildRuns(projectRoot, options.skipCodegen === true ? false : options.frameworkBuild, options.env),
             clientBuildRan: pluginBuildRuns(projectRoot, options.skipCodegen === true ? false : options.frameworkBuild, options.env),
             logger,
             openShardGatePassed: true,
         });
 
         if (result.code === 0 && options.emitBindings !== undefined) {
-            const { error } = writeBindingManifestFile({ destination: options.emitBindings, logger, projectRoot: options.cwd ?? process.cwd() });
+            const { error } = await writeBindingManifestFile({ destination: options.emitBindings, logger, projectRoot: options.cwd ?? process.cwd() });
 
             if (error !== undefined) {
                 logger.error(error);
 
-                result = { ...result, code: EXIT_CODE.USAGE };
+                result = { ...result, code: EXIT_CODE.USAGE, error };
             }
         }
     } finally {

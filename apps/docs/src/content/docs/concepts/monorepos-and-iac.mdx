@@ -264,17 +264,26 @@ lunora build --emit-bindings .lunora/bindings.json
     "crons": ["*/5 * * * *"],
     "malformed": [],
     "vars": ["API_BASE"],
+    "secrets": ["LUNORA_ADMIN_TOKEN"],
     "unknown": [],
 }
 ```
 
 It is derived from `wrangler.jsonc` **after** the pre-deploy pipeline has
 reconciled it, so it describes what the bundle actually needs rather than what
-happened to be written down. Four things worth knowing:
+happened to be written down. `lunora info --bindings --format json` prints the
+same document without building anything. Five things worth knowing:
 
 - **Every binding is listed, including the ones Lunora cannot provision.** A KV
   namespace id, a Hyperdrive id, a Vectorize index: Lunora warns about these and
   never writes them, which makes them exactly the ones your program has to create.
+- **`secrets` is the declared part of what `lunora deploy` asks for.** The secrets
+  the packages the app uses read, plus the config's `secrets.required`, minus any
+  plain (non-credential) name the config already sets in `vars`; a credential such
+  as `LUNORA_ADMIN_TOKEN` in `vars` is still listed. Names only: your program
+  creates the secret, Lunora never prints a value. A secret that only a local
+  `.dev.vars` mentions is left out, since CI has no such file, so a deploy from a
+  checkout with one can ask for more. Add the name to `secrets.required` to list it.
 - **`vars` contributes names only.** The file is committed and read by CI, and a
   var can hold something you would rather not publish.
 - **`unknown` is the honest escape hatch.** A wrangler section this version does
@@ -289,7 +298,8 @@ happened to be written down. Four things worth knowing:
 <Callout type="warn">
     **`wrangler.jsonc` is declaration-only under external IaC.** Lunora's validator reads it to check that every binding a schema needs is declared, but it
     never provisions anything. When your IaC owns the real ids, keep the binding *names* accurate and treat the id fields as placeholders. A real id there is a
-    footgun, because nothing keeps it in step with the IaC state and a stale one is indistinguishable from a correct one.
+    footgun, because nothing keeps it in step with the IaC state and a stale one is indistinguishable from a correct one. A D1 id can reach `lunora
+    deploy` and `lunora prepare` from the program's output without touching the file: set `LUNORA_D1_ID_<BINDING>` (see [Deploying with Alchemy](/docs/concepts/deploying-with-alchemy#the-d1-database-id)).
 </Callout>
 
 ## Consuming the generated API from a sibling package

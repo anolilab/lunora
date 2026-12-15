@@ -320,4 +320,23 @@ describe("lunora build", () => {
         expect(result.code).toBe(EXIT_CODE.USAGE);
         expect(existsSync(join(workdir, "bindings.json"))).toBe(false);
     });
+
+    it("--emit-bindings puts the reason in the result when the build passed and the manifest could not be written", async () => {
+        expect.assertions(2);
+
+        const { spawner: recording } = createRecordingSpawner();
+        // The build runs with its config, then the config is unreadable: the manifest has nothing to derive from.
+        const spawner: Spawner = async (descriptor) => {
+            writeFileSync(join(workdir, "wrangler.jsonc"), "{ not json", "utf8");
+
+            return recording(descriptor);
+        };
+        const { logger } = silentLogger();
+
+        const result = await runBuildCommand({ cwd: workdir, emitBindings: "bindings.json", logger, spawner });
+
+        // A caller in `--format json` reads the reason from the result: the logger's line is on stderr.
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(result.error).toContain("no readable wrangler config");
+    });
 });

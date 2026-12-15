@@ -103,9 +103,13 @@ describe("runDoctor", () => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-cli-doctor-"));
         savedToken = process.env.LUNORA_ADMIN_TOKEN;
         delete process.env.LUNORA_ADMIN_TOKEN;
+        // A shell that exports a database id must not change what these tests see.
+        vi.stubEnv("LUNORA_D1_ID_DB", "");
+        vi.stubEnv("LUNORA_D1_ID_MY_DB", "");
     });
 
     afterEach(() => {
+        vi.unstubAllEnvs();
         rmSync(workdir, { force: true, recursive: true });
 
         if (savedToken === undefined) {
@@ -124,6 +128,52 @@ describe("runDoctor", () => {
 
         expect(result.code).toBe(1);
         expect(result.findings.some((finding) => finding.level === "fail" && /placeholder database_id/u.test(finding.message))).toBe(true);
+    });
+
+    it("points the placeholder failure at the variable that supplies the id", async () => {
+        expect.assertions(1);
+
+        seed(workdir, PLACEHOLDER_WRANGLER);
+
+        const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+        expect(result.findings.find((finding) => finding.code === "d1-placeholder-id")?.fix).toContain("LUNORA_D1_ID_DB");
+    });
+
+    it("does not fail a placeholder whose id the environment supplies, since deploy writes it first", async () => {
+        expect.assertions(1);
+
+        seed(workdir, PLACEHOLDER_WRANGLER);
+        vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+        try {
+            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+            expect(result.findings.some((finding) => finding.code === "d1-placeholder-id")).toBe(false);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
+    it("keeps failing two placeholders that would read the same variable, which deploy refuses", async () => {
+        expect.assertions(1);
+
+        seed(
+            workdir,
+            PLACEHOLDER_WRANGLER.replace('"binding": "DB"', '"binding": "MY_DB"').replace(
+                /"d1_databases": \[/u,
+                '"d1_databases": [\n        { "binding": "my-db", "database_id": "<replace-with-d1-create-id>" },',
+            ),
+        );
+        vi.stubEnv("LUNORA_D1_ID_MY_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+        try {
+            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+            expect(result.findings.filter((finding) => finding.code === "d1-placeholder-id")).toHaveLength(2);
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
 
     it("passes on a clean project (only an INFO for the missing admin token)", async () => {

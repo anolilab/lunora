@@ -34,7 +34,8 @@ In order, stopping at the first failure:
    compatibility date. R2 buckets are not auto-written (the bucket name is
    yours to choose); you get a warning instead.
 5. **Read-only checks** — blocks on a D1 `database_id` still set to
-   `<replace-with-d1-create-id>`, on a loopback URL (`localhost`, `127.x`,
+   `<replace-with-d1-create-id>` (unless `LUNORA_D1_ID_<BINDING>` supplies it, see
+   Common pitfalls), on a loopback URL (`localhost`, `127.x`,
    `::1`) in `vars`, on a missing container Dockerfile, or on no Docker engine
    when a container builds locally.
 6. **Validate `wrangler.jsonc`** — the `SHARD` binding to `ShardDO` (or
@@ -187,7 +188,7 @@ must be exported by the worker entry or wrangler rejects the deploy.
 Lunora writes the bindings but cannot create the remote resources:
 
 ```bash
-wrangler d1 create my-app              # paste the returned database_id into wrangler.jsonc
+wrangler d1 create my-app              # then LUNORA_D1_ID_DB=<returned id> lunora deploy, or paste it into wrangler.jsonc
 wrangler r2 bucket create my-app-uploads
 ```
 
@@ -308,7 +309,10 @@ Rolling back code does not roll back data migrations or D1 DDL.
 
 1. **Placeholder `database_id`.** Reconcile writes
    `<replace-with-d1-create-id>`; deploy refuses it. Run `wrangler d1 create`
-   and paste the id.
+   and paste the id, or set `LUNORA_D1_ID_<BINDING>` (`DB` → `LUNORA_D1_ID_DB`) to
+   the id when another tool (Alchemy, Terraform) created the database: `lunora
+deploy` and `lunora prepare` write it into the config, and the supplied id wins
+   over a different one already there. Not used by `lunora preview` or celld.
 2. **DO class not exported.** Export `ShardDO` (and any generated container /
    workflow class) from the worker entry; `lunora doctor` names the gap.
 3. **Secrets only in `.dev.vars`.** They never reach production. Push or

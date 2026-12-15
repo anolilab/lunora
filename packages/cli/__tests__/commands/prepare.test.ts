@@ -4,8 +4,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parse as parseJsonc } from "jsonc-parser";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { runPreDeployPipeline } from "../../src/commands/deploy/handler";
 import { runPrepareCommand } from "../../src/commands/prepare/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
@@ -51,9 +52,12 @@ describe("lunora prepare", () => {
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-cli-prepare-"));
         cpSync(join(fixtureRoot, "lunora"), join(workdir, "lunora"), { recursive: true });
+        // A shell that exports a database id must not change what these tests see.
+        vi.stubEnv("LUNORA_D1_ID_DB", "");
     });
 
     afterEach(() => {
+        vi.unstubAllEnvs();
         rmSync(workdir, { force: true, recursive: true });
     });
 
@@ -214,6 +218,143 @@ describe("lunora prepare", () => {
         // shared with `deploy`, and a blocked `prepare` naming a command nobody
         // typed reads as a bug in the tool rather than a problem in the project.
         expect(result.error?.startsWith("prepare blocked:")).toBe(true);
+    });
+
+    describe("a D1 database_id supplied through the environment", () => {
+        const PLACEHOLDER_WRANGLER = `{
+    "name": "x",
+    "main": "src/server/index.ts",
+    "compatibility_date": "2026-04-07",
+    "compatibility_flags": ["nodejs_compat"],
+    "durable_objects": {
+        "bindings": [{ "name": "SHARD", "class_name": "ShardDO" }]
+    },
+    "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ShardDO"] }],
+    "d1_databases": [{ "binding": "DB", "database_name": "x", "database_id": "<replace-with-d1-create-id>" }]
+}`;
+
+        beforeEach(() => {
+            mkdirSync(join(workdir, "src", "server"), { recursive: true });
+            writeFileSync(join(workdir, "src", "server", "index.ts"), "export const ShardDO = class {};\nexport default { fetch() {} };", "utf8");
+            writeFileSync(join(workdir, "wrangler.jsonc"), PLACEHOLDER_WRANGLER, "utf8");
+        });
+
+        afterEach(() => {
+            vi.unstubAllEnvs();
+        });
+
+        it("replaces the placeholder in wrangler.jsonc, so prepare passes and hands on a real id", async () => {
+            expect.assertions(3);
+
+            vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+            const { logger } = silentLogger();
+            // The smoke check starts a real `wrangler dev`, which is after the gate under test.
+            const result = await runPrepareCommand({ cwd: workdir, logger, smokeLoad: false });
+            const written = parseJsonc(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")) as { d1_databases: { database_id: string }[] };
+
+            expect(result.error).toBeUndefined();
+            expect(result.code).toBe(0);
+            expect(written.d1_databases[0]?.database_id).toBe("0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+        });
+
+        it("is not applied to an isolated preview, whose own databases a supplied id would replace", async () => {
+            expect.assertions(2);
+
+            vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+            const { logger } = silentLogger();
+            const pipeline = await runPreDeployPipeline({ cwd: workdir, isolatedPreview: true, logger }, "deploy");
+
+            expect(pipeline.error).toContain("placeholder database_id");
+            expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toContain("<replace-with-d1-create-id>");
+        });
+
+        it("is not applied to a temporary deploy, whose Worker goes to an account that does not own the database", async () => {
+            expect.assertions(2);
+
+            vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+            const { logger } = silentLogger();
+            const pipeline = await runPreDeployPipeline({ cwd: workdir, logger, temporary: true }, "deploy");
+
+            expect(pipeline.error).toContain("Deploy without --temporary");
+            expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toContain("<replace-with-d1-create-id>");
+        });
+
+        describe("with a generated copy an earlier build left", () => {
+            const SUPPLIED = "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e";
+            const BUILT_EARLIER = "9d3e7c10-2a4b-4c8d-8e6f-0a1b2c3d4e5f";
+
+            const leaveCopy = (): string => {
+                const copy = join(workdir, "dist", "wrangler.json");
+
+                mkdirSync(join(workdir, ".wrangler", "deploy"), { recursive: true });
+                mkdirSync(join(workdir, "dist"), { recursive: true });
+                writeFileSync(join(workdir, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+                writeFileSync(copy, JSON.stringify({ d1_databases: [{ binding: "DB", database_id: BUILT_EARLIER, database_name: "x" }] }), "utf8");
+
+                return copy;
+            };
+
+            const idIn = (path: string): string | undefined =>
+                (parseJsonc(readFileSync(path, "utf8")) as { d1_databases: { database_id: string }[] }).d1_databases[0]?.database_id;
+
+            it("does not take the shell's CLOUDFLARE_ENV for the environment that copy was built for", async () => {
+                expect.assertions(2);
+
+                writeFileSync(
+                    join(workdir, "wrangler.jsonc"),
+                    PLACEHOLDER_WRANGLER.replace(
+                        '"d1_databases": [',
+                        '"env": { "staging": { "d1_databases": [{ "binding": "DB", "database_name": "x-staging", "database_id": "<replace-with-d1-create-id>" }] } },\n    "d1_databases": [',
+                    ),
+                    "utf8",
+                );
+                vi.stubEnv("LUNORA_D1_ID_DB", SUPPLIED);
+                vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+                const copy = leaveCopy();
+                const { logger } = silentLogger();
+
+                // `--prebuilt --env staging`: no build ran here, so the copy's own environment is unknown even though the shell says staging.
+                await runPreDeployPipeline({ cwd: workdir, env: "staging", logger }, "deploy");
+
+                expect(idIn(copy)).toBe(BUILT_EARLIER);
+                expect(
+                    (parseJsonc(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")) as { env: { staging: { d1_databases: { database_id: string }[] } } }).env
+                        .staging.d1_databases[0]?.database_id,
+                ).toBe(SUPPLIED);
+            });
+
+            it("writes the copy a dry-run build made, which `deploy --prebuilt` then ships", async () => {
+                expect.assertions(1);
+
+                vi.stubEnv("LUNORA_D1_ID_DB", SUPPLIED);
+
+                const copy = leaveCopy();
+                const { logger } = silentLogger();
+
+                await runPreDeployPipeline({ clientBuilt: true, cwd: workdir, dryRun: true, logger }, "deploy");
+
+                expect(idIn(copy)).toBe(SUPPLIED);
+            });
+        });
+
+        it("does not count a variable that is itself a stand-in, and names the variable in the refusal", async () => {
+            expect.assertions(4);
+
+            vi.stubEnv("LUNORA_D1_ID_DB", "<paste-the-id>");
+
+            const { logger } = silentLogger();
+            const result = await runPrepareCommand({ cwd: workdir, logger });
+
+            expect(result.code).toBe(EXIT_CODE.USAGE);
+            // The placeholder guard's wording, not the malformed-value refusal's: a stand-in is unset, not a typo.
+            expect(result.error).toContain("has a placeholder database_id");
+            expect(result.error).toContain("LUNORA_D1_ID_DB");
+            expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toContain("<replace-with-d1-create-id>");
+        });
     });
 
     it("syncs code-first cron schedules into wrangler.jsonc triggers.crons", async () => {
