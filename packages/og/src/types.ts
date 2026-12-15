@@ -15,7 +15,7 @@ export type OgNode = bigint | boolean | number | OgElement | ReadonlyArray<OgNod
 export type OgFontWeight = 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900;
 
 export interface OgFont {
-    /** TTF, OTF, WOFF or WOFF2 bytes. */
+    /** TTF, OTF or WOFF bytes. satori cannot decode WOFF2. */
     readonly data: ArrayBuffer | Uint8Array;
     readonly lang?: string;
     /** The family name the tree's `fontFamily` styles refer to. */
@@ -30,13 +30,24 @@ export interface OgImageOptions {
      * and no system font exists on workerd.
      */
     readonly fonts: ReadonlyArray<OgFont>;
-    /** @default 630 */
+
+    /**
+     * Whole pixels; `width * height` may be at most 4,000,000.
+     * @default 630
+     */
     readonly height?: number;
-    /** @default 1200 */
+
+    /**
+     * Whole pixels; `width * height` may be at most 4,000,000.
+     * @default 1200
+     */
     readonly width?: number;
 }
 
 export interface OgImageResponseOptions extends OgImageOptions {
-    /** Merged over the defaults, so a `cache-control` here replaces the default one. */
+    /**
+     * Merged over the defaults, so a `cache-control` here replaces the default `no-store`. Set a public policy
+     * only for a card that is the same for every visitor.
+     */
     readonly headers?: HeadersInit;
 }

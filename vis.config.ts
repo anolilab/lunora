@@ -112,7 +112,9 @@ export default defineConfig({
             // (the playground's `lunora/_generated` is gitignored, so a fresh CI
             // checkout has none of it until codegen runs). Same reason as lint:eslint.
             dependsOn: ["codegen", "^build"],
-            inputs: ["testing", "^production", "{projectRoot}/vite.config.ts", "{projectRoot}/vitest.config.ts"],
+            // A package's vitest config picks its suites by this variable, so a node-only pass must not be
+            // replayed for a run that opts in to the workerd projects.
+            inputs: ["testing", "^production", "{projectRoot}/vite.config.ts", "{projectRoot}/vitest.config.ts", "env://LUNORA_WORKERD_TESTS"],
         },
         "test:coverage": {
             cache: true,

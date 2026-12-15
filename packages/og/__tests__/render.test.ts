@@ -1,10 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { OgFont, OgNode } from "../src/node";
 import { ogImageResponse, renderOgImage } from "../src/node";
+import type { WasmSources } from "../src/render";
+import { createRenderer } from "../src/render";
 import { countLightPixels, decodePng, isPng, pixelAt } from "./png";
 
 const require = createRequire(import.meta.url);
@@ -59,10 +61,51 @@ describe(renderOgImage, () => {
 
         expect(countLightPixels(decoded)).toBeGreaterThan(500);
     });
+
+    it.each([
+        [0, 630],
+        [1200, -1],
+        [1200.5, 630],
+        [Number.NaN, 630],
+        [1200, Number.POSITIVE_INFINITY],
+    ])("rejects a %sx%s card", async (width, height) => {
+        expect.assertions(1);
+
+        await expect(renderOgImage(box("#000000"), { fonts: [], height, width })).rejects.toThrow(RangeError);
+    });
+
+    it("rejects a card one row over the pixel limit without loading either engine", async () => {
+        expect.assertions(2);
+
+        // A fresh renderer: the shared one is already warm, so it could not show the engines staying unloaded.
+        const loadWasm = vi.fn<() => Promise<WasmSources>>();
+        const cold = createRenderer(loadWasm);
+
+        await expect(cold.renderOgImage(box("#000000"), { fonts: [], height: 2001, width: 2000 })).rejects.toThrow("over the limit of 4000000 pixels");
+        expect(loadWasm).not.toHaveBeenCalled();
+    });
+
+    it("renders a card of exactly the pixel limit", async () => {
+        expect.assertions(2);
+
+        const decoded = await decodePng(await renderOgImage(box("#000000"), { fonts: [], height: 2000, width: 2000 }));
+
+        expect(decoded.width).toBe(2000);
+        expect(decoded.height).toBe(2000);
+    });
+
+    it("renders a 2x card", async () => {
+        expect.assertions(2);
+
+        const decoded = await decodePng(await renderOgImage(box("#000000"), { fonts: [], height: 1260, width: 2400 }));
+
+        expect(decoded.width).toBe(2400);
+        expect(decoded.height).toBe(1260);
+    });
 });
 
 describe(ogImageResponse, () => {
-    it("answers with the PNG, its content type and a cache policy", async () => {
+    it("answers with the PNG, its content type and no-store", async () => {
         expect.assertions(4);
 
         const element = box("#31daed");
@@ -71,7 +114,7 @@ describe(ogImageResponse, () => {
 
         expect(response.status).toBe(200);
         expect(response.headers.get("content-type")).toBe("image/png");
-        expect(response.headers.get("cache-control")).toBe("public, max-age=86400, stale-while-revalidate=604800");
+        expect(response.headers.get("cache-control")).toBe("no-store");
         expect(body).toStrictEqual(await renderOgImage(element, { fonts: [], height: 50, width: 50 }));
     });
 
@@ -80,12 +123,12 @@ describe(ogImageResponse, () => {
 
         const response = await ogImageResponse(box("#ed5aa3"), {
             fonts: [],
-            headers: { "cache-control": "no-store", "x-card": "post" },
+            headers: { "cache-control": "public, max-age=60", "x-card": "post" },
             height: 20,
             width: 20,
         });
 
-        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(response.headers.get("cache-control")).toBe("public, max-age=60");
         expect(response.headers.get("x-card")).toBe("post");
         expect(response.headers.get("content-type")).toBe("image/png");
     });
