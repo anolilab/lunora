@@ -2,6 +2,8 @@ import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { BUILT_IN_AUTH_EMAIL_LOCALIZATIONS, createAuthEmails, DEFAULT_AUTH_EMAIL_LOCALIZATION } from "../src/auth-emails";
+import type { MailboxSink } from "../src/capture-transport";
+import { createCaptureTransport } from "../src/capture-transport";
 import createMailer from "../src/create-mailer";
 import type { PreparedEmail } from "../src/localize";
 import type { MailTransport, QueueLike, SendOptions, SendPayload, TemplateSendOptions } from "../src/types";
@@ -190,5 +192,31 @@ describe("a template send's guards", () => {
         await expect(mailer.send({ template: textOnly(""), to: "ada@x.dev" })).rejects.toThrow("non-empty `subject`");
         await expect(mailer.queue({ template: textOnly(""), to: "ada@x.dev" })).rejects.toThrow("non-empty `subject`");
         expect([sent, enqueue.mock.calls]).toStrictEqual([[], []]);
+    });
+
+    it("leaves a plain send's empty subject to a custom transport, on send and on queue", async () => {
+        expect.assertions(2);
+
+        const { sent, transport } = capture();
+        const enqueue = vi.fn<QueueLike["send"]>(async () => undefined);
+        const mailer = createMailer({ from: "noreply@x.test", queue: { send: enqueue }, transport });
+
+        await mailer.send({ subject: "", text: "Hi", to: "ada@x.dev" });
+        await mailer.queue({ subject: "", text: "Hi", to: "ada@x.dev" });
+
+        expect(sent.map(({ subject }) => subject)).toStrictEqual([""]);
+        expect(enqueue).toHaveBeenCalledTimes(1);
+    });
+
+    it("still refuses a plain empty subject on the dev capture transport, which stands in for a provider", async () => {
+        expect.assertions(2);
+
+        const record = vi.fn<MailboxSink["record"]>(async () => {
+            return { id: "id" };
+        });
+        const mailer = createMailer({ from: "noreply@x.test", transport: createCaptureTransport({ record }) });
+
+        await expect(mailer.send({ subject: "", text: "Hi", to: "ada@x.dev" })).rejects.toThrow("non-empty `subject`");
+        expect(record).not.toHaveBeenCalled();
     });
 });

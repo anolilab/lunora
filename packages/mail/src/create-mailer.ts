@@ -34,6 +34,11 @@ const fromTemplate = async (options: SendOptions | TemplateSendOptions): Promise
 
     const rendered = await template.render({ locale });
 
+    // Whatever the transport takes, a template that renders no subject is broken, so refuse it before it is sent or queued.
+    if (rendered.subject === "") {
+        throw new MailSendError({ message: "@lunora/mail: a message needs a non-empty `subject`", retryable: false });
+    }
+
     return { ...addressing, html: rendered.html, subject: rendered.subject, text: rendered.text };
 };
 
@@ -155,8 +160,9 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         // fields get. Validated here so both send() and queue() are covered.
         assertSafeHeaderValue("subject", options_.subject);
 
-        // Both providers refuse an empty subject, so refuse it here too, before dev capture or a queue accepts it.
-        if (options_.subject === "") {
+        // Both providers refuse an empty subject, so refuse it here too, before dev capture or a queue accepts it. A
+        // custom transport decides for itself.
+        if (options_.subject === "" && (options.transport === undefined || isCaptureTransport(transport))) {
             throw new MailSendError({ message: "@lunora/mail: a message needs a non-empty `subject`", retryable: false });
         }
 
