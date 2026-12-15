@@ -1288,7 +1288,9 @@ module Lunora
             @mutex.synchronize do
               # Unless the interrupt landed once another thread's drain had queued the replay: sending
               # or restoring it is that drain's job, and its freeze holds until then.
-              restore_unsent_resubscribe(id, entry, was_poisoned, generation) unless @queued_replays.delete(frame)
+              # Or a frame of the old stream was dropped while the replay was held (see +dispatch+).
+              dropped = @paced_resends[id]&.first.equal?(frame) && @paced_resends[id][1]
+              restore_unsent_resubscribe(id, entry, was_poisoned || dropped, generation) unless @queued_replays.delete(frame)
               stop_resubscribe_pump(generation)
               pumping = false
             end
@@ -1452,7 +1454,13 @@ module Lunora
       @pending_retries.delete(frame["id"]) if kind == "ack"
       # A frame of the old stream, handled while the query's replay waits behind an owed write: applied,
       # it would move the base and cursor past the position the replay was built to resume from.
-      return kind if HELD_REPLAY_FRAMES.include?(kind) && @unsent_replays.include?(frame["id"])
+      if HELD_REPLAY_FRAMES.include?(kind) && @unsent_replays.include?(frame["id"])
+        # Dropped, it is a change the query lacks: a replay that then fails leaves it frozen, as one
+        # poisoned before, so a later frame cannot move the cursor past the gap.
+        paced = @paced_resends[frame["id"]]
+        paced[1] = true if paced
+        return kind
+      end
 
       case kind
       when "ack" then kind

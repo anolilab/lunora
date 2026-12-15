@@ -992,6 +992,61 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         replays = [frame for frame in written if frame["type"] == "subscribe"]
         self.assertEqual(replays[1], replays[0], "the next replay resumes from the same cursor")
 
+    def test_a_replay_that_raises_after_an_old_stream_frame_was_dropped_keeps_its_query_frozen(self):
+        written: list = []
+        armed = False
+        sub_id = None
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if armed and frame == build_whisper_unsubscribe_frame("cursors"):
+                # Dropped: the replay waits behind this leave.
+                client.handle_frame({"cursor": 7, "delta": ["older"], "id": sub_id, "type": "delta"})
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(frame["id"] for frame in written if frame["type"] == "subscribe")
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+        self._raise_once(client, written, lambda frame: frame["type"] == "subscribe")
+        del written[:]
+        armed = True
+
+        with self.assertRaises(OSError):
+            client.resend_subscriptions()
+        armed = False
+        client.handle_frame({"cursor": 10, "id": sub_id, "type": "settled"})
+        client.resend_subscriptions()
+
+        replays = [frame for frame in written if frame["type"] == "subscribe"]
+        self.assertEqual(replays[1]["query"]["sinceSeq"], 5, "the next replay resumes before the dropped change")
+
+    def test_a_queued_replay_that_raises_after_an_old_stream_frame_was_dropped_keeps_its_query_frozen(self):
+        written: list = []
+        armed = False
+        sub_id = None
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if armed and frame == build_whisper_unsubscribe_frame("cursors"):
+                client.resend_subscriptions()
+                # Dropped: the replay is queued behind this leave.
+                client.handle_frame({"cursor": 7, "delta": ["older"], "id": sub_id, "type": "delta"})
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(frame["id"] for frame in written if frame["type"] == "subscribe")
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+        self._raise_once(client, written, lambda frame: frame["type"] == "subscribe")
+        armed = True
+
+        client.whisper("typing", "hi")
+        armed = False
+        client.handle_frame({"cursor": 10, "id": sub_id, "type": "settled"})
+        deadline = client.next_subscription_retry_at()
+        del written[:]
+        client.retry_due_subscriptions(deadline)
+
+        replay = next(frame for frame in written if frame["type"] == "subscribe")
+        self.assertEqual(replay["query"]["sinceSeq"], 5, "the next replay resumes before the dropped change")
+
     def test_old_stream_frames_leave_a_replay_held_behind_an_owed_leave_alone(self):
         written: list = []
         seen: list = []

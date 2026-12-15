@@ -1065,7 +1065,10 @@ class LunoraClient {
           sender(item.frame);
         } on Object {
           if (!_closed && generation == _attachGeneration) {
-            if (item.wasPoisoned) {
+            final paced = _pacedResends[item.id];
+
+            // Or a frame of the old stream was dropped while the replay was held (see handleFrame).
+            if (item.wasPoisoned || (paced != null && identical(paced.frame, item.frame) && paced.wasPoisoned)) {
               item.entry.poisoned = true;
             }
 
@@ -2040,6 +2043,14 @@ class LunoraClient {
     // A frame of the old stream, handled while the query's replay waits behind an owed write: applied,
     // it would move the base and cursor past the position the replay was built to resume from.
     if (_unsentReplays.contains(id) && (kind == 'data' || kind == 'delta' || kind == 'resume' || kind == 'settled')) {
+      // Dropped, it is a change the query lacks: a replay that then fails leaves it frozen, as one
+      // poisoned before, so a later frame cannot move the cursor past the gap.
+      final paced = _pacedResends[id];
+
+      if (paced != null) {
+        _pacedResends[id!] = (frame: paced.frame, wasPoisoned: true);
+      }
+
       return kind;
     }
 

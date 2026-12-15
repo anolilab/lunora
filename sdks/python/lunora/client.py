@@ -1911,8 +1911,10 @@ class LunoraClient:
                 sent += 1
         except BaseException as error:
             with self._lock:
-                for unsent, _frame, was_poisoned in batch[sent:]:
-                    if was_poisoned:
+                for unsent, frame, was_poisoned in batch[sent:]:
+                    paced = self._paced_resends.get(unsent.id)
+                    # Or a frame of the old stream was dropped while the replay was held (see handle_frame).
+                    if was_poisoned or (paced is not None and paced[0] is frame and paced[1]):
                         unsent.poisoned = True
                 # Still this socket's: the unsent ones go back to the front of the line and give up
                 # their slots, or nothing would ever send them on a socket that stays open.
@@ -2107,6 +2109,11 @@ class LunoraClient:
         if kind in ("data", "delta", "resume", "settled") and frame_id in self._unsent_replays:
             # A frame of the old stream, handled while the query's replay waits behind an owed write:
             # applied, it would move the base and cursor past the position the replay resumes from.
+            # Dropped, it is a change the query lacks: a replay that then fails leaves it frozen, as
+            # one poisoned before, so a later frame cannot move the cursor past the gap.
+            paced = self._paced_resends.get(frame_id)
+            if paced is not None:
+                self._paced_resends[frame_id] = (paced[0], True)
             return {"kind": "ignored", "type": kind}
 
         if kind in ("data", "delta"):

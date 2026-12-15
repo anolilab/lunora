@@ -901,6 +901,70 @@ class TestSocketSession < Minitest::Test
     assert_equal replays[0], replays[1], "the next replay resumes from the same cursor"
   end
 
+  def test_a_replay_that_raises_after_an_old_stream_frame_was_dropped_keeps_its_query_frozen
+    written = []
+    armed = false
+    raised = false
+    id = nil
+    client = owing_client(written, leave_failures: 2, on_write: lambda do |owner, frame|
+      next unless armed
+
+      if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+        # Dropped: the replay waits behind this leave.
+        owner.handle_frame(JSON.generate({ "cursor" => 7, "delta" => ["older"], "id" => id, "type" => "delta" }))
+      elsif frame["type"] == "subscribe" && !raised
+        raised = true
+        raise IOError, "subscribe failed"
+      end
+    end)
+    client.subscribe("messages:list", {}, ->(_value) {})
+    id = written.find { |frame| frame["type"] == "subscribe" }["id"]
+    client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
+    written.clear
+    armed = true
+
+    assert_raises(IOError) { client.resend_subscriptions }
+    armed = false
+    client.handle_frame(JSON.generate({ "cursor" => 10, "id" => id, "type" => "settled" }))
+    client.resend_subscriptions
+
+    replays = written.select { |frame| frame["type"] == "subscribe" }
+    assert_equal 5, replays[1]["query"]["sinceSeq"], "the next replay resumes before the dropped change"
+  end
+
+  def test_a_queued_replay_that_raises_after_an_old_stream_frame_was_dropped_keeps_its_query_frozen
+    written = []
+    armed = false
+    raised = false
+    id = nil
+    client = owing_client(written, leave_failures: 2, on_write: lambda do |owner, frame|
+      next unless armed
+
+      if frame == Lunora.build_whisper_unsubscribe_frame("cursors")
+        owner.resend_subscriptions
+        # Dropped: the replay is queued behind this leave.
+        owner.handle_frame(JSON.generate({ "cursor" => 7, "delta" => ["older"], "id" => id, "type" => "delta" }))
+      elsif frame["type"] == "subscribe" && !raised
+        raised = true
+        raise IOError, "subscribe failed"
+      end
+    end)
+    client.subscribe("messages:list", {}, ->(_value) {})
+    id = written.find { |frame| frame["type"] == "subscribe" }["id"]
+    client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
+    armed = true
+
+    client.whisper("typing", "hi")
+    armed = false
+    client.handle_frame(JSON.generate({ "cursor" => 10, "id" => id, "type" => "settled" }))
+    deadline = client.next_subscription_retry_at
+    written.clear
+    client.retry_due_subscriptions(deadline)
+
+    replay = written.find { |frame| frame["type"] == "subscribe" }
+    assert_equal 5, replay["query"]["sinceSeq"], "the next replay resumes before the dropped change"
+  end
+
   def test_old_stream_frames_leave_a_replay_held_behind_an_owed_leave_alone
     written = []
     seen = []
