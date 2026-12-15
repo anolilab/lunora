@@ -60,9 +60,24 @@ interface EmittedBindingManifest extends BindingManifest {
 
 /** The names the deploy gate requires on the target, so the manifest and the gate cannot disagree about what a Worker needs. */
 const requiredSecretNames = async (projectRoot: string): Promise<string[]> => {
-    const { fromApp, fromPackages, suppliedByVars } = await resolveRequiredSecretKeys(projectRoot, undefined);
+    const { fromApp, fromPackages, suppliedByVars } = await resolveRequiredSecretKeys(projectRoot, undefined, undefined, true);
 
     return [...new Set([...fromPackages, ...fromApp])].filter((key) => !suppliedByVars.has(key)).toSorted((a, b) => a.localeCompare(b));
+};
+
+/** The manifest's secret names, or why they could not be worked out. A scan that failed is an error, never a shorter list. */
+type ManifestSecrets = { error: string } | { secrets: string[] };
+
+/**
+ * Worked out apart from writing the file for a caller that has to scan before it releases the scan, and writes later.
+ * The default write `lunora dev` makes unasked skips on an error, so a project it cannot scan never stops the dev server.
+ */
+const resolveManifestSecrets = async (projectRoot: string): Promise<ManifestSecrets> => {
+    try {
+        return { secrets: await requiredSecretNames(projectRoot) };
+    } catch (error) {
+        return { error: `could not work out which secrets the app needs: ${error instanceof Error ? error.message : String(error)}` };
+    }
 };
 
 /**
@@ -88,19 +103,16 @@ const deriveWranglerManifest = (projectRoot: string): { error?: string; manifest
 };
 
 /** The manifest every writer and `lunora info --bindings` emit: the wrangler config's requirements plus the secrets the code needs. */
-const deriveBindingManifest = async (projectRoot: string): Promise<{ error?: string; manifest?: EmittedBindingManifest }> => {
+const deriveBindingManifest = async (projectRoot: string, known?: ManifestSecrets): Promise<{ error?: string; manifest?: EmittedBindingManifest }> => {
     const { error, manifest } = deriveWranglerManifest(projectRoot);
 
     if (manifest === undefined) {
         return { error };
     }
 
-    // The default write `lunora dev` makes unasked skips on an error, so a project it cannot scan never stops the dev server.
-    try {
-        return { manifest: { ...manifest, secrets: await requiredSecretNames(projectRoot) } };
-    } catch (secretsError) {
-        return { error: `could not work out which secrets the app needs: ${secretsError instanceof Error ? secretsError.message : String(secretsError)}` };
-    }
+    const resolved = known ?? (await resolveManifestSecrets(projectRoot));
+
+    return "error" in resolved ? { error: resolved.error } : { manifest: { ...manifest, secrets: resolved.secrets } };
 };
 
 /**
@@ -120,9 +132,12 @@ const writeBindingManifestFile = async (options: {
      * in the user's config, not a gap in the manifest.
      */
     quiet?: boolean;
+
+    /** The secret names, when the caller worked them out ahead of the write. Otherwise they are worked out here. */
+    secrets?: ManifestSecrets;
 }): Promise<{ error?: string }> => {
-    const { destination, dev, logger, projectRoot, quiet = false } = options;
-    const derived = await deriveBindingManifest(projectRoot);
+    const { destination, dev, logger, projectRoot, quiet = false, secrets } = options;
+    const derived = await deriveBindingManifest(projectRoot, secrets);
 
     if (derived.manifest === undefined) {
         return { error: derived.error };
@@ -160,5 +175,5 @@ const writeBindingManifestFile = async (options: {
     return {};
 };
 
-export type { EmittedBindingManifest };
-export { deriveBindingManifest, deriveWranglerManifest, writeBindingManifestFile };
+export type { EmittedBindingManifest, ManifestSecrets };
+export { deriveBindingManifest, deriveWranglerManifest, resolveManifestSecrets, writeBindingManifestFile };

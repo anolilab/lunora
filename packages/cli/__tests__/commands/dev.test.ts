@@ -22,11 +22,21 @@ let contendNextClaim: true | undefined;
 /** The order of the start steps a test watches: the binding-scan release and the codegen watcher. */
 const startSteps: string[] = [];
 
+/** Set by a test that watches binding scans; every other test keeps `startSteps` to the two steps it names. */
+let trackScans: true | undefined;
+
 vi.mock(import("@lunora/config"), async (importOriginal) => {
     const actual = await importOriginal();
 
     return {
         ...actual,
+        inferLunoraBindings: (...arguments_: Parameters<typeof actual.inferLunoraBindings>) => {
+            if (trackScans === true) {
+                startSteps.push("scan bindings");
+            }
+
+            return actual.inferLunoraBindings(...arguments_);
+        },
         releaseBindingScan: () => {
             startSteps.push("release binding scan");
             actual.releaseBindingScan();
@@ -1998,6 +2008,46 @@ describe("lunora dev", () => {
             // Named, not inlined: the manifest is written before readiness is
             // known, so it points at the record that carries it.
             expect(manifest.dev?.statusFile).toContain("dev.json");
+        });
+
+        it("scans the bindings for its secrets before the scan is released, not after the watcher started", async () => {
+            expect.assertions(3);
+
+            // The secret list is one more binding scan. Made after the release, its parse would stay in the same process as the
+            // watcher's codegen program, the overlap the release exists to avoid.
+            writeFileSync(join(workdir, "wrangler.jsonc"), JSON.stringify({ compatibility_date: "2026-01-01", main: "src/index.ts", name: "app" }), "utf8");
+
+            const destination = join(workdir, "dev-manifest.json");
+
+            startSteps.length = 0;
+            trackScans = true;
+
+            try {
+                const result = await runDevCommand({
+                    cwd: workdir,
+                    emitBindings: destination,
+                    findFreePort: async () => 8787,
+                    logger: silentLogger(),
+                    startCodegen: () => {
+                        startSteps.push("start codegen watcher");
+
+                        return { close: async () => {}, ready: Promise.resolve(), generation: idleGeneration, watchAvailable: true };
+                    },
+                    startWorker: () => {
+                        return { exited: Promise.resolve(0), kill: () => {} };
+                    },
+                    studio: false,
+                });
+
+                expect(result.code).toBe(0);
+            } finally {
+                trackScans = undefined;
+            }
+
+            const afterRelease = startSteps.slice(startSteps.indexOf("release binding scan"));
+
+            expect(afterRelease).toStrictEqual(["release binding scan", "start codegen watcher"]);
+            expect(JSON.parse(readFileSync(destination, "utf8"))).toHaveProperty("secrets");
         });
 
         it("omits the origin on the vite flavor rather than publishing a guess", async () => {

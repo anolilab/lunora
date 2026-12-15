@@ -86,23 +86,33 @@ const warnDevVariablesNotPushed = (cwd: string, logger: Logger, driver: DeployDr
     );
 };
 
+/** The packages whose secrets the project's code implies. A failed scan yields none (the gate's fallback), or throws when `strict`. */
+const packageSecretSources = async (cwd: string, cache: DiscoveryCache | undefined, strict: boolean): Promise<ReadonlyArray<string>> => {
+    try {
+        return secretSourcesFromBindings(await inferLunoraBindings({ cache, projectRoot: cwd, schemaDir: resolveSchemaDirectory(cwd) }));
+    } catch (error) {
+        if (strict) {
+            throw error;
+        }
+
+        // Scan failure → fall back to the core secrets + whatever is declared locally.
+        return [];
+    }
+};
+
 /**
  * The secret keys this project requires on the deployed worker, by source: its packages', and the secret-typed local vars.
  * A named `environment` reads its own `.dev.vars.<name>` as well as the bare file, since `env set --env` declares keys there.
+ * A scan that fails falls back to the app's own declarations, which is right for a gate that must not die on a project it cannot read;
+ * `strict` rethrows it instead, for a document that would otherwise hand a deployer a list with the packages' secrets silently missing.
  */
 const resolveRequiredSecretKeys = async (
     cwd: string,
     cache: DiscoveryCache | undefined,
     environment?: string,
+    strict = false,
 ): Promise<{ fromApp: string[]; fromLocal: string[]; fromPackages: string[]; mintableKeys: ReadonlySet<string>; suppliedByVars: ReadonlySet<string> }> => {
-    let packages: ReadonlyArray<string> = [];
-
-    try {
-        packages = secretSourcesFromBindings(await inferLunoraBindings({ cache, projectRoot: cwd, schemaDir: resolveSchemaDirectory(cwd) }));
-    } catch {
-        // Scan failure → fall back to the core secrets + whatever is declared locally.
-    }
-
+    const packages = await packageSecretSources(cwd, cache, strict);
     const declared = readAppSecretDeclarations({ environment, projectRoot: cwd });
     // A development-only key (the dev payment provider's) lives in `.dev.vars`; a deployed worker never reads it. An optional key is
     // one the app says it does not need, which is how an app that reads a package's secret under another name drops the package's.
