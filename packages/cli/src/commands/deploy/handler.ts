@@ -826,6 +826,22 @@ const rowReaders = (
     command === "deploy" ? { checkStoredRows: storedRowChecker(cwd, options, codegen), countExpiringRows: expiringRowCounter(cwd, options) } : {};
 
 /**
+ * The D1 ids the environment supplies, written into the project's config and, when a client build left one, its generated copy.
+ * The copy was built for `clientBuildEnvironment`, or for `CLOUDFLARE_ENV` when this deploy ran no build of its own.
+ */
+const applyPipelineD1Ids = (cwd: string, options: DeployCommandOptions, command: PreDeployCommand): string | undefined => {
+    const built = options.clientBuildEnvironment ?? process.env["CLOUDFLARE_ENV"];
+
+    return applySuppliedD1Ids({
+        command,
+        cwd,
+        generated: { built: built === "" ? undefined : built },
+        logger: options.logger,
+        wranglerEnvironment: options.env,
+    });
+};
+
+/**
  * Everything both `lunora prepare` and `lunora deploy` must do before anything
  * ships: resolve the target, run codegen (with its post-hook, platform
  * diagnostics and ERROR-advisory gate), gate on schema drift, provision the
@@ -849,23 +865,6 @@ const rowReaders = (
  * the line between the two commands: `prepare` answers "would this deploy?"
  * without pushing an image or a bundle.
  */
-
-/**
- * The D1 ids the environment supplies, written into the project's config and, when a client build left one, its generated copy.
- * The copy was built for `clientBuildEnvironment`, or for `CLOUDFLARE_ENV` when this deploy ran no build of its own.
- */
-const applyPipelineD1Ids = (cwd: string, options: DeployCommandOptions, command: PreDeployCommand): string | undefined => {
-    const built = options.clientBuildEnvironment ?? process.env["CLOUDFLARE_ENV"];
-
-    return applySuppliedD1Ids({
-        command,
-        cwd,
-        generated: { built: built === "" ? undefined : built },
-        logger: options.logger,
-        wranglerEnvironment: options.env,
-    });
-};
-
 const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreDeployCommand): Promise<PreDeployPipelineResult> => {
     const cwd = options.cwd ?? process.cwd();
     const interactive = isInteractive(options);
