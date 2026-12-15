@@ -10,7 +10,8 @@
  * Every command that decides what a deployment needs (`deploy`'s secrets gate, `env diff|push|doctor`, `doctor`) reads them
  * through here, so they cannot disagree about which keys count.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 import { readProjectEnvOptional } from "@lunora/codegen";
 
@@ -47,6 +48,30 @@ const suppliesPlainValue = (name: string, value: unknown, credentials: ReadonlyS
     return typeof value !== "string" || !isPlaceholderValue(value);
 };
 
+/**
+ * The config wrangler deploys. A framework build leaves a redirect at `.wrangler/deploy/config.json` to the generated config it wrote,
+ * and wrangler follows it, so the source config is not what a deploy ships: a `vars` entry added to the source after the build is not
+ * in the Worker. With no readable redirect, the source is what it deploys.
+ */
+const deployedWranglerPath = (projectRoot: string, wranglerPath: string): { path: string; resolved: boolean } => {
+    try {
+        const redirect = join(projectRoot, ".wrangler", "deploy", "config.json");
+        const { configPath } = readWranglerJsonc<{ configPath?: unknown }>(redirect).parsed ?? {};
+
+        if (typeof configPath === "string") {
+            const copy = resolve(projectRoot, ".wrangler", "deploy", configPath);
+
+            if (existsSync(copy)) {
+                return { path: copy, resolved: true };
+            }
+        }
+    } catch {
+        // No build has run, or the redirect cannot be read: wrangler deploys the source config.
+    }
+
+    return { path: wranglerPath, resolved: false };
+};
+
 /** What the active wrangler scope declares: the `secrets.required` names (non-empty strings only) and the names of its `vars`. */
 const readWranglerScope = (projectRoot: string, environment: string | undefined, credentials: ReadonlySet<string>): { required: string[]; vars: string[] } => {
     const wranglerPath = findWranglerFile(projectRoot);
@@ -55,16 +80,18 @@ const readWranglerScope = (projectRoot: string, environment: string | undefined,
         return { required: [], vars: [] };
     }
 
+    const deployed = deployedWranglerPath(projectRoot, wranglerPath);
     let parsed: ReturnType<typeof readWranglerJsonc<LocalWorkerEnvOptions["config"]>>["parsed"];
 
     try {
-        ({ parsed } = readWranglerJsonc<LocalWorkerEnvOptions["config"]>(wranglerPath));
+        ({ parsed } = readWranglerJsonc<LocalWorkerEnvOptions["config"]>(deployed.path));
     } catch {
         // A config that cannot be read is the validator's to report; the gate falls back to the package-derived keys.
         return { required: [], vars: [] };
     }
 
-    const scope = activeScope(parsed, environment);
+    // A generated copy is already resolved for the one environment it was built for: its top level is that environment's scope.
+    const scope = activeScope(parsed, deployed.resolved ? undefined : environment);
     const { required } = scope.secrets ?? {};
 
     return {

@@ -1299,6 +1299,37 @@ describe("lunora preview", { timeout: 120_000 }, () => {
             expect(account.calls).toHaveLength(0);
         });
 
+        // A secret named `__proto__` is supplied like any other: a plain object would take its assignment as the prototype, not a key.
+        it("carries a supplied secret named __proto__ into the deploy as its own key", async () => {
+            expect.assertions(2);
+
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                PRODUCTION_WRANGLER.replace(`"vars":`, `"secrets": { "required": ["__proto__"] },\n    "vars":`),
+                "utf8",
+            );
+
+            const account = fakeAccount();
+            const { deploys, spawner } = wranglerAt(workdir, account.workers);
+            const { logger } = silentLogger();
+
+            const result = await runPreviewCommand({
+                adminFetch: adminRecorder().fetch,
+                cwd: workdir,
+                environment: { ...CREDENTIALS, ...(JSON.parse('{"__proto__":"proto-value"}') as Record<string, string>) },
+                fetch: account.fetch,
+                healthFetch: healthy,
+                logger,
+                name: "42",
+                secrets: ["__proto__"],
+                spawner,
+                subcommand: "deploy",
+            });
+
+            expect(result.error).toBeUndefined();
+            expect(Object.getOwnPropertyDescriptor(deploys[0]?.secrets, "__proto__")?.value).toBe("proto-value");
+        });
+
         it("mints a mintable secret the project declares locally, but never a provider key", async () => {
             expect.assertions(2);
 
@@ -3503,6 +3534,42 @@ describe("lunora preview", { timeout: 120_000 }, () => {
                 expect(result.code).not.toBe(0);
                 expect(result.error).toMatch(/production/u);
                 expect(changes(account, "DELETE")).toHaveLength(0);
+            });
+
+            // The head's environment names its own account: its cleanup looks there, not in the account the checkout's environment names.
+            it("looks in the account the head's own environment names, not the checkout's", async () => {
+                expect.assertions(1);
+
+                writeFileSync(
+                    join(workdir, "wrangler.jsonc"),
+                    PRODUCTION_WRANGLER.replace('"staging": {', '"staging": {\n            "account_id": "acct-base-staging",'),
+                    "utf8",
+                );
+
+                const accounts = new Set<string>();
+                const account = fakeAccount();
+                const spying = (async (input: RequestInfo | URL, init?: RequestInit) => {
+                    accounts.add(/\/accounts\/([^/]+)/u.exec(new URL(input as string).pathname)?.[1] ?? "");
+
+                    return account.fetch(input, init);
+                }) as typeof globalThis.fetch;
+                const head = {
+                    "package.json": APP_MANIFEST.replace(APP_ID, HEAD_APP_ID),
+                    "wrangler.jsonc": PRODUCTION_WRANGLER.replace('"staging": {', '"staging": {\n            "account_id": "acct-head-staging",'),
+                };
+
+                await runPreviewCommand({
+                    cwd: workdir,
+                    env: "staging",
+                    environment: { CLOUDFLARE_API_TOKEN: "token", GITHUB_REPOSITORY: "acme/app" },
+                    fetch: spying,
+                    headDir: headFiles(head),
+                    logger: silentLogger().logger,
+                    name: "42",
+                    subcommand: "delete",
+                });
+
+                expect([...accounts].toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["acct-base-staging", "acct-head-staging"]);
             });
 
             it("is a delete option only", async () => {

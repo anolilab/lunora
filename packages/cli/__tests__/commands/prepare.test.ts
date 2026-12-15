@@ -301,7 +301,7 @@ describe("lunora prepare", () => {
                 (parseJsonc(readFileSync(path, "utf8")) as { d1_databases: { database_id: string }[] }).d1_databases[0]?.database_id;
 
             it("does not take the shell's CLOUDFLARE_ENV for the environment that copy was built for", async () => {
-                expect.assertions(2);
+                expect.assertions(3);
 
                 writeFileSync(
                     join(workdir, "wrangler.jsonc"),
@@ -318,13 +318,15 @@ describe("lunora prepare", () => {
                 const { logger } = silentLogger();
 
                 // `--prebuilt --env staging`: no build ran here, so the copy's own environment is unknown even though the shell says staging.
-                await runPreDeployPipeline({ cwd: workdir, env: "staging", logger }, "deploy");
+                // Wrangler deploys that copy, so the run is refused rather than shipping its id; nothing is written.
+                const result = await runPreDeployPipeline({ cwd: workdir, env: "staging", logger }, "deploy");
 
                 expect(idIn(copy)).toBe(BUILT_EARLIER);
+                expect(result.error).toMatch(/^deploy blocked: the build output .* was not made by this run/u);
                 expect(
                     (parseJsonc(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")) as { env: { staging: { d1_databases: { database_id: string }[] } } }).env
                         .staging.d1_databases[0]?.database_id,
-                ).toBe(SUPPLIED);
+                ).toBe("<replace-with-d1-create-id>");
             });
 
             it("writes the copy a dry-run build made, which `deploy --prebuilt` then ships", async () => {

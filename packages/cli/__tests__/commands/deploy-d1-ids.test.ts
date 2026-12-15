@@ -3,11 +3,39 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parse as parseJsonc } from "jsonc-parser";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { checkD1Placeholder } from "../../src/commands/deploy/checks";
 import applySuppliedD1Ids from "../../src/commands/deploy/d1-ids";
 import { d1IdVariable, suppliedD1Id } from "../../src/commands/doctor/fix";
 import type { Logger } from "../../src/util/logger";
+
+// A write to a file named `failingWrite.name` (or its temp sibling) dies part way, as a full disk does: the file it reaches is cut short and
+// the call throws. Matched on the name, as the temp file lives under the real path of the directory, which is not the path the test has.
+const failingWrite = vi.hoisted(() => {
+    return { name: undefined as string | undefined };
+});
+
+vi.mock(import("node:fs"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return {
+        ...actual,
+        writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => {
+            const [path, data, options] = args;
+
+            if (failingWrite.name === undefined || !String(path).split("/").at(-1)?.startsWith(failingWrite.name)) {
+                actual.writeFileSync(...args);
+
+                return;
+            }
+
+            actual.writeFileSync(path, typeof data === "string" ? data.slice(0, 12) : data, options);
+
+            throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        },
+    };
+});
 
 const PLACEHOLDER = "<replace-with-d1-create-id>";
 const FIRST = "11111111-1111-4111-8111-111111111111";
@@ -220,8 +248,9 @@ describe("d1 database_id supplied through the environment", () => {
         expect(idsOf(config)).toStrictEqual([FIRST]);
     });
 
-    it("leaves a generated copy an earlier build made alone when it does not say which environment it was built for", () => {
-        expect.assertions(3);
+    // Wrangler deploys this copy whatever this run does, so skipping it with a warning would ship the database it holds.
+    it("blocks a generated copy an earlier build made that does not say which environment it was built for, and leaves it alone", () => {
+        expect.assertions(4);
 
         write({
             d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }],
@@ -229,13 +258,71 @@ describe("d1 database_id supplied through the environment", () => {
         });
 
         const copy = leaveGeneratedCopy();
-        const { logger, warns } = recorder();
-
-        applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger, wranglerEnvironment: "staging" });
+        const { errors, logger, warns } = recorder();
+        const error = applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger, wranglerEnvironment: "staging" });
 
         expect(idsOf(copy)).toStrictEqual([PLACEHOLDER]);
-        expect(warns).toHaveLength(1);
-        expect(warns[0]).toContain("does not say which environment it was built for");
+        expect(error).toMatch(/^deploy blocked: the build output .* was not made by this run/u);
+        expect(errors).toStrictEqual([error]);
+        expect(warns).toStrictEqual([]);
+    });
+
+    it("leaves a copy an earlier build made alone when it already holds the supplied ids, and does not block on it", () => {
+        expect.assertions(3);
+
+        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
+
+        const copy = leaveGeneratedCopy();
+
+        writeFileSync(copy, JSON.stringify({ d1_databases: [{ binding: "DB", database_id: FIRST }] }), "utf8");
+
+        const { logger } = recorder();
+        const error = applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
+
+        expect(error).toBeUndefined();
+        expect(idsOf(copy)).toStrictEqual([FIRST]);
+        expect(idsOf(config)).toStrictEqual([FIRST]);
+    });
+
+    // `prepare` deploys nothing, so a copy a staging build left in the checkout must not stop it filling the source config.
+    it("fills the source config and leaves an earlier build's copy alone when the command is prepare", () => {
+        expect.assertions(3);
+
+        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
+
+        const copy = leaveGeneratedCopy({ definedEnvironments: ["staging"], targetEnvironment: "staging" });
+        const { errors, logger } = recorder();
+        const error = applySuppliedD1Ids({ command: "prepare", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
+
+        expect(error).toBeUndefined();
+        expect(errors).toStrictEqual([]);
+        expect([idsOf(config), idsOf(copy)]).toStrictEqual([[FIRST], [PLACEHOLDER]]);
+    });
+
+    // A redirect that leads out of the project names another project's config, which this project's build did not write.
+    it("refuses to write a copy the redirect places outside the project, even one that records this environment", () => {
+        expect.assertions(3);
+
+        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
+
+        const sibling = mkdtempSync(join(tmpdir(), "lunora-d1-sibling-"));
+
+        try {
+            const copy = join(sibling, "wrangler.json");
+
+            writeFileSync(copy, JSON.stringify({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER }], definedEnvironments: [] }), "utf8");
+            mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });
+            writeFileSync(join(root, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: copy }), "utf8");
+
+            const { logger } = recorder();
+            const error = applySuppliedD1Ids({ clientBuilt: true, command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
+
+            expect(error).toMatch(/^deploy blocked: the build output .* is outside /u);
+            expect(idsOf(copy)).toStrictEqual([PLACEHOLDER]);
+            expect(idsOf(config)).toStrictEqual([PLACEHOLDER]);
+        } finally {
+            rmSync(sibling, { force: true, recursive: true });
+        }
     });
 
     it("writes a copy an earlier build made when it records the environment being deployed", () => {
@@ -446,15 +533,38 @@ describe("d1 database_id supplied through the environment", () => {
 
         const copy = leaveGeneratedCopy();
 
+        // Already holds the supplied id: wrangler deploys it as it is, and this run changes nothing in it.
+        writeFileSync(copy, JSON.stringify({ d1_databases: [{ binding: "DB", database_id: FIRST }] }), "utf8");
         chmodSync(config, 0o444);
 
         const { logger } = recorder();
-        // Not built by this run and recording no environment: skipped, so there is nothing of this run's to put back.
         const error = applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
 
         expect(error).toMatch(/^deploy blocked: .*wrangler\.jsonc could not be updated with the D1 ids/u);
         expect(error).not.toContain("restored");
-        expect(idsOf(copy)).toStrictEqual([PLACEHOLDER]);
+        expect(idsOf(copy)).toStrictEqual([FIRST]);
+    });
+
+    it("keeps the source config whole when a write dies part way, and says so", () => {
+        expect.assertions(3);
+
+        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
+
+        const before = readFileSync(config, "utf8");
+        const { errors, logger } = recorder();
+
+        failingWrite.name = "wrangler.jsonc";
+
+        try {
+            const error = applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
+
+            expect(error).toMatch(/^deploy blocked: .*wrangler\.jsonc could not be updated with the D1 ids \(ENOSPC/u);
+        } finally {
+            failingWrite.name = undefined;
+        }
+
+        expect(readFileSync(config, "utf8")).toBe(before);
+        expect(errors).toHaveLength(1);
     });
 
     it("refuses a value that is not a UUID instead of writing it over the id the config has, without echoing it", () => {
@@ -487,5 +597,29 @@ describe("d1 database_id supplied through the environment", () => {
         expect(error).toBeUndefined();
         expect(errors).toStrictEqual([]);
         expect(idsOf(config)).toStrictEqual([FIRST, SECOND]);
+    });
+});
+
+describe("a D1 binding that has no name", () => {
+    let root: string;
+
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "lunora-d1-unnamed-"));
+    });
+
+    afterEach(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    it("is not sent to a variable that cannot fill it, since the supply step skips it", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ d1_databases: [{ database_id: PLACEHOLDER, database_name: "app" }] }), "utf8");
+
+        const { logger } = recorder();
+        const error = checkD1Placeholder(root, logger, "deploy", "cloudflare");
+
+        expect(error).toMatch(/^deploy blocked: the "<unnamed>" D1 binding has a placeholder/u);
+        expect(error).not.toContain("LUNORA_D1_ID_");
     });
 });

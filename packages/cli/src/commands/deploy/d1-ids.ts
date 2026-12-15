@@ -5,11 +5,13 @@
  * program's output. `LUNORA_D1_ID_<BINDING>` carries it into `lunora deploy` and `lunora prepare`, which write it
  * into the config wrangler reads: skipping the placeholder guard alone would let wrangler deploy the placeholder.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { accessSync, constants, readFileSync } from "node:fs";
+import { dirname, isAbsolute, relative, sep } from "node:path";
 
 import { applyModify, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import type { Logger } from "../../util/logger";
+import { writeAtomic } from "../../util/mcp-config-file";
 import { D1_ID_VARIABLE_PREFIX, d1IdFromEnvironment, d1IdVariable, isUnfinishedD1Id, suppliedD1Id } from "../doctor/fix";
 import type { PreDeployCommand } from "./checks";
 import { generatedConfigPath, sharedVariable } from "./hyperdrive";
@@ -91,8 +93,11 @@ const writeIdsInto = (configPath: string, scope: string | undefined, options: Ap
     const path = scope === undefined ? ["d1_databases"] : ["env", scope, "d1_databases"];
     const { changed, text } = withSuppliedIds(readFileSync(configPath, "utf8"), entriesIn(databases), path, environment, options.logger);
 
+    // Atomic, so a write that dies part way cannot leave the config cut short. A rename replaces a read-only file where a write
+    // refused it, so the mode is checked first to keep that refusal.
     if (changed.length > 0) {
-        writeFileSync(configPath, text, "utf8");
+        accessSync(configPath, constants.W_OK);
+        writeAtomic(configPath, text);
     }
 
     return changed;
@@ -145,11 +150,27 @@ const whyCopyCannotTakeIds = (copyPath: string, supplied: ReadonlyArray<string>,
         : `its D1 bindings ${collision.bindings.map((name) => `"${name}"`).join(" and ")} would both read ${collision.variable}. Rebuild, then deploy again.`;
 };
 
+/** Whether `path` lies strictly inside `directory`. Both are absolute, as `resolve` makes them. */
+const isWithin = (directory: string, path: string): boolean => {
+    const offset = relative(directory, path);
+
+    return offset !== "" && offset.split(sep)[0] !== ".." && !isAbsolute(offset);
+};
+
+/** Whether the copy lacks, or holds a different id for, any binding an id is supplied for. */
+const copyNeedsIds = (copyPath: string, supplied: ReadonlyArray<string>, environment: NodeJS.ProcessEnv): boolean => {
+    const held = new Map(entriesIn(readWranglerJsonc<D1Wrangler>(copyPath).parsed?.d1_databases).map(({ binding, databaseId }) => [binding, databaseId]));
+
+    return supplied.some((binding) => held.get(binding) !== suppliedD1Id(environment, binding));
+};
+
 /**
  * The copy a framework build points wrangler at is resolved for the one environment it was built for, so its array is the top-level
  * one. It is written when it records the environment being deployed, or, with no record, when this run's build made it. Never on the
  * strength of the shell's `CLOUDFLARE_ENV`, and never over a record that names another environment: wrangler refuses that copy
  * whatever built it, so writing there would only leave the other stage's database in it.
+ * A copy with no record that this run did not build is not written, but it is wrangler's deploy target whatever this run does, so it
+ * blocks the run when it holds ids other than the supplied ones. `prepare` deploys nothing, so it never touches a copy.
  * Returns the error that blocks the run: the copy wrangler deploys exists and could not take the ids. A copy it changed is recorded in
  * `undo`, read in the same step as the write so it names the file that was written and nothing else.
  */
@@ -160,6 +181,10 @@ const writeIdsIntoGenerated = (
     environment: NodeJS.ProcessEnv,
     undo: Undo[],
 ): string | undefined => {
+    if (options.command === "prepare") {
+        return undefined;
+    }
+
     const generatedPath = generatedConfigPath(configPath);
 
     if (generatedPath === undefined || generatedPath === configPath) {
@@ -171,6 +196,19 @@ const writeIdsIntoGenerated = (
     const read = Object.fromEntries(supplied.map((binding) => [d1IdVariable(binding), environment[d1IdVariable(binding)]]));
 
     try {
+        if (!copyNeedsIds(generatedPath, supplied, read)) {
+            return undefined;
+        }
+
+        // A redirect that leads out of the project points at another project's config, which this project's build did not write.
+        if (!isWithin(dirname(configPath), generatedPath)) {
+            const message = `${options.command} blocked: the build output ${generatedPath} is outside ${dirname(configPath)}, so the D1 ids are not written into another project's config. Keep the build's output directory inside the project, then ${options.command} again.`;
+
+            options.logger.error(message);
+
+            return message;
+        }
+
         const built = environmentOfCopy(generatedPath);
 
         // Wrangler refuses a copy that names another environment only when the copy names one: a default-environment copy deployed with
@@ -184,11 +222,11 @@ const writeIdsIntoGenerated = (
         }
 
         if (!built.known && options.clientBuilt !== true) {
-            options.logger.warn(
-                `the build output ${generatedPath} was not made by this run and does not say which environment it was built for, so the D1 ids were not written there. Build with CLOUDFLARE_ENV set to the environment you deploy, then deploy again.`,
-            );
+            const message = `${options.command} blocked: the build output ${generatedPath} was not made by this run and does not say which environment it was built for, so wrangler would deploy the D1 ids it holds instead of the supplied ones. Build with CLOUDFLARE_ENV set to the environment you deploy, then deploy again.`;
 
-            return undefined;
+            options.logger.error(message);
+
+            return message;
         }
 
         const unfit = whyCopyCannotTakeIds(generatedPath, supplied, read);
@@ -247,7 +285,7 @@ const writeIdsIntoSource = (
     } catch (error) {
         const restored = undo.map(({ path, text }) => {
             try {
-                writeFileSync(path, text, "utf8");
+                writeAtomic(path, text);
 
                 return `; the build output ${path} was restored`;
             } catch (restoreError) {

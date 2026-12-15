@@ -65,6 +65,22 @@ describe("readAppSecretDeclarations", () => {
         expect([...readAppSecretDeclarations({ environment: "staging", projectRoot: root }).vars]).toStrictEqual(["STAGING_URL"]);
     });
 
+    // A framework build's redirect names the config wrangler deploys: the declarations are read from that, not the source it was built from.
+    it("reads the config a build redirect points to, not the source it was built from", () => {
+        expect.assertions(2);
+
+        write("wrangler.jsonc", JSON.stringify({ name: "app", secrets: { required: ["WEBHOOK_SECRET"] }, vars: { AUTH_URL: "https://app.acme.dev" } }));
+        mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });
+        mkdirSync(join(root, "dist"), { recursive: true });
+        writeFileSync(join(root, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+        writeFileSync(join(root, "dist", "wrangler.json"), JSON.stringify({ name: "app", secrets: { required: ["PUBLIC_URL"] } }), "utf8");
+
+        const declared = readAppSecretDeclarations({ projectRoot: root });
+
+        expect(declared.required).toStrictEqual(["PUBLIC_URL"]);
+        expect(declared.vars.has("AUTH_URL")).toBe(false);
+    });
+
     // `vars` is plain text in the config, so it supplies a public setting once it has a value and never a credential.
     it("counts only a usable, non-credential var as supplied", () => {
         expect.assertions(1);

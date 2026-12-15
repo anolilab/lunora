@@ -58,9 +58,12 @@ interface EmittedBindingManifest extends BindingManifest {
     secrets: ReadonlyArray<string>;
 }
 
-/** The declared names the deploy gate requires (not the ones only a local `.dev.vars` adds), so the manifest and the gate agree on what a Worker needs. */
-const requiredSecretNames = async (projectRoot: string): Promise<string[]> => {
-    const { fromApp, fromPackages, suppliedByVars } = await resolveRequiredSecretKeys(projectRoot, undefined, undefined, true);
+/**
+ * The declared names the deploy gate requires for `environment` (not the ones only a local `.dev.vars` adds), so the manifest and the
+ * gate agree on what a Worker needs. The environment is the one wrangler deploys: its `secrets.required` and `vars` are the ones read.
+ */
+const requiredSecretNames = async (projectRoot: string, environment: string | undefined): Promise<string[]> => {
+    const { fromApp, fromPackages, suppliedByVars } = await resolveRequiredSecretKeys(projectRoot, undefined, environment, true);
 
     return [...new Set([...fromPackages, ...fromApp])].filter((key) => !suppliedByVars.has(key)).toSorted((a, b) => a.localeCompare(b));
 };
@@ -72,9 +75,9 @@ type ManifestSecrets = { error: string } | { secrets: string[] };
  * Worked out apart from writing the file for a caller that has to scan before it releases the scan, and writes later.
  * The default write `lunora dev` makes unasked skips on an error, so a project it cannot scan never stops the dev server.
  */
-const resolveManifestSecrets = async (projectRoot: string): Promise<ManifestSecrets> => {
+const resolveManifestSecrets = async (projectRoot: string, environment?: string): Promise<ManifestSecrets> => {
     try {
-        return { secrets: await requiredSecretNames(projectRoot) };
+        return { secrets: await requiredSecretNames(projectRoot, environment) };
     } catch (error) {
         return { error: `could not work out which secrets the app needs: ${error instanceof Error ? error.message : String(error)}` };
     }
@@ -103,14 +106,18 @@ const deriveWranglerManifest = (projectRoot: string): { error?: string; manifest
 };
 
 /** The manifest every writer and `lunora info --bindings` emit: the wrangler config's requirements plus the secrets the code needs. */
-const deriveBindingManifest = async (projectRoot: string, known?: ManifestSecrets): Promise<{ error?: string; manifest?: EmittedBindingManifest }> => {
+const deriveBindingManifest = async (
+    projectRoot: string,
+    known?: ManifestSecrets,
+    environment?: string,
+): Promise<{ error?: string; manifest?: EmittedBindingManifest }> => {
     const { error, manifest } = deriveWranglerManifest(projectRoot);
 
     if (manifest === undefined) {
         return { error };
     }
 
-    const resolved = known ?? (await resolveManifestSecrets(projectRoot));
+    const resolved = known ?? (await resolveManifestSecrets(projectRoot, environment));
 
     return "error" in resolved ? { error: resolved.error } : { manifest: { ...manifest, secrets: resolved.secrets } };
 };
@@ -123,6 +130,9 @@ const writeBindingManifestFile = async (options: {
     destination: string;
     /** Dev-time reachability, when `lunora dev` is the writer. */
     dev?: DevManifestSection;
+
+    /** The wrangler environment the Worker deploys as, whose secrets the document lists. Absent for the top level. */
+    environment?: string;
     logger: Logger;
     projectRoot: string;
 
@@ -136,8 +146,8 @@ const writeBindingManifestFile = async (options: {
     /** The secret names, when the caller worked them out ahead of the write. Otherwise they are worked out here. */
     secrets?: ManifestSecrets;
 }): Promise<{ error?: string }> => {
-    const { destination, dev, logger, projectRoot, quiet = false, secrets } = options;
-    const derived = await deriveBindingManifest(projectRoot, secrets);
+    const { destination, dev, environment, logger, projectRoot, quiet = false, secrets } = options;
+    const derived = await deriveBindingManifest(projectRoot, secrets, environment);
 
     if (derived.manifest === undefined) {
         return { error: derived.error };

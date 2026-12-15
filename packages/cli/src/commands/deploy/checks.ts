@@ -303,10 +303,14 @@ const checkD1Placeholder = (
     const blocked = `${command} blocked: the "${placeholder.binding ?? "<unnamed>"}" D1 binding has a placeholder database_id ("${placeholder.database_id ?? ""}")`;
     // A service's own config (`configPath`) is not filled from the environment: its database is its own, and the variable is per binding name.
     // A temporary deploy goes to an account that owns no database, so neither the variable nor a database from the regular account helps.
+    // The variable is named after the binding, so a binding without a name has none: the supply step skips such an entry too.
+    const named = placeholder.binding !== undefined && placeholder.binding !== "";
     const variable = d1IdVariable(placeholder.binding ?? "");
-    let remedy = `A temporary deploy goes to an account that owns no existing database, so ${variable} is not read for it. Deploy without --temporary to the account that owns the database.`;
+    let remedy = named
+        ? `A temporary deploy goes to an account that owns no existing database, so ${variable} is not read for it. Deploy without --temporary to the account that owns the database.`
+        : "The binding has no name, and the variable that would fill it is named after the binding. Give the binding a name in the wrangler config, then try again.";
 
-    if (temporary !== true) {
+    if (temporary !== true && named) {
         remedy =
             configPath === undefined
                 ? `Set ${variable} to the database's id (an IaC program's output works), run \`lunora doctor --fix\` to create the database, or run \`wrangler d1 create <name>\` and paste the id in yourself.`

@@ -34,8 +34,8 @@ describe("celld secrets gate", () => {
         rmSync(root, { force: true, recursive: true });
     });
 
-    const writeBuildConfig = (vars: Record<string, string>): void => {
-        writeFileSync(join(root, "dist", "server", "wrangler.json"), JSON.stringify({ main: "index.js", name: "app", vars }), "utf8");
+    const writeBuildConfig = (vars: Record<string, string>, extra: Record<string, unknown> = {}): void => {
+        writeFileSync(join(root, "dist", "server", "wrangler.json"), JSON.stringify({ main: "index.js", name: "app", vars, ...extra }), "utf8");
     };
 
     // Interactive too: nothing can supply the value to a host without a secret store.
@@ -76,7 +76,8 @@ describe("celld secrets gate", () => {
             }),
             "utf8",
         );
-        writeBuildConfig({ LUNORA_ADMIN_TOKEN: "set" });
+        // The build's own config is what celld deploys, so it is the one that names the requirement.
+        writeBuildConfig({ LUNORA_ADMIN_TOKEN: "set" }, { secrets: { required: ["WEBHOOK_SECRET"] } });
 
         const warnings: string[] = [];
 
@@ -84,6 +85,25 @@ describe("celld secrets gate", () => {
             offerMissingSecrets(root, { logger: { ...logger, warn: (message) => warnings.push(message) } }, true, resolveDeployDriver("celld")),
         ).resolves.toStrictEqual({});
         expect(warnings.join("\n")).toContain("WEBHOOK_SECRET");
+    });
+
+    // A name only the source config requires is not the deployed Worker's requirement: the build's config is what runs.
+    it("does not warn for a secrets.required name only the source config carries", async () => {
+        expect.assertions(2);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({ main: "virtual:lunora/worker", name: "app", secrets: { required: ["WEBHOOK_SECRET"] }, vars: {} }),
+            "utf8",
+        );
+        writeBuildConfig({ LUNORA_ADMIN_TOKEN: "set" });
+
+        const warnings: string[] = [];
+
+        await expect(
+            offerMissingSecrets(root, { logger: { ...logger, warn: (message) => warnings.push(message) } }, true, resolveDeployDriver("celld")),
+        ).resolves.toStrictEqual({});
+        expect(warnings.join("\n")).not.toContain("WEBHOOK_SECRET");
     });
 
     it("passes when the build's vars carry the key", async () => {
@@ -240,6 +260,56 @@ describe("secrets gate and the app's own declarations", () => {
             .filter((key) => key !== "AUTH_URL");
 
         await expect(gate(withoutAuthUrl)).resolves.toStrictEqual({ error: expect.stringContaining("AUTH_URL") });
+    });
+
+    // A key Lunora cannot mint is the operator's to set: a terminal deploy must stop on it, and not offer to mint the rest first.
+    it("refuses an interactive deploy whose target lacks a provider key, before offering to mint anything", async () => {
+        expect.assertions(3);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", secrets: { required: ["WEBHOOK_SECRET"] } }), "utf8");
+
+        let asked = 0;
+        const outcome = await gate(core, true, {
+            secretConfirm: () => {
+                asked += 1;
+
+                return Promise.resolve(true);
+            },
+        });
+
+        expect(outcome.error).toMatch(/missing required secret\(s\) on the deploy target: WEBHOOK_SECRET/u);
+        expect(outcome.error).toContain("wrangler secret put WEBHOOK_SECRET");
+        expect(asked).toBe(0);
+    });
+
+    // A framework build's redirect is what wrangler deploys, so the gate reads the config it points at, not the source it was built from.
+    const writeRedirect = (built: Record<string, unknown>): void => {
+        mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });
+        mkdirSync(join(root, "dist"), { recursive: true });
+        writeFileSync(join(root, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+        writeFileSync(join(root, "dist", "wrangler.json"), JSON.stringify({ name: "app", ...built }), "utf8");
+    };
+
+    it("does not require a secrets.required name that the built config leaves out", async () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", secrets: { required: ["WEBHOOK_SECRET"] } }), "utf8");
+        writeRedirect({});
+
+        await expect(gate(core)).resolves.toStrictEqual({});
+    });
+
+    it("does not count a var that only the source config sets as supplied to the built Worker", async () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({ name: "app", secrets: { required: ["PUBLIC_URL"] }, vars: { PUBLIC_URL: "https://app.acme.dev" } }),
+            "utf8",
+        );
+        writeRedirect({ secrets: { required: ["PUBLIC_URL"] } });
+
+        await expect(gate(core)).resolves.toStrictEqual({ error: expect.stringContaining("PUBLIC_URL") });
     });
 
     it("refuses a deploy whose target lacks a secrets.required name", async () => {

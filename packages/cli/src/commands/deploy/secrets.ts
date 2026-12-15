@@ -508,6 +508,26 @@ const unrecordableMintError = (cwd: string, environment: string | undefined, min
 };
 
 /**
+ * The abort for a deploy whose target lacks required secrets. In a terminal only the keys the operator must set are named, since the
+ * rest are minted on the re-run; otherwise every missing key is named, and the ones Lunora can mint point at a terminal.
+ */
+const missingOnTargetAbort = (
+    missing: ReadonlyArray<string>,
+    options: { environmentFlag: string; interactive: boolean; mintable: ReadonlyArray<string>; providerIssued: ReadonlyArray<string> },
+): MissingSecretsOutcome => {
+    const { environmentFlag, interactive, mintable, providerIssued } = options;
+    const named = interactive ? providerIssued : missing;
+    const fixes = [
+        ...providerIssued.map((key) => `\`wrangler secret put ${key}${environmentFlag}\``),
+        ...(interactive || mintable.length === 0
+            ? []
+            : [`for ${mintable.join(", ")}, run \`lunora deploy${environmentFlag}\` from a terminal to generate, push and record them`]),
+    ];
+
+    return { error: `missing required secret(s) on the deploy target: ${named.join(", ")}. Set them: ${fixes.join("; ")}. Then re-deploy.` };
+};
+
+/**
  * Before a live deploy, detect required secrets that are NOT yet set on the
  * target worker and resolve them. INTERACTIVE: offer to generate + push the
  * mintable secrets (`AUTH_SECRET`, `LUNORA_ADMIN_TOKEN`, …) in place and flag
@@ -561,31 +581,19 @@ const offerMissingSecrets = async (cwd: string, options: DeployCommandOptions, i
         return {};
     }
 
+    // A key Lunora cannot mint is one only the operator can set, so a deploy missing one stops in either mode: a terminal can mint the
+    // rest, but it cannot make up that one, and the Worker would start without it.
+    const providerIssued = missing.filter((key) => !mintableKeys.has(key));
+    const mintable = missing.filter((key) => mintableKeys.has(key));
+
     // No TTY to prompt on → fail fast rather than deploy a worker that will crash
     // on a missing required secret.
-    if (!interactive) {
+    if (!interactive || providerIssued.length > 0) {
         // Not `env generate --set` + `env push`: with no key named they mint every generatable secret and
         // upload the whole file, rotating the ones already live on the target. An interactive deploy mints
         // exactly the missing ones and records them.
-        const generatable = missing.filter((key) => mintableKeys.has(key));
-        const providerIssued = missing.filter((key) => !mintableKeys.has(key));
-        const fixes = [
-            ...providerIssued.map((key) => `\`wrangler secret put ${key}${environmentFlag}\``),
-            ...(generatable.length === 0
-                ? []
-                : [`for ${generatable.join(", ")}, run \`lunora deploy${environmentFlag}\` from a terminal to generate, push and record them`]),
-        ];
-
-        return {
-            error: `missing required secret(s) on the deploy target: ${missing.join(", ")}. Set them: ${fixes.join("; ")}. Then re-deploy.`,
-        };
+        return missingOnTargetAbort(missing, { environmentFlag, interactive, mintable, providerIssued });
     }
-
-    for (const key of missing.filter((name) => !mintableKeys.has(name))) {
-        logger.warn(`required secret ${key} is not set on the target — set it with: wrangler secret put ${key}${environmentFlag}`);
-    }
-
-    const mintable = missing.filter((key) => mintableKeys.has(key));
 
     if (mintable.length === 0) {
         return {};

@@ -43,9 +43,10 @@ interface DeployCommandOptions {
     clientBuildRan?: boolean;
 
     /**
-     * Set when a client build ran for this deploy, whatever the environment: unlike `clientBuildEnvironment`, which is `undefined`
-     * for both the default environment and no build. A generated config that records no environment is then taken to be this
-     * run's, for `env`; one that records an environment is judged by that record alone.
+     * Set when this run's client build wrote the generated config wrangler deploys: the redirect is cleared before the build, so a
+     * redirect present afterwards is its. Unlike `clientBuildEnvironment`, which is `undefined` for both the default environment and no
+     * build. A generated config that records no environment is then taken to be this run's; one that records an environment is judged
+     * by that record alone.
      */
     clientBuilt?: boolean;
 

@@ -993,8 +993,8 @@ const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreD
     return { codegen, reblessSchemaBaseline, recordArchitecture, target, validation };
 };
 
-// Clears the redirect a service build left behind, so one present after the build is this run's.
-const clearServiceRedirect = (directory: string): void => {
+// Clears the redirect a build left behind, so one present after the build is this run's.
+const clearDeployRedirect = (directory: string): void => {
     rmSync(join(directory, ".wrangler", "deploy", "config.json"), { force: true });
 };
 
@@ -1016,7 +1016,7 @@ const buildService = async (
     const built = clientBuildRuns(serviceBuild.cwd, frameworkBuild, environment);
 
     if (built) {
-        clearServiceRedirect(serviceBuild.cwd);
+        clearDeployRedirect(serviceBuild.cwd);
     }
 
     return { built, error: await runClientBuild(serviceBuild) };
@@ -1693,6 +1693,12 @@ const runDeployClientBuild = async (options: DeployCommandOptions): Promise<Depl
     // The spec a client build records is read after it runs, so a record left by an earlier run must not survive into this one.
     clearApiSpecMarker(projectRoot);
 
+    // The redirect a build leaves is what wrangler deploys, and the build reads it too. One left by an earlier run, for another
+    // environment, must not outlive this build: a build that does not write one then leaves wrangler on the source config.
+    if (clientBuildRuns(projectRoot, clientBuild.frameworkBuild, options.env)) {
+        clearDeployRedirect(projectRoot);
+    }
+
     const clientBuildError = await runClientBuild(clientBuild);
 
     if (clientBuildError !== undefined) {
@@ -1710,6 +1716,14 @@ const clientBuildEnvironmentFor = (projectRoot: string, options: DeployCommandOp
 
     return clientBuildRuns(projectRoot, frameworkBuild, options.env) ? options.env : undefined;
 };
+
+/**
+ * Whether this run's client build wrote the generated copy wrangler deploys. The redirect was cleared before the build, so one present
+ * afterwards is the build's own, and a build that writes none leaves nothing this run vouches for.
+ */
+const clientBuildWroteCopy = (projectRoot: string, options: DeployCommandOptions): boolean =>
+    clientBuildRuns(projectRoot, options.skipCodegen === true ? false : options.frameworkBuild, options.env) &&
+    existsSync(join(projectRoot, ".wrangler", "deploy", "config.json"));
 
 /**
  * Flags that act on a remote deployment, which a container deploy does not make. Refused rather than ignored, so a CI script
@@ -1952,14 +1966,19 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
         result = await executeDeploy({
             ...options,
             clientBuildEnvironment: clientBuildEnvironmentFor(projectRoot, options),
-            clientBuilt: clientBuildRuns(projectRoot, options.skipCodegen === true ? false : options.frameworkBuild, options.env),
+            clientBuilt: clientBuildWroteCopy(projectRoot, options),
             clientBuildRan: pluginBuildRuns(projectRoot, options.skipCodegen === true ? false : options.frameworkBuild, options.env),
             logger,
             openShardGatePassed: true,
         });
 
         if (result.code === 0 && options.emitBindings !== undefined) {
-            const { error } = await writeBindingManifestFile({ destination: options.emitBindings, logger, projectRoot: options.cwd ?? process.cwd() });
+            const { error } = await writeBindingManifestFile({
+                destination: options.emitBindings,
+                environment: options.env,
+                logger,
+                projectRoot: options.cwd ?? process.cwd(),
+            });
 
             if (error !== undefined) {
                 logger.error(error);
