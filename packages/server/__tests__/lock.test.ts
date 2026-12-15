@@ -503,6 +503,24 @@ describe("lease.extend", () => {
         await expect(holder.result).resolves.toStrictEqual({ ran: true, value: "reindex" });
     });
 
+    it("never overwrites an expiry it did not write on its own row", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+        const holder = holdLease(context, "reindex", 60_000);
+        const lease = await holder.entered;
+        const [own] = (await context.leases()) as [{ _id: string; expiresAt: number }];
+
+        // Another writer moved this row's expiry while the holder still thinks its own value is there.
+        await context.db.patchIf(LOCK_TABLE, own._id as never, { patch: { expiresAt: own.expiresAt + 5000 }, where: {} });
+
+        await expect(lease.extend(60_000)).resolves.toBe(false);
+        await expect(context.leases()).resolves.toMatchObject([{ _id: own._id, expiresAt: own.expiresAt + 5000 }]);
+
+        holder.release();
+        await holder.result;
+    });
+
     it("stays lost once it has answered false, even if the clock moves back before its expiry", async () => {
         expect.assertions(2);
 
