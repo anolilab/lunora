@@ -75,7 +75,7 @@ const wranglerCodegenInputs = (projectRoot: string, target?: string, configPath?
     const read = wranglerPath === undefined ? undefined : readWranglerJsonc<WranglerCodegenShape>(wranglerPath);
     const parsed = read?.parsed;
     // Read whether or not wrangler parses: with no `main` the entry is the first fallback file.
-    const workerEntry = resolveWorkerEntry(projectRoot).path;
+    const workerEntry = resolveWorkerEntry(projectRoot, configPath).path;
     const entry = workerEntry === undefined ? {} : { workerEntry };
 
     if (wranglerPath === undefined || read?.text === undefined || parsed === undefined) {
