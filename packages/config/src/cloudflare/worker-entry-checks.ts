@@ -114,8 +114,10 @@ type WorkerEntryLocation = { origin: "absent" | "declared" | "probed"; path: str
  * Locate the worker entry the way `lunora deploy` bundles it: the class-B
  * composed entry when present (it is passed to wrangler as the positional
  * script, overriding `main`), else `wrangler.main` relative to the config file,
- * else the conventional fallbacks. `composed: false` skips the composed entry,
- * for a config that is not the one `lunora deploy` runs.
+ * else the conventional fallbacks. `projectConfig: false` is for a config that
+ * `lunora deploy` does not run (Vite's `configPath`): neither the composed entry
+ * nor a conventional fallback is known to be what it runs, so only its own `main`
+ * locates an entry.
  *
  * Two routes reach `"probed"`, and both are layouts where nothing names the
  * authored entry: a `main` pointing at the framework adapter's build output (the
@@ -127,10 +129,10 @@ type WorkerEntryLocation = { origin: "absent" | "declared" | "probed"; path: str
  * `src/worker.js` — a supported entry, since {@link parseSource} sets `allowJs` —
  * to an unrelated `src/index.ts` and called its exported `ShardDO` missing.
  */
-const locateWorkerEntry = (main: string | undefined, projectRoot: string, wranglerPath: string, { composed = true } = {}): WorkerEntryLocation => {
+const locateWorkerEntry = (main: string | undefined, projectRoot: string, wranglerPath: string, { projectConfig = true } = {}): WorkerEntryLocation => {
     const composedEntry = join(projectRoot, COMPOSED_WORKER_ENTRY);
 
-    if (composed && existsSync(composedEntry)) {
+    if (projectConfig && existsSync(composedEntry)) {
         return { origin: "declared", path: composedEntry };
     }
 
@@ -139,6 +141,10 @@ const locateWorkerEntry = (main: string | undefined, projectRoot: string, wrangl
     }
 
     const probe = (): WorkerEntryLocation => {
+        if (!projectConfig) {
+            return undefined;
+        }
+
         const found = WORKER_ENTRY_FALLBACKS.map((fallback) => join(projectRoot, fallback)).find((candidate) => existsSync(candidate));
 
         return found === undefined ? undefined : { origin: "probed", path: found };

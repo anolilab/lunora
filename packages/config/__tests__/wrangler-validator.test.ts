@@ -1072,6 +1072,33 @@ describe("wrangler-validator", () => {
 
                 expect(validateWranglerProject({ configPath: custom, projectRoot: workdir }).report.errors).toStrictEqual([]);
             });
+
+            it("checks no conventional source file's exports when the named config's main is build output", () => {
+                expect.assertions(1);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                mkdirSync(join(workdir, "src"), { recursive: true });
+                // Another worker's entry, which exports no ShardDO and is not what this config runs.
+                writeFileSync(join(workdir, "src", "index.ts"), "export default { fetch() {} };\n", "utf8");
+
+                const custom = join(workdir, "wrangler.local.jsonc");
+
+                writeFileSync(custom, JSON.stringify({ ...JSON.parse(VALID_WRANGLER), main: "dist/server/index.js" }), "utf8");
+
+                expect(validateWranglerProject({ configPath: custom, projectRoot: workdir }).report.errors).toStrictEqual([]);
+            });
+
+            it("reports a configPath naming a directory instead of throwing", () => {
+                expect.assertions(2);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                mkdirSync(join(workdir, "deploy"));
+
+                const result = validateWranglerProject({ configPath: join(workdir, "deploy"), projectRoot: workdir });
+
+                expect(result.wranglerPath).toBe(join(workdir, "deploy"));
+                expect(result.problems).toStrictEqual([expect.stringContaining(`failed to read ${join(workdir, "deploy")}: `)]);
+            });
         });
 
         describe("environment argument (env.<name>)", () => {

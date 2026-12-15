@@ -479,6 +479,15 @@ const declaresEnvironment = (wrangler: WranglerConfig, name: string): boolean =>
     return typeof block === "object" && block !== null;
 };
 
+/** A `configPath` naming a directory or an unreadable file throws from the read; that is reported, not thrown. */
+const readConfig = (wranglerPath: string): { error?: string; parsed?: WranglerConfig } => {
+    try {
+        return { parsed: readWranglerJsonc<WranglerConfig>(wranglerPath).parsed };
+    } catch (error: unknown) {
+        return { error: `failed to read ${wranglerPath}: ${error instanceof Error ? error.message : String(error)}` };
+    }
+};
+
 /**
  * File-system aware variant: reads `wrangler.jsonc`/`wrangler.json` from
  * the given project root, discovers the schema (if any), and delegates to
@@ -502,10 +511,10 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
         };
     }
 
-    const { parsed: wrangler } = readWranglerJsonc<WranglerConfig>(wranglerPath);
+    const { error: readError, parsed: wrangler } = readConfig(wranglerPath);
 
     if (wrangler === undefined) {
-        const message = `failed to parse ${wranglerPath} as JSONC.`;
+        const message = readError ?? `failed to parse ${wranglerPath} as JSONC.`;
 
         return {
             problems: [message],
@@ -569,8 +578,8 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // `undefined` means the entry cannot be decided (no resolvable file, or one
     // that does not parse), and the export check then reports nothing.
     // A named config (Vite's `configPath`) runs its own `main`: the composed `src/worker.ts` that `lunora deploy`
-    // passes wrangler overrides only the project's own config.
-    const entryLocation = locateWorkerEntry(resolvedWrangler.main, options.projectRoot, wranglerPath, { composed: options.configPath === undefined });
+    // passes wrangler overrides only the project's own config, and a conventional source file may be another worker's.
+    const entryLocation = locateWorkerEntry(resolvedWrangler.main, options.projectRoot, wranglerPath, { projectConfig: options.configPath === undefined });
     const workerEntry = readWorkerEntry(entryLocation, options.projectRoot, schemaDirectory);
 
     report.errors.push(...collectContainerImageErrors(resolvedWrangler.containers ?? [], configDirectory, wranglerPath));
