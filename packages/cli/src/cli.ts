@@ -35,6 +35,7 @@ import { pauseCommand, resumeCommand } from "./commands/pause";
 import { prepareCommand } from "./commands/prepare";
 import { previewCommand } from "./commands/preview";
 import { profileCommand } from "./commands/profile";
+import { pullCommand } from "./commands/pull";
 import { registryCommand } from "./commands/registry/command";
 import { resetCommand } from "./commands/reset";
 import { rulesCommand } from "./commands/rules";
@@ -73,6 +74,7 @@ const COMMANDS = [
     "migrate",
     "export",
     "import",
+    "pull",
     "seed",
     "auth",
     "shards",
@@ -119,6 +121,7 @@ const CLI_COMMANDS = [
     migrateCommand,
     exportCommand,
     importCommand,
+    pullCommand,
     seedCommand,
     authCommand,
     shardsCommand,

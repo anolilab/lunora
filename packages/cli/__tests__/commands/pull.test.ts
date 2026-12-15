@@ -1,0 +1,279 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { exportEndLine } from "../../../../shared/export-end";
+import type { StreamingFetchLike } from "../../src/commands/data-transfer";
+import { runPullCommand } from "../../src/commands/data-transfer/pull";
+import { runResetCommand } from "../../src/commands/reset/handler";
+import { EXIT_CODE } from "../../src/util/exit-code";
+import type { Logger } from "../../src/util/logger";
+import { PULLED_SNAPSHOT_FILE } from "../../src/util/pulled-snapshot";
+
+type Doc = Record<string, unknown> & { _id: string };
+
+const DEPLOYED = "https://app.example.workers.dev";
+const LOCAL = "http://localhost:8787";
+const LOCAL_TOKEN = "local-token";
+
+const stream = (text: string): ReadableStream<Uint8Array> =>
+    new ReadableStream<Uint8Array>({
+        start(controller) {
+            controller.enqueue(new TextEncoder().encode(text));
+            controller.close();
+        },
+    });
+
+const json = (value: unknown): Awaited<ReturnType<StreamingFetchLike>> => {
+    return { body: null, json: async () => value, ok: true, status: 200, text: async () => JSON.stringify(value) };
+};
+
+interface SeenRequest {
+    authorization: string | undefined;
+    body: string;
+    method: string | undefined;
+    url: string;
+}
+
+type Store = Map<string, Map<string, Doc>>;
+
+const exportFrom = (stored: Store, body: string): Awaited<ReturnType<StreamingFetchLike>> => {
+    const { tables } = JSON.parse(body) as { tables?: string[] };
+    const lines = (tables ?? [...stored.keys()]).flatMap((table) =>
+        [...(stored.get(table)?.values() ?? [])].map((doc) => `${JSON.stringify({ doc, table })}\n`),
+    );
+
+    return { body: stream(`${lines.join("")}${exportEndLine(lines.length)}`), json: async () => undefined, ok: true, status: 200, text: async () => "" };
+};
+
+interface ImportRow {
+    doc: Doc;
+    op?: string;
+    table: string;
+}
+
+/** What one row did to the store, as the endpoint counts it. */
+const applyRow = (stored: Store, row: ImportRow, replace: boolean): "conflicts" | "deleted" | "inserted" | "noop" | "replaced" => {
+    const table = stored.get(row.table) ?? new Map<string, Doc>();
+    const exists = table.has(row.doc._id);
+
+    stored.set(row.table, table);
+
+    if (row.op === "delete") {
+        return table.delete(row.doc._id) ? "deleted" : "noop";
+    }
+
+    if (exists && !replace) {
+        return "conflicts";
+    }
+
+    table.set(row.doc._id, row.doc);
+
+    return exists ? "replaced" : "inserted";
+};
+
+/** The admin import as `--mode replace` drives it: `?dryRun`, `?onConflict=replace` and delete rows. */
+const importInto = (stored: Store, searchParams: URLSearchParams, body: string): Awaited<ReturnType<StreamingFetchLike>> => {
+    const dryRun = searchParams.get("dryRun") === "true";
+    const replace = searchParams.get("onConflict") === "replace";
+    const rows = body.split("\n").filter((entry) => entry.trim().length > 0);
+    const result = { conflicts: 0, deleted: 0, errors: [] as unknown[], inserted: {} as Record<string, number>, received: rows.length, replaced: 0 };
+
+    for (const raw of dryRun ? [] : rows) {
+        const row = JSON.parse(raw) as ImportRow;
+        const outcome = applyRow(stored, row, replace);
+
+        if (outcome === "inserted") {
+            result.inserted[row.table] = (result.inserted[row.table] ?? 0) + 1;
+        } else if (outcome !== "noop") {
+            result[outcome] += 1;
+        }
+    }
+
+    return json({ ...result, ...(dryRun ? { dryRun: true } : {}), ...(replace ? { onConflict: "replace" } : {}) });
+};
+
+/** The deployed worker and the local dev server behind one fetch, routed by origin. */
+const fakeWorkers = (deployed: Record<string, Doc[]>, local: Record<string, Doc[]>) => {
+    const toStore = (rows: Record<string, Doc[]>): Store =>
+        new Map(Object.entries(rows).map(([table, docs]) => [table, new Map(docs.map((doc) => [doc._id, doc]))]));
+    const stores: Record<string, Store | undefined> = { [DEPLOYED]: toStore(deployed), [LOCAL]: toStore(local) };
+    const seen: SeenRequest[] = [];
+
+    const fetchImpl: StreamingFetchLike = async (url, init) => {
+        const { origin, pathname, searchParams } = new URL(url);
+        const body = typeof init?.body === "string" ? init.body : "";
+        const stored = stores[origin];
+
+        seen.push({ authorization: init?.headers?.["authorization"], body, method: init?.method, url });
+
+        if (stored === undefined) {
+            throw new TypeError(`fetch failed: unknown origin ${origin}`);
+        }
+
+        return pathname === "/_lunora/admin/export" ? exportFrom(stored, body) : importInto(stored, searchParams, body);
+    };
+
+    const ids = (origin: string, table: string): string[] => [...(stores[origin]?.get(table)?.keys() ?? [])].toSorted((a, b) => a.localeCompare(b));
+
+    return { fetchImpl, ids, seen };
+};
+
+const capture = (): { lines: string[]; logger: Logger } => {
+    const lines: string[] = [];
+
+    return {
+        lines,
+        logger: {
+            error: (message) => lines.push(`error: ${message}`),
+            info: (message) => lines.push(message),
+            success: (message) => lines.push(message),
+            warn: (message) => lines.push(`warn: ${message}`),
+        },
+    };
+};
+
+const link = (cwd: string, record: { env?: string; workerUrl: string }): void => {
+    mkdirSync(join(cwd, ".lunora"), { recursive: true });
+    writeFileSync(join(cwd, ".lunora", "project.json"), JSON.stringify(record), "utf8");
+};
+
+const DEPLOYED_ROWS = {
+    users: [
+        { _id: "u1", name: "deployed" },
+        { _id: "u3", name: "only deployed" },
+    ],
+};
+const LOCAL_ROWS = {
+    posts: [{ _id: "p1" }],
+    users: [
+        { _id: "u1", name: "local" },
+        { _id: "u2", name: "only local" },
+    ],
+};
+
+let cwd: string;
+
+describe("lunora pull", () => {
+    beforeEach(() => {
+        cwd = mkdtempSync(join(tmpdir(), "lunora-pull-"));
+        writeFileSync(join(cwd, ".dev.vars"), `LUNORA_ADMIN_TOKEN=${LOCAL_TOKEN}\n`, "utf8");
+        vi.stubEnv("LUNORA_ADMIN_TOKEN", "deployed-token");
+    });
+
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        rmSync(cwd, { force: true, recursive: true });
+    });
+
+    it("refuses without --from, so production is never read by default", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, logger, yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(workers.seen).toHaveLength(0);
+        expect(lines.join("\n")).toMatch(/--from <env>/u);
+    });
+
+    it("refuses the production worker pulled under another environment's name", async () => {
+        expect.assertions(2);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "staging", logger, url: `${DEPLOYED}/`, yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(workers.seen).toHaveLength(0);
+    });
+
+    it("refuses a local --url as the source", async () => {
+        expect.assertions(2);
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "staging", logger, url: "http://127.0.0.1:9999", yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(workers.seen).toHaveLength(0);
+    });
+
+    it("reads the deployed worker only through the export and replaces the local rows with its snapshot", async () => {
+        expect.assertions(7);
+
+        link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "staging", logger, yes: true });
+
+        expect(result.code).toBe(0);
+
+        const toDeployed = workers.seen.filter((request) => request.url.startsWith(DEPLOYED));
+
+        // One read, schema tables only, with the deployed token; nothing else ever reaches the deployed worker.
+        expect(toDeployed.map((request) => [new URL(request.url).pathname, request.authorization, JSON.parse(request.body)])).toStrictEqual([
+            ["/_lunora/admin/export", "Bearer deployed-token", { sections: [] }],
+        ]);
+        // The deployed token never reaches the local worker, which has its own in `.dev.vars`.
+        expect(new Set(workers.seen.filter((request) => request.url.startsWith(LOCAL)).map((request) => request.authorization))).toStrictEqual(
+            new Set(["Bearer local-token"]),
+        );
+        expect(workers.ids(LOCAL, "users")).toStrictEqual(["u1", "u3"]);
+        // `replace` touches only the tables the snapshot carries.
+        expect(workers.ids(LOCAL, "posts")).toStrictEqual(["p1"]);
+        expect(workers.ids(DEPLOYED, "users")).toStrictEqual(["u1", "u3"]);
+        expect(JSON.parse(readFileSync(join(cwd, PULLED_SNAPSHOT_FILE), "utf8"))).toMatchObject({ from: "staging", rows: 2, source: DEPLOYED });
+    });
+
+    it("writes nothing locally on --dry-run", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
+
+        expect(result.code).toBe(0);
+        expect(workers.ids(LOCAL, "users")).toStrictEqual(["u1", "u2"]);
+        expect(existsSync(join(cwd, PULLED_SNAPSHOT_FILE))).toBe(false);
+    });
+
+    it("asks before replacing local rows and writes nothing when declined", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const confirm = vi.fn<(prompt: string) => Promise<boolean>>(async () => false);
+        const { logger } = capture();
+        const result = await runPullCommand({ confirm, cwd, fetchImpl: workers.fetchImpl, from: "production", logger });
+
+        expect(result.code).toBe(EXIT_CODE.CANCELLED);
+        expect(confirm).toHaveBeenCalledTimes(1);
+        expect(workers.ids(LOCAL, "users")).toStrictEqual(["u1", "u2"]);
+    });
+
+    it("lunora reset drops the snapshot record with the rows it describes", async () => {
+        expect.assertions(1);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+
+        await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+        await runResetCommand({ cwd, logger, yes: true });
+
+        expect(existsSync(join(cwd, PULLED_SNAPSHOT_FILE))).toBe(false);
+    });
+});

@@ -95,6 +95,8 @@ lunora env <list|get|set|unset|push|diff|doctor> [--format json]
 lunora export [--out <file>] [--tables <t1,t2>] [--url <u>] [--token <tok>]
               [--format json]           #   json needs --out <file>
 lunora import <file> [--table <name>] [--batch-size n] [--mode <m>] [--dry-run] [--format json]
+lunora pull --from <env> [--tables <t1,t2>] # copy a deployed environment's shard data into local dev
+            [--dry-run] [--yes] [--url <u>] [--format json]
 lunora backup <create|list|restore|pitr> [--dir <d>] [--bucket <b>] [--at <iso>]
             [--format json]
 lunora seed [--table <t>] [--count n]   # deterministic fake data from schema.ts
@@ -473,7 +475,17 @@ lunora dev --inspector-port 9235 # pin wrangler's devtools inspector port
 lunora dev --no-studio           # Worker + codegen only
 lunora dev --no-worker           # codegen watch + studio only; an external task runner owns the worker
 lunora dev --local               # no remote proxy session (CI without Cloudflare credentials)
+lunora dev --remote              # D1, KV, R2, Vectorize, queues, services and AI hit the deployed resources
 ```
+
+`--remote` (or `LUNORA_REMOTE=1`, or `remote: true` in `lunora.config`) runs your
+local code against the deployed D1, KV, R2, Vectorize, queue producers, services
+and AI by tagging those bindings `"remote": true` in a temp copy of
+`wrangler.jsonc`. **Writes go to the deployed resources**, and the banner says so.
+Durable Object shards, where Lunora keeps its tables, stay local: Cloudflare has
+no remote Durable Object binding, and one would run the deployed code instead of
+yours. To work against deployed rows, copy them into the local shards with
+[`lunora pull`](#lunora-pull).
 
 A binding with no local mode (`ai`), in the app or in a `lunora.config`
 service, makes `wrangler dev` open a remote proxy session, and in a shell with
@@ -1897,6 +1909,41 @@ contents, and nothing detects it. Stop the app's writers (or take it offline)
 before you run a `replace`, and start them again once it reports clean. The
 worker has to support each mode; an older one is detected before any row is
 sent.
+
+### `lunora pull`
+
+Copies a deployed environment's rows into the local dev server, so your local
+functions run against real data. The dev server has to be running.
+
+```bash
+lunora pull --from staging                     # the worker linked with `lunora link --env staging`
+lunora pull --from production --dry-run        # what pulling production would add, overwrite and delete locally
+lunora pull --from production --tables users   # only some tables
+```
+
+It reads the deployed worker's `/_lunora/admin/export` and replays it into the
+local worker as `lunora import --mode replace`. That decides what you get:
+
+- **A snapshot, not a live view.** Local writes stay local and never reach the
+  deployed worker; run `pull` again to refresh. Transactions, write conflicts and
+  live queries behave as they do locally, because the shards are local.
+- **The deployed worker is only read.** Nothing in the command can write to it,
+  and the target is always the local dev server: there is no flag that points it
+  anywhere else.
+- **Production is read only when you name it.** `--from` has no default. It
+  resolves the worker from the `lunora link` record for that environment (or
+  `--url`), and refuses the production worker's URL under any other name.
+- **Schema tables only.** KV and file storage are left out (`lunora dev --remote`
+  reads them live), and so are the auth tables, which hold password hashes.
+- **Each pulled table ends up holding exactly the snapshot's rows**; a table with
+  no rows in the snapshot is left alone. Run `lunora reset` first for an exact
+  copy. Replacing local rows asks first; without a TTY it needs `--yes`.
+
+The deployed worker's admin token comes from `--token` or `LUNORA_ADMIN_TOKEN`;
+the local worker's comes from `.dev.vars`, so the deployed token is never sent
+to it. The snapshot is staged in a private temp directory and deleted when the
+run ends. Afterwards `lunora dev` prints which environment the local data came
+from and when, until `lunora reset` clears it.
 
 ### `lunora backup`
 

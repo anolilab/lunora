@@ -120,4 +120,4 @@ const describeAdminTokenSource = (source: AdminTokenSource | undefined): string 
     return source === "env" ? ADMIN_TOKEN_KEY : DEV_VARS_FILE;
 };
 
-export { describeAdminTokenSource, resolveAdminBearer, targetsRemoteWorker };
+export { describeAdminTokenSource, isLoopbackTarget, readDevVariablesToken, resolveAdminBearer, targetsRemoteWorker };

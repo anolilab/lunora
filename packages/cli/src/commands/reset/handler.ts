@@ -6,6 +6,7 @@ import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
+import { clearPulledSnapshot } from "../../util/pulled-snapshot";
 import { tuiConfirm } from "../../util/tui-prompts";
 import type { ResetOptions } from "./index";
 
@@ -66,6 +67,8 @@ const runResetCommand = async (options: ResetCommandOptions): Promise<ResetComma
             options.logger.info(`skipped (not present): ${target}`);
         }
     }
+
+    clearPulledSnapshot(cwd);
 
     return { code: 0, removed };
 };

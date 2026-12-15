@@ -50,6 +50,7 @@ import type { ReadinessProbe } from "../../util/dev-probe";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import { forceJsonLogging } from "../../util/logger";
+import { describePulledSnapshot, readPulledSnapshot } from "../../util/pulled-snapshot";
 import type { StudioServerHandle } from "../../util/studio-server";
 import { startStudioServer } from "../../util/studio-server";
 import { createTuiConfirm } from "../../util/tui-prompts";
@@ -102,6 +103,8 @@ const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUr
     if (plan.remote.enabled) {
         if (plan.remote.bindings.length > 0) {
             logger.info(`  ➜  Remote:     ${plan.remote.bindings.join(", ")} → deployed worker`);
+            // Local code writing a remote binding changes the deployed data; the shards it reads beside them do not.
+            logger.warn("  ➜  Writes to those bindings change deployed data; Durable Object shards stay local (`lunora pull` copies them)");
         } else if (plan.remote.reason !== undefined) {
             // No reason means the session still runs with a temp config (only
             // a remote-only binding was withheld), so "running fully local" would be wrong.
@@ -111,6 +114,12 @@ const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUr
 
     for (const binding of plan.remote.withheld) {
         logger.warn(`  ➜  ${describeWithheld(binding)}`);
+    }
+
+    const pulled = readPulledSnapshot(cwd);
+
+    if (pulled !== undefined) {
+        logger.warn(`  ➜  Data:       ${describePulledSnapshot(pulled)}`);
     }
 
     logger.info("");
