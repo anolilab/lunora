@@ -232,7 +232,8 @@ describe("overlayDocumentationLinkPlugin", () => {
 describe("overlay docs client script", () => {
     const runClient = () => {
         const send = vi.fn<(event: string, payload: unknown) => void>();
-        const consoleStub = { error: (..._args: unknown[]): undefined => undefined };
+        const original = vi.fn<(...args: unknown[]) => undefined>();
+        const consoleStub = { error: original };
 
         // eslint-disable-next-line sonarjs/code-eval -- runs the generated client script, the one way to exercise it without a browser
         runInNewContext(clientScript().split("\n").slice(1).join("\n"), {
@@ -243,8 +244,22 @@ describe("overlay docs client script", () => {
             window: { addEventListener: () => undefined },
         });
 
-        return { consoleStub, send };
+        return { consoleStub, original, send };
     };
+
+    it("sends a logged error's docs record before the overlay's console wrapper sees it", () => {
+        expect.assertions(3);
+
+        const { consoleStub, original, send } = runClient();
+        const error = Object.assign(new Error("caught"), { docsUrl: "https://lunora.sh/docs/errors#x" });
+
+        consoleStub.error(error);
+
+        expect(send).toHaveBeenCalledWith(OVERLAY_DOCS_EVENT, expect.objectContaining({ docsUrl: "https://lunora.sh/docs/errors#x" }));
+        expect(original).toHaveBeenCalledWith(error);
+        // The overlay's report takes the link, so the record has to reach the socket first.
+        expect(send).toHaveBeenCalledBefore(original);
+    });
 
     it("forwards no catalog code from an error Lunora did not raise", () => {
         expect.assertions(1);
