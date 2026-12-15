@@ -32,7 +32,14 @@ import type { FSWatcher } from "node:fs";
 import { existsSync, readFileSync, realpathSync, statSync, watch } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
-import { activeWranglerEnvironment, resolveLocalWorkerEnv, resolveSchemaDirectory, updateDevServerState, wranglerDotenvFiles } from "@lunora/config";
+import {
+    activeWranglerEnvironment,
+    readDevServerState,
+    resolveLocalWorkerEnv,
+    resolveSchemaDirectory,
+    updateDevServerState,
+    wranglerDotenvFiles,
+} from "@lunora/config";
 import type { WranglerConfig } from "@lunora/config/cloudflare";
 import { findWranglerFile, isLocalConnectionString, mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
 
@@ -545,6 +552,14 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
     const recordExternalSql = (externalSql: string[] | undefined): void => {
         updateDevServerState(projectRoot, { externalSql }, { expectedPid: process.pid });
     };
+    // Whether this session's record no longer vouches for the version serving now; `false` when the write did not land.
+    const withdrawExternalSql = (): boolean => {
+        recordExternalSql(undefined);
+
+        const recorded = readDevServerState(projectRoot);
+
+        return recorded?.pid !== process.pid || recorded.externalSql === undefined;
+    };
 
     // `.dev.vars` (or `.env`) over the shell, as the worker's own env has them. Read without a `secrets` block's filter, which
     // decides what reaches the worker as a plain var, not where a Secrets Store binding or `DATABASE_URL` may come from.
@@ -804,7 +819,12 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
             return;
         }
 
-        recordExternalSql(undefined);
+        // Before the swap: a record left saying where the previous version writes would vouch for the new one.
+        if (!withdrawExternalSql()) {
+            logger.error("node: reload refused, still serving the previous version: could not update .lunora/dev.json, which lunora pull reads");
+
+            return;
+        }
 
         try {
             await shutdown();

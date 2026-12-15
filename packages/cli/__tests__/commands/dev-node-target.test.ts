@@ -692,6 +692,31 @@ export default crons;
         }
     });
 
+    it("keeps serving the previous version when the record of where it writes cannot be withdrawn", async () => {
+        expect.assertions(3);
+
+        writeFixture(workdir, { hyperdrive: [{ binding: "HYPERDRIVE", id: "local" }] });
+        writeFileSync(join(workdir, ".dev.vars"), "DATABASE_URL=postgres://app@127.0.0.1:5433/app\n", "utf8");
+
+        const dev = await startDev(workdir);
+
+        try {
+            const settled = Promise.race([dev.next("node: reloaded"), dev.next("node: reload refused")]);
+
+            // No new file can land in the state directory, so the record keeps saying the session writes locally.
+            chmodSync(join(workdir, ".lunora"), 0o555);
+            editFile(join(workdir, ".dev.vars"), /127\.0\.0\.1/u, "db.example.com");
+            await settled;
+
+            expect(dev.errors.join("\n")).toMatch(/reload refused, still serving the previous version/u);
+            expect(readDevServerState(workdir)?.externalSql).toStrictEqual([]);
+            await expect(readEnv(dev.origin)).resolves.toBeDefined();
+        } finally {
+            chmodSync(join(workdir, ".lunora"), 0o755);
+            await dev.stop();
+        }
+    });
+
     it("loads the entry `main` names now, not the one it named at startup", async () => {
         expect.assertions(1);
 
