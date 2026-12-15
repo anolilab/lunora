@@ -1861,6 +1861,36 @@ class TestSocketSession < Minitest::Test
     assert_equal [gone], written, "the next call writes the unsubscribe the killed thread never wrote"
   end
 
+  def test_due_retries_whose_worker_is_killed_mid_batch_stay_due
+    client = Lunora::Client.new("https://app.example")
+    written = []
+    entered = Queue.new
+    blocking = false
+    client.attach_socket(lambda do |frame|
+      if blocking && frame["type"] == "subscribe"
+        blocking = false
+        entered << true
+        # Blocked in the transport, before the first retry is delivered, until the thread is killed.
+        Queue.new.pop
+      end
+      written << frame
+    end)
+    client.subscribe("messages:list", { "channel" => "a" }, ->(_value) {})
+    client.subscribe("messages:list", { "channel" => "b" }, ->(_value) {})
+    ids = client.instance_variable_get(:@subscriptions).keys
+    ids.each { |id| client.instance_variable_get(:@pending_retries)[id] = 0.0 }
+    blocking = true
+    written.clear
+    worker = Thread.new { client.retry_due_subscriptions(1.0) }
+    entered.pop
+    worker.kill.join
+
+    client.retry_due_subscriptions(Lunora.monotonic_now + 3600)
+
+    assert_equal ids.sort, written.select { |frame| frame["type"] == "subscribe" }.map { |frame| frame["id"] }.sort,
+                 "the next call sends both retries the killed thread never delivered"
+  end
+
   def test_a_paced_replay_whose_writer_is_killed_behind_an_owed_unsubscribe_goes_out_later
     client = Lunora::Client.new("https://app.example")
     gone = Lunora.build_unsubscribe_frame("gone")

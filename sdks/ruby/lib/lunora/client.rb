@@ -1167,9 +1167,10 @@ module Lunora
           sent += 1
         end
         unsent = batch.size
-      rescue Exception # rubocop:disable Lint/RescueException -- re-raised; an interrupted write ahead of the frame leaves it unsent too
-        restore_unsent_retries(batch.drop(unsent), generation, now) if batch
-        raise
+      ensure
+        # An ensure, not a rescue: Thread#kill runs ensure clauses but no rescue. An interrupted write
+        # ahead of the frame leaves it unsent too.
+        restore_unsent_retries(batch.drop(unsent), generation, now) if batch && unsent < batch.size
       end
 
       # Pumped only now: a slot claimed before a write above raised would keep its
