@@ -1578,94 +1578,101 @@ const from = <S extends StandardSchemaV1>(schema: S): ColumnValidator<InferStand
     }
 
     const { validate } = schema["~standard"];
+    // A wrapped Lunora validator's marker is kept, so `containsSensitive` (the scheduler's job
+    // masking, the request log's argument masking) still sees a `v.from(v.sensitive(…))`.
+    const marker = containsSensitive(schema as unknown as Validator) ? { sensitive: true } : undefined;
 
     return asColumn(
-        createValidator<InferStandardOutput<S>>("from", (value, context) => {
-            // A third-party validator may throw an error that quotes the value it was given. Under `sensitive` that
-            // error is replaced by the generic wording, as a returned issue's message is; otherwise it propagates.
-            const result = (() => {
-                try {
-                    return validate(value);
-                } catch (error: unknown) {
-                    if (context.redact === true) {
-                        throw new ValidationError("Standard Schema validation failed", {
-                            expected: "valid value",
-                            path: [...context.path],
-                            received: describeRedacted(value),
-                        });
+        createValidator<InferStandardOutput<S>>(
+            "from",
+            (value, context) => {
+                // A third-party validator may throw an error that quotes the value it was given. Under `sensitive` that
+                // error is replaced by the generic wording, as a returned issue's message is; otherwise it propagates.
+                const result = (() => {
+                    try {
+                        return validate(value);
+                    } catch (error: unknown) {
+                        if (context.redact === true) {
+                            throw new ValidationError("Standard Schema validation failed", {
+                                expected: "valid value",
+                                path: [...context.path],
+                                received: describeRedacted(value),
+                            });
+                        }
+
+                        throw error;
                     }
+                })();
 
-                    throw error;
+                // Sync-only. Reject native Promises AND non-native thenables — a
+                // thenable slips past `instanceof Promise` and would otherwise fall
+                // through to `result.value` (undefined), silently passing an
+                // unvalidated value to the handler instead of throwing.
+                if (result instanceof Promise || typeof (result as { then?: unknown } | null | undefined)?.then === "function") {
+                    throw new ValidationError("v.from(): async Standard Schema validators are not supported in args", {
+                        expected: "sync Standard Schema result",
+                        path: [...context.path],
+                        received: "Promise",
+                    });
                 }
-            })();
 
-            // Sync-only. Reject native Promises AND non-native thenables — a
-            // thenable slips past `instanceof Promise` and would otherwise fall
-            // through to `result.value` (undefined), silently passing an
-            // unvalidated value to the handler instead of throwing.
-            if (result instanceof Promise || typeof (result as { then?: unknown } | null | undefined)?.then === "function") {
-                throw new ValidationError("v.from(): async Standard Schema validators are not supported in args", {
-                    expected: "sync Standard Schema result",
-                    path: [...context.path],
-                    received: "Promise",
-                });
-            }
+                // At this point `result` is a sync StandardSchemaV1.Result (Promise
+                // was rejected above). A spec-compliant validator always returns a
+                // result object, but `v.from` is a runtime boundary: a non-object
+                // result (null / primitive) is a protocol violation that must surface
+                // as a clear ValidationError rather than a silent `undefined` `.value`
+                // read. The declared `validate` return type promises a result object,
+                // but this is a runtime boundary, so guard via a loose cast (mirroring
+                // the `then` probe above) rather than trusting the static type.
+                const looseResult = result as unknown;
 
-            // At this point `result` is a sync StandardSchemaV1.Result (Promise
-            // was rejected above). A spec-compliant validator always returns a
-            // result object, but `v.from` is a runtime boundary: a non-object
-            // result (null / primitive) is a protocol violation that must surface
-            // as a clear ValidationError rather than a silent `undefined` `.value`
-            // read. The declared `validate` return type promises a result object,
-            // but this is a runtime boundary, so guard via a loose cast (mirroring
-            // the `then` probe above) rather than trusting the static type.
-            const looseResult = result as unknown;
+                if (looseResult === null || typeof looseResult !== "object") {
+                    throw new ValidationError("v.from(): Standard Schema validator returned a non-object result", {
+                        expected: "Standard Schema result object",
+                        path: [...context.path],
+                        // A marked value's primitive result is the value itself, so it is described by its type under `sensitive`.
+                        received: context.redact === true ? describeRedacted(looseResult) : describeValue(looseResult),
+                    });
+                }
 
-            if (looseResult === null || typeof looseResult !== "object") {
-                throw new ValidationError("v.from(): Standard Schema validator returned a non-object result", {
-                    expected: "Standard Schema result object",
-                    path: [...context.path],
-                    // A marked value's primitive result is the value itself, so it is described by its type under `sensitive`.
-                    received: context.redact === true ? describeRedacted(looseResult) : describeValue(looseResult),
-                });
-            }
+                const syncResult: StandardSchemaV1.Result<InferStandardOutput<S>> = result;
 
-            const syncResult: StandardSchemaV1.Result<InferStandardOutput<S>> = result;
+                // `issues` is the spec's own discriminant — declared `readonly issues?:
+                // undefined` on the success arm and required on the failure arm — so
+                // this narrows the union on its own. An absent key and a present-but-
+                // undefined one both read as `undefined`, which is why no `in` probe is
+                // needed to tell them apart.
+                //
+                // ANY defined `issues` is a failure, empty array included. The spec's
+                // rule is that a FALSY `issues` means success, and `[]` is truthy, so a
+                // validator returning `{ issues: [] }` is reporting failure — badly, but
+                // reporting it. Letting an empty array through would fall to the success
+                // path and return a `FailureResult`'s absent `value`, handing the caller
+                // `undefined` as though it had validated.
+                if (syncResult.issues !== undefined) {
+                    const first = syncResult.issues[0];
+                    // A third-party issue message may quote the value it rejected; under
+                    // `sensitive` only the framework's generic wording is kept.
+                    const message = context.redact === true ? "Standard Schema validation failed" : (first?.message ?? "Standard Schema validation failed");
 
-            // `issues` is the spec's own discriminant — declared `readonly issues?:
-            // undefined` on the success arm and required on the failure arm — so
-            // this narrows the union on its own. An absent key and a present-but-
-            // undefined one both read as `undefined`, which is why no `in` probe is
-            // needed to tell them apart.
-            //
-            // ANY defined `issues` is a failure, empty array included. The spec's
-            // rule is that a FALSY `issues` means success, and `[]` is truthy, so a
-            // validator returning `{ issues: [] }` is reporting failure — badly, but
-            // reporting it. Letting an empty array through would fall to the success
-            // path and return a `FailureResult`'s absent `value`, handing the caller
-            // `undefined` as though it had validated.
-            if (syncResult.issues !== undefined) {
-                const first = syncResult.issues[0];
-                // A third-party issue message may quote the value it rejected; under
-                // `sensitive` only the framework's generic wording is kept.
-                const message = context.redact === true ? "Standard Schema validation failed" : (first?.message ?? "Standard Schema validation failed");
+                    throw new ValidationError(message, {
+                        expected: "valid value",
+                        // Under `sensitive` a string segment is a key the third-party schema read
+                        // from the caller's input, which can be the secret itself.
+                        path: [
+                            ...context.path,
+                            ...standardIssuePath(first?.path).map((segment) =>
+                                context.redact === true && typeof segment === "string" ? RECORD_KEY_PLACEHOLDER : segment,
+                            ),
+                        ],
+                        received: context.redact === true ? describeRedacted(value) : describeValue(value),
+                    });
+                }
 
-                throw new ValidationError(message, {
-                    expected: "valid value",
-                    // Under `sensitive` a string segment is a key the third-party schema read
-                    // from the caller's input, which can be the secret itself.
-                    path: [
-                        ...context.path,
-                        ...standardIssuePath(first?.path).map((segment) =>
-                            context.redact === true && typeof segment === "string" ? RECORD_KEY_PLACEHOLDER : segment,
-                        ),
-                    ],
-                    received: context.redact === true ? describeRedacted(value) : describeValue(value),
-                });
-            }
-
-            return syncResult.value;
-        }),
+                return syncResult.value;
+            },
+            marker,
+        ),
     );
 };
 
