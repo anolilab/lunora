@@ -245,6 +245,33 @@ class TestSubscriptionRetry < Minitest::Test
     assert_equal 2, subscribes
   end
 
+  class Cancelled < Exception; end # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+
+  # Owed ahead of the first retry written, or flushed on its own once its deadline has passed too.
+  def test_a_cancelled_owed_unsubscribe_keeps_the_due_retries_due
+    [0, Lunora::RESUBSCRIBE_ACK_TIMEOUT].each do |past_flush|
+      cancel = false
+      subscribes = 0
+      client, later = two_hinted_client(lambda do |frame|
+        if cancel && frame["type"] == "unsubscribe"
+          cancel = false
+          raise Cancelled
+        end
+        subscribes += 1 if frame["type"] == "subscribe"
+      end)
+      client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+      client.next_subscription_retry_at
+      later += past_flush
+      subscribes = 0
+
+      cancel = true
+      assert_raises(Cancelled) { client.retry_due_subscriptions(later) }
+
+      assert_equal 2, client.retry_due_subscriptions(later), "both retries stay due (#{past_flush})"
+      assert_equal 2, subscribes
+    end
+  end
+
   def test_a_detach_mid_batch_stops_the_retries
     client = nil
     armed = false

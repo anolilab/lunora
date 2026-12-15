@@ -1054,6 +1054,28 @@ class TestSocketSession < Minitest::Test
     assert_nil client.next_subscription_retry_at
   end
 
+  def test_a_replacement_socket_gets_its_own_owed_frame_deadline
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(_frame) {})
+    owed = client.instance_variable_get(:@owed_unsubscribes)
+    owed["gone:1"] = Lunora.build_unsubscribe_frame("gone:1")
+    first = client.next_subscription_retry_at
+    client.attach_socket(->(_frame) {})
+    owed["gone:2"] = Lunora.build_unsubscribe_frame("gone:2")
+
+    assert_operator client.next_subscription_retry_at, :>, first, "a full ack window from now, not the old socket's deadline"
+  end
+
+  def test_a_detached_or_closed_client_lets_go_of_its_socket_sender
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(_frame) {})
+    client.detach_socket
+    assert_nil client.instance_variable_get(:@attachment), "detach"
+    client.attach_socket(->(_frame) {})
+    client.close
+    assert_nil client.instance_variable_get(:@attachment), "close"
+  end
+
   def test_a_resend_queued_behind_an_owed_leave_keeps_its_slot_past_its_ack_deadline
     written = []
     held = []

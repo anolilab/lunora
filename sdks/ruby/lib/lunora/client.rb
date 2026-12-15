@@ -541,6 +541,7 @@ module Lunora
     def attach_socket(sender, context = nil)
       generation, connect = @mutex.synchronize do
         @send = nil
+        @attachment = nil
         discard_held_runs
         @attach_generation += 1
         @pending_retries.clear
@@ -552,6 +553,8 @@ module Lunora
         # The server dropped the old socket's memberships with it.
         @owed_whisper_leaves.clear
         @owed_unsubscribes.clear
+        # Armed for what the old socket owed: what this one owes waits a full ack window.
+        @owed_flush_at = nil
         @socket_generation = @credential_generation
         [@attach_generation,
          Lunora.build_connect_frame(@client_id, context, token: @session_token, caps: [Delta::PAGE_DELTA_CAPABILITY])]
@@ -587,6 +590,7 @@ module Lunora
     def detach_socket(close_code = nil, reason = nil)
       expired = @mutex.synchronize do
         @send = nil
+        @attachment = nil
         discard_held_runs
         @attach_generation += 1
         @pending_retries.clear
@@ -594,6 +598,7 @@ module Lunora
         @whisper_refusals.clear
         @owed_whisper_leaves.clear
         @owed_unsubscribes.clear
+        @owed_flush_at = nil
         expiry_notified_by_close?(close_code, reason)
       end
 
@@ -707,11 +712,13 @@ module Lunora
         # An attach still in flight is superseded, so its sender is never installed after shutdown.
         @attach_generation += 1
         @send = nil
+        @attachment = nil
         @pending_retries.clear
         clear_resubscribes
         discard_held_runs
         @owed_whisper_leaves.clear
         @owed_unsubscribes.clear
+        @owed_flush_at = nil
         [@offline_queue.clear, @streams.slice!(0..)]
       end
 
@@ -1120,7 +1127,12 @@ module Lunora
       end
       return 0 if sender.nil?
 
-      flush_owed(owed_on) if owed_on
+      begin
+        flush_owed(owed_on) if owed_on
+      rescue Exception # rubocop:disable Lint/RescueException -- re-raised; the due queries were taken off their deadlines above
+        restore_unsent_retries(batch, generation, now)
+        raise
+      end
       sent = 0
       batch.each_with_index do |(id, frame), index|
         current, registered = @mutex.synchronize { [@attach_generation == generation, @subscriptions.key?(id)] }
@@ -1129,7 +1141,7 @@ module Lunora
 
         begin
           sender.call(frame)
-        rescue StandardError
+        rescue Exception # rubocop:disable Lint/RescueException -- re-raised; an interrupted write ahead of the frame leaves it unsent too
           restore_unsent_retries(batch.drop(index), generation, now)
           raise
         end
