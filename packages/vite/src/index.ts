@@ -231,10 +231,14 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     }
 
     if (resolved.overlay !== false) {
-        plugins.push(
-            withOverlayDocumentationContext(errorOverlayPlugin(resolved.overlay)),
-            overlayDocumentationLinkPlugin(resolved.overlay.forwardedConsoleMethods ?? ["error"]),
-        );
+        plugins.push(withOverlayDocumentationContext(errorOverlayPlugin(resolved.overlay)));
+
+        // With client forwarding off the overlay drops every browser report, so the bridge would only
+        // ship error details to the dev server for nothing. Same precedence as the overlay's own read.
+        // eslint-disable-next-line sonarjs/deprecation -- the overlay still honours the deprecated flag first, so this must too
+        if (resolved.overlay.logClientRuntimeError ?? resolved.overlay.forwardConsole ?? true) {
+            plugins.push(overlayDocumentationLinkPlugin(resolved.overlay.forwardedConsoleMethods ?? ["error"]));
+        }
     }
 
     // Docker runs the dev containers for whoever started them, so tailing their

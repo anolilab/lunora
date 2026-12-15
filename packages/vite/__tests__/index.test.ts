@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { lunora, resolveOverlayOption, VERSION } from "../src/index";
 import { lunoraSolutionFinder, lunoraSolutionFinders } from "../src/solution-finders";
+import type { LunoraPluginOptions } from "../src/types";
 
 let workdir: string;
 
@@ -53,6 +54,7 @@ describe("index", () => {
     });
 
     afterEach(() => {
+        vi.restoreAllMocks();
         vi.unstubAllEnvs();
         rmSync(workdir, { force: true, recursive: true });
     });
@@ -182,6 +184,21 @@ describe("index", () => {
             const minimal = lunora({ cloudflare: false, overlay: false, projectRoot: workdir, validateWrangler: false });
 
             expect(plugins.length).toBeGreaterThan(minimal.length);
+        });
+
+        it("leaves out the overlay docs bridge when the overlay's client forwarding is off", () => {
+            expect.assertions(4);
+
+            vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+            const hasBridge = (overlay: LunoraPluginOptions["overlay"]): boolean =>
+                lunora({ cloudflare: false, overlay, projectRoot: workdir, validateWrangler: false }).some((plugin) => plugin.name === "lunora:overlay-docs");
+
+            expect(hasBridge(true)).toBe(true);
+            expect(hasBridge({ forwardConsole: false })).toBe(false);
+            // The deprecated flag wins over forwardConsole, as it does inside the overlay.
+            expect(hasBridge({ forwardConsole: true, logClientRuntimeError: false })).toBe(false);
+            expect(hasBridge({ forwardConsole: false, logClientRuntimeError: true })).toBe(true);
         });
     });
 
