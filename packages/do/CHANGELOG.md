@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.313...@lunora/do@1.0.0-alpha.314) (2026-12-15)
+
+- fix(ci): stop type checks reading their own half-built dist (#1896)
+
 ## @lunora/do [1.0.0-alpha.313](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.312...@lunora/do@1.0.0-alpha.313) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)
