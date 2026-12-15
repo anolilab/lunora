@@ -502,7 +502,7 @@ describe("shipped registry items", () => {
             const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: [name], yes: true });
 
             expect(result.code).toBe(1);
-            expect(lines.join("\n")).toContain("Update @lunora/mail to at least 1.0.0-alpha.145 first");
+            expect(lines.join("\n")).toContain("Install a @lunora/mail version in that range first");
         },
     );
 
@@ -519,7 +519,7 @@ describe("shipped registry items", () => {
         const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
 
         expect(result.code).toBe(code);
-        expect(lines.join("\n").includes("Update @lunora/mail to at least 1.0.0-alpha.145 first")).toBe(code === 1);
+        expect(lines.join("\n").includes("Install a @lunora/mail version in that range first")).toBe(code === 1);
     });
 
     it.each([
@@ -537,7 +537,7 @@ describe("shipped registry items", () => {
         const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
 
         expect(result.code).toBe(code);
-        expect(lines.join("\n").includes("Update @lunora/mail to at least 1.0.0-alpha.145 first")).toBe(code === 1);
+        expect(lines.join("\n").includes("Install a @lunora/mail version in that range first")).toBe(code === 1);
     });
 
     it.each([
@@ -556,7 +556,7 @@ describe("shipped registry items", () => {
         const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["payment"], yes: true });
 
         expect(result.code).toBe(code);
-        expect(lines.join("\n").includes("Update stripe to at least 23.0.0 first")).toBe(code === 1);
+        expect(lines.join("\n").includes("Install a stripe version in that range first")).toBe(code === 1);
     });
 
     it.each([

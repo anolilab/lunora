@@ -550,7 +550,7 @@ const assertDeclarationReaches = (item: string, name: string, declared: string, 
     const refuse = (found: string): never => {
         throw new LunoraError(
             "BAD_REQUEST",
-            `${item} needs ${name} ${required}, but ${found}. Update ${name} to at least ${lowestVersion(required) ?? required} first and run the command again.`,
+            `${item} needs ${name} ${required}, but ${found}. Install a ${name} version in that range first and run the command again.`,
         );
     };
     const version = exactVersion(effective);

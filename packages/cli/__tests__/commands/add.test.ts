@@ -406,7 +406,7 @@ describe("lunora add", () => {
                 writeApp(undefined, { stripe: "22.0.0+vendor.1" });
 
                 expect(() => planFamilySpecifiers([{ deps: { stripe: "^23.0.0" }, files: [], name: "payment" }], workdir)).toThrow(
-                    /Update stripe to at least 23\.0\.0/u,
+                    /Install a stripe version in that range/u,
                 );
             });
 
@@ -674,11 +674,11 @@ describe("lunora add", () => {
 
                 writeApp(undefined, { stripe: "24.0.0" });
 
-                expect(() => planFamilySpecifiers([need("^23.0.0")], workdir)).toThrow(/pins stripe to 24\.0\.0/u);
+                expect(() => planFamilySpecifiers([need("^23.0.0")], workdir)).toThrow(/pins stripe to 24\.0\.0\. Install a stripe version in that range/u);
 
                 writeApp(undefined, { stripe: "22.9.0" });
 
-                expect(() => planFamilySpecifiers([need("^23.0.0")], workdir)).toThrow(/Update stripe to at least 23\.0\.0/u);
+                expect(() => planFamilySpecifiers([need("^23.0.0")], workdir)).toThrow(/Install a stripe version in that range/u);
                 expect(() => planFamilySpecifiers([need("^22.0.0")], workdir)).not.toThrow();
             });
 
@@ -717,7 +717,7 @@ describe("lunora add", () => {
                     const result = await runAddCommand({ cwd: workdir, from: root, logger, names: ["ranged"], yes: true });
 
                     expect(result.code).toBe(1);
-                    expect(lines.join("\n")).toContain("Update @lunora/auth to at least 1.0.0-alpha.287 first");
+                    expect(lines.join("\n")).toContain("Install a @lunora/auth version in that range first");
                     expect(existsSync(join(workdir, "lunora", "ranged", "note.ts"))).toBe(false);
                 } finally {
                     rmSync(root, { force: true, recursive: true });
