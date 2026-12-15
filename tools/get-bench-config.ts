@@ -55,12 +55,13 @@ export const getBenchConfig = (options: ViteUserConfig = {}, codspeed: () => unk
             // lands, downstream "document not found" errors in patch/replace
             // benches. Give the hooks a generous ceiling.
             hookTimeout: 300_000,
-            // No ceiling on a bench body (`0` disables it). Under Vitest 5 a bench is a
-            // `test`, so this timeout covers its whole CodSpeed run: 7 warm-up calls and
-            // one measured call under cachegrind, which a codegen, Vite config or Rspack
-            // build bench cannot finish in five minutes. The workflow's job timeout
-            // still bounds a hung run.
-            testTimeout: 0,
+            // Under Vitest 5 a bench is a `test`, so this timeout covers its whole
+            // CodSpeed run: 7 warm-up calls and one measured call under cachegrind, which
+            // a codegen, Vite config or Rspack build bench cannot finish in minutes. Not
+            // `0`: Vitest builds the benchmark project with `max(60_000, testTimeout)`,
+            // so "no timeout" became a 60s one and every heavy bench timed out. An hour
+            // lets a slow bench finish; the workflow's job timeout bounds the whole run.
+            testTimeout: 3_600_000,
             ...options.test,
             benchmark: {
                 include: ["__bench__/**/*.bench.{ts,tsx}"],
