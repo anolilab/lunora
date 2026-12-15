@@ -76,15 +76,40 @@ const readSqlSections = (configPath: string): (SqlSections & { env?: Record<stri
 };
 
 /**
+ * The config the session's worker runs (`path` unset when there is none), or `undefined` when wrangler would load
+ * one this JSONC reader cannot see into.
+ */
+const sessionConfig = (options: ExternalSqlOptions): { path: string | undefined } | undefined => {
+    if (options.configPath !== undefined) {
+        return { path: options.configPath };
+    }
+
+    // With no `--config`, `wrangler dev` follows a build's `.wrangler/deploy/config.json` to the config it generated.
+    if (existsSync(join(options.projectRoot, ".wrangler", "deploy", "config.json"))) {
+        return undefined;
+    }
+
+    const path = findWranglerFile(options.projectRoot);
+
+    // Wrangler also loads a `wrangler.toml`; with none of the three, there are no bindings.
+    return path === undefined && existsSync(join(options.projectRoot, "wrangler.toml")) ? undefined : { path };
+};
+
+/**
  * The labels (`DB (D1)`, `PG (Hyperdrive)`) of the bindings in the session's wrangler config that reach a
  * database off this machine, or `undefined` when that config cannot be read: unknown is not local.
  */
 const externalSqlBindings = (options: ExternalSqlOptions): string[] | undefined => {
-    const configPath = options.configPath ?? findWranglerFile(options.projectRoot);
+    const config = sessionConfig(options);
+
+    if (config === undefined) {
+        return undefined;
+    }
+
+    const configPath = config.path;
 
     if (configPath === undefined) {
-        // Wrangler also loads a `wrangler.toml`, which this JSONC reader cannot see into; with none, there are no bindings.
-        return existsSync(join(options.projectRoot, "wrangler.toml")) ? undefined : [];
+        return [];
     }
 
     const env = options.env ?? process.env;

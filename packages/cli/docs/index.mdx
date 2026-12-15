@@ -1960,7 +1960,9 @@ local worker as `lunora import --mode replace`. That decides what you get:
   reaches a remote D1 or Hyperdrive binding (`--remote`, or `remote: true` without
   `--local`) or a Hyperdrive database on another host. The session records this
   when it starts its worker, and `--target node` again on every reload; a session
-  that cannot say is refused too: `--no-worker`, a Cloudflare plugin given a
+  that cannot say is refused too: `--no-worker`, a `wrangler dev` with no
+  `--config` beside a build's `.wrangler/deploy/config.json` (wrangler follows it
+  to the generated config), a Cloudflare plugin given a
   `config` customizer (it can change the bindings after the file is read), a
   worker the project's own Cloudflare plugin (`cloudflare: false`) or a
   framework's dev server runs (Nuxt, SvelteKit), or one still starting.

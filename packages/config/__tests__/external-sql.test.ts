@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -95,6 +95,17 @@ describe("externalSqlBindings", () => {
         writeFileSync(join(root, "wrangler.toml"), '[[d1_databases]]\nbinding = "DB"\nremote = true\n', "utf8");
 
         expect(externalSqlBindings({ configPath: undefined, env: {}, projectRoot: root })).toBeUndefined();
+    });
+
+    it("cannot tell when wrangler would follow a build's .wrangler/deploy/config.json redirect", () => {
+        expect.assertions(2);
+
+        config({ d1_databases: [{ binding: "DB" }] });
+        mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });
+        writeFileSync(join(root, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+
+        expect(externalSqlBindings({ configPath: undefined, env: {}, projectRoot: root })).toBeUndefined();
+        expect(externalSqlBindings({ configPath, env: {}, projectRoot: root })).toStrictEqual([]);
     });
 
     it("reads the selected wrangler environment's own arrays", () => {
