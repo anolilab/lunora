@@ -21,6 +21,9 @@ interface AssertWranglerOptions {
     /** Memoises the schema discovery, shared with binding inference. */
     cache?: DiscoveryCache;
 
+    /** The wrangler config the worker runs, when not the project's own — see the project validator options. */
+    configPath?: string;
+
     /** Dev front-ends only: count `.dev.vars` / `.env*` vars as set — see the project validator options. */
     includeLocalEnv?: boolean;
 
@@ -51,6 +54,7 @@ interface AssertWranglerOptions {
 const assertWranglerSatisfiesSchema = (options: AssertWranglerOptions, warn: (message: string) => void, remedy: string): void => {
     const result = validateWranglerProject({
         cache: options.cache,
+        configPath: options.configPath,
         includeLocalEnv: options.includeLocalEnv,
         localConfigPath: options.localConfigPath,
         localEnvironment: options.localEnvironment,
@@ -61,11 +65,14 @@ const assertWranglerSatisfiesSchema = (options: AssertWranglerOptions, warn: (me
     if (!result.wranglerPath) {
         throw new LunoraError(
             "INTERNAL",
-            [
-                "[lunora] wrangler.jsonc not found.",
-                `  searched in: ${options.projectRoot}`,
-                "  create a wrangler.jsonc declaring at least the SHARD durable object binding.",
-            ].join("\n"),
+            (options.configPath === undefined
+                ? [
+                      "[lunora] wrangler.jsonc not found.",
+                      `  searched in: ${options.projectRoot}`,
+                      "  create a wrangler.jsonc declaring at least the SHARD durable object binding.",
+                  ]
+                : [`[lunora] ${options.configPath} not found.`, "  create it, or point configPath at the wrangler config the worker runs."]
+            ).join("\n"),
         );
     }
 

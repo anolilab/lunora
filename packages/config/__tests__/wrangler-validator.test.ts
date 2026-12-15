@@ -993,6 +993,46 @@ describe("wrangler-validator", () => {
             expect(result.wranglerPath).toBe(join(workdir, "wrangler.jsonc"));
         });
 
+        describe("a configPath naming the config the worker runs", () => {
+            it("validates that config, not the default one beside it", () => {
+                expect.assertions(3);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                writeMainEntry();
+                writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
+                mkdirSync(join(workdir, "deploy"));
+
+                const custom = join(workdir, "deploy", "wrangler.jsonc");
+
+                writeFileSync(
+                    custom,
+                    '{ "name": "x", "compatibility_date": "2026-04-07", "containers": [{ "class_name": "C", "image": "./Dockerfile" }] }\n',
+                    "utf8",
+                );
+
+                const result = validateWranglerProject({ configPath: custom, projectRoot: workdir });
+
+                expect(result.wranglerPath).toBe(custom);
+                expect(result.problems.join("\n")).toMatch(SHARD_BINDING_ERROR_RE);
+                // Resolved beside the selected config, as wrangler resolves it.
+                expect(result.problems.join("\n")).toContain(`does not exist (resolved relative to ${custom})`);
+            });
+
+            it("names a configPath that does not exist rather than validating the default config", () => {
+                expect.assertions(2);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
+
+                const result = validateWranglerProject({ configPath: join(workdir, "wrangler.local.jsonc"), projectRoot: workdir });
+
+                expect(result.wranglerPath).toBeUndefined();
+                expect(result.problems).toStrictEqual([
+                    `${join(workdir, "wrangler.local.jsonc")} not found; create it, or point configPath at the wrangler config the worker runs.`,
+                ]);
+            });
+        });
+
         describe("environment argument (env.<name>)", () => {
             // Top level declares everything (so a top-level-only validation
             // passes); env.production and env.staging each declare their OWN

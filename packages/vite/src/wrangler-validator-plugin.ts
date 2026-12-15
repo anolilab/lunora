@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { basename } from "node:path";
 
 import type { DiscoveryCache } from "@lunora/config";
 import { lunoraLine } from "@lunora/config";
@@ -42,7 +43,7 @@ const warnWhenDockerMissing = (wranglerPath: string, dockerAvailable: () => bool
     // eslint-disable-next-line no-console
     console.warn(
         lunoraLine(
-            "wrangler.jsonc declares containers built from a local Dockerfile, but no Docker-compatible engine is running. Start Docker (or Colima) before `vite dev`, or the container instances will fail to start.",
+            `${basename(wranglerPath)} declares containers built from a local Dockerfile, but no Docker-compatible engine is running. Start Docker (or Colima) before \`vite dev\`, or the container instances will fail to start.`,
         ),
     );
 };
@@ -72,17 +73,17 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
     const validate = (config: ResolvedConfig): void => {
         // Shared with `@lunora/rspack` — same rules, same messages, only the
         // closing remedy differs.
-        // `cloudflare({ configPath })` moves the config the dev worker boots from, and wrangler reads
-        // `.dev.vars` / `.env*` beside it.
-        const localConfigPath = cloudflareConfigPath(options);
+        // `cloudflare({ configPath })` (or a BYO plugin's, named by `wranglerConfigPath`) is the config the
+        // worker boots and builds from, so its bindings are the ones checked, with `.dev.vars` / `.env*` beside it.
+        const configPath = cloudflareConfigPath(options);
         const modeEnvironment = loadEnv(config.mode, config.root, "CLOUDFLARE_")["CLOUDFLARE_ENV"];
 
         assertWranglerSatisfiesSchema(
             {
                 ...options,
                 cache: discovery,
+                configPath,
                 includeLocalEnv: !isBuild,
-                localConfigPath,
                 // `vite dev --mode <m>` can select the wrangler environment from `.env.<m>`, which the
                 // Cloudflare plugin reads the same way; an empty value is no environment.
                 localEnvironment: modeEnvironment === "" ? undefined : modeEnvironment,
@@ -94,7 +95,7 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
             "Update your wrangler.jsonc and restart the dev server.",
         );
 
-        const wranglerPath = findWranglerFile(options.projectRoot);
+        const wranglerPath = configPath ?? findWranglerFile(options.projectRoot);
 
         if (wranglerPath !== undefined) {
             warnWhenDockerMissing(wranglerPath);

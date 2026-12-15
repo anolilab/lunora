@@ -35,6 +35,12 @@ interface WranglerProjectValidationOptions {
     cache?: DiscoveryCache;
 
     /**
+     * The wrangler config the worker runs, when not the project's own (`cloudflare({ configPath })`): its bindings,
+     * the files it names and its local env are validated instead of the default `wrangler.jsonc`'s.
+     */
+    configPath?: string;
+
+    /**
      * Cloudflare environment to validate against `env.<name>` in
      * wrangler.jsonc. See {@link mergeWranglerEnvironment} for which keys
      * inherit the top-level value vs must be redeclared per environment.
@@ -479,10 +485,13 @@ const declaresEnvironment = (wrangler: WranglerConfig, name: string): boolean =>
  */
 const validateWranglerProject = (options: WranglerProjectValidationOptions): WranglerProjectValidationResult => {
     const schemaDirectory = options.schemaDir ?? "lunora";
-    const wranglerPath = findWranglerFile(options.projectRoot);
+    const wranglerPath = options.configPath ?? findWranglerFile(options.projectRoot);
 
-    if (!wranglerPath) {
-        const message = `wrangler.jsonc not found in ${options.projectRoot}; create one declaring at least the SHARD durable object binding.`;
+    if (!wranglerPath || !existsSync(wranglerPath)) {
+        const message =
+            options.configPath === undefined
+                ? `wrangler.jsonc not found in ${options.projectRoot}; create one declaring at least the SHARD durable object binding.`
+                : `${options.configPath} not found; create it, or point configPath at the wrangler config the worker runs.`;
 
         return {
             problems: [message],

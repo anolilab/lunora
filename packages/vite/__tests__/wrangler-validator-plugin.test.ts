@@ -334,6 +334,7 @@ describe("wrangler-validator-plugin", () => {
                 "utf8",
             );
             mkdirSync(join(workdir, "config"));
+            writeFileSync(join(workdir, "config", "wrangler.jsonc"), readFileSync(join(workdir, "wrangler.jsonc"), "utf8"), "utf8");
             writeFileSync(join(workdir, "config", ".dev.vars"), `LUNORA_ORIGIN_URL=${JSON.stringify("http://localhost:5173")}\n`, "utf8");
 
             const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -411,6 +412,35 @@ describe("wrangler-validator-plugin", () => {
                 warn.mockRestore();
                 vi.unstubAllEnvs();
             }
+        });
+    });
+
+    describe("a worker config named by configPath or wranglerConfigPath", () => {
+        it("validates a project whose only wrangler config is the custom one", async () => {
+            expect.assertions(2);
+
+            writeSchema(SCHEMA_NO_GLOBAL);
+            writeFileSync(join(workdir, "wrangler.custom.jsonc"), WRANGLER_WITHOUT_D1, "utf8");
+
+            await expect(
+                runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.custom.jsonc" })),
+            ).resolves.toBeUndefined();
+            await expect(
+                runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "wrangler.custom.jsonc" } })),
+            ).resolves.toBeUndefined();
+        });
+
+        it("refuses a custom config without SHARD even when the default one declares it", async () => {
+            expect.assertions(2);
+
+            writeSchema(SCHEMA_NO_GLOBAL);
+            writeFileSync(join(workdir, "wrangler.jsonc"), WRANGLER_WITHOUT_D1, "utf8");
+            writeFileSync(join(workdir, "wrangler.custom.jsonc"), '{ "name": "x", "compatibility_date": "2026-04-07" }\n', "utf8");
+
+            const run = runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.custom.jsonc" }));
+
+            await expect(run).rejects.toThrow(SHARD_SHARDDO);
+            await expect(run).rejects.toThrow(join(workdir, "wrangler.custom.jsonc"));
         });
     });
 

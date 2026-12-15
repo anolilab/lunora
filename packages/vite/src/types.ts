@@ -116,9 +116,10 @@ export interface LunoraPluginOptions {
     /**
      * The wrangler config your own `@cloudflare/vite-plugin` runs, with `cloudflare: false`: pass the same
      * `configPath` you give that plugin, relative to `projectRoot`, as JSONC or JSON. Lunora cannot read another plugin's options.
-     * The `.dev.vars` check, the dev marker, local Hyperdrive and asset headers read this file; binding
-     * validation and reconciliation keep using the project's `wrangler.jsonc`, the config you deploy. With
-     * Lunora's own Cloudflare plugin, use `cloudflare: { configPath }` instead.
+     * Binding validation (with the Dockerfiles and directories the file names), the `.dev.vars` check, the dev
+     * marker, local Hyperdrive and asset headers read this file. Reconciliation still writes the bindings it
+     * infers to the project's `wrangler.jsonc`, so declare them in this file too. With Lunora's own Cloudflare
+     * plugin, use `cloudflare: { configPath }`, which the same checks read.
      */
     wranglerConfigPath?: string;
 }
