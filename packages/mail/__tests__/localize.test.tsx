@@ -307,6 +307,33 @@ describe(defineEmailTemplate, () => {
         welcome.withMessages({ fr: { nope: "x" } });
     });
 
+    it("rejects a default catalog typed with a string index at compile time, as it would let t take any key", () => {
+        expect.assertions(0);
+
+        const broad: Record<string, string> = { subject: "s" };
+        const render = (_vars: object, { t }: { t: (key: string) => string }): { subject: string; text: string } => {
+            return { subject: t("subjcet"), text: "-" };
+        };
+
+        // @ts-expect-error -- a misspelled key would compile
+        defineEmailTemplate({ messages: { en: broad }, render });
+        // @ts-expect-error -- a misspelled key would compile
+        defineEmailTemplate({ defaultLocale: "de", messages: { de: broad }, render });
+    });
+
+    it("names a key its catalogs lack when an untyped caller asks for one", async () => {
+        expect.assertions(1);
+
+        const untyped = defineEmailTemplate({
+            messages: { en: { subject: "s" } },
+            render: (_vars: object, { t }) => {
+                return { subject: t("subjcet" as "subject"), text: "-" };
+            },
+        });
+
+        await expect(untyped.render({})).rejects.toThrow('asked for "subjcet", which its catalogs do not have');
+    });
+
     it("rejects a renderer that returns no body at compile time, as send() and queue() refuse one", () => {
         expect.assertions(0);
 

@@ -199,7 +199,16 @@ const createTemplate = <V, M extends EmailMessages<M>>(
 
     const renderFor = async (variables: V, options?: { locale?: string }): Promise<RenderedEmail> => {
         const { locale, localeOf, messages } = resolve(options?.locale);
-        const t: Translate<M> = (key, values) => formatMessage(messages[key], values);
+        const t: Translate<M> = (key, values) => {
+            const message: unknown = messages[key];
+
+            // The types rule an unknown key out, but not for an untyped caller.
+            if (typeof message !== "string") {
+                throw new LunoraError("INTERNAL", `@lunora/mail: an email template asked for "${key}", which its catalogs do not have`);
+            }
+
+            return formatMessage(message, values);
+        };
         const content = await render(variables, { locale, localeOf, messages, t });
         let { html, text } = content;
 
@@ -251,15 +260,17 @@ const createTemplate = <V, M extends EmailMessages<M>>(
 // that keeps its keys but widens its values to `string`, so an `as const` catalog's English text is not
 // demanded of every translation.
 // `object` rather than `EmailMessages` for `C`'s values, which has an index signature an `interface` catalog lacks.
+// A default catalog typed with a string index (`Record<string, string>`) is refused through `render`: it would let
+// `t` take any key, so a typo would compile and fail at send time.
 function defineEmailTemplate<V, C extends Readonly<Record<string, object>>, L extends keyof C & string>(definition: {
     defaultLocale: L;
     messages: C & Readonly<Record<string, EmailMessages<NoInfer<C[L]>>>>;
-    render: TemplateRender<V, EmailMessages<NoInfer<C[L]>>>;
+    render: string extends keyof C[L] ? never : TemplateRender<V, EmailMessages<NoInfer<C[L]>>>;
 }): EmailTemplate<V, EmailMessages<C[L]>>;
 function defineEmailTemplate<V, M extends EmailMessages<M>>(definition: {
     defaultLocale?: never;
     messages: Readonly<Record<string, EmailMessages<NoInfer<M>>>> & { readonly en: M };
-    render: TemplateRender<V, EmailMessages<NoInfer<M>>>;
+    render: string extends keyof M ? never : TemplateRender<V, EmailMessages<NoInfer<M>>>;
 }): EmailTemplate<V, EmailMessages<M>>;
 function defineEmailTemplate<V, M extends EmailMessages<M>>(definition: {
     defaultLocale?: string;
