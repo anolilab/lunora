@@ -228,14 +228,14 @@ describe("lunora pull", () => {
 
         expect(result.code).toBe(0);
 
-        const toDeployed = workers.seen.filter((request) => request.url.startsWith(DEPLOYED));
+        const toDeployed = workers.seen.filter((request) => new URL(request.url).origin === DEPLOYED);
 
         // One read, schema tables only, with the deployed token; nothing else ever reaches the deployed worker.
         expect(toDeployed.map((request) => [new URL(request.url).pathname, request.authorization, JSON.parse(request.body)])).toStrictEqual([
             ["/_lunora/admin/export", "Bearer deployed-token", { sections: [] }],
         ]);
         // The deployed token never reaches the local worker, which has its own in `.dev.vars`.
-        expect(new Set(workers.seen.filter((request) => request.url.startsWith(LOCAL)).map((request) => request.authorization))).toStrictEqual(
+        expect(new Set(workers.seen.filter((request) => new URL(request.url).origin === LOCAL).map((request) => request.authorization))).toStrictEqual(
             new Set(["Bearer local-token"]),
         );
         expect(workers.ids(LOCAL, "users")).toStrictEqual(["u1", "u3"]);
