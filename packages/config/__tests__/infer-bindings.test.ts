@@ -2947,6 +2947,10 @@ describe("the auth keys an app reads", () => {
         ["a lazy import", 'const { createAuth: make } = await import("@lunora/auth");\nexport const b = (env: Env) => make({ secret: getSecret(env) });'],
         ["a require", 'const { createAuth: make } = require("@lunora/auth");\nexport const b = (env: Env) => make({ secret: getSecret(env) });'],
         [
+            "a parenthesised lazy import",
+            'const { createAuth: make } = await import(("@lunora/auth"));\nexport const b = (env: Env) => make({ secret: getSecret(env) });',
+        ],
+        [
             "a type-only import beside a wrapper",
             'import type { AuthOptions } from "@lunora/auth";\nexport const b = (env: Env, createAuth: (o: AuthOptions) => void) => createAuth({ secret: getSecret(env) });',
         ],
@@ -3287,12 +3291,24 @@ describe("the auth keys an app reads", () => {
         ],
         [
             "a name in a class that assigns `this.env` in its constructor",
-            "class Gate { env: Env; constructor() { this.env = local; } sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
+            "class Gate extends DurableObject { constructor() { super(); this.env = local; } sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
         ],
         ["a `this.env` on an object literal's method", "const holder = { env: local, sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } };"],
         [
             'a name in a class that assigns `this["env"]`',
-            'class Gate { constructor() { this["env"] = local; } sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }',
+            'class Gate extends DurableObject { constructor() { super(); this["env"] = local; } sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }',
+        ],
+        [
+            "a name in the class after `this.env` is deleted",
+            "class Gate extends DurableObject { sign() { delete this.env.SIGNING_KEY; return createAuth({ secret: this.env.SIGNING_KEY }); } }",
+        ],
+        [
+            "a context whose `env` has a member deleted",
+            "export const run = (c: { env: Env }) => { delete c.env.SIGNING_KEY; return createAuth({ secret: c.env.SIGNING_KEY }); };",
+        ],
+        [
+            "a name extracted from a parameter under another key",
+            "export const run = (_request: Request, { CONFIG: env }: { CONFIG: Env }) => createAuth({ secret: env.SIGNING_KEY });",
         ],
         [
             "a context whose `env` is assigned another object",
@@ -3336,6 +3352,43 @@ describe("the auth keys an app reads", () => {
             `a context whose \`env\` is handed to ${write.slice(0, write.indexOf("("))}`,
             `export const run = (c: { env: Env }) => { ${write}; return createAuth({ secret: c.env.SIGNING_KEY }); };`,
         ]),
+        // The same calls spelled with a bracket, or with a name this cannot read.
+        ...(
+            [
+                ['Object["assign"]', "Object['assign'](c.env, local)"],
+                ['Reflect["set"]', "Reflect['set'](c.env, 'SIGNING_KEY', 'x')"],
+                ["an Object function named by a computed key", "Object[name](c.env, local)"],
+                ["a parenthesised Object.assign", "(Object.assign)(c.env, local)"],
+            ] as ReadonlyArray<readonly [string, string]>
+        ).map(([label, write]): [string, string] => [
+            `a context whose \`env\` is handed to ${label}`,
+            `declare const name: string;\nexport const run = (c: { env: Env }) => { ${write}; return createAuth({ secret: c.env.SIGNING_KEY }); };`,
+        ]),
+        // A write through a name bound to the env or its context is a write to it, even though the read goes by the original path.
+        [
+            "a context whose `env` is written through a const alias",
+            "export const run = (c: { env: Env }) => { const runtimeEnv = c.env; runtimeEnv.SIGNING_KEY = runtimeEnv.REAL_SECRET; return createAuth({ secret: c.env.SIGNING_KEY }); };",
+        ],
+        [
+            "a context whose `env` is handed to Object.assign through an alias of an alias",
+            "export const run = (c: { env: Env }) => { const a = c.env; const b = a as Env; Object.assign(b, local); return createAuth({ secret: c.env.SIGNING_KEY }); };",
+        ],
+        [
+            "a context whose `env` is destructured and then written",
+            "export const run = (c: { env: Env }) => { const { env: held } = c; held.SIGNING_KEY = 'x'; return createAuth({ secret: c.env.SIGNING_KEY }); };",
+        ],
+        [
+            "a context bound to another name that replaces its `env`",
+            "export const run = (c: { env: Env }) => { const d = c; d.env = local; return createAuth({ secret: c.env.SIGNING_KEY }); };",
+        ],
+        [
+            "a parameter handed to Reflect by bracket",
+            "export const run = (env: Env) => { Reflect['set'](env, 'SIGNING_KEY', env.REAL_SECRET); return createAuth({ secret: env.SIGNING_KEY }); };",
+        ],
+        [
+            "a parameter written through a const alias",
+            "export const run = (env: Env) => { const bindings = env; bindings.SIGNING_KEY = bindings.REAL_SECRET; return createAuth({ secret: env.SIGNING_KEY }); };",
+        ],
         // The same writes, through the `env` binding itself instead of the context that holds it.
         [
             "a parameter that gains a member",
@@ -3429,10 +3482,40 @@ describe("the auth keys an app reads", () => {
             'import { WorkerEntrypoint } from "cloudflare:workers";\nclass Gate extends WorkerEntrypoint { sign() { return createAuth({ secret: this.env.ONE_AUTH_SECRET }); } }',
         ],
         ["a field initializer", "class Gate extends DurableObject { make = () => createAuth({ secret: this.env.ONE_AUTH_SECRET }); }"],
+        [
+            "a nested class that sets its own `this.env`",
+            "declare const local: Env;\nclass Gate extends DurableObject { sign() { class Inner { constructor() { this.env = local; } } return createAuth({ secret: this.env.ONE_AUTH_SECRET }); } }",
+        ],
+        [
+            "an object method that sets its own `this.env`",
+            "declare const local: Env;\nclass Gate extends DurableObject { sign() { const o = { run() { this.env = local; } }; return createAuth({ secret: this.env.ONE_AUTH_SECRET }); } }",
+        ],
+        [
+            "a base imported under another name",
+            'import { DurableObject as DO } from "cloudflare:workers";\nclass Gate extends DO { sign() { return createAuth({ secret: this.env.ONE_AUTH_SECRET }); } }',
+        ],
+        [
+            "a workflow base imported under another name",
+            'import { WorkflowEntrypoint as Flow } from "cloudflare:workers";\nclass Gate extends Flow { sign() { return createAuth({ secret: this.env.ONE_AUTH_SECRET }); } }',
+        ],
     ])("still reads `this.env` through %s", async (_name, body) => {
         expect.assertions(1);
 
         auth(body);
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // A name bound to the env that nothing writes through leaves the Worker's `env` as it was.
+    it.each([
+        ["a const alias that is only read", "const held = c.env; void held.OTHER;"],
+        ["a destructured env that is only read", "const { env: held } = c; void held.OTHER;"],
+        ["a context bound to another name and read", "const d = c; void d.env.OTHER;"],
+        ["a literal bracket call to a function that does not write", "Object['keys'](c.env);"],
+    ])("still reads a context with %s", async (_name, use) => {
+        expect.assertions(1);
+
+        auth(`export const run = (c: { env: Env }) => { ${use} return createAuth({ secret: c.env.ONE_AUTH_SECRET }); };`);
 
         await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
     });
@@ -3564,6 +3647,21 @@ describe("the auth keys an app reads", () => {
 
         auth("export const a = (env: Env) => createAuth({ secret: env.ONE_AUTH_SECRET });");
         writeFileSync(join(root, "lunora", "other.ts"), `${other}\n`, "utf8");
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // Another export read off the namespace by a literal bracket is no more a second factory than the same read by a dot.
+    it("still reads the options when the namespace's other export is read by a bracket", async () => {
+        expect.assertions(1);
+
+        auth(
+            [
+                'import * as lunoraAuth from "@lunora/auth";',
+                "export const a = (env: Env) => lunoraAuth.createAuth({ secret: env.ONE_AUTH_SECRET });",
+                'export const handler = lunoraAuth["handleAuthRequest"];',
+            ].join("\n"),
+        );
 
         await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
     });
