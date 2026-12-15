@@ -98,7 +98,10 @@ const takeDocumentation = (client: WebSocketClient, payload: unknown): Documente
         return undefined;
     }
 
-    return pending.findLast((entry) => entry.message === reported.message && entry.name === reported.name && entry.stack === reported.stack);
+    const matches = pending.filter((entry) => entry.message === reported.message && entry.name === reported.name && entry.stack === reported.stack);
+
+    // Errors built at one call site can match the report alike; if their links differ, nothing says which one the overlay reported.
+    return matches.every((entry) => entry.url === matches[0]?.url) ? matches[0] : undefined;
 };
 
 /**

@@ -271,6 +271,20 @@ describe("withOverlayDocumentationContext", () => {
         expect(solutions.map((solution) => solution?.body)).toStrictEqual(["**Docs:** <https://lunora.sh/docs/errors#a>"]);
     });
 
+    it("shows no link when records the report matches alike disagree on it", async () => {
+        expect.assertions(1);
+
+        const harness = createOverlayHarness();
+        const client = harness.newClient();
+        const reported = { ...SHARED, stack: "at a.ts:1" };
+
+        harness.emit(OVERLAY_DOCS_EVENT, { ...reported, docsUrl: "https://lunora.sh/docs/errors#a" }, client);
+        harness.emit(OVERLAY_DOCS_EVENT, { ...reported, docsUrl: "https://lunora.sh/docs/errors#b" }, client);
+        harness.emit(OVERLAY_ERROR_EVENT, reported, client);
+
+        await expect(harness.settle()).resolves.toStrictEqual([undefined]);
+    });
+
     it("hands back the socket's own on() once the overlay is configured", () => {
         expect.assertions(1);
 
