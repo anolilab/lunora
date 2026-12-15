@@ -63,6 +63,23 @@ describe("app-events fixture", () => {
         expect(generated.internal).toContain("sendWelcome");
     });
 
+    it("wires the scheduler that delivers the listeners, with no cron or ctx.scheduler use", () => {
+        expect.assertions(2);
+
+        expect(generated.app).toContain("public scheduler(declaration: SchedulerDeclaration<Env>): this {");
+        expect(generated.shard).toContain(String.raw`\"scheduler\":true`);
+    });
+
+    it("asks for @lunora/scheduler, which the generated app imports to deliver events", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/server": "*" }, name: "app-events" }));
+
+        expect(() => generate(workdir)).toThrow(/@lunora\/scheduler/u);
+    }, 300_000);
+
     it("refuses a listener when lunora/events.ts is missing", () => {
         expect.assertions(1);
 

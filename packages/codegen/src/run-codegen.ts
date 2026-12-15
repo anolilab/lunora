@@ -695,6 +695,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         containerCount: containers.length,
         cronCount: crons.length,
         dependencies,
+        hasEvents,
         // Payments gates on the store tables the panel reads being declared, not on a
         // bare `@lunora/payment` dependency (which may be present only to reuse the
         // package's pure webhook helpers) — see `hasPaymentStoreTables`.

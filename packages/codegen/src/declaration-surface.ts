@@ -382,6 +382,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     // Same for `services`: a target rating them unsupported gets no `ctx.services`.
     const supportedServices = platformGate.signals.services === false ? [] : services;
 
+    const hasEvents = declaresEvents && platformGate.signals.events !== false;
     const declaredDependencies = readPackageDependencies(projectRoot);
     const dependencies = declaredDependencies ?? new Set<string>();
     const useUmbrella = dependencies.has("lunorash");
@@ -396,7 +397,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     assertRequiredPackages(schema, declaredDependencies, {
         agents: agents.length > 0,
         hasVectors: vectorStoreSupported,
-        scheduler: featureUsage.scheduler || crons.length > 0,
+        scheduler: featureUsage.scheduler || crons.length > 0 || hasEvents,
         storage: featureUsage.storage || storageRulesMetadata.rules.length > 0 || Object.keys(buildStorageColumns(schema)).length > 0,
         // The POST-gate usage, the same record the emitters read: a bare
         // `ctx.kv` / `ctx.ai` read pulls that capability's package into
@@ -407,7 +408,6 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     });
 
     const hasFlags = existsSync(join(lunoraDirectory, "flags.ts"));
-    const hasEvents = declaresEvents && platformGate.signals.events !== false;
     const hasNotify = existsSync(join(lunoraDirectory, "notify.ts"));
 
     return {

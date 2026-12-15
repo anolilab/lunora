@@ -96,7 +96,7 @@ const LUNORA_MASK_METADATA = ((): (() => MaskPoliciesResult) => { let cached: Ma
 const LUNORA_STORAGE_RULES = ((): (() => StorageRulesResult) => { let cached: StorageRulesResult | undefined; return () => (cached ??= JSON.parse("{\"rules\":[]}") as StorageRulesResult); })();
 
 /** Which optional package-backed features this app wires up (discovered from imports / `ctx.*` reads / schema signals) served via `__lunora_admin__:studioFeatures` so the studio hides nav pages whose package isn't enabled. */
-const LUNORA_STUDIO_FEATURES = ((): (() => StudioFeaturesResult) => { let cached: StudioFeaturesResult | undefined; return () => (cached ??= JSON.parse("{\"platform\":{\"id\":\"cloudflare\",\"name\":\"Cloudflare\",\"unsupported\":[]},\"analytics\":false,\"auth\":false,\"containers\":false,\"flags\":false,\"kv\":false,\"mail\":false,\"notifications\":false,\"payments\":false,\"privacy\":false,\"queues\":false,\"scheduler\":false,\"storage\":false,\"vectors\":false,\"workflows\":false}") as StudioFeaturesResult); })();
+const LUNORA_STUDIO_FEATURES = ((): (() => StudioFeaturesResult) => { let cached: StudioFeaturesResult | undefined; return () => (cached ??= JSON.parse("{\"platform\":{\"id\":\"cloudflare\",\"name\":\"Cloudflare\",\"unsupported\":[]},\"analytics\":false,\"auth\":false,\"containers\":false,\"flags\":false,\"kv\":false,\"mail\":false,\"notifications\":false,\"payments\":false,\"privacy\":false,\"queues\":false,\"scheduler\":true,\"storage\":false,\"vectors\":false,\"workflows\":false}") as StudioFeaturesResult); })();
 
 /** How long a shard with a UNIQUE index blocked by duplicate rows serves the cached diagnostic before re-attempting the build. */
 const BLOCKED_MIGRATION_RETRY_MS = 5000;

@@ -82,7 +82,9 @@ APIs and compose mutations. `payload` is the validator's parsed output.
 ## Delivery
 
 Events are delivered through [`ctx.scheduler`](/docs/concepts/scheduling), so
-the app must declare a scheduler. Each listener of the event becomes one
+declaring `lunora/events.ts` makes codegen wire the scheduler the way a cron
+does: install [`@lunora/scheduler`](/docs/packages/scheduler) and bind its
+`SchedulerDO`. Each listener of the event becomes one
 `ctx.scheduler.runAfter(0, listener, { payload })` job:
 
 - **Inside a mutation, an emit is transactional.** The jobs are held until the
