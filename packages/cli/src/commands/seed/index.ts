@@ -7,7 +7,6 @@ const seedCommand: Command = {
     examples: [
         ["lunora seed", "Seed every table with the default row count"],
         ["lunora seed --table posts --count 50", "Seed 50 posts; FK-parent tables are seeded automatically"],
-        ["lunora seed --reset", "Wipe local .wrangler/state, then seed from scratch"],
         ["lunora seed --seed 7 --dry-run", "Print the NDJSON for seed 7 without inserting"],
         ["lunora seed --format json", "Report generated / inserted / conflicts per table as JSON"],
         ["lunora seed --seed 7 --now 1785000000000", "Byte-identical rows across runs (pins the clock too)"],
@@ -35,7 +34,6 @@ const seedCommand: Command = {
             type: Boolean,
         },
         OUTPUT_FORMAT_OPTION,
-        { description: "Wipe local .wrangler/state before seeding (local dev only)", name: "reset", type: Boolean },
         { description: "Rows per HTTP request (default 500)", name: "batch-size", type: Number },
         { description: "Target production: --url, else the production link from `lunora link` (unscoped or --env production)", name: "prod", type: Boolean },
         { description: "Worker URL (default http://localhost:8787)", name: "url", type: String },
@@ -58,7 +56,6 @@ export type SeedOptions = CreateOptions<{
     format: string | undefined;
     now: number | undefined;
     prod: boolean | undefined;
-    reset: boolean | undefined;
     seed: number | undefined;
     table: string | undefined;
     token: string | undefined;

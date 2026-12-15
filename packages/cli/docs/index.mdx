@@ -100,7 +100,7 @@ lunora pull --from <env> [--tables <t1,t2>] # copy a deployed environment's shar
 lunora backup <create|list|restore|pitr> [--dir <d>] [--bucket <b>] [--at <iso>]
             [--format json]
 lunora seed [--table <t>] [--count n]   # deterministic fake data from schema.ts
-            [--seed n] [--dry-run] [--reset] [--format json]
+            [--seed n] [--dry-run] [--format json]
 lunora shards prune [--tables <a,b>]    # drop empty shards from the shard registry
             [--dry-run] [--format json]
 lunora pause [status] [--reason <text>] # incident switch: refuse calls, hold jobs/crons/queues
@@ -2062,8 +2062,11 @@ needs `--now <epoch-ms>` pinned alongside `--seed`.
 lunora seed                          # every table, default 10 rows each
 lunora seed --table posts --count 50 # 50 posts; FK parents seeded automatically
 lunora seed --seed 7 --dry-run       # print the NDJSON for seed 7, insert nothing
-lunora seed --reset                  # wipe local .wrangler/state, then seed
 ```
+
+To start from empty local data, stop `lunora dev`, run `lunora reset`, start
+`lunora dev` again, then run `lunora seed`. The dev server holds the local
+databases open, so they cannot be cleared under it, and seeding writes through it.
 
 Seeding respects foreign keys: naming one table with `--table` also seeds the
 tables it references. A required foreign key with no row to point at fails the
