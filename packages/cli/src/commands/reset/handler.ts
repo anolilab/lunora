@@ -27,7 +27,9 @@ interface ResetCommandResult {
 
 const runResetCommand = async (options: ResetCommandOptions): Promise<ResetCommandResult> => {
     const cwd = options.cwd ?? process.cwd();
-    const targets: string[] = [join(cwd, ".wrangler", "state")];
+    // Miniflare's state, and the shard databases `lunora dev --target node` keeps (`NODE_DEV_STATE_DIRECTORY`): either
+    // can hold rows `lunora pull` copied, and the pulled-snapshot record below is cleared with them.
+    const targets: string[] = [join(cwd, ".wrangler", "state"), join(cwd, ".lunora", "node")];
 
     if (options.all) {
         targets.push(join(cwd, ".lunora-cache"));

@@ -43,6 +43,20 @@ describe("lunora reset", () => {
             expect(result.removed).toContain(stateDir);
         });
 
+        it("removes the Node target's shard databases, which a pull can fill as well", async () => {
+            expect.assertions(2);
+
+            const nodeState = join(workdir, ".lunora", "node");
+
+            mkdirSync(nodeState, { recursive: true });
+            writeFileSync(join(nodeState, "shard.sqlite"), "x", "utf8");
+
+            const result = await runResetCommand({ cwd: workdir, logger: silentLogger(), yes: true });
+
+            expect(existsSync(nodeState)).toBe(false);
+            expect(result.removed).toContain(nodeState);
+        });
+
         it("--all also removes .lunora-cache", async () => {
             expect.assertions(4);
 

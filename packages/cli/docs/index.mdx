@@ -49,7 +49,7 @@ lunora insights [--shard <key>]         # write-conflict / error / latency hot-s
             [--limit n] [--format json] [--prod --url <u>]
 lunora profile --target node --url <u>  # on-demand CPU / heap profile (pprof) of a Node app
             [--type cpu|heap] [--duration-ms n] [--out <file>] [--token <t>]
-lunora reset [--all] [--yes]            # clear local Miniflare state
+lunora reset [--all] [--yes]            # clear local dev data (Miniflare, Node target)
 
 # Deploy
 lunora prepare [--api-spec <spec>]      # every pre-deploy gate, without deploying — for CI
@@ -1781,13 +1781,14 @@ Cloudflare, so the Node target must be passed with `--target node`, or set as th
 
 ### `lunora reset`
 
-Clears local Miniflare state: the simulated Durable Objects, D1, R2, and KV
-that `lunora dev` persists under `.wrangler/state`. This is the "start from an
+Clears local dev data: the simulated Durable Objects, D1, R2, and KV that
+`lunora dev` persists under `.wrangler/state`, and the shard databases
+`lunora dev --target node` keeps under `.lunora/node`. This is the "start from an
 empty database" button for local development; it never touches a deployed
 worker.
 
 ```bash
-lunora reset          # clear Miniflare state (prompts to confirm)
+lunora reset          # clear local dev data (prompts to confirm)
 lunora reset --all    # also remove .lunora-cache
 lunora reset --yes    # skip the prompt (required when stdin is not a TTY)
 ```
