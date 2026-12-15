@@ -263,6 +263,25 @@ describe("lunora pull", () => {
         expect(workers.ids(LOCAL, "users")).toStrictEqual(["u1", "u2"]);
     });
 
+    it("refuses while a running dev session proxies D1 to the deployed database", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        writeFileSync(
+            join(cwd, `.wrangler.lunora-dev.${String(process.pid)}.1.jsonc`),
+            JSON.stringify({ d1_databases: [{ binding: "DB", database_id: "x", remote: true }] }),
+            "utf8",
+        );
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(workers.seen).toHaveLength(0);
+        expect(lines.join("\n")).toMatch(/proxies D1 \(DB\)/u);
+    });
+
     it("lunora reset drops the snapshot record with the rows it describes", async () => {
         expect.assertions(1);
 

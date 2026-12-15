@@ -88,6 +88,23 @@ const sweepStaleDevConfigs = (directory: string): void => {
     }
 };
 
+/** The `dev` temp configs whose owning session is still running. */
+const liveDevConfigs = (directory: string): string[] => {
+    let names: string[];
+
+    try {
+        names = readdirSync(directory);
+    } catch {
+        return [];
+    }
+
+    return names.flatMap((name) => {
+        const match = STALE_DEV_CONFIG.exec(name);
+
+        return match !== null && name.startsWith(".wrangler.lunora-dev.") && isProcessAlive(Number(match[1])) ? [join(directory, name)] : [];
+    });
+};
+
 /** A disposer that does nothing, for the fall-through cases where no file was written. */
 const noopCleanup = (): void => {};
 
@@ -224,6 +241,7 @@ export {
     describeWithheld,
     DEV_CONFIG_IGNORE,
     devConfigBasename,
+    liveDevConfigs,
     noopCleanup,
     STALE_DEV_CONFIG,
     sweepStaleDevConfigs,

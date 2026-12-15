@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
     injectRemoteFlags,
     isRemoteEnvEnabled,
+    liveRemoteD1Bindings,
     materializeDevWranglerConfig,
     planRemoteBindings,
     REMOTE_ELIGIBLE_KEYS,
@@ -595,5 +596,42 @@ describe("remote mode without Cloudflare credentials", () => {
         expect(result.remoteBindings.map((plan) => plan.binding)).toContain("AI");
 
         result.cleanup();
+    });
+});
+
+describe("liveRemoteD1Bindings", () => {
+    let root: string;
+
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "lunora-live-remote-"));
+    });
+
+    afterEach(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    it("reads the D1 bindings a live session's temp config remotes", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), FULL_WRANGLER, "utf8");
+
+        const result = materializeDevWranglerConfig({ hasCredentials: () => true, projectRoot: root, remote: true });
+
+        expect(liveRemoteD1Bindings(root)).toStrictEqual(["DB"]);
+
+        result.cleanup();
+
+        expect(liveRemoteD1Bindings(root)).toStrictEqual([]);
+    });
+
+    it("ignores a local session's config and one a dead session left behind", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "wrangler.jsonc"), FULL_WRANGLER, "utf8");
+        materializeDevWranglerConfig({ hasCredentials: () => false, projectRoot: root, remote: false });
+        // pid 2^31 - 1 is never a live process.
+        writeFileSync(join(root, ".wrangler.lunora-dev.2147483647.1.jsonc"), JSON.stringify({ d1_databases: [{ binding: "DB", remote: true }] }), "utf8");
+
+        expect(liveRemoteD1Bindings(root)).toStrictEqual([]);
     });
 });

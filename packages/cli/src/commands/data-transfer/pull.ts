@@ -16,6 +16,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 import { readLinkedProject } from "@lunora/config/cli";
+import { liveRemoteD1Bindings } from "@lunora/config/cloudflare";
 import { join } from "@visulima/path";
 
 import { isLoopbackTarget, readDevVariablesToken, resolveAdminBearer } from "../../util/admin-token";
@@ -138,6 +139,17 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
 
     if (normalizeAdminBaseUrl(target) === source.baseUrl) {
         return fail(logger, EXIT_CODE.USAGE, "pull: the source and the local target are the same worker");
+    }
+
+    // `.global()` tables are written to D1, and a `--remote` session's D1 is the deployed database.
+    const remoteD1 = liveRemoteD1Bindings(cwd);
+
+    if (remoteD1.length > 0) {
+        return fail(
+            logger,
+            EXIT_CODE.USAGE,
+            `pull: the running dev session proxies D1 (${remoteD1.join(", ")}) to the deployed database, so the pulled .global() tables would be written there; restart \`lunora dev\` without --remote and pull again`,
+        );
     }
 
     // The local worker's own token: `LUNORA_ADMIN_TOKEN` in this shell is the deployed one, which the local worker

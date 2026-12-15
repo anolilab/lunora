@@ -50,6 +50,7 @@ export type { MaterializeDevOptions, MaterializeDevResult, RemoteBindingPlan, Re
 export {
     injectRemoteFlags,
     isRemoteEnvEnabled,
+    liveRemoteD1Bindings,
     materializeDevWranglerConfig,
     planRemoteBindings,
     REMOTE_ELIGIBLE_KEYS,

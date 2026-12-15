@@ -3702,6 +3702,12 @@ const isOwnedStudioAssets: (assets: unknown) => boolean;
 const isRemoteEnvEnabled: (value: string | undefined) => boolean;
 ```
 
+### `liveRemoteD1Bindings` (const)
+
+```ts
+const liveRemoteD1Bindings: (projectRoot: string) => string[];
+```
+
 ### `materializeDevWranglerConfig` (const)
 
 ```ts

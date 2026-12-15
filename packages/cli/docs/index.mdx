@@ -482,9 +482,10 @@ lunora dev --remote              # D1, KV, R2, Vectorize, queues, services and A
 local code against the deployed D1, KV, R2, Vectorize, queue producers, services
 and AI by tagging those bindings `"remote": true` in a temp copy of
 `wrangler.jsonc`. **Writes go to the deployed resources**, and the banner says so.
-Durable Object shards, where Lunora keeps its tables, stay local: Cloudflare has
-no remote Durable Object binding, and one would run the deployed code instead of
-yours. To work against deployed rows, copy them into the local shards with
+`.global()` tables live in D1, so they are deployed too. Durable Object shards,
+where Lunora keeps every other table, stay local: Cloudflare has no remote
+Durable Object binding, and one would run the deployed code instead of yours. To
+work against deployed rows, copy them into the local shards with
 [`lunora pull`](#lunora-pull).
 
 A binding with no local mode (`ai`), in the app or in a `lunora.config`
@@ -1938,6 +1939,9 @@ local worker as `lunora import --mode replace`. That decides what you get:
 - **Each pulled table ends up holding exactly the snapshot's rows**; a table with
   no rows in the snapshot is left alone. Run `lunora reset` first for an exact
   copy. Replacing local rows asks first; without a TTY it needs `--yes`.
+- **Not under `lunora dev --remote`.** `.global()` tables are written to D1, which
+  a remote session points at the deployed database, so `pull` refuses while one
+  runs.
 
 The deployed worker's admin token comes from `--token` or `LUNORA_ADMIN_TOKEN`;
 the local worker's comes from `.dev.vars`, so the deployed token is never sent
