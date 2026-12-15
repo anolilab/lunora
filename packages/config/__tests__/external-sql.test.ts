@@ -99,11 +99,12 @@ describe("isLocalConnectionString", () => {
                 "postgres:///app",
                 "postgres:///app?host=%2Fvar%2Frun%2Fpostgresql",
                 "postgres://localhost/app?host=127.0.0.1",
+                "postgres:///app?hostaddr=127.0.0.1",
             ].map((value) => isLocalConnectionString(value)),
-        ).toStrictEqual([true, true, true, true, true, true, true]);
+        ).toStrictEqual([true, true, true, true, true, true, true, true]);
     });
 
-    it("does not take a DNS name that starts with 127. or a remote ?host= as local", () => {
+    it("does not take a DNS name that starts with 127. or a remote ?host= or ?hostaddr= as local", () => {
         expect.assertions(1);
 
         expect(
@@ -113,8 +114,10 @@ describe("isLocalConnectionString", () => {
                 "postgres://127.0.0.256/app",
                 "postgres:///app?host=db.example.com",
                 "postgres://localhost/app?host=db.example.com",
+                "postgres:///app?hostaddr=203.0.113.5",
+                "postgres://localhost/app?hostaddr=203.0.113.5",
                 "not a url",
             ].map((value) => isLocalConnectionString(value)),
-        ).toStrictEqual([false, false, false, false, false, false]);
+        ).toStrictEqual([false, false, false, false, false, false, false, false]);
     });
 });

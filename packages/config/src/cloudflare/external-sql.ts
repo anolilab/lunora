@@ -33,15 +33,15 @@ const isLocalHost = (host: string): boolean => host.startsWith("/") || host === 
 
 /**
  * Whether a connection string names this machine. One that does not parse is taken as off it. libpq and `pg` also
- * take the host from `?host=` (with an empty authority, a socket directory or any host), so both must be local; an
- * empty authority with no `?host=` is the default local socket.
+ * take the host from `?host=` (with an empty authority, a socket directory or any host) and dial `?hostaddr=` in
+ * its place, so all of them must be local; an empty authority with neither is the default local socket.
  */
 const isLocalConnectionString = (value: string): boolean => {
     try {
         const url = new URL(value);
         // `postgres:` and `mysql:` are not special schemes, so their host stays percent-encoded.
         const hostname = decodeURIComponent(url.hostname);
-        const hosts = [...(hostname === "" ? [] : [hostname]), ...url.searchParams.getAll("host")];
+        const hosts = [...(hostname === "" ? [] : [hostname]), ...url.searchParams.getAll("host"), ...url.searchParams.getAll("hostaddr")];
 
         return hosts.every((host) => isLocalHost(host));
     } catch {
