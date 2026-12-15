@@ -173,11 +173,31 @@ const copyView = (view: object): ArrayBufferView => {
     return TypedArray === undefined ? new DataView(buffer) : new TypedArray(buffer);
 };
 
+/**
+ * The most values one payload copy holds, each reference counted where it occurs: a graph that
+ * reaches one node by several paths expands into a tree, and below the depth limit that tree can
+ * still outgrow the worker's memory before the codec sees it.
+ */
+const CARRIED_MAX_VALUES = 100_000;
+
+/** A counter shared by every level of one walk, which throws once the copy holds too many values. */
+const valueBudget = (): (() => void) => {
+    let values = 0;
+
+    return () => {
+        values += 1;
+
+        if (values > CARRIED_MAX_VALUES) {
+            throw new RangeError(`value holds more than ${String(CARRIED_MAX_VALUES)} values, counting each shared reference where it occurs`);
+        }
+    };
+};
+
 /** Defines each own enumerable field of `source` on `target` as a carried copy; defined, so a `__proto__` field stays a field. */
-const copyFields = <Target extends object>(source: object, target: Target, depth: number): Target => {
+const copyFields = <Target extends object>(source: object, target: Target, depth: number, budget: () => void): Target => {
     for (const [key, item] of Object.entries(source)) {
         // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: a field's value is copied by the same walk
-        Object.defineProperty(target, key, { configurable: true, enumerable: true, value: carriedCopy(item, depth + 1), writable: true });
+        Object.defineProperty(target, key, { configurable: true, enumerable: true, value: carriedCopy(item, depth + 1, budget), writable: true });
     }
 
     return target;
@@ -194,10 +214,12 @@ const copyFields = <Target extends object>(source: object, target: Target, depth
  * codec's own, so the copy refuses only what the codec would. Refused here, before the walk
  * expands an object graph that reaches one node by several paths.
  */
-const carriedCopy = (value: unknown, depth: number): unknown => {
+const carriedCopy = (value: unknown, depth: number, budget: () => void = valueBudget()): unknown => {
     if (depth > WIRE_MAX_DEPTH) {
         throw new RangeError(`value nesting exceeds the ${String(WIRE_MAX_DEPTH)}-level limit`);
     }
+
+    budget();
 
     if (typeof value === "function" || typeof value === "symbol") {
         throw new TypeError("a function or symbol is dropped on the way to the job");
@@ -211,7 +233,7 @@ const carriedCopy = (value: unknown, depth: number): unknown => {
     switch (classifyNode(value)) {
         case "array": {
             // `map` keeps a hole a hole, which the JSON hop then turns into the null the listener sees.
-            return (value as unknown[]).map((item: unknown) => carriedCopy(item, depth + 1));
+            return (value as unknown[]).map((item: unknown) => carriedCopy(item, depth + 1, budget));
         }
         case "builtin-array-buffer": {
             // The outer constructor copies the bytes the inner view reads.
@@ -233,21 +255,21 @@ const carriedCopy = (value: unknown, depth: number): unknown => {
                 message: { configurable: true, value: message, writable: true },
                 name: { configurable: true, value: name, writable: true },
             });
-            copyFields(error, copy, depth);
+            copyFields(error, copy, depth, budget);
 
             const { cause } = error;
 
             if (cause !== undefined) {
-                Object.defineProperty(copy, "cause", { value: carriedCopy(cause, depth + 1) });
+                Object.defineProperty(copy, "cause", { value: carriedCopy(cause, depth + 1, budget) });
             }
 
             return copy;
         }
         case "builtin-map": {
-            return new Map(nativeMapEntries(value).map(([key, item]) => [carriedCopy(key, depth + 1), carriedCopy(item, depth + 1)]));
+            return new Map(nativeMapEntries(value).map(([key, item]) => [carriedCopy(key, depth + 1, budget), carriedCopy(item, depth + 1, budget)]));
         }
         case "builtin-set": {
-            return new Set(nativeSetValues(value).map((item) => carriedCopy(item, depth + 1)));
+            return new Set(nativeSetValues(value).map((item) => carriedCopy(item, depth + 1, budget)));
         }
         case "builtin-url": {
             return new URL(nativeHref(value));
@@ -256,7 +278,7 @@ const carriedCopy = (value: unknown, depth: number): unknown => {
             return copyView(value);
         }
         case "plain": {
-            return copyFields(value, {}, depth);
+            return copyFields(value, {}, depth, budget);
         }
         default: {
             return value;

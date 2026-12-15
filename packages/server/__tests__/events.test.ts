@@ -427,6 +427,46 @@ describe(createEvents, () => {
         expect(scheduler.calls).toStrictEqual([]);
     });
 
+    it("refuses a graph whose shared references expand past the value limit within the depth limit", async () => {
+        expect.assertions(3);
+
+        let reads = 0;
+        // 30 levels, each offering its child twice: within the depth limit, yet 2^30 values as a tree.
+        const shared = (levels: number): unknown => {
+            if (levels === 0) {
+                return "leaf";
+            }
+
+            const child = shared(levels - 1);
+
+            return {
+                get left(): unknown {
+                    reads += 1;
+
+                    if (reads > 500_000) {
+                        throw new Error("expanded");
+                    }
+
+                    return child;
+                },
+                get right(): unknown {
+                    reads += 1;
+
+                    return child;
+                },
+            };
+        };
+        const scheduler = recordingScheduler();
+        const failure = createEvents(defineEvents({ anything: v.any() }), { anything: ["audit:record"] }, scheduler)
+            .emit("anything", shared(30))
+            .catch((error: unknown) => error);
+
+        await expect(failure).resolves.toMatchObject({ code: "INVALID_INPUT", message: expect.stringMatching(/more than 100000 values/u) as unknown });
+        // Each object copied reads both its fields, so the walk stops within twice the limit.
+        expect(reads).toBeLessThanOrEqual(2 * 100_000);
+        expect(scheduler.calls).toStrictEqual([]);
+    });
+
     it("carries a payload nested to the deepest level the scheduler's record allows", async () => {
         expect.assertions(1);
 
