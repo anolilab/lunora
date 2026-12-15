@@ -425,24 +425,31 @@ describe("lunora pull", () => {
     });
 
     it("removes the staged snapshot when the run is interrupted", async () => {
-        expect.assertions(2);
+        expect.assertions(3);
 
         link(cwd, { workerUrl: DEPLOYED });
 
         const staging = join(cwd, "tmp");
 
         mkdirSync(staging);
-        // `os.tmpdir()` reads TMPDIR on each call, so the snapshot is staged where the test can look.
+        // `os.tmpdir()` reads the environment on each call (TMPDIR on POSIX, TEMP and TMP on Windows), so the snapshot is
+        // staged where the test can look.
         vi.stubEnv("TMPDIR", staging);
+        vi.stubEnv("TEMP", staging);
+        vi.stubEnv("TMP", staging);
 
         const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as typeof process.exit);
         const existing = process.listeners("SIGINT");
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        let staged: string[] | undefined;
         let left: string[] | undefined;
         const interrupting: StreamingFetchLike = async (url, init) => {
             const response = await workers.fetchImpl(url, init);
 
             if (new URL(url).pathname === "/_lunora/admin/export") {
+                // Proves the stub reached `os.tmpdir()`: an empty directory afterwards means nothing only if something was there.
+                staged = readdirSync(staging);
+
                 // Only the handlers the pull registered: the test runner's own must not run.
                 for (const handler of process.listeners("SIGINT").filter((listener) => !existing.includes(listener))) {
                     handler("SIGINT");
@@ -462,6 +469,7 @@ describe("lunora pull", () => {
 
         exit.mockRestore();
 
+        expect(staged).toHaveLength(1);
         expect(exits).toStrictEqual([130]);
         expect(left).toStrictEqual([]);
     });
