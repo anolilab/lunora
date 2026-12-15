@@ -710,9 +710,8 @@ Re-exported from `@lunora/codegen` — signature tracked at its source.
 ### `EnsureDevVariablesDeps` (interface)
 
 ```ts
-interface EnsureDevVariablesDeps {
+interface EnsureDevVariablesDeps extends DevVariablesTarget {
     confirm: (message: string) => Promise<boolean>;
-    cwd: string;
     info: (message: string) => void;
     projectRoot?: string;
     randomHex?: (bytes: number) => string;
@@ -816,6 +815,12 @@ type GeneratedClassModule = (typeof GENERATED_CLASS_MODULES)[number];
 
 ```ts
 type GitIgnoreStatus = "ignored" | "not-ignored" | "timed-out" | "unknown";
+```
+
+### `GitSecretFileStatus` (type)
+
+```ts
+type GitSecretFileStatus = "ignored" | "not-ignored" | "outside-repository" | "timed-out" | "tracked" | "unverified";
 ```
 
 ### `HookLogger` (interface)
@@ -1668,8 +1673,7 @@ const execArgsFor: (manager: PackageManager, command: string, args: ReadonlyArra
 ### `fillDevSecrets` (const)
 
 ```ts
-const fillDevSecrets: (deps: {
-    cwd: string;
+const fillDevSecrets: (deps: DevVariablesTarget & {
     info?: (message: string) => void;
     projectRoot?: string;
     randomHex?: (bytes: number) => string;
@@ -1710,7 +1714,7 @@ const gitCheckIgnore: (path: string, options: {
 ### `gitSecretFileStatus` (const)
 
 ```ts
-const gitSecretFileStatus: (path: string) => GitIgnoreStatus | "tracked";
+const gitSecretFileStatus: (path: string) => GitSecretFileStatus;
 ```
 
 ### `inferExportedClasses` (const)
@@ -4315,11 +4319,22 @@ type Config = Record<string, unknown>;
 type CrossOriginOpenerPolicy = "same-origin" | "same-origin-allow-popups" | "unsafe-none";
 ```
 
+### `DevVariablesTarget` (interface)
+
+```ts
+interface DevVariablesTarget {
+    configPath?: string;
+    cwd: string;
+    environment?: string;
+}
+```
+
 ### `DevWorkerSetup` (interface)
 
 ```ts
 interface DevWorkerSetup {
     configPath?: string;
+    environment?: string;
     vars?: Readonly<Record<string, string>>;
 }
 ```
