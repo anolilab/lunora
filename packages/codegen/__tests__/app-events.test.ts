@@ -605,6 +605,30 @@ describe("app-events fixture", () => {
         expect(generate(workdir).functions).toMatch(/"aliased:viaAlias": \{ \.\.\.lunora_aliased_\d+\.viaAlias, sensitiveArgs: \["payload"\] \}/u);
     }, 300_000);
 
+    it("wires a listener whose event comes from a const copy of the wired catalog", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+        const eventsPath = join(workdir, "lunora", "events.ts");
+
+        writeFileSync(
+            eventsPath,
+            `${readFileSync(eventsPath, "utf8").replace("export default defineEvents(", "const catalog = defineEvents(")}\nexport default catalog;\nexport const sameCatalog = catalog;\n`,
+        );
+        writeFileSync(
+            join(workdir, "lunora", "copied.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import { sameCatalog } from "./events.js";',
+                "",
+                "export const viaCopy = defineListener(sameCatalog.userSignedUp, { handler: () => undefined });",
+                "",
+            ].join("\n"),
+        );
+
+        expect(generate(workdir).shard).toContain('{"userSignedUp":["copied:viaCopy","welcome:auditSignUp","welcome:sendWelcome"]}');
+    }, 300_000);
+
     it("refuses a listener whose event comes from a catalog outside lunora/events.ts", () => {
         expect.assertions(1);
 

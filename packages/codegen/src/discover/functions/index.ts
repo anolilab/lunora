@@ -17,7 +17,7 @@ import type { LifecycleMoment, ProcedureClassification } from "./classify-proced
 import { classifyProcedureCall } from "./classify-procedure-call";
 import { procedureHandler } from "./handler";
 import { argsFromBuilderChain, outputFromBuilderChain, returnTypeFromBuilderCall, returnTypeFromCall } from "./internal/builder-chain";
-import { isDefineEventsCall } from "./internal/event-catalog";
+import { catalogCallOf, isDefineEventsCall } from "./internal/event-catalog";
 import { argsFromCall, exposeFromBuilderChain, x402FromBuilderChain } from "./internal/expose";
 import lazyMetadataFromBuilderChain from "./internal/lazy-metadata";
 import publishedFunctionIr from "./internal/published-function";
@@ -209,16 +209,7 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
     const unread: ValidatorIR = { kind: "any", sensitive: true, sourceText: argument?.getText() ?? "payload" };
     const catalog = Node.isPropertyAccessExpression(argument) || Node.isElementAccessExpression(argument) ? argument.getExpression() : undefined;
     const symbol = catalog?.getSymbol();
-    const declaration = (symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol)?.getDeclarations()[0];
-    let expression: Node | undefined;
-
-    if (Node.isExportAssignment(declaration)) {
-        expression = declaration.getExpression();
-    } else if (Node.isVariableDeclaration(declaration)) {
-        expression = declaration.getInitializer();
-    }
-
-    const catalogCall = expression === undefined ? undefined : resolveExpressionToCall(expression);
+    const catalogCall = catalogCallOf((symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol)?.getDeclarations()[0]);
 
     if (catalogCall === undefined || !isDefineEventsCall(catalogCall)) {
         return unread;
@@ -226,7 +217,8 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
 
     const wiredSource = call.getProject().getSourceFile(eventsFile);
 
-    if (wiredSource === undefined || declaration !== defaultExportDeclaration(wiredSource)) {
+    // Compared by the call each resolves to, so a `const` copy of the wired catalog is that catalog.
+    if (wiredSource === undefined || catalogCall !== catalogCallOf(defaultExportDeclaration(wiredSource))) {
         throw new LunoraError(
             "LISTENER_EVENT_UNRESOLVED",
             `defineListener listens to "${event}" from the defineEvents catalog in ${catalogCall.getSourceFile().getBaseName()}, but only the default export of lunora/events.ts is wired. Declare the event there.`,
