@@ -115,6 +115,7 @@ const filled = <M extends EmailMessages<M>>(table: Partial<M> | undefined): Part
 
 /**
  * Tables whose tags normalize alike (`de-AT`, `de_AT`) merge, a later one's strings over an earlier one's.
+ * Each is copied: `locales` is worked out once, so a later edit to the caller's object must not change what renders.
  * Catalogs are read by their own enumerable keys, so a class instance's getters would be missed and `t()` would
  * format `undefined`: such a table is refused here, when the template is made.
  */
@@ -131,7 +132,7 @@ const byTag = <M extends EmailMessages<M>>(tables: Readonly<Record<string, Parti
         const key = normalizeTag(tag);
         const earlier = merged.get(key);
 
-        merged.set(key, earlier === undefined ? table : { ...earlier, ...filled(table) });
+        merged.set(key, earlier === undefined ? { ...table } : { ...earlier, ...filled(table) });
     }
 
     return merged;

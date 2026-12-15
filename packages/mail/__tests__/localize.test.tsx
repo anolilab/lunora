@@ -144,6 +144,18 @@ describe(defineEmailTemplate, () => {
         await expect(blankFrench.render({ name: "Ada" }, { locale: "fr" })).resolves.toMatchObject({ locale: "en" });
     });
 
+    it("keeps the catalogs it was made with when the caller edits them later", async () => {
+        expect.assertions(2);
+
+        const french = { subject: "Bienvenue" };
+        const extended = welcome.withMessages({ fr: french });
+
+        french.subject = "";
+
+        expect(negotiateLocale("fr, de;q=0.5", extended.locales)).toBe("fr");
+        await expect(extended.render({ name: "Ada" }, { locale: "fr" })).resolves.toMatchObject({ locale: "fr", subject: "Bienvenue" });
+    });
+
     it("merges catalogs whose tags differ only in case or separator", async () => {
         expect.assertions(1);
 
