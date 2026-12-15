@@ -36,6 +36,12 @@ interface WranglerProjectValidationOptions {
     cache?: DiscoveryCache;
 
     /**
+     * A celld dev session: validate the top level whatever `CLOUDFLARE_ENV` says, with the vars celld boots the worker
+     * with — the config's and `.dev.vars`, never `.env` or the shell. Only read with `includeLocalEnv` for the files.
+     */
+    celldDev?: boolean;
+
+    /**
      * The wrangler config the worker runs, when not the project's own (`cloudflare({ configPath })`): its bindings,
      * the files it names and its local env are validated instead of the default `wrangler.jsonc`'s.
      */
@@ -72,12 +78,6 @@ interface WranglerProjectValidationOptions {
     localEnvironment?: string;
     projectRoot: string;
     schemaDir?: string;
-
-    /**
-     * Validate the top level and the base local files whatever `CLOUDFLARE_ENV` says: a celld dev session boots the
-     * project's config there.
-     */
-    topLevel?: boolean;
 }
 
 interface WranglerProjectValidationResult {
@@ -446,18 +446,28 @@ const collectMissingEntryWarning = (location: WorkerEntryLocation): string[] => 
  * second one. A local file that cannot be read (a directory, no permission) is
  * reported, because treating it as absent would name the wrong cause.
  */
+/** What celld boots a dev worker with besides the config: `.dev.vars`, read last, and neither `.env` nor the shell. */
+const CELLD_DEV_PROCESS_ENV: Readonly<Record<string, string>> = { CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false" };
+
 const readLocalEnv = (
     wrangler: WranglerConfig,
     configPath: string,
     projectRoot: string,
     environment: string | undefined,
+    celldDev: boolean,
 ): { env: LocalWorkerEnv | undefined; warning?: string } => {
     try {
         // A worker started from another config (`--config`, `cloudflare({ configPath })`) boots with that file's `vars`;
         // a missing one is wrangler's to report.
         const isAlternate = configPath !== findWranglerFile(projectRoot) && existsSync(configPath);
         const alternate = isAlternate ? readWranglerJsonc<WranglerConfig>(configPath).parsed : undefined;
-        const env = resolveLocalWorkerEnv({ config: alternate ?? wrangler, configPath, environment, projectRoot });
+        const env = resolveLocalWorkerEnv({
+            config: alternate ?? wrangler,
+            configPath,
+            environment,
+            projectRoot,
+            ...(celldDev ? { processEnv: CELLD_DEV_PROCESS_ENV } : {}),
+        });
 
         // The fallback stays, but the check would otherwise run on vars the worker never boots with, unannounced.
         return isAlternate && alternate === undefined
@@ -508,7 +518,7 @@ const selectedEnvironments = (
     options: WranglerProjectValidationOptions,
     runs: boolean,
 ): { devEnvironment: string | undefined; environment: string | undefined } => {
-    if (options.topLevel === true) {
+    if (options.celldDev === true) {
         return { devEnvironment: undefined, environment: undefined };
     }
 
@@ -594,7 +604,7 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     const { error: schemaError, info: schemaInfo } = discoverSchemaInfo(options.projectRoot, schemaDirectory, options.cache);
     const local =
         options.includeLocalEnv === true
-            ? readLocalEnv(wrangler, options.localConfigPath ?? wranglerPath, options.projectRoot, devEnvironment ?? environment)
+            ? readLocalEnv(wrangler, options.localConfigPath ?? wranglerPath, options.projectRoot, devEnvironment ?? environment, options.celldDev === true)
             : undefined;
     const localEnv = local?.env;
     const report = validateWranglerConfigWithLocalEnv(wrangler, schemaInfo, { environment, localEnv });

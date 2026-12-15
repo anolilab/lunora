@@ -98,12 +98,12 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
             {
                 ...options,
                 cache: discovery,
+                celldDev: onCelld,
                 configPath,
                 includeLocalEnv: !isBuild,
                 // `vite dev --mode <m>` can select the wrangler environment from `.env.<m>`, which the
                 // Cloudflare plugin reads the same way; an empty value is no environment.
                 localEnvironment: environment,
-                topLevel: onCelld,
             },
             (message) => {
                 // eslint-disable-next-line no-console -- runs in `configResolved`, before Vite's logger reaches plugins

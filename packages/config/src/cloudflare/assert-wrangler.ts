@@ -21,6 +21,9 @@ interface AssertWranglerOptions {
     /** Memoises the schema discovery, shared with binding inference. */
     cache?: DiscoveryCache;
 
+    /** A celld dev session: the top level, with celld's vars — see the project validator options. */
+    celldDev?: boolean;
+
     /** The wrangler config the worker runs, when not the project's own — see the project validator options. */
     configPath?: string;
 
@@ -38,9 +41,6 @@ interface AssertWranglerOptions {
 
     /** The schema directory, relative to `projectRoot` (usually `"lunora"`). */
     schemaDir: string;
-
-    /** Validate the top level whatever `CLOUDFLARE_ENV` says — see the project validator options. */
-    topLevel?: boolean;
 }
 
 /**
@@ -57,13 +57,13 @@ interface AssertWranglerOptions {
 const assertWranglerSatisfiesSchema = (options: AssertWranglerOptions, warn: (message: string) => void, remedy: string): void => {
     const result = validateWranglerProject({
         cache: options.cache,
+        celldDev: options.celldDev,
         configPath: options.configPath,
         includeLocalEnv: options.includeLocalEnv,
         localConfigPath: options.localConfigPath,
         localEnvironment: options.localEnvironment,
         projectRoot: options.projectRoot,
         schemaDir: options.schemaDir,
-        topLevel: options.topLevel,
     });
 
     if (!result.wranglerPath) {

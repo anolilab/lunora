@@ -2777,13 +2777,13 @@ interface AlchemyTranslation {
 ```ts
 interface AssertWranglerOptions {
     cache?: DiscoveryCache;
+    celldDev?: boolean;
     configPath?: string;
     includeLocalEnv?: boolean;
     localConfigPath?: string;
     localEnvironment?: string;
     projectRoot: string;
     schemaDir: string;
-    topLevel?: boolean;
 }
 ```
 
@@ -3703,6 +3703,7 @@ interface WranglerObservabilityTraces {
 ```ts
 interface WranglerProjectValidationOptions {
     cache?: DiscoveryCache;
+    celldDev?: boolean;
     configPath?: string;
     environment?: string;
     includeLocalEnv?: boolean;
@@ -3710,7 +3711,6 @@ interface WranglerProjectValidationOptions {
     localEnvironment?: string;
     projectRoot: string;
     schemaDir?: string;
-    topLevel?: boolean;
 }
 ```
 

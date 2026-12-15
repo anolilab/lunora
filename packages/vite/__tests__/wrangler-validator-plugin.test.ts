@@ -457,6 +457,39 @@ describe("wrangler-validator-plugin", () => {
             await expect(runHooks(wranglerValidatorPlugin(options, undefined, () => false))).rejects.toThrow("wrangler.cloudflare.jsonc not found");
         });
 
+        it("warns on celld for an origin found only in .env, which celld does not load", async () => {
+            expect.assertions(2);
+
+            writeSchema(SCHEMA_NO_GLOBAL);
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                WRANGLER_WITHOUT_D1.replace(
+                    '[{ "name": "SHARD", "class_name": "ShardDO" }]',
+                    '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]',
+                ).replace('["ShardDO"]', '["ShardDO", "SchedulerDO"]'),
+                "utf8",
+            );
+            writeFileSync(join(workdir, ".env"), `LUNORA_ORIGIN_URL=${JSON.stringify("http://localhost:5173")}\n`, "utf8");
+
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            const originWarnings = (): string[] =>
+                warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
+
+            try {
+                // Wrangler loads `.env` when no `.dev.vars` applies; celld boots with the config's vars and `.dev.vars` only.
+                await runHooks(wranglerValidatorPlugin(makeOptions(workdir), undefined, () => false));
+
+                expect(originWarnings()).toStrictEqual([]);
+
+                warn.mockClear();
+                await runHooks(wranglerValidatorPlugin(makeOptions(workdir), undefined, () => true));
+
+                expect(originWarnings()).toHaveLength(1);
+            } finally {
+                warn.mockRestore();
+            }
+        });
+
         it("validates the top level on celld whatever CLOUDFLARE_ENV names", async () => {
             expect.assertions(2);
 
