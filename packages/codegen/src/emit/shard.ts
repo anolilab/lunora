@@ -156,6 +156,15 @@ interface EmitShardOptions {
     workflows?: ReadonlyArray<WorkflowIR>;
 }
 
+/**
+ * The event → listener paths map as an object literal. A `"__proto__"` key is written computed:
+ * as a plain literal key it would set the object's prototype and drop the event's listeners.
+ */
+const renderEventListeners = (eventListeners: Readonly<Record<string, ReadonlyArray<string>>>): string =>
+    `{${Object.entries(eventListeners)
+        .map(([event, paths]) => `${event === "__proto__" ? `[${JSON.stringify(event)}]` : JSON.stringify(event)}:${JSON.stringify(paths)}`)
+        .join(",")}}`;
+
 const emitShard = ({
     advisories = [],
     agents = [],
@@ -220,7 +229,7 @@ const LUNORA_SCHEMA_SNAPSHOT: { hash: string; json: string } = { hash: ${JSON.st
             ? ""
             : `
 /** Each declared event's \`defineListener\` function paths — what \`ctx.events.emit\` schedules, one job per listener. */
-const LUNORA_EVENT_LISTENERS: Readonly<Record<string, readonly string[]>> = ${JSON.stringify(eventListeners)};
+const LUNORA_EVENT_LISTENERS: Readonly<Record<string, readonly string[]>> = ${renderEventListeners(eventListeners)};
 `;
     // The package-backed `ctx.*` helpers, wired off the CAPABILITIES table in
     // table order. Each row's `tier` places it: `"every"` (e.g. `kv`, `analytics`,

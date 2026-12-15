@@ -34,6 +34,19 @@ describe(defineEvents, () => {
         expect(events.orderPlaced.isLunoraEvent).toBe(true);
     });
 
+    it("declares an event named __proto__ as its own entry", async () => {
+        expect.assertions(2);
+
+        const scheduler = recordingScheduler();
+        const proto = defineEvents({ ["__proto__"]: v.string() });
+
+        expect(Object.hasOwn(proto, "__proto__")).toBe(true);
+
+        await createEvents(proto, Object.fromEntries([["__proto__", ["audit:record"]]]), scheduler).emit("__proto__", "x");
+
+        expect(scheduler.calls).toStrictEqual([[0, "audit:record", { payload: "x" }]]);
+    });
+
     it("refuses a payload that is not a validator", () => {
         expect.assertions(1);
 

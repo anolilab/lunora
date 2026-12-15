@@ -185,6 +185,36 @@ describe("app-events fixture", () => {
         expect(generate(workdir).shard).toContain('"constructor":["built:onBuilt"]');
     }, 300_000);
 
+    it("keeps a listener of an event named __proto__ as an own key of the listener map", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            readFileSync(join(workdir, "lunora", "events.ts"), "utf8").replace(
+                "defineEvents({",
+                'defineEvents({\n    ["__proto__"]: v.object({ at: v.number() }),',
+            ),
+        );
+        writeFileSync(
+            join(workdir, "lunora", "proto.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import events from "./events.js";',
+                "",
+                'export const onProto = defineListener(events["__proto__"], { handler: () => undefined });',
+                "",
+            ].join("\n"),
+        );
+
+        const { shard } = generate(workdir);
+
+        // Computed, so the literal declares the key instead of setting the map's prototype.
+        expect(shard).toContain('["__proto__"]:["proto:onProto"]');
+        expect(shard).not.toContain('"__proto__":[');
+    }, 300_000);
+
     it("refuses a listener whose event's type is a union of events", () => {
         expect.assertions(1);
 

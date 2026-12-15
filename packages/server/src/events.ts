@@ -154,7 +154,9 @@ const defineEvents = <const Shape extends Record<string, EventPayloadValidator>>
             throw new TypeError(`defineEvents: the payload of "${name}" must be a validator such as v.object({ … })`);
         }
 
-        catalog[name] = Object.freeze({ isLunoraEvent: true, name, payload });
+        // Defined, not assigned: `catalog[name] = …` for a computed `["__proto__"]` key would set
+        // the catalog's prototype and leave the event undeclared.
+        Object.defineProperty(catalog, name, { enumerable: true, value: Object.freeze({ isLunoraEvent: true, name, payload }) });
     }
 
     return Object.freeze(catalog) as EventCatalog<Shape>;
