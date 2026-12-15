@@ -245,8 +245,8 @@ describe("codegen-plugin", () => {
             );
         });
 
-        it("reads the project's own config in a celld dev session, the named one in a build", async () => {
-            expect.assertions(2);
+        it("reads the project's own config in a celld dev session, the named one in a build or preview", async () => {
+            expect.assertions(3);
 
             writeFixture(workdir);
             writeFileSync(
@@ -261,11 +261,11 @@ describe("codegen-plugin", () => {
             );
 
             const options = { ...makeOptions(workdir), cloudflare: { configPath: "wrangler.cloudflare.jsonc" } };
-            const run = async (command: "build" | "serve"): Promise<void> => {
+            const run = async (command: "build" | "serve", isPreview = false): Promise<void> => {
                 const plugin = codegenPlugin(options, undefined, () => true);
 
                 vi.mocked(runCodegen).mockClear();
-                (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command });
+                (plugin.config as (userConfig: unknown, env: { command: "build" | "serve"; isPreview: boolean }) => void)(undefined, { command, isPreview });
                 await (plugin.configResolved as (this: unknown, config: { root: string }) => Promise<void> | undefined).call(undefined, { root: workdir });
             };
 
@@ -275,6 +275,11 @@ describe("codegen-plugin", () => {
             expect(runCodegen).toHaveBeenCalledWith(expect.objectContaining({ wranglerQueueProducers: [{ binding: "QUEUE_JOBS", queue: "jobs" }] }));
 
             await run("build");
+
+            expect(runCodegen).toHaveBeenCalledWith(expect.objectContaining({ wranglerQueueProducers: [{ binding: "QUEUE_JOBS", queue: "jobs-renamed" }] }));
+
+            // `vite preview` serves the build under the Cloudflare plugin, not celld.
+            await run("serve", true);
 
             expect(runCodegen).toHaveBeenCalledWith(expect.objectContaining({ wranglerQueueProducers: [{ binding: "QUEUE_JOBS", queue: "jobs-renamed" }] }));
         });
@@ -1470,7 +1475,9 @@ export const schema = defineSchema({
             wireServer(plugin, server);
             await settleConfigBaseline(plugin);
             // Startup reconciliation wrote to wrangler.jsonc; the worker's file matches it, so removing it changes no fingerprint.
+            // The worker's file is fingerprinted too, so the baseline is taken again over the matching copy.
             writeFileSync(join(workdir, "wrangler.json"), readFileSync(join(workdir, "wrangler.jsonc"), "utf8"), "utf8");
+            await settleConfigBaseline(plugin);
 
             const dispatch = async (kind: string, file: string): Promise<void> => {
                 for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (path: string) => void][]) {
@@ -1494,6 +1501,37 @@ export const schema = defineSchema({
             await dispatch("change", join(workdir, "src", "worker.ts"));
 
             expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
+        });
+
+        it("restarts when the named worker config's queues change", async () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app" }\n', "utf8");
+
+            const named = join(workdir, "wrangler.cloudflare.jsonc");
+
+            writeFileSync(named, '{ "name": "app", "queues": { "producers": [{ "binding": "Q", "queue": "jobs" }] } }\n', "utf8");
+
+            const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "wrangler.cloudflare.jsonc" } });
+            const { restart, server } = makeStubServer();
+
+            Object.assign(server.config, { root: workdir });
+            (plugin.configResolved as (this: unknown, config: { root: string }) => void).call(undefined, { root: workdir });
+            wireServer(plugin, server);
+            await settleConfigBaseline(plugin);
+
+            writeFileSync(named, '{ "name": "app", "queues": { "producers": [{ "binding": "Q", "queue": "jobs-renamed" }] } }\n', "utf8");
+
+            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (path: string) => void][]) {
+                if (event === "change") {
+                    listener(named);
+                }
+            }
+
+            await vi.runAllTimersAsync();
+
+            expect(restart).toHaveBeenCalledTimes(1);
         });
 
         it("checks a save the restart window suppressed once the restart ends", async () => {

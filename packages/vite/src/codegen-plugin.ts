@@ -484,13 +484,15 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
     // also omits it), so without this a `vite build` against a mis-declared
     // target logs an ERROR line and still exits 0.
     let command: "build" | "serve" | undefined;
+    // `vite preview` resolves with `command: "serve"`, but runs the built worker under the Cloudflare plugin, not celld.
+    let isPreview = false;
 
     // Vite's root, which a relative `configPath` resolves against; `configResolved` sets it before any hook generates.
     let viteRoot = options.projectRoot;
     const codegenOptions = (): Parameters<typeof runCodegenSafely>[0] => {
         // A celld dev session runs the project's own config, so its queues and assets are the dev worker's; a build
         // still deploys from the named one.
-        const onCelld = command !== "build" && runsOnCelld?.() === true;
+        const onCelld = command === "serve" && !isPreview && runsOnCelld?.() === true;
 
         return { ...options, workerConfigPath: onCelld ? undefined : cloudflareConfigPath(options, viteRoot) };
     };
@@ -573,6 +575,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
     return {
         config(_userConfig, env) {
             command = env.command;
+            isPreview = env.isPreview === true;
         },
         // Codegen has to land before any OTHER plugin initialises, not before
         // our own `buildStart`: `virtual:lunora/worker` imports
@@ -699,7 +702,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             // queued from `reconcileBindings` now matches this baseline (or is
             // absorbed by the unsettled guard if it arrives before this line).
             if (devServer !== undefined) {
-                configFingerprint = computeConfigFingerprint(options.projectRoot);
+                configFingerprint = computeConfigFingerprint(options.projectRoot, codegenOptions().workerConfigPath);
                 configBaselineSettled = true;
                 // The worker first evaluates the output as this start's codegen and
                 // `postcodegen` left it (`@cloudflare/vite-plugin` awaits the
@@ -728,7 +731,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             // finishes its reconcile+re-baseline, config events only adopt (never
             // restart), so this hook's own boot — and a `server.restart()`'s —
             // can't restart on its own binding-provisioning write.
-            configFingerprint = computeConfigFingerprint(options.projectRoot);
+            configFingerprint = computeConfigFingerprint(options.projectRoot, codegenOptions().workerConfigPath);
             configBaselineSettled = false;
 
             // Reuse the dev server's logger for codegen output. Declared here
@@ -1195,6 +1198,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             // concurrent calls via its `_restartPromise`, so a same-tick double
             // restart is harmless. Under the BYO (`cloudflare: false`) path nothing
             // else watches wrangler.jsonc, so this becomes the sole restart trigger.
+            const { workerConfigPath } = codegenOptions();
             const configWatchPaths = new Set<string>([
                 ...WRANGLER_FILES.map((name) => resolve(options.projectRoot, name)),
                 // Every candidate name, so CREATING the config mid-session is
@@ -1204,6 +1208,8 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
                 ...PROJECT_CONFIG_FILENAMES.map((name) => resolve(options.projectRoot, name)),
                 // Also every config codegen may read above a nested schema directory.
                 ...projectConfigCandidatePaths(absoluteSchemaDirectory),
+                // The named worker config codegen reads queues and assets from, when there is one.
+                ...(workerConfigPath === undefined ? [] : [workerConfigPath]),
             ]);
 
             for (const configPath of configWatchPaths) {
@@ -1221,7 +1227,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
                     return;
                 }
 
-                const nextFingerprint = computeConfigFingerprint(options.projectRoot);
+                const nextFingerprint = computeConfigFingerprint(options.projectRoot, codegenOptions().workerConfigPath);
 
                 // Startup window: buildStart may still be provisioning bindings into
                 // wrangler.jsonc. Adopt those writes as the baseline rather than
