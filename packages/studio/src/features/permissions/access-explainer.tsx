@@ -1,4 +1,4 @@
-import { decodeWire, encodeWire } from "@lunora/wire";
+import { decodeWire, encodeWire, isPlainObject } from "@lunora/wire";
 import type { ChangeEvent, ReactElement } from "react";
 import { useRef, useState } from "react";
 
@@ -45,13 +45,15 @@ const parseObject = (text: string): Record<string, unknown> | null | undefined =
     try {
         const parsed: unknown = decodeWire(JSON.parse(text));
 
-        return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+        // A tag that decodes to a Date, Map or bytes is no object of fields: the worker refuses it too.
+        return isPlainObject(parsed) ? parsed : null;
     } catch {
         return null;
     }
 };
 
-const withoutField = (fields: ReadonlyArray<string>, id: string): ReadonlyArray<string> => fields.filter((field) => field !== id);
+/** What the form shows while its state belongs to a client it no longer has. */
+const NOTHING_SHOWN = { explanation: null, failure: null, invalid: [] as ReadonlyArray<string>, running: false };
 
 const verdictVariant = (verdict: string): "destructive" | "outline" | "secondary" => {
     if (verdict === "deny") {
@@ -128,8 +130,12 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
     const [running, setRunning] = useState(false);
     const [explanation, setExplanation] = useState<AccessExplanationResult | null>(null);
     const [failure, setFailure] = useState<null | string>(null);
-    // The ids of the JSON fields the last Explain could not parse.
+    // The ids of the fields the last Explain refused.
     const [invalid, setInvalid] = useState<ReadonlyArray<string>>([]);
+    // The client the shown verdict, error and pending request belong to: an embedding Studio can swap
+    // the client without remounting this form, and another deployment's verdict must not stay up.
+    const [answeredBy, setAnsweredBy] = useState(client);
+    const shown = answeredBy === client ? { explanation, failure, invalid, running } : NOTHING_SHOWN;
     // A slower earlier request must not paint its answer over a later one.
     const requestSeq = useRef(0);
 
@@ -145,29 +151,33 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
             { id: "ae-next-row", label: t("Row after the update"), value: nextRow },
         ].filter((field) => field.value === null);
 
-        setInvalid(unparsed.map((field) => field.id));
+        // Marks the fields, points them at the alert and focuses the first, so the operator lands on it.
+        const refuse = (fields: ReadonlyArray<string>, message: string): void => {
+            setInvalid(fields);
+            setAnsweredBy(client);
+            setExplanation(null);
+            setFailure(message);
+            document.querySelector<HTMLElement>(`#${fields[0] ?? ""}`)?.focus();
+        };
 
         if (unparsed.length > 0) {
-            setExplanation(null);
-            setFailure(
+            refuse(
+                unparsed.map((field) => field.id),
                 t("Not a JSON object: {fields}. Each must be a JSON object or left empty.", { fields: unparsed.map((field) => field.label).join(", ") }),
             );
-            document.querySelector<HTMLElement>(`#${unparsed[0]?.id ?? ""}`)?.focus();
 
             return;
         }
 
         // The op refuses these too; checked here so the form says which field is missing.
         if (operation !== "read" && row === undefined) {
-            setExplanation(null);
-            setFailure(t("A write needs its row: the document an insert passes, or the current row."));
+            refuse(["ae-row"], t("A write needs its row: the document an insert passes, or the current row."));
 
             return;
         }
 
         if (nextRow === undefined && operation === "update") {
-            setExplanation(null);
-            setFailure(t("An update also needs the row after the update."));
+            refuse(["ae-next-row"], t("An update also needs the row after the update."));
 
             return;
         }
@@ -175,6 +185,8 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
         requestSeq.current += 1;
         const seq = requestSeq.current;
 
+        setInvalid([]);
+        setAnsweredBy(client);
         setRunning(true);
         setFailure(null);
         // Emptied while the answer is out, so an identical verdict still changes the live region.
@@ -206,37 +218,31 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
         }
     };
 
-    // A verdict belongs to the inputs it was asked for: an edit drops it and any answer still in flight.
+    // A verdict and an error belong to the inputs they were asked for: an edit drops them, the fields
+    // they marked and any answer still in flight; the next Explain judges the inputs as they are then.
     const invalidate = (): void => {
         requestSeq.current += 1;
         setExplanation(null);
+        setFailure(null);
+        setInvalid([]);
         setRunning(false);
     };
 
-    const onText =
-        (set: (value: string) => void) =>
-        (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>): void => {
-            invalidate();
-            set(event.target.value);
-        };
-
-    const onJson =
-        (id: string, set: (value: string) => void) =>
-        (event: ChangeEvent<HTMLTextAreaElement>): void => {
-            setInvalid((previous) => withoutField(previous, id));
-            onText(set)(event);
-        };
+    const onText = (set: (value: string) => void, event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>): void => {
+        invalidate();
+        set(event.target.value);
+    };
 
     // The alert names the fields it is about; each invalid field points at it.
-    const describedBy = (id: string): string | undefined => (invalid.includes(id) ? "ae-error" : undefined);
+    const describedBy = (id: string): string | undefined => (shown.invalid.includes(id) ? "ae-error" : undefined);
 
     const onUserId = (event: ChangeEvent<HTMLInputElement>): void => {
-        onText(setUserId)(event);
+        onText(setUserId, event);
         onCallerChange?.({ claims: claimsText, userId: event.target.value });
     };
 
     const onClaims = (event: ChangeEvent<HTMLTextAreaElement>): void => {
-        onJson("ae-claims", setClaimsText)(event);
+        onText(setClaimsText, event);
         onCallerChange?.({ claims: event.target.value, userId });
     };
 
@@ -249,14 +255,24 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                         className="font-mono text-xs"
                         data-testid="ae-function"
                         id="ae-function"
-                        onChange={onText(setFunctionPath)}
+                        onChange={(event) => {
+                            onText(setFunctionPath, event);
+                        }}
                         placeholder="documents:list"
                         value={functionPath}
                     />
                 </div>
                 <div className="flex flex-col gap-1.5">
                     <Label htmlFor="ae-table">{t("Table")}</Label>
-                    <Input className="font-mono text-xs" data-testid="ae-table" id="ae-table" onChange={onText(setTable)} value={table} />
+                    <Input
+                        className="font-mono text-xs"
+                        data-testid="ae-table"
+                        id="ae-table"
+                        onChange={(event) => {
+                            onText(setTable, event);
+                        }}
+                        value={table}
+                    />
                 </div>
                 <div className="flex flex-col gap-1.5">
                     <Label htmlFor="ae-operation">{t("Operation")}</Label>
@@ -292,7 +308,7 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                     <Label htmlFor="ae-claims">{t("Identity claims (JSON)")}</Label>
                     <Textarea
                         aria-describedby={describedBy("ae-claims")}
-                        aria-invalid={invalid.includes("ae-claims")}
+                        aria-invalid={shown.invalid.includes("ae-claims")}
                         className="font-mono text-xs"
                         data-testid="ae-claims"
                         id="ae-claims"
@@ -305,11 +321,13 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                     <Label htmlFor="ae-row">{operation === "read" ? t("Row (JSON, optional)") : t("Row (JSON, required)")}</Label>
                     <Textarea
                         aria-describedby={describedBy("ae-row")}
-                        aria-invalid={invalid.includes("ae-row")}
+                        aria-invalid={shown.invalid.includes("ae-row")}
                         className="font-mono text-xs"
                         data-testid="ae-row"
                         id="ae-row"
-                        onChange={onJson("ae-row", setRowText)}
+                        onChange={(event) => {
+                            onText(setRowText, event);
+                        }}
                         required={operation !== "read"}
                         value={rowText}
                     />
@@ -319,11 +337,13 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                         <Label htmlFor="ae-next-row">{t("Row after the update (JSON, required)")}</Label>
                         <Textarea
                             aria-describedby={describedBy("ae-next-row")}
-                            aria-invalid={invalid.includes("ae-next-row")}
+                            aria-invalid={shown.invalid.includes("ae-next-row")}
                             className="font-mono text-xs"
                             data-testid="ae-next-row"
                             id="ae-next-row"
-                            onChange={onJson("ae-next-row", setNextRowText)}
+                            onChange={(event) => {
+                                onText(setNextRowText, event);
+                            }}
                             required
                             value={nextRowText}
                         />
@@ -332,32 +352,32 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                 <div className="md:col-span-3">
                     <Button
                         data-testid="ae-run"
-                        disabled={running || functionPath.trim() === "" || table.trim() === ""}
+                        disabled={shown.running || functionPath.trim() === "" || table.trim() === ""}
                         onClick={() => {
                             // `explain` settles every outcome into state itself.
                             fireAndForget(explain());
                         }}
                         type="button"
                     >
-                        {running ? t("Explaining…") : t("Explain")}
+                        {shown.running ? t("Explaining…") : t("Explain")}
                     </Button>
                 </div>
             </div>
 
-            {failure !== null && (
+            {shown.failure !== null && (
                 <p className="text-sm text-destructive" data-testid="ae-error" id="ae-error" role="alert">
-                    {failure}
+                    {shown.failure}
                 </p>
             )}
 
             {/* Mounted before the first answer, so a screen reader announces each verdict as it arrives. */}
             <p aria-live="polite" className="sr-only" data-testid="ae-announcement">
-                {explanation === null
+                {shown.explanation === null
                     ? ""
-                    : `${{ allow: t("Allowed"), deny: t("Denied"), filter: t("Filtered") }[explanation.decision]}: ${explanation.reason}`}
+                    : `${{ allow: t("Allowed"), deny: t("Denied"), filter: t("Filtered") }[shown.explanation.decision]}: ${shown.explanation.reason}`}
             </p>
 
-            {explanation !== null && <ExplanationView explanation={explanation} />}
+            {shown.explanation !== null && <ExplanationView explanation={shown.explanation} />}
         </div>
     );
 };

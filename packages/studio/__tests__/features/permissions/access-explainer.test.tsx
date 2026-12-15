@@ -1,4 +1,5 @@
 import { LunoraProvider } from "@lunora/react";
+import { encodeWire } from "@lunora/wire";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
@@ -185,6 +186,91 @@ describe("accessExplainer", () => {
         expect(calls).toStrictEqual([
             { functionPath: "documents:update", nextRow: { ownerId: "bob" }, operation: "update", row: { ownerId: "ada" }, table: "documents" },
         ]);
+    });
+
+    it("marks and focuses the row a write is missing, then the row after the update", () => {
+        expect.assertions(6);
+
+        render(
+            <LunoraProvider client={explainClient([]).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:update", operation: "update", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        const row = screen.getByTestId("ae-row");
+
+        expect(row.getAttribute("aria-invalid")).toBe("true");
+        expect(row.getAttribute("aria-describedby")).toBe(screen.getByTestId("ae-error").id);
+        expect(row.matches(":focus")).toBe(true);
+
+        fireEvent.change(row, { target: { value: '{"ownerId":"ada"}' } });
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        const nextRow = screen.getByTestId("ae-next-row");
+
+        expect(nextRow.getAttribute("aria-invalid")).toBe("true");
+        expect(nextRow.getAttribute("aria-describedby")).toBe(screen.getByTestId("ae-error").id);
+        expect(nextRow.matches(":focus")).toBe(true);
+    });
+
+    it("drops a refusal once the inputs it was about change", () => {
+        expect.assertions(3);
+
+        render(
+            <LunoraProvider client={explainClient([]).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:update", operation: "update", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.change(screen.getByTestId("ae-row"), { target: { value: '{"ownerId":"ada"}' } });
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        expect(screen.getByTestId("ae-error").textContent).toContain("row after the update");
+
+        fireEvent.change(screen.getByTestId("ae-operation"), { target: { value: "read" } });
+
+        expect(screen.queryByTestId("ae-error")).toBeNull();
+
+        fireEvent.change(screen.getByTestId("ae-claims"), { target: { value: "[1]" } });
+        fireEvent.click(screen.getByTestId("ae-run"));
+        fireEvent.change(screen.getByTestId("ae-claims"), { target: { value: "{}" } });
+
+        expect(screen.queryByTestId("ae-error")).toBeNull();
+    });
+
+    it("refuses claims whose tag decodes to a value that is no object, without calling the deployment", () => {
+        expect.assertions(2);
+
+        const calls: unknown[] = [];
+
+        render(
+            <LunoraProvider client={explainClient(calls).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.change(screen.getByTestId("ae-claims"), { target: { value: JSON.stringify(encodeWire(new Date(0))) } });
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        expect(screen.getByTestId("ae-error").textContent).toContain("JSON object");
+        expect(calls).toHaveLength(0);
+    });
+
+    it("drops a verdict when the Studio switches to another deployment's client", async () => {
+        expect.assertions(2);
+
+        const form = <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />;
+        const { rerender } = render(<LunoraProvider client={explainClient([]).asClient}>{form}</LunoraProvider>);
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        await expect(screen.findByTestId("ae-result")).resolves.toBeDefined();
+
+        rerender(<LunoraProvider client={explainClient([]).asClient}>{form}</LunoraProvider>);
+
+        expect(screen.queryByTestId("ae-result")).toBeNull();
     });
 
     it("shows the deployment's refusal as an error, not as a decision", async () => {
