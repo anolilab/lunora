@@ -2,6 +2,7 @@ import type { FunctionDescriptor, FunctionReference } from "@lunora/client";
 import type { LunoraAdminClient } from "@lunora/client/admin";
 import { LunoraError } from "@lunora/errors";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
+import { decodeWire } from "@lunora/wire";
 
 import { callErrorTool, ERROR_TOOL_DEFINITIONS, ERROR_TOOL_NAMES } from "./error-tools";
 import { callObservabilityTool, OBSERVABILITY_TOOL_DEFINITIONS, OBSERVABILITY_TOOL_NAMES } from "./observability-tools";
@@ -51,10 +52,14 @@ const EXPLAIN_ACCESS_INPUT_SCHEMA: ToolInputSchema = {
         functionPath: { description: 'The procedure whose .use(rls(...)) steps decide, e.g. "messages:list"', type: "string" },
         identity: { description: "The caller's identity claims; a roles (or role) claim sets auth.roles. Needs userId. Omit for none.", type: "object" },
         nextRow: { description: "Required for update: the row after the write, checked as WITH CHECK.", type: "object" },
-        operation: { description: "One of: read, insert, update, delete.", enum: ["read", "insert", "update", "delete"], type: "string" },
+        operation: {
+            description: "One of: read, insert, update, delete, restore (ctx.db.restore: the update policies on the current row only).",
+            enum: ["read", "insert", "update", "delete", "restore"],
+            type: "string",
+        },
         row: {
             description:
-                "For read: the row whose visibility to judge (omit to get the filter reads are narrowed by). Required for insert, update and delete: the inserted row, or the current row.",
+                'For read: the row whose visibility to judge (omit to get the filter reads are narrowed by). Required for a write: the document an insert passes, or the current row. A live insert also judges the stored row once defaults fill it in: explain that row too when a default sets a policy column. A bigint, bytes or date value goes wire-tagged, e.g. ["$lunora.wire$","bigint","5"].',
             type: "object",
         },
         table: { description: "The table the operation touches.", type: "string" },
@@ -325,7 +330,15 @@ const callReadOnlyTool = async (client: LunoraAdminClient, name: string, input: 
     switch (name) {
         case "lunora_explain_access": {
             // The deployment validates the rest; only the arguments bag shape is checked here, as for the run tools.
-            const args = { ...input, functionPath: readFunctionPath(input) };
+            // Decoded first, as the Studio and the CLI do: the client would encode a wire tag as a literal array.
+            const functionPath = readFunctionPath(input);
+            let args: Record<string, unknown>;
+
+            try {
+                args = decodeWire({ ...input, functionPath }) as Record<string, unknown>;
+            } catch {
+                throw new LunoraError("BAD_REQUEST", "the arguments are not valid wire-encoded values");
+            }
 
             return ok(await client.query(reference(ADMIN_FUNCTIONS.explainAccess), args));
         }

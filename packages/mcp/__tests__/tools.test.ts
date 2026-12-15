@@ -318,6 +318,21 @@ describe("callTool", () => {
         expect(mock.listFunctions).not.toHaveBeenCalled();
     });
 
+    it("lunora_explain_access decodes wire-tagged values, so the policy sees a bigint as the Studio and CLI send it", async () => {
+        expect.assertions(1);
+
+        const mock = mockClient();
+
+        await callTool(mock.asClient, "lunora_explain_access", {
+            functionPath: "docs:create",
+            operation: "insert",
+            row: { size: ["$lunora.wire$", "bigint", "5"] },
+            table: "docs",
+        });
+
+        expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.explainAccess }, expect.objectContaining({ row: { size: 5n } }));
+    });
+
     it("lunora_explain_access refuses a call without a functionPath before reaching the deployment", async () => {
         expect.assertions(2);
 
