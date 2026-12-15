@@ -689,11 +689,12 @@ const selectedFile = (target: DevVariablesTarget): { environment: string | undef
 
 /**
  * Why a named dev-vars file gets no generated secret: `lunora env push --env <name>` uploads every entry in it, so a
- * value minted for local dev would replace the deployed secret on the next push.
+ * value minted for local dev would replace the deployed secret on the next push. No generator is suggested for the same
+ * reason: a key missing from the file can still be set on the deployed worker.
  */
 const namedFileMessage = (shown: string, environment: string, missing: string): string =>
     `${shown} was left as it is: \`lunora env push --env ${environment}\` uploads every entry in it, so a dev value written there would replace the deployed one. ` +
-    `Add ${missing} yourself, or run \`lunora env generate --set --env ${environment}\`.`;
+    `Add ${missing} yourself, with the values the deployed worker uses.`;
 
 /** A wrangler config's slice that decides what the local env reads, or `undefined` when there is none or it does not parse. */
 const readWorkerConfig = (target: DevVariablesTarget): LocalWorkerEnvOptions["config"] => {

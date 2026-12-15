@@ -946,7 +946,7 @@ describe("which dev-vars file the dev hosts may write", () => {
     });
 
     it("writes no dev value into the .dev.vars.<env> that env push uploads, nor into the base file the worker does not read", async () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         vi.stubEnv("CLOUDFLARE_ENV", "staging");
         writeFileSync(join(dir, ".dev.vars"), "AUTH_SECRET=base\n", "utf8");
@@ -961,6 +961,8 @@ describe("which dev-vars file the dev hosts may write", () => {
         expect(readFileSync(join(dir, ".dev.vars.staging"), "utf8")).toBe("AUTH_SECRET=staging\n");
         expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toBe("AUTH_SECRET=base\n");
         expect(info).toHaveBeenLastCalledWith(expect.stringContaining("`lunora env push --env staging` uploads every entry in it"));
+        // A generated value would replace a secret the deployed worker already holds on the next push.
+        expect(info).not.toHaveBeenCalledWith(expect.stringContaining("env generate"));
     });
 
     it("prepares the file of the worker's explicit environment, not the one CLOUDFLARE_ENV names", () => {
