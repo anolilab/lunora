@@ -333,6 +333,21 @@ describe("callTool", () => {
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.explainAccess }, expect.objectContaining({ row: { size: 5n } }));
     });
 
+    it("lunora_explain_access keeps a bigint filter operand apart from a string of the same digits", async () => {
+        expect.assertions(1);
+
+        const mock = mockClient();
+
+        mock.query.mockResolvedValueOnce({ decision: "filter", filter: { AND: [{ size: 5n }, { label: "5" }] } });
+
+        const result = await callTool(mock.asClient, "lunora_explain_access", { functionPath: "docs:list", operation: "read", table: "docs" });
+
+        expect(JSON.parse(result.content[0]!.text)).toStrictEqual({
+            decision: "filter",
+            filter: { AND: [{ size: ["$lunora.wire$", "bigint", "5"] }, { label: "5" }] },
+        });
+    });
+
     it("lunora_explain_access refuses a call without a functionPath before reaching the deployment", async () => {
         expect.assertions(2);
 

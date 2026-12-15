@@ -2,7 +2,7 @@ import type { FunctionDescriptor, FunctionReference } from "@lunora/client";
 import type { LunoraAdminClient } from "@lunora/client/admin";
 import { LunoraError } from "@lunora/errors";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
-import { decodeWire } from "@lunora/wire";
+import { decodeWire, encodeWire } from "@lunora/wire";
 
 import { callErrorTool, ERROR_TOOL_DEFINITIONS, ERROR_TOOL_NAMES } from "./error-tools";
 import { callObservabilityTool, OBSERVABILITY_TOOL_DEFINITIONS, OBSERVABILITY_TOOL_NAMES } from "./observability-tools";
@@ -96,7 +96,7 @@ const READ_ONLY_TOOL_DEFINITIONS: ReadonlyArray<ToolDefinition> = [
     {
         annotations: { ...READ_ONLY_ANNOTATIONS, title: "Explain an RLS decision" },
         description:
-            "Explain whether row-level security lets a caller read or write a table through a procedure: the decision (allow, deny, or the filter reads are narrowed to), its reason, and which policies matched or refused. Runs the policies only, never the procedure, and reads no stored rows. Use it to find out why a call was denied or returned fewer rows than expected.",
+            "Explain whether row-level security lets a caller read or write a table through a procedure: the decision (allow, deny, or the filter reads are narrowed to), its reason, and which policies matched or refused. Runs the policies only, never the procedure, and reads no stored rows. Use it to find out why a call was denied or returned fewer rows than expected. A bigint, bytes or date value in the result comes wire-tagged, as inputs do.",
         inputSchema: EXPLAIN_ACCESS_INPUT_SCHEMA,
         name: "lunora_explain_access",
     },
@@ -340,7 +340,8 @@ const callReadOnlyTool = async (client: LunoraAdminClient, name: string, input: 
                 throw new LunoraError("BAD_REQUEST", "the arguments are not valid wire-encoded values");
             }
 
-            return ok(await client.query(reference(ADMIN_FUNCTIONS.explainAccess), args));
+            // Re-tagged, so a bigint or bytes operand in a filter does not read as the string it prints as.
+            return ok(encodeWire(await client.query(reference(ADMIN_FUNCTIONS.explainAccess), args)));
         }
         case "lunora_get_function_schema": {
             const functionPath = readFunctionPath(input);
