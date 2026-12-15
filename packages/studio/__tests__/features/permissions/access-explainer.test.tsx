@@ -1,6 +1,8 @@
 import { LunoraProvider } from "@lunora/react";
 import { encodeWire } from "@lunora/wire";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactElement } from "react";
+import { useLayoutEffect, useState } from "react";
 import { describe, expect, it } from "vitest";
 
 import { AccessExplainer } from "../../../src/features/permissions/access-explainer";
@@ -28,7 +30,7 @@ const FILTERED: AccessExplanationResult = {
 const RLS: RlsPoliciesResult = { policies: [{ file: "documents", on: "read", procedure: "list", table: "documents" }], roles: [] };
 
 /** Records every explainAccess call and answers the matrix's own reads. */
-const explainClient = (calls: unknown[], answer: () => unknown = () => FILTERED): MockClientHooks =>
+const explainClient = (calls: unknown[], answer: () => unknown = () => FILTERED, rls: RlsPoliciesResult = RLS): MockClientHooks =>
     createMockClient({
         query: (reference, args): unknown => {
             if (reference === ADMIN_FUNCTIONS.explainAccess) {
@@ -38,7 +40,7 @@ const explainClient = (calls: unknown[], answer: () => unknown = () => FILTERED)
             }
 
             if (reference === ADMIN_FUNCTIONS.rlsPolicies) {
-                return RLS;
+                return rls;
             }
 
             if (reference === ADMIN_FUNCTIONS.maskPolicies) {
@@ -54,6 +56,46 @@ const explainClient = (calls: unknown[], answer: () => unknown = () => FILTERED)
     });
 
 describe("accessExplainer", () => {
+    it("answers an Explain clicked as a new client commits, before passive effects run", async () => {
+        expect.assertions(2);
+
+        const first = explainClient([]);
+        const second = explainClient([]);
+        let switchClient: (() => void) | undefined;
+
+        // Clicks Explain from its own layout effect, which runs in the commit of the new client.
+        const Host = (): ReactElement => {
+            const [client, setClient] = useState(first);
+
+            switchClient = () => {
+                setClient(second);
+            };
+
+            useLayoutEffect(() => {
+                if (client === second) {
+                    fireEvent.click(screen.getByTestId("ae-run"));
+                }
+            }, [client]);
+
+            return (
+                <LunoraProvider client={client.asClient}>
+                    <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />
+                </LunoraProvider>
+            );
+        };
+
+        render(<Host />);
+
+        await act(async () => {
+            switchClient?.();
+        });
+
+        const decision = await screen.findByTestId("ae-decision");
+
+        expect(decision.textContent).toBe("Filtered");
+        expect(screen.getByTestId("ae-run").textContent).toBe("Explain");
+    });
+
     it("labels each step by its place in the chain, not by its place in the answer", async () => {
         expect.assertions(2);
 

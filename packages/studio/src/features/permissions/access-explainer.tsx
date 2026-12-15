@@ -1,6 +1,6 @@
 import { encodeWire } from "@lunora/wire";
 import type { ChangeEvent, ReactElement } from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { Badge } from "../../components/ui/badge";
@@ -142,8 +142,9 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
         setRunning(false);
     }
 
-    // An answer still in flight belongs to the client it was asked of.
-    useEffect(() => {
+    // An answer still in flight belongs to the client it was asked of. Bumped as the new client commits,
+    // so an Explain clicked before passive effects run cannot take a number the bump then outdates.
+    useLayoutEffect(() => {
         requestSeq.current += 1;
     }, [client]);
 
