@@ -26,6 +26,8 @@ interface ExplainAccessRequest {
     identity: { identity: Record<string, unknown> | null; userId: string | null };
     nextRow?: Record<string, unknown>;
     operation: "delete" | "insert" | "read" | "update";
+    /** A `restore` operation, explained as the update it is gated as, on a soft-deleted row. */
+    restore?: boolean;
     /** `table` is one of {@link ExplainAccessRpcDeps.rlsProtectedTables}. */
     rlsRequired?: boolean;
     row?: Record<string, unknown>;
@@ -196,6 +198,7 @@ const parseExplainAccessArgs = (
             ctx: { auth: { getIdentity: () => Promise.resolve(identity), userId: caller } },
             identity: { identity, userId: caller },
             operation: operation === "restore" ? "update" : (operation as ExplainAccessRequest["operation"]),
+            ...(operation === "restore" ? { restore: true } : {}),
             table,
             ...(row === undefined ? {} : { row }),
             ...(nextRow === undefined || operation === "restore" ? {} : { nextRow }),

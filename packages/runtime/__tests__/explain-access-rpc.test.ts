@@ -1,7 +1,7 @@
 import { decodeWire, encodeWire } from "@lunora/wire";
 import { describe, expect, it } from "vitest";
 
-import { definePolicies, definePolicy, initLunora, rls } from "../../server/src/index";
+import { definePolicies, definePolicy, initLunora, mask, rls } from "../../server/src/index";
 import type { ExecutionContextLike, WorkerOptions } from "../src/create-worker";
 import { createWorker } from "../src/create-worker";
 import type { ShardNamespaceLike } from "../src/resolve-shard";
@@ -78,6 +78,11 @@ const functions = {
     "docs:claimed": (builders.query as unknown as Chain).use(rls(definePolicies([claimOwnerRead]))).query(() => null),
     "docs:since": (builders.query as unknown as Chain).use(rls(definePolicies([stringSinceRead]))).query(() => null),
     "docs:own": (builders.mutation as unknown as Chain).use(rls(definePolicies([ownUpdate]))).mutation(() => null),
+    "docs:own-masked": (builders.mutation as unknown as Chain)
+        .use(rls(definePolicies([ownerRead, ownUpdate])))
+        .use(mask({ notes: { body: "redact" } } as never))
+        .use(rls(definePolicies([ownUpdate])))
+        .mutation(() => null),
     "docs:create": (builders.mutation as unknown as Chain).use(rls(definePolicies([bigEnough]))).mutation(() => null),
     "docs:list": (builders.query as unknown as Chain).use(rls(definePolicies([ownerRead]))).query(() => null),
     "docs:mine": (builders.query as unknown as Chain).use(rls(definePolicies([ctxOwnerRead]))).query(() => null),
@@ -342,6 +347,21 @@ describe("createWorker — __lunora_admin__:explainAccess", () => {
         await expect(explain(restore)).resolves.toMatchObject({ body: { decision: "allow" }, status: 200 });
         // A restore takes no post-image check, so a post-image the update policy refuses changes nothing.
         await expect(explain({ ...restore, nextRow: { ownerId: "bob" } })).resolves.toMatchObject({ body: { decision: "allow" }, status: 200 });
+    });
+
+    it("tells the explainer a restore is one, as its soft-deleted row changes what a lookup finds", async () => {
+        expect.assertions(2);
+
+        const { body, status } = await explain({
+            functionPath: "docs:own-masked",
+            operation: "restore",
+            row: { ownerId: "ada" },
+            table: "docs",
+            userId: "ada",
+        });
+
+        expect(status).toBe(400);
+        expect(JSON.stringify(body)).toMatch(/cannot explain the restore/u);
     });
 
     it("loads a lazy registry's stub before reading its policies", async () => {
