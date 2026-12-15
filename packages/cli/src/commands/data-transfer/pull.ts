@@ -120,6 +120,11 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
         return fail(logger, EXIT_CODE.USAGE, "pull: name the environment to copy from with --from <env> (e.g. --from staging, --from production)");
     }
 
+    // The export reads an empty list (an unset shell variable) as "every table", and replace then rewrites them all.
+    if (options.tables?.split(",").every((entry) => entry.trim() === "") === true) {
+        return fail(logger, EXIT_CODE.USAGE, "pull: --tables names no table; omit it to pull every table");
+    }
+
     const source = resolveSource(options, from);
 
     if ("code" in source) {

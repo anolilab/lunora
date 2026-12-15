@@ -307,6 +307,19 @@ describe("lunora pull", () => {
         expect(lines.join("\n")).toMatch(/proxies D1 \(DB\)/u);
     });
 
+    it.each(["", "  ", ",", " , ,"])("refuses a --tables list that names no table (%j) before reading anything", async (tables) => {
+        expect.assertions(2);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, tables, yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(workers.seen).toHaveLength(0);
+    });
+
     it("lunora reset drops the snapshot record with the rows it describes", async () => {
         expect.assertions(1);
 
