@@ -114,12 +114,6 @@ const formatMessage = (message: string, values: MessageValues = {}): string =>
 const filled = <M extends EmailMessages<M>>(table: Partial<M> | undefined): Partial<M> =>
     Object.fromEntries(Object.entries(table ?? {}).filter(([, value]) => typeof value === "string" && value !== "")) as Partial<M>;
 
-/**
- * Tables whose tags normalize alike (`de-AT`, `de_AT`) merge, a later one's strings over an earlier one's.
- * Each is copied: `locales` is worked out once, so a later edit to the caller's object must not change what renders.
- * Catalogs are read by their own enumerable keys, so a class instance's getters would be missed and `t()` would
- * format `undefined`: such a table is refused here, when the template is made.
- */
 const isPlainObject = (value: unknown): boolean => {
     // A JSON-loaded table can be `null`, which `getPrototypeOf` throws on before the refusal could name its locale.
     if (typeof value !== "object" || value === null) {
@@ -131,6 +125,12 @@ const isPlainObject = (value: unknown): boolean => {
     return prototype === Object.prototype || prototype === null;
 };
 
+/**
+ * Tables whose tags normalize alike (`de-AT`, `de_AT`) merge, a later one's strings over an earlier one's.
+ * Each is copied: `locales` is worked out once, so a later edit to the caller's object must not change what renders.
+ * Catalogs are read by their own enumerable keys, so a class instance's getters would be missed and `t()` would
+ * format `undefined`: such a table is refused here, when the template is made.
+ */
 const byTag = <M extends EmailMessages<M>>(tables: Readonly<Record<string, Partial<M>>>): Map<string, Partial<M>> => {
     const merged = new Map<string, Partial<M>>();
 

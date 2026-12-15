@@ -119,7 +119,7 @@ const Layout = ({ children, footer, footerLang, heading, headingLang, locale, pr
 );
 
 /** `locale` is the document's, to set a `dir` where `lang` runs the other way. */
-const Paragraph = ({ children, lang, locale = "en" }: { children: string; lang?: string; locale?: string }): ReactElement => (
+const Paragraph = ({ children, lang, locale }: { children: string; lang?: string; locale: string }): ReactElement => (
     <p dir={directionAgainst(lang, locale)} lang={lang} style={{ color: COLORS.text, fontSize: "14px", lineHeight: 1.6, margin: "0 0 16px" }}>
         {children}
     </p>
@@ -336,7 +336,7 @@ const SecurityNoticeEmail = ({
         locale={locale}
         product={product}
     >
-        <Paragraph>{message}</Paragraph>
+        <Paragraph locale={locale}>{message}</Paragraph>
         {url === undefined ? (
             <></>
         ) : (
