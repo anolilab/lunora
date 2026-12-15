@@ -51,6 +51,8 @@ const DEV_WORKER_ENV_VALUE = "development";
 interface DevWorkerSetup {
     /** The wrangler config the dev worker runs; the project's default config when omitted. */
     configPath?: string;
+    /** The wrangler environment the dev worker runs (`--env`); `CLOUDFLARE_ENV` when omitted. */
+    environment?: string;
     /** `--var` values the launcher starts the worker with; they win over the config's `vars` and over the dev-vars file. */
     vars?: Readonly<Record<string, string>>;
 }
@@ -307,7 +309,7 @@ const appendMarker = (path: string, content: string, shown: string, info: (messa
  * worker runs (`setup.configPath`), else the project's default one.
  */
 const ensureDevWorkerEnv = (projectRoot: string, info: (message: string) => void, setup: DevWorkerSetup = {}): void => {
-    const environment = activeWranglerEnvironment();
+    const environment = setup.environment ?? activeWranglerEnvironment();
     // Wrangler reads the dev-vars files beside the config it runs, so that is where the marker goes: the config the
     // launcher selected, else the project root.
     const directory = localEnvDirectory({ configPath: setup.configPath, projectRoot });

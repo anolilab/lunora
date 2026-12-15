@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { gitCheckIgnore } from "../src/git-check-ignore";
+import { gitCheckIgnore, gitSecretFileStatus } from "../src/git-check-ignore";
 
 /** When set, the next `git` spawn reports this error instead of running. */
 let nextSpawnError: NodeJS.ErrnoException | undefined;
@@ -88,5 +88,43 @@ describe(gitCheckIgnore, () => {
         nextSpawnError = Object.assign(new Error("spawnSync git ETIMEDOUT"), { code: "ETIMEDOUT" });
 
         expect(gitCheckIgnore(join(directory, ".dev.vars"), { noIndex: false })).toBe("timed-out");
+    });
+});
+
+describe(gitSecretFileStatus, () => {
+    let directory: string;
+
+    beforeEach(() => {
+        directory = mkdtempSync(join(tmpdir(), "lunora-secret-file-status-"));
+    });
+
+    afterEach(() => {
+        nextSpawnError = undefined;
+        rmSync(directory, { force: true, recursive: true });
+    });
+
+    it("reports a tracked file as tracked even when no pattern ignores it", () => {
+        expect.hasAssertions();
+
+        git(directory, "init", "-q");
+        writeFileSync(join(directory, ".dev.vars"), "");
+        git(directory, "add", ".dev.vars");
+
+        expect(gitSecretFileStatus(join(directory, ".dev.vars"))).toBe("tracked");
+    });
+
+    it("tells a folder outside any repository from a repository git cannot answer for", () => {
+        expect.hasAssertions();
+
+        const worker = join(directory, "worker");
+
+        mkdirSync(worker);
+
+        expect(gitSecretFileStatus(join(worker, ".dev.vars"))).toBe("outside-repository");
+
+        // An empty `.git` folder is no repository to git, so every query fails while the marker says there is one.
+        mkdirSync(join(directory, ".git"));
+
+        expect(gitSecretFileStatus(join(worker, ".dev.vars"))).toBe("unverified");
     });
 });
