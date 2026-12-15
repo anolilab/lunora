@@ -176,13 +176,17 @@ const hot = createHotContext("/@lunora/overlay-docs");
 
 // Never throws: any of these reads can hit a throwing getter, and a throw from a window listener
 // would raise a second uncaught error while the overlay reports the first.
+// A catalog code marks a Lunora failure only on an error Lunora raised, since other libraries reuse
+// codes like NOT_FOUND: a LunoraError's cross-copy brand, or the client's server-verdict mark.
+const isLunoraError = (error) => error[Symbol.for("@lunora/errors/LunoraError")] === true || error[Symbol.for("lunora.serverVerdict")] === true;
+
 const report = (error) => {
     try {
         if (error === null || typeof error !== "object" || typeof error.message !== "string") {
             return;
         }
 
-        const code = typeof error.code === "string" ? error.code : undefined;
+        const code = typeof error.code === "string" && isLunoraError(error) ? error.code : undefined;
         const docsUrl = typeof error.docsUrl === "string" ? error.docsUrl : undefined;
 
         if (code !== undefined || docsUrl !== undefined) {

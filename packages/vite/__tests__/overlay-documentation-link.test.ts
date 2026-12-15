@@ -212,6 +212,48 @@ describe("overlayDocumentationLinkPlugin", () => {
     });
 });
 
+describe("overlay docs client script", () => {
+    const runClient = () => {
+        const send = vi.fn<(event: string, payload: unknown) => void>();
+        const consoleStub = { error: (..._args: unknown[]): undefined => undefined };
+
+        // eslint-disable-next-line sonarjs/code-eval -- runs the generated client script, the one way to exercise it without a browser
+        runInNewContext(clientScript().split("\n").slice(1).join("\n"), {
+            console: consoleStub,
+            createHotContext: () => {
+                return { send };
+            },
+            window: { addEventListener: () => undefined },
+        });
+
+        return { consoleStub, send };
+    };
+
+    it("forwards no catalog code from an error Lunora did not raise", () => {
+        expect.assertions(1);
+
+        const { consoleStub, send } = runClient();
+
+        consoleStub.error(Object.assign(new Error("Not Found"), { code: "NOT_FOUND" }));
+
+        expect(send).not.toHaveBeenCalled();
+    });
+
+    it("forwards the catalog code of a branded LunoraError and of a server verdict", () => {
+        expect.assertions(2);
+
+        const { consoleStub, send } = runClient();
+        const brand = (key: string): Error =>
+            Object.defineProperty(Object.assign(new Error("Not Found"), { code: "NOT_FOUND" }), Symbol.for(key), { value: true });
+
+        consoleStub.error(brand("@lunora/errors/LunoraError"));
+        consoleStub.error(brand("lunora.serverVerdict"));
+
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(send).toHaveBeenLastCalledWith(OVERLAY_DOCS_EVENT, expect.objectContaining({ code: "NOT_FOUND" }));
+    });
+});
+
 describe("recordOverlayDocumentationUrl", () => {
     it("resolves a catalog code to its reference section when the error has no docsUrl", async () => {
         expect.assertions(2);
