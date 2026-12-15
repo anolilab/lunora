@@ -480,14 +480,13 @@ const copyDecision = (value: unknown): unknown => {
 };
 
 /**
- * Explain an RLS decision: which policies applied to `(table, operation)`, what
- * each decided, and the final verdict with its reason. Pure and synchronous —
- * it calls each policy's `when` (policies are pure by contract) and touches no
- * store, so any transport can call it.
+ * The policy context a request would build for the caller `input` names. Shared with the mask()
+ * explain layer, whose bypass decision reads the same caller.
  */
-const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): AccessExplanation => {
-    const { operation, table } = input;
-    const policies = input.policies.map((policy) => withMemoizedWhen(policy));
+const callerPolicyContext = <Context = unknown>(
+    input: Pick<ExplainAccessInput<Context>, "ctx" | "identity">,
+    roles: ReadonlyArray<Role> | undefined,
+): PolicyContext<Context> => {
     // The roles and user id an upstream middleware put on the procedure context
     // reach a request's policies too, so they reach the explanation the same way.
     // An identity passed explicitly, null included, is the caller being asked
@@ -501,7 +500,7 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
         // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.identity is a public `… | null` type, mirroring the middleware
         identity?.identity ?? null,
         { roles: isUpstreamCaller ? upstream?.roles : undefined, userId: identity === undefined ? upstream?.userId : identity?.userId },
-        indexRolePermissions(input.roles),
+        indexRolePermissions(roles),
     );
     // Claim-derived roles stay on the policy auth; ctx.auth carries roles only an upstream
     // middleware sets, and none did for this caller, so it has none, as on a request.
@@ -512,12 +511,25 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
         userId: identity?.userId ?? null,
     };
     const callerAuth: AuthLike = isUpstreamCaller ? { ...upstream, ...selectedAuth } : selectedAuth;
-    const baseContext: PolicyContext<Context> = {
+
+    return {
         auth: policyAuth,
         // A policy reading ctx.auth sees the selected caller: a different caller gets an auth of
         // its own, and ctx.auth's own caller keeps its roles under the selected user id and claims.
         ctx: (upstream === undefined || identity === undefined ? (input.ctx ?? {}) : withAuth(input.ctx as object, callerAuth)) as Context,
     };
+};
+
+/**
+ * Explain an RLS decision: which policies applied to `(table, operation)`, what
+ * each decided, and the final verdict with its reason. Pure and synchronous —
+ * it calls each policy's `when` (policies are pure by contract) and touches no
+ * store, so any transport can call it.
+ */
+const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): AccessExplanation => {
+    const { operation, table } = input;
+    const policies = input.policies.map((policy) => withMemoizedWhen(policy));
+    const baseContext = callerPolicyContext(input, input.roles);
     const tablePolicies = policies.filter((policy) => policy.table === table);
 
     if (tablePolicies.length === 0) {
@@ -564,4 +576,4 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
 };
 
 export type { AccessExplanation, AccessIdentity, ExplainAccessInput, PolicyEvaluation };
-export { explainAccess };
+export { callerPolicyContext, explainAccess };

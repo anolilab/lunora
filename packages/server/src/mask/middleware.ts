@@ -103,6 +103,8 @@ import { bindOrm, copyDatabaseEntries } from "../facade";
 import { optionalWriterOverride } from "../optional-writer-override";
 import type { ShardRankPageResultLike } from "../rank-page-rows-shape";
 import type { RelationWriteInfosLike } from "../relation-writes";
+import type { ExplainLayer } from "../rls/explain-layers";
+import { tagExplainLayers } from "../rls/explain-layers";
 import type { AuthLike } from "../rls/middleware";
 import { indexRolePermissions, resolvePolicyAuth } from "../rls/middleware";
 import type { IndexFieldsByTable } from "../schema";
@@ -1236,6 +1238,9 @@ const mask = <Context extends MaskContextIn = MaskContextIn>(
     for (const [table, strategies] of perTable) {
         columns.set(table, new Set(Object.keys(strategies)));
     }
+
+    // The explainer asks whether this mask wraps ctx.db for the caller it explains, which only the bypass answers.
+    tagExplainLayers(middleware, [{ bypass: options.bypass as Extract<ExplainLayer, { kind: "mask" }>["bypass"], kind: "mask", roles: options.roles ?? [] }]);
 
     return tagMaskMiddleware(middleware, { columns });
 };

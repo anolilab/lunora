@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import composeMiddleware from "../src/builder/compose-middleware";
 import { definePolicies, definePolicy, explainProcedureAccess, initLunora, mask, rls } from "../src/index";
 
 const builders = initLunora.dataModel<unknown>().create();
@@ -156,6 +157,71 @@ describe("explainProcedureAccess", () => {
         expect(() =>
             explainProcedureAccess(guarded(definePolicies([noRead]), definePolicies([throwingRead])) as never, { operation: "read", table: "docs" }),
         ).toThrow(/tenant missing/u);
+    });
+
+    it("keeps the order of mask() and rls() inside a composed bundle, as the guard sees it", () => {
+        expect.assertions(2);
+
+        const read = { identity: { userId: "ada" }, operation: "read" as const, rlsRequired: true, table: "docs" };
+        const maskStep = mask({ docs: { ownerId: "redact" } } as never) as never;
+        const rlsStep = rls(definePolicies([ownerRead])) as never;
+        const procedure = (bundle: unknown): never => (builders.query as unknown as Chain).use(bundle).query(() => null) as never;
+
+        expect(explainProcedureAccess(procedure(composeMiddleware([maskStep, rlsStep])), read).decision).toBe("deny");
+        expect(explainProcedureAccess(procedure(composeMiddleware([rlsStep, maskStep])), read).decision).toBe("filter");
+    });
+
+    it("lets an rls() step after a mask() count for a caller the mask bypasses, as the request does", () => {
+        expect.assertions(2);
+
+        const notesRead = definePolicy({ on: "read", table: "notes", when: () => true });
+        const procedure = (builders.query as unknown as Chain)
+            .use(rls(definePolicies([notesRead])))
+            .use(mask({ docs: { ownerId: "redact" } } as never, { bypass: ({ auth }) => auth.userId === "root" }))
+            .use(rls(definePolicies([ownerRead])))
+            .query(() => null) as never;
+        const read = { operation: "read" as const, rlsRequired: true, table: "docs" };
+
+        expect(explainProcedureAccess(procedure, { ...read, identity: { userId: "root" } }).decision).toBe("filter");
+        expect(explainProcedureAccess(procedure, { ...read, identity: { userId: "ada" } }).decision).toBe("deny");
+    });
+
+    it("checks a write against the steps after a mask() first, as their wrapper runs first", () => {
+        expect.assertions(2);
+
+        const throwingInsert = definePolicy({
+            on: "insert",
+            table: "docs",
+            when: () => {
+                throw new Error("tenant missing");
+            },
+        });
+        const procedure = (builders.query as unknown as Chain)
+            .use(rls(definePolicies([throwingInsert])))
+            .use(mask({ docs: { ownerId: "redact" } } as never))
+            .use(rls(definePolicies([neverInsert])))
+            .query(() => null) as never;
+        const explanation = explainProcedureAccess(procedure, { identity: { userId: "ada" }, operation: "insert", row: {}, table: "docs" });
+
+        expect(explanation.decision).toBe("deny");
+        expect(explanation.reason).toMatch(/^rls\(\) step 2 of 2: /u);
+    });
+
+    it('denies under .rls("required") an update a step after a mask() gates when no earlier step can read the row', () => {
+        expect.assertions(2);
+
+        const anyUpdate = definePolicy({ on: "update", table: "docs", when: () => true });
+        const anyRead = definePolicy({ on: "read", table: "docs", when: () => true });
+        const procedure = (first: Parameters<typeof rls>[0]): never =>
+            (builders.query as unknown as Chain)
+                .use(rls(first))
+                .use(mask({ docs: { ownerId: "redact" } } as never))
+                .use(rls(definePolicies([anyUpdate])))
+                .query(() => null) as never;
+        const update = { identity: { userId: "ada" }, nextRow: {}, operation: "update" as const, rlsRequired: true, row: {}, table: "docs" };
+
+        expect(explainProcedureAccess(procedure(definePolicies([anyUpdate])), update).reason).toMatch(/reads the current row through the steps ahead of it/u);
+        expect(explainProcedureAccess(procedure(definePolicies([anyUpdate, anyRead])), update).decision).toBe("allow");
     });
 
     it("hoists the same explainer onto fn.rls for transports that cannot import @lunora/server", () => {
