@@ -3326,6 +3326,73 @@ describe("the auth keys an app reads", () => {
             "a context whose `env` is handed to Object.assign",
             "export const run = (c: { env: Env }) => { Object.assign(c.env, local); return createAuth({ secret: c.env.SIGNING_KEY }); };",
         ],
+        // Each function that writes to its first argument is a way to put a name on `env` that the Worker never supplied.
+        ...[
+            "Object.defineProperty(c.env, 'SIGNING_KEY', {})",
+            "Object.defineProperties(c.env, {})",
+            "Object.setPrototypeOf(c.env, local)",
+            "Reflect.set(c.env, 'SIGNING_KEY', 'x')",
+        ].map((write): [string, string] => [
+            `a context whose \`env\` is handed to ${write.slice(0, write.indexOf("("))}`,
+            `export const run = (c: { env: Env }) => { ${write}; return createAuth({ secret: c.env.SIGNING_KEY }); };`,
+        ]),
+        // The same writes, through the `env` binding itself instead of the context that holds it.
+        [
+            "a parameter that gains a member",
+            'export const run = (env: Env) => { env.SIGNING_KEY = "set here"; return createAuth({ secret: env.SIGNING_KEY }); };',
+        ],
+        [
+            "a destructured parameter handed to Object.assign",
+            "export const run = ({ env }: { env: Env }) => { Object.assign(env, local); return createAuth({ secret: env.SIGNING_KEY }); };",
+        ],
+        [
+            "a const alias of the context's env that gains a member",
+            'export const run = (c: { env: Env }) => { const env = c.env; env.SIGNING_KEY = "set here"; return createAuth({ secret: env.SIGNING_KEY }); };',
+        ],
+        [
+            "a name read after the class's `this.env` gains a member",
+            'class Gate extends DurableObject { sign() { this.env.SIGNING_KEY = "set here"; return createAuth({ secret: this.env.SIGNING_KEY }); } }',
+        ],
+        [
+            "a class handed to Object.assign through `this`",
+            "class Gate extends DurableObject { sign() { Object.assign(this, { env: local }); return createAuth({ secret: this.env.SIGNING_KEY }); } }",
+        ],
+        // `this` is the class's instance only where nothing binds another receiver between the read and the class.
+        [
+            "an object literal's method inside a Durable Object's method",
+            "class Gate extends DurableObject { sign() { const helper = { env: local, make() { return createAuth({ secret: this.env.SIGNING_KEY }); } }; return helper.make(); } }",
+        ],
+        [
+            "an ordinary function inside a Durable Object's method",
+            "class Gate extends DurableObject { sign() { return function (this: { env: Env }) { return createAuth({ secret: this.env.SIGNING_KEY }); }.call({ env: local }); } }",
+        ],
+        ["a static member of a Durable Object", "class Gate extends DurableObject { static sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }"],
+        ["a class with no base that the runtime builds", "class Gate { sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }"],
+        // A base this cannot see into may give the class an `env` of its own.
+        [
+            "a class whose app base class declares its own `env`",
+            "class Base { env = local; }\nclass Gate extends Base { sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
+        ],
+        [
+            "a class whose app base class has an `env` getter",
+            "class Base { get env() { return local; } }\nclass Gate extends Base { sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
+        ],
+        [
+            "a class that extends a Durable Object from another module",
+            'import { DurableObject } from "./my-durable-object";\nclass Gate extends DurableObject { sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }',
+        ],
+        [
+            "a class that extends a runtime class that carries no `env`",
+            'import { RpcTarget } from "cloudflare:workers";\nclass Gate extends RpcTarget { sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }',
+        ],
+        [
+            "a class that extends a global that is not one of the runtime's",
+            "class Gate extends Unrelated { sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
+        ],
+        [
+            "a class that extends a mixin of the runtime's base",
+            "class Gate extends mixin(DurableObject) { sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
+        ],
         [
             "a name in a class with an `env` constructor parameter property",
             "class Gate { constructor(private env: Env) {} sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
@@ -3346,11 +3413,30 @@ describe("the auth keys an app reads", () => {
         await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
     });
 
-    // Writing to the context other than its `env` leaves the Worker's `env` as it was.
-    it("still reads a context that has another member written", async () => {
+    // A nested arrow captures the instance's `this`, and the runtime's own classes are the ones whose `env` it supplies.
+    it.each([
+        ["a nested arrow function", "class Gate extends DurableObject { sign() { return [1].map(() => createAuth({ secret: this.env.ONE_AUTH_SECRET })); } }"],
+        [
+            "a base imported from cloudflare:workers",
+            'import { WorkerEntrypoint } from "cloudflare:workers";\nclass Gate extends WorkerEntrypoint { sign() { return createAuth({ secret: this.env.ONE_AUTH_SECRET }); } }',
+        ],
+        ["a field initializer", "class Gate extends DurableObject { make = () => createAuth({ secret: this.env.ONE_AUTH_SECRET }); }"],
+    ])("still reads `this.env` through %s", async (_name, body) => {
         expect.assertions(1);
 
-        auth('export const run = (c: { env: Env; user?: string }) => { c.user = "a"; return createAuth({ secret: c.env.ONE_AUTH_SECRET }); };');
+        auth(body);
+
+        await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // Writing to the context other than its `env` leaves the Worker's `env` as it was.
+    it.each([
+        ["a member by name", 'c.user = "a";'],
+        ["a member by string key", 'c["user"] = "a";'],
+    ])("still reads a context that has %s written", async (_name, write) => {
+        expect.assertions(1);
+
+        auth(`export const run = (c: { env: Env; user?: string }) => { ${write} return createAuth({ secret: c.env.ONE_AUTH_SECRET }); };`);
 
         await expect(authKeys()).resolves.toStrictEqual(["ONE_AUTH_SECRET", "AUTH_URL"]);
     });

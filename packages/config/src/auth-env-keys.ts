@@ -218,6 +218,13 @@ const writtenThrough = (outer: ts.Expression): boolean => {
     return (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === outer && isWritten(parent);
 };
 
+/** Whether a reference has a member written (`x.k = …`) or is handed to a function that writes to its first argument (`Object.assign(x, …)`). */
+const writesThrough = (reference: ts.Expression): boolean => {
+    const outer = wrapped(reference);
+
+    return writtenThrough(outer) || handedToMutator(outer);
+};
+
 /**
  * Whether the context a reference names may carry an `env` that is not the runtime's: its `env` is assigned (`c.env = …`, `c["env"] = …`,
  * `({ env: c.env } = …)`), has a member written (`c.env.NAME = …`) or is handed to `Object.assign`, or the context itself is. A computed key this
@@ -248,7 +255,7 @@ const replacesEnv = (reference: ts.Expression): boolean => {
         return false;
     }
 
-    return isWritten(member) || writtenThrough(wrapped(member)) || handedToMutator(wrapped(member));
+    return isWritten(member) || writesThrough(member);
 };
 
 /** The initializer of the `const` an identifier names. */
@@ -304,15 +311,72 @@ const ownsEnv = (owner: ts.ClassLikeDeclaration): boolean => {
     return assigned;
 };
 
+/** The classes the runtime builds with an `env` of its own: a Durable Object, an entrypoint or a workflow. */
+const RUNTIME_BASES = new Set(["DurableObject", "WorkerEntrypoint", "WorkflowEntrypoint"]);
+
+/** Whether a class extends one of the runtime's own: a global, or the import from `cloudflare:workers`. Any other base may give the class an `env` of its own. */
+const extendsRuntimeBase = (checker: ts.TypeChecker, owner: ts.ClassLikeDeclaration): boolean => {
+    const base = owner.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+
+    if (base === undefined || !ts.isIdentifier(base) || !RUNTIME_BASES.has(base.text)) {
+        return false;
+    }
+
+    const declarations = checker.getSymbolAtLocation(base)?.declarations ?? [];
+    const [declaration] = declarations;
+
+    if (declaration === undefined) {
+        return true;
+    }
+
+    if (declarations.length > 1 || !ts.isImportSpecifier(declaration)) {
+        return false;
+    }
+
+    const { moduleSpecifier } = declaration.parent.parent.parent;
+
+    return ts.isStringLiteral(moduleSpecifier) && moduleSpecifier.text === "cloudflare:workers";
+};
+
+/**
+ * The class whose instance `this` is: the nearest scope that binds its own `this`, looking through arrow functions, which capture it. An ordinary
+ * function, an object literal's method or a static member binds another receiver, and the class around it says nothing about that one.
+ */
+const instanceOwner = (node: ts.Node): ts.ClassLikeDeclaration | undefined => {
+    const scope = ts.findAncestor(
+        node,
+        (candidate) =>
+            ts.isFunctionDeclaration(candidate) ||
+            ts.isFunctionExpression(candidate) ||
+            ts.isClassStaticBlockDeclaration(candidate) ||
+            ts.isClassLike(candidate) ||
+            ts.isMethodDeclaration(candidate) ||
+            ts.isAccessor(candidate) ||
+            ts.isConstructorDeclaration(candidate) ||
+            ts.isPropertyDeclaration(candidate),
+    );
+
+    if (
+        scope === undefined ||
+        !(ts.isMethodDeclaration(scope) || ts.isAccessor(scope) || ts.isConstructorDeclaration(scope) || ts.isPropertyDeclaration(scope))
+    ) {
+        return undefined;
+    }
+
+    const isStatic = ts.getModifiers(scope)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) === true;
+
+    return ts.isClassLike(scope.parent) && !isStatic ? scope.parent : undefined;
+};
+
 /** What carries the Worker's `env`: `this` (a Durable Object or entrypoint), a runtime global, or a parameter the handler was handed. An app's own object is none of these. */
 const isWorkerContext = (checker: ts.TypeChecker, expression: ts.Expression): boolean => {
     const inner = unwrap(expression);
 
     if (inner.kind === ts.SyntaxKind.ThisKeyword) {
-        // The runtime hands `env` to a class that does not set one itself; a class that does, or a `this` outside any class, is an app's object.
-        const owner = ts.findAncestor(inner, ts.isClassLike);
+        // The runtime hands `env` to an instance of its own classes that does not set one itself; any other `this` is an app's object.
+        const owner = instanceOwner(inner);
 
-        return owner !== undefined && !ownsEnv(owner);
+        return owner !== undefined && extendsRuntimeBase(checker, owner) && !ownsEnv(owner);
     }
 
     if (!ts.isIdentifier(inner)) {
@@ -352,7 +416,8 @@ const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0
         return true;
     }
 
-    if (declarations.length > 1) {
+    // A member written on the binding (`env.NAME = …`, `Object.assign(env, …)`) is a name the Worker never supplied.
+    if (declarations.length > 1 || referencesTo(checker, declaration).some((reference) => writesThrough(reference))) {
         return false;
     }
 

@@ -211,8 +211,11 @@ kind of fact:
     key that might override `secret`, a `createAuth` loaded or re-exported at run time,
     shadowed by a local name or aliased (`const make = createAuth`), an `env` that is a local
     object, a reassigned or defaulted parameter (a default on an enclosing destructuring
-    element counts), a context whose `env` is written (`c.env = …`, `c.env.NAME = …`,
-    `Object.assign(c.env, …)`), a `this.env` on a class that sets its own `env`, or a `let`/`var`, or `AUTH_SECRET` still
+    element counts), an `env` or a context whose `env` is written (`c.env = …`,
+    `env.NAME = …`, `Object.assign(env, …)`), a `this.env` unless the class extends
+    `DurableObject`, `WorkerEntrypoint` or `WorkflowEntrypoint` (from `cloudflare:workers` or the
+    global) without setting its own `env`, or where `this` is an ordinary function's or an object
+    literal's, or a `let`/`var`, or `AUTH_SECRET` still
     mentioned in code or a string elsewhere keep the registry's key. Only files under
     `lunora/` and `src/` are read, so a `createAuth` call elsewhere neither sets nor
     vetoes a name. When it cannot tell, or the app does not need a package's
