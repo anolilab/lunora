@@ -88,17 +88,14 @@ const MAX_TAG_LENGTH = 35;
 
 /**
  * Every prefix of the tag, broadest first: `zh-Hant-TW` gives `zh`, `zh-hant`, `zh-hant-tw`.
- * Empty for a tag over {@link MAX_TAG_LENGTH}: tags come from request headers and action args, and
- * the prefixes grow quadratically with the tag.
+ * Only the whole subtags within the first {@link MAX_TAG_LENGTH} characters count: tags come from
+ * request headers and action args, and the prefixes grow quadratically with the tag, while a long
+ * one (`de-DE-u-ca-gregory-…`) still falls back to its language.
  */
 const localeChain = (locale: string): string[] => {
-    if (locale.length > MAX_TAG_LENGTH) {
-        return [];
-    }
-
-    const subtags = normalizeTag(locale)
-        .split("-")
-        .filter((subtag) => subtag !== "");
+    const read = normalizeTag(locale.slice(0, MAX_TAG_LENGTH + 1)).split("-");
+    // The last subtag read may be cut off when the tag runs on.
+    const subtags = (locale.length > MAX_TAG_LENGTH ? read.slice(0, -1) : read).filter((subtag) => subtag !== "");
 
     return subtags.map((_, index) => subtags.slice(0, index + 1).join("-"));
 };
@@ -113,8 +110,19 @@ const formatMessage = (message: string, values: MessageValues = {}): string =>
 const filled = <M extends EmailMessages<M>>(table: Partial<M> | undefined): Partial<M> =>
     Object.fromEntries(Object.entries(table ?? {}).filter(([, value]) => typeof value === "string" && value !== "")) as Partial<M>;
 
-const byTag = <M extends EmailMessages<M>>(tables: Readonly<Record<string, Partial<M>>>): Map<string, Partial<M>> =>
-    new Map(Object.entries(tables).map(([tag, table]) => [normalizeTag(tag), table]));
+/** Tables whose tags normalize alike (`de-AT`, `de_AT`) merge, a later one's strings over an earlier one's. */
+const byTag = <M extends EmailMessages<M>>(tables: Readonly<Record<string, Partial<M>>>): Map<string, Partial<M>> => {
+    const merged = new Map<string, Partial<M>>();
+
+    for (const [tag, table] of Object.entries(tables)) {
+        const key = normalizeTag(tag);
+        const earlier = merged.get(key);
+
+        merged.set(key, earlier === undefined ? table : { ...earlier, ...filled(table) });
+    }
+
+    return merged;
+};
 
 const createTemplate = <V, M extends EmailMessages<M>>(
     render: TemplateRender<V, M>,
@@ -129,7 +137,12 @@ const createTemplate = <V, M extends EmailMessages<M>>(
         throw new LunoraError("INTERNAL", `@lunora/mail: an email template's messages have no catalog for its default locale "${defaultLocale}"`);
     }
 
-    const locales = [...new Set(layers.flatMap((layer) => [...layer.keys()]))];
+    // Only a tag with a string to give counts as available, so a blank catalog cannot win negotiation over a filled one.
+    const usable = new Set([
+        ...layers.flatMap((layer) => [...layer].filter(([, table]) => Object.keys(filled(table)).length > 0).map(([tag]) => tag)),
+        defaultTag,
+    ]);
+    const locales = [...usable];
 
     /**
      * Lowest precedence first: every layer's default-locale catalog, then the
@@ -164,7 +177,7 @@ const createTemplate = <V, M extends EmailMessages<M>>(
             }
         }
 
-        const matched = chain.findLast((tag) => layers.some((layer) => layer.has(tag))) ?? defaultTag;
+        const matched = chain.findLast((tag) => usable.has(tag)) ?? defaultTag;
 
         return { locale: matched, localeOf: (key) => origins.get(key) ?? defaultTag, messages };
     };
@@ -222,7 +235,8 @@ const createTemplate = <V, M extends EmailMessages<M>>(
 // The other catalogs are checked against `EmailMessages<…>` of the default one rather than the default itself:
 // that keeps its keys but widens its values to `string`, so an `as const` catalog's English text is not
 // demanded of every translation.
-function defineEmailTemplate<V, C extends Readonly<Record<string, EmailMessages>>, L extends keyof C & string>(definition: {
+// `object` rather than `EmailMessages` for `C`'s values, which has an index signature an `interface` catalog lacks.
+function defineEmailTemplate<V, C extends Readonly<Record<string, object>>, L extends keyof C & string>(definition: {
     defaultLocale: L;
     messages: C & Readonly<Record<string, EmailMessages<NoInfer<C[L]>>>>;
     render: TemplateRender<V, EmailMessages<NoInfer<C[L]>>>;
@@ -256,7 +270,7 @@ const negotiateLocale = (acceptLanguage: string | null | undefined, locales: Rea
     }
 
     const available = new Set(locales.map((tag) => normalizeTag(tag)));
-    const ranked = acceptLanguage
+    const entries = acceptLanguage
         .split(",")
         .map((entry, index) => {
             const [tag = "", ...parameters] = entry.trim().split(";");
@@ -266,11 +280,19 @@ const negotiateLocale = (acceptLanguage: string | null | undefined, locales: Rea
 
             return { index, q: Number(weight), tag: tag.trim() };
         })
-        .filter(({ q, tag }) => tag !== "" && tag !== "*" && q > 0)
+        .filter(({ tag }) => tag !== "" && tag !== "*");
+    const rejected = new Set(entries.filter(({ q }) => q === 0).map(({ tag }) => normalizeTag(tag)));
+    const ranked = entries
+        .filter(({ q }) => q > 0)
         // Equal weights keep the header's order, which is the client's preference.
         .toSorted((a, b) => b.q - a.q || a.index - b.index);
 
-    return ranked.find(({ tag }) => localeChain(tag).some((candidate) => available.has(candidate)))?.tag;
+    // A broader catalog the client refused with q=0 is no fallback for a regional tag; its own exact catalog still is.
+    return ranked.find(({ tag }) => {
+        const chain = localeChain(tag);
+
+        return chain.some((candidate, index) => available.has(candidate) && (index === chain.length - 1 || !rejected.has(candidate)));
+    })?.tag;
 };
 
 export type { EmailContent, EmailMessages, EmailTemplate, EmailTemplateHelpers, PreparedEmail, RenderedEmail, Translate };

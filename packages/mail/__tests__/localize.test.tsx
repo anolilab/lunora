@@ -121,10 +121,55 @@ describe(defineEmailTemplate, () => {
         await expect(sourced.render({}, { locale: "fr-CA" })).resolves.toMatchObject({ text: "fr fr en" });
     });
 
-    it("renders the default locale for a tag too long to be one", async () => {
+    it("falls back to the language of a tag longer than RFC 5646's minimum, reading only its start", async () => {
+        expect.assertions(2);
+
+        await expect(welcome.render({ name: "Ada" }, { locale: "de-DE-u-ca-gregory-nu-latn-tz-usnyc-va-posix" })).resolves.toMatchObject({
+            locale: "de",
+            text: "Hallo Ada. Tschüss",
+        });
+        await expect(welcome.render({ name: "Ada" }, { locale: `de-${"a-".repeat(2000)}x` })).resolves.toMatchObject({
+            locale: "de",
+            text: "Hallo Ada. Tschüss",
+        });
+    });
+
+    it("does not offer a catalog with only blank strings", async () => {
+        expect.assertions(3);
+
+        const blankFrench = welcome.withMessages({ fr: { body: "", subject: "" } });
+
+        expect(blankFrench.locales).not.toContain("fr");
+        expect(negotiateLocale("fr, de;q=0.8", blankFrench.locales)).toBe("de");
+        await expect(blankFrench.render({ name: "Ada" }, { locale: "fr" })).resolves.toMatchObject({ locale: "en" });
+    });
+
+    it("merges catalogs whose tags differ only in case or separator", async () => {
         expect.assertions(1);
 
-        await expect(welcome.render({ name: "Ada" }, { locale: `de-${"a-".repeat(2000)}x` })).resolves.toMatchObject({ locale: "en", text: "Hi Ada. Bye" });
+        const split = welcome.withMessages({ "de-CH": { subject: "Grüezi" }, de_CH: { body: "Hoi {name}.", subject: "" } });
+
+        await expect(split.render({ name: "Ada" }, { locale: "de-CH" })).resolves.toMatchObject({ subject: "Grüezi", text: "Hoi Ada. Tschüss" });
+    });
+
+    it("accepts interface-typed catalogs with an explicit default locale", async () => {
+        expect.assertions(1);
+
+        interface Strings {
+            subject: string;
+        }
+
+        const de: Strings = { subject: "Willkommen" };
+        const en: Strings = { subject: "Welcome" };
+        const typed = defineEmailTemplate({
+            defaultLocale: "de",
+            messages: { de, en },
+            render: (_vars: object, { t }) => {
+                return { subject: t("subject"), text: "-" };
+            },
+        });
+
+        await expect(typed.render({}, { locale: "en" })).resolves.toMatchObject({ subject: "Welcome" });
     });
 
     it("accepts translations that differ from an `as const` default catalog", () => {
@@ -244,9 +289,17 @@ describe(negotiateLocale, () => {
         expect(negotiateLocale("de;q=abc, en;q=0.1", ["de", "en"])).toBe("en");
     });
 
-    it("skips a tag too long to be one", () => {
-        expect.assertions(1);
+    it("matches a long tag by its leading subtags", () => {
+        expect.assertions(2);
 
-        expect(negotiateLocale(`de-${"a-".repeat(2000)}x, en;q=0.1`, ["de", "en"])).toBe("en");
+        expect(negotiateLocale("de-DE-u-ca-gregory-nu-latn-tz-usnyc-va-posix, en;q=0.1", ["de", "en"])).toBe("de-DE-u-ca-gregory-nu-latn-tz-usnyc-va-posix");
+        expect(negotiateLocale(`ja-${"a-".repeat(2000)}x, en;q=0.1`, ["de", "en"])).toBe("en");
+    });
+
+    it("does not fall back to a language the client refused with q=0", () => {
+        expect.assertions(2);
+
+        expect(negotiateLocale("de-AT, de;q=0, en;q=0.8", ["de", "en"])).toBe("en");
+        expect(negotiateLocale("de-AT, de;q=0, en;q=0.8", ["de", "de-at", "en"])).toBe("de-AT");
     });
 });
