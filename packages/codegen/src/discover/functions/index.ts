@@ -1,7 +1,16 @@
 import { join } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
-import type { CallExpression, Expression, ObjectLiteralElementLike, ObjectLiteralExpression, Project, SourceFile, VariableStatement } from "ts-morph";
+import type {
+    CallExpression,
+    Expression,
+    ObjectLiteralElementLike,
+    ObjectLiteralExpression,
+    Project,
+    SourceFile,
+    VariableDeclaration,
+    VariableStatement,
+} from "ts-morph";
 import { Node, VariableDeclarationKind } from "ts-morph";
 
 import declaredOutputWins from "../../declared-output";
@@ -194,24 +203,31 @@ const catalogEntryOf = (shape: ObjectLiteralExpression, event: string, walk: Cat
     return entry;
 };
 
+const isConstVariable = (node: Node | undefined): node is VariableDeclaration =>
+    Node.isVariableDeclaration(node) && node.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const;
+
 /**
- * The `events.<name>` access a listener's event argument is, following an identifier through the
- * `const` it is bound to: a `const` holds the access it was initialised with, so its event and
- * payload are that access's. A `let` may be reassigned and is not followed.
+ * The catalog a listener's event argument is read from: the `events` of an `events.<name>` access,
+ * following an identifier through the `const` it is bound to, since a `const` holds the access it
+ * was initialised with. A `const { userSignedUp } = events` binding reads its entry from the
+ * destructured catalog, which is checked like any other. A `let` may be reassigned and is not followed.
  */
-const eventAccessOf = (argument: Node | undefined): Node | undefined => {
+const listenerCatalogOf = (argument: Node | undefined): Node | undefined => {
     let node = argument;
 
     for (let hop = 0; node !== undefined && Node.isIdentifier(node) && hop < 8; hop += 1) {
         const declaration = node.getSymbol()?.getValueDeclaration();
+        const pattern = Node.isBindingElement(declaration) ? declaration.getParent() : undefined;
+        const destructured = Node.isObjectBindingPattern(pattern) ? pattern.getParent() : undefined;
 
-        node =
-            Node.isVariableDeclaration(declaration) && declaration.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const
-                ? declaration.getInitializer()
-                : undefined;
+        if (isConstVariable(destructured)) {
+            return destructured.getInitializer();
+        }
+
+        node = isConstVariable(declaration) ? declaration.getInitializer() : undefined;
     }
 
-    return node;
+    return Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node) ? node.getExpression() : undefined;
 };
 
 /** Whether any node of `validator` stands for source codegen could not model. */
@@ -241,8 +257,7 @@ const holdsOpaqueValidator = (validator: ValidatorIR): boolean => {
 const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: string): ValidatorIR => {
     const argument = call.getArguments()[0];
     const unread: ValidatorIR = { kind: "any", sensitive: true, sourceText: argument?.getText() ?? "payload" };
-    const access = eventAccessOf(argument);
-    const catalog = Node.isPropertyAccessExpression(access) || Node.isElementAccessExpression(access) ? access.getExpression() : undefined;
+    const catalog = listenerCatalogOf(argument);
     const symbol = catalog?.getSymbol();
     const catalogCall = catalogCallOf((symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol)?.getDeclarations()[0]);
 
@@ -263,8 +278,14 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
         );
     }
 
+    // A factory's shape is out of reach, but the event's type names its validator: the internal
+    // reference is typed from it, while the payload stays masked and uncompiled as unread.
     if (!isDefineEvents) {
-        return unread;
+        const payloadType = argument?.getType().getProperty("payload")?.getTypeAtLocation(argument);
+
+        return argument === undefined || payloadType === undefined
+            ? unread
+            : { ...parseFrom(argument, payloadType), sensitive: true, sourceText: unread.sourceText };
     }
 
     const shapeArgument = catalogCall.getArguments()[0];

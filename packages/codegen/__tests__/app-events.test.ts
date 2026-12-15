@@ -528,6 +528,61 @@ describe("app-events fixture", () => {
         expect(generate(workdir).internal).toContain('viaAlias: FunctionReference<"action", { payload: { name: string; userId: Id<"users"> } }, void>;');
     }, 300_000);
 
+    it("types the payload of a listener whose event it destructures from the wired catalog", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "destructured.ts"),
+            listenerModule("const { userSignedUp } = events;", "", "export const viaDestructure = defineListener(userSignedUp, { handler: () => undefined });"),
+        );
+
+        expect(generate(workdir).internal).toContain('viaDestructure: FunctionReference<"action", { payload: { name: string; userId: Id<"users"> } }, void>;');
+    }, 300_000);
+
+    it("refuses a listener whose event it destructures from a catalog outside lunora/events.ts", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(join(workdir, "lunora", "catalog.ts"), readFileSync(join(workdir, "lunora", "events.ts"), "utf8"));
+        writeFileSync(
+            join(workdir, "lunora", "foreign.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import foreignEvents from "./catalog.js";',
+                "",
+                "const { userSignedUp } = foreignEvents;",
+                "",
+                "export const foreign = defineListener(userSignedUp, { handler: () => undefined });",
+                "",
+            ].join("\n"),
+        );
+
+        expect(() => generate(workdir)).toThrow(/catalog in catalog\.ts, but only the default export of lunora\/events\.ts is wired/u);
+    }, 300_000);
+
+    it("types the payload of a listener on a factory-built catalog from the factory's return type", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+        const eventsPath = join(workdir, "lunora", "events.ts");
+
+        writeFileSync(
+            eventsPath,
+            `${readFileSync(eventsPath, "utf8").replace("export default defineEvents(", "const build = () => defineEvents(")}\nexport default build();\n`,
+        );
+
+        const { functions, internal } = generate(workdir);
+
+        expect(internal).toContain(
+            'sendWelcome: FunctionReference<"action", { payload: {} & { name: string; userId: import("@lunora/values").Id<"users">; } }, void>',
+        );
+        // The shape is unread, so the payload stays masked.
+        expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
+    }, 300_000);
+
     it("wires a listener whose event comes from a const copy of the wired catalog", () => {
         expect.assertions(1);
 

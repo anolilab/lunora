@@ -54,15 +54,15 @@ const resolveText = (type: Type, node: Node, side: "input" | "output"): string |
  * `undefined` is reported either way, since it decides the key's optionality;
  * the whole result is `undefined` when the schema declares no `~standard.types`.
  */
-const resolveStandardSchemaType = (node: Node, side: "input" | "output"): StandardSchemaSide | undefined => {
-    const type = standardTypesSide(node.getType(), node, side);
+const resolveStandardSchemaType = (node: Node, side: "input" | "output", schemaType: Type = node.getType()): StandardSchemaSide | undefined => {
+    const type = standardTypesSide(schemaType, node, side);
 
     if (type === undefined) {
         return undefined;
     }
 
     return {
-        acceptsUndefined: side === "input" ? inputAdmitsUndefined(type, node.getType(), node) : admitsUndefined(type),
+        acceptsUndefined: side === "input" ? inputAdmitsUndefined(type, schemaType, node) : admitsUndefined(type),
         text: resolveText(type, node, side),
     };
 };

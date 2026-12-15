@@ -1,5 +1,5 @@
 import { LunoraError } from "@lunora/errors";
-import type { CallExpression, Expression, Identifier, ObjectLiteralExpression } from "ts-morph";
+import type { CallExpression, Expression, Identifier, ObjectLiteralExpression, Type } from "ts-morph";
 import { Node, VariableDeclarationKind } from "ts-morph";
 
 import { diagnosticAt } from "./diagnostics";
@@ -21,8 +21,10 @@ interface StandardSchemaSide {
 /**
  * Resolves a `v.from(...)` argument expression to one side of the wrapped
  * Standard Schema's inferred type; `undefined` when the schema declares none.
+ * `schemaType` stands in for the node's own type when the schema is only reachable
+ * through it, such as an event definition's `payload`.
  */
-type StandardTypeResolver = (node: Node, side: "input" | "output") => StandardSchemaSide | undefined;
+type StandardTypeResolver = (node: Node, side: "input" | "output", schemaType?: Type) => StandardSchemaSide | undefined;
 
 /**
  * Registered by the codegen run, because recovering the type needs the type
@@ -540,13 +542,13 @@ const renderLiteralSource = (node: Node | undefined): string => {
  * Falls back to a bare `from` node when unrecoverable, so
  * the emitted type is `unknown` exactly as before.
  */
-const parseFrom = (schemaArgument: Node | undefined): ValidatorIR => {
+const parseFrom = (schemaArgument: Node | undefined, schemaType?: Type): ValidatorIR => {
     if (!schemaArgument || !standardTypeResolver) {
         return { kind: "from" };
     }
 
-    const output = standardTypeResolver(schemaArgument, "output");
-    const input = standardTypeResolver(schemaArgument, "input");
+    const output = standardTypeResolver(schemaArgument, "output", schemaType);
+    const input = standardTypeResolver(schemaArgument, "input", schemaType);
     const node: ValidatorIR = {
         ...(output?.acceptsUndefined ? { acceptsUndefined: true } : {}),
         ...(input?.acceptsUndefined ? { inputAcceptsUndefined: true } : {}),
