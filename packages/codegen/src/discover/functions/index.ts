@@ -394,6 +394,26 @@ const discoverFileFunctions = (source: SourceFile, relativePath: string, lazyFun
 
         roomCalls.set(entry.channel.name, call);
     };
+    // Two export names of one `defineListener` call are one listener: only the first keeps the
+    // event, so an emit schedules it once, and the alias stays an ordinary internal action.
+    const listenerCalls = new Set<CallExpression>();
+    const oneListenerPerCall = (entry: FunctionIR | undefined, call: CallExpression): FunctionIR | undefined => {
+        if (entry?.listener === undefined) {
+            return entry;
+        }
+
+        if (listenerCalls.has(call)) {
+            const alias: FunctionIR = { ...entry };
+
+            delete alias.listener;
+
+            return alias;
+        }
+
+        listenerCalls.add(call);
+
+        return entry;
+    };
     const found = source
         .getVariableStatements()
         .flatMap((statement) => statement.getDeclarations())
@@ -402,7 +422,7 @@ const discoverFileFunctions = (source: SourceFile, relativePath: string, lazyFun
             (exportNames.get(localName) ?? [])
                 .filter((name) => isAddressableExportName(name))
                 .flatMap((name) => {
-                    const entry = functionIrFromCall(call, name, relativePath, lazyFunctions, exportedDescriptionOf(name));
+                    const entry = oneListenerPerCall(functionIrFromCall(call, name, relativePath, lazyFunctions, exportedDescriptionOf(name)), call);
                     rememberRoomCall(entry, call);
 
                     return entry ? [entry] : [];
@@ -431,7 +451,7 @@ const discoverFileFunctions = (source: SourceFile, relativePath: string, lazyFun
         }
 
         rememberRoomCall(entry, call);
-        found.push(entry);
+        found.push(oneListenerPerCall(entry, call) ?? entry);
     }
 
     return found;

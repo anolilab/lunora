@@ -145,6 +145,17 @@ describe("app-events fixture", () => {
         expect(generate(workdir).shard).toContain('"constructor":["built:onBuilt"]');
     }, 300_000);
 
+    it("schedules a listener exported under two names once", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+        const welcome = join(workdir, "lunora", "welcome.ts");
+
+        writeFileSync(welcome, `${readFileSync(welcome, "utf8")}\nexport { sendWelcome as greet };\n`);
+
+        expect(generate(workdir).shard).toMatch(/\{"userSignedUp":\["welcome:auditSignUp","welcome:(?:greet|sendWelcome)"\]\}/u);
+    }, 300_000);
+
     it("refuses a listener whose event is not written as events.<name>", () => {
         expect.assertions(1);
 
