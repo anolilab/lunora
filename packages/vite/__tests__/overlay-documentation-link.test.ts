@@ -436,7 +436,10 @@ describe("withOverlayDocumentationContext", () => {
         } as unknown as ViteDevServer;
         const custom: SolutionFinder = { handle: () => Promise.resolve({ body: "Run:\n\n```sh\npnpm lunora dev" }), name: "custom", priority: 200 };
         const resolved = resolveOverlayOption({ solutionFinders: [custom] });
-        const overlay = errorOverlayPlugin({ interceptUnhandledRejection: false, solutionFinders: resolved === false ? [] : [...resolved.solutionFinders] });
+        const overlay = errorOverlayPlugin({
+            interceptUnhandledRejection: false,
+            solutionFinders: resolved === false ? [] : [...(resolved.solutionFinders ?? [])],
+        });
 
         (withOverlayDocumentationContext(overlay).configureServer as (server: ViteDevServer) => void)(server);
         (overlayDocumentationLinkPlugin(["error"]).configureServer as (server: ViteDevServer) => void)(server);
