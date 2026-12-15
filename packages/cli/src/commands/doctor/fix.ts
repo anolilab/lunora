@@ -279,10 +279,11 @@ const fixD1Placeholders = async (options: DoctorFixOptions, result: DoctorFixRes
         // An id the environment supplies is the database's identity, so there is nothing to look up or create. celld takes its id from the file.
         const supplied = celld ? undefined : suppliedD1Id(process.env, placeholder.binding);
 
-        // One variable names one database, so it cannot fill the same binding in the top level and an environment, or in two environments.
-        if (supplied !== undefined && placeholders.filter(({ binding }) => binding === placeholder.binding).length > 1) {
+        // One variable names one database, so it cannot fill two placeholders: the same binding in the top level and an environment or
+        // in two environments, or two bindings whose names differ only in punctuation (`deploy` refuses those too).
+        if (supplied !== undefined && placeholders.filter(({ binding }) => d1IdVariable(binding) === d1IdVariable(placeholder.binding)).length > 1) {
             result.skipped.push(
-                `D1 "${placeholder.binding}" has a placeholder in more than one environment, and ${d1IdVariable(placeholder.binding)} names a single database, so it is not written. Run \`lunora deploy --env <name>\` with it set, which fills only that environment, or set each database_id yourself.`,
+                `D1 "${placeholder.binding}" shares ${d1IdVariable(placeholder.binding)} with another placeholder (the same binding in another environment, or a binding whose name differs only in punctuation), and one variable names a single database, so it is not written. Run \`lunora deploy --env <name>\` with it set, which fills only that environment, or set each database_id yourself.`,
             );
 
             continue;

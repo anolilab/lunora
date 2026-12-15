@@ -43,6 +43,12 @@ interface DeployCommandOptions {
     clientBuildRan?: boolean;
 
     /**
+     * Set when a client build ran for this deploy, whatever the environment: unlike `clientBuildEnvironment`, which is `undefined`
+     * for both the default environment and no build. The generated config it wrote is then for `env`.
+     */
+    clientBuilt?: boolean;
+
+    /**
      * The command the operator actually ran. `build` delegates here with
      * `dryRun: true`; without this the gate names the wrong command in its
      * blocked message and offers flags the real caller does not accept.

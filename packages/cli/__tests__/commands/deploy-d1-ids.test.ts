@@ -164,48 +164,137 @@ describe("d1 database_id supplied through the environment", () => {
         expect(warns[0]).toContain("LUNORA_D1_ID_DBB");
     });
 
-    it("also writes the generated copy a framework build left, when it was built for the deployed environment", () => {
-        expect.assertions(2);
+    const leaveGeneratedCopy = (record: Record<string, unknown> = {}): string => {
+        const copy = join(root, "dist", "wrangler.json");
 
-        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
         mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });
         mkdirSync(join(root, "dist"), { recursive: true });
         writeFileSync(join(root, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
-        writeFileSync(join(root, "dist", "wrangler.json"), JSON.stringify({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER }] }), "utf8");
+        writeFileSync(copy, JSON.stringify({ ...record, d1_databases: [{ binding: "DB", database_id: PLACEHOLDER }] }), "utf8");
 
+        return copy;
+    };
+
+    it("also writes the generated copy this run's client build made", () => {
+        expect.assertions(2);
+
+        write({
+            d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }],
+            env: { staging: { d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app-staging" }] } },
+        });
+
+        const copy = leaveGeneratedCopy();
         const { logger } = recorder();
 
-        applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, generated: { built: undefined }, logger });
+        applySuppliedD1Ids({ clientBuilt: true, command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
 
         expect(idsOf(config)).toStrictEqual([FIRST]);
-        expect(idsOf(join(root, "dist", "wrangler.json"))).toStrictEqual([FIRST]);
+        expect(idsOf(copy)).toStrictEqual([FIRST]);
     });
 
-    it("leaves a generated copy built for another environment alone, and says so", () => {
+    it("leaves a generated copy an earlier build made alone when it does not say which environment it was built for", () => {
         expect.assertions(3);
 
         write({
             d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }],
             env: { staging: { d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app-staging" }] } },
         });
-        mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });
-        mkdirSync(join(root, "dist"), { recursive: true });
-        writeFileSync(join(root, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
-        writeFileSync(join(root, "dist", "wrangler.json"), JSON.stringify({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER }] }), "utf8");
 
+        const copy = leaveGeneratedCopy();
         const { logger, warns } = recorder();
 
-        applySuppliedD1Ids({
-            command: "deploy",
-            cwd: root,
-            environment: { LUNORA_D1_ID_DB: FIRST },
-            generated: { built: "production" },
-            logger,
-            wranglerEnvironment: "staging",
+        applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger, wranglerEnvironment: "staging" });
+
+        expect(idsOf(copy)).toStrictEqual([PLACEHOLDER]);
+        expect(warns).toHaveLength(1);
+        expect(warns[0]).toContain("does not say which environment it was built for");
+    });
+
+    it("writes a copy an earlier build made when it records the environment being deployed", () => {
+        expect.assertions(2);
+
+        write({
+            d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }],
+            env: { staging: { d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app-staging" }] } },
         });
 
-        expect(idsOf(join(root, "dist", "wrangler.json"))).toStrictEqual([PLACEHOLDER]);
+        const copy = leaveGeneratedCopy({ definedEnvironments: ["staging"], targetEnvironment: "staging" });
+        const { logger, warns } = recorder();
+
+        applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger, wranglerEnvironment: "staging" });
+
+        expect(idsOf(copy)).toStrictEqual([FIRST]);
+        expect(warns).toStrictEqual([]);
+    });
+
+    it.each([
+        ["another environment", { definedEnvironments: ["staging"], targetEnvironment: "production" }, 'was built for "production", not "staging"'],
+        ["the default environment", { definedEnvironments: ["staging"] }, 'was built for the default environment, not "staging"'],
+    ])("leaves a copy an earlier build made for %s alone, and says so", (_name, record, wording) => {
+        expect.assertions(3);
+
+        write({
+            d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }],
+            env: { staging: { d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app-staging" }] } },
+        });
+
+        const copy = leaveGeneratedCopy(record);
+        const { logger, warns } = recorder();
+
+        applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger, wranglerEnvironment: "staging" });
+
+        expect(idsOf(copy)).toStrictEqual([PLACEHOLDER]);
         expect(warns).toHaveLength(1);
-        expect(warns[0]).toContain('made for "production", not "staging"');
+        expect(warns[0]).toContain(wording);
+    });
+
+    it("writes the copy a dry-run build made, which is what a later prebuilt deploy ships", () => {
+        expect.assertions(1);
+
+        write({
+            d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }],
+            env: { staging: { d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app-staging" }] } },
+        });
+
+        const copy = leaveGeneratedCopy();
+        const { logger } = recorder();
+
+        // `lunora build` is a dry-run deploy: its copy is the artifact, and `deploy --prebuilt` reads it without building again.
+        applySuppliedD1Ids({ clientBuilt: true, command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
+
+        expect(idsOf(copy)).toStrictEqual([FIRST]);
+    });
+
+    it("does not throw when the redirect names a build output that is gone", () => {
+        expect.assertions(3);
+
+        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
+        mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });
+        writeFileSync(join(root, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+
+        const { logger, warns } = recorder();
+        const error = applySuppliedD1Ids({ clientBuilt: true, command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
+
+        expect(error).toBeUndefined();
+        expect(idsOf(config)).toStrictEqual([FIRST]);
+        expect(warns.some((message) => message.includes("could not be updated"))).toBe(true);
+    });
+
+    it("lets two bindings that would share a variable keep their own ids while nothing supplies it", () => {
+        expect.assertions(3);
+
+        write({
+            d1_databases: [
+                { binding: "MY_DB", database_id: FIRST, database_name: "a" },
+                { binding: "my-db", database_id: SECOND, database_name: "b" },
+            ],
+        });
+
+        const { errors, logger } = recorder();
+        const error = applySuppliedD1Ids({ command: "deploy", cwd: root, environment: {}, logger });
+
+        expect(error).toBeUndefined();
+        expect(errors).toStrictEqual([]);
+        expect(idsOf(config)).toStrictEqual([FIRST, SECOND]);
     });
 });

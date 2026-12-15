@@ -826,20 +826,18 @@ const rowReaders = (
     command === "deploy" ? { checkStoredRows: storedRowChecker(cwd, options, codegen), countExpiringRows: expiringRowCounter(cwd, options) } : {};
 
 /**
- * The D1 ids the environment supplies, written into the project's config and, when a client build left one, its generated copy.
- * The copy was built for `clientBuildEnvironment`, or for `CLOUDFLARE_ENV` when this deploy ran no build of its own.
+ * The D1 ids the environment supplies, written into the project's config and, when this run's client build made one, its generated copy.
+ * `options.env` is the environment wrangler deploys: `lunora deploy` resolves `CLOUDFLARE_ENV` into it at its entry (see
+ * `effectiveEnvironment`), so nothing here reads the variable itself. `lunora prepare` takes no `--env` and leaves it unset.
  */
-const applyPipelineD1Ids = (cwd: string, options: DeployCommandOptions, command: PreDeployCommand): string | undefined => {
-    const built = options.clientBuildEnvironment ?? process.env["CLOUDFLARE_ENV"];
-
-    return applySuppliedD1Ids({
+const applyPipelineD1Ids = (cwd: string, options: DeployCommandOptions, command: PreDeployCommand): string | undefined =>
+    applySuppliedD1Ids({
+        clientBuilt: options.clientBuilt,
         command,
         cwd,
-        generated: { built: built === "" ? undefined : built },
         logger: options.logger,
         wranglerEnvironment: options.env,
     });
-};
 
 /**
  * Everything both `lunora prepare` and `lunora deploy` must do before anything
@@ -1952,6 +1950,7 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
         result = await executeDeploy({
             ...options,
             clientBuildEnvironment: clientBuildEnvironmentFor(projectRoot, options),
+            clientBuilt: clientBuildRuns(projectRoot, options.skipCodegen === true ? false : options.frameworkBuild, options.env),
             clientBuildRan: pluginBuildRuns(projectRoot, options.skipCodegen === true ? false : options.frameworkBuild, options.env),
             logger,
             openShardGatePassed: true,

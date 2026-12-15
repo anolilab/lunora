@@ -151,6 +151,27 @@ describe("runDoctor", () => {
         }
     });
 
+    it("keeps failing two placeholders that would read the same variable, which deploy refuses", async () => {
+        expect.assertions(1);
+
+        seed(
+            workdir,
+            PLACEHOLDER_WRANGLER.replace('"binding": "DB"', '"binding": "MY_DB"').replace(
+                /"d1_databases": \[/u,
+                '"d1_databases": [\n        { "binding": "my-db", "database_id": "<replace-with-d1-create-id>" },',
+            ),
+        );
+        vi.stubEnv("LUNORA_D1_ID_MY_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+        try {
+            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+            expect(result.findings.filter((finding) => finding.code === "d1-placeholder-id")).toHaveLength(2);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
     it("passes on a clean project (only an INFO for the missing admin token)", async () => {
         expect.assertions(3);
 

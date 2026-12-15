@@ -441,13 +441,16 @@ const isSuppliedByEnvironment = (binding: string, celld: boolean): boolean =>
 const d1PlaceholderFindings = (config: unknown, suffix: string, celld: boolean): Finding[] => {
     const databases = declaredD1Databases(config);
     const found: Finding[] = [];
+    const labelOf = (database: D1Declaration): string => (typeof database.binding === "string" && database.binding.length > 0 ? database.binding : "<unnamed>");
+    // Two bindings that read one variable are refused by `deploy` and `--fix`, so the variable is no answer for either.
+    const variableCounts = Map.groupBy(databases, (database) => d1IdVariable(labelOf(database)));
 
     for (const database of databases) {
         const databaseId = typeof database.database_id === "string" ? database.database_id : "";
         const blocks = celld ? isUnfinishedD1Id(databaseId) && databaseId !== D1_PLACEHOLDER_ID : isD1PlaceholderId(databaseId);
-        const label = typeof database.binding === "string" && database.binding.length > 0 ? database.binding : "<unnamed>";
+        const label = labelOf(database);
 
-        if (blocks && !isSuppliedByEnvironment(label, celld)) {
+        if (blocks && !(isSuppliedByEnvironment(label, celld) && (variableCounts.get(d1IdVariable(label))?.length ?? 0) === 1)) {
             found.push({
                 code: "d1-placeholder-id",
                 // celld takes the id as the database's identity, so there is no Cloudflare database to create.

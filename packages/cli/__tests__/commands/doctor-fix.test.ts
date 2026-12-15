@@ -143,7 +143,38 @@ describe("lunora doctor --fix", () => {
         }
 
         expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toBe(config);
-        expect(result.skipped.join("\n")).toContain("more than one environment");
+        expect(result.skipped.join("\n")).toContain("another environment");
+        expect(calls.filter((call) => call[0] === "d1")).toStrictEqual([]);
+    });
+
+    it("does not write one supplied id into two bindings whose names differ only in punctuation", async () => {
+        expect.hasAssertions();
+
+        const config = `{
+    "name": "app",
+    "d1_databases": [
+        { "binding": "AUDIT_LOG", "database_name": "audit-a", "database_id": "${PLACEHOLDER}" },
+        { "binding": "audit_log", "database_name": "audit-b", "database_id": "${PLACEHOLDER}" },
+    ],
+}
+`;
+
+        writeFileSync(join(workdir, "wrangler.jsonc"), config);
+
+        const { calls, runner } = stubWrangler([]);
+
+        vi.stubEnv("LUNORA_D1_ID_AUDIT_LOG", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+        let result: Awaited<ReturnType<typeof applyDoctorFixes>>;
+
+        try {
+            result = await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
+        } finally {
+            vi.unstubAllEnvs();
+        }
+
+        expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toBe(config);
+        expect(result.skipped).toHaveLength(2);
         expect(calls.filter((call) => call[0] === "d1")).toStrictEqual([]);
     });
 

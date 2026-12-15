@@ -267,6 +267,65 @@ describe("lunora prepare", () => {
             expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toContain("<replace-with-d1-create-id>");
         });
 
+        describe("with a generated copy an earlier build left", () => {
+            const SUPPLIED = "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e";
+            const BUILT_EARLIER = "9d3e7c10-2a4b-4c8d-8e6f-0a1b2c3d4e5f";
+
+            const leaveCopy = (): string => {
+                const copy = join(workdir, "dist", "wrangler.json");
+
+                mkdirSync(join(workdir, ".wrangler", "deploy"), { recursive: true });
+                mkdirSync(join(workdir, "dist"), { recursive: true });
+                writeFileSync(join(workdir, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+                writeFileSync(copy, JSON.stringify({ d1_databases: [{ binding: "DB", database_id: BUILT_EARLIER, database_name: "x" }] }), "utf8");
+
+                return copy;
+            };
+
+            const idIn = (path: string): string | undefined =>
+                (parseJsonc(readFileSync(path, "utf8")) as { d1_databases: { database_id: string }[] }).d1_databases[0]?.database_id;
+
+            it("does not take the shell's CLOUDFLARE_ENV for the environment that copy was built for", async () => {
+                expect.assertions(2);
+
+                writeFileSync(
+                    join(workdir, "wrangler.jsonc"),
+                    PLACEHOLDER_WRANGLER.replace(
+                        '"d1_databases": [',
+                        '"env": { "staging": { "d1_databases": [{ "binding": "DB", "database_name": "x-staging", "database_id": "<replace-with-d1-create-id>" }] } },\n    "d1_databases": [',
+                    ),
+                    "utf8",
+                );
+                vi.stubEnv("LUNORA_D1_ID_DB", SUPPLIED);
+                vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+                const copy = leaveCopy();
+                const { logger } = silentLogger();
+
+                // `--prebuilt --env staging`: no build ran here, so the copy's own environment is unknown even though the shell says staging.
+                await runPreDeployPipeline({ cwd: workdir, env: "staging", logger }, "deploy");
+
+                expect(idIn(copy)).toBe(BUILT_EARLIER);
+                expect(
+                    (parseJsonc(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")) as { env: { staging: { d1_databases: { database_id: string }[] } } }).env
+                        .staging.d1_databases[0]?.database_id,
+                ).toBe(SUPPLIED);
+            });
+
+            it("writes the copy a dry-run build made, which `deploy --prebuilt` then ships", async () => {
+                expect.assertions(1);
+
+                vi.stubEnv("LUNORA_D1_ID_DB", SUPPLIED);
+
+                const copy = leaveCopy();
+                const { logger } = silentLogger();
+
+                await runPreDeployPipeline({ clientBuilt: true, cwd: workdir, dryRun: true, logger }, "deploy");
+
+                expect(idIn(copy)).toBe(SUPPLIED);
+            });
+        });
+
         it("does not count a variable that is itself a stand-in, and names the variable in the refusal", async () => {
             expect.assertions(3);
 
