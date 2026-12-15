@@ -289,6 +289,26 @@ describe("overlay docs client script", () => {
         expect(send).toHaveBeenCalledBefore(original);
     });
 
+    it("reads a docsUrl getter once when it logs its own error through the wrapped console", () => {
+        expect.assertions(3);
+
+        const { consoleStub, original, send } = runClient();
+        const error = new Error("caught");
+        const getter = vi.fn<() => string>(() => {
+            consoleStub.error(error);
+
+            return "https://lunora.sh/docs/errors#x";
+        });
+
+        Object.defineProperty(error, "docsUrl", { get: getter });
+
+        consoleStub.error(error);
+
+        expect(getter).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(original).toHaveBeenCalledTimes(2);
+    });
+
     it("keeps the reported error's link when the same console call logs many more documented errors", async () => {
         expect.assertions(1);
 

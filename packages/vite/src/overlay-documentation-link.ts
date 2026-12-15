@@ -197,18 +197,39 @@ const hot = createHotContext("/@lunora/overlay-docs");
 // codes like NOT_FOUND: a LunoraError's cross-copy brand, or the client's server-verdict mark.
 const isLunoraError = (error) => error[Symbol.for("@lunora/errors/LunoraError")] === true || error[Symbol.for("lunora.serverVerdict")] === true;
 
+// A getter read below can log its own error, which re-enters through a console wrapper; without
+// this mark each re-entry reads that getter again until the stack runs out.
+const inspecting = new WeakSet();
+
 const report = (error) => {
     try {
         // The overlay reports any other value as a generic error, which no record could match.
-        if (!(error instanceof Error) || typeof error.message !== "string") {
+        if (!(error instanceof Error) || inspecting.has(error)) {
             return;
         }
 
-        const code = typeof error.code === "string" && isLunoraError(error) ? error.code : undefined;
-        const docsUrl = typeof error.docsUrl === "string" ? error.docsUrl : undefined;
+        inspecting.add(error);
 
-        if (code !== undefined || docsUrl !== undefined) {
-            hot.send(${JSON.stringify(OVERLAY_DOCS_EVENT)}, { code, docsUrl, message: error.message, name: error.name, stack: error.stack });
+        try {
+            if (typeof error.message !== "string") {
+                return;
+            }
+
+            const { code, docsUrl } = error;
+            const lunoraCode = typeof code === "string" && isLunoraError(error) ? code : undefined;
+            const explicitUrl = typeof docsUrl === "string" ? docsUrl : undefined;
+
+            if (lunoraCode !== undefined || explicitUrl !== undefined) {
+                hot.send(${JSON.stringify(OVERLAY_DOCS_EVENT)}, {
+                    code: lunoraCode,
+                    docsUrl: explicitUrl,
+                    message: error.message,
+                    name: error.name,
+                    stack: error.stack,
+                });
+            }
+        } finally {
+            inspecting.delete(error);
         }
     } catch {}
 };
