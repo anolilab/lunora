@@ -39,8 +39,9 @@ const PRODUCTION = "production";
 
 /**
  * better-auth's tables that hold credentials: password hashes (`account`), session and verification tokens, second
- * factors, passkeys, API keys, signing keys and OAuth grants. A schema that spreads `authTables(...)` is already out
- * of reach (static discovery cannot read a call), so this catches the ones a schema declares by hand.
+ * factors, passkeys, API keys, signing keys and OAuth grants, and `user`, whose rows those reference: replacing it
+ * deletes a local identity whose account and sessions stay behind. A schema that spreads `authTables(...)` is already
+ * out of reach (static discovery cannot read a call), so this catches the ones a schema declares by hand.
  */
 const AUTH_TABLES: ReadonlySet<string> = new Set([
     "account",
@@ -54,8 +55,23 @@ const AUTH_TABLES: ReadonlySet<string> = new Set([
     "session",
     "ssoprovider",
     "twofactor",
+    "user",
     "verification",
 ]);
+
+/** Column names, lowercased without `_`, that hold a credential whatever the table is called. */
+const CREDENTIAL_COLUMNS: ReadonlySet<string> = new Set(["apikey", "password", "passwordhash", "privatekey"]);
+
+/**
+ * A table renamed away from better-auth's names (`modelName`), or an app's own table of invite or reset tokens,
+ * still holds credentials: one with a password, key, `…token` or `…secret` column stays out of a default pull.
+ */
+const holdsCredentials = (columns: ReadonlyArray<string>): boolean =>
+    columns.some((column) => {
+        const name = column.toLowerCase().replaceAll("_", "");
+
+        return CREDENTIAL_COLUMNS.has(name) || name.endsWith("token") || name.endsWith("secret");
+    });
 
 interface PullCommandOptions {
     /** Ask before replacing local rows. Defaults to the TUI prompt on a TTY. */
@@ -68,7 +84,7 @@ interface PullCommandOptions {
     /** The environment to read from. Required: there is no default, so production is never read by accident. */
     from?: string;
     logger: Logger;
-    /** Comma-separated table allowlist; omit for the local schema's tables minus the auth tables. */
+    /** Comma-separated table allowlist; omit for the local schema's tables minus the auth and credential tables. */
     tables?: string;
     /** The deployed worker's admin bearer (else `LUNORA_ADMIN_TOKEN`). Never sent to the local worker. */
     token?: string;
@@ -138,18 +154,16 @@ const resolveTarget = (cwd: string, logger: Logger): CommandResult<PullCommandDa
 
 /**
  * The tables a pull with no `--tables` copies: the local schema's, as static discovery reads them, minus the auth
- * tables. Naming them for the export keeps those rows on the deployed worker instead of filtering them here, after
+ * tables and any other that holds credentials. Naming them for the export keeps those rows on the deployed worker instead of filtering them here, after
  * they reached this machine; `--tables` can still name one on purpose.
  */
 const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandData> | { tables: string } => {
     const schemaPath = join(cwd, resolveSchemaDirectory(cwd), "schema.ts");
-    let names: string[];
+    let discovered: ReadonlyArray<{ name: string; shape: Record<string, unknown> }>;
 
     try {
-        names = existsSync(schemaPath)
-            ? discoverSchema(new Project({ compilerOptions: { noLib: true }, skipAddingFilesFromTsConfig: true }), schemaPath, cwd).tables.map(
-                  (table) => table.name,
-              )
+        discovered = existsSync(schemaPath)
+            ? discoverSchema(new Project({ compilerOptions: { noLib: true }, skipAddingFilesFromTsConfig: true }), schemaPath, cwd).tables
             : [];
     } catch (error: unknown) {
         return fail(
@@ -159,15 +173,17 @@ const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandDa
         );
     }
 
-    const skipped = names.filter((name) => AUTH_TABLES.has(name.toLowerCase()));
-    const tables = names.filter((name) => !skipped.includes(name));
+    const skipped = discovered
+        .filter((table) => AUTH_TABLES.has(table.name.toLowerCase()) || holdsCredentials(Object.keys(table.shape)))
+        .map((table) => table.name);
+    const tables = discovered.map((table) => table.name).filter((name) => !skipped.includes(name));
 
     if (tables.length === 0) {
         return fail(logger, EXIT_CODE.USAGE, `pull: ${schemaPath} declares no table pull copies by default; name the tables with --tables`);
     }
 
     if (skipped.length > 0) {
-        logger.info(`pull: leaving out the auth tables ${skipped.join(", ")}, which hold credentials; name one with --tables to copy it`);
+        logger.info(`pull: leaving out ${skipped.join(", ")}, which hold credentials or the auth identities; name one with --tables to copy it`);
     }
 
     return { tables: tables.join(",") };

@@ -142,7 +142,7 @@ const devSession = (cwd: string, record: { externalSql?: string[] }): void => {
     writeFileSync(join(cwd, ".lunora", "dev.json"), JSON.stringify({ mode: "cli", pid: process.pid, url: LOCAL, ...record }), "utf8");
 };
 
-const schema = (cwd: string, tables: string[]): void => {
+const schema = (cwd: string, tables: ReadonlyArray<string | { columns: string[]; name: string }>): void => {
     mkdirSync(join(cwd, "lunora"), { recursive: true });
     writeFileSync(
         join(cwd, "lunora", "schema.ts"),
@@ -150,7 +150,13 @@ const schema = (cwd: string, tables: string[]): void => {
 import { v } from "@lunora/values";
 
 export default defineSchema({
-${tables.map((table) => `    ${table}: defineTable({ name: v.string() }),`).join("\n")}
+${tables
+    .map((table) =>
+        typeof table === "string"
+            ? `    ${table}: defineTable({ name: v.string() }),`
+            : `    ${table.name}: defineTable({ ${table.columns.map((column) => `${column}: v.string()`).join(", ")} }),`,
+    )
+    .join("\n")}
 });
 `,
         "utf8",
@@ -305,8 +311,31 @@ describe("lunora pull", () => {
         const exports = workers.seen.filter((request) => new URL(request.url).origin === DEPLOYED);
 
         expect(exports.map((request) => (JSON.parse(request.body) as { tables?: string[] }).tables)).toStrictEqual([["users"], ["account"]]);
-        expect(lines.join("\n")).toMatch(/leaving out the auth tables account, session/u);
+        expect(lines.join("\n")).toMatch(/leaving out account, session/u);
         expect(exports).toHaveLength(2);
+    });
+
+    it("leaves out the auth identities and any renamed or app table with a credential column", async () => {
+        expect.assertions(1);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        schema(cwd, [
+            "users",
+            "user",
+            { columns: ["userId", "password"], name: "accounts" },
+            { columns: ["expiresAt", "session_token"], name: "sessions" },
+            { columns: ["threadId", "token"], name: "threadInvites" },
+            { columns: ["tokens", "text"], name: "messages" },
+        ]);
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+
+        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
+
+        const exports = workers.seen.filter((request) => new URL(request.url).origin === DEPLOYED);
+
+        expect(exports.map((request) => (JSON.parse(request.body) as { tables?: string[] }).tables)).toStrictEqual([["users", "messages"]]);
     });
 
     it("refuses to guess the tables when the project has no schema to read", async () => {
