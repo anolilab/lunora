@@ -53,7 +53,7 @@
 
 import { LunoraError } from "@lunora/errors";
 import type { Infer, InferInput, Validator } from "@lunora/values";
-import { isStandardSchema } from "@lunora/values";
+import { containsSensitive, isStandardSchema } from "@lunora/values";
 import { decodeWire, encodeWire } from "@lunora/wire";
 
 import { classifyNode, nativeHref, nativeMapEntries, nativeSetValues, nativeTime, nativeViewBytes, WIRE_MAX_DEPTH } from "../../../shared/classify-node";
@@ -126,7 +126,7 @@ type DefineListener<Context> = <Event extends EventDefinition>(event: Event, con
 
 /** The slice of `ctx.scheduler` an emit needs. */
 interface EventScheduler {
-    runAfter: (delayMs: number, target: string, args: Record<string, unknown>) => Promise<string>;
+    runAfter: (delayMs: number, target: string, args: Record<string, unknown>, options?: { sensitive?: boolean }) => Promise<string>;
 }
 
 /** The native error constructors, matched by prototype so a caller's subclass constructor is never run. */
@@ -402,10 +402,12 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
             // Codegen keys listeners by the event's own name, which a factory catalog may expose
             // under another key.
             const paths = Object.hasOwn(listeners, definition.name) ? listeners[definition.name] : undefined;
+            // The scheduler keeps the payload for the listener and masks it in every job view.
+            const options = containsSensitive(definition.payload) ? { sensitive: true } : undefined;
 
             for (const path of paths ?? []) {
                 // eslint-disable-next-line no-await-in-loop -- sequential so a failed hand-off stops the rest, which is what the action-side contract documents
-                await scheduler.runAfter(0, path, { payload: snapshot });
+                await scheduler.runAfter(0, path, { payload: snapshot }, options);
             }
         },
     };

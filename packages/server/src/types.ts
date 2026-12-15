@@ -1734,6 +1734,13 @@ interface ScheduleRunOptions {
     retry?: RetryPolicy;
 
     /**
+     * The args hold values marked `v.sensitive`. The job still runs with them, but the job views
+     * (Studio, the admin client, `ctx.scheduler.get`/`list`) show each top-level argument as
+     * `"[redacted]"`. `ctx.events.emit` sets it for an event whose payload holds a marked field.
+     */
+    sensitive?: boolean;
+
+    /**
      * The shard the job runs on when it fires. Omitted, the job runs on the default
      * shard, which holds none of a tenant's `.shardBy()` rows.
      */

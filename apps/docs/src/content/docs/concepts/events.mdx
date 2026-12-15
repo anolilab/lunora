@@ -132,7 +132,10 @@ caller identity, so `ctx.auth` is anonymous. Put everything a listener needs to
 find its data in the payload. An event with no listeners is still validated and
 schedules nothing. The payload is copied at the emit, so changing the object
 afterwards does not change what listeners receive, and a value no job can carry,
-such as a function, fails the emit before any listener is scheduled.
+such as a function, fails the emit before any listener is scheduled. When the
+payload marks a field with `v.sensitive`, its listener jobs are scheduled
+`sensitive`: the listener gets the whole payload, while Studio's Schedule tab, the
+admin client and `ctx.scheduler.get`/`list` show it as `"[redacted]"`.
 
 ## When to use something else
 

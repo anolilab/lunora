@@ -258,6 +258,7 @@ interface SchedulerRunOptions {
         maxAttempts?: number;
         maxMs?: number;
     };
+    sensitive?: boolean;
     shardKey?: string;
 }
 
@@ -5099,6 +5100,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
                 scheduledFor: Math.ceil(scheduledFor),
                 // The SchedulerDO sanitizes the policy (`normalizeRetry`), so it is forwarded as given.
                 retry: runOptions?.retry,
+                ...(runOptions?.sensitive === true ? { sensitive: true } : {}),
                 shardKey: runOptions?.shardKey,
                 ...fields,
             });

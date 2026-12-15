@@ -391,6 +391,7 @@ interface RunOptions {
     maxConcurrency?: number;
     pool?: string;
     retry?: RetryPolicy;
+    sensitive?: boolean;
     shardKey?: string;
 }
 ```
@@ -412,6 +413,7 @@ interface ScheduleRecord {
     pool?: string;
     retry?: RetryPolicy;
     scheduledFor: number;
+    sensitive?: true;
     shardKey?: string;
     workflow?: string;
 }

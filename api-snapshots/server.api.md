@@ -636,7 +636,9 @@ type EventPayloadValidator = Validator;
 
 ```ts
 interface EventScheduler {
-    runAfter: (delayMs: number, target: string, args: Record<string, unknown>) => Promise<string>;
+    runAfter: (delayMs: number, target: string, args: Record<string, unknown>, options?: {
+        sensitive?: boolean;
+    }) => Promise<string>;
 }
 ```
 
@@ -2547,6 +2549,7 @@ interface RunQueryOptions {
 interface ScheduleRunOptions {
     dedupKey?: string;
     retry?: RetryPolicy;
+    sensitive?: boolean;
     shardKey?: string;
 }
 ```

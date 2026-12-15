@@ -87,6 +87,29 @@ describe(createEvents, () => {
         ]);
     });
 
+    it("schedules a payload with a v.sensitive field as a sensitive job, and others as plain ones", async () => {
+        expect.assertions(1);
+
+        const options: unknown[] = [];
+        const scheduler = {
+            runAfter: async (_delay: number, _target: string, _args: Record<string, unknown>, given?: { sensitive?: boolean }): Promise<string> => {
+                options.push(given);
+
+                return "job";
+            },
+        };
+        const marked = defineEvents({
+            passwordReset: v.object({ token: v.sensitive(v.string()) }),
+            userSignedUp: v.object({ name: v.string() }),
+        });
+        const emitter = createEvents(marked, { passwordReset: ["mail:reset"], userSignedUp: ["welcome:send"] }, scheduler);
+
+        await emitter.emit("passwordReset", { token: "t0ken" });
+        await emitter.emit("userSignedUp", { name: "Ada" });
+
+        expect(options).toStrictEqual([{ sensitive: true }, undefined]);
+    });
+
     it("validates the payload before scheduling anything", async () => {
         expect.assertions(2);
 
