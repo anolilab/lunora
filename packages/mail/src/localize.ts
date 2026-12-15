@@ -59,7 +59,7 @@ type TemplateRender<V, M extends EmailMessages<M>> = (variables: V, helpers: Ema
 
 interface EmailTemplate<V, M extends EmailMessages<M> = EmailMessages> {
     readonly defaultLocale: string;
-    /** Every catalog tag the template has, lowercase — what `negotiateLocale` picks from. */
+    /** Every catalog tag the template has, lowercase and default first — what `negotiateLocale` picks from. */
     readonly locales: ReadonlyArray<string>;
 
     /**
@@ -162,9 +162,10 @@ const createTemplate = <V, M extends EmailMessages<M>>(
     }
 
     // Only a tag with a string to give counts as available, so a blank catalog cannot win negotiation over a filled one.
+    // The default comes first: it is what an `Accept-Language` wildcard picks when nothing refuses it.
     const usable = new Set([
-        ...layers.flatMap((layer) => [...layer].filter(([, table]) => Object.keys(filled(table)).length > 0).map(([tag]) => tag)),
         defaultTag,
+        ...layers.flatMap((layer) => [...layer].filter(([, table]) => Object.keys(filled(table)).length > 0).map(([tag]) => tag)),
     ]);
     const locales = [...usable];
 
@@ -295,7 +296,8 @@ const QUALITY_PARAMETER = /^q=/iu;
 
 /**
  * Pick the `Accept-Language` entry to render in: the highest-weighted tag whose
- * fallback chain reaches one of `locales` (a template's `locales`). Returns the
+ * fallback chain reaches one of `locales` (a template's `locales`). A `*` entry
+ * stands for the first of `locales` that no other entry names. Returns the
  * tag as asked for, so a regional catalog still applies, or `undefined` when
  * nothing matches and the default locale should be used.
  */
@@ -316,8 +318,9 @@ const negotiateLocale = (acceptLanguage: string | null | undefined, locales: Rea
         })
         // An entry whose weight is not a valid qvalue is dropped: it neither ranks nor refuses a language, so a
         // malformed `de;q=abc` cannot veto the `de` fallback of a valid `de-AT`.
-        .filter((entry): entry is { index: number; q: number; tag: string } => entry.q !== undefined && entry.tag !== "" && entry.tag !== "*");
+        .filter((entry): entry is { index: number; q: number; tag: string } => entry.q !== undefined && entry.tag !== "");
     const rejected = new Set(entries.filter(({ q }) => q === 0).map(({ tag }) => normalizeTag(tag)));
+    const listed = new Set(entries.map(({ tag }) => normalizeTag(tag)).filter((tag) => tag !== "*"));
     const ranked = entries
         .filter(({ q }) => q > 0)
         // Equal weights keep the header's order, which is the client's preference.
@@ -326,15 +329,25 @@ const negotiateLocale = (acceptLanguage: string | null | undefined, locales: Rea
     // `render` fills a regional catalog's gaps from the broader ones in its chain, so a tag with a broader catalog the
     // client refused with q=0 is passed over: its mail could carry strings in the refused language. Only the tag itself
     // is exempt: a long tag's chain can end at a broader catalog, which renders in its place.
-    return ranked.find(({ tag }) => {
-        const requested = normalizeTag(tag);
-        const chain = localeChain(tag, available);
+    // `*` stands for any language the header does not name (RFC 4647), so it takes the first catalog no listed tag,
+    // refused or not, covers: `en;q=0, *;q=0.8` picks German over the refused English.
+    const unlisted = locales.find((locale) => !localeChain(locale, available).some((candidate) => listed.has(candidate)));
 
-        return (
-            chain.some((candidate) => available.has(candidate)) &&
-            !chain.some((candidate) => candidate !== requested && available.has(candidate) && rejected.has(candidate))
-        );
-    })?.tag;
+    return ranked
+        .map(({ tag }) => (tag === "*" ? unlisted : tag))
+        .find((tag): tag is string => {
+            if (tag === undefined) {
+                return false;
+            }
+
+            const requested = normalizeTag(tag);
+            const chain = localeChain(tag, available);
+
+            return (
+                chain.some((candidate) => available.has(candidate)) &&
+                !chain.some((candidate) => candidate !== requested && available.has(candidate) && rejected.has(candidate))
+            );
+        });
 };
 
 export type { EmailContent, EmailMessages, EmailTemplate, EmailTemplateHelpers, PreparedEmail, RenderedEmail, Translate };

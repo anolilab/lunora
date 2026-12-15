@@ -41,7 +41,7 @@ describe(defineEmailTemplate, () => {
         const extended = welcome.withMessages({ fr: { subject: "Bienvenue" } });
 
         await expect(extended.render({ name: "Ada" }, { locale: "fr" })).resolves.toMatchObject({ locale: "fr", subject: "Bienvenue", text: "Hi Ada. Bye" });
-        expect(extended.locales).toStrictEqual(["de", "de-at", "en", "fr"]);
+        expect(extended.locales).toStrictEqual(["en", "de", "de-at", "fr"]);
     });
 
     it("lets an added default-locale catalog reword what other locales fall back to", async () => {
@@ -367,8 +367,17 @@ describe(negotiateLocale, () => {
 
         expect(negotiateLocale("fr-CH, fr;q=0.9, de-AT;q=0.8, en;q=0.7", ["de", "en"])).toBe("de-AT");
         expect(negotiateLocale("en;q=0.5, de", ["de", "en"])).toBe("de");
-        expect(negotiateLocale("ja, *;q=0.1", ["de", "en"])).toBeUndefined();
+        expect(negotiateLocale("ja, *;q=0.1", ["en", "de"])).toBe("en");
         expect(negotiateLocale(null, ["en"])).toBeUndefined();
+    });
+
+    it("lets a wildcard pick a language no other entry names, as the default may be refused", () => {
+        expect.assertions(4);
+
+        expect(negotiateLocale("en;q=0, *;q=0.8", ["en", "de"])).toBe("de");
+        expect(negotiateLocale("en;q=0, *;q=0.8", welcome.locales)).toBe("de");
+        expect(negotiateLocale("de;q=0.1, *;q=0.8", ["de", "en"])).toBe("en");
+        expect(negotiateLocale("de;q=0, en;q=0, *", ["de", "de-at", "en"])).toBeUndefined();
     });
 
     it("skips a tag the client refuses with q=0", () => {
