@@ -372,8 +372,9 @@ throws. A procedure with no `rls()` step throws
 `BAD_REQUEST`: no policy decides its access.
 
 On a `.rls("required")` schema, pass `rlsRequired: true` for a table that is
-not `.public()`. The answer is then `deny`, with empty `steps` and a reason
-saying the table requires RLS, wherever the guarded `ctx.db` would throw
+not `.public()`. The answer is then `deny`, with a reason saying the table
+requires RLS and empty `steps` (an insert keeps those of the steps after a
+`mask()`, which judge the row first and deny before the guard when they deny), wherever the guarded `ctx.db` would throw
 `RLS_REQUIRED`: a read when no step has a read policy for the table, and a
 write when no step has any policy for it. Only the steps ahead of the chain's
 first `mask()` count here: a step after a mask reaches the guard through it.
@@ -412,19 +413,24 @@ It runs no procedure and reads no stored row. A few rules of the op:
   that row. It does not say a predicate write selects it: `deleteWhere`,
   `patchWhere` and other writes that pick rows by a filter only reach rows
   the read policies show, so explain a `read` of the row as well.
-- Identity claims reach the policies as JSON, as a request forwards them: a
-  date claim arrives as its string, and a bigint claim is refused.
+- The `defineIdentity` contract judges the claims as decoded, as a request's
+  resolver does. They then reach the policies as JSON, as a request forwards
+  them: a date claim arrives as its string, and a bigint claim is refused.
 - Under a `mask()` step, the steps after it wrap the mask, so a write checks
   them first, and an update or delete they gate reads the current row through
-  the steps ahead of the mask. A mask the caller's `bypass` skips wraps
-  nothing.
+  the steps ahead of the mask. Such a step judges the row as the mask returns
+  it, so when the mask masks a column of the table, the op answers
+  `BAD_REQUEST` rather than guess. A read whose step after a mask filters on a
+  masked column is denied, as the mask refuses it with `MASK_UNSUPPORTED`. The
+  mask's `bypass` runs for the named caller, and a mask it skips wraps nothing.
 - The table must be in the schema, and a caller must pass the app's
   `defineIdentity` contract; the op answers `BAD_REQUEST` otherwise.
 - On a `.rls("required")` schema, codegen hands the worker the list of
   protected tables, so the op denies what the guarded `ctx.db` refuses (see
   `rlsRequired` above).
-- Its procedure `ctx` holds only `ctx.auth` for the named caller. A policy
-  that reads a value an upstream middleware sets on `ctx` sees it as absent,
+- Its procedure `ctx` holds only `ctx.auth` for the named caller. A policy or
+  a mask `bypass` that reads a value an upstream middleware sets on `ctx` sees
+  it as absent,
   and may get a different answer than a real request.
 - Identity claims need a user id: the anonymous caller has none.
 
