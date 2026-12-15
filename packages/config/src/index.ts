@@ -111,7 +111,7 @@ export {
 } from "./driver-registry";
 export { default as ensureGitignoreEntries } from "./ensure-gitignore";
 export type { GitIgnoreStatus } from "./git-check-ignore";
-export { gitCheckIgnore } from "./git-check-ignore";
+export { gitCheckIgnore, gitSecretFileStatus } from "./git-check-ignore";
 export type { ExportedClasses, InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredWorkflow } from "./infer-bindings";
 export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings } from "./infer-bindings";
 export type { LinkedProject } from "./linked-project";

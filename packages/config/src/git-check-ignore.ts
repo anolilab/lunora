@@ -32,5 +32,20 @@ const gitCheckIgnore = (path: string, options: { noIndex: boolean }): GitIgnoreS
     return status === 1 ? "not-ignored" : "unknown";
 };
 
+/**
+ * Git's answer for a file a secret is about to be written to. A tracked file is `tracked` even when the patterns ignore
+ * it, since a pattern does not untrack a committed file; the other answers are {@link gitCheckIgnore}'s.
+ * @param path The file to ask about; git runs in its folder.
+ */
+const gitSecretFileStatus = (path: string): GitIgnoreStatus | "tracked" => {
+    const status = gitCheckIgnore(path, { noIndex: false });
+
+    if (status !== "not-ignored") {
+        return status;
+    }
+
+    return gitCheckIgnore(path, { noIndex: true }) === "ignored" ? "tracked" : "not-ignored";
+};
+
 export type { GitIgnoreStatus };
-export { gitCheckIgnore };
+export { gitCheckIgnore, gitSecretFileStatus };
