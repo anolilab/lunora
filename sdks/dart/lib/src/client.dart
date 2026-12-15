@@ -204,6 +204,9 @@ class LunoraClient {
       return;
     }
 
+    // A replay of the previous identity that fails resumes from nothing: its query is rebuilt cold.
+    _pacedResends.updateAll((_, paced) => (frame: paced.frame, wasPoisoned: false));
+
     for (final entry in _subscriptions.values) {
       // A cached base belongs to the previous identity; a row change must not merge into it.
       entry
@@ -1067,8 +1070,10 @@ class LunoraClient {
           if (!_closed && generation == _attachGeneration) {
             final paced = _pacedResends[item.id];
 
-            // Or a frame of the old stream was dropped while the replay was held (see handleFrame).
-            if (item.wasPoisoned || (paced != null && identical(paced.frame, item.frame) && paced.wasPoisoned)) {
+            // Poisoned when claimed, or a frame of the old stream was dropped while the replay was held
+            // (see handleFrame), and neither a snapshot nor an identity change since has superseded the
+            // change the query lacks.
+            if (paced != null && identical(paced.frame, item.frame) && paced.wasPoisoned) {
               _refreeze(item.entry, item.frame);
             }
 
@@ -2167,8 +2172,15 @@ class LunoraClient {
           // confirmed write twice — once in the new base and once in its own
           // overlay.
           if (kind == 'data') {
-            // A snapshot is authoritative, so it supersedes the dropped change.
+            // A snapshot is authoritative, so it supersedes the dropped change, and a replay whose
+            // write then fails keeps this snapshot's base and cursor together.
             entry.poisoned = false;
+
+            final paced = _pacedResends[id];
+
+            if (paced != null) {
+              _pacedResends[id!] = (frame: paced.frame, wasPoisoned: false);
+            }
           }
 
           // Whatever is held was built on a base this frame replaces or settles.

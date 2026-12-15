@@ -1349,13 +1349,15 @@ module Lunora
 
     # Put back a replay +pump_resubscribes+ claimed but did not send, and stop the pump.
     def restore_paced_resubscribe(item, generation)
-      id, entry, frame, was_poisoned = item
+      id, entry, frame, = item
       @mutex.synchronize do
         # Unless the interrupt landed once another thread's drain had queued the replay: sending or
         # restoring it is that drain's job, and its freeze holds until then.
-        # Or a frame of the old stream was dropped while the replay was held (see +dispatch+).
-        dropped = @paced_resends[id]&.first.equal?(frame) && @paced_resends[id][1]
-        restore_unsent_resubscribe(id, entry, frame, was_poisoned || dropped, generation) unless @queued_replays.delete(frame)
+        # Poisoned when claimed, or a frame of the old stream was dropped while the replay was held (see
+        # +dispatch+), and neither a snapshot nor an identity change since has superseded the change the
+        # query lacks.
+        frozen = @paced_resends[id]&.first.equal?(frame) && @paced_resends[id][1]
+        restore_unsent_resubscribe(id, entry, frame, frozen, generation) unless @queued_replays.delete(frame)
         stop_resubscribe_pump(generation)
       end
     end
@@ -1581,6 +1583,10 @@ module Lunora
         if is_data
           entry[:poisoned] = false
           entry[:run] = nil
+          # It supersedes whatever change was dropped too, so a replay whose write then fails keeps this
+          # snapshot's base and cursor together.
+          paced = @paced_resends[frame["id"]]
+          paced[1] = false if paced
         end
 
         # Once a row change has been dropped, every later delta is ignored, even
@@ -2538,6 +2544,8 @@ module Lunora
     # Retire the previous identity's session; see +identity=+. Runs with the
     # lock held, so the shape callbacks are queued onto +deferred+.
     def evict_identity_session(deferred)
+      # A replay of the previous identity that fails resumes from nothing: its query is rebuilt cold.
+      @paced_resends.each_value { |paced| paced[1] = false }
       @subscriptions.each_value do |entry|
         entry[:cursor] = nil
         entry[:epoch] = nil

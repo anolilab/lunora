@@ -1090,6 +1090,50 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         self.assertEqual(sub.server_cursor, 20, "the replacement's cursor stands")
         self.assertFalse(sub.poisoned, "and its snapshot is not frozen again")
 
+    def test_a_replay_that_raises_after_a_snapshot_reached_it_keeps_that_snapshot(self):
+        """The snapshot already holds the change the frozen query lacked: no rollback under it."""
+
+        client = _client()
+
+        def send(frame: dict) -> None:
+            if frame["type"] == "subscribe" and "sinceSeq" in frame["query"]:
+                client.handle_frame({"cursor": 20, "data": ["new"], "id": frame["id"], "type": "data"})
+                raise OSError("subscribe failed")
+
+        client.attach_socket(send)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(iter(client._subs))
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+        sub = client._subs[sub_id]
+        sub.poisoned = True
+
+        with self.assertRaises(OSError):
+            client.resend_subscriptions()
+
+        self.assertEqual(sub.server_cursor, 20, "the snapshot's cursor stands")
+        self.assertFalse(sub.poisoned, "and its snapshot is not frozen again")
+
+    def test_a_replay_that_raises_after_an_identity_change_resumes_from_nothing(self):
+        client = _client(identity="alice")
+
+        def send(frame: dict) -> None:
+            if frame["type"] == "subscribe" and "sinceSeq" in frame["query"]:
+                client.identity = "bob"
+                raise OSError("subscribe failed")
+
+        client.attach_socket(send)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(iter(client._subs))
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+        sub = client._subs[sub_id]
+        sub.poisoned = True
+
+        with self.assertRaises(OSError):
+            client.resend_subscriptions()
+
+        self.assertIsNone(sub.server_cursor, "the previous identity's position is not restored")
+        self.assertFalse(sub.poisoned, "nor its freeze")
+
     def test_an_owed_flush_due_during_a_drain_keeps_its_deadline(self):
         """A drain writes only what its own frames need; what it leaves owed is still due, not a window later."""
 

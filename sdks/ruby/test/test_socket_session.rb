@@ -937,6 +937,46 @@ class TestSocketSession < Minitest::Test
     assert_equal 5, replays[1]["query"]["sinceSeq"], "the next replay resumes before the dropped change"
   end
 
+  # The snapshot already holds the change the frozen query lacked: no rollback under it.
+  def test_a_replay_that_raises_after_a_snapshot_reached_it_keeps_that_snapshot
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(lambda do |frame|
+      next unless frame["type"] == "subscribe" && frame["query"].key?("sinceSeq")
+
+      client.handle_frame(JSON.generate({ "cursor" => 20, "data" => ["new"], "id" => frame["id"], "type" => "data" }))
+      raise IOError, "subscribe failed"
+    end)
+    client.subscribe("messages:list", {}, ->(_value) {})
+    id, entry = client.instance_variable_get(:@subscriptions).first
+    client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
+    entry[:poisoned] = true
+
+    assert_raises(IOError) { client.resend_subscriptions }
+
+    assert_equal 20, entry[:cursor], "the snapshot's cursor stands"
+    refute entry[:poisoned], "and its snapshot is not frozen again"
+  end
+
+  def test_a_replay_that_raises_after_an_identity_change_resumes_from_nothing
+    client = Lunora::Client.new("https://app.example")
+    client.identity = "alice"
+    client.attach_socket(lambda do |frame|
+      next unless frame["type"] == "subscribe" && frame["query"].key?("sinceSeq")
+
+      client.identity = "bob"
+      raise IOError, "subscribe failed"
+    end)
+    client.subscribe("messages:list", {}, ->(_value) {})
+    id, entry = client.instance_variable_get(:@subscriptions).first
+    client.handle_frame(JSON.generate({ "cursor" => 5, "data" => ["seed"], "id" => id, "type" => "data" }))
+    entry[:poisoned] = true
+
+    assert_raises(IOError) { client.resend_subscriptions }
+
+    assert_nil entry[:cursor], "the previous identity's position is not restored"
+    refute entry[:poisoned], "nor its freeze"
+  end
+
   def test_a_queued_replay_that_raises_after_an_old_stream_frame_was_dropped_keeps_its_query_frozen
     written = []
     armed = false

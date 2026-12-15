@@ -1507,6 +1507,8 @@ class LunoraClient:
         has released the lock. See the :attr:`identity` setter for why.
         """
 
+        # A replay of the previous identity that fails resumes from nothing: its query is rebuilt cold.
+        self._paced_resends = {sub_id: (paced[0], False) for sub_id, paced in self._paced_resends.items()}
         for sub in self._subs.values():
             sub.server_base = None
             sub.poisoned = False
@@ -1968,10 +1970,12 @@ class LunoraClient:
                 # next_subscription_retry_at. A replacement's resend owns the queries by then: rolled
                 # back, a cursor its snapshot moved would resume from before that snapshot.
                 if self._send is sender:
-                    for unsent, frame, was_poisoned in batch[sent:]:
+                    for unsent, frame, _was_poisoned in batch[sent:]:
                         paced = self._paced_resends.get(unsent.id)
-                        # Or a frame of the old stream was dropped while the replay was held (see handle_frame).
-                        if was_poisoned or (paced is not None and paced[0] is frame and paced[1]):
+                        # Poisoned when taken, or a frame of the old stream was dropped while the replay was
+                        # held (see handle_frame), and neither a snapshot nor an identity change since has
+                        # superseded the change the query lacks.
+                        if paced is not None and paced[0] is frame and paced[1]:
                             unsent.poisoned = True
                             # An old-stream frame handled while the write was under way may have moved the
                             # cursor past the change the query lacks: resume from where the frame would have.
@@ -2303,9 +2307,13 @@ class LunoraClient:
         displayed = value
         if sub is not None:
             if has_data:
-                # A snapshot is authoritative: it supersedes whatever change was dropped.
+                # A snapshot is authoritative: it supersedes whatever change was dropped, so a replay
+                # whose write then fails keeps this snapshot's base and cursor together.
                 sub.poisoned = False
                 sub.discard_run()
+                paced = self._paced_resends.get(sub.id)
+                if paced is not None:
+                    self._paced_resends[sub.id] = (paced[0], False)
             elif sub.poisoned:
                 return {"kind": "delta", "id": frame.get("id"), "value": sub.server_base, "displayed": sub.last_value, "unmerged": True}
         if not has_data and is_mutation_delta(value) and sub is not None:
