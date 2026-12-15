@@ -29,6 +29,20 @@ describe(defineEmailTemplate, () => {
         await expect(welcome.render({ name: "Ada" })).resolves.toMatchObject({ locale: "en", subject: "Welcome" });
     });
 
+    it("renders a translation kept under a symbol key in the selected locale", async () => {
+        expect.assertions(1);
+
+        const note = Symbol("note");
+        const noted = defineEmailTemplate({
+            messages: { de: { [note]: "Hinweis", subject: "Betreff" }, en: { [note]: "Note", subject: "Subject" } },
+            render: (_vars: object, { messages }) => {
+                return { subject: messages.subject, text: messages[note] };
+            },
+        });
+
+        await expect(noted.render({}, { locale: "de" })).resolves.toMatchObject({ subject: "Betreff", text: "Hinweis" });
+    });
+
     it("matches tags case-insensitively and reads _ as -", async () => {
         expect.assertions(1);
 

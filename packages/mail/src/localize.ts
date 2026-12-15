@@ -110,9 +110,19 @@ const PLACEHOLDER = /\{(\w+)\}/gu;
 const formatMessage = (message: string, values: MessageValues = {}): string =>
     message.replaceAll(PLACEHOLDER, (token, name: string) => (Object.hasOwn(values, name) ? String(values[name]) : token));
 
-/** Non-empty strings only, so a gap in an app catalog never blanks the string underneath it. */
-const filled = <M extends EmailMessages<M>>(table: Partial<M> | undefined): Partial<M> =>
-    Object.fromEntries(Object.entries(table ?? {}).filter(([, value]) => typeof value === "string" && value !== "")) as Partial<M>;
+/**
+ * Non-empty strings only, so a gap in an app catalog never blanks the string underneath it. Symbol keys count too: the
+ * default catalog is spread, which keeps them, so a translation under one must not be dropped here.
+ */
+const filled = <M extends EmailMessages<M>>(table: Partial<M> | undefined): Partial<M> => {
+    const source: Readonly<Record<PropertyKey, unknown>> = table ?? {};
+
+    return Object.fromEntries(
+        Reflect.ownKeys(source)
+            .filter((key) => Object.prototype.propertyIsEnumerable.call(source, key) && typeof source[key] === "string" && source[key] !== "")
+            .map((key) => [key, source[key]]),
+    ) as Partial<M>;
+};
 
 const isPlainObject = (value: unknown): boolean => {
     // A JSON-loaded table can be `null`, which `getPrototypeOf` throws on before the refusal could name its locale.
@@ -165,7 +175,7 @@ const createTemplate = <V, M extends EmailMessages<M>>(
     // The default comes first: it is what an `Accept-Language` wildcard picks when nothing refuses it.
     const usable = new Set([
         defaultTag,
-        ...layers.flatMap((layer) => [...layer].filter(([, table]) => Object.keys(filled(table)).length > 0).map(([tag]) => tag)),
+        ...layers.flatMap((layer) => [...layer].filter(([, table]) => Reflect.ownKeys(filled(table)).length > 0).map(([tag]) => tag)),
     ]);
     const locales = [...usable];
 
