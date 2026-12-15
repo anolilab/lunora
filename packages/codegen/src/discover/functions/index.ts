@@ -128,8 +128,9 @@ const writtenEventName = (event: ReturnType<typeof listenerEventSourceOf>): stri
         return key.getLiteralValue();
     }
 
-    // `defineEvents` registers a numeric key under its string form, which String() matches (`1e3` is "1000").
-    return key && Node.isNumericLiteral(key) ? String(key.getLiteralValue()) : undefined;
+    // `defineEvents` registers a numeric key under its string form. The scanner's literal text is that
+    // form (`0x10` is "16", `1e21` is "1e+21"); ts-morph's getLiteralValue() reads `1e21` as 1.
+    return key && Node.isNumericLiteral(key) ? key.getLiteralText() : undefined;
 };
 
 /**

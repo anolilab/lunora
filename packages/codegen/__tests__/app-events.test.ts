@@ -333,6 +333,24 @@ describe("app-events fixture", () => {
         expect(generate(workdir).shard).toContain('"404":["missing:onMissing"]');
     }, 300_000);
 
+    it("maps a listener of a numeric event by the key the runtime registers", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            readFileSync(join(workdir, "lunora", "events.ts"), "utf8").replace("defineEvents({", "defineEvents({\n    1e21: v.string(),"),
+        );
+        writeFileSync(
+            join(workdir, "lunora", "huge.ts"),
+            listenerModule("const loose = events as any;", "", "export const onHuge = defineListener(loose[1e21], { handler: () => undefined });"),
+        );
+
+        // String(1e21) is "1e+21", the key `defineEvents` registers.
+        expect(generate(workdir).shard).toContain('"1e+21":["huge:onHuge"]');
+    }, 300_000);
+
     it("refuses a listener whose event's type is a union of events", () => {
         expect.assertions(1);
 
