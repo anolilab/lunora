@@ -342,6 +342,37 @@ describe("lunora pull", () => {
         expect(exports.map((request) => (JSON.parse(request.body) as { tables?: string[] }).tables)).toStrictEqual([["users", "messages"]]);
     });
 
+    it("leaves out a table with a credential nested in a column, or one declared v.sensitive", async () => {
+        expect.assertions(1);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        writeFileSync(
+            join(cwd, "lunora", "schema.ts"),
+            `import { defineSchema, defineTable } from "@lunora/server";
+import { v } from "@lunora/values";
+
+export default defineSchema({
+    users: defineTable({ name: v.string() }),
+    aiUserPreferences: defineTable({
+        mcpServers: v.optional(v.array(v.object({ headers: v.array(v.object({ name: v.string(), value: v.string() })), url: v.string() }))),
+    }),
+    profiles: defineTable({ settings: v.object({ pin: v.sensitive(v.string()) }) }),
+    vaults: defineTable({ entries: v.record(v.string(), v.union(v.null(), v.object({ clientSecret: v.string() }))) }),
+});
+`,
+            "utf8",
+        );
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+
+        await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "production", logger });
+
+        const exports = workers.seen.filter((request) => new URL(request.url).origin === DEPLOYED);
+
+        expect(exports.map((request) => (JSON.parse(request.body) as { tables?: string[] }).tables)).toStrictEqual([["users"]]);
+    });
+
     it("refuses to guess the tables when the project has no schema to read", async () => {
         expect.assertions(2);
 

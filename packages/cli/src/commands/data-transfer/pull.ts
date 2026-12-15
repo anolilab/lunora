@@ -62,16 +62,36 @@ const AUTH_TABLES: ReadonlySet<string> = new Set([
 /** Column names, lowercased without `_`, that hold a credential whatever the table is called. */
 const CREDENTIAL_COLUMNS: ReadonlySet<string> = new Set(["apikey", "password", "passwordhash", "privatekey"]);
 
+/** Field names whose value is a set of HTTP headers or one of them, where a bearer token travels. */
+const HEADER_FIELDS: ReadonlySet<string> = new Set(["authorization", "headers"]);
+
+/** The slice of codegen's `ValidatorIR` that says what a field nests and whether it was declared sensitive. */
+interface FieldValidator {
+    inner?: FieldValidator;
+    members?: ReadonlyArray<FieldValidator>;
+    sensitive?: boolean;
+    shape?: Record<string, FieldValidator>;
+    valueType?: FieldValidator;
+}
+
+const isCredentialField = (field: string): boolean => {
+    const name = field.toLowerCase().replaceAll("_", "");
+
+    return CREDENTIAL_COLUMNS.has(name) || HEADER_FIELDS.has(name) || name.endsWith("token") || name.endsWith("secret");
+};
+
 /**
  * A table renamed away from better-auth's names (`modelName`), or an app's own table of invite or reset tokens,
- * still holds credentials: one with a password, key, `…token` or `…secret` column stays out of a default pull.
+ * still holds credentials: one with a password, key, header, `…token` or `…secret` field, at any depth of an
+ * object, array, union or record column (`mcpServers[].headers[].value`), or a `v.sensitive(...)` one, stays out of a
+ * default pull.
  */
-const holdsCredentials = (columns: ReadonlyArray<string>): boolean =>
-    columns.some((column) => {
-        const name = column.toLowerCase().replaceAll("_", "");
+const nestsCredentials = (validator: FieldValidator): boolean =>
+    validator.sensitive === true ||
+    Object.entries(validator.shape ?? {}).some(([field, child]) => isCredentialField(field) || nestsCredentials(child)) ||
+    [validator.inner, validator.valueType, ...(validator.members ?? [])].some((child) => child !== undefined && nestsCredentials(child));
 
-        return CREDENTIAL_COLUMNS.has(name) || name.endsWith("token") || name.endsWith("secret");
-    });
+const holdsCredentials = (shape: Readonly<Record<string, FieldValidator>>): boolean => nestsCredentials({ shape });
 
 interface PullCommandOptions {
     /** Ask before replacing local rows. Defaults to the TUI prompt on a TTY. */
@@ -164,7 +184,7 @@ const resolveTarget = (cwd: string, logger: Logger): CommandResult<PullCommandDa
  */
 const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandData> | { tables: string } => {
     const schemaPath = join(cwd, resolveSchemaDirectory(cwd), "schema.ts");
-    let discovered: ReadonlyArray<{ name: string; shape: Record<string, unknown> }>;
+    let discovered: ReadonlyArray<{ name: string; shape: Record<string, FieldValidator> }>;
 
     try {
         discovered = existsSync(schemaPath)
@@ -178,9 +198,7 @@ const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandDa
         );
     }
 
-    const skipped = discovered
-        .filter((table) => AUTH_TABLES.has(table.name.toLowerCase()) || holdsCredentials(Object.keys(table.shape)))
-        .map((table) => table.name);
+    const skipped = discovered.filter((table) => AUTH_TABLES.has(table.name.toLowerCase()) || holdsCredentials(table.shape)).map((table) => table.name);
     const tables = discovered.map((table) => table.name).filter((name) => !skipped.includes(name));
 
     if (tables.length === 0) {
