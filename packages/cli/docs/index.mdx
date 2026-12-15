@@ -1944,7 +1944,8 @@ local worker as `lunora import --mode replace`. That decides what you get:
   `schema.ts` declares, minus better-auth's credential tables (`account`,
   `session`, `verification`, `twoFactor`, `passkey`, `apikey`, `jwks`, …), its
   `user` table (replacing it would delete your local identities and leave their
-  accounts and sessions behind), any table with a credential field at any depth
+  accounts and sessions behind), the organization plugin's `member`, `teamMember`
+  and `invitation` (they decide what those identities may do), any table with a credential field at any depth
   of a column (a name containing `password`, `apiKey`, `privateKey`, `accessKey`,
   `credential`, `bearer` or `secret`, `headers`, `authorization`, a name ending
   in `token` or `tokens` unless it holds a number, or a `v.sensitive(...)` value, which

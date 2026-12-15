@@ -42,20 +42,25 @@ const PRODUCTION = "production";
 /**
  * better-auth's tables that hold credentials: password hashes (`account`), session and verification tokens, second
  * factors, passkeys, API keys, signing keys and OAuth grants, and `user`, whose rows those reference: replacing it
- * deletes a local identity whose account and sessions stay behind. A schema that spreads `authTables(...)` is already
+ * deletes a local identity whose account and sessions stay behind. The organization plugin's `member`, `teamMember`
+ * and `invitation` grant those identities access: replacing them rewrites who may do what locally, for users that
+ * were never copied. A schema that spreads `authTables(...)` is already
  * out of reach (static discovery cannot read a call), so this catches the ones a schema declares by hand.
  */
 const AUTH_TABLES: ReadonlySet<string> = new Set([
     "account",
     "apikey",
     "devicecode",
+    "invitation",
     "jwks",
+    "member",
     "oauthaccesstoken",
     "oauthapplication",
     "oauthrefreshtoken",
     "passkey",
     "session",
     "ssoprovider",
+    "teammember",
     "twofactor",
     "user",
     "verification",

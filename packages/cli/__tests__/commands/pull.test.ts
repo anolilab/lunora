@@ -377,6 +377,9 @@ export default defineSchema({
             { columns: ["threadId", "token"], name: "threadInvites" },
             { columns: ["url", "secretCiphertext"], name: "runWebhooks" },
             { columns: ["tokens: v.number()", "text"], name: "messages" },
+            { columns: ["teamId", "userId"], name: "teamMember" },
+            { columns: ["organizationId", "userId", "role"], name: "member" },
+            { columns: ["organizationId", "email", "status"], name: "invitation" },
         ]);
 
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
