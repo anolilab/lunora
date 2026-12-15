@@ -361,12 +361,14 @@ const resolveRemoteEnabled = (inputs: RemoteEnableInputs): boolean => {
 };
 
 /**
- * The D1 bindings a running dev session in `projectRoot` proxies to the deployed database, read from the temp
- * configs it materialized. `.global()` tables live in D1, so a write sent through that session to a global
- * table lands in the deployed database, not a local one.
+ * The D1 bindings a dev session in `projectRoot` proxies to the deployed database, read from the temp configs a
+ * running session materialized and from the project's own wrangler config, which a session reads as it is when it
+ * needs no temp config. `.global()` tables live in D1, so a write sent through that session to a global table
+ * lands in the deployed database, not a local one.
  */
-const liveRemoteD1Bindings = (projectRoot: string): string[] =>
-    liveDevConfigs(projectRoot).flatMap((path) => {
+const liveRemoteD1Bindings = (projectRoot: string): string[] => {
+    const configs = [findWranglerFile(projectRoot), ...liveDevConfigs(projectRoot)].filter((path) => path !== undefined);
+    const bindings = configs.flatMap((path) => {
         try {
             const { parsed } = readWranglerJsonc<RemoteWranglerShape>(path);
 
@@ -376,6 +378,9 @@ const liveRemoteD1Bindings = (projectRoot: string): string[] =>
             return [];
         }
     });
+
+    return [...new Set(bindings)];
+};
 
 export type { MaterializeDevOptions, MaterializeDevResult, RemoteBindingPlan, RemoteEnableInputs, RemotePlan, RemoteWranglerShape };
 export {

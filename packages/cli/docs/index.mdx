@@ -1943,7 +1943,7 @@ local worker as `lunora import --mode replace`. That decides what you get:
   copy. Replacing local rows asks first; without a TTY it needs `--yes`.
 - **Not under `lunora dev --remote`.** `.global()` tables are written to D1, which
   a remote session points at the deployed database, so `pull` refuses while one
-  runs.
+  runs, and while the wrangler config marks a D1 binding `remote: true`.
 
 The deployed worker's admin token comes from `--token` or `LUNORA_ADMIN_TOKEN`;
 the local worker's comes from `.dev.vars`, so the deployed token is never sent

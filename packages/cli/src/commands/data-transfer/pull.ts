@@ -162,7 +162,7 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
         return fail(
             logger,
             EXIT_CODE.USAGE,
-            `pull: the running dev session proxies D1 (${remoteD1.join(", ")}) to the deployed database, so the pulled .global() tables would be written there; restart \`lunora dev\` without --remote and pull again`,
+            `pull: the running dev session proxies D1 (${remoteD1.join(", ")}) to the deployed database, so the pulled .global() tables would be written there; restart \`lunora dev\` without --remote (and without \`remote: true\` on the D1 binding in the wrangler config) and pull again`,
         );
     }
 

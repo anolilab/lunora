@@ -624,6 +624,15 @@ describe("liveRemoteD1Bindings", () => {
         expect(liveRemoteD1Bindings(root)).toStrictEqual([]);
     });
 
+    it("reads a remote D1 binding the project's own wrangler config declares", () => {
+        expect.assertions(1);
+
+        // No session config is written for it: wrangler dev reads this file as it is and reaches the deployed database.
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ d1_databases: [{ binding: "DB", database_id: "x", remote: true }] }), "utf8");
+
+        expect(liveRemoteD1Bindings(root)).toStrictEqual(["DB"]);
+    });
+
     it("ignores a local session's config and one a dead session left behind", () => {
         expect.assertions(1);
 
