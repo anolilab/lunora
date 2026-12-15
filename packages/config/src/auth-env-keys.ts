@@ -10,20 +10,14 @@ import { readFileSync } from "node:fs";
 
 import { ts } from "ts-morph";
 
+import { DEV_VARS_KEY_PATTERN } from "./dev-variables-format";
+
 interface AuthEnvKeys {
     secret?: string;
     url?: string;
 }
 
 type AuthOption = "baseURL" | "secret";
-
-/** What the files that call `createAuth` say about one option: how many members name it, and the env names read directly. */
-interface AuthOptionEvidence {
-    names: string[];
-    properties: number;
-}
-
-type FileEvidence = Record<AuthOption, AuthOptionEvidence>;
 
 const OPTIONS: ReadonlyArray<AuthOption> = ["secret", "baseURL"];
 
@@ -61,44 +55,286 @@ const unwrap = (expression: ts.Expression): ts.Expression => {
 const staticKey = (name: ts.BindingName | ts.PropertyName): string | undefined =>
     ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : undefined;
 
-/** An `env` read root: the identifier `env`, or a property named `env` (`this.env`, `c.env`, `process.env`). */
-const isEnvRoot = (expression: ts.Expression): boolean => {
+/** One option's resolution per member seen: a name, or `undefined` for a member whose value this cannot name. A missing key was never set. */
+type Options = Map<AuthOption, string | undefined>;
+
+/** Bounds a chain of aliases, spreads and helper calls, so a self-referential one ends instead of looping. */
+const MAX_DEPTH = 8;
+
+/** The options a value this cannot read might set: every one of them, to something unknown. */
+const unknownOptions = (): Options => new Map(OPTIONS.map((option) => [option, undefined]));
+
+/** A checker over this one file, with no libs and no module resolution: all it answers is which declaration a name in the file stands for. */
+const checkerOf = (file: ts.SourceFile): ts.TypeChecker => {
+    const host: ts.CompilerHost = {
+        fileExists: (name) => name === file.fileName,
+        getCanonicalFileName: (name) => name,
+        getCurrentDirectory: () => "",
+        getDefaultLibFileName: () => "lib.d.ts",
+        getNewLine: () => "\n",
+        getSourceFile: (name) => (name === file.fileName ? file : undefined),
+        readFile: () => undefined,
+        useCaseSensitiveFileNames: () => true,
+        writeFile: () => undefined,
+    };
+
+    return ts.createProgram({ host, options: { allowJs: true, noLib: true, noResolve: true, types: [] }, rootNames: [file.fileName] }).getTypeChecker();
+};
+
+/** The one declaration a name resolves to by lexical scope (a parameter shadows an import); `undefined` when it is global or merged. */
+const declarationOf = (checker: ts.TypeChecker, use: ts.Identifier): ts.Declaration | undefined => {
+    const symbol =
+        ts.isShorthandPropertyAssignment(use.parent) && use.parent.name === use
+            ? checker.getShorthandAssignmentValueSymbol(use.parent)
+            : checker.getSymbolAtLocation(use);
+
+    return symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
+};
+
+/** Whether a declaration list is `const`: `let` and `var` may be reassigned, so what they hold at the call is unknown. */
+// eslint-disable-next-line no-bitwise -- `NodeFlags` is a bit set; the public API has no `isConst` predicate
+const isConstList = (list: ts.Node): boolean => ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.Const) !== 0;
+
+/** The initializer of the `const` an identifier names. */
+const constInitializer = (checker: ts.TypeChecker, use: ts.Identifier): ts.Expression | undefined => {
+    const declaration = declarationOf(checker, use);
+
+    return declaration !== undefined && ts.isVariableDeclaration(declaration) && isConstList(declaration.parent) ? declaration.initializer : undefined;
+};
+
+/** An `env` read root: a property named `env` (`this.env`, `c.env`, `process.env`), or the identifier `env` unless it is visibly a local object. */
+const isEnvRoot = (checker: ts.TypeChecker, expression: ts.Expression): boolean => {
     const inner = unwrap(expression);
 
-    return (ts.isIdentifier(inner) && inner.text === "env") || (ts.isPropertyAccessExpression(inner) && inner.name.text === "env");
-};
-
-/** The local names a named-import clause binds `createAuth` to. */
-const importedCreateAuthNames = (bindings: ts.NamedImportBindings | undefined): string[] => {
-    if (bindings === undefined || !ts.isNamedImports(bindings)) {
-        // A namespace import needs no name: `auth.createAuth(…)` is recognised by the property it calls.
-        return [];
+    if (ts.isPropertyAccessExpression(inner)) {
+        return inner.name.text === "env";
     }
 
-    return bindings.elements
-        .filter((specifier) => !specifier.isTypeOnly && (specifier.propertyName ?? specifier.name).text === "createAuth")
-        .map((specifier) => specifier.name.text);
+    // `const env = { KEY: readSecret(bindings) }` is the app's own object: its keys are not the Worker's variables.
+    const initializer = ts.isIdentifier(inner) && inner.text === "env" ? constInitializer(checker, inner) : undefined;
+
+    return ts.isIdentifier(inner) && inner.text === "env" && (initializer === undefined || !ts.isObjectLiteralExpression(unwrap(initializer)));
 };
 
-/** The local names `createAuth` is imported under from `@lunora/auth`: `import { createAuth as make }` gives `make`. */
-const importedCreateAuth = (file: ts.SourceFile): Set<string> => {
-    const names = new Set<string>();
+/** `const { NAME } = env` (no default, no rest): the env name the binding reads. */
+const destructuredEnvName = (checker: ts.TypeChecker, element: ts.BindingElement): string | undefined => {
+    const pattern = element.parent;
+    const declaration = pattern.parent;
 
-    for (const statement of file.statements) {
-        const clause =
-            ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) && AUTH_SPECIFIER.test(statement.moduleSpecifier.text)
-                ? statement.importClause
-                : undefined;
+    if (
+        element.initializer !== undefined ||
+        element.dotDotDotToken !== undefined ||
+        !ts.isObjectBindingPattern(pattern) ||
+        !ts.isVariableDeclaration(declaration) ||
+        !isConstList(declaration.parent) ||
+        declaration.initializer === undefined ||
+        !isEnvRoot(checker, declaration.initializer)
+    ) {
+        return undefined;
+    }
 
-        // `import type { … }` is erased: it binds nothing a call can reach.
-        if (clause !== undefined && clause.phaseModifier !== ts.SyntaxKind.TypeKeyword) {
-            for (const name of importedCreateAuthNames(clause.namedBindings)) {
-                names.add(name);
-            }
+    return staticKey(element.propertyName ?? element.name);
+};
+
+/** The env name a property or element read of `env` spells out, `env.NAME` / `this.env.NAME` / `env["NAME"]`. */
+const directEnvName = (checker: ts.TypeChecker, expression: ts.Expression): string | undefined => {
+    if (ts.isPropertyAccessExpression(expression) && isEnvRoot(checker, expression.expression)) {
+        return expression.name.text;
+    }
+
+    if (ts.isElementAccessExpression(expression) && isEnvRoot(checker, expression.expression) && ts.isStringLiteralLike(expression.argumentExpression)) {
+        return expression.argumentExpression.text;
+    }
+
+    return undefined;
+};
+
+/**
+ * The one env name an expression reads and nothing else: `env.NAME`, `this.env.NAME`, `env["NAME"]`, or a `const` bound to one
+ * (directly, or by destructuring `env`). A fallback (`env.A ?? env.B`), a call (`env.A.trim()`), or anything computed has no single name.
+ */
+const envReadName = (checker: ts.TypeChecker, expression: ts.Expression): string | undefined => {
+    let current: ts.Expression | undefined = unwrap(expression);
+
+    for (let hops = 0; current !== undefined && hops < MAX_DEPTH; hops += 1) {
+        const direct = directEnvName(checker, current);
+
+        if (direct !== undefined || !ts.isIdentifier(current)) {
+            return direct;
+        }
+
+        const declaration = declarationOf(checker, current);
+
+        if (declaration !== undefined && ts.isBindingElement(declaration)) {
+            return destructuredEnvName(checker, declaration);
+        }
+
+        const initializer = constInitializer(checker, current);
+
+        current = initializer === undefined ? undefined : unwrap(initializer);
+    }
+
+    return undefined;
+};
+
+/** The one expression a function returns, when it has exactly one `return` (an arrow with an expression body returns that). */
+const returnedExpression = (routine: ts.FunctionLikeDeclaration): ts.Expression | undefined => {
+    if (routine.body === undefined || !ts.isBlock(routine.body)) {
+        return routine.body;
+    }
+
+    const returns: ts.ReturnStatement[] = [];
+
+    const visit = (node: ts.Node): void => {
+        if (ts.isReturnStatement(node)) {
+            returns.push(node);
+        }
+
+        if (!ts.isFunctionLike(node)) {
+            ts.forEachChild(node, visit);
+        }
+    };
+
+    for (const statement of routine.body.statements) {
+        visit(statement);
+    }
+
+    return returns.length === 1 ? returns[0]?.expression : undefined;
+};
+
+/** What a call to a local function returns: `options(env)` where `options` is a function declaration or a `const` arrow or function expression. */
+const helperResult = (checker: ts.TypeChecker, callee: ts.Identifier): ts.Expression | undefined => {
+    const declaration = declarationOf(checker, callee);
+    const initializer =
+        declaration !== undefined && ts.isVariableDeclaration(declaration) && isConstList(declaration.parent) ? declaration.initializer : undefined;
+    const routine = initializer === undefined ? declaration : unwrap(initializer);
+
+    return routine !== undefined && (ts.isFunctionDeclaration(routine) || ts.isArrowFunction(routine) || ts.isFunctionExpression(routine))
+        ? returnedExpression(routine)
+        : undefined;
+};
+
+/** The key a member names when it is a plain name or string, including a computed string literal (`["secret"]`). */
+const memberKey = (name: ts.PropertyName): string | undefined => {
+    if (!ts.isComputedPropertyName(name)) {
+        return staticKey(name);
+    }
+
+    const key = unwrap(name.expression);
+
+    return ts.isStringLiteralLike(key) ? key.text : undefined;
+};
+
+/** The expression a name or a call to a local function stands for, to read in its place; `undefined` for anything else. */
+const referencedExpression = (checker: ts.TypeChecker, target: ts.Expression): ts.Expression | undefined => {
+    if (ts.isIdentifier(target)) {
+        return constInitializer(checker, target);
+    }
+
+    return ts.isCallExpression(target) && ts.isIdentifier(target.expression) ? helperResult(checker, target.expression) : undefined;
+};
+
+/** The member's value when it carries a plain one: a shorthand carries its own identifier, a method or accessor none. */
+const memberValue = (member: ts.ObjectLiteralElementLike): ts.Expression | undefined => {
+    if (ts.isPropertyAssignment(member)) {
+        return member.initializer;
+    }
+
+    return ts.isShorthandPropertyAssignment(member) ? member.name : undefined;
+};
+
+/** What one member of an options literal sets: a key this cannot read, both unknown; `secret`/`baseURL`, that value. */
+const memberOptions = (checker: ts.TypeChecker, member: Exclude<ts.ObjectLiteralElementLike, ts.SpreadAssignment>): Options => {
+    const key = memberKey(member.name);
+    const option = OPTIONS.find((candidate) => candidate === key);
+
+    if (key === undefined) {
+        return unknownOptions();
+    }
+
+    const value = memberValue(member);
+
+    return option === undefined
+        ? new Map<AuthOption, string | undefined>()
+        : new Map([[option, value === undefined ? undefined : envReadName(checker, value)]]);
+};
+
+/**
+ * What an options argument sets for `secret` and `baseURL`. Members apply in source order, so a later spread or computed key this cannot
+ * read (it may carry either option) unsets what came before, and a later definite member sets it again. Anything but an object literal,
+ * a `const` holding one, or a call to a local function returning one is opaque: both options unknown.
+ */
+const optionsOf = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0): Options => {
+    const target = unwrap(expression);
+
+    if (depth >= MAX_DEPTH) {
+        return unknownOptions();
+    }
+
+    if (!ts.isObjectLiteralExpression(target)) {
+        const next = referencedExpression(checker, target);
+
+        return next === undefined ? unknownOptions() : optionsOf(checker, next, depth + 1);
+    }
+
+    const options: Options = new Map();
+
+    for (const member of target.properties) {
+        for (const [option, name] of ts.isSpreadAssignment(member) ? optionsOf(checker, member.expression, depth + 1) : memberOptions(checker, member)) {
+            options.set(option, name);
         }
     }
 
-    return names;
+    return options;
+};
+
+/** Whether the specifier binds the package's own export, not a type-only or foreign one. */
+const isAuthImport = (binding: ts.ImportSpecifier | ts.NamespaceImport): boolean => {
+    const clause = ts.isImportSpecifier(binding) ? binding.parent.parent : binding.parent;
+    const { moduleSpecifier } = clause.parent;
+
+    return (
+        clause.phaseModifier !== ts.SyntaxKind.TypeKeyword &&
+        !(ts.isImportSpecifier(binding) && binding.isTypeOnly) &&
+        ts.isStringLiteral(moduleSpecifier) &&
+        AUTH_SPECIFIER.test(moduleSpecifier.text)
+    );
+};
+
+/** Whether a call loads the package at run time (`import("@lunora/auth")`, `require("@lunora/auth")`): its bindings are not followed. */
+const loadsAuth = (call: ts.CallExpression): boolean => {
+    const [first] = call.arguments;
+
+    return (
+        (call.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(call.expression) && call.expression.text === "require")) &&
+        first !== undefined &&
+        ts.isStringLiteralLike(first) &&
+        AUTH_SPECIFIER.test(first.text)
+    );
+};
+
+/** Whether a call is the package's `createAuth`: its callee resolves by lexical scope to the import (aliased or not) or to the export off a namespace import. */
+const isFactoryCall = (checker: ts.TypeChecker, callee: ts.Expression): boolean => {
+    if (ts.isIdentifier(callee)) {
+        const declaration = declarationOf(checker, callee);
+
+        return (
+            declaration !== undefined &&
+            ts.isImportSpecifier(declaration) &&
+            (declaration.propertyName ?? declaration.name).text === "createAuth" &&
+            isAuthImport(declaration)
+        );
+    }
+
+    const receiver = ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression) ? declarationOf(checker, callee.expression) : undefined;
+
+    return (
+        ts.isPropertyAccessExpression(callee) &&
+        callee.name.text === "createAuth" &&
+        receiver !== undefined &&
+        ts.isNamespaceImport(receiver) &&
+        isAuthImport(receiver)
+    );
 };
 
 /** The name a callee spells out: `make` in `make(…)`, `createAuth` in `auth.createAuth(…)`. */
@@ -111,204 +347,23 @@ const calleeName = (callee: ts.Expression): string | undefined => {
 };
 
 /**
- * Whether the file calls `createAuth`: through an import alias, off a namespace import (`auth.createAuth(…)`), or under its own name
- * however it was obtained (a lazy import, a `require`, a wrapper): the caller has already seen the package named in the file, and
- * reading too many files as auth only ever keeps the registry's key. A mention in a string or comment is not a call node.
+ * The options each `createAuth` call in the file sets. A call is the package's factory when its callee resolves, by lexical scope, to the
+ * import of `createAuth` from `@lunora/auth` (aliased or not) or to `createAuth` on a namespace import of it: a parameter that shadows
+ * the alias is another function. A call this cannot attribute (named `createAuth` but bound elsewhere, or a run-time load of the
+ * package, whose bindings are not followed) contributes unknown options, so the registry's keys stay.
  */
-const callsCreateAuth = (file: ts.SourceFile, aliases: ReadonlySet<string>): boolean => {
-    let found = false;
+const authCalls = (file: ts.SourceFile, checker: ts.TypeChecker): Options[] => {
+    const calls: Options[] = [];
 
     const visit = (node: ts.Node): void => {
-        if (found) {
-            return;
-        }
-
         if (ts.isCallExpression(node)) {
-            const name = calleeName(node.expression);
+            const callee = unwrap(node.expression);
+            const [argument] = node.arguments;
 
-            found = name === "createAuth" || (name !== undefined && ts.isIdentifier(node.expression) && aliases.has(name));
-        }
-
-        ts.forEachChild(node, visit);
-    };
-
-    visit(file);
-
-    return found;
-};
-
-/** Whether a node introduces `name` into some scope: a variable, binding, parameter, function, class, enum, or an import of that name. */
-const declaresName = (node: ts.Node, name: string): boolean => {
-    if (ts.isVariableDeclaration(node) || ts.isBindingElement(node) || ts.isParameter(node)) {
-        return ts.isIdentifier(node.name) && node.name.text === name;
-    }
-
-    if (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) || ts.isEnumDeclaration(node) || ts.isImportClause(node)) {
-        return node.name?.text === name;
-    }
-
-    return (ts.isImportSpecifier(node) || ts.isNamespaceImport(node)) && node.name.text === name;
-};
-
-/** Every declaration in the file that introduces `name`, wherever it is scoped. */
-const declarationsOf = (file: ts.SourceFile, name: string): ts.Node[] => {
-    const found: ts.Node[] = [];
-
-    const visit = (node: ts.Node): void => {
-        if (declaresName(node, name)) {
-            found.push(node);
-        }
-
-        ts.forEachChild(node, visit);
-    };
-
-    visit(file);
-
-    return found;
-};
-
-/** Whether `declaration`, a `const` or a binding of one, is in scope at `use`: the block (or file) it sits in contains the use. */
-const isInScopeAt = (declaration: ts.VariableDeclaration, use: ts.Node): boolean => {
-    // `VariableDeclaration` → `VariableDeclarationList` → `VariableStatement` → the block or file that holds it.
-    const scope = declaration.parent.parent.parent;
-
-    return scope.pos <= use.pos && use.end <= scope.end;
-};
-
-/** `const { NAME } = env` (no default, no rest): the env name the binding reads. */
-const destructuredEnvName = (element: ts.BindingElement): string | undefined => {
-    const pattern = element.parent;
-    const declaration = pattern.parent;
-
-    if (
-        element.initializer !== undefined ||
-        element.dotDotDotToken !== undefined ||
-        !ts.isObjectBindingPattern(pattern) ||
-        !ts.isVariableDeclaration(declaration) ||
-        declaration.initializer === undefined ||
-        !isEnvRoot(declaration.initializer)
-    ) {
-        return undefined;
-    }
-
-    return staticKey(element.propertyName ?? element.name);
-};
-
-/** Whether a declaration list is `const`: `let` and `var` may be reassigned, so what they hold at the call is unknown. */
-// eslint-disable-next-line no-bitwise -- `NodeFlags` is a bit set; the public API has no `isConst` predicate
-const isConstList = (list: ts.VariableDeclarationList): boolean => (list.flags & ts.NodeFlags.Const) !== 0;
-
-/** What a local name stands for: an env name it was destructured from `env` as, or the expression it is initialised with. */
-interface LocalBinding {
-    envName?: string;
-    initializer?: ts.Expression;
-}
-
-/**
- * What a local name stands for at `use`: an env name (destructured from `env`) or the expression a `const` was initialised with.
- * `undefined` when the name is declared more than once in the file, or its one declaration is not in scope at the use (another
- * function's local, a closed block, an import of the same name): this scan does not model scopes, so it declines rather than guess.
- */
-const bindingOf = (file: ts.SourceFile, use: ts.Identifier): LocalBinding | undefined => {
-    const declarations = declarationsOf(file, use.text);
-    const [declaration] = declarations;
-
-    if (declarations.length !== 1 || declaration === undefined) {
-        return undefined;
-    }
-
-    const variable = ts.isBindingElement(declaration) ? declaration.parent.parent : declaration;
-
-    if (!ts.isVariableDeclaration(variable) || !ts.isVariableDeclarationList(variable.parent) || !isConstList(variable.parent) || !isInScopeAt(variable, use)) {
-        return undefined;
-    }
-
-    if (ts.isBindingElement(declaration)) {
-        const envName = destructuredEnvName(declaration);
-
-        return envName === undefined ? undefined : { envName };
-    }
-
-    return variable.initializer === undefined ? undefined : { initializer: variable.initializer };
-};
-
-/** The env name a property or element read of `env` spells out, `env.NAME` / `this.env.NAME` / `env["NAME"]`. */
-const directEnvName = (expression: ts.Expression): string | undefined => {
-    if (ts.isPropertyAccessExpression(expression) && isEnvRoot(expression.expression)) {
-        return expression.name.text;
-    }
-
-    if (ts.isElementAccessExpression(expression) && isEnvRoot(expression.expression) && ts.isStringLiteralLike(expression.argumentExpression)) {
-        return expression.argumentExpression.text;
-    }
-
-    return undefined;
-};
-
-/**
- * The one env name an expression reads and nothing else: `env.NAME`, `this.env.NAME`, `env["NAME"]`, or a local `const` bound to one
- * (directly, or by destructuring `env`). A fallback (`env.A ?? env.B`), a call (`env.A.trim()`), or anything computed has no single name.
- */
-const envReadName = (file: ts.SourceFile, expression: ts.Expression): string | undefined => {
-    const seen = new Set<string>();
-    let current: ts.Expression | undefined = unwrap(expression);
-
-    while (current !== undefined) {
-        const direct = directEnvName(current);
-
-        if (direct !== undefined || !ts.isIdentifier(current) || seen.has(current.text)) {
-            return direct;
-        }
-
-        seen.add(current.text);
-
-        const binding = bindingOf(file, current);
-
-        if (binding?.envName !== undefined) {
-            return binding.envName;
-        }
-
-        current = binding?.initializer === undefined ? undefined : unwrap(binding.initializer);
-    }
-
-    return undefined;
-};
-
-/** The option a member names (`secret`, `baseURL`) and the value it carries; a shorthand carries its own identifier, a method no plain value. */
-const optionMember = (node: ts.Node): { option: AuthOption; value: ts.Expression | undefined } | undefined => {
-    if (!ts.isPropertyAssignment(node) && !ts.isShorthandPropertyAssignment(node) && !ts.isMethodDeclaration(node) && !ts.isGetAccessorDeclaration(node)) {
-        return undefined;
-    }
-
-    const key = staticKey(node.name);
-    const option = OPTIONS.find((candidate) => candidate === key);
-
-    if (option === undefined) {
-        return undefined;
-    }
-
-    if (ts.isPropertyAssignment(node)) {
-        return { option, value: node.initializer };
-    }
-
-    return { option, value: ts.isShorthandPropertyAssignment(node) ? node.name : undefined };
-};
-
-/** What one file says about `secret` and `baseURL`: every object member of that name counts, and the plain env reads are named. */
-const fileEvidence = (file: ts.SourceFile): FileEvidence => {
-    const evidence: FileEvidence = { baseURL: { names: [], properties: 0 }, secret: { names: [], properties: 0 } };
-
-    const visit = (node: ts.Node): void => {
-        const member = optionMember(node);
-
-        if (member !== undefined) {
-            const entry = evidence[member.option];
-            const name = member.value === undefined ? undefined : envReadName(file, member.value);
-
-            entry.properties += 1;
-
-            if (name !== undefined) {
-                entry.names.push(name);
+            if (isFactoryCall(checker, callee)) {
+                calls.push(argument === undefined ? unknownOptions() : optionsOf(checker, argument));
+            } else if (loadsAuth(node) || calleeName(callee) === "createAuth") {
+                calls.push(unknownOptions());
             }
         }
 
@@ -317,7 +372,7 @@ const fileEvidence = (file: ts.SourceFile): FileEvidence => {
 
     visit(file);
 
-    return evidence;
+    return calls;
 };
 
 /** Whether a name appears as code or a string in the tree, never in a comment: that is what separates a read from an explanation. */
@@ -347,20 +402,17 @@ const mentions = (file: ts.SourceFile, pattern: RegExp): boolean => {
     return found;
 };
 
-const mergedEvidence = (all: ReadonlyArray<FileEvidence>, option: AuthOption): AuthOptionEvidence => {
-    return { names: all.flatMap((evidence) => evidence[option].names), properties: all.reduce((total, evidence) => total + evidence[option].properties, 0) };
+/** The one name an option reads in every `createAuth` call, or `undefined` when a call leaves it unset, unreadable, or at another name. */
+const soleEnvName = (calls: ReadonlyArray<Options>, option: AuthOption): string | undefined => {
+    const [name] = calls.map((call) => call.get(option));
+
+    // A name the registry cannot carry (`BETTER-AUTH-SECRET`, a dotted key) would be dropped after being returned: keep the registry's key.
+    return name !== undefined && DEV_VARS_KEY_PATTERN.test(name) && calls.every((call) => call.get(option) === name) ? name : undefined;
 };
 
-/** The one name an option reads, or `undefined` when a member of that name is not a plain read, or the names differ. */
-const soleEnvName = (evidence: AuthOptionEvidence): string | undefined => {
-    const [name] = evidence.names;
-
-    return name !== undefined && evidence.properties === evidence.names.length && evidence.names.every((other) => other === name) ? name : undefined;
-};
-
-/** What one scanned file contributes: whether it names the registry's keys, and its options when it calls `createAuth`. */
+/** What one scanned file contributes: whether it names the registry's keys, and the options of each `createAuth` call in it. */
 interface FileScan {
-    evidence?: FileEvidence;
+    calls: Options[];
     mentionsSecret: boolean;
     mentionsUrl: boolean;
 }
@@ -373,14 +425,13 @@ const scanFile = (path: string): FileScan => {
     const maybeAuthCall = CREATE_AUTH_NAME.test(text) && AUTH_QUOTED.test(text);
 
     if (!maybeSecret && !maybeUrl && !maybeAuthCall) {
-        return { mentionsSecret: false, mentionsUrl: false };
+        return { calls: [], mentionsSecret: false, mentionsUrl: false };
     }
 
     const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-    const callsAuth = maybeAuthCall && callsCreateAuth(file, importedCreateAuth(file));
 
     return {
-        ...(callsAuth ? { evidence: fileEvidence(file) } : {}),
+        calls: maybeAuthCall ? authCalls(file, checkerOf(file)) : [],
         mentionsSecret: maybeSecret && mentions(file, AUTH_SECRET_MENTION),
         mentionsUrl: maybeUrl && mentions(file, AUTH_URL_MENTION),
     };
@@ -389,11 +440,12 @@ const scanFile = (path: string): FileScan => {
 /**
  * The env names the app hands `createAuth` as `secret` and `baseURL`, when they differ from the registry's `AUTH_SECRET` and `AUTH_URL`.
  *
- * Fails closed: every `secret:` (or `baseURL:`) member in the files that import `@lunora/auth` and call `createAuth` must be a plain
- * read of the same env name, and no scanned file may mention the registry's own name. Two names, a computed or defaulted value, an
- * option set in a file this scan does not read, or `AUTH_SECRET` still referenced anywhere keeps the registry's key. The scan reads
- * members, not calls, so an unrelated `secret:` in such a file counts against the substitution rather than for it. `baseURL` is
- * trusted only once `secret` resolved, since a file that reads its auth secret plainly is one whose options this scan understands.
+ * Fails closed: every `createAuth` call in the files that import `@lunora/auth` must reach its options through a literal this can read,
+ * and each of its `secret` (or `baseURL`) must be a plain read of the same env name, with no scanned file mentioning the registry's own
+ * name. Two names, a computed or defaulted value, opaque options, a call this cannot attribute to the package (a run-time load, a
+ * wrapper), a name the registry cannot carry, or `AUTH_SECRET` still referenced anywhere keeps the registry's key. A `secret:` member that
+ * no call's options reach is not evidence. `baseURL` is trusted only once `secret` resolved, since a file that reads its auth secret
+ * plainly is one whose options this scan understands.
  */
 const authEnvKeys = (scannedFiles: ReadonlySet<string>, usesAuth: boolean): AuthEnvKeys => {
     if (!usesAuth) {
@@ -401,10 +453,10 @@ const authEnvKeys = (scannedFiles: ReadonlySet<string>, usesAuth: boolean): Auth
     }
 
     const scans = [...scannedFiles].map((path) => scanFile(path));
-    const evidence = scans.flatMap((scan) => (scan.evidence === undefined ? [] : [scan.evidence]));
-    const secretName = soleEnvName(mergedEvidence(evidence, "secret"));
+    const calls = scans.flatMap((scan) => scan.calls);
+    const secretName = soleEnvName(calls, "secret");
     const secret = scans.some((scan) => scan.mentionsSecret) ? undefined : secretName;
-    const url = secretName === undefined || scans.some((scan) => scan.mentionsUrl) ? undefined : soleEnvName(mergedEvidence(evidence, "baseURL"));
+    const url = secretName === undefined || scans.some((scan) => scan.mentionsUrl) ? undefined : soleEnvName(calls, "baseURL");
 
     return { ...(secret === undefined ? {} : { secret }), ...(url === undefined ? {} : { url }) };
 };

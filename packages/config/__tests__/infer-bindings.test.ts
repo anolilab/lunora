@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Not part of codegen's public API: only this drift guard needs the whole-project probe.
 import { discoverFeatureUsage } from "../../codegen/src/discover/feature-usage";
+import { authEnvKeys } from "../src/auth-env-keys";
 import { reconcileWranglerBindings } from "../src/cloudflare/apply-bindings";
 import { validateWranglerProject } from "../src/cloudflare/wrangler-project";
 import type { InferredBindings } from "../src/infer-bindings";
@@ -2774,19 +2775,53 @@ describe("the auth keys an app reads", () => {
         expect(mintableSecretKeysFor(sources).has("BETTER_AUTH_SECRET") && !mintableSecretKeysFor(sources).has("AUTH_SECRET")).toBe(true);
     });
 
-    // The secret is plain, but an unrelated `baseURL` in the same file means the URL is not the auth's alone.
-    it("keeps AUTH_URL when another baseURL in the file reads a different name", async () => {
+    // Only members a call's options reach are evidence: a `baseURL` on some other object says nothing about the auth's.
+    it("ignores a baseURL and a secret on an object no createAuth call receives", async () => {
         expect.assertions(1);
 
         auth(
             [
                 "const options = (env: Env) => ({ secret: env.BETTER_AUTH_SECRET, baseURL: env.BETTER_AUTH_URL });",
-                "const client = (env: Env) => ({ baseURL: env.API_URL });",
+                "const client = (env: Env) => ({ baseURL: env.API_URL, secret: env.WEBHOOK_SECRET });",
                 "export const make = (env: Env) => createAuth({ ...options(env) });",
             ].join("\n"),
         );
 
-        await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "AUTH_URL"]);
+        await expect(authKeys()).resolves.toStrictEqual(["BETTER_AUTH_SECRET", "BETTER_AUTH_URL"]);
+    });
+
+    it("keeps both registry names when the call's options are opaque, whatever an unrelated object reads", async () => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "declare const buildOptions: (env: Env) => object;",
+                "const hook = (env: Env) => ({ secret: env.WEBHOOK_SECRET, baseURL: env.WEBHOOK_URL });",
+                "export const make = (env: Env) => createAuth(buildOptions(env));",
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(["AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // Members apply in source order: what a later spread or computed key might set overrides what came before.
+    it.each([
+        ["a later opaque spread", "{ secret: env.OLD_SECRET, ...loadOverrides(env) }", ["AUTH_SECRET", "AUTH_URL"]],
+        ["a later computed key", "{ secret: env.OLD_SECRET, [key]: env.OTHER }", ["AUTH_SECRET", "AUTH_URL"]],
+        ["an earlier opaque spread, then a plain secret", "{ ...loadOverrides(env), secret: env.NEW_AUTH_SECRET }", ["NEW_AUTH_SECRET", "AUTH_URL"]],
+        ["a later spread of a literal that does not set it", "{ secret: env.NEW_AUTH_SECRET, ...{ other: 1 } }", ["NEW_AUTH_SECRET", "AUTH_URL"]],
+    ])("reads the options in source order with %s", async (_name, options, expected) => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "declare const loadOverrides: (env: Env) => object;",
+                "declare const key: string;",
+                `export const make = (env: Env) => createAuth(${options});`,
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(expected);
     });
 
     // A file that spells the property with a space before the colon is still an option; it must not slip past the cheap pre-filter.
@@ -2977,4 +3012,93 @@ describe("the auth keys an app reads", () => {
 
         await expect(authKeys()).resolves.toContain("AUTH_SECRET");
     });
+
+    // A parameter named like the import shadows it: that call is another function, whatever secret it is handed.
+    it("does not attribute a call through a parameter that shadows the imported factory", async () => {
+        expect.assertions(1);
+
+        auth(["export { createAuth };", "export const wrapped = (make: (o: object) => void, env: Env) => make({ secret: env.SHADOW_SECRET });"].join("\n"));
+        writeFileSync(
+            join(root, "lunora", "shadow.ts"),
+            'import { createAuth as make } from "@lunora/auth";\nexport const keep = make;\nexport const run = (make: (o: object) => void, env: Env) => make({ secret: env.SHADOW_SECRET });\n',
+            "utf8",
+        );
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    it("does not attribute a namespace call whose receiver is shadowed", async () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(root, "lunora", "auth.ts"),
+            [
+                'import * as lunoraAuth from "@lunora/auth";',
+                "export const keep = lunoraAuth;",
+                "export const run = (lunoraAuth: { createAuth: (o: object) => void }, env: Env) => lunoraAuth.createAuth({ secret: env.SHADOW_SECRET });",
+            ].join("\n"),
+            "utf8",
+        );
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    // A file that loads the package at run time hands its factory out under a name this does not follow.
+    it("keeps the registry's names when another file takes the factory from a lazy import under an alias", async () => {
+        expect.assertions(1);
+
+        auth("export const a = (env: Env) => createAuth({ secret: env.STATIC_SECRET, baseURL: env.STATIC_URL });");
+        writeFileSync(
+            join(root, "lunora", "lazy.ts"),
+            'const { createAuth: make } = await import("@lunora/auth");\nexport const b = (env: Env) => make({ secret: env.LAZY_SECRET, baseURL: env.LAZY_URL });\n',
+            "utf8",
+        );
+
+        await expect(authKeys()).resolves.toStrictEqual(["AUTH_SECRET", "AUTH_URL"]);
+    });
+
+    // `env` is the Worker's variables unless the file visibly makes its own object of that name.
+    it("keeps the registry's key when `env` is a local object", async () => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "declare const bindings: object;",
+                "declare const readSecret: (b: object) => string;",
+                "const env = { SIGNING_KEY: readSecret(bindings) };",
+                "export const make = () => createAuth({ secret: env.SIGNING_KEY });",
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    it("keeps the registry's key when a destructuring reads a local `env` object", async () => {
+        expect.assertions(1);
+
+        auth(
+            [
+                "declare const readSecret: () => string;",
+                "const env = { SIGNING_KEY: readSecret() };",
+                "const { SIGNING_KEY } = env;",
+                "export const make = () => createAuth({ secret: SIGNING_KEY });",
+            ].join("\n"),
+        );
+
+        await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+    });
+
+    // The registry's rename source carries `\w+` and `.dev.vars` keys are written as `[A-Za-z_]\w*`: a name outside that is dropped after the fact.
+    it.each([["BETTER-AUTH-SECRET"], ["better.auth.secret"], ["1_SECRET"], ["SECRET KEY"]])(
+        "keeps AUTH_SECRET for the name %s the registry cannot carry",
+        async (name) => {
+            expect.assertions(2);
+
+            auth(`export const make = (env: Env) => createAuth({ secret: env[${JSON.stringify(name)}] });`);
+
+            // The resolver itself declines, rather than returning a name the registry's rename grammar would drop afterwards.
+            expect(authEnvKeys(new Set([join(root, "lunora", "auth.ts")]), true)).toStrictEqual({});
+            await expect(authKeys()).resolves.toContain("AUTH_SECRET");
+        },
+    );
 });
