@@ -273,6 +273,32 @@ describe("app-events fixture", () => {
         expect(shard).not.toContain('"__proto__":[');
     }, 300_000);
 
+    it("maps a listener of a numeric event when its type names no event to read", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            readFileSync(join(workdir, "lunora", "events.ts"), "utf8").replace("defineEvents({", "defineEvents({\n    404: v.string(),"),
+        );
+        writeFileSync(
+            join(workdir, "lunora", "missing.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import events from "./events.js";',
+                "",
+                // Untyped, so the written key is what codegen reads, as before _generated/server types it.
+                "const loose = events as any;",
+                "",
+                "export const onMissing = defineListener(loose[404], { handler: () => undefined });",
+                "",
+            ].join("\n"),
+        );
+
+        expect(generate(workdir).shard).toContain('"404":["missing:onMissing"]');
+    }, 300_000);
+
     it("refuses a listener whose event's type is a union of events", () => {
         expect.assertions(1);
 

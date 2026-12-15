@@ -109,6 +109,11 @@ const listenerEventOf = (call: CallExpression): string => {
         if (key && (Node.isStringLiteral(key) || Node.isNoSubstitutionTemplateLiteral(key))) {
             return key.getLiteralValue();
         }
+
+        // `defineEvents` registers a numeric key under its string form, which String() matches (`1e3` is "1000").
+        if (key && Node.isNumericLiteral(key)) {
+            return String(key.getLiteralValue());
+        }
     }
 
     throw new LunoraError(
