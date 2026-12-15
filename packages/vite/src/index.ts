@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { resolve } from "node:path";
 
 import { cloudflare } from "@cloudflare/vite-plugin";
 import {
@@ -175,6 +176,8 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     // Set once the Cloudflare plugin Lunora adds is known: the BYO path (`cloudflare: false`) runs a worker whose
     // config Lunora cannot see, so it reports nothing.
     let sessionWorker: Parameters<typeof devStatePlugin>[1];
+    // The root the Cloudflare plugin's `config` hook resolved its worker config against; a later plugin can still move it.
+    let cloudflareRoot: string | undefined;
     // `devVariablesPlugin` is `enforce: "pre"` + `apply: "serve"`: it offers to
     // scaffold `.dev.vars` before `@cloudflare/vite-plugin` boots the worker.
     // The framework-detect plugin runs early (its `config` hook) so the
@@ -286,7 +289,16 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         const declaredConfig = (cloudflareOptions as { config?: unknown }).config;
 
         // The Cloudflare plugin, like wrangler, reads `.dev.vars` beside the config the worker boots.
-        sessionWorker = (selection) => (onCelld() ? undefined : viteSessionWorker({ ...cloudflareOptions, config: declaredConfig }, selection));
+        sessionWorker = (selection) => {
+            if (onCelld()) {
+                return undefined;
+            }
+
+            const worker = viteSessionWorker({ ...cloudflareOptions, config: declaredConfig }, selection);
+
+            // Read from a root the worker's config did not come from, the bindings would describe another file.
+            return cloudflareRoot === undefined || cloudflareRoot === selection.root ? worker : { ...worker, externalSql: undefined };
+        };
 
         // Without a Cloudflare login, drop the `ai` binding from the dev worker so
         // its remote proxy session can't stop the dev server from booting.
@@ -304,6 +316,13 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
                         projectRoot: resolved.projectRoot,
                     }),
                     ...withWorkerStartupHint(cloudflare(cloudflareOptions)),
+                    {
+                        // Right after the Cloudflare plugin, so it sees the root that plugin resolved, as that plugin does.
+                        config(userConfig) {
+                            cloudflareRoot = userConfig.root === undefined || userConfig.root === "" ? process.cwd() : resolve(userConfig.root);
+                        },
+                        name: "lunora:cloudflare-root",
+                    },
                 ],
                 onCelld,
             ),

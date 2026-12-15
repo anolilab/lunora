@@ -124,6 +124,36 @@ describe("index", () => {
             }
         });
 
+        it("cannot tell the SQL bindings when a later plugin moved Vite's root after the Cloudflare plugin resolved its config", () => {
+            expect.assertions(2);
+
+            const recordFor = (cloudflareRoot: string): Record<string, unknown> => {
+                rmSync(join(workdir, ".lunora"), { force: true, recursive: true });
+
+                const plugins = lunora({ overlay: false, projectRoot: workdir, validateWrangler: false });
+                const rootPlugin = plugins.find((plugin) => plugin.name === "lunora:cloudflare-root");
+                const devState = plugins.find((plugin) => plugin.name === "lunora:dev-state");
+
+                (rootPlugin?.config as (this: unknown, config: object) => void).call(undefined, { root: cloudflareRoot });
+
+                const server = {
+                    config: { logger: { error: () => {}, warn: () => {} }, mode: "development", root: workdir },
+                    httpServer: { address: () => undefined, once: () => {} },
+                    printUrls: () => {},
+                    resolvedUrls: { local: ["http://localhost:5173/"], network: [] },
+                };
+                const post = (devState?.configureServer as (this: unknown, server: object) => (() => void) | undefined).call(undefined, server);
+
+                post?.();
+                server.printUrls();
+
+                return JSON.parse(readFileSync(join(workdir, ".lunora", "dev.json"), "utf8"));
+            };
+
+            expect(recordFor(workdir).externalSql).toStrictEqual([]);
+            expect(recordFor(join(workdir, "site")).externalSql).toBeUndefined();
+        });
+
         it("starts the local Hyperdrive database for a project that brings its own Cloudflare plugin too", () => {
             expect.assertions(2);
 

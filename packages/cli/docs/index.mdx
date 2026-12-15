@@ -1969,7 +1969,8 @@ local worker as `lunora import --mode replace`. That decides what you get:
   that cannot say is refused too: `--no-worker`, a `wrangler dev` with no
   `--config` beside a build's `.wrangler/deploy/config.json` (wrangler follows it
   to the generated config), a Cloudflare plugin given a
-  `config` customizer (it can change the bindings after the file is read), a
+  `config` customizer (it can change the bindings after the file is read) or
+  whose root a later Vite plugin moved after it read its config, a
   worker the project's own Cloudflare plugin (`cloudflare: false`) or a
   framework's dev server runs (Nuxt, SvelteKit), or one still starting.
 
