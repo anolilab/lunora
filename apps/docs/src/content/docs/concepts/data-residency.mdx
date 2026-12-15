@@ -282,20 +282,29 @@ sessions and the admin revocation store. Each resolves to a new, empty object in
 jurisdiction, and the state in the un-pinned one stays behind. Copying shard rows
 does not move any of it.
 
-- **Named admin tokens.** The revocation list lives in the un-pinned store, so a
-  token you revoked before the upgrade validates again once the worker reads the
-  pinned store, until it expires. Reissue named admin tokens after the switch and
-  revoke the old ones again through the upgraded worker. Do not copy token records
-  across as application rows: their revocations would not come with them.
-- **Scheduled jobs and crons.** Timers and cron state already armed in the un-pinned
-  `SchedulerDO` keep firing, and the upgraded worker's cancel, pause and list
-  controls reach only the pinned one. Before you switch, stop scheduling new work
-  into the old namespace, then drain or cancel what is pending through a scheduler
-  you opt out explicitly (`createScheduler({ jurisdiction: false, namespace })`),
-  including repeating jobs. After the switch, re-create only the jobs you still need.
+- **Named admin tokens.** A named token is checked against its issuance row in the
+  default shard and against the revocation store, and both are new and empty after
+  the switch, so every named token issued before it stops working. Revoke any token
+  that must stay dead before you switch, while the old worker can still see it. After
+  the switch, mint replacements with the root `LUNORA_ADMIN_TOKEN` through the
+  upgraded worker. Do not copy token rows into the pinned shard: their revocations
+  live in the other store and would not come with them, so a token you had revoked
+  would validate again, until its expiry if it has one.
+- **Queued jobs.** Timers armed in the un-pinned `SchedulerDO` keep firing, and the
+  upgraded worker's cancel, pause and list controls reach only the pinned one. Before
+  you switch, stop scheduling new work into the old namespace, then drain or cancel
+  what is pending through a scheduler you opt out explicitly
+  (`createScheduler({ jurisdiction: false, namespace })`), including repeating jobs.
+  After the switch, re-create only the jobs you still need.
+- **Crons.** Code-defined crons are started by the Worker's scheduled trigger, not by
+  queued timers, so draining does not stop them, and their overlap leases and run
+  history stay in the un-pinned scheduler. Pause the deployment before you switch and
+  let running cron jobs finish: a paused deployment skips them. The pinned scheduler
+  starts unpaused, so crons resume there once the upgraded worker is live, with no
+  history.
 
-Until both are done, keep `jurisdiction: false` on `createWorker`. Nothing moves while
-it is there.
+Keep `jurisdiction: false` on `createWorker` while you revoke tokens and drain jobs,
+then remove it to switch. Nothing moves while it is there.
 
 ## Pinning auth and voice
 

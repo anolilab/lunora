@@ -417,9 +417,10 @@ Only an app that declares a jurisdiction **and** has such a client without a
 the un-pinned objects and are not visible through the new default.
 
 A hand-written `createWorker` / `createLunoraHandler` without the option also moves its
-scheduler and admin revocation store into new, empty pinned objects. Tokens revoked
-before the upgrade validate again until they expire, and jobs armed in the old
-scheduler keep firing out of reach of the new worker's cancel and pause controls.
+scheduler, its admin token rows and its admin revocation store into new, empty pinned
+objects. Named admin tokens issued before the upgrade stop working, jobs armed in the
+old scheduler keep firing out of reach of the new worker's cancel and pause controls,
+and cron overlap leases start empty.
 
 The default is the value registered in the running isolate, which the generated
 `_generated/app.ts` does when it loads. A hand-written entry that never imports it must
@@ -431,9 +432,12 @@ or copy the rows across with your own code, then drop the option. Lunora has no 
 that moves shard rows between the two. `false` leaves the namespace it is given
 unchanged, so pass the binding itself, not one you pinned with `applyJurisdiction`
 (which follows the declaration too). For a hand-written worker, keep
-`jurisdiction: false` on `createWorker` until you have reissued named admin tokens and
-re-revoked old ones in the pinned namespace, and drained or cancelled the old jobs
-through an explicitly unpinned scheduler (`createScheduler({ jurisdiction: false, ... })`).
+`jurisdiction: false` on `createWorker` while you revoke the named admin tokens that must
+stay dead and drain or cancel the old jobs through an explicitly unpinned scheduler
+(`createScheduler({ jurisdiction: false, ... })`). Pause the deployment so running crons
+finish, then remove the option to switch, and mint replacement named tokens with the root
+token through the upgraded worker. Do not copy token rows across: their revocations
+would not come with them.
 The full text is in [Hand-written clients](/docs/concepts/data-residency#hand-written-clients).
 
 ## Recommended (non-breaking) follow-ups
