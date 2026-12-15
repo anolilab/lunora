@@ -841,6 +841,13 @@ catalogs:
     "@cantoo/pdf-lib": 2.11.1
   workflow:
     "@visulima/workflow": 4.0.0
+  # Open Graph images (@lunora/og at request time, apps/docs at build time): satori lays the
+  # element tree out to SVG, resvg-wasm rasterises it. satori >= 0.65 links HarfBuzz into
+  # `layout.wasm`, so its standalone build loads from one precompiled module on workerd; 0.33-0.64
+  # compiled HarfBuzz from bytes at runtime, which workerd refuses. Do not go below 0.65.
+  og:
+    satori: 0.65.0
+    "@resvg/resvg-wasm": 2.6.2
   # x402 agentic payments (@lunora/x402) — the Coinbase/x402 v2 protocol SDK
   # (Apache-2.0) plus chain signers. EXACT-pinned (saveExact); all versions are
   # >24h old so no `minimumReleaseAgeExclude` entry is needed. `@x402/core`'s
@@ -972,10 +979,6 @@ catalogs:
     react-hook-inview: 4.6.0
     react-icon-cloud: 4.1.7
     react-remove-scroll: 2.7.2
-    # OG-image renderer, run in Node at docs build time (apps/docs/scripts/generate-og-images.mjs):
-    # satori lays out the card -> SVG, resvg-wasm rasterises it.
-    satori: 0.63.2
-    "@resvg/resvg-wasm": 2.6.2
     rimraf: 6.1.4
     secretlint: 14.1.0
     shiki: ^4.6.0

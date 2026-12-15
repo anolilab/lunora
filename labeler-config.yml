@@ -88,6 +88,9 @@
 "package: observability":
     - changed-files:
           - any-glob-to-any-file: "packages/observability/**/*"
+"package: og":
+    - changed-files:
+          - any-glob-to-any-file: "packages/og/**/*"
 "package: payment":
     - changed-files:
           - any-glob-to-any-file: "packages/payment/**/*"

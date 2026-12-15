@@ -515,6 +515,13 @@ catalogs:
     '@visulima/notification':
       specifier: 2.0.3
       version: 2.0.3
+  og:
+    '@resvg/resvg-wasm':
+      specifier: 2.6.2
+      version: 2.6.2
+    satori:
+      specifier: 0.65.0
+      version: 0.65.0
   payment:
     '@polar-sh/sdk':
       specifier: 1.3.3
@@ -802,9 +809,6 @@ catalogs:
     '@react-three/fiber':
       specifier: 9.8.2
       version: 9.8.2
-    '@resvg/resvg-wasm':
-      specifier: 2.6.2
-      version: 2.6.2
     '@rolldown/plugin-babel':
       specifier: 0.3.2
       version: 0.3.2
@@ -976,9 +980,6 @@ catalogs:
     rimraf:
       specifier: 6.1.4
       version: 6.1.4
-    satori:
-      specifier: 0.63.2
-      version: 0.63.2
     secretlint:
       specifier: 14.1.0
       version: 14.1.0
@@ -1950,7 +1951,7 @@ importers:
         specifier: catalog:ui
         version: 5.3.0
       '@resvg/resvg-wasm':
-        specifier: catalog:web
+        specifier: catalog:og
         version: 2.6.2
       '@tanstack/eslint-plugin-router':
         specifier: catalog:web
@@ -2010,8 +2011,8 @@ importers:
         specifier: catalog:web
         version: 6.1.4
       satori:
-        specifier: catalog:web
-        version: 0.63.2
+        specifier: catalog:og
+        version: 0.65.0
       secretlint:
         specifier: catalog:web
         version: 14.1.0(supports-color@10.2.2)
@@ -4825,6 +4826,40 @@ importers:
       wrangler:
         specifier: catalog:cloudflare
         version: 4.169.1(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@types/node@26.6.11)(vitest@5.1.2)
+
+  packages/og:
+    dependencies:
+      '@resvg/resvg-wasm':
+        specifier: catalog:og
+        version: 2.6.2
+      satori:
+        specifier: catalog:og
+        version: 0.65.0
+    devDependencies:
+      '@cloudflare/vitest-plugin':
+        specifier: catalog:cloudflare
+        version: 1.10.1(@types/node@26.6.11)(vitest@5.1.2)
+      '@fontsource/geist':
+        specifier: catalog:ui
+        version: 5.3.0
+      '@types/node':
+        specifier: catalog:types
+        version: 26.6.11
+      '@types/react':
+        specifier: catalog:frontend
+        version: 19.3.3
+      '@visulima/packem':
+        specifier: catalog:build
+        version: 4.0.6(c09329f63748fd107bd05f14f028bed0)
+      esbuild:
+        specifier: catalog:build
+        version: 0.28.2
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: catalog:test
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(happy-dom@21.0.4)(jsdom@31.0.1(@noble/hashes@2.4.0))(vite@7.3.7(@types/node@26.6.11)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(yaml@2.9.1))
 
   packages/payment:
     dependencies:
@@ -17959,9 +17994,6 @@ packages:
   css-background-parser@0.1.0:
     resolution: {integrity: sha512-2EZLisiZQ+7m4wwur/qiYJRniHX4K5Tc9w93MT3AS0WS1u5kaZ4FKXlOTBhOjc+CgEgPiGY+fX1yWD8UwpEqUA==}
 
-  css-box-shadow@1.0.0-3:
-    resolution: {integrity: sha512-9jaqR6e7Ohds+aWwmhe6wILJ99xYQbfmK9QQB9CcMjDbTxPZjwEmUQpU91OG05Xgm8BahT5fW+svbsQGjS/zPg==}
-
   css-color-keywords@1.0.0:
     resolution: {integrity: sha512-FyyrDHZKEjXDpNJYvVsV960FiqQyXc/LlYmsxl2BcdMb2WPx0OGRVgTg55rPSyLSNMqP52R9r8geSp7apN3Ofg==}
     engines: {node: '>=4'}
@@ -20169,9 +20201,6 @@ packages:
   happy-dom@21.0.4:
     resolution: {integrity: sha512-tFm+GaLBgo6o0awHnvHaNoraVo27qJ+2tZEtZ+cIa08hXbeitrxAJajLI05hsUy/2/YTKcUjQYzHe5mCcraLBw==}
     engines: {node: '>=20.0.0'}
-
-  harfbuzzjs@0.10.0:
-    resolution: {integrity: sha512-SN8LVwCOzvTq3OPNd0+EAghgXugItz56wst567D1vs7LnnKGWprhi3EG58aVOBwhN8HEbQxL4I9NDWkcXUutRw==}
 
   has-bigints@1.1.0:
     resolution: {integrity: sha512-R3pbpkcIqv2Pm3dUwgjclDRVmWpTJW2DcMzcIhEXEx1oh/CEMObMm3KLmRJOdvhM7o4uQBnwr8pzRK2sJWIqfg==}
@@ -23322,8 +23351,8 @@ packages:
     engines: {node: '>=18.18'}
     hasBin: true
 
-  satori@0.63.2:
-    resolution: {integrity: sha512-h7dm4BRMo8F53l9vOXOIfJoqeVXuZvyz13VsvVuwJb72sLfq+8uddJIJcjLKLv2BqWzDvYIpzi3rvBBS+ETuvw==}
+  satori@0.65.0:
+    resolution: {integrity: sha512-4rq0Pz8SioO1S1fuKIWhuwTbG0R9l1ea6/H9w5JhzojXaoZRwIgp6U24edPr9J6fGMB96mvjZvt3l91VYD2gig==}
     engines: {node: '>=16'}
 
   satteri@0.11.7:
@@ -38641,8 +38670,6 @@ snapshots:
 
   css-background-parser@0.1.0: {}
 
-  css-box-shadow@1.0.0-3: {}
-
   css-color-keywords@1.0.0: {}
 
   css-gradient-parser@0.0.17: {}
@@ -41025,8 +41052,6 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
-
-  harfbuzzjs@0.10.0: {}
 
   has-bigints@1.1.0: {}
 
@@ -45244,17 +45269,15 @@ snapshots:
 
   sandbox-cli-detector@0.2.0: {}
 
-  satori@0.63.2:
+  satori@0.65.0:
     dependencies:
       '@shuding/opentype.js': 1.4.0-beta.0
       css-background-parser: 0.1.0
-      css-box-shadow: 1.0.0-3
       css-gradient-parser: 0.0.17
       css-to-react-native: 3.2.0
       emoji-regex-xs: 2.0.1
       escape-html: 1.0.3
       fflate: 0.7.5
-      harfbuzzjs: 0.10.0
       linebreak: 1.1.0
       parse-css-color: 0.2.1
       postcss-value-parser: 4.2.0

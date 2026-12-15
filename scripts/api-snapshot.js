@@ -233,6 +233,7 @@ const TIER_3 = [
     "browser",
     "container",
     "jwt-auth",
+    "og",
     "platform-celld",
     "platform-node",
     "privacy",
