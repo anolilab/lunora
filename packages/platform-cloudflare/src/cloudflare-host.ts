@@ -33,6 +33,9 @@ import type {
 } from "@lunora/platform";
 import { clampSecretValueTtl, encryptingSecretValueHost, findSocketTagBudgetViolation } from "@lunora/platform";
 
+import type { PinJurisdiction } from "../../../shared/jurisdiction-pin";
+import { pinToJurisdiction } from "../../../shared/jurisdiction-pin";
+
 /**
  * Raw cursor returned by Cloudflare's `SqlStorage.exec` — already iterable with
  * `one()` and `toArray()`, which is exactly the contract's cursor, so the
@@ -756,8 +759,11 @@ const createSocketHost = (state: DurableObjectState): SocketHost => {
  * `jurisdiction` narrows placement for data-residency regimes. A jurisdiction
  * the runtime doesn't recognize throws rather than silently placing the shard
  * anywhere — the contract requires callers to fail closed.
+ *
+ * `env` is the Worker's environment, read only to tell the local runtime (which cannot
+ * pin, so runs un-pinned in development with one logged line) from a deployed one.
  */
-const createShardDirectory = (namespace: DurableObjectNamespace): ShardDirectory => {
+const createShardDirectory = (namespace: DurableObjectNamespace, env?: unknown): ShardDirectory => {
     /**
      * `DurableObjectStub.fetch` is declared over workers-types' own `Request` /
      * `RequestInfo`, while the zero-dependency `ShardStub` is declared over the
@@ -786,8 +792,10 @@ const createShardDirectory = (namespace: DurableObjectNamespace): ShardDirectory
         get: (id, locationHint) => toStub(namespace.get(id as ReturnType<DurableObjectNamespace["idFromName"]>, toOptions(locationHint))),
         getByName: (name, locationHint) => toStub(namespace.get(namespace.idFromName(name), toOptions(locationHint))),
         idForName: (name) => namespace.idFromName(name),
+        // The local runtime cannot pin and throws "not implemented"; development skips the pin, a deployed worker rethrows.
+        // See `shared/jurisdiction-pin.ts`.
         jurisdiction: (jurisdiction: ShardJurisdiction) =>
-            createShardDirectory(namespace.jurisdiction(jurisdiction as Parameters<DurableObjectNamespace["jurisdiction"]>[0])),
+            createShardDirectory(pinToJurisdiction(namespace, jurisdiction as PinJurisdiction, { env, label: "@lunora/platform-cloudflare" }), env),
     };
 
     return directory;

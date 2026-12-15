@@ -497,7 +497,7 @@ const dispatchToLunoraFunction = <TEnv extends Record<string, unknown> = Record<
         // The shared helper owns the URL, headers, `response.ok` check, and error
         // envelope check; a throw here reaches the handler's dispatch-failure
         // path (custom `onError` for observability, then `retain` or a bounce).
-        await postShardRpc(applyJurisdiction(options.shard, options.jurisdiction), {
+        await postShardRpc(applyJurisdiction(options.shard, options.jurisdiction, context.env), {
             adminToken,
             envelope,
             label: `@lunora/mail/inbound: dispatch to \`${options.functionPath}\``,

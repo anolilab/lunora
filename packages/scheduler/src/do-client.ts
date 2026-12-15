@@ -26,7 +26,7 @@ const assertSchedulerOptions = (options: LunoraSchedulerOptions): void => {
 };
 
 const schedulerStub = (options: LunoraSchedulerOptions): ReturnType<DurableObjectNamespaceLike["get"]> => {
-    const namespace = applyJurisdiction(options.namespace, options.jurisdiction);
+    const namespace = applyJurisdiction(options.namespace, options.jurisdiction, options.env);
 
     return namespace.get(namespace.idFromName(options.instanceName ?? "default"));
 };
@@ -97,7 +97,7 @@ const ensureRegistered = async (options: LunoraSchedulerOptions): Promise<void> 
         return;
     }
 
-    const namespace = applyJurisdiction(options.namespace, options.jurisdiction);
+    const namespace = applyJurisdiction(options.namespace, options.jurisdiction, options.env);
     const post = async <T>(instance: string, path: string, body: unknown): Promise<T> => {
         const response = await namespace.get(namespace.idFromName(instance)).fetch(`https://scheduler.internal${path}`, {
             body: JSON.stringify(body),

@@ -156,7 +156,7 @@ export const createWorkerPlatform = (env: unknown, options: WorkerPlatformOption
             );
         }
 
-        return createShardDirectory(namespace as Parameters<typeof createShardDirectory>[0]);
+        return createShardDirectory(namespace as Parameters<typeof createShardDirectory>[0], env);
     };
 
     if (options.scheduler === undefined) {

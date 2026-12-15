@@ -14,6 +14,8 @@
 import { LunoraError } from "@lunora/errors";
 
 import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
+import type { PinJurisdiction } from "../../../shared/jurisdiction-pin";
+import { pinToJurisdiction } from "../../../shared/jurisdiction-pin";
 import type { CapturedQueueMessage, QueueCaptureSink } from "./dispatch";
 
 /** A Worker `env` projected as a plain record (vars, secrets, and bindings are `unknown`-valued). */
@@ -138,17 +140,10 @@ const createQueueCaptureSink = (env: QueueEnv, options: QueueCaptureOptions = {}
         // silently record message bodies outside a requested residency boundary, and
         // never split the write from the jurisdiction-scoped namespace the studio
         // reads through. `dispatchQueueBatch` swallows this throw, so capture no-ops.
-        let namespace = binding;
-
-        if (options.jurisdiction !== undefined) {
-            if (typeof binding.jurisdiction !== "function") {
-                throw new TypeError(
-                    `@lunora/queue: Durable Object namespace does not support jurisdiction("${options.jurisdiction}") — update @cloudflare/workers-types or remove the jurisdiction option`,
-                );
-            }
-
-            namespace = binding.jurisdiction(options.jurisdiction);
-        }
+        //
+        // The exception is development: the local runtime cannot pin and throws "not
+        // implemented", so the message is recorded un-pinned (see `shared/jurisdiction-pin.ts`).
+        const namespace = pinToJurisdiction(binding, options.jurisdiction as PinJurisdiction | undefined, { env, label: "@lunora/queue" });
 
         const stub = namespace.get(namespace.idFromName(rootShard));
 

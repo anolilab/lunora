@@ -16,6 +16,9 @@
  */
 
 /** Minimal Durable Object stub surface an internal tier needs to POST a control frame to a sibling. */
+import type { PinJurisdiction } from "../../../shared/jurisdiction-pin";
+import { pinToJurisdiction } from "../../../shared/jurisdiction-pin";
+
 interface SiblingStub {
     fetch: (url: string, init?: RequestInit) => Promise<Response>;
 }
@@ -60,7 +63,16 @@ const stubByName = (value: unknown, name: string, jurisdiction?: string): Siblin
         return undefined;
     }
 
-    const namespace = jurisdiction === undefined ? bound : asSiblingNamespace(bound.jurisdiction?.(jurisdiction));
+    // A namespace with no `.jurisdiction()` cannot express the pin: `undefined`, never the unrestricted binding. One that has it
+    // but whose runtime refuses (the local workerd) is pinned or skipped by the shared rule, see `shared/jurisdiction-pin.ts`.
+    let namespace: SiblingNamespaceLike | undefined = bound;
+
+    if (jurisdiction !== undefined) {
+        namespace =
+            typeof bound.jurisdiction === "function"
+                ? asSiblingNamespace(pinToJurisdiction(bound, jurisdiction as PinJurisdiction, { label: "@lunora/shard-engine" }))
+                : undefined;
+    }
 
     if (namespace === undefined) {
         return undefined;

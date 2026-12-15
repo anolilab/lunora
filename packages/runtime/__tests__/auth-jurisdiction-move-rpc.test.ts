@@ -71,6 +71,17 @@ describe("createWorker — auth jurisdiction move admin RPCs", () => {
         expect(body.error.code).toBe("AUTH_MOVE_NOT_CONFIGURED");
     });
 
+    it("says the local development runtime cannot pin, so the move is for a deployed worker, rather than blaming the schema", async () => {
+        expect.assertions(2);
+
+        const worker = createWorker({ adminToken: ADMIN_TOKEN, shardDO: failingShard });
+        const response = await worker.fetch(rpc(COPY_AUTH_TO_JURISDICTION_OP), {}, fakeContext);
+        const body: { error: { message: string } } = await response.json();
+
+        expect(body.error.message).toContain("local development runtime cannot pin jurisdictions");
+        expect(body.error.message).toContain("only available on a deployed worker");
+    });
+
     it("copies with the caller's force flag and answers the per-table report", async () => {
         expect.assertions(3);
 

@@ -1,3 +1,4 @@
+import { pinToJurisdiction } from "../../../shared/jurisdiction-pin";
 import type { DurableObjectJurisdiction, DurableObjectNamespaceLike } from "./types";
 
 /**
@@ -8,19 +9,11 @@ import type { DurableObjectJurisdiction, DurableObjectNamespaceLike } from "./ty
  * `.jurisdiction()`, throw rather than silently routing to the un-pinned global
  * namespace — dropping a residency constraint would let durable timer state
  * land outside the compliance boundary the caller asked for.
+ *
+ * The one exception is the local development runtime, which cannot pin at all
+ * and throws "not implemented" instead; see `shared/jurisdiction-pin.ts`.
  */
-const applyJurisdiction = (namespace: DurableObjectNamespaceLike, jurisdiction?: DurableObjectJurisdiction): DurableObjectNamespaceLike => {
-    if (jurisdiction === undefined) {
-        return namespace;
-    }
-
-    if (typeof namespace.jurisdiction !== "function") {
-        throw new TypeError(
-            `@lunora/scheduler: Durable Object namespace does not support jurisdiction("${jurisdiction}") — update @cloudflare/workers-types or remove the jurisdiction option`,
-        );
-    }
-
-    return namespace.jurisdiction(jurisdiction);
-};
+const applyJurisdiction = (namespace: DurableObjectNamespaceLike, jurisdiction?: DurableObjectJurisdiction, env?: unknown): DurableObjectNamespaceLike =>
+    pinToJurisdiction(namespace, jurisdiction, { env, label: "@lunora/scheduler" });
 
 export default applyJurisdiction;

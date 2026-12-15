@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.100](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.99...@lunora/errors@1.0.0-alpha.100) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
 ## @lunora/errors [1.0.0-alpha.99](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.98...@lunora/errors@1.0.0-alpha.99) (2026-12-10)
 
 - feat!: add migrate and report-bug skills, default error docsUrl (#1869)

@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.313](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.312...@lunora/do@1.0.0-alpha.313) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
 ## @lunora/do [1.0.0-alpha.312](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.311...@lunora/do@1.0.0-alpha.312) (2026-12-14)
 
 - fix!: close the remaining whisper refusal and join gaps (#1880)

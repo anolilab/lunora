@@ -2128,6 +2128,7 @@ interface ShardClient {
 ```ts
 interface ShardClientOptions {
     as?: ShardCallerIdentity;
+    env?: unknown;
     jurisdiction?: DurableObjectJurisdiction;
     shardKey?: string;
     system?: boolean;
@@ -2546,6 +2547,7 @@ interface WorkerOptions {
     cronJobs?: Record<string, ReadonlyArray<CronJobDispatch>>;
     crons?: Record<string, CronHandler>;
     defaultShardKey?: string;
+    env?: unknown;
     exportCursorStore?: ExportCursorStore;
     exportGlobals?: GlobalExportFunction;
     exportSinks?: Record<string, ExportSink>;

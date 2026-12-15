@@ -56,6 +56,8 @@
 import { RELAY_SIGNATURE_HEADER, siblingSecretOf, signSiblingBody, stubByName, verifySiblingBody } from "@lunora/shard-engine";
 
 import { jsonResponse } from "../../../shared/json-response";
+import type { PinJurisdiction } from "../../../shared/jurisdiction-pin";
+import { pinToJurisdiction } from "../../../shared/jurisdiction-pin";
 import { readBodyTextCapped } from "../../../shared/read-body-text-capped";
 import { shardRegistryFrame } from "../../../shared/shard-registry-frame";
 
@@ -515,7 +517,21 @@ const hostedShardRegistry = (env: unknown, jurisdiction?: string): ShardRegistry
     const registry = (): RegistryStub => {
         // The framework provisions the host's registry binding as `SHARD_REGISTRY`, so the entrypoint reads that name.
         const binding = typeof env === "object" && env !== null && "SHARD_REGISTRY" in env ? env.SHARD_REGISTRY : undefined;
-        const stub = stubByName(binding, SHARD_REGISTRY_DO_NAME, jurisdiction);
+        // This entrypoint can serve a call (from a client worker, over a service binding) before the worker or a shard
+        // has run in this isolate, and a host can hold handles built from different environments. So the pin is judged
+        // by THIS handle's `env`, never by whatever the isolate last recorded. A binding that cannot pin at all (no
+        // `.jurisdiction()`) still resolves to no stub, as `stubByName` answers.
+        const canPin =
+            jurisdiction !== undefined &&
+            typeof binding === "object" &&
+            binding !== null &&
+            typeof (binding as { jurisdiction?: unknown }).jurisdiction === "function";
+        const stub = canPin
+            ? stubByName(
+                  pinToJurisdiction(binding as Parameters<typeof pinToJurisdiction>[0], jurisdiction as PinJurisdiction, { env, label: "@lunora/do" }),
+                  SHARD_REGISTRY_DO_NAME,
+              )
+            : stubByName(binding, SHARD_REGISTRY_DO_NAME, jurisdiction);
 
         if (stub === undefined) {
             throw new Error("the shard registry entrypoint needs this worker's Durable Object namespace bound as SHARD_REGISTRY");

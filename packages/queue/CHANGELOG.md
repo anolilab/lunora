@@ -1,3 +1,7 @@
+## @lunora/queue [1.0.0-alpha.151](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.150...@lunora/queue@1.0.0-alpha.151) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
 ## @lunora/queue [1.0.0-alpha.150](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.149...@lunora/queue@1.0.0-alpha.150) (2026-12-06)
 
 - feat(queue): reject malformed queue and topic messages with a schema (#1856)
