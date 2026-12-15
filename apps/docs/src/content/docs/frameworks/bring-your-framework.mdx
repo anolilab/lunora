@@ -355,8 +355,14 @@ local Hyperdrive database from it. Binding validation and reconciliation keep
 using the project's `wrangler.jsonc`, the config you deploy:
 
 ```ts
-cloudflare({ configPath: "wrangler.staging.jsonc" }),
-lunora({ cloudflare: false, wranglerConfigPath: "wrangler.staging.jsonc" }),
+export default defineConfig(({ command }) => {
+    // A local-only config for `vite dev`; the build keeps the config you deploy.
+    const configPath = command === "serve" ? "wrangler.local.jsonc" : undefined;
+
+    return {
+        plugins: [frameworkPlugin(), cloudflare({ configPath }), lunora({ cloudflare: false, wranglerConfigPath: configPath })],
+    };
+});
 ```
 
 With Lunora's own Cloudflare plugin, pass `cloudflare: { configPath }` instead.
