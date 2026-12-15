@@ -38,6 +38,9 @@ let onBeforePublish: (() => void) | undefined;
  */
 let linkError: NodeJS.ErrnoException | undefined;
 
+/** Fired with the path right before `openSync` opens it — lets a test remove a file between its selection and its read. */
+let onOpenSync: ((path: string) => void) | undefined;
+
 // eslint-disable-next-line vitest/prefer-import-in-mock -- `vi.mock(import("node:fs"), ...)` type-checks the mock's shape too strictly against `statSync`'s (Stats | BigIntStats | undefined) overloads
 vi.mock("node:fs", async (importOriginal) => {
     const actual = await importOriginal<typeof import("node:fs")>();
@@ -52,6 +55,11 @@ vi.mock("node:fs", async (importOriginal) => {
             }
 
             actual.linkSync(...args);
+        },
+        openSync: (...args: Parameters<typeof actual.openSync>): number => {
+            onOpenSync?.(String(args[0]));
+
+            return actual.openSync(...args);
         },
         renameSync: (...args: Parameters<typeof actual.renameSync>): void => {
             onBeforePublish?.();
@@ -1014,6 +1022,33 @@ describe("which dev-vars file the dev hosts may write", () => {
 
         expect(result.status).toBe("unreadable");
         expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(".dev.vars.staging is not a readable file (not a regular file)"));
+    });
+
+    it("does not recreate a .dev.vars.<env> that is removed between its selection and its read", async () => {
+        expect.assertions(3);
+
+        vi.stubEnv("CLOUDFLARE_ENV", "staging");
+        writeFileSync(join(dir, ".dev.vars.staging"), "AUTH_SECRET=staging\n", "utf8");
+        writeFileSync(join(dir, ".dev.vars.example"), EXAMPLE, "utf8");
+
+        onOpenSync = (path) => {
+            if (path.endsWith(".dev.vars.staging")) {
+                onOpenSync = undefined;
+                rmSync(path);
+            }
+        };
+
+        const warn = vi.fn<(message: string) => void>();
+
+        try {
+            const result = await ensureDevVariables({ confirm: async () => true, cwd: dir, info: () => undefined, randomHex: fixedHex, warn, yes: true });
+
+            expect(result.status).toBe("refused");
+            expect(existsSync(join(dir, ".dev.vars.staging"))).toBe(false);
+            expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(".dev.vars.staging was replaced or removed"));
+        } finally {
+            onOpenSync = undefined;
+        }
     });
 
     it("skips an example that links to a pipe instead of blocking on it", async () => {

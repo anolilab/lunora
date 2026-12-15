@@ -952,6 +952,14 @@ const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureD
 
     // File missing entirely → offer to generate the whole thing.
     if (devVariables.kind !== "read") {
+        // A `.dev.vars.<env>` is selected only because it existed. Gone by the read, it is still what
+        // `lunora env push --env` uploads once it is back, so it is never recreated with dev values.
+        if (devVariablesFile !== DEV_VARS_FILE) {
+            (deps.warn ?? deps.info)(unusableFileMessage("gone", devVariablesName));
+
+            return { addedKeys: [], generatedKeys: [], status: "refused" };
+        }
+
         return generateDevVariables(deps, { devVariables: devVariablesName, example: exampleName }, devVariablesPath, exampleContent, environment);
     }
 
