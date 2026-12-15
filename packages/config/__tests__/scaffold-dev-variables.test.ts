@@ -1016,6 +1016,20 @@ describe("which dev-vars file the dev hosts may write", () => {
         expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(".dev.vars.staging is not a readable file (not a regular file)"));
     });
 
+    it("skips an example that links to a pipe instead of blocking on it", async () => {
+        expect.assertions(2);
+
+        // eslint-disable-next-line sonarjs/no-os-command-from-path -- `mkfifo` must resolve from PATH; fixed args, no shell.
+        spawnSync("mkfifo", [join(dir, "shared.fifo")]);
+        symlinkSync(join(dir, "shared.fifo"), join(dir, ".dev.vars.example"));
+
+        const warn = vi.fn<(message: string) => void>();
+        const result = await ensureDevVariables({ confirm: async () => true, cwd: dir, info: () => undefined, warn });
+
+        expect(result.status).toBe("unreadable");
+        expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(".dev.vars.example is not a readable file (not a regular file)"));
+    });
+
     it("keeps a key an editor adds while the fill plans, instead of rewriting from the stale read", () => {
         expect.assertions(2);
 

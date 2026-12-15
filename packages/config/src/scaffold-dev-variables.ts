@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, linkSync, lstatSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
@@ -569,6 +569,10 @@ const withLinesAppended = (content: string, lines: string[]): string => {
     return `${content}${separator}${lines.join("\n")}\n`;
 };
 
+// Windows has no O_NONBLOCK, though the type says it always does.
+// eslint-disable-next-line no-bitwise -- open(2) flags combine as a bit mask
+const NONBLOCKING_READ = constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NONBLOCK);
+
 /** Read failures meaning the path exists but is not a file this process can read. */
 const UNREADABLE_FILE_CODES: ReadonlySet<string> = new Set(["EACCES", "EISDIR", "EPERM"]);
 
@@ -581,15 +585,12 @@ type DevFileRead = { code: string; kind: "unreadable" } | { content: string; kin
  * failure still throws.
  */
 const readDevFile = (path: string): DevFileRead => {
+    let descriptor: number;
+
     try {
-        const stats = lstatSync(path);
-
-        // A named pipe with no writer would block this synchronous read, in a dev-server startup hook, for ever.
-        if (stats.isFIFO() || stats.isSocket() || stats.isCharacterDevice() || stats.isBlockDevice()) {
-            return { code: "not a regular file", kind: "unreadable" };
-        }
-
-        return { content: readFileSync(path, "utf8"), kind: "read" };
+        // Nonblocking, and judged by what was opened: a named pipe with no writer, reached directly or through a link,
+        // would otherwise block this synchronous read, in a dev-server startup hook, for ever.
+        descriptor = openSync(path, NONBLOCKING_READ);
     } catch (error: unknown) {
         const { code } = error as NodeJS.ErrnoException;
 
@@ -602,6 +603,22 @@ const readDevFile = (path: string): DevFileRead => {
         }
 
         throw error;
+    }
+
+    try {
+        const stats = fstatSync(descriptor);
+
+        if (stats.isDirectory()) {
+            return { code: "EISDIR", kind: "unreadable" };
+        }
+
+        if (!stats.isFile()) {
+            return { code: "not a regular file", kind: "unreadable" };
+        }
+
+        return { content: readFileSync(descriptor, "utf8"), kind: "read" };
+    } finally {
+        closeSync(descriptor);
     }
 };
 
