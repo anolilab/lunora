@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -157,7 +157,7 @@ describe("devStatePlugin", () => {
         writeFileSync(join(workdir, ".env.staging"), "CLOUDFLARE_ENV=staging\n", "utf8");
         Object.assign(mock.server.config, { mode: "staging", root: workdir });
         configure(
-            devStatePlugin(options(workdir), (environment) => {
+            devStatePlugin(options(workdir), ({ environment }) => {
                 return { devVariablesDirectory: nested, externalSql: environment === "staging" ? [] : undefined };
             }),
             mock.server,
@@ -166,6 +166,27 @@ describe("devStatePlugin", () => {
 
         expect(readDevServerState(workdir)?.devVariables).toStrictEqual({ directory: nested, environment: "staging" });
         expect(readDevServerState(workdir)?.externalSql).toStrictEqual([]);
+
+        mock.close();
+    });
+
+    it("hands the worker reader Vite's root and the config the plugin's config-path variable names", () => {
+        expect.assertions(1);
+
+        const mock = createMockServer();
+        const site = join(workdir, "site");
+        const read = vi.fn<() => { devVariablesDirectory: string; externalSql: string[] }>(() => {
+            return { devVariablesDirectory: site, externalSql: [] };
+        });
+
+        mkdirSync(site);
+        // eslint-disable-next-line no-secrets/no-secrets -- a config file name in an environment variable, not a secret
+        writeFileSync(join(site, ".env.staging"), "CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH=wrangler.staging.jsonc\n", "utf8");
+        Object.assign(mock.server.config, { mode: "staging", root: site });
+        configure(devStatePlugin(options(workdir), read), mock.server);
+        mock.server.printUrls();
+
+        expect(read).toHaveBeenCalledWith({ environment: undefined, root: site, wranglerConfigPath: "wrangler.staging.jsonc" });
 
         mock.close();
     });

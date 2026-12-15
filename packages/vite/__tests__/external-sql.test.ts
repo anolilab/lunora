@@ -4,14 +4,19 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import viteExternalSql from "../src/external-sql";
+import viteSessionWorker from "../src/external-sql";
 
-describe("viteExternalSql", () => {
+describe("viteSessionWorker", () => {
     let root: string;
+
+    const select = (wranglerConfigPath?: string) => {
+        return { environment: undefined, root, wranglerConfigPath };
+    };
 
     beforeEach(() => {
         root = mkdtempSync(join(tmpdir(), "lunora-vite-external-sql-"));
         writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ d1_databases: [{ binding: "DB" }] }), "utf8");
+        writeFileSync(join(root, "wrangler.custom.jsonc"), JSON.stringify({ d1_databases: [{ binding: "DB", remote: true }] }), "utf8");
     });
 
     afterEach(() => {
@@ -21,26 +26,30 @@ describe("viteExternalSql", () => {
     it("reads a custom configPath, the config the worker boots, rather than the project's own", () => {
         expect.assertions(2);
 
-        writeFileSync(join(root, "wrangler.custom.jsonc"), JSON.stringify({ d1_databases: [{ binding: "DB", remote: true }] }), "utf8");
+        expect(viteSessionWorker({ configPath: "wrangler.custom.jsonc" }, select()).externalSql).toStrictEqual(["DB (D1)"]);
+        expect(viteSessionWorker({}, select())).toStrictEqual({ devVariablesDirectory: root, externalSql: [] });
+    });
 
-        expect(viteExternalSql({ configPath: "wrangler.custom.jsonc" }, root, undefined)).toStrictEqual(["DB (D1)"]);
-        expect(viteExternalSql({}, root, undefined)).toStrictEqual([]);
+    it("reads the config the plugin's config-path variable names under Vite's root when configPath is unset", () => {
+        expect.assertions(2);
+
+        expect(viteSessionWorker({}, select("wrangler.custom.jsonc")).externalSql).toStrictEqual(["DB (D1)"]);
+        expect(viteSessionWorker({ configPath: "wrangler.jsonc" }, select("wrangler.custom.jsonc")).externalSql).toStrictEqual([]);
     });
 
     it("cannot tell, rather than reading the file, when a config customizer can change the bindings", () => {
         expect.assertions(2);
 
         expect(
-            viteExternalSql(
+            viteSessionWorker(
                 {
                     config: () => {
                         return { d1_databases: [{ binding: "DB", database_id: "x", remote: true }] };
                     },
                 },
-                root,
-                undefined,
-            ),
+                select(),
+            ).externalSql,
         ).toBeUndefined();
-        expect(viteExternalSql({ config: { d1_databases: [{ binding: "DB", database_id: "x", remote: true }] } }, root, undefined)).toBeUndefined();
+        expect(viteSessionWorker({ config: { d1_databases: [{ binding: "DB", database_id: "x", remote: true }] } }, select()).externalSql).toBeUndefined();
     });
 });

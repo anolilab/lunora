@@ -1,5 +1,4 @@
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
 
 import { cloudflare } from "@cloudflare/vite-plugin";
 import {
@@ -11,7 +10,6 @@ import {
     runnableTargetIds,
     targetRunsOwnDevServer,
 } from "@lunora/config";
-import { findWranglerFile } from "@lunora/config/cloudflare";
 import errorOverlayPlugin from "@visulima/vite-overlay";
 import type { Plugin } from "vite";
 
@@ -26,7 +24,7 @@ import codegenPlugin from "./codegen-plugin";
 import containerLogsPlugin from "./container-logs-plugin";
 import devStatePlugin from "./dev-state-plugin";
 import devVariablesPlugin from "./dev-variables-plugin";
-import viteExternalSql from "./external-sql";
+import viteSessionWorker from "./external-sql";
 import { frameworkComposePlugin } from "./framework-compose-plugin";
 import { createPluginContext, frameworkDetectPlugin } from "./framework-detect-plugin";
 import localAiBinding from "./local-ai-binding";
@@ -287,20 +285,8 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         // reads it, while the remote-bindings hook injects the `configPath` the worker boots later, so that is read live.
         const declaredConfig = (cloudflareOptions as { config?: unknown }).config;
 
-        sessionWorker = (environment) => {
-            if (onCelld()) {
-                return undefined;
-            }
-
-            const live = { ...cloudflareOptions, config: declaredConfig };
-            // The Cloudflare plugin, like wrangler, reads `.dev.vars` beside the config the worker boots.
-            const configPath = cloudflareConfigPath(live, resolved.projectRoot) ?? findWranglerFile(resolved.projectRoot);
-
-            return {
-                devVariablesDirectory: configPath === undefined ? resolved.projectRoot : dirname(configPath),
-                externalSql: viteExternalSql(live, resolved.projectRoot, environment),
-            };
-        };
+        // The Cloudflare plugin, like wrangler, reads `.dev.vars` beside the config the worker boots.
+        sessionWorker = (selection) => (onCelld() ? undefined : viteSessionWorker({ ...cloudflareOptions, config: declaredConfig }, selection));
 
         // Without a Cloudflare login, drop the `ai` binding from the dev worker so
         // its remote proxy session can't stop the dev server from booting.

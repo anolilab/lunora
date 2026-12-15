@@ -60,24 +60,42 @@ const resolveLocalUrl = (server: ViteDevServer): string | undefined => {
     return undefined;
 };
 
-/** The wrangler environment `vite dev --mode <m>` selects through `.env.<m>`, as the Cloudflare plugin reads it. */
-const cloudflareEnvironment = (server: ViteDevServer): string | undefined => {
-    const environment = loadEnv(server.config.mode, server.config.root, "CLOUDFLARE_")["CLOUDFLARE_ENV"];
+/**
+ * What `vite dev` selects for the Cloudflare plugin, as that plugin reads it: Vite's root, which its `configPath`
+ * resolves against, and from `.env.<mode>` or the shell the wrangler environment and the config its
+ * {@link CONFIG_PATH_VARIABLE} names when `configPath` is unset.
+ */
+// eslint-disable-next-line no-secrets/no-secrets -- an environment variable's name, not a credential
+const CONFIG_PATH_VARIABLE = "CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH";
 
-    return environment === "" ? undefined : environment;
+interface CloudflareSelection {
+    environment: string | undefined;
+    root: string;
+    wranglerConfigPath: string | undefined;
+}
+
+type SessionWorkerReader = (selection: CloudflareSelection) => { devVariablesDirectory: string; externalSql: string[] | undefined } | undefined;
+
+const cloudflareSelection = (server: ViteDevServer): CloudflareSelection => {
+    const variables = loadEnv(server.config.mode, server.config.root, "CLOUDFLARE_");
+    const nonEmpty = (value: string | undefined): string | undefined => (value === "" ? undefined : value);
+
+    return {
+        environment: nonEmpty(variables["CLOUDFLARE_ENV"]),
+        root: server.config.root,
+        wranglerConfigPath: nonEmpty(variables[CONFIG_PATH_VARIABLE]),
+    };
 };
 
 /** The record's `devVariables` and `externalSql`, each left out when the plugin cannot say. */
-const workerFields = (
-    server: ViteDevServer,
-    read: ((environment: string | undefined) => { devVariablesDirectory: string; externalSql: string[] | undefined } | undefined) | undefined,
-): Pick<DevServerState, "devVariables" | "externalSql"> => {
+const workerFields = (server: ViteDevServer, read: SessionWorkerReader | undefined): Pick<DevServerState, "devVariables" | "externalSql"> => {
     if (read === undefined) {
         return {};
     }
 
-    const environment = cloudflareEnvironment(server);
-    const worker = read(environment);
+    const selection = cloudflareSelection(server);
+    const { environment } = selection;
+    const worker = read(selection);
 
     if (worker === undefined) {
         return {};
@@ -103,14 +121,11 @@ let carriedTunnelUrl: string | undefined;
 /**
  * Vite plugin (serve-only) that writes the dev-server state record on listen and clears it on close.
  *
- * `worker` reads, for the selected wrangler environment, where the worker this server runs loads its dev vars and
+ * `worker` reads, for what Vite selects ({@link CloudflareSelection}), where the worker this server runs loads its dev vars and
  * the SQL bindings it reaches off this machine (`undefined` when it cannot tell), for the record's `devVariables` and
  * `externalSql`; it returns `undefined` when Lunora does not run that worker (`cloudflare: false`, celld).
  */
-const devStatePlugin = (
-    options: ResolvedLunoraPluginOptions,
-    worker?: (environment: string | undefined) => { devVariablesDirectory: string; externalSql: string[] | undefined } | undefined,
-): Plugin => {
+const devStatePlugin = (options: ResolvedLunoraPluginOptions, worker?: SessionWorkerReader): Plugin => {
     let recorded = false;
 
     // Clear callbacks pending a middleware-mode dev-server close (no
