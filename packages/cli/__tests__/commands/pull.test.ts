@@ -429,6 +429,25 @@ describe("lunora pull", () => {
         expect(lines.join("\n")).toMatch(/does not say which databases/u);
     });
 
+    it("sends the local worker the token from .dev.vars.<env>, which it loads instead of .dev.vars", async () => {
+        expect.assertions(2);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        vi.stubEnv("CLOUDFLARE_ENV", "staging");
+        const namedToken = "named-env";
+
+        writeFileSync(join(cwd, ".dev.vars.staging"), `LUNORA_ADMIN_TOKEN=${namedToken}\n`, "utf8");
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+
+        expect(result.code).toBe(0);
+        expect(new Set(workers.seen.filter((request) => new URL(request.url).origin === LOCAL).map((request) => request.authorization))).toStrictEqual(
+            new Set([`Bearer ${namedToken}`]),
+        );
+    });
+
     it("refuses a dev session that has recorded its SQL but not yet answered", async () => {
         expect.assertions(3);
 
