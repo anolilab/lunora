@@ -6,9 +6,10 @@ import renderEmail from "./render";
 /**
  * One locale's strings, by key. A `{name}` token in a string is filled by `t(key, { name })`.
  * Mapped over `M` rather than `Record<string, string>` so an `interface` catalog fits
- * without an index signature, which would let `t` accept any key.
+ * without an index signature, which would let `t` accept any key. `-?` because `t` promises a
+ * string for every key: an optional one would render `undefined`.
  */
-type EmailMessages<M = Record<string, string>> = { readonly [K in keyof M]: string };
+type EmailMessages<M = Record<string, string>> = { readonly [K in keyof M]-?: string };
 
 type MessageValues = Readonly<Record<string, number | string>>;
 
@@ -18,6 +19,12 @@ type Translate<M extends EmailMessages<M>> = (key: keyof M & string, values?: Me
 interface EmailTemplateHelpers<M extends EmailMessages<M>> {
     /** The most specific catalog tag that matched (`de` for a `de-AT` send with only a `de` catalog), lowercase. */
     locale: string;
+
+    /**
+     * The catalog tag a key's string came from. It differs from `locale` where a partial catalog
+     * fell back, so a template can mark that string with its own `lang`.
+     */
+    localeOf: (key: keyof M & string) => string;
     /** The resolved catalog, for a component that takes the whole table. */
     messages: M;
     t: Translate<M>;
@@ -76,8 +83,19 @@ interface EmailTemplate<V, M extends EmailMessages<M> = EmailMessages> {
 /** Tags match case-insensitively and `_` is read as `-`, as `@lunora/auth-ui`'s `locale` does. */
 const normalizeTag = (tag: string): string => tag.toLowerCase().replaceAll("_", "-");
 
-/** Every prefix of the tag, broadest first: `zh-Hant-TW` gives `zh`, `zh-hant`, `zh-hant-tw`. */
+/** The longest tag looked at; RFC 5646 asks implementations to handle at least this many characters. */
+const MAX_TAG_LENGTH = 35;
+
+/**
+ * Every prefix of the tag, broadest first: `zh-Hant-TW` gives `zh`, `zh-hant`, `zh-hant-tw`.
+ * Empty for a tag over {@link MAX_TAG_LENGTH}: tags come from request headers and action args, and
+ * the prefixes grow quadratically with the tag.
+ */
 const localeChain = (locale: string): string[] => {
+    if (locale.length > MAX_TAG_LENGTH) {
+        return [];
+    }
+
     const subtags = normalizeTag(locale)
         .split("-")
         .filter((subtag) => subtag !== "");
@@ -119,30 +137,42 @@ const createTemplate = <V, M extends EmailMessages<M>>(
      * `withMessages` layer over the template's own. That is the order
      * `@lunora/auth-ui` layers its tables in, so an app's `de` beats a built-in `de-at`.
      */
-    const resolve = (locale: string | undefined): { locale: string; messages: M } => {
-        const chain = locale === undefined ? [] : localeChain(locale).filter((tag) => tag !== defaultTag);
+    const resolve = (locale: string | undefined): Pick<EmailTemplateHelpers<M>, "locale" | "localeOf" | "messages"> => {
+        // The default tag stays in the chain at its own precedence, so a regional default (`de-AT`)
+        // asked for by name still beats its language's catalog.
+        const chain = locale === undefined ? [] : localeChain(locale);
         // The base default catalog is complete (the definition's types require it), so the spread yields a full M.
         const messages = { ...base } as M;
+        const origins = new Map<string, string>();
+        const apply = (table: Partial<M> | undefined, tag: string): void => {
+            const strings = filled(table);
+
+            Object.assign(messages, strings);
+
+            for (const key of Object.keys(strings)) {
+                origins.set(key, tag);
+            }
+        };
 
         for (const layer of layers) {
-            Object.assign(messages, filled(layer.get(defaultTag)));
+            apply(layer.get(defaultTag), defaultTag);
         }
 
         for (const layer of layers) {
             for (const tag of chain) {
-                Object.assign(messages, filled(layer.get(tag)));
+                apply(layer.get(tag), tag);
             }
         }
 
         const matched = chain.findLast((tag) => layers.some((layer) => layer.has(tag))) ?? defaultTag;
 
-        return { locale: matched, messages };
+        return { locale: matched, localeOf: (key) => origins.get(key) ?? defaultTag, messages };
     };
 
     const renderFor = async (variables: V, options?: { locale?: string }): Promise<RenderedEmail> => {
-        const { locale, messages } = resolve(options?.locale);
+        const { locale, localeOf, messages } = resolve(options?.locale);
         const t: Translate<M> = (key, values) => formatMessage(messages[key], values);
-        const content = await render(variables, { locale, messages, t });
+        const content = await render(variables, { locale, localeOf, messages, t });
         let { html, text } = content;
 
         if (content.react) {
@@ -189,16 +219,19 @@ const createTemplate = <V, M extends EmailMessages<M>>(
  * await mailer.send({ locale: "de-AT", template: welcome.with({ name: user.name }), to: user.email });
  * ```
  */
+// The other catalogs are checked against `EmailMessages<…>` of the default one rather than the default itself:
+// that keeps its keys but widens its values to `string`, so an `as const` catalog's English text is not
+// demanded of every translation.
 function defineEmailTemplate<V, C extends Readonly<Record<string, EmailMessages>>, L extends keyof C & string>(definition: {
     defaultLocale: L;
-    messages: C & Readonly<Record<string, NoInfer<C[L]>>>;
-    render: TemplateRender<V, NoInfer<C[L]>>;
-}): EmailTemplate<V, C[L]>;
+    messages: C & Readonly<Record<string, EmailMessages<NoInfer<C[L]>>>>;
+    render: TemplateRender<V, EmailMessages<NoInfer<C[L]>>>;
+}): EmailTemplate<V, EmailMessages<C[L]>>;
 function defineEmailTemplate<V, M extends EmailMessages<M>>(definition: {
     defaultLocale?: never;
-    messages: Readonly<Record<string, NoInfer<M>>> & { readonly en: M };
-    render: TemplateRender<V, NoInfer<M>>;
-}): EmailTemplate<V, M>;
+    messages: Readonly<Record<string, EmailMessages<NoInfer<M>>>> & { readonly en: M };
+    render: TemplateRender<V, EmailMessages<NoInfer<M>>>;
+}): EmailTemplate<V, EmailMessages<M>>;
 function defineEmailTemplate<V, M extends EmailMessages<M>>(definition: {
     defaultLocale?: string;
     messages: Readonly<Record<string, M>>;
@@ -207,7 +240,9 @@ function defineEmailTemplate<V, M extends EmailMessages<M>>(definition: {
     return createTemplate(definition.render, definition.defaultLocale ?? "en", [definition.messages]);
 }
 
-const QUALITY = /^q=(?<q>[\d.]+)$/u;
+/** RFC 9110's qvalue: 0 to 1, at most three decimals. The parameter name is case-insensitive. */
+const QUALITY = /^q=(?<q>0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/iu;
+const QUALITY_PARAMETER = /^q=/iu;
 
 /**
  * Pick the `Accept-Language` entry to render in: the highest-weighted tag whose
@@ -225,9 +260,11 @@ const negotiateLocale = (acceptLanguage: string | null | undefined, locales: Rea
         .split(",")
         .map((entry, index) => {
             const [tag = "", ...parameters] = entry.trim().split(";");
-            const weight = parameters.map((parameter) => QUALITY.exec(parameter.trim())?.groups?.["q"]).find((q) => q !== undefined);
+            const quality = parameters.map((parameter) => parameter.trim()).find((parameter) => QUALITY_PARAMETER.test(parameter));
+            // A weight that is not a valid qvalue ranks nothing rather than everything.
+            const weight = quality === undefined ? "1" : (QUALITY.exec(quality)?.groups?.["q"] ?? "0");
 
-            return { index, q: weight === undefined ? 1 : Number(weight), tag: tag.trim() };
+            return { index, q: Number(weight), tag: tag.trim() };
         })
         .filter(({ q, tag }) => tag !== "" && tag !== "*" && q > 0)
         // Equal weights keep the header's order, which is the client's preference.

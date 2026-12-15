@@ -92,6 +92,61 @@ describe(defineEmailTemplate, () => {
         expect(rendered.text).toContain("Hallo Ada");
     });
 
+    it("lets a regional default beat its language's catalog when asked for by name", async () => {
+        expect.assertions(3);
+
+        const austrian = defineEmailTemplate({
+            defaultLocale: "de-AT",
+            messages: { de: { subject: "Guten Tag" }, "de-AT": { subject: "Servus" }, en: { subject: "Hello" } },
+            render: (_vars: object, { t }) => {
+                return { subject: t("subject"), text: "-" };
+            },
+        });
+
+        await expect(austrian.render({}, { locale: "de-AT" })).resolves.toMatchObject({ locale: "de-at", subject: "Servus" });
+        await expect(austrian.render({})).resolves.toMatchObject({ locale: "de-at", subject: "Servus" });
+        await expect(austrian.render({}, { locale: "de-CH" })).resolves.toMatchObject({ locale: "de", subject: "Guten Tag" });
+    });
+
+    it("tells the template which catalog each string came from", async () => {
+        expect.assertions(1);
+
+        const sourced = defineEmailTemplate({
+            messages: { en: { body: "Hi", subject: "Welcome" } },
+            render: (_vars: object, { locale, localeOf, t }) => {
+                return { subject: t("subject"), text: [locale, localeOf("subject"), localeOf("body")].join(" ") };
+            },
+        }).withMessages({ fr: { subject: "Bienvenue" } });
+
+        await expect(sourced.render({}, { locale: "fr-CA" })).resolves.toMatchObject({ text: "fr fr en" });
+    });
+
+    it("renders the default locale for a tag too long to be one", async () => {
+        expect.assertions(1);
+
+        await expect(welcome.render({ name: "Ada" }, { locale: `de-${"a-".repeat(2000)}x` })).resolves.toMatchObject({ locale: "en", text: "Hi Ada. Bye" });
+    });
+
+    it("accepts translations that differ from an `as const` default catalog", () => {
+        expect.assertions(0);
+
+        const frozen = defineEmailTemplate({
+            messages: { de: { subject: "Willkommen" }, en: { subject: "Welcome" } } as const,
+            render: (_vars: object, { t }) => {
+                return { subject: t("subject"), text: "-" };
+            },
+        });
+
+        frozen.withMessages({ de: { subject: "Hallo" } });
+        defineEmailTemplate({
+            defaultLocale: "de",
+            messages: { de: { subject: "Willkommen" }, en: { subject: "Welcome" } } as const,
+            render: (_vars: object, { t }) => {
+                return { subject: t("subject"), text: "-" };
+            },
+        });
+    });
+
     it("binds variables with with()", async () => {
         expect.assertions(1);
 
@@ -137,6 +192,18 @@ describe(defineEmailTemplate, () => {
             },
         });
 
+        // A key `t` would promise a string for must be in the default catalog.
+        const optional: { body?: string; subject: string } = { subject: "s" };
+        const withOptionalKey = {
+            messages: { en: optional },
+            render: (_vars: object, { t }: { t: (key: "body" | "subject") => string }) => {
+                return { subject: t("body") };
+            },
+        };
+
+        // @ts-expect-error -- `body` is optional in the default catalog
+        defineEmailTemplate(withOptionalKey);
+
         // @ts-expect-error -- `name` is required
         welcome.with({});
         // @ts-expect-error -- not a key of the catalog
@@ -166,5 +233,20 @@ describe(negotiateLocale, () => {
         expect.assertions(1);
 
         expect(negotiateLocale("de;q=0, en;q=0.2", ["de", "en"])).toBe("en");
+    });
+
+    it("reads the weight case-insensitively and ranks an invalid one last", () => {
+        expect.assertions(4);
+
+        expect(negotiateLocale("de;Q=0, en;q=0.8", ["de", "en"])).toBe("en");
+        expect(negotiateLocale("de;Q=0.3, en;q=0.8", ["de", "en"])).toBe("en");
+        expect(negotiateLocale("de;q=2, en;q=0.8", ["de", "en"])).toBe("en");
+        expect(negotiateLocale("de;q=abc, en;q=0.1", ["de", "en"])).toBe("en");
+    });
+
+    it("skips a tag too long to be one", () => {
+        expect.assertions(1);
+
+        expect(negotiateLocale(`de-${"a-".repeat(2000)}x, en;q=0.1`, ["de", "en"])).toBe("en");
     });
 });
