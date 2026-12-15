@@ -355,9 +355,9 @@ local Hyperdrive database from it. Binding validation and reconciliation keep
 using the project's `wrangler.jsonc`, the config you deploy:
 
 ```ts
-export default defineConfig(({ command }) => {
-    // A local-only config for `vite dev`; the build keeps the config you deploy.
-    const configPath = command === "serve" ? "wrangler.local.jsonc" : undefined;
+export default defineConfig(({ command, isPreview }) => {
+    // A local-only config for `vite dev`; the build and `vite preview` keep the config you deploy.
+    const configPath = command === "serve" && !isPreview ? "wrangler.local.jsonc" : undefined;
 
     return {
         plugins: [frameworkPlugin(), cloudflare({ configPath }), lunora({ cloudflare: false, wranglerConfigPath: configPath })],
