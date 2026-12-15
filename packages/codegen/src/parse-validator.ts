@@ -724,6 +724,7 @@ export {
     COLUMN_MODIFIERS,
     METADATA_MODIFIERS,
     PARSE_BEHAVIOR_MODIFIERS,
+    parseFrom,
     parseObjectShape,
     parseValidator,
     REFINEMENT_MODIFIERS,

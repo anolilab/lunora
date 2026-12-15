@@ -6,7 +6,7 @@ import { Node } from "ts-morph";
 
 import declaredOutputWins from "../../declared-output";
 import type { ExposeCacheIR, FunctionIR, ValidatorIR } from "../../ir";
-import { parseValidator, resolveObjectLiteral } from "../../parse-validator";
+import { parseFrom, parseValidator, resolveObjectLiteral } from "../../parse-validator";
 import { sanitizeNamespace } from "../../paths";
 import { defaultExportDeclaration, listLunoraSourceFiles, lunoraRelativePath } from "../ast";
 import { exportNamesByLocalOf, isAddressableExportName } from "../attribution";
@@ -247,9 +247,15 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
 
     const payload = parseValidator(entry.value);
 
+    if (!holdsOpaqueValidator(payload)) {
+        return payload;
+    }
+
     // A validator codegen reads only in part (a helper's return, an unreadable shape) may carry a
-    // `v.sensitive` marker the IR cannot see, so the payload is masked as a whole.
-    return holdsOpaqueValidator(payload) ? { ...payload, sensitive: true } : payload;
+    // `v.sensitive` marker the IR cannot see, so the payload is masked as a whole. Its type comes
+    // from the validator's Standard Schema types, since one rendered from the partial IR would let a
+    // typed call leave out a field the listener refuses; `sourceText` keeps the compiler off it.
+    return { ...parseFrom(entry.value), sensitive: true, sourceText: entry.value.getText() };
 };
 
 /** Whether `path` is its own URL pathname and outside the reserved `/_lunora` prefix (the `defineWebSocket` rule). */
