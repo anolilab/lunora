@@ -242,7 +242,7 @@ describe("index", () => {
             // Lunora is first, so at an equal priority it wins the overlay's stable
             // sort — a user must use a strictly higher priority to outrank it.
             expect(finders[0]).toBe(lunoraSolutionFinder);
-            expect(finders.at(-1)).toMatchObject({ name: "user", priority: 100 });
+            expect(finders.at(-2)).toMatchObject({ name: "user", priority: 100 });
         });
 
         it("defaults forwardedConsoleMethods but lets a partial user object override it", () => {

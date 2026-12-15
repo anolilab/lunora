@@ -34,7 +34,7 @@ import { proxyCheckPlugin } from "./proxy-check-plugin";
 import { remoteBindingsPlugin } from "./remote-bindings-plugin";
 import serviceWorkersPlugin from "./service-workers";
 import { signalDiagnosticsPlugin } from "./signal-diagnostics";
-import { lunoraSolutionFinders, withDocumentationLink } from "./solution-finders";
+import { lunoraDocumentationFinder, lunoraSolutionFinder, withDocumentationLink } from "./solution-finders";
 import { studioPlugin } from "./studio-plugin";
 import type { CloudflarePluginOptions, LunoraPluginOptions, LunoraPlugins, OverlayPluginOptions, ResolvedLunoraPluginOptions } from "./types";
 import { withWorkerStartupHint } from "./worker-startup-hint";
@@ -42,10 +42,11 @@ import { wranglerValidatorPlugin } from "./wrangler-validator-plugin";
 
 /**
  * Resolve the `overlay` toggle into the overlay plugin's options — or `false` to
- * skip it. Lunora's solution finders are **prepended** so they run before the
- * overlay's built-ins; a user's own finders are appended and can still win per
+ * skip it. Lunora's fix finder is **prepended** so it runs before the
+ * overlay's built-ins; a user's own finders follow and can still win per
  * error via a strictly higher `priority` (equal priority keeps Lunora first,
- * since the overlay sorts stably). Lunora also forwards both `error` AND `warn`
+ * since the overlay sorts stably). Lunora's docs-only finder goes last, so a
+ * user's finder wins even a tie with it. Lunora also forwards both `error` AND `warn`
  * console calls by default (the overlay's own default is `["error"]` only) so
  * Lunora's branded `warn` advisories surface in the browser too — the user can
  * override `forwardedConsoleMethods`.
@@ -63,7 +64,11 @@ const resolveOverlayOption = (overlay: LunoraPluginOptions["overlay"]): false | 
         // After the spread + nullish-coalesce so an explicit `undefined` from the
         // user doesn't erase Lunora's default (the spread would otherwise win).
         forwardedConsoleMethods: userOverlay.forwardedConsoleMethods ?? ["error", "warn"],
-        solutionFinders: [...lunoraSolutionFinders, ...(userOverlay.solutionFinders ?? []).map((finder) => withDocumentationLink(finder))],
+        solutionFinders: [
+            lunoraSolutionFinder,
+            ...(userOverlay.solutionFinders ?? []).map((finder) => withDocumentationLink(finder)),
+            lunoraDocumentationFinder,
+        ],
     };
 };
 

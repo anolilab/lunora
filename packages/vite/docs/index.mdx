@@ -187,7 +187,7 @@ Options forwarded to `@visulima/vite-overlay`. Passed as the `overlay` option. L
 
 **Type:** `SolutionFinder` and `ReadonlyArray<SolutionFinder>`
 
-The solution finders that cover the failures listed in [Error overlay](#error-overlay). `lunoraSolutionFinder` is the fix finder with priority `100`. `lunoraSolutionFinders` is the array the plugin registers: that finder plus a lowest-priority one that shows a Lunora error's docs link alone when no finder has a fix.
+The solution finders that cover the failures listed in [Error overlay](#error-overlay). `lunoraSolutionFinder` is the fix finder with priority `100`. `lunoraSolutionFinders` holds that finder plus a lowest-priority one that shows a Lunora error's docs link alone when no finder has a fix. The plugin registers the docs-only finder after your own, so your finders win even a tie with it.
 
 ### `SolutionFinder` and `Solution`
 

@@ -369,6 +369,23 @@ describe("lunoraSolutionFinder docs link", () => {
         expect(solution?.body).toBe("use .first()\n\n**Docs:** <https://lunora.sh/docs/errors#not_unique>");
     });
 
+    it("leaves a user's lowest-priority fix in place of a docs-only answer", async () => {
+        expect.assertions(2);
+
+        for (const priority of [Number.MIN_SAFE_INTEGER, Number.NEGATIVE_INFINITY]) {
+            const custom: SolutionFinder = { handle: () => Promise.resolve({ body: "use .first()" }), name: "custom", priority };
+            const resolved = resolveOverlayOption({ solutionFinders: [custom] });
+            const harness = createOverlayHarness(resolved === false ? [] : resolved.solutionFinders);
+
+            harness.throwError(harness.newClient(), SHARED, { docsUrl: "https://lunora.sh/docs/errors#not_unique" });
+
+            // eslint-disable-next-line no-await-in-loop -- each priority gets its own harness, settled before the next
+            const [solution] = await harness.settle();
+
+            expect(solution?.body).toBe("use .first()\n\n**Docs:** <https://lunora.sh/docs/errors#not_unique>");
+        }
+    });
+
     it("keeps a class-based user finder's prototype priority, so it still outranks Lunora's fix", async () => {
         expect.assertions(2);
 
@@ -400,7 +417,7 @@ describe("lunoraSolutionFinder docs link", () => {
 
         const [solution] = await harness.settle();
 
-        expect(finders.at(-1)).toMatchObject({ name: "custom", priority: 200 });
+        expect(finders.at(-2)).toMatchObject({ name: "custom", priority: 200 });
         expect(solution?.body).toBe("custom fix");
     });
 

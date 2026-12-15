@@ -88,8 +88,9 @@ const lunoraSolutionFinder: SolutionFinder = withDocumentationLink({
 });
 
 /**
- * Shows a Lunora error's docs link alone when no finder has a fix for it. Lowest priority,
- * because the overlay stops at the first answer and a link must not hide an actionable hint.
+ * Shows a Lunora error's docs link alone when no finder has a fix for it. Lowest possible
+ * priority, and registered after a user's finders so it also loses their ties: the overlay stops
+ * at the first answer and a link must not hide an actionable hint.
  */
 const lunoraDocumentationFinder: SolutionFinder = {
     handle: (error: NormalizedError): Promise<Solution | undefined> => {
@@ -98,11 +99,11 @@ const lunoraDocumentationFinder: SolutionFinder = {
         return Promise.resolve(documentationUrl === undefined ? undefined : { body: `**Docs:** <${documentationUrl}>` });
     },
     name: "lunora-docs",
-    priority: Number.MIN_SAFE_INTEGER,
+    priority: Number.NEGATIVE_INFINITY,
 };
 
 /** The finders Lunora injects into the overlay by default. */
 const lunoraSolutionFinders: ReadonlyArray<SolutionFinder> = [lunoraSolutionFinder, lunoraDocumentationFinder];
 
 export type { Solution, SolutionFinder };
-export { lunoraSolutionFinder, lunoraSolutionFinders, withDocumentationLink };
+export { lunoraDocumentationFinder, lunoraSolutionFinder, lunoraSolutionFinders, withDocumentationLink };
