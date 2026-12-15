@@ -86,6 +86,36 @@ describe("app-events fixture", () => {
         expect(() => generate(workdir)).toThrow(/@lunora\/scheduler/u);
     }, 300_000);
 
+    it("leaves a lunora/events.ts that codegen.exclude matches unwired", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(join(workdir, "lunora.config.ts"), `export default { codegen: { exclude: ["events.ts"] } };\n`);
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/server": "*" }, name: "app-events" }));
+        unlinkSync(join(workdir, "lunora", "welcome.ts"));
+
+        const { server, shard } = generate(workdir);
+
+        expect(shard).not.toContain("LUNORA_EVENT_LISTENERS");
+        expect(server).not.toContain("defineListener");
+    }, 300_000);
+
+    it("leaves a lunora/events.ts with no default export unwired", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(join(workdir, "lunora", "events.ts"), "export const auditTrail = [] as string[];\n");
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/server": "*" }, name: "app-events" }));
+        unlinkSync(join(workdir, "lunora", "welcome.ts"));
+
+        const { server, shard } = generate(workdir);
+
+        expect(shard).not.toContain("LUNORA_EVENT_LISTENERS");
+        expect(server).not.toContain("defineListener");
+    }, 300_000);
+
     it("refuses a listener when lunora/events.ts is missing", () => {
         expect.assertions(1);
 

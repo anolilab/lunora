@@ -1,6 +1,3 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-
 import { LunoraError } from "@lunora/errors";
 
 import type { FunctionIR } from "../ir";
@@ -12,11 +9,11 @@ import { sanitizeNamespace } from "../paths";
  * key the scheduler dispatches. Functions arrive sorted, so each event's
  * listeners keep a stable order.
  *
- * A listener with no `lunora/events.ts` is refused rather than emitted: its
- * event could only have come from a catalog codegen never wires, so no emit
+ * A listener with no declared `lunora/events.ts` is refused rather than emitted:
+ * its event could only have come from a catalog codegen never wires, so no emit
  * would ever reach it.
  */
-const collectEventListeners = (functions: ReadonlyArray<FunctionIR>, lunoraDirectory: string): Record<string, string[]> => {
+const collectEventListeners = (functions: ReadonlyArray<FunctionIR>, declaresEvents: boolean): Record<string, string[]> => {
     // A Map, so an event named like an Object.prototype member (`constructor`) starts empty.
     const listeners = new Map<string, string[]>();
 
@@ -25,10 +22,10 @@ const collectEventListeners = (functions: ReadonlyArray<FunctionIR>, lunoraDirec
             continue;
         }
 
-        if (!existsSync(join(lunoraDirectory, "events.ts"))) {
+        if (!declaresEvents) {
             throw new LunoraError(
                 "LISTENER_EVENT_UNRESOLVED",
-                `${definition.filePath}:${definition.exportName} listens to "${definition.listener.event}", but lunora/events.ts does not exist. Declare the event there with defineEvents.`,
+                `${definition.filePath}:${definition.exportName} listens to "${definition.listener.event}", but lunora/events.ts does not exist, has no default export, or is matched by codegen.exclude. Declare the event there with \`export default defineEvents({ … })\`.`,
             );
         }
 

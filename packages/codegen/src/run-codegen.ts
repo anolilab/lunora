@@ -447,6 +447,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         containers,
         crons,
         dataModelContent,
+        declaresEvents,
         dependencies,
         entryCronTriggers,
         workerEntryCrons,
@@ -737,7 +738,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     // client-side data with no host dependency, so a user module importing `_generated/live.ts` keeps resolving. Only the shard's
     // publish check and `ctx.live` follow the verdict (`liveStreams` below).
     const liveStreams = discoverLiveStreams(project, lunoraDirectory);
-    const eventListeners = collectEventListeners(functions, lunoraDirectory);
+    const eventListeners = collectEventListeners(functions, declaresEvents);
     const shardContent = emitShard({
         // `_generated/shard.ts` is committed, and this finding is a fact about
         // the machine codegen ran on rather than about the app — regenerating

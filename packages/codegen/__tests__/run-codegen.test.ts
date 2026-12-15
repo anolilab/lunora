@@ -1203,6 +1203,25 @@ export default defineFlags({ provider: (env) => env.PROVIDER, identify: (auth) =
             expect(result.generated.server).toContain('readonly flags: import("@lunora/flags").LunoraFlags;');
         });
 
+        it("does not wire ctx.flags or ctx.notify when codegen.exclude matches their modules", () => {
+            expect.assertions(3);
+
+            writeFileSync(
+                join(workdir, "lunora", "flags.ts"),
+                `import { defineFlags } from "@lunora/flags";
+export default defineFlags({ provider: (env) => env.PROVIDER, identify: (auth) => auth.userId ?? undefined });
+`,
+                "utf8",
+            );
+            writeFileSync(join(workdir, "lunora.config.ts"), `export default { codegen: { exclude: ["flags.ts", "notify.ts"] } };\n`, "utf8");
+
+            const result = runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] });
+
+            expect(result.generated.shard).not.toContain("@lunora/flags");
+            expect(result.generated.shard).not.toContain("createNotify");
+            expect(result.generated.server).not.toContain("LunoraNotify");
+        });
+
         it("routes ctx.flags imports through the lunorash umbrella when the project depends on `lunorash`", () => {
             expect.assertions(4);
 

@@ -30,7 +30,6 @@
  * especially on a table removal, where `Doc_x` disappears while every file
  * referencing it stays.
  */
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
@@ -40,6 +39,7 @@ import { assertRequiredPackages } from "./assert-required-packages";
 import type { CapabilityKey } from "./capabilities";
 import { usedCapabilities } from "./capabilities";
 import { discoverAgents } from "./discover/agents";
+import { declaresRootModule, defaultExportExpression } from "./discover/ast";
 import type { AuthClaim } from "./discover/auth-claims";
 import discoverAuthClaims from "./discover/auth-claims";
 import { discoverCloudflareModuleImports } from "./discover/cloudflare-modules";
@@ -156,6 +156,9 @@ interface DeclarationSurface {
     dataModelContent: string;
     /** Declared dependency names, or `undefined` when the manifest is absent/unreadable. */
     declaredDependencies: ReadonlySet<string> | undefined;
+    /** `lunora/events.ts` exists, default-exports a catalog and is not excluded, whatever the target's verdict. */
+    declaresEvents: boolean;
+
     /** The same names with the absent case flattened to an empty set. */
     dependencies: ReadonlySet<string>;
 
@@ -166,6 +169,7 @@ interface DeclarationSurface {
      * reach wrangler's `triggers.crons`.
      */
     entryCronTriggers: ReadonlyArray<string>;
+
     env: EnvIR | undefined;
 
     /**
@@ -265,7 +269,12 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     assertNoWorkflowAgentCollision(workflows, agents);
 
     const containers = discoverContainers(project, lunoraDirectory);
-    const declaresEvents = existsSync(join(lunoraDirectory, "events.ts"));
+    const eventsFile = join(lunoraDirectory, "events.ts");
+    // A module that only shares the name (plain functions, no default export) is no catalog: the
+    // shard imports the default export, so wiring it would ask for a scheduler and a missing import.
+    const declaresEvents =
+        declaresRootModule(lunoraDirectory, "events.ts") &&
+        defaultExportExpression(project.getSourceFile(eventsFile) ?? project.addSourceFileAtPath(eventsFile)) !== undefined;
     const storageRulesMetadata = discoverStorageRulesMetadata(project, lunoraDirectory);
 
     // Crons are discovered here, beside the workflows and agents they resolve
@@ -407,8 +416,8 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         usage: featureUsage,
     });
 
-    const hasFlags = existsSync(join(lunoraDirectory, "flags.ts"));
-    const hasNotify = existsSync(join(lunoraDirectory, "notify.ts"));
+    const hasFlags = declaresRootModule(lunoraDirectory, "flags.ts");
+    const hasNotify = declaresRootModule(lunoraDirectory, "notify.ts");
 
     return {
         agents,
@@ -421,6 +430,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         entryCronTriggers,
         workerEntryCrons,
         env,
+        declaresEvents,
         featureUsage,
         hasEvents,
         hasFlags,

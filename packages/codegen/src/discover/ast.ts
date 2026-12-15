@@ -1,5 +1,5 @@
 import type { Stats } from "node:fs";
-import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 
 import { matcher } from "@visulima/fs";
@@ -138,6 +138,15 @@ const configuredExcludes = (lunoraDirectory: string): ((relativePath: string) =>
 
     return isExcluded;
 };
+
+/**
+ * Whether the project declares the root module `lunora/<fileName>` (`events.ts`, `flags.ts`,
+ * `notify.ts`): present and not matched by `codegen.exclude`. The generated code imports such a
+ * module's default export, so an excluded one must not be wired, or the build imports a file
+ * the project asked codegen to ignore.
+ */
+const declaresRootModule = (lunoraDirectory: string, fileName: string): boolean =>
+    existsSync(join(lunoraDirectory, fileName)) && !configuredExcludes(lunoraDirectory)(fileName);
 
 /**
  * The top-level `lunora/schema.ts` ONLY — `discoverSchema` loads that one
@@ -1048,6 +1057,7 @@ export {
     collectNodeRows,
     collectSecurityCallRows,
     declarationLineOf,
+    declaresRootModule,
     defaultExportExpression,
     descendantsOfKind,
     findObjectProperty,
