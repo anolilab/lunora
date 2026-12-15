@@ -58,7 +58,7 @@ interface EmittedBindingManifest extends BindingManifest {
     secrets: ReadonlyArray<string>;
 }
 
-/** The names the deploy gate requires on the target, so the manifest and the gate cannot disagree about what a Worker needs. */
+/** The declared names the deploy gate requires (not the ones only a local `.dev.vars` adds), so the manifest and the gate agree on what a Worker needs. */
 const requiredSecretNames = async (projectRoot: string): Promise<string[]> => {
     const { fromApp, fromPackages, suppliedByVars } = await resolveRequiredSecretKeys(projectRoot, undefined, undefined, true);
 

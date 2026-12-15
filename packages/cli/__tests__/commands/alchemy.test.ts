@@ -107,6 +107,15 @@ describe("lunora alchemy init", () => {
         expect(lines.infos.join("\n")).not.toContain("pasted into wrangler.jsonc");
     });
 
+    it("does not fail after writing the program when d1_databases is not an array", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ d1_databases: "oops", name: "app" }), "utf8");
+
+        expect(runAlchemyInit({ cwd: root, logger, resourcesOnly: true }).code).toBe(0);
+        expect(existsSync(join(root, "alchemy.run.ts"))).toBe(true);
+    });
+
     it("refuses to replace an existing program without --force", () => {
         expect.assertions(4);
 

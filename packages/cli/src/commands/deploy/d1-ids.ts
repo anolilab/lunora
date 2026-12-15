@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { applyModify, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import type { Logger } from "../../util/logger";
-import { D1_ID_VARIABLE_PREFIX, d1IdVariable, isUnfinishedD1Id, suppliedD1Id } from "../doctor/fix";
+import { D1_ID_VARIABLE_PREFIX, d1IdFromEnvironment, d1IdVariable, isUnfinishedD1Id, suppliedD1Id } from "../doctor/fix";
 import type { PreDeployCommand } from "./checks";
 import { generatedConfigPath, sharedVariable } from "./hyperdrive";
 
@@ -22,8 +22,7 @@ interface D1Wrangler {
 interface ApplyD1IdsOptions {
     /**
      * Set when this run's client build made the generated copy a framework build points wrangler at, which wrangler deploys instead of
-     * the source. Only then is it known to be resolved for `wranglerEnvironment`: one a build left earlier says nothing about the
-     * environment it was made for, so it is not written.
+     * the source. It vouches for a copy that records no environment; a copy that records one is judged by that record alone.
      */
     clientBuilt?: boolean;
     /** The command that is running, for the wording of a refusal. */
@@ -119,39 +118,55 @@ const describeEnvironment = (name: string | undefined): string => (name === unde
 
 /**
  * The copy a framework build points wrangler at is resolved for the one environment it was built for, so its array is the top-level
- * one. It is written when this run's build made it, or when it records the environment being deployed. Never on the strength of the
- * shell's `CLOUDFLARE_ENV`, which says nothing about a copy an earlier build left.
+ * one. It is written when it records the environment being deployed, or, with no record, when this run's build made it. Never on the
+ * strength of the shell's `CLOUDFLARE_ENV`, and never over a record that names another environment: wrangler refuses that copy
+ * whatever built it, so writing there would only leave the other stage's database in it.
+ * Returns the error that blocks the run: the copy wrangler deploys exists and could not take the ids.
  */
-const writeIdsIntoGenerated = (configPath: string, options: ApplyD1IdsOptions, environment: NodeJS.ProcessEnv): void => {
+const writeIdsIntoGenerated = (configPath: string, options: ApplyD1IdsOptions, environment: NodeJS.ProcessEnv): string | undefined => {
     const generatedPath = generatedConfigPath(configPath);
 
     if (generatedPath === undefined || generatedPath === configPath) {
-        return;
+        return undefined;
     }
 
     try {
         const built = environmentOfCopy(generatedPath);
 
-        if (options.clientBuilt !== true && !(built.known && built.environment === options.wranglerEnvironment)) {
+        if (built.known ? built.environment !== options.wranglerEnvironment : options.clientBuilt !== true) {
             options.logger.warn(
-                `the build output ${generatedPath} was not made by this run and ${built.known ? `was built for ${describeEnvironment(built.environment)}, not ${describeEnvironment(options.wranglerEnvironment)}` : "does not say which environment it was built for"}, so the D1 ids were not written there. Build with CLOUDFLARE_ENV set to the environment you deploy, then deploy again.`,
+                `the build output ${generatedPath} ${built.known ? `was built for ${describeEnvironment(built.environment)}, not ${describeEnvironment(options.wranglerEnvironment)}` : "was not made by this run and does not say which environment it was built for"}, so the D1 ids were not written there. Build with CLOUDFLARE_ENV set to the environment you deploy, then deploy again.`,
             );
 
-            return;
+            return undefined;
         }
 
         writeIdsInto(generatedPath, undefined, options, environment);
+
+        return undefined;
     } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+
         // A redirect left behind by a build whose output is gone: wrangler has nothing to deploy from it, and says so itself.
-        options.logger.warn(
-            `the build output ${generatedPath} could not be updated with the D1 ids: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+            options.logger.warn(`the build output ${generatedPath} could not be updated with the D1 ids: ${reason}`);
+
+            return undefined;
+        }
+
+        // A copy that is there but cannot take the ids would be deployed with the ones it has: another stage's database.
+        const message = `${options.command} blocked: the build output ${generatedPath} could not be updated with the D1 ids, so wrangler would deploy the ids it holds: ${reason}`;
+
+        options.logger.error(message);
+
+        return message;
     }
 };
 
 /**
  * Write the ids the environment supplies into the config being deployed, so the guard that follows and wrangler both see them.
- * A binding with no variable is left alone. Returns the error that blocks the run: two bindings that would read one variable.
+ * A binding with no variable is left alone. Returns the error that blocks the run: two bindings that would read one variable,
+ * or a copy wrangler deploys that cannot take the ids.
  */
 const applySuppliedD1Ids = (options: ApplyD1IdsOptions): string | undefined => {
     const environment = options.environment ?? process.env;
@@ -164,6 +179,18 @@ const applySuppliedD1Ids = (options: ApplyD1IdsOptions): string | undefined => {
 
     const scope = options.wranglerEnvironment;
     const bindings = entriesIn(scope === undefined ? parsed.d1_databases : parsed.env?.[scope]?.d1_databases).map(({ binding }) => binding);
+    // A value that is no UUID is a typo, not a database: refused, since ignoring it would deploy the id the config has, or writing it
+    // would replace a working one. The value is not echoed, as it may be a credential pasted into the wrong variable.
+    const malformed = bindings.filter((binding) => d1IdFromEnvironment(environment, binding) !== undefined && suppliedD1Id(environment, binding) === undefined);
+
+    if (malformed.length > 0) {
+        const message = `${options.command} blocked: ${malformed.map((binding) => d1IdVariable(binding)).join(", ")} ${malformed.length === 1 ? "is" : "are"} not a D1 database id (a UUID like 0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e). Fix or unset ${malformed.length === 1 ? "it" : "them"}.`;
+
+        options.logger.error(message);
+
+        return message;
+    }
+
     // Only bindings an id is supplied for: two that share a variable nobody set each keep the id the config gives them.
     const collision = sharedVariable(
         bindings.filter((binding) => suppliedD1Id(environment, binding) !== undefined),
@@ -188,9 +215,7 @@ const applySuppliedD1Ids = (options: ApplyD1IdsOptions): string | undefined => {
         options.logger.info(`D1 binding "${binding}": database_id set from ${d1IdVariable(binding)}`);
     }
 
-    writeIdsIntoGenerated(configPath, options, environment);
-
-    return undefined;
+    return writeIdsIntoGenerated(configPath, options, environment);
 };
 
 export default applySuppliedD1Ids;

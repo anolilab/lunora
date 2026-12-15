@@ -52,9 +52,12 @@ describe("lunora prepare", () => {
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-cli-prepare-"));
         cpSync(join(fixtureRoot, "lunora"), join(workdir, "lunora"), { recursive: true });
+        // A shell that exports a database id must not change what these tests see.
+        vi.stubEnv("LUNORA_D1_ID_DB", "");
     });
 
     afterEach(() => {
+        vi.unstubAllEnvs();
         rmSync(workdir, { force: true, recursive: true });
     });
 

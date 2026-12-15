@@ -103,9 +103,13 @@ describe("runDoctor", () => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-cli-doctor-"));
         savedToken = process.env.LUNORA_ADMIN_TOKEN;
         delete process.env.LUNORA_ADMIN_TOKEN;
+        // A shell that exports a database id must not change what these tests see.
+        vi.stubEnv("LUNORA_D1_ID_DB", "");
+        vi.stubEnv("LUNORA_D1_ID_MY_DB", "");
     });
 
     afterEach(() => {
+        vi.unstubAllEnvs();
         rmSync(workdir, { force: true, recursive: true });
 
         if (savedToken === undefined) {

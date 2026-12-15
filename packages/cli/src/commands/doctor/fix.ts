@@ -52,14 +52,27 @@ const NON_VARIABLE_CHARACTER = /[^A-Za-z0-9]/gu;
 /** The environment variable that supplies one D1 binding's `database_id`: `DB` reads `LUNORA_D1_ID_DB`, `my-db` reads `LUNORA_D1_ID_MY_DB`. */
 const d1IdVariable = (binding: string): string => `${D1_ID_VARIABLE_PREFIX}${binding.replaceAll(NON_VARIABLE_CHARACTER, "_").toUpperCase()}`;
 
+/** A D1 `database_id`: Cloudflare issues UUIDs, so anything else is a mistake and no database. */
+const D1_DATABASE_ID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu;
+
 /**
- * The `database_id` the environment supplies for `binding`, or `undefined` when its variable is unset, blank or itself a
- * stand-in. A stand-in must not count as supplied, or it would be written over the placeholder and pass the gate.
+ * What the environment holds for `binding`'s variable, or `undefined` when it is unset, blank or itself a stand-in. A stand-in
+ * is an unfinished value, not an id: written over the placeholder it would pass the gate.
  */
-const suppliedD1Id = (environment: NodeJS.ProcessEnv, binding: string): string | undefined => {
+const d1IdFromEnvironment = (environment: NodeJS.ProcessEnv, binding: string): string | undefined => {
     const value = environment[d1IdVariable(binding)]?.trim();
 
     return value === undefined || isUnfinishedD1Id(value) ? undefined : value;
+};
+
+/**
+ * The `database_id` the environment supplies for `binding`: {@link d1IdFromEnvironment} when it is a UUID. Anything else is not
+ * supplied, so a mistyped value is never written over the id a config already has.
+ */
+const suppliedD1Id = (environment: NodeJS.ProcessEnv, binding: string): string | undefined => {
+    const value = d1IdFromEnvironment(environment, binding);
+
+    return value !== undefined && D1_DATABASE_ID.test(value) ? value : undefined;
 };
 
 const LINE_BREAK = /\r?\n/u;
@@ -102,6 +115,8 @@ interface D1Placeholder {
     name: string | undefined;
     /** Where the `database_id` sits in the config: the top level, or an `env` block's own array. */
     path: ReadonlyArray<string | number>;
+    /** Another binding in the same array reads the same variable, whatever its `database_id` holds. */
+    sharesVariableInScope: boolean;
 }
 
 const defaultRunner = async (args: ReadonlyArray<string>, cwd: string, environment?: string): Promise<WranglerRunnerResult> => {
@@ -162,6 +177,11 @@ const listD1Databases = async (runner: WranglerRunner, cwd: string, environment:
 /** The placeholder entries of one `d1_databases` array, with the path that reaches it from the document root. */
 const placeholdersInScope = (databasesValue: unknown, prefix: ReadonlyArray<string>, environment: string | undefined): D1Placeholder[] => {
     const databases = Array.isArray(databasesValue) ? databasesValue : [];
+    const variables = databases.map((entry) => {
+        const named = (entry as { binding?: unknown } | null)?.binding;
+
+        return typeof named === "string" && named !== "" ? d1IdVariable(named) : undefined;
+    });
 
     return databases.flatMap((entry, index): D1Placeholder[] => {
         if (entry === null || typeof entry !== "object") {
@@ -175,12 +195,15 @@ const placeholdersInScope = (databasesValue: unknown, prefix: ReadonlyArray<stri
             return [];
         }
 
+        const binding = typeof database.binding === "string" && database.binding !== "" ? database.binding : "<unnamed>";
+
         return [
             {
-                binding: typeof database.binding === "string" && database.binding !== "" ? database.binding : "<unnamed>",
+                binding,
                 environment,
                 path: [...prefix, "d1_databases", index],
                 name: typeof database.database_name === "string" && database.database_name !== "" ? database.database_name : undefined,
+                sharesVariableInScope: variables.filter((variable) => variable === d1IdVariable(binding)).length > 1,
             },
         ];
     });
@@ -280,10 +303,14 @@ const fixD1Placeholders = async (options: DoctorFixOptions, result: DoctorFixRes
         const supplied = celld ? undefined : suppliedD1Id(process.env, placeholder.binding);
 
         // One variable names one database, so it cannot fill two placeholders: the same binding in the top level and an environment or
-        // in two environments, or two bindings whose names differ only in punctuation (`deploy` refuses those too).
-        if (supplied !== undefined && placeholders.filter(({ binding }) => d1IdVariable(binding) === d1IdVariable(placeholder.binding)).length > 1) {
+        // in two environments, or a binding whose name differs from another in the same array only in punctuation, whether or not that
+        // one is finished (`deploy` refuses those too, once the variable is set).
+        if (
+            supplied !== undefined &&
+            (placeholder.sharesVariableInScope || placeholders.filter(({ binding }) => d1IdVariable(binding) === d1IdVariable(placeholder.binding)).length > 1)
+        ) {
             result.skipped.push(
-                `D1 "${placeholder.binding}" shares ${d1IdVariable(placeholder.binding)} with another placeholder (the same binding in another environment, or a binding whose name differs only in punctuation), and one variable names a single database, so it is not written. Run \`lunora deploy --env <name>\` with it set, which fills only that environment, or set each database_id yourself.`,
+                `D1 "${placeholder.binding}" shares ${d1IdVariable(placeholder.binding)} with another binding (the same binding in another environment, or a binding whose name differs only in punctuation), and one variable names a single database, so it is not written. Run \`lunora deploy --env <name>\` with it set, which fills only that environment, or set each database_id yourself.`,
             );
 
             continue;
@@ -482,5 +509,5 @@ const applyDoctorFixes = async (options: DoctorFixOptions): Promise<DoctorFixRes
     return result;
 };
 
-export { applyDoctorFixes, D1_ID_VARIABLE_PREFIX, d1IdVariable, isD1PlaceholderId, isUnfinishedD1Id, suppliedD1Id };
+export { applyDoctorFixes, D1_ID_VARIABLE_PREFIX, d1IdFromEnvironment, d1IdVariable, isD1PlaceholderId, isUnfinishedD1Id, suppliedD1Id };
 export type { DoctorFixOptions, DoctorFixResult };

@@ -347,9 +347,11 @@ The document is the contract an infrastructure program reads, so its shape is pi
 }
 ```
 
-`secrets` is the set `lunora deploy` asks for before it ships: the secrets the packages the app uses read, plus the
-config's `secrets.required`, without a name the config already sets in `vars`. A name that only a local `.dev.vars`
-mentions is not in it, because CI has no such file and the document would differ by machine. Values never appear. New
+`secrets` is the declared part of what `lunora deploy` asks for before it ships: the secrets the packages the app uses
+read, plus the config's `secrets.required`, without a plain (non-credential) name the config already sets in `vars`; a
+credential such as `LUNORA_ADMIN_TOKEN` in `vars` is still listed. A name that only a local `.dev.vars` mentions is not
+in it, because CI has no such file and the document would differ by machine, so a deploy from a checkout with one can
+ask for more. Add the name to `secrets.required` to have it listed. Values never appear. New
 keys are additive; `version` changes only when an existing key changes meaning.
 
 The manifest is a pure function of the project, so this answers without starting

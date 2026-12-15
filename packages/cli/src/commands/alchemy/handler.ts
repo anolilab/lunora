@@ -57,8 +57,10 @@ const readProjectConfig = (cwd: string, resourcesOnly: boolean): { config: Wrang
 
 /** Where the ids Alchemy returns go: each D1 id into its variable, and any other id (a KV namespace's) into wrangler.jsonc. */
 const resourceIdHint = (config: WranglerConfigShape): string => {
-    const variables = (config.d1_databases ?? []).flatMap((database) =>
-        typeof database.binding === "string" && database.binding !== "" ? [d1IdVariable(database.binding)] : [],
+    // Read after the program is written, from a file nobody validated: a malformed `d1_databases` must not fail the run that wrote it.
+    const declared: unknown = config.d1_databases;
+    const variables = (Array.isArray(declared) ? (declared as ({ binding?: unknown } | null)[]) : []).flatMap((database) =>
+        typeof database?.binding === "string" && database.binding !== "" ? [d1IdVariable(database.binding)] : [],
     );
 
     return variables.length === 0

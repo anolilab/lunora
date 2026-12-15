@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -278,6 +278,53 @@ describe("d1 database_id supplied through the environment", () => {
         expect(error).toBeUndefined();
         expect(idsOf(config)).toStrictEqual([FIRST]);
         expect(warns.some((message) => message.includes("could not be updated"))).toBe(true);
+    });
+
+    it("refuses when the copy wrangler deploys exists but cannot take the ids, rather than ship the ones it holds", () => {
+        expect.assertions(3);
+
+        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
+
+        const copy = leaveGeneratedCopy();
+
+        chmodSync(copy, 0o444);
+
+        const { errors, logger } = recorder();
+        const error = applySuppliedD1Ids({ clientBuilt: true, command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
+
+        expect(error).toMatch(/^deploy blocked: the build output .*could not be updated with the D1 ids/u);
+        expect(errors).toStrictEqual([error]);
+        expect(idsOf(copy)).toStrictEqual([PLACEHOLDER]);
+    });
+
+    it("does not write a copy that records another environment, even when this run's build ran", () => {
+        expect.assertions(3);
+
+        write({ d1_databases: [{ binding: "DB", database_id: PLACEHOLDER, database_name: "app" }] });
+
+        // A build step that only updates assets leaves the redirect of the stage built before it.
+        const copy = leaveGeneratedCopy({ definedEnvironments: ["staging"], targetEnvironment: "staging" });
+        const { logger, warns } = recorder();
+
+        applySuppliedD1Ids({ clientBuilt: true, command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: FIRST }, logger });
+
+        expect(idsOf(copy)).toStrictEqual([PLACEHOLDER]);
+        expect(warns).toHaveLength(1);
+        expect(warns[0]).toContain('was built for "staging", not the default environment');
+    });
+
+    it("refuses a value that is not a UUID instead of writing it over the id the config has, without echoing it", () => {
+        expect.assertions(4);
+
+        write({ d1_databases: [{ binding: "DB", database_id: FIRST, database_name: "app" }] });
+
+        const { errors, logger } = recorder();
+        const error = applySuppliedD1Ids({ command: "deploy", cwd: root, environment: { LUNORA_D1_ID_DB: "sk-secret-typo" }, logger });
+
+        expect(error).toMatch(/^deploy blocked: LUNORA_D1_ID_DB is not a D1 database id/u);
+        expect(errors).toStrictEqual([error]);
+        expect(error).not.toContain("sk-secret-typo");
+        expect(idsOf(config)).toStrictEqual([FIRST]);
     });
 
     it("lets two bindings that would share a variable keep their own ids while nothing supplies it", () => {

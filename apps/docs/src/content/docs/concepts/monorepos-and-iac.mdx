@@ -277,11 +277,13 @@ same document without building anything. Five things worth knowing:
 - **Every binding is listed, including the ones Lunora cannot provision.** A KV
   namespace id, a Hyperdrive id, a Vectorize index: Lunora warns about these and
   never writes them, which makes them exactly the ones your program has to create.
-- **`secrets` is the set `lunora deploy` asks for.** The secrets the packages the
-  app uses read, plus the config's `secrets.required`, minus any name the config
-  already sets in `vars`. Names only: your program creates the secret, Lunora never
-  prints a value. A secret that only a local `.dev.vars` mentions is left out, since
-  CI has no such file.
+- **`secrets` is the declared part of what `lunora deploy` asks for.** The secrets
+  the packages the app uses read, plus the config's `secrets.required`, minus any
+  plain (non-credential) name the config already sets in `vars`; a credential such
+  as `LUNORA_ADMIN_TOKEN` in `vars` is still listed. Names only: your program
+  creates the secret, Lunora never prints a value. A secret that only a local
+  `.dev.vars` mentions is left out, since CI has no such file, so a deploy from a
+  checkout with one can ask for more. Add the name to `secrets.required` to list it.
 - **`vars` contributes names only.** The file is committed and read by CI, and a
   var can hold something you would rather not publish.
 - **`unknown` is the honest escape hatch.** A wrangler section this version does
