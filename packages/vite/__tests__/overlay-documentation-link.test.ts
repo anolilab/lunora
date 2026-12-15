@@ -5,6 +5,7 @@ import errorOverlayPlugin from "@visulima/vite-overlay";
 import type { HtmlTagDescriptor, Plugin, ResolvedConfig, ViteDevServer, WebSocketClient } from "vite";
 import { describe, expect, it, vi } from "vitest";
 
+import { resolveOverlayOption } from "../src/index";
 import {
     OVERLAY_DOCS_EVENT,
     OVERLAY_ERROR_EVENT,
@@ -350,6 +351,20 @@ describe("lunoraSolutionFinder docs link", () => {
         const [solution] = await harness.settle();
 
         expect(solution?.body).toBe("use .first()");
+    });
+
+    it("appends the docs link under the fix of a user's finder that outranks Lunora's", async () => {
+        expect.assertions(1);
+
+        const custom: SolutionFinder = { handle: () => Promise.resolve({ body: "use .first()" }), name: "custom", priority: 200 };
+        const resolved = resolveOverlayOption({ solutionFinders: [custom] });
+        const harness = createOverlayHarness(resolved === false ? [] : resolved.solutionFinders);
+
+        harness.throwError(harness.newClient(), SHARED, { docsUrl: "https://lunora.sh/docs/errors#not_unique" });
+
+        const [solution] = await harness.settle();
+
+        expect(solution?.body).toBe("use .first()\n\n**Docs:** <https://lunora.sh/docs/errors#not_unique>");
     });
 
     it("appends the docs link under a matched codegen solution", async () => {

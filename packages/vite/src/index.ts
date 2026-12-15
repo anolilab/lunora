@@ -34,7 +34,7 @@ import { proxyCheckPlugin } from "./proxy-check-plugin";
 import { remoteBindingsPlugin } from "./remote-bindings-plugin";
 import serviceWorkersPlugin from "./service-workers";
 import { signalDiagnosticsPlugin } from "./signal-diagnostics";
-import { lunoraSolutionFinders } from "./solution-finders";
+import { lunoraSolutionFinders, withDocumentationLink } from "./solution-finders";
 import { studioPlugin } from "./studio-plugin";
 import type { CloudflarePluginOptions, LunoraPluginOptions, LunoraPlugins, OverlayPluginOptions, ResolvedLunoraPluginOptions } from "./types";
 import { withWorkerStartupHint } from "./worker-startup-hint";
@@ -63,7 +63,7 @@ const resolveOverlayOption = (overlay: LunoraPluginOptions["overlay"]): false | 
         // After the spread + nullish-coalesce so an explicit `undefined` from the
         // user doesn't erase Lunora's default (the spread would otherwise win).
         forwardedConsoleMethods: userOverlay.forwardedConsoleMethods ?? ["error", "warn"],
-        solutionFinders: [...lunoraSolutionFinders, ...(userOverlay.solutionFinders ?? [])],
+        solutionFinders: [...lunoraSolutionFinders, ...(userOverlay.solutionFinders ?? []).map((finder) => withDocumentationLink(finder))],
     };
 };
 

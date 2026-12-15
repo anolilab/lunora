@@ -34,6 +34,26 @@ interface NormalizedError {
 }
 
 /**
+ * Appends the docs link of the error the overlay is reporting to whatever fix `finder` returns.
+ * The overlay shows only the first finder's answer, so a link left to its own finder would be
+ * lost whenever a fix wins. The overlay's built-in finders are internal and stay undecorated.
+ */
+const withDocumentationLink = (finder: SolutionFinder): SolutionFinder => {
+    return {
+        ...finder,
+        handle: async (error: NormalizedError, file) => {
+            // A plain-JS finder may answer synchronously, which the overlay's own `await` accepts too.
+            const solution = await finder.handle(error, file);
+            const documentationUrl = overlayDocumentationUrlFor(error);
+
+            return solution === undefined || documentationUrl === undefined
+                ? solution
+                : { ...solution, body: `${solution.body}\n\n**Docs:** <${documentationUrl}>` };
+        },
+    };
+};
+
+/**
  * Lunora's solution finder for the dev error overlay. A single finder that
  * delegates to `@lunora/codegen`'s shared rule table (the same table the
  * standalone `lunora dev` CLI prints to the terminal) and returns the first
@@ -45,27 +65,19 @@ interface NormalizedError {
  * finder for the same error; a user's own finder can still outrank it with a
  * higher `priority`.
  */
-const lunoraSolutionFinder: SolutionFinder = {
+const lunoraSolutionFinder: SolutionFinder = withDocumentationLink({
     // Synchronous body wrapped in `Promise.resolve` rather than `async`: the
     // overlay's `handle` contract is promise-returning, but `require-await` is on
     // for src and there's nothing to await here.
     handle: (error: NormalizedError): Promise<Solution | undefined> => {
         const message = typeof error.message === "string" ? error.message : "";
         const solution = findLunoraSolution(message);
-        if (!solution) {
-            return Promise.resolve(undefined);
-        }
 
-        const documentationUrl = overlayDocumentationUrlFor(error);
-
-        return Promise.resolve({
-            body: documentationUrl === undefined ? solution.body : `${solution.body}\n\n**Docs:** <${documentationUrl}>`,
-            header: solution.header,
-        });
+        return Promise.resolve(solution ? { body: solution.body, header: solution.header } : undefined);
     },
     name: "lunora",
     priority: 100,
-};
+});
 
 /**
  * Shows a Lunora error's docs link alone when no finder has a fix for it. Lowest priority,
@@ -85,4 +97,4 @@ const lunoraDocumentationFinder: SolutionFinder = {
 const lunoraSolutionFinders: ReadonlyArray<SolutionFinder> = [lunoraSolutionFinder, lunoraDocumentationFinder];
 
 export type { Solution, SolutionFinder };
-export { lunoraSolutionFinder, lunoraSolutionFinders };
+export { lunoraSolutionFinder, lunoraSolutionFinders, withDocumentationLink };
