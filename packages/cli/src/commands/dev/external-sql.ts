@@ -2,7 +2,7 @@ import type { FSWatcher } from "node:fs";
 import { watch } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 
-import { activeWranglerEnvironment, updateDevServerState } from "@lunora/config";
+import { activeWranglerEnvironment, readDevServerState, updateDevServerState } from "@lunora/config";
 import { externalSqlBindings, wranglerDefaultConfig } from "@lunora/config/cloudflare";
 
 import type { Logger } from "../../util/logger";
@@ -105,6 +105,15 @@ const recordSessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptio
                   },
             { expectedPid: process.pid },
         );
+
+        // The write swallows its failure. A record still vouching for the bindings wrangler loaded before would let
+        // pull through a session that may now reach a deployed database, so the session ends, as `lunora dev stop` ends it.
+        const recorded = readDevServerState(cwd);
+
+        if (recorded?.pid === process.pid && recorded.externalSql !== undefined && recorded.externalSql.join("\n") !== externalSql?.join("\n")) {
+            logger.error("dev: could not update .lunora/dev.json, which lunora pull reads, after the wrangler config changed; stopping lunora dev");
+            process.kill(process.pid, "SIGTERM");
+        }
     };
     const watchers: FSWatcher[] = [];
     const stopWatching = (reason: string): void => {

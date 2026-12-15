@@ -16,6 +16,20 @@ const watched = vi.hoisted(
 /** The error code `fs.watch` throws for a directory, when it should refuse one. */
 const refused = vi.hoisted(() => new Map<string, string>());
 
+/** Set to make the next record writes fail as an unwritable `.lunora` would: `updateDevServerState` swallows that. */
+const writes = vi.hoisted(() => {
+    return { fail: false };
+});
+
+vi.mock(import("@lunora/config"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return {
+        ...actual,
+        updateDevServerState: (...args: Parameters<typeof actual.updateDevServerState>) => (writes.fail ? undefined : actual.updateDevServerState(...args)),
+    };
+});
+
 vi.mock(import("node:fs"), async (importOriginal) => {
     const actual = await importOriginal();
     const { EventEmitter: Emitter } = await import("node:events");
@@ -187,6 +201,36 @@ describe("sessionExternalSql", () => {
         watched.get(cwd)?.listener("rename", "wrangler.json");
 
         expect(readDevServerState(cwd)?.externalSql).toStrictEqual(["PG (Hyperdrive)"]);
+    });
+
+    it("stops the session when an edit cannot reach the record, which would still vouch for the old bindings", () => {
+        expect.assertions(3);
+
+        const config = join(cwd, "local.jsonc");
+        const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+
+        writeFileSync(config, JSON.stringify({ d1_databases: [{ binding: "DB" }] }), "utf8");
+        writeDevServerState(cwd, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        recordSessionExternalSql(plan({}, ["dev", "--config", config]), options(), cwd, "cloudflare", options().logger);
+
+        expect(readDevServerState(cwd)?.externalSql).toStrictEqual([]);
+
+        writeFileSync(config, JSON.stringify({ d1_databases: [{ binding: "DB", remote: true }] }), "utf8");
+        writes.fail = true;
+
+        let calls: unknown[][];
+
+        try {
+            watched.get(cwd)?.listener("change", "local.jsonc");
+            // Read before the restore below, which clears them.
+            calls = [...kill.mock.calls];
+        } finally {
+            writes.fail = false;
+            kill.mockRestore();
+        }
+
+        expect(readDevServerState(cwd)?.externalSql).toStrictEqual([]);
+        expect(calls).toStrictEqual([[process.pid, "SIGTERM"]]);
     });
 
     it("withdraws the record when the edited config cannot be read, and for good once a watch fails", () => {
