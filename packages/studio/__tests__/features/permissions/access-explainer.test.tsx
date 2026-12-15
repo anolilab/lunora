@@ -803,6 +803,28 @@ describe("accessExplainer", () => {
         expect(screen.getByRole("heading", { name: "Explain a decision" })).toBeDefined();
     });
 
+    it("names each matrix Explain action by its table and operation", async () => {
+        expect.assertions(2);
+
+        render(
+            <LunoraProvider
+                client={
+                    explainClient([], () => FILTERED, {
+                        policies: [...RLS.policies, { file: "documents", on: "insert", procedure: "create", table: "documents" }],
+                        roles: [],
+                    }).asClient
+                }
+            >
+                <PermissionsPanel functions={[]} />
+            </LunoraProvider>,
+        );
+
+        const read = await screen.findByTestId("pm-explain-documents-read");
+
+        expect(screen.getByRole("button", { name: "Explain this: read on documents" })).toBe(read);
+        expect(screen.getByRole("button", { name: "Explain this: insert on documents" })).toBe(screen.getByTestId("pm-explain-documents-insert"));
+    });
+
     it("gives the matrix's Explain action the shared 24px button height", async () => {
         expect.assertions(1);
 

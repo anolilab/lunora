@@ -525,6 +525,7 @@ const MESSAGE_IDS = [
     "An update also needs the row after the update.",
     "Identity claims need a user id: enter the id of the user they belong to, or clear the claims for the anonymous caller.",
     "Explain this",
+    "Explain this: {operation} on {table}",
     "Explain a decision",
     "Loaded {procedure}, table {table}, operation {operation} into the Explain form.",
     "Ask what the deployment's RLS policies decide for a caller. Only the policies and any mask() bypass check run: no function is called and no row is read.",

@@ -237,6 +237,8 @@ export const PermissionsMatrix = ({ onExplain, onProbe }: PermissionsMatrixProps
                                                     )}
                                                     {onExplain !== undefined && (
                                                         <Button
+                                                            // The visible text starts it, so a voice command naming the text still finds it.
+                                                            aria-label={t("Explain this: {operation} on {table}", { operation, table: row.table })}
                                                             className="justify-start px-0 text-[11px]"
                                                             data-testid={`pm-explain-${row.table}-${operation}`}
                                                             onClick={() => {
