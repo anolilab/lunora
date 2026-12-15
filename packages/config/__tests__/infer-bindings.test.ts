@@ -3288,7 +3288,7 @@ describe("the auth keys an app reads", () => {
         async (name) => {
             expect.assertions(2);
 
-            auth(`export const make = (env: Env) => createAuth({ secret: env[${JSON.stringify(name)}] });`);
+            auth(`export const make = (env: Env) => createAuth({ secret: env["${name}"] });`);
 
             // The resolver itself declines, rather than returning a name the registry's rename grammar would drop afterwards.
             expect(authEnvKeys(new Set([join(root, "lunora", "auth.ts")]), true)).toStrictEqual({});
