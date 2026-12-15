@@ -171,6 +171,7 @@ const withOverlayDocumentationContext = (overlay: Plugin): Plugin => {
 const buildClientScript = (
     consoleMethods: ReadonlyArray<string>,
     base: string,
+    mode: string,
 ): string => `import { createHotContext } from ${JSON.stringify(`${base}@vite/client`)};
 
 const hot = createHotContext("/@lunora/overlay-docs");
@@ -213,13 +214,38 @@ if (overlayApi !== undefined && typeof overlayApi.sendError === "function") {
 window.addEventListener("error", (event) => report(event.error), true);
 window.addEventListener("unhandledrejection", (event) => report(event.reason), true);
 
+const isErrorLike = (value) => typeof value === "object" && value !== null && "name" in value && "message" in value;
+
+// The one argument the overlay's console wrapper reports, picked by its own rules: a replayed
+// error in args[4], else args[0], else args[1], and only args[0] in production mode. Any other
+// argument stays in the page, so it gets no record either.
+const reportedArgument = (args) => {
+    if (${JSON.stringify(mode)} === "production") {
+        return args[0];
+    }
+
+    const replay =
+        args.length > 3 &&
+        typeof args[0] === "string" &&
+        args[0].startsWith("%c%s%c") &&
+        typeof args[1] === "string" &&
+        typeof args[2] === "string" &&
+        typeof args[3] === "string";
+
+    if (replay && isErrorLike(args[4])) {
+        return args[4];
+    }
+
+    return isErrorLike(args[0]) ? args[0] : args[1];
+};
+
 for (const method of ${JSON.stringify(consoleMethods)}) {
     const original = console[method];
 
     console[method] = (...args) => {
-        // The overlay takes its error from args[0], args[1] or a replayed args[4]. Records for later
-        // arguments could never match, and enough of them would evict the reported one's.
-        args.slice(0, 5).forEach(report);
+        try {
+            report(reportedArgument(args));
+        } catch {}
 
         return original.apply(console, args);
     };
@@ -234,18 +260,21 @@ for (const method of ${JSON.stringify(consoleMethods)}) {
 const overlayDocumentationLinkPlugin = (consoleMethods: ReadonlyArray<string>): Plugin => {
     // A post-order tag skips Vite's HTML import rewriting, so the client URL must carry the base itself.
     let base = "/";
+    // The overlay picks a console call's error by mode, so the client script has to know it too.
+    let mode = "development";
 
     return {
         apply: "serve",
         configResolved(config) {
             base = config.base;
+            mode = config.mode;
         },
         configureServer(server: ViteDevServer) {
             server.ws.on(OVERLAY_DOCS_EVENT, recordOverlayDocumentationUrl);
         },
         name: "lunora:overlay-docs",
         transformIndexHtml: {
-            handler: () => [{ attrs: { type: "module" }, children: buildClientScript(consoleMethods, base), injectTo: "head", tag: "script" }],
+            handler: () => [{ attrs: { type: "module" }, children: buildClientScript(consoleMethods, base, mode), injectTo: "head", tag: "script" }],
             // After the overlay's own tag (it is `enforce: "pre"`), so these console wrappers wrap its.
             order: "post",
         },

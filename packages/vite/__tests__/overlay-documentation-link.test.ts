@@ -16,12 +16,10 @@ import {
 import type { Solution, SolutionFinder } from "../src/solution-finders";
 import { lunoraSolutionFinder, lunoraSolutionFinders } from "../src/solution-finders";
 
-const clientScript = (base?: string): string => {
+const clientScript = (base?: string, mode = "development"): string => {
     const plugin = overlayDocumentationLinkPlugin(["error"]);
 
-    if (base !== undefined) {
-        (plugin.configResolved as (config: ResolvedConfig) => void)({ base } as ResolvedConfig);
-    }
+    (plugin.configResolved as (config: ResolvedConfig) => void)({ base: base ?? "/", mode } as ResolvedConfig);
 
     return (plugin.transformIndexHtml as { handler: () => HtmlTagDescriptor[] }).handler()[0]?.children as string;
 };
@@ -259,13 +257,13 @@ describe("overlayDocumentationLinkPlugin", () => {
 });
 
 describe("overlay docs client script", () => {
-    const runClient = () => {
+    const runClient = (mode?: string) => {
         const send = vi.fn<(event: string, payload: unknown) => void>();
         const original = vi.fn<(...args: unknown[]) => undefined>();
         const consoleStub = { error: original };
 
         // eslint-disable-next-line sonarjs/code-eval -- runs the generated client script, the one way to exercise it without a browser
-        runInNewContext(clientScript().split("\n").slice(1).join("\n"), {
+        runInNewContext(clientScript(undefined, mode).split("\n").slice(1).join("\n"), {
             console: consoleStub,
             createHotContext: () => {
                 return { send };
@@ -312,6 +310,40 @@ describe("overlay docs client script", () => {
         const [solution] = await harness.settle();
 
         expect(solution?.body).toBe("**Docs:** <https://lunora.sh/docs/errors#e0>");
+    });
+
+    const documented = (name: string): Error => Object.assign(new Error(name), { docsUrl: `https://lunora.sh/docs/errors#${name}` });
+    const REPLAY = ["%c%s%c failed", "color: red", " Server ", ""];
+
+    it.each([
+        ["the first argument", [documented("a")], "a"],
+        ["the second argument after a message", ["Request failed", documented("a")], "a"],
+        ["only the first of two errors", [documented("a"), documented("b")], "a"],
+        ["a replayed error in the fifth argument", [...REPLAY, documented("a")], "a"],
+        ["nothing for an error in the third argument", ["Request failed: %s", 404, documented("a")], undefined],
+        ["nothing for an error in the fourth argument", ["a", "b", "c", documented("a")], undefined],
+        ["nothing for an error after an error-like first argument", [{ message: "m", name: "n" }, documented("a")], undefined],
+        ["nothing for a fifth argument without the replay prefix", ["a", "b", "c", "d", documented("a")], undefined],
+    ])("records %s, as the overlay reports it", (_label, args, reported) => {
+        expect.assertions(1);
+
+        const { consoleStub, send } = runClient();
+
+        consoleStub.error(...args);
+
+        expect(send.mock.calls.map(([, payload]) => (payload as { message: string }).message)).toStrictEqual(reported === undefined ? [] : [reported]);
+    });
+
+    it("records only a first-argument error in production mode, as the overlay does", () => {
+        expect.assertions(1);
+
+        const { consoleStub, send } = runClient("production");
+
+        consoleStub.error("Request failed", documented("a"));
+        consoleStub.error(...REPLAY, documented("b"));
+        consoleStub.error(documented("c"));
+
+        expect(send.mock.calls.map(([, payload]) => (payload as { message: string }).message)).toStrictEqual(["c"]);
     });
 
     it("forwards no catalog code from an error Lunora did not raise", () => {
