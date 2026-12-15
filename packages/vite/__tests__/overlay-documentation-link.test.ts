@@ -1,4 +1,4 @@
-import { runInNewContext } from "node:vm";
+import { createContext, runInContext, runInNewContext } from "node:vm";
 
 import { resolveDocumentationUrl } from "@lunora/errors";
 import errorOverlayPlugin from "@visulima/vite-overlay";
@@ -496,6 +496,58 @@ describe("withOverlayDocumentationContext", () => {
         const payload = await sent.promise;
 
         expect(payload.solution?.body).toContain("https://lunora.sh/docs/errors#not_unique");
+    });
+
+    it("links an error reported through the overlay's browser API, running both real client scripts", async () => {
+        expect.assertions(1);
+
+        const listeners = new Map<string, Listener>();
+        const sent = Promise.withResolvers<{ solution?: Solution }>();
+        const client = { send: sent.resolve } as unknown as WebSocketClient;
+        const server = {
+            config: { logger: { error: () => undefined, info: () => undefined }, root: "/project", server: { port: 5173 } },
+            moduleGraph: { idToModuleMap: new Map() },
+            transformRequest: () => Promise.resolve(null),
+            ws: {
+                on: (event: string, listener: Listener) => {
+                    listeners.set(event, listener);
+                },
+                send: () => undefined,
+            },
+        } as unknown as ViteDevServer;
+        const overlay = errorOverlayPlugin({ interceptUnhandledRejection: false, solutionFinders: [...lunoraSolutionFinders] });
+
+        (withOverlayDocumentationContext(overlay).configureServer as (server: ViteDevServer) => void)(server);
+        (overlayDocumentationLinkPlugin(["error"]).configureServer as (server: ViteDevServer) => void)(server);
+
+        const { tags } = await (overlay.transformIndexHtml as (html: string, context: unknown) => Promise<{ tags: HtmlTagDescriptor[] }>)("", {
+            filename: "/project/index.html",
+            path: "/",
+        });
+        // Both scripts share one page, each in its own module scope, and the HMR channel delivers each
+        // send to the dev server socket in order.
+        const hot = { on: () => undefined, send: (event: string, payload: unknown) => listeners.get(event)?.(payload, client) };
+        const window: { __visulima_overlay__?: { sendError: (error: Error) => unknown } } = {};
+        const page = createContext({
+            console: { error: () => undefined, warn: () => undefined },
+            createHotContext: () => hot,
+            Error,
+            window: Object.assign(window, { addEventListener: () => undefined }),
+        });
+
+        for (const script of [...tags.map((tag) => (typeof tag.children === "string" ? tag.children : "")), clientScript()]) {
+            // eslint-disable-next-line sonarjs/code-eval -- runs the installed overlay's and Lunora's injected scripts, the one way to exercise them without a browser
+            runInContext(`(() => {${script.replace(/^import \{ createHotContext \} from .+$/mu, "")}\n})();`, page);
+        }
+
+        // eslint-disable-next-line no-underscore-dangle -- the overlay's documented manual API global
+        await window.__visulima_overlay__?.sendError(
+            Object.assign(new Error("Only one document was expected"), { docsUrl: "https://lunora.sh/docs/errors#not_unique" }),
+        );
+
+        const { solution } = await sent.promise;
+
+        expect(solution?.body).toContain('<a href="https://lunora.sh/docs/errors#not_unique">');
     });
 
     it.each([
