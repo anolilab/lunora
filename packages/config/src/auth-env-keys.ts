@@ -335,7 +335,12 @@ const extendsRuntimeBase = (checker: ts.TypeChecker, owner: ts.ClassLikeDeclarat
 
     const { moduleSpecifier } = declaration.parent.parent.parent;
 
-    return ts.isStringLiteral(moduleSpecifier) && moduleSpecifier.text === "cloudflare:workers";
+    // The name the module exports, not the local one: `import { RpcTarget as DurableObject }` is not a Durable Object.
+    return (
+        RUNTIME_BASES.has((declaration.propertyName ?? declaration.name).text) &&
+        ts.isStringLiteral(moduleSpecifier) &&
+        moduleSpecifier.text === "cloudflare:workers"
+    );
 };
 
 /**
@@ -348,7 +353,6 @@ const instanceOwner = (node: ts.Node): ts.ClassLikeDeclaration | undefined => {
         (candidate) =>
             ts.isFunctionDeclaration(candidate) ||
             ts.isFunctionExpression(candidate) ||
-            ts.isClassStaticBlockDeclaration(candidate) ||
             ts.isClassLike(candidate) ||
             ts.isMethodDeclaration(candidate) ||
             ts.isAccessor(candidate) ||

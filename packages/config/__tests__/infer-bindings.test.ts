@@ -3386,6 +3386,14 @@ describe("the auth keys an app reads", () => {
             'import { RpcTarget } from "cloudflare:workers";\nclass Gate extends RpcTarget { sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }',
         ],
         [
+            "a class that extends another runtime class under a Durable Object's name",
+            'import { RpcTarget as DurableObject } from "cloudflare:workers";\nclass Gate extends DurableObject { sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }',
+        ],
+        [
+            "a class that extends a file-local class named like a Durable Object",
+            "class DurableObject { env = local; }\nclass Gate extends DurableObject { sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
+        ],
+        [
             "a class that extends a global that is not one of the runtime's",
             "class Gate extends Unrelated { sign() { return createAuth({ secret: this.env.SIGNING_KEY }); } }",
         ],
