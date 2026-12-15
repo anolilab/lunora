@@ -17,7 +17,8 @@ import { sanitizeNamespace } from "../paths";
  * would ever reach it.
  */
 const collectEventListeners = (functions: ReadonlyArray<FunctionIR>, lunoraDirectory: string): Record<string, string[]> => {
-    const listeners: Record<string, string[]> = {};
+    // A Map, so an event named like an Object.prototype member (`constructor`) starts empty.
+    const listeners = new Map<string, string[]>();
 
     for (const definition of functions) {
         if (definition.listener === undefined) {
@@ -33,13 +34,13 @@ const collectEventListeners = (functions: ReadonlyArray<FunctionIR>, lunoraDirec
 
         const path = `${sanitizeNamespace(definition.filePath)}:${definition.exportName}`;
 
-        const paths = listeners[definition.listener.event] ?? [];
+        const paths = listeners.get(definition.listener.event) ?? [];
 
         paths.push(path);
-        listeners[definition.listener.event] = paths;
+        listeners.set(definition.listener.event, paths);
     }
 
-    return listeners;
+    return Object.fromEntries(listeners);
 };
 
 export default collectEventListeners;

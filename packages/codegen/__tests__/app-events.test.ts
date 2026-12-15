@@ -119,6 +119,32 @@ describe("app-events fixture", () => {
         expect(generate(workdir).shard).toContain('{"userSignedUp":["routed:routed","welcome:auditSignUp","welcome:sendWelcome"]}');
     }, 300_000);
 
+    it("maps an event named like an Object.prototype member", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            readFileSync(join(workdir, "lunora", "events.ts"), "utf8").replace(
+                "defineEvents({",
+                "defineEvents({\n    constructor: v.object({ at: v.number() }),",
+            ),
+        );
+        writeFileSync(
+            join(workdir, "lunora", "built.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import events from "./events.js";',
+                "",
+                "export const onBuilt = defineListener(events.constructor, { handler: () => undefined });",
+                "",
+            ].join("\n"),
+        );
+
+        expect(generate(workdir).shard).toContain('"constructor":["built:onBuilt"]');
+    }, 300_000);
+
     it("refuses a listener whose event is not written as events.<name>", () => {
         expect.assertions(1);
 
