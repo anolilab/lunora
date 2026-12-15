@@ -1108,14 +1108,27 @@ module Lunora
     # (without counting) the unsubscribes and whisper leaves owed because their write
     # raised, which otherwise wait for the next frame sent on the socket.
     def retry_due_subscriptions(now = Lunora.monotonic_now)
-      sender, generation, batch, owed_on = @mutex.synchronize do
-        next [nil, nil, [], nil] if @send.nil?
+      sender, generation, owed_on = @mutex.synchronize do
+        next nil if @send.nil?
 
         flush = @owed_flush_at && @owed_flush_at <= now
         @owed_flush_at = nil if flush
+        [@send, @attach_generation, (@attachment if flush)]
+      end
+      return 0 if sender.nil?
+
+      # Before the due retries are taken: a reply handled while an owed frame is written (an ack, an
+      # applied frame, a terminal error or a newer hint) decides them, and an owed write that raises
+      # leaves them pending.
+      flush_owed(owed_on) if owed_on
+      batch = @mutex.synchronize do
+        # An owed write's sender call may have closed the client or replaced the socket, whose
+        # retries are its own.
+        next nil unless @attach_generation == generation
+
         due = @pending_retries.select { |_id, deadline| deadline <= now }.keys
         due.each { |id| @pending_retries.delete(id) }
-        batch = due.filter_map do |id|
+        due.filter_map do |id|
           entry = @subscriptions[id]
           next nil if entry.nil?
 
@@ -1123,16 +1136,9 @@ module Lunora
           entry[:epoch] = nil
           [id, Lunora.build_subscribe_frame(id, entry[:function_path], entry[:args])]
         end
-        [@send, @attach_generation, batch, (@attachment if flush)]
       end
-      return 0 if sender.nil?
+      return 0 if batch.nil?
 
-      begin
-        flush_owed(owed_on) if owed_on
-      rescue Exception # rubocop:disable Lint/RescueException -- re-raised; the due queries were taken off their deadlines above
-        restore_unsent_retries(batch, generation, now)
-        raise
-      end
       sent = 0
       batch.each_with_index do |(id, frame), index|
         current, registered = @mutex.synchronize { [@attach_generation == generation, @subscriptions.key?(id)] }

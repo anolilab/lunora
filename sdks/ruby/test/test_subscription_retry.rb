@@ -272,6 +272,30 @@ class TestSubscriptionRetry < Minitest::Test
     end
   end
 
+  # A reply handled while the owed unsubscribe goes out at its deadline decides the retries it names.
+  def test_a_reply_during_the_owed_flush_decides_the_due_retries
+    client = nil
+    subscribes = 0
+    client, later = two_hinted_client(lambda do |frame|
+      subscribes += 1 if frame["type"] == "subscribe"
+      next unless frame == Lunora.build_unsubscribe_frame("gone")
+
+      # A terminal error for sub_1 and a later hint for sub_2.
+      client.handle_frame(JSON.generate({ "id" => "sub_1", "type" => "error",
+                                          "error" => { "code" => "FORBIDDEN", "message" => "no longer allowed" } }))
+      client.handle_frame(JSON.generate({ "id" => "sub_2", "type" => "error",
+                                          "error" => { "code" => "SUBSCRIPTION_REFRESH_FAILED", "message" => "refresh failed",
+                                                       "retryAfterMs" => 3_600_000 } }))
+    end)
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+    client.next_subscription_retry_at
+    subscribes = 0
+
+    assert_equal 0, client.retry_due_subscriptions(later + Lunora::RESUBSCRIBE_ACK_TIMEOUT)
+    assert_equal 0, subscribes, "neither retry goes out"
+    assert_operator client.next_subscription_retry_at, :>, later + Lunora::RESUBSCRIBE_ACK_TIMEOUT, "sub_2 waits for its new hint"
+  end
+
   def test_a_detach_mid_batch_stops_the_retries
     client = nil
     armed = false
