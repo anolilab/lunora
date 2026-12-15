@@ -104,6 +104,11 @@ const usageError = (options: RlsCommandOptions): string | undefined => {
         return "rls explain needs --function, --table and --operation";
     }
 
+    // The worker refuses this too; caught here so no token or worker is needed to learn it.
+    if (options.claims !== undefined && (options.userId ?? "").trim() === "") {
+        return "rls explain --claims needs --user: the claims belong to a signed-in caller, and the anonymous caller has none";
+    }
+
     return undefined;
 };
 

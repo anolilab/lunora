@@ -103,6 +103,29 @@ describe("accessExplainer", () => {
         expect(claims.matches(":focus")).toBe(true);
     });
 
+    it("refuses claims without a user id before calling the deployment, and points at the user id", () => {
+        expect.assertions(5);
+
+        const calls: unknown[] = [];
+
+        render(
+            <LunoraProvider client={explainClient(calls).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:list", operation: "read", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.change(screen.getByTestId("ae-claims"), { target: { value: '{"roles":["admin"]}' } });
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        const user = screen.getByTestId("ae-user");
+
+        expect(screen.getByTestId("ae-error").textContent).toContain("Identity claims need a user id");
+        expect(calls).toHaveLength(0);
+        expect(user.getAttribute("aria-invalid")).toBe("true");
+        expect(user.getAttribute("aria-describedby")).toBe(screen.getByTestId("ae-error").id);
+        expect(user.matches(":focus")).toBe(true);
+    });
+
     it("marks the rows a write requires", () => {
         expect.assertions(4);
 

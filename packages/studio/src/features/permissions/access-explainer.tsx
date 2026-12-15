@@ -52,6 +52,30 @@ const parseObject = (text: string): Record<string, unknown> | null | undefined =
     }
 };
 
+/**
+ * The field an Explain lacks, with what to put there. The op refuses each of these too; checked here so
+ * the form points at the field.
+ */
+const missingInput = (
+    input: { claims: unknown; nextRow: unknown; operation: ExplainOperation; row: unknown; userId: string },
+    t: ReturnType<typeof useT>,
+): undefined | { field: string; message: string } => {
+    if (input.claims !== undefined && input.userId.trim() === "") {
+        return {
+            field: "ae-user",
+            message: t("Identity claims need a user id: enter the id of the user they belong to, or clear the claims for the anonymous caller."),
+        };
+    }
+
+    if (input.operation !== "read" && input.row === undefined) {
+        return { field: "ae-row", message: t("A write needs its row: the document an insert passes, or the current row.") };
+    }
+
+    return input.nextRow === undefined && input.operation === "update"
+        ? { field: "ae-next-row", message: t("An update also needs the row after the update.") }
+        : undefined;
+};
+
 /** What the form shows while its state belongs to a client it no longer has. */
 const NOTHING_SHOWN = { explanation: null, failure: null, invalid: [] as ReadonlyArray<string>, running: false };
 
@@ -184,15 +208,10 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
             return;
         }
 
-        // The op refuses these too; checked here so the form says which field is missing.
-        if (operation !== "read" && row === undefined) {
-            refuse(["ae-row"], t("A write needs its row: the document an insert passes, or the current row."));
+        const missing = missingInput({ claims, nextRow, operation, row, userId }, t);
 
-            return;
-        }
-
-        if (nextRow === undefined && operation === "update") {
-            refuse(["ae-next-row"], t("An update also needs the row after the update."));
+        if (missing !== undefined) {
+            refuse([missing.field], missing.message);
 
             return;
         }
@@ -311,6 +330,8 @@ export const AccessExplainer = ({ initial, onCallerChange }: AccessExplainerProp
                 <div className="flex flex-col gap-1.5">
                     <Label htmlFor="ae-user">{t("User id")}</Label>
                     <Input
+                        aria-describedby={describedBy("ae-user")}
+                        aria-invalid={shown.invalid.includes("ae-user")}
                         className="font-mono text-xs"
                         data-testid="ae-user"
                         id="ae-user"

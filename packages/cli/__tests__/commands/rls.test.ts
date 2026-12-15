@@ -112,6 +112,24 @@ describe("runRlsCommand", () => {
         expect(calls).toHaveLength(0);
     });
 
+    it("needs --user for --claims before contacting the worker", async () => {
+        expect.assertions(3);
+
+        const calls: { body: unknown; url: string }[] = [];
+        const lines: string[] = [];
+        const result = await runRlsCommand({
+            ...baseOptions,
+            claims: '{"roles":["admin"]}',
+            cwd: workdir,
+            fetchImpl: replyWith(200, { result: encodeWire(filtered) }, calls),
+            logger: capturingLogger(lines),
+        });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(calls).toHaveLength(0);
+        expect(lines).toStrictEqual(["rls explain --claims needs --user: the claims belong to a signed-in caller, and the anonymous caller has none"]);
+    });
+
     it("needs --row for a write and --next-row for an update before contacting the worker", async () => {
         expect.assertions(5);
 

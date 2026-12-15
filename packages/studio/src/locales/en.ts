@@ -523,6 +523,7 @@ const MESSAGE_IDS = [
     "Row after the update (JSON, required)",
     "A write needs its row: the document an insert passes, or the current row.",
     "An update also needs the row after the update.",
+    "Identity claims need a user id: enter the id of the user they belong to, or clear the claims for the anonymous caller.",
     "Explain this",
     "Explain a decision",
     "Ask what the deployment's RLS policies decide for a caller. Only the policies run: no function is called and no row is read.",
