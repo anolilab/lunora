@@ -25,7 +25,7 @@ const collectEventListeners = (functions: ReadonlyArray<FunctionIR>, declaresEve
         if (!declaresEvents) {
             throw new LunoraError(
                 "LISTENER_EVENT_UNRESOLVED",
-                `${definition.filePath}:${definition.exportName} listens to "${definition.listener.event}", but lunora/events.ts does not exist, has no default export, or is matched by codegen.exclude. Declare the event there with \`export default defineEvents({ … })\`.`,
+                `${definition.filePath}:${definition.exportName} listens to "${definition.listener.event}", but lunora/events.ts does not exist, does not default-export a defineEvents catalog, or is matched by codegen.exclude. Declare the event there with \`export default defineEvents({ … })\`.`,
             );
         }
 

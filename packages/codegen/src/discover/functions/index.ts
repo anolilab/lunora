@@ -17,6 +17,7 @@ import type { LifecycleMoment, ProcedureClassification } from "./classify-proced
 import { classifyProcedureCall } from "./classify-procedure-call";
 import { procedureHandler } from "./handler";
 import { argsFromBuilderChain, outputFromBuilderChain, returnTypeFromBuilderCall, returnTypeFromCall } from "./internal/builder-chain";
+import { isDefineEventsCall } from "./internal/event-catalog";
 import { argsFromCall, exposeFromBuilderChain, x402FromBuilderChain } from "./internal/expose";
 import lazyMetadataFromBuilderChain from "./internal/lazy-metadata";
 import publishedFunctionIr from "./internal/published-function";
@@ -183,16 +184,6 @@ const holdsOpaqueValidator = (validator: ValidatorIR): boolean => {
     const children = [validator.inner, validator.keyType, validator.valueType, ...(validator.members ?? []), ...Object.values(validator.shape ?? {})];
 
     return children.some((child) => child !== undefined && holdsOpaqueValidator(child));
-};
-
-const isDefineEventsCall = (call: CallExpression): boolean => {
-    const callee = call.getExpression();
-
-    if (Node.isPropertyAccessExpression(callee)) {
-        return callee.getName() === "defineEvents";
-    }
-
-    return Node.isIdentifier(callee) && callee.getText() === "defineEvents";
 };
 
 /**

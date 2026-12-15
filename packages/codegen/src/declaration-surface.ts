@@ -48,6 +48,7 @@ import discoverCrons from "./discover/crons";
 import { discoverEnv } from "./discover/env";
 import type { FeatureUsage } from "./discover/feature-usage";
 import { discoverCapabilitySignals, featureUsageOf } from "./discover/feature-usage";
+import { isEventCatalogDeclaration } from "./discover/functions/internal/event-catalog";
 import { discoverIdentity } from "./discover/identity";
 import readPackageDependencies from "./discover/package-dependencies";
 import { discoverPlatformSignals } from "./discover/platform-signals";
@@ -270,11 +271,12 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
 
     const containers = discoverContainers(project, lunoraDirectory);
     const eventsFile = join(lunoraDirectory, "events.ts");
-    // A module that only shares the name (plain functions, no default export) is no catalog: the
-    // shard imports the default export, so wiring it would ask for a scheduler and a missing import.
-    const declaresEvents =
-        declaresRootModule(lunoraDirectory, "events.ts") &&
-        defaultExportDeclaration(project.getSourceFile(eventsFile) ?? project.addSourceFileAtPath(eventsFile)) !== undefined;
+    // A module that only shares the name (plain functions, a default export that is no catalog) is
+    // not wired: the shard imports the default export as the catalog and asks for a scheduler.
+    const eventsDefault = declaresRootModule(lunoraDirectory, "events.ts")
+        ? defaultExportDeclaration(project.getSourceFile(eventsFile) ?? project.addSourceFileAtPath(eventsFile))
+        : undefined;
+    const declaresEvents = eventsDefault !== undefined && isEventCatalogDeclaration(eventsDefault);
     const storageRulesMetadata = discoverStorageRulesMetadata(project, lunoraDirectory);
 
     // Crons are discovered here, beside the workflows and agents they resolve
