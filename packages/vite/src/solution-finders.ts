@@ -40,8 +40,15 @@ interface NormalizedError {
  * Above, not below: text appended to a fix can land inside a code block or list the fix's
  * Markdown leaves open, while a paragraph and a blank line ahead of it cannot be continued.
  */
+const decorated = new WeakSet<SolutionFinder>();
+
 const withDocumentationLink = (finder: SolutionFinder): SolutionFinder => {
-    return {
+    // `resolveOverlayOption` is public and can be handed its own output, whose finders are already wrapped.
+    if (decorated.has(finder)) {
+        return finder;
+    }
+
+    const wrapped: SolutionFinder = {
         handle: async (error: NormalizedError, file) => {
             // Looked up first: the lookup matches on `error.message`, which the finder may rewrite.
             const documentationUrl = overlayDocumentationUrlFor(error);
@@ -62,6 +69,10 @@ const withDocumentationLink = (finder: SolutionFinder): SolutionFinder => {
             return finder.priority;
         },
     };
+
+    decorated.add(wrapped);
+
+    return wrapped;
 };
 
 /**

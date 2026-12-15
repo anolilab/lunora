@@ -587,6 +587,21 @@ describe("lunoraSolutionFinder docs link", () => {
         expect(solution?.body).toBe("**Docs:** <https://lunora.sh/docs/errors#not_unique>\n\nuse .first()");
     });
 
+    it("shows one docs line on a user's fix when the resolved options are resolved again", async () => {
+        expect.assertions(1);
+
+        const custom: SolutionFinder = { handle: () => Promise.resolve({ body: "use .first()" }), name: "custom", priority: 200 };
+        const once = resolveOverlayOption({ solutionFinders: [custom] });
+        const twice = resolveOverlayOption(once);
+        const harness = createOverlayHarness(twice === false ? [] : twice.solutionFinders);
+
+        harness.throwError(harness.newClient(), SHARED, { docsUrl: "https://lunora.sh/docs/errors#not_unique" });
+
+        const [solution] = await harness.settle();
+
+        expect(solution?.body).toBe("**Docs:** <https://lunora.sh/docs/errors#not_unique>\n\nuse .first()");
+    });
+
     it("shows one docs line when the user's finders include Lunora's own", async () => {
         expect.assertions(2);
 
