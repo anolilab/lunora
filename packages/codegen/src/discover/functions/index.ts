@@ -187,9 +187,13 @@ const listenerEventOf = (call: CallExpression): string => {
     );
 };
 
-/** What a `defineEvents` shape says about one event: its validator, or `known: false` when codegen cannot tell. */
+/**
+ * What a `defineEvents` shape says about one event: its validator, or `known: false` when codegen
+ * cannot tell. `sealed: false` when code may replace the member after the shape is written.
+ */
 interface CatalogEntry {
     known: boolean;
+    sealed?: boolean;
     value?: Expression;
 }
 
@@ -227,6 +231,61 @@ const entryOfMember = (member: ObjectLiteralElementLike, event: string, walk: Ca
     return { known: true, value: Node.isShorthandPropertyAssignment(member) ? member.getNameNode() : member.getInitializer() };
 };
 
+/** The node `expression` is read as, past the parentheses and type assertions around it. */
+const outermostWrapper = (expression: Node): Node => {
+    let current = expression;
+
+    for (
+        let parent = current.getParent();
+        (Node.isParenthesizedExpression(parent) ||
+            Node.isNonNullExpression(parent) ||
+            Node.isAsExpression(parent) ||
+            Node.isSatisfiesExpression(parent) ||
+            Node.isTypeAssertion(parent)) &&
+        parent.getExpression() === current;
+        parent = current.getParent()
+    ) {
+        current = parent;
+    }
+
+    return current;
+};
+
+/**
+ * Whether no code but the catalog itself reads `shape`: it is written in a `defineEvents` call or a
+ * spread, or a `const` holds it that only such calls and spreads read. Any other read (`shape.hit = …`,
+ * a helper it is passed to) may replace a member, and a parser compiled from the written member
+ * would then stand in for the live validator on an internal call.
+ */
+const isSealedShape = (shape: ObjectLiteralExpression): boolean => {
+    const isCatalogRead = (node: Node): boolean => {
+        const outer = outermostWrapper(node);
+        const parent = outer.getParent();
+
+        return (
+            Node.isSpreadAssignment(parent) ||
+            // Where another module imports it, the reads checked are that module's.
+            Node.isImportSpecifier(parent) ||
+            Node.isExportSpecifier(parent) ||
+            (Node.isCallExpression(parent) && parent.getArguments().includes(outer) && isDefineEventsCall(parent))
+        );
+    };
+
+    if (isCatalogRead(shape)) {
+        return true;
+    }
+
+    const holder = outermostWrapper(shape).getParent();
+
+    if (!isConstVariable(holder)) {
+        return false;
+    }
+
+    const name = holder.getNameNode();
+
+    return Node.isIdentifier(name) && name.findReferencesAsNodes().every((reference) => reference === name || isCatalogRead(reference));
+};
+
 /**
  * The entry `event` has in a `defineEvents({ … })` shape: the last member that sets it,
  * in source order, as the object literal resolves it. Not known when a spread or a
@@ -251,6 +310,10 @@ const catalogEntryOf = (shape: ObjectLiteralExpression, event: string, walk: Cat
 
     for (const member of shape.getProperties()) {
         entry = entryOfMember(member, event, walk) ?? entry;
+    }
+
+    if (entry?.known === true && entry.sealed !== false && !isSealedShape(shape)) {
+        entry = { ...entry, sealed: false };
     }
 
     walk.visiting.delete(shape);
@@ -344,11 +407,12 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
 
     const payload = parseValidator(entry.value);
 
-    if (!holdsOpaqueValidator(payload)) {
+    if (entry.sealed !== false && !holdsOpaqueValidator(payload)) {
         return payload;
     }
 
-    // A validator codegen reads only in part (a helper's return, an unreadable shape) may carry a
+    // A member code may replace after the shape is written, or a validator codegen reads only in
+    // part (a helper's return, an unreadable shape), may carry a
     // `v.sensitive` marker the IR cannot see, so the payload is masked as a whole. Its type comes
     // from the validator's Standard Schema types, since one rendered from the partial IR would let a
     // typed call leave out a field the listener refuses; `sourceText` keeps the compiler off it.
