@@ -15,8 +15,12 @@ import { computeReadBaseWhere, intersectBaseWheres, mergeBaseWhere } from "./mid
 import type { Policy, Role, WhereInput } from "./types";
 import { containsRelationPredicate, provesWhere, refutesWhere } from "./where-match";
 
-/** What to explain: {@link ExplainAccessInput} without the policies and roles, which the procedure supplies. */
-type ExplainProcedureAccessInput = Omit<ExplainAccessInput, "policies" | "roles"> & {
+/**
+ * What to explain: {@link ExplainAccessInput} without the policies and roles, which the procedure supplies,
+ * and without `schema`: one step's view of the `.rls("required")` guard is not the procedure's, as another
+ * step may cover the table, so `rlsRequired` and `rlsProtectedTables` carry the guard here.
+ */
+type ExplainProcedureAccessInput = Omit<ExplainAccessInput, "policies" | "roles" | "schema"> & {
     /** `true` for `ctx.db.restore`, an `operation: "update"` whose current row is soft-deleted. */
     restore?: boolean;
 
