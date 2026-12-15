@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,7 +10,7 @@ import { runPullCommand } from "../../src/commands/data-transfer/pull";
 import { runResetCommand } from "../../src/commands/reset/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
-import { describePulledSnapshots, PULLED_SNAPSHOT_FILE, readPulledSnapshots } from "../../src/util/pulled-snapshot";
+import { describePulledSnapshots, PULLED_SNAPSHOT_DIR, readPulledSnapshots, writePulledSnapshot } from "../../src/util/pulled-snapshot";
 
 type Doc = Record<string, unknown> & { _id: string };
 
@@ -381,7 +381,7 @@ describe("lunora pull", () => {
 
         expect(result.code).toBe(0);
         expect(workers.ids(LOCAL, "users")).toStrictEqual(["u1", "u2"]);
-        expect(existsSync(join(cwd, PULLED_SNAPSHOT_FILE))).toBe(false);
+        expect(existsSync(join(cwd, PULLED_SNAPSHOT_DIR))).toBe(false);
     });
 
     it("asks before replacing local rows and writes nothing when declined", async () => {
@@ -607,12 +607,35 @@ describe("lunora pull", () => {
 
         await runPullCommand({ confirm: async () => false, cwd, fetchImpl: failing, from: "production", logger });
 
-        expect(existsSync(join(cwd, PULLED_SNAPSHOT_FILE))).toBe(false);
+        expect(existsSync(join(cwd, PULLED_SNAPSHOT_DIR))).toBe(false);
 
         const result = await runPullCommand({ cwd, fetchImpl: failing, from: "production", logger, yes: true });
 
         expect(result.code).not.toBe(0);
         expect(describePulledSnapshots(readPulledSnapshots(cwd))).toMatch(/production .*\(incomplete: the pull stopped part-way\)$/u);
+    });
+
+    it("keeps each source's record to itself, so a damaged or concurrently rewritten one loses no other source", () => {
+        expect.assertions(3);
+
+        writePulledSnapshot(cwd, { from: "production", pulledAt: "2026-01-01T00:00:00.000Z", rows: 2, source: DEPLOYED });
+
+        const directory = join(cwd, PULLED_SNAPSHOT_DIR);
+        const [production] = readdirSync(directory);
+        const elsewhere = `${JSON.stringify({ from: "production", pulledAt: "2026-01-02T00:00:00.000Z", rows: 5, source: DEPLOYED })}\n`;
+
+        // Another pull of production rewrote its record after this process last read it.
+        writeFileSync(join(directory, String(production)), elsewhere, "utf8");
+        writePulledSnapshot(cwd, { from: "staging", pulledAt: "2026-01-03T00:00:00.000Z", rows: 1, source: STAGING });
+
+        expect(readFileSync(join(directory, String(production)), "utf8")).toBe(elsewhere);
+
+        // A record cut short (a write from before the rename, or a disk error) costs only its own source.
+        writeFileSync(join(directory, String(production)), "{", "utf8");
+
+        expect(readPulledSnapshots(cwd).map((snapshot) => snapshot.from)).toStrictEqual(["staging"]);
+        // Every write landed by rename: no temp is left behind for a reader to trip over.
+        expect(readdirSync(directory).filter((name) => !name.endsWith(".json"))).toStrictEqual([]);
     });
 
     it("lunora reset drops the snapshot record with the rows it describes", async () => {
@@ -626,6 +649,6 @@ describe("lunora pull", () => {
         await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
         await runResetCommand({ cwd, logger, yes: true });
 
-        expect(existsSync(join(cwd, PULLED_SNAPSHOT_FILE))).toBe(false);
+        expect(existsSync(join(cwd, PULLED_SNAPSHOT_DIR))).toBe(false);
     });
 });

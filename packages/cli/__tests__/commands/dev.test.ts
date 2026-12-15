@@ -15,7 +15,7 @@ import type { DevCommandOptions } from "../../src/commands/dev/types";
 import type { CodegenGeneration } from "../../src/util/codegen-watch";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
-import { PULLED_SNAPSHOT_FILE } from "../../src/util/pulled-snapshot";
+import { writePulledSnapshot } from "../../src/util/pulled-snapshot";
 
 /** When set, the next record claim reports that other starts kept claiming the file. */
 let contendNextClaim: true | undefined;
@@ -1736,12 +1736,7 @@ describe("lunora dev", () => {
             expect.assertions(1);
 
             writeFileSync(join(workdir, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "workspace:*" }, name: "app" }), "utf8");
-            mkdirSync(join(workdir, ".lunora"), { recursive: true });
-            writeFileSync(
-                join(workdir, PULLED_SNAPSHOT_FILE),
-                JSON.stringify({ snapshots: [{ from: "staging", pulledAt: "2026-01-01T00:00:00.000Z", rows: 3, source: "https://app.example.workers.dev" }] }),
-                "utf8",
-            );
+            writePulledSnapshot(workdir, { from: "staging", pulledAt: "2026-01-01T00:00:00.000Z", rows: 3, source: "https://app.example.workers.dev" });
 
             const warnings: string[] = [];
             const spawned = Promise.withResolvers<undefined>();

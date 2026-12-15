@@ -8,13 +8,17 @@
  *
  * Public identifiers only (environment name, worker origin, counts): `.lunora/` is gitignored, but the record
  * still must never carry the token or any row.
+ *
+ * Each source has its own file, written to a temp name and renamed into place: two pulls from different sources
+ * never rewrite each other's entry, and a write that fails or is interrupted leaves the previous record whole.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
 import { DEV_STATE_DIR } from "@lunora/config/cli";
 import { join } from "@visulima/path";
 
-const PULLED_SNAPSHOT_FILE: string = join(DEV_STATE_DIR, "pulled-snapshot.json");
+const PULLED_SNAPSHOT_DIR: string = join(DEV_STATE_DIR, "pulled-snapshots");
 
 interface PulledSnapshot {
     /** The environment the user named with `--from`. */
@@ -41,34 +45,62 @@ const isSnapshot = (value: unknown): value is PulledSnapshot => {
     );
 };
 
-/** The recorded pulls, oldest first, or none when there is no record or it does not parse: it only feeds a banner line. */
-const readPulledSnapshots = (cwd: string): PulledSnapshot[] => {
+/** One source's record, or `undefined` when it does not parse: it only feeds a banner line. */
+const readSnapshot = (path: string): PulledSnapshot | undefined => {
     try {
-        const parsed = JSON.parse(readFileSync(join(cwd, PULLED_SNAPSHOT_FILE), "utf8")) as { snapshots?: unknown };
+        const parsed = JSON.parse(readFileSync(path, "utf8")) as unknown;
 
-        return Array.isArray(parsed.snapshots)
-            ? parsed.snapshots
-                  .filter((entry) => isSnapshot(entry))
-                  .map(({ from, incomplete, pulledAt, rows, source }) => {
-                      return { from, ...(incomplete === true ? { incomplete } : {}), pulledAt, rows, source };
-                  })
-            : [];
+        if (!isSnapshot(parsed)) {
+            return undefined;
+        }
+
+        const { from, incomplete, pulledAt, rows, source } = parsed;
+
+        return { from, ...(incomplete === true ? { incomplete } : {}), pulledAt, rows, source };
     } catch {
-        return [];
+        return undefined;
     }
 };
 
-/** Record a pull, replacing an earlier entry for the same source worker and keeping every other source's. */
-const writePulledSnapshot = (cwd: string, snapshot: PulledSnapshot): void => {
-    const snapshots = [...readPulledSnapshots(cwd).filter((entry) => entry.source !== snapshot.source), snapshot];
+/** The recorded pulls, oldest first, or none when there is no record. */
+const readPulledSnapshots = (cwd: string): PulledSnapshot[] => {
+    const directory = join(cwd, PULLED_SNAPSHOT_DIR);
+    let names: string[];
 
-    mkdirSync(join(cwd, DEV_STATE_DIR), { recursive: true });
-    writeFileSync(join(cwd, PULLED_SNAPSHOT_FILE), `${JSON.stringify({ snapshots }, undefined, 4)}\n`, "utf8");
+    try {
+        names = readdirSync(directory);
+    } catch {
+        return [];
+    }
+
+    return names
+        .filter((name) => name.endsWith(".json"))
+        .flatMap((name) => readSnapshot(join(directory, name)) ?? [])
+        .toSorted((a, b) => a.pulledAt.localeCompare(b.pulledAt));
+};
+
+/** Record a pull, replacing an earlier entry for the same source worker and leaving every other source's file alone. */
+const writePulledSnapshot = (cwd: string, snapshot: PulledSnapshot): void => {
+    const directory = join(cwd, PULLED_SNAPSHOT_DIR);
+    const path = join(directory, `${createHash("sha256").update(snapshot.source).digest("hex").slice(0, 16)}.json`);
+    // Not `.json`, so a reader never takes a half-written temp for a record.
+    const temporary = `${path}.${String(process.pid)}-${randomBytes(6).toString("hex")}.tmp`;
+
+    mkdirSync(directory, { recursive: true });
+
+    try {
+        writeFileSync(temporary, `${JSON.stringify(snapshot, undefined, 4)}\n`, { encoding: "utf8", flag: "wx" });
+        renameSync(temporary, path);
+    } catch (error: unknown) {
+        rmSync(temporary, { force: true });
+
+        throw error;
+    }
 };
 
 /** `lunora reset` wipes the rows the record describes, so the record goes with them. */
 const clearPulledSnapshot = (cwd: string): void => {
-    rmSync(join(cwd, PULLED_SNAPSHOT_FILE), { force: true });
+    rmSync(join(cwd, PULLED_SNAPSHOT_DIR), { force: true, recursive: true });
 };
 
 /** The `lunora dev` banner row for the recorded pulls. */
@@ -81,4 +113,4 @@ const describePulledSnapshots = (snapshots: ReadonlyArray<PulledSnapshot>): stri
         .join("; ")}`;
 
 export type { PulledSnapshot };
-export { clearPulledSnapshot, describePulledSnapshots, PULLED_SNAPSHOT_FILE, readPulledSnapshots, writePulledSnapshot };
+export { clearPulledSnapshot, describePulledSnapshots, PULLED_SNAPSHOT_DIR, readPulledSnapshots, writePulledSnapshot };
