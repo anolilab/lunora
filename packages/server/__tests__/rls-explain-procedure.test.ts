@@ -395,6 +395,57 @@ describe("explainProcedureAccess", () => {
             expect(explanation.steps.map((step) => step.step)).toStrictEqual([1]);
         });
 
+        it("refuses to guess whether a text match the store folds case for shows the row", () => {
+            expect.assertions(1);
+
+            const caseRead = definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return { title: { contains: "ADA" } };
+                },
+            });
+
+            expect(() => explainProcedureAccess(procedure(caseRead), { ...remove, row: { title: "ada" } })).toThrow(/only the store resolves/u);
+        });
+
+        it("looks the row up innermost first, so a policy behind a wrapper that hides the row never runs", () => {
+            expect.assertions(2);
+
+            const throwingRead = definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    throw new Error("middle policy ran");
+                },
+            });
+            const twoMasks = (builders.query as unknown as Chain)
+                .use(rls(definePolicies([bobRead, allowDelete])))
+                .use(mask({ notes: { body: "redact" } } as never))
+                .use(rls(definePolicies([throwingRead])))
+                .use(mask({ notes: { title: "redact" } } as never))
+                .use(rls(definePolicies([neverDelete])))
+                .query(() => null) as never;
+            const explanation = explainProcedureAccess(twoMasks, { ...remove, row: { ownerId: "ada" } });
+
+            expect(explanation.decision).toBe("allow");
+            expect(explanation.steps.map((step) => step.step)).toStrictEqual([1]);
+        });
+
+        it("refuses a restore whose lookup goes through a filter, which leaves out soft-deleted rows", () => {
+            expect.assertions(1);
+
+            expect(() =>
+                explainProcedureAccess(procedure(bobRead), {
+                    identity: { userId: "ada" },
+                    operation: "update",
+                    restore: true,
+                    row: { ownerId: "bob" },
+                    table: "docs",
+                }),
+            ).toThrow(/cannot explain the restore/u);
+        });
+
         it("refuses to guess whether a relation read policy shows the row", () => {
             expect.assertions(1);
 

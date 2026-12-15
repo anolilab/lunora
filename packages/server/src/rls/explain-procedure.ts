@@ -12,9 +12,13 @@ import type { AccessExplanation, ExplainAccessInput } from "./explain";
 import { callerPolicyContext, explainAccess, explainAccessWithReadWhere } from "./explain";
 import type { ExplainLayer } from "./explain-layers";
 import type { Policy, Role, WhereInput } from "./types";
+import { provesWhere, refutesWhere } from "./where-match";
 
 /** What to explain: {@link ExplainAccessInput} without the policies and roles, which the procedure supplies. */
 type ExplainProcedureAccessInput = Omit<ExplainAccessInput, "policies" | "roles"> & {
+    /** `true` for `ctx.db.restore`, an `operation: "update"` whose current row is soft-deleted. */
+    restore?: boolean;
+
     /**
      * `true` when the schema is `.rls("required")` and `table` is not `.public()`. The guarded
      * `ctx.db` then refuses (`RLS_REQUIRED`) a read that no step has a read policy for, and a write
@@ -263,10 +267,23 @@ const combineSteps = (
     return { allowed: true, decision: "allow", reason: ordered.map((entry) => reasonOf(entry)).join("; "), steps: stepExplanations };
 };
 
+/** Whether a SQL read with every one of `filters` returns `row`; `undefined` when only the store can say. */
+const sqlSight = (row: Record<string, unknown> | undefined, filters: ReadonlyArray<WhereInput>): boolean | undefined => {
+    if (row !== undefined && filters.some((filter) => refutesWhere(row, filter))) {
+        return false;
+    }
+
+    return row !== undefined && filters.every((filter) => provesWhere(row, filter)) ? true : undefined;
+};
+
 /**
  * Whether the wrapper at `wrapper` sees an update's or delete's current row: it looks the row up through
  * the wrappers inside it, and on a miss hands the write to them without running its own policies.
  * `refused` when a mask() among them refuses that lookup's filter, which fails the write.
+ *
+ * The lookup is a `get`: each wrapper asks the one inside it first and runs its own read policies, as
+ * a SQL filter through its mask(), only on a hit. So the innermost wrapper answers first, and the verdict
+ * must hold under SQL, whose text matching folds case where JavaScript does not.
  */
 const currentRowSight = (
     steps: ReadonlyArray<RlsStep>,
@@ -275,21 +292,43 @@ const currentRowSight = (
     masks: ReadonlyArray<MaskScope | undefined>,
     wrapper: number,
 ): { refused: { entry: ExplainedStep; message: string } } | { seen: boolean } => {
-    const { explained, refused } = explainReads(steps, input, wrappers, masks, wrapper);
-
-    if (refused !== undefined) {
-        return { refused };
-    }
-
-    if (explained.some(({ explanation }) => explanation.decision === "deny")) {
-        return { seen: false };
-    }
-
-    if (explained.some(({ explanation }) => explanation.decision === "filter")) {
-        throw new LunoraError(
+    const indeterminate = (): LunoraError =>
+        new LunoraError(
             "BAD_REQUEST",
-            `cannot explain the ${input.operation}: whether the rls() steps ahead of step ${String((wrappers[wrapper]?.[0] ?? 0) + 1)} show the current row depends on what only the store resolves (a relation predicate)`,
+            `cannot explain the ${input.operation}: whether the rls() steps ahead of step ${String((wrappers[wrapper]?.[0] ?? 0) + 1)} show the current row depends on what only the store resolves (a relation predicate, or a text match whose case folding the store decides)`,
         );
+
+    for (let inner = 0; inner < wrapper; inner += 1) {
+        const members = wrappers[inner] ?? [];
+        // This wrapper's filter goes through every mask() inside it, joined with the filters of the ones inside.
+        const { explained, refused } = explainReads(steps, input, wrappers, masks, inner + 1);
+        const filters = explained.flatMap(({ index, readWhere }) =>
+            members.includes(index) && readWhere !== undefined && Object.keys(readWhere).length > 0 ? [readWhere] : [],
+        );
+
+        // No read filter of its own: it returns the row it got from inside.
+        if (filters.length > 0) {
+            if (refused !== undefined) {
+                return { refused };
+            }
+
+            if (input.restore === true) {
+                throw new LunoraError(
+                    "BAD_REQUEST",
+                    "cannot explain the restore: an rls() step after a mask() looks the soft-deleted row up through a read filter, and whether the store's soft-delete scope leaves it out is the store's to say",
+                );
+            }
+
+            const seen = sqlSight(input.row, filters);
+
+            if (seen === undefined) {
+                throw indeterminate();
+            }
+
+            if (!seen) {
+                return { seen };
+            }
+        }
     }
 
     return { seen: true };
