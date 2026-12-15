@@ -225,6 +225,7 @@ export const DOC_TOPICS: ReadonlyArray<{
     {
         headings: [
             "What it pins",
+            "Running locally",
             "Pinning auth and voice",
             "Pinning mail",
             "Set it once: changing it strands data",

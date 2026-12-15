@@ -415,6 +415,58 @@ describe("lunora env", () => {
             expect(recorded.infos.join("\n")).toContain("LUNORA_DEV_PAYMENT_SECRET");
         });
 
+        it.each([
+            ['WORKER_ENV="development"', true],
+            ['WORKER_ENV="dev"', true],
+            ['WORKER_ENV="test"', true],
+            ['WORKER_ENV="production"', false],
+            ['WORKER_ENV="staging"', false],
+            ['WORKER_ENV=" Development "', false],
+            ['NODE_ENV="development"', true],
+            ['CF_ENV="local"', true],
+            ['ENVIRONMENT="test"', true],
+            ['NODE_ENV="production"', false],
+            ['ENVIRONMENT="staging"', false],
+        ])("push never uploads a development marker, however it is spelled (%s)", async (line, skipped) => {
+            expect.assertions(3);
+
+            const { logger, recorded } = recordingLogger();
+
+            writeFileSync(join(workdir, ".dev.vars"), `REAL_KEY="a-real-value"\n${line}\n`, "utf8");
+
+            const { calls, spawner } = createRecordingSpawner();
+
+            const result = await runEnvCommand({ cwd: workdir, logger, spawner, subcommand: "push", yes: true });
+            const pushed = calls.map((call) => call.descriptor.args.slice(-3).join(" "));
+
+            expect(result.code).toBe(0);
+
+            const name = line.slice(0, line.indexOf("="));
+
+            expect(pushed.includes(`secret put ${name}`)).toBe(!skipped);
+            expect(recorded.infos.join("\n").includes(`skipping ${name}`)).toBe(skipped);
+        });
+
+        it("push --env sends a named environment's file without the development marker the tooling wrote into it", async () => {
+            expect.assertions(4);
+
+            const { logger } = recordingLogger();
+
+            writeFileSync(join(workdir, ".dev.vars.staging"), 'REAL_KEY="a-real-value"\nWORKER_ENV="development"\n', "utf8");
+
+            const { calls, spawner } = createRecordingSpawner();
+
+            const result = await runEnvCommand({ cwd: workdir, env: "staging", logger, spawner, subcommand: "push", yes: true });
+
+            expect(result.code).toBe(0);
+
+            const uploaded = calls.map((call) => call.descriptor.args.join(" "));
+
+            expect(uploaded).toHaveLength(1);
+            expect(uploaded.join("\n")).toContain("secret put REAL_KEY");
+            expect(uploaded.join("\n")).not.toContain("WORKER_ENV");
+        });
+
         it("push without --yes is refused", async () => {
             expect.assertions(3);
 
@@ -964,6 +1016,119 @@ describe("lunora env", () => {
             });
 
             expect(recorded.infos.join("\n")).not.toContain("LUNORA_DEV_PAYMENT_SECRET");
+        });
+
+        it("diff does not list the development marker as local drift to push", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'WORKER_ENV="development"\n', "utf8");
+
+            const { logger, recorded } = recordingLogger();
+
+            await runEnvCommand({
+                cwd: workdir,
+                logger,
+                secretLister: async () => {
+                    return { names: [], ok: true };
+                },
+                subcommand: "diff",
+            });
+
+            expect(recorded.infos.join("\n")).not.toContain("WORKER_ENV");
+        });
+
+        describe("diff and a WORKER_ENV secret already on the deployment", () => {
+            const diffAgainst = async (
+                file: string,
+                remoteNames: string[],
+                environment?: string,
+                extra: { fromDevVars?: boolean; temporary?: boolean } = {},
+            ) => {
+                writeFileSync(join(workdir, ".dev.vars"), file, "utf8");
+
+                const { logger, recorded } = recordingLogger();
+
+                await runEnvCommand({
+                    cwd: workdir,
+                    env: environment,
+                    ...extra,
+                    logger,
+                    secretLister: async () => {
+                        return { names: remoteNames, ok: true };
+                    },
+                    subcommand: "diff",
+                });
+
+                return recorded;
+            };
+
+            it("warns, without claiming to know the value, when the deployment has WORKER_ENV and the file holds only a development marker", async () => {
+                expect.assertions(4);
+
+                const recorded = await diffAgainst('WORKER_ENV="development"\nREAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"]);
+
+                expect(recorded.warnings.join("\n")).toContain("cannot be read back");
+                expect(recorded.warnings.join("\n")).toContain("secret put WORKER_ENV");
+                expect(recorded.warnings.join("\n")).not.toContain("env unset");
+                expect(recorded.warnings.join("\n")).toContain("cannot check whether it is a development marker");
+            });
+
+            it("names every environment variable the deployment has and the file has no deliberate value for", async () => {
+                expect.assertions(4);
+
+                const recorded = await diffAgainst('NODE_ENV="development"\nREAL_KEY="x"\n', ["NODE_ENV", "CF_ENV", "WORKER_ENV", "REAL_KEY"]);
+                const warning = recorded.warnings.join("\n");
+
+                expect(warning).toContain("CF_ENV, NODE_ENV, WORKER_ENV are secrets");
+                expect(warning).toContain("secret put CF_ENV");
+                expect(warning).toContain("secret put NODE_ENV");
+                expect(warning).toContain("secret put WORKER_ENV");
+            });
+
+            it("replaces only the marker, never the whole file: the suggested command is per key and warns off `env push`", async () => {
+                expect.assertions(4);
+
+                // The file holds a locally generated admin token that `env push` would upload over the live one.
+                const recorded = await diffAgainst('LUNORA_ADMIN_TOKEN="local-generated"\nREAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY", "LUNORA_ADMIN_TOKEN"]);
+                const warning = recorded.warnings.join("\n");
+
+                expect(warning).toContain("secret put WORKER_ENV");
+                expect(warning).not.toContain("secret put LUNORA_ADMIN_TOKEN");
+                expect(warning).toContain("Do not use `lunora env push` for this: it uploads every entry in .dev.vars");
+                expect(warning).not.toMatch(/run `lunora env push/u);
+            });
+
+            it("names the environment in the suggested command", async () => {
+                expect.assertions(1);
+
+                writeFileSync(join(workdir, ".dev.vars.production"), 'REAL_KEY="x"\n', "utf8");
+
+                const recorded = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], "production");
+
+                expect(recorded.warnings.join("\n")).toContain("secret put WORKER_ENV --env production");
+            });
+
+            it("scopes the suggested command like the run: environment and temporary deployments", async () => {
+                expect.assertions(3);
+
+                const named = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], "production", { fromDevVars: true });
+                const temporary = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], undefined, { temporary: true });
+                const both = await diffAgainst('REAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"], "staging", { fromDevVars: true, temporary: true });
+
+                expect(named.warnings.join("\n")).toContain("secret put WORKER_ENV --env production");
+                expect(temporary.warnings.join("\n")).toContain("secret put WORKER_ENV --temporary");
+                expect(both.warnings.join("\n")).toContain("secret put WORKER_ENV --env staging --temporary");
+            });
+
+            it("stays quiet when the file holds a deliberate WORKER_ENV, or the deployment has none", async () => {
+                expect.assertions(2);
+
+                const deliberate = await diffAgainst('WORKER_ENV="production"\nREAL_KEY="x"\n', ["WORKER_ENV", "REAL_KEY"]);
+                const absent = await diffAgainst('WORKER_ENV="development"\nREAL_KEY="x"\n', ["REAL_KEY"]);
+
+                expect(deliberate.warnings).toStrictEqual([]);
+                expect(absent.warnings).toStrictEqual([]);
+            });
         });
 
         it("diff --from-dev-vars suggests a push of the same bare file", async () => {

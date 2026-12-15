@@ -1,3 +1,5 @@
+import { pinToJurisdiction } from "../../../shared/jurisdiction-pin";
+
 /**
  * Cloudflare Durable Object data-residency jurisdiction. Widening union —
  * Cloudflare adds values over time.
@@ -18,19 +20,11 @@ type DurableObjectJurisdiction = "eu" | "fedramp" | "us";
 const applyJurisdiction = <N extends { jurisdiction?: (jurisdiction: DurableObjectJurisdiction) => N }>(
     namespace: N,
     jurisdiction?: DurableObjectJurisdiction,
-): N => {
-    if (jurisdiction === undefined) {
-        return namespace;
-    }
-
-    if (typeof namespace.jurisdiction !== "function") {
-        throw new TypeError(
-            `@lunora/container: Durable Object namespace does not support jurisdiction("${jurisdiction}") — update @cloudflare/workers-types or remove the jurisdiction option`,
-        );
-    }
-
-    return namespace.jurisdiction(jurisdiction);
-};
+    env?: unknown,
+): N =>
+    // The local runtime cannot pin and throws "not implemented"; development skips the pin, a deployed worker rethrows.
+    // See `shared/jurisdiction-pin.ts`.
+    pinToJurisdiction(namespace, jurisdiction, { env, label: "@lunora/container" });
 
 export type { DurableObjectJurisdiction };
 export { applyJurisdiction };

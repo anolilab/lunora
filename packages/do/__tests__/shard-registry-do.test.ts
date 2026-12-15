@@ -1,6 +1,7 @@
 import { RELAY_SIGNATURE_HEADER, signSiblingBody } from "@lunora/shard-engine";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { resetJurisdictionPinState } from "../../../shared/jurisdiction-pin";
 import { shardRegistryFrame } from "../../../shared/shard-registry-frame";
 import { hostedShardRegistry, ShardRegistryDO } from "../src/shard-registry-do";
 
@@ -449,5 +450,41 @@ describe("hostedShardRegistry", () => {
 
         await expect(host.listShardKeys("messages")).resolves.toStrictEqual(["alpha"]);
         await expect(host.snapshot()).resolves.toStrictEqual({ messages: ["alpha"] });
+    });
+
+    it("judges the jurisdiction pin by its own env, since it can serve a call before anything else ran in the isolate", async () => {
+        expect.assertions(5);
+
+        resetJurisdictionPinState();
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const registry = new ShardRegistryDO(createFakeState(), ENV);
+        const view = {
+            get: () => {
+                return { fetch: async (url: string, init?: RequestInit) => registry.fetch(new Request(url, init)) };
+            },
+            idFromName: (name: string) => name,
+        };
+        const localRuntimeNamespace = {
+            ...view,
+            jurisdiction: () => {
+                throw new Error("Jurisdiction restrictions are not implemented in workerd.");
+            },
+        };
+
+        // Handles built from different environments coexist in one isolate with nothing reset between them: each is
+        // judged by its own env, in whatever order they are used, never by what another handle left behind.
+        const development = hostedShardRegistry({ ...ENV, SHARD_REGISTRY: localRuntimeNamespace, WORKER_ENV: "development" }, "eu");
+        const deployed = hostedShardRegistry({ ...ENV, SHARD_REGISTRY: localRuntimeNamespace, WORKER_ENV: "production" }, "eu");
+        const strict = hostedShardRegistry({ ...ENV, LUNORA_JURISDICTION_STRICT: "1", SHARD_REGISTRY: localRuntimeNamespace, WORKER_ENV: "development" }, "eu");
+
+        await expect(development.snapshot()).resolves.toStrictEqual({});
+        await expect(deployed.snapshot()).rejects.toThrow("not implemented in workerd");
+        await expect(strict.snapshot()).rejects.toThrow("not implemented in workerd");
+        await expect(development.snapshot()).resolves.toStrictEqual({});
+        expect(warn).toHaveBeenCalledTimes(1);
+
+        warn.mockRestore();
+        resetJurisdictionPinState();
     });
 });

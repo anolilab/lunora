@@ -28,6 +28,7 @@ import {
     EXPECT_SUBJECT_HEADER,
     isIdentityExpired,
 } from "../../../shared/identity-header";
+import { recordRuntimeEnvironment } from "../../../shared/jurisdiction-pin";
 import { LIVE_PUBLISH_PATH } from "../../../shared/live-stream";
 import { ORIGIN_PAYWALL_APPLIED, ORIGIN_PAYWALL_HEADER } from "../../../shared/origin-paywall";
 import { buildTraceparent, otlpRandomHex } from "../../../shared/otlp";
@@ -101,7 +102,7 @@ import type PROCEDURE_META from "./procedure-meta-key";
 import type { FanOutSpec, QueryCoordinator } from "./query-coordinator";
 import { createDefaultShardRegistry, createQueryCoordinator, refreshedShardHeaders, refreshShardHeadersPerCall } from "./query-coordinator";
 import type { DurableObjectJurisdiction, ResolvedShard, ShardNamespaceLike } from "./resolve-shard";
-import { applyJurisdiction, resolveShard } from "./resolve-shard";
+import { pinNamespace, resolveShard } from "./resolve-shard";
 import { createResourceAttributeResolver } from "./resource-detect";
 import type { RestInvoke, RestRateLimit } from "./rest-routes";
 import { buildRestRoutes } from "./rest-routes";
@@ -1406,6 +1407,15 @@ interface WorkerOptions {
     defaultShardKey?: string;
 
     /**
+     * The Worker's `env` these options were built from. Read only to decide
+     * whether a jurisdiction pin the runtime cannot honour may be skipped: it can
+     * be in a development environment (`WORKER_ENV=development`, which `lunora dev`
+     * and the Vite plugin set), never in a deployed one. Codegen passes it whenever
+     * the schema declares a jurisdiction. Without it the pin is strict.
+     */
+    env?: unknown;
+
+    /**
      * Durable per-shard cursor store for the continuous CDC export tap (plan 170),
      * mirroring the CDC-in `__lunora_source_cursor` watermark. Build a KV-backed
      * one with `createKvCursorStore(env.CDC_CURSORS)`. Required (alongside
@@ -1538,6 +1548,12 @@ interface WorkerOptions {
      * prior data stays in the old jurisdiction and is unreachable (no in-place
      * migration). Usually set via the schema's `.jurisdiction(...)`, which codegen
      * threads here.
+     *
+     * The one exception is development. The local runtime (workerd) throws "not
+     * implemented" from `.jurisdiction()`; when that happens and {@link WorkerOptions.env}
+     * names a development environment, the worker runs un-pinned and logs one line per isolate.
+     * A deployed worker never does: the same error there propagates. Set
+     * `LUNORA_JURISDICTION_STRICT=1` on `env` to fail in development too.
      * @see https://developers.cloudflare.com/durable-objects/reference/data-location/
      */
     jurisdiction?: DurableObjectJurisdiction;
@@ -3302,14 +3318,35 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     // instead of `options.shardDO`/`options.schedulerDO`, so the residency
     // constraint flows everywhere without threading it through each call.
     // When `options.jurisdiction` is unset these are the bindings unchanged.
-    const shardDO = applyJurisdiction(options.shardDO, options.jurisdiction);
-    const schedulerDO = options.schedulerDO === undefined ? undefined : applyJurisdiction(options.schedulerDO, options.jurisdiction);
+    //
+    // `options.env` is how the pin tells a development runtime (which cannot pin,
+    // and runs un-pinned with one logged line) from a deployed one (which must pin
+    // or fail). It is also recorded for the call sites downstream that have no `env`.
+    recordRuntimeEnvironment(options.env);
+
+    // A worker that was given no `env` is judged strict, as `WorkerOptions.env` says. Passing `undefined` would let the pin
+    // fall back to the isolate's record, so a worker built earlier in the same isolate with a development `env` could
+    // make this one skip a pin it was never told it may skip. An empty `env` names no environment, which is strict.
+    const pinEnvironment = options.env ?? {};
+
+    // Whether the shard pin was skipped (the local runtime cannot pin): then nothing is pinned, so placement hints apply.
+    let shardPinSkipped = false;
+
+    const shardDO = pinNamespace(options.shardDO, options.jurisdiction, pinEnvironment, "shard", () => {
+        shardPinSkipped = true;
+    });
+    const schedulerDO = options.schedulerDO === undefined ? undefined : pinNamespace(options.schedulerDO, options.jurisdiction, pinEnvironment, "scheduler");
     // Each voice agent is its own `VoiceSessionDO` namespace, and its thread
     // transcript lives in that object's storage — it needs the same pin.
     const voiceAgents =
         options.voiceAgents === undefined
             ? undefined
-            : Object.fromEntries(Object.entries(options.voiceAgents).map(([name, namespace]) => [name, applyJurisdiction(namespace, options.jurisdiction)]));
+            : Object.fromEntries(
+                  Object.entries(options.voiceAgents).map(([name, namespace]) => [
+                      name,
+                      pinNamespace(namespace, options.jurisdiction, pinEnvironment, `voice agent ${name}`),
+                  ]),
+              );
 
     /**
      * Every worker→shard hop, with the app's placement policy applied in one
@@ -3338,9 +3375,13 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
      * jurisdiction already constrains placement to the region that matters. So
      * residency wins, and the operator is told once rather than left to wonder
      * why `shardRegion` reads as ignored.
+     *
+     * The exception is a development runtime that skipped the pin: nothing is
+     * pinned there, a plain namespace accepts a hint (see `placement.workerd.test.ts`),
+     * and claiming a residency pin would be false, so the hint goes through.
      */
     const placementUnderResidency = (locationHint: RegionHint | undefined): RegionHint | undefined => {
-        if (locationHint === undefined || options.jurisdiction === undefined) {
+        if (locationHint === undefined || options.jurisdiction === undefined || shardPinSkipped) {
             return locationHint;
         }
 
@@ -3479,7 +3520,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     const adminRevocations =
         options.adminRevocations === undefined
             ? undefined
-            : createAdminRevocations(applyJurisdiction(options.adminRevocations, options.jurisdiction), effectiveAdminToken);
+            : createAdminRevocations(pinNamespace(options.adminRevocations, options.jurisdiction, pinEnvironment, "admin revocations"), effectiveAdminToken);
 
     const adminTokenVerifier = createAdminTokenVerifier({
         listNames: async () => {

@@ -11,6 +11,7 @@
  */
 import { LunoraError } from "@lunora/errors";
 
+import { pinToJurisdiction } from "../../../shared/jurisdiction-pin";
 import type { AuthAuditEntry, AuthAuditReader } from "./audit";
 import { INTERNAL_SECRET_HEADER, READ_AUDIT_PATH, RESOLVE_SESSION_PATH } from "./auth-do";
 import type { AuthDataPortLike } from "./data-port";
@@ -85,6 +86,13 @@ export interface DoAuthWiringOptions {
      * to the object. Empty or absent: nothing is forwarded.
      */
     discoveryPaths?: ReadonlyArray<string>;
+
+    /**
+     * The Worker's `env`, read only to tell a development runtime (which cannot
+     * pin a jurisdiction, so runs un-pinned with one logged line) from a deployed
+     * one. Codegen passes it with `jurisdiction`.
+     */
+    env?: unknown;
 
     /**
      * Shared secret presented on the object's internal session route. `undefined`
@@ -176,7 +184,7 @@ export interface DoAuthWiring {
  * @returns The `authHandler` / `resolveIdentity` pair.
  */
 export const createDoAuthWiring = (options: DoAuthWiringOptions): DoAuthWiring => {
-    const { internalSecret, jurisdiction, objectName = "auth" } = options;
+    const { env, internalSecret, jurisdiction, objectName = "auth" } = options;
     const claims: ReadonlyArray<string> = validClaimNames(options.claims);
     const discoveryPaths: ReadonlySet<string> = new Set(options.discoveryPaths);
     const unpinned = options.namespace;
@@ -186,14 +194,11 @@ export const createDoAuthWiring = (options: DoAuthWiringOptions): DoAuthWiring =
     // cannot be honoured is a deployment bug. Degrading to "not authenticated"
     // would hide it, and falling back to the unrestricted namespace would put the
     // auth tables outside the jurisdiction the app declared.
+    //
+    // The exception is development: the local runtime cannot pin and throws "not
+    // implemented", so auth runs against the un-pinned object (see `shared/jurisdiction-pin.ts`).
     if (namespace && jurisdiction !== undefined) {
-        if (typeof namespace.jurisdiction !== "function") {
-            throw new TypeError(
-                `@lunora/auth: Durable Object namespace does not support jurisdiction("${jurisdiction}") — update @cloudflare/workers-types or remove the jurisdiction option`,
-            );
-        }
-
-        namespace = namespace.jurisdiction(jurisdiction);
+        namespace = pinToJurisdiction(namespace, jurisdiction, { env, label: "@lunora/auth" });
     }
 
     /** The object's stub, or `undefined` when the binding is missing. */
@@ -231,10 +236,12 @@ export const createDoAuthWiring = (options: DoAuthWiringOptions): DoAuthWiring =
         return response.ok ? response : undefined;
     };
 
-    // Only a pinned object has an un-pinned twin to copy from.
+    // Only a pinned object has an un-pinned twin to copy from. When development skipped the
+    // pin (see above) both names resolve to the one object, and copying it onto itself and
+    // then purging the "source" would erase it, so there is no move to offer.
     const pinned = namespace;
     const jurisdictionMove =
-        unpinned && pinned && jurisdiction !== undefined
+        unpinned && pinned && pinned !== unpinned && jurisdiction !== undefined
             ? createAuthJurisdictionMove(async (side, body) => {
                   if (!internalSecret) {
                       throw new LunoraError(

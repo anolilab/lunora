@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.468](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.467...@lunora/codegen@1.0.0-alpha.468) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
 ## @lunora/codegen [1.0.0-alpha.467](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.466...@lunora/codegen@1.0.0-alpha.467) (2026-12-09)
 
 - feat(server)!: add defineLock for non-blocking action locks (#1868)

@@ -13,10 +13,11 @@
  * evidence behind the runtime preferring residency over the hint.
  */
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { resetJurisdictionPinState } from "../../../../shared/jurisdiction-pin";
 import type { ShardNamespaceLike } from "../../src/resolve-shard";
-import { applyJurisdiction, resolveShard } from "../../src/resolve-shard";
+import { applyJurisdiction, pinNamespace, resolveShard } from "../../src/resolve-shard";
 
 const shardNamespace = (): ShardNamespaceLike => env.SHARD as unknown as ShardNamespaceLike;
 
@@ -49,6 +50,46 @@ describe("shard placement (workerd)", () => {
         // future workerd implements jurisdictions, at which point the pairing
         // becomes testable and the trade can be revisited.
         expect(() => applyJurisdiction(shardNamespace(), "eu")).toThrow(/not implemented in workerd/i);
+    });
+
+    describe("a declared jurisdiction on the real local runtime", () => {
+        let warn: ReturnType<typeof vi.spyOn>;
+
+        beforeEach(() => {
+            resetJurisdictionPinState();
+            warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        });
+
+        afterEach(() => {
+            warn.mockRestore();
+            resetJurisdictionPinState();
+        });
+
+        it.each([{ WORKER_ENV: "development" }, { NODE_ENV: "test", WORKER_ENV: "test" }])(
+            "runs un-pinned, with one logged line, in development (%j)",
+            async (workerEnv) => {
+                expect.assertions(3);
+
+                const pinned = pinNamespace(shardNamespace(), "eu", workerEnv);
+
+                // The un-pinned namespace is what answers: a real dispatch reaches the real Durable Object.
+                const response = await probe(resolveShard(pinned, "jurisdiction-dev"));
+
+                expect(response.ok).toBe(true);
+                expect(warn).toHaveBeenCalledTimes(1);
+                expect(String(warn.mock.calls[0]?.[0])).toContain('jurisdiction("eu") was not applied');
+            },
+        );
+
+        it.each([{ WORKER_ENV: "production" }, {}, { LUNORA_JURISDICTION_STRICT: "1", WORKER_ENV: "development" }])(
+            "still throws the runtime's error when the env is not a development one (%j)",
+            (workerEnv) => {
+                expect.assertions(2);
+
+                expect(() => pinNamespace(shardNamespace(), "eu", workerEnv)).toThrow(/not implemented in workerd/i);
+                expect(warn).not.toHaveBeenCalled();
+            },
+        );
     });
 
     it("resolves the same object for a key whether or not a hint is passed", async () => {

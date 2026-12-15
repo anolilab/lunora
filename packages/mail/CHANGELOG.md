@@ -1,3 +1,7 @@
+## @lunora/mail [1.0.0-alpha.144](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.143...@lunora/mail@1.0.0-alpha.144) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
 ## @lunora/mail [1.0.0-alpha.143](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.142...@lunora/mail@1.0.0-alpha.143) (2026-12-04)
 
 - feat(payment)!: gate the dev provider on the shared dev rule (#1841)
