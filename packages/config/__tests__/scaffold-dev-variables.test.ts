@@ -986,6 +986,17 @@ describe("which dev-vars file the dev hosts may write", () => {
         expect(info).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("reads its bindings from process.env"));
     });
 
+    it("counts another environment's .env that is a pipe as a source, without blocking on it", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify({ env: { staging: {} }, name: "app" }), "utf8");
+        // eslint-disable-next-line sonarjs/no-os-command-from-path -- `mkfifo` must resolve from PATH; fixed args, no shell.
+        spawnSync("mkfifo", [join(dir, ".env.staging")]);
+
+        expect(fillDevSecrets({ cwd: dir, info: () => undefined, randomHex: fixedHex }).status).toBe("unchanged");
+        expect(existsSync(join(dir, ".dev.vars"))).toBe(false);
+    });
+
     it("creates .dev.vars beside a .env that holds no entry, which it hides nothing from", () => {
         expect.assertions(1);
 

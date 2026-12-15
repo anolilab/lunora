@@ -8,7 +8,14 @@ import { devVariablesFileFor } from "../../../shared/dev-vars-file";
 import { atomicWrite, temporaryPathFor } from "./atomic-write";
 // The concrete module, not the `./cloudflare` barrel, which imports back into this package's root modules.
 import { findWranglerFile, readWranglerJsonc } from "./cloudflare/wrangler-path";
-import { DEV_VARS_EXAMPLE_FILE, DEV_VARS_FILE, DEV_VARS_NEWLINE, parseDevVariableEntries, parseDevVariableLine } from "./dev-variables-format";
+import {
+    DEV_VARS_EXAMPLE_FILE,
+    DEV_VARS_FILE,
+    DEV_VARS_NEWLINE,
+    parseDevVariableEntries,
+    parseDevVariableLine,
+    wranglerDotenvFiles,
+} from "./dev-variables-format";
 import { gitSecretFileStatus } from "./git-check-ignore";
 import type { LocalWorkerEnv, LocalWorkerEnvOptions } from "./local-worker-env";
 import { activeScope, activeWranglerEnvironment, devVariablesFileName, resolveLocalWorkerEnv } from "./local-worker-env";
@@ -703,9 +710,50 @@ const readWorkerConfig = (target: DevVariablesTarget): LocalWorkerEnvOptions["co
     }
 };
 
+/**
+ * The scope's `.env` files that are neither a file nor a directory, such as a named pipe a secrets manager serves. Reading
+ * one with no writer would block dev startup for ever, so each counts as a source without being read.
+ */
+const irregularDotenvFiles = (cwd: string, scope: string | undefined): string[] => {
+    if (process.env["CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV"]?.toLowerCase() === "false") {
+        return [];
+    }
+
+    return wranglerDotenvFiles(scope).filter((file) => {
+        const stats = statSync(join(cwd, file), { throwIfNoEntry: false });
+
+        return stats !== undefined && !stats.isFile() && !stats.isDirectory();
+    });
+};
+
 /** Whether the worker keeps a shell value: any, without a `secrets` block; with one, a required key or one overriding a `var`. */
 const readsShell = (resolved: LocalWorkerEnv, scopeVariables: Record<string, unknown> | null | undefined): boolean =>
     resolved.secrets === undefined || [...resolved.secrets.required, ...Object.keys(scopeVariables ?? {})].some((key) => process.env[key] !== undefined);
+
+/** What a new base `.dev.vars` would hide from `scope`, which has no dev-vars file of its own. */
+const scopeFallbackSources = (cwd: string, config: LocalWorkerEnvOptions["config"], scope: string | undefined): string[] => {
+    const irregular = irregularDotenvFiles(cwd, scope);
+
+    if (irregular.length > 0) {
+        return irregular;
+    }
+
+    try {
+        const resolved = resolveLocalWorkerEnv({ config, configPath: undefined, environment: scope, projectRoot: cwd });
+
+        // A dev-vars file that already applies (a peer created one) hides the fallbacks itself; a new one changes nothing.
+        if (resolved.devVariablesFile !== undefined) {
+            return [];
+        }
+
+        const shellCounts = readsShell(resolved, activeScope(config, scope).vars);
+
+        return resolved.sources.filter((source) => source !== "wrangler vars" && (source !== "process.env" || shellCounts));
+    } catch {
+        // A malformed wrangler flag makes wrangler refuse to start, and it says why; there is nothing here to keep.
+        return [];
+    }
+};
 
 /**
  * What a new `.dev.vars` in `target.cwd` would hide: wrangler reads the `.env` files (and, with a `secrets` block or
@@ -721,27 +769,8 @@ const fallbackSources = (target: DevVariablesTarget, environment: string | undef
     for (const scope of scopes) {
         const own = devVariablesFileFor(scope);
 
-        if (own === undefined || (scope !== undefined && existsSync(join(target.cwd, own)))) {
-            continue;
-        }
-
-        try {
-            const resolved = resolveLocalWorkerEnv({ config, configPath: undefined, environment: scope, projectRoot: target.cwd });
-
-            // A dev-vars file that already applies (a peer created one) hides the fallbacks itself; a new one changes nothing.
-            if (resolved.devVariablesFile !== undefined) {
-                continue;
-            }
-
-            const shellCounts = readsShell(resolved, activeScope(config, scope).vars);
-
-            for (const source of resolved.sources) {
-                if (source !== "wrangler vars" && (source !== "process.env" || shellCounts)) {
-                    found.add(source);
-                }
-            }
-        } catch {
-            // A malformed wrangler flag makes wrangler refuse to start, and it says why; there is nothing here to keep.
+        if (own !== undefined && (scope === undefined || !existsSync(join(target.cwd, own)))) {
+            scopeFallbackSources(target.cwd, config, scope).forEach((source) => found.add(source));
         }
     }
 
