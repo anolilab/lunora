@@ -112,9 +112,10 @@ framework-specific failures and render a fix hint in the overlay:
 - a row that exceeds the storage engine's size limit (`lunora-row-too-big`)
 - runtime unique-constraint and optimistic-concurrency (`ConflictError`) conflicts
 
-A `LunoraError` that reaches the overlay from the browser also shows its docs
-link: the error's own `docsUrl`, or its code's section of the
-[error reference](/docs/errors). The link goes above the fix from Lunora's
+A `LunoraError` that reaches the overlay from the browser also shows a docs
+link when it has one: its own `docsUrl` if that is an `http(s)` URL, else its
+code's section of the [error reference](/docs/errors). An internal code, or one
+the reference does not list, gets no link. The link goes above the fix from Lunora's
 finder or one of your own, or stands alone when no finder has a fix; a fix from
 one of the overlay's built-in finders shows without it. With the overlay's
 client forwarding off, no browser error reaches the overlay, so none gets a
