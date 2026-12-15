@@ -101,6 +101,36 @@ describe("runRlsCommand", () => {
         expect(calls).toHaveLength(0);
     });
 
+    it("needs --row for a write and --next-row for an update before contacting the worker", async () => {
+        expect.assertions(5);
+
+        const calls: { body: unknown; url: string }[] = [];
+        const lines: string[] = [];
+        const run = async (extra: Partial<Parameters<typeof runRlsCommand>[0]>) =>
+            runRlsCommand({
+                ...baseOptions,
+                cwd: workdir,
+                fetchImpl: replyWith(200, { result: encodeWire(filtered) }, calls),
+                logger: capturingLogger(lines),
+                ...extra,
+            });
+
+        const withoutRow = await run({ operation: "delete" });
+        const withoutNextRow = await run({ operation: "update", row: "{}" });
+
+        expect(withoutRow.code).toBe(EXIT_CODE.USAGE);
+        expect(withoutNextRow.code).toBe(EXIT_CODE.USAGE);
+        expect(lines).toStrictEqual([
+            "rls explain --operation delete needs --row: the inserted row, or the current row for update and delete",
+            "rls explain --operation update needs --next-row: the row after the update",
+        ]);
+        expect(calls).toHaveLength(0);
+
+        const complete = await run({ nextRow: "{}", operation: "update", row: "{}" });
+
+        expect(complete.code).toBe(0);
+    });
+
     it("prints and returns a bigint in a filter instead of throwing", async () => {
         expect.assertions(3);
 

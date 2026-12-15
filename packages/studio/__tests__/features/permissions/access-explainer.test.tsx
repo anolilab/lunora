@@ -96,6 +96,36 @@ describe("accessExplainer", () => {
         expect(calls).toHaveLength(0);
     });
 
+    it("asks for the rows a write needs before calling the deployment", async () => {
+        expect.assertions(4);
+
+        const calls: unknown[] = [];
+
+        render(
+            <LunoraProvider client={explainClient(calls).asClient}>
+                <AccessExplainer initial={{ functionPath: "documents:update", operation: "update", table: "documents" }} />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        expect(screen.getByTestId("ae-error").textContent).toContain("A write needs its row");
+
+        fireEvent.change(screen.getByTestId("ae-row"), { target: { value: '{"ownerId":"ada"}' } });
+        fireEvent.click(screen.getByTestId("ae-run"));
+
+        expect(screen.getByTestId("ae-error").textContent).toContain("row after the update");
+        expect(calls).toHaveLength(0);
+
+        fireEvent.change(screen.getByTestId("ae-next-row"), { target: { value: '{"ownerId":"bob"}' } });
+        fireEvent.click(screen.getByTestId("ae-run"));
+        await screen.findByTestId("ae-result");
+
+        expect(calls).toStrictEqual([
+            { functionPath: "documents:update", nextRow: { ownerId: "bob" }, operation: "update", row: { ownerId: "ada" }, table: "documents" },
+        ]);
+    });
+
     it("shows the deployment's refusal as an error, not as a decision", async () => {
         expect.assertions(2);
 

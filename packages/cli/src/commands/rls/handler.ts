@@ -106,6 +106,15 @@ const usageError = (options: RlsCommandOptions): string | undefined => {
     return undefined;
 };
 
+/** The rows a write needs and was not given. The worker refuses these too; caught here so no token or worker is needed to learn it. */
+const missingRowError = (operation: string | undefined, row: object | undefined, nextRow: object | undefined): string | undefined => {
+    if (operation !== "read" && row === undefined) {
+        return `rls explain --operation ${operation ?? ""} needs --row: the inserted row, or the current row for update and delete`;
+    }
+
+    return operation === "update" && nextRow === undefined ? "rls explain --operation update needs --next-row: the row after the update" : undefined;
+};
+
 /** The explanation as text: the verdict, its reason, and each step's policies by position. */
 const formatExplanation = (explanation: AccessExplanation): string => {
     const lines = [`${explanation.decision.toUpperCase()}: ${explanation.reason}`];
@@ -161,7 +170,8 @@ const runRlsCommand = async (options: RlsCommandOptions): Promise<RlsCommandResu
         nextRow: parseObjectFlag("next-row", options.nextRow),
         row: parseObjectFlag("row", options.row),
     };
-    const invalid = Object.values(parsed).find((flag) => flag.error !== undefined)?.error;
+    const invalid =
+        Object.values(parsed).find((flag) => flag.error !== undefined)?.error ?? missingRowError(options.operation, parsed.row.value, parsed.nextRow.value);
 
     if (invalid !== undefined) {
         return rlsFailure(logger, invalid, EXIT_CODE.USAGE);

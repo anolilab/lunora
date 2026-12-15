@@ -102,12 +102,13 @@ describe("createWorker — __lunora_admin__:explainAccess", () => {
         const asAdmin = await explain({
             functionPath: "docs:update",
             identity: { roles: ["admin"] },
+            nextRow: {},
             operation: "update",
             row: {},
             table: "docs",
             userId: "ada",
         });
-        const asAnonymous = await explain({ functionPath: "docs:update", operation: "update", row: {}, table: "docs" });
+        const asAnonymous = await explain({ functionPath: "docs:update", nextRow: {}, operation: "update", row: {}, table: "docs" });
 
         expect(asAdmin.body).toMatchObject({ decision: "allow" });
         expect(asAnonymous.body).toMatchObject({ decision: "deny" });
@@ -199,6 +200,18 @@ describe("createWorker — __lunora_admin__:explainAccess", () => {
         const { status } = await explain({ functionPath: "docs:list", operation: "count", table: "docs" });
 
         expect(status).toBe(400);
+    });
+
+    it("answers a write without the rows a request has as a bad request", async () => {
+        expect.assertions(3);
+
+        const insert = await explain({ functionPath: "docs:create", operation: "insert", table: "docs" });
+        const update = await explain({ functionPath: "docs:update", operation: "update", row: {}, table: "docs", userId: "ada" });
+        const remove = await explain({ functionPath: "docs:update", operation: "delete", table: "docs" });
+
+        expect(insert).toMatchObject({ body: { error: { message: expect.stringMatching(/`row` is required for insert/u) } }, status: 400 });
+        expect(update).toMatchObject({ body: { error: { message: expect.stringMatching(/`nextRow` is required for update/u) } }, status: 400 });
+        expect(remove.status).toBe(400);
     });
 
     it('denies a read of a table codegen lists as .rls("required")-protected when no step has a read policy for it', async () => {

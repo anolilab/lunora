@@ -50,11 +50,11 @@ const EXPLAIN_ACCESS_INPUT_SCHEMA: ToolInputSchema = {
     properties: {
         functionPath: { description: 'The procedure whose .use(rls(...)) steps decide, e.g. "messages:list"', type: "string" },
         identity: { description: "The caller's identity claims; a roles (or role) claim sets auth.roles. Needs userId. Omit for none.", type: "object" },
-        nextRow: { description: "For update: the row after the write, checked as WITH CHECK.", type: "object" },
+        nextRow: { description: "Required for update: the row after the write, checked as WITH CHECK.", type: "object" },
         operation: { description: "One of: read, insert, update, delete.", enum: ["read", "insert", "update", "delete"], type: "string" },
         row: {
             description:
-                "For read: the row whose visibility to judge (omit to get the filter reads are narrowed by). For writes: the inserted or pre-write row.",
+                "For read: the row whose visibility to judge (omit to get the filter reads are narrowed by). Required for insert, update and delete: the inserted row, or the current row.",
             type: "object",
         },
         table: { description: "The table the operation touches.", type: "string" },

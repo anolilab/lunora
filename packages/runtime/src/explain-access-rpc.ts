@@ -74,6 +74,20 @@ const optionalObject = (args: Record<string, unknown>, key: string): Record<stri
     return value;
 };
 
+/**
+ * A request always has these rows, and without them a write policy's predicate cannot be judged: the
+ * explanation would deny what the request allows.
+ */
+const assertWriteRows = (operation: string, row: Record<string, unknown> | undefined, nextRow: Record<string, unknown> | undefined): void => {
+    if (operation !== "read" && row === undefined) {
+        throw badRequest(`\`row\` is required for ${operation}: the ${operation === "insert" ? "inserted" : "current"} row the policies judge`);
+    }
+
+    if (operation === "update" && nextRow === undefined) {
+        throw badRequest("`nextRow` is required for update: the row after the update, which a request checks too (WITH CHECK)");
+    }
+};
+
 /** Validate the op's arguments into the explainer's input; `functionPath` is returned beside it. */
 const parseExplainAccessArgs = (raw: Record<string, unknown>): { functionPath: string; input: ExplainAccessRequest } => {
     let args: Record<string, unknown>;
@@ -102,6 +116,8 @@ const parseExplainAccessArgs = (raw: Record<string, unknown>): { functionPath: s
 
     const row = optionalObject(args, "row");
     const nextRow = optionalObject(args, "nextRow");
+
+    assertWriteRows(operation, row, nextRow);
 
     const claims = optionalObject(args, "identity");
     // The anonymous caller when no userId is given: the admin request carries no caller of its own

@@ -95,7 +95,7 @@ const ExplanationView = ({ explanation }: { readonly explanation: AccessExplanat
 
 /**
  * Explain an RLS decision: what a procedure's policies decide for a caller, an
- * operation and, optionally, a row. It calls the admin-gated `explainAccess` op,
+ * operation and a row (optional for a read). It calls the admin-gated `explainAccess` op,
  * which the worker answers with `@lunora/server`'s `explainProcedureAccess` — the
  * same answer `lunora rls explain` and the MCP `lunora_explain_access` tool give.
  * Unlike the probe beside it, nothing runs as the caller: only the policies are
@@ -126,6 +126,21 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
         if (claims === null || row === null || nextRow === null) {
             setExplanation(null);
             setFailure(t("Claims, row and next row must each be a JSON object or left empty."));
+
+            return;
+        }
+
+        // The op refuses these too; checked here so the form says which field is missing.
+        if (operation !== "read" && row === undefined) {
+            setExplanation(null);
+            setFailure(t("A write needs its row: the inserted row, or the current row for update and delete."));
+
+            return;
+        }
+
+        if (nextRow === undefined && operation === "update") {
+            setExplanation(null);
+            setFailure(t("An update also needs the row after the update."));
 
             return;
         }
@@ -236,12 +251,12 @@ export const AccessExplainer = ({ initial }: AccessExplainerProps = {}): ReactEl
                     />
                 </div>
                 <div className="flex flex-col gap-1.5 md:col-span-3">
-                    <Label htmlFor="ae-row">{t("Row (JSON, optional)")}</Label>
+                    <Label htmlFor="ae-row">{operation === "read" ? t("Row (JSON, optional)") : t("Row (JSON)")}</Label>
                     <Textarea className="font-mono text-xs" data-testid="ae-row" id="ae-row" onChange={onText(setRowText)} value={rowText} />
                 </div>
                 {operation === "update" && (
                     <div className="flex flex-col gap-1.5 md:col-span-3">
-                        <Label htmlFor="ae-next-row">{t("Row after the update (JSON, optional)")}</Label>
+                        <Label htmlFor="ae-next-row">{t("Row after the update (JSON)")}</Label>
                         <Textarea
                             className="font-mono text-xs"
                             data-testid="ae-next-row"
