@@ -38,6 +38,9 @@ import { httpAction, httpRouter } from "@lunora/server";
 // A `.bin` import is bundled as an ArrayBuffer by wrangler and @cloudflare/vite-plugin.
 import geistBold from "./fonts/geist-latin-700-normal.woff.bin";
 
+// The published pages and their titles. Replace this with your own lookup.
+const pages = new Map([["hello-world", "Hello, world"]]);
+
 const app = httpRouter();
 
 app.get(
@@ -52,10 +55,17 @@ app.get(
             return new Response("Bad Request", { status: 400 });
         }
 
+        const title = pages.get(slug);
+
+        // An unknown slug answers before any rendering work.
+        if (title === undefined) {
+            return new Response("Not Found", { status: 404 });
+        }
+
         return ogImageResponse(
             {
                 props: {
-                    children: slug,
+                    children: title,
                     style: {
                         backgroundColor: "#0e0e11",
                         color: "#f2f3f8",
@@ -69,7 +79,11 @@ app.get(
                 },
                 type: "div",
             },
-            { fonts: [{ data: geistBold, name: "Geist", weight: 700 }] },
+            {
+                fonts: [{ data: geistBold, name: "Geist", weight: 700 }],
+                // The card is the same for every visitor, so shared caches may keep it.
+                headers: { "cache-control": "public, max-age=86400, stale-while-revalidate=604800" },
+            },
         );
     }),
 );
@@ -95,16 +109,17 @@ const app = defineApp<Env>()
 ```
 
 - `renderOgImage(element, { fonts, width?, height? })` resolves the PNG bytes (`Uint8Array`), 1200x630 by
-  default.
+  default. A size over 4,000,000 pixels, or one that is not positive whole pixels, throws a `RangeError`.
 - `ogImageResponse(element, { fonts, width?, height?, headers? })` wraps them in a `Response` with
-  `content-type: image/png` and `cache-control: public, max-age=86400, stale-while-revalidate=604800`.
+  `content-type: image/png` and `cache-control: no-store`. Pass a public `cache-control` in `headers` only
+  for a card that is the same for every visitor, as the example does.
 
 The element is a React element (JSX) or a plain `{ type, props }` object, so a Worker needs no JSX runtime.
 Components must be function components: satori rejects a class component.
 
 ## Fonts
 
-No font is bundled. Pass the bytes (TTF, OTF, WOFF or WOFF2) of every family and weight the tree uses: bundle a
+No font is bundled. Pass the bytes (TTF, OTF or WOFF; satori cannot decode WOFF2) of every family and weight the tree uses: bundle a
 Latin subset as a `.bin` module as above, or load it from R2 once per isolate and reuse it. Glyphs missing
 from the font render as empty boxes.
 

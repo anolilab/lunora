@@ -38,13 +38,17 @@ bun add @lunora/og@alpha
 
 ## Usage
 
-The following route answers `/og/:slug` with a 1200x630 card that shows the slug:
+The following route answers `/og/:slug` with a 1200x630 card that shows the page's title, and with `404` for a
+slug that names no published page:
 
 ```ts title="lunora/http.ts"
 import { ogImageResponse } from "@lunora/og";
 import { httpAction, httpRouter } from "@lunora/server";
 
 import geistBold from "./fonts/geist-latin-700-normal.woff.bin";
+
+// The published pages and their titles. Replace this with your own lookup.
+const pages = new Map([["hello-world", "Hello, world"]]);
 
 const app = httpRouter();
 
@@ -60,10 +64,17 @@ app.get(
             return new Response("Bad Request", { status: 400 });
         }
 
+        const title = pages.get(slug);
+
+        // An unknown slug answers before any rendering work.
+        if (title === undefined) {
+            return new Response("Not Found", { status: 404 });
+        }
+
         return ogImageResponse(
             {
                 props: {
-                    children: slug,
+                    children: title,
                     style: {
                         backgroundColor: "#0e0e11",
                         color: "#f2f3f8",
@@ -77,7 +88,11 @@ app.get(
                 },
                 type: "div",
             },
-            { fonts: [{ data: geistBold, name: "Geist", weight: 700 }] },
+            {
+                fonts: [{ data: geistBold, name: "Geist", weight: 700 }],
+                // The card is the same for every visitor, so shared caches may keep it.
+                headers: { "cache-control": "public, max-age=86400, stale-while-revalidate=604800" },
+            },
         );
     }),
 );
@@ -123,8 +138,8 @@ images.
 ## Fonts
 
 No font is bundled, and workerd has no system fonts, so every family and weight the tree uses must be
-passed in `fonts`. A tree with text and an empty `fonts` array fails with `No fonts are loaded`. satori reads TTF, OTF, WOFF and
-WOFF2. Glyphs missing from the font render as empty boxes, so pick a subset that covers the text you
+passed in `fonts`. A tree with text and an empty `fonts` array fails with `No fonts are loaded`. satori reads TTF, OTF and WOFF;
+it cannot decode WOFF2, so get a WOFF or TTF build of a font that ships only as WOFF2. Glyphs missing from the font render as empty boxes, so pick a subset that covers the text you
 render.
 
 - **Bundle the font.** Rename the file to end in `.bin` and import it, as in the example above: wrangler
@@ -144,13 +159,19 @@ render.
 
 ## Caching
 
+`ogImageResponse` answers with `cache-control: no-store` unless you pass another policy, because it cannot
+tell whether a card shows one caller's data. Pass a `public` policy, as the example does, only for a card
+that is the same for every visitor.
+
 Each render costs CPU time, and a Worker runs before the Cloudflare cache, so the `cache-control` header
 alone does not stop a re-render on the next request. To serve repeats without rendering, store the response
 with the [Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/) or write the PNG from
 `renderOgImage` to R2. When the card's content can change at the same URL, put a version in the URL
 (`/og/my-post?v=3`) rather than raising `max-age`, and key the stored copy by slug and version
 (`og/my-post/3.png`), so a new version misses the old object. The Cache API keys on the full URL, query
-included, so a new version misses there without extra work.
+included, so a new version misses there without extra work. Answer an unknown slug with `404` before
+rendering, as the example does; a public route can still be made to render on every cache miss, so put a
+rate limit in front of it if that matters.
 
 ## API
 
@@ -164,20 +185,21 @@ Renders `element` to PNG bytes. Use it when the image goes somewhere other than 
 
 **Type:** `(element: OgNode, options: OgImageResponseOptions) => Promise<Response>`
 
-Renders `element` and answers `200` with the PNG, `content-type: image/png` and
-`cache-control: public, max-age=86400, stale-while-revalidate=604800`.
+Renders `element` and answers `200` with the PNG, `content-type: image/png` and `cache-control: no-store`.
 
 ### `OgImageOptions`
 
 **Type:** `{ fonts: ReadonlyArray<OgFont>; width?: number; height?: number }`
 
-`width` defaults to `1200` and `height` to `630`, the size social networks expect.
+`width` defaults to `1200` and `height` to `630`, the size social networks expect. Both must be positive
+whole numbers, and `width * height` at most 4,000,000 pixels (2400x1260 fits), so the raster stays well
+inside a Worker's memory. A size outside that throws a `RangeError` before any engine starts.
 
 ### `OgImageResponseOptions`
 
 **Type:** `OgImageOptions & { headers?: HeadersInit }`
 
-`headers` are set over the defaults, so `{ "cache-control": "no-store" }` replaces the cache policy.
+`headers` are set over the defaults, so a `cache-control` here replaces `no-store`.
 
 ### `OgFont`
 

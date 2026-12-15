@@ -19,9 +19,23 @@ interface OgRenderer {
 const DEFAULT_WIDTH = 1200;
 const DEFAULT_HEIGHT = 630;
 
-// A card for a given URL rarely changes, but it can (a renamed post), so it is not `immutable`: browsers and
-// crawlers keep it a day and may serve the stale copy for a week while they refetch.
-const DEFAULT_CACHE_CONTROL = "public, max-age=86400, stale-while-revalidate=604800";
+// The renderer cannot tell whether a card shows one caller's data, and a raw `httpAction` forwards this header
+// as it is, so a shared cache only keeps a card when the route says it is the same for every visitor.
+const DEFAULT_CACHE_CONTROL = "no-store";
+
+// resvg holds the whole RGBA raster in wasm memory next to both engines and the PNG encoder, inside a Worker
+// isolate of about 128 MiB. Four million pixels (16 MiB of raster) still covers a 2x card at 2400x1260.
+const MAX_PIXELS = 4_000_000;
+
+const checkSize = (width: number, height: number): void => {
+    if (!Number.isSafeInteger(width) || width <= 0 || !Number.isSafeInteger(height) || height <= 0) {
+        throw new RangeError(`The card size must be positive whole pixels, got ${String(width)}x${String(height)}`);
+    }
+
+    if (width * height > MAX_PIXELS) {
+        throw new RangeError(`The card size ${String(width)}x${String(height)} is over the limit of ${String(MAX_PIXELS)} pixels`);
+    }
+};
 
 /**
  * Caches a one-time initialisation per isolate. A failed attempt is forgotten so the next render retries
@@ -76,9 +90,12 @@ const createRenderer = (loadWasm: () => Promise<WasmSources>): OgRenderer => {
     });
 
     const renderOgImage = async (element: OgNode, options: OgImageOptions): Promise<Uint8Array<ArrayBuffer>> => {
-        const [satori, Resvg] = await Promise.all([satoriReady(), resvgReady()]);
         const width = options.width ?? DEFAULT_WIDTH;
         const height = options.height ?? DEFAULT_HEIGHT;
+
+        checkSize(width, height);
+
+        const [satori, Resvg] = await Promise.all([satoriReady(), resvgReady()]);
 
         const svg = await satori(element as never, { fonts: options.fonts.map((font) => toSatoriFont(font)), height, width });
 
