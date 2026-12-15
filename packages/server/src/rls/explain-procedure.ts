@@ -265,6 +265,7 @@ const unvalidatedRead = (problem: string): AccessExplanation => {
 /** Explain one step's read; a filter whose operands the store would refuse is pushed onto `operandErrors` instead. */
 const explainReadStep = (step: RlsStep, index: number, input: ExplainProcedureAccessInput, operandErrors: LunoraError[]): ExplainedStep => {
     const read = { ...input, operation: "read" as const, policies: step.policies, roles: step.roles };
+
     try {
         return { index, ...explainAccessWithReadWhere(read) };
     } catch (error) {
