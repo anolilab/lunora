@@ -502,8 +502,15 @@ const readEnv = (declared: TsNode | undefined, sourceFile: SourceFile): ProjectC
 
     const optional: string[] = [];
 
-    for (const element of member.literal.getElements()) {
-        if ((!TsNode.isStringLiteral(element) && !TsNode.isNoSubstitutionTemplateLiteral(element)) || element.getLiteralValue() === "") {
+    for (const raw of member.literal.getElements()) {
+        // `"NAME" as const` is still a literal name: the wrapper is type-only.
+        const element = unwrapLiteral(raw);
+
+        if (
+            element === undefined ||
+            (!TsNode.isStringLiteral(element) && !TsNode.isNoSubstitutionTemplateLiteral(element)) ||
+            element.getLiteralValue() === ""
+        ) {
             return { env: { unreadable: true } };
         }
 

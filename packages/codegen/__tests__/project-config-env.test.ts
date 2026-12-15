@@ -28,6 +28,7 @@ describe("env.optional in lunora.config", () => {
 
     it.each([
         ["{ env: { optional: ['SOMETHING_PREVIOUS'] } }", { optional: ["SOMETHING_PREVIOUS"] }],
+        ["{ env: { optional: ['SOMETHING_PREVIOUS' as const] } }", { optional: ["SOMETHING_PREVIOUS"] }],
         ["{ env: { optional: [] } }", { optional: [] }],
         ["{ env: {} }", {}],
         ["{ env: { optional: [process.env.KEY] } }", { unreadable: true }],
