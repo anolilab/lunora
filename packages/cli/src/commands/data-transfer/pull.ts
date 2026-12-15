@@ -152,9 +152,13 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
         );
     }
 
-    // The local worker's own token: `LUNORA_ADMIN_TOKEN` in this shell is the deployed one, which the local worker
-    // does not accept, so `.dev.vars` is read first.
-    const targetToken = readDevVariablesToken(cwd) ?? process.env["LUNORA_ADMIN_TOKEN"];
+    // The local worker's own token, from `.dev.vars` only: `LUNORA_ADMIN_TOKEN` in this shell is the deployed one,
+    // which must not be sent to the local target.
+    const targetToken = readDevVariablesToken(cwd);
+
+    if (targetToken === undefined) {
+        return fail(logger, EXIT_CODE.AUTH, "pull: writing the local dev server needs its admin token — add LUNORA_ADMIN_TOKEN to .dev.vars");
+    }
 
     logger.warn(`pull: reading ${from} (${source.baseUrl}) — read-only; nothing is written to the deployed worker`);
 

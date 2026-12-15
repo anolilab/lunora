@@ -234,6 +234,20 @@ describe("lunora pull", () => {
         expect(JSON.parse(readFileSync(join(cwd, PULLED_SNAPSHOT_FILE), "utf8"))).toMatchObject({ from: "staging", rows: 2, source: DEPLOYED });
     });
 
+    it("never sends the deployed token to the local worker when .dev.vars has none", async () => {
+        expect.assertions(2);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        rmSync(join(cwd, ".dev.vars"));
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.AUTH);
+        expect(workers.seen).toHaveLength(0);
+    });
+
     it("writes nothing locally on --dry-run", async () => {
         expect.assertions(3);
 
