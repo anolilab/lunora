@@ -426,8 +426,8 @@ It runs no procedure and reads no stored row. A few rules of the op:
   judging it, as the request does. Whether a step ahead of the mask shows the
   row is taken as SQL decides it; when only the store can say (a relation
   predicate, or a text match whose case folding the store decides), or when a
-  `restore` looks its soft-deleted row up through such a filter, the op
-  answers `BAD_REQUEST`. A read whose step after a mask filters on a
+  `restore` looks its soft-deleted row up through any read filter, an empty
+  one included, the op answers `BAD_REQUEST`. A read whose step after a mask filters on a
   masked column, the table's own or, through a relation, any table's the mask
   masks, is denied whether or not a `row` is given: `findMany`, `findFirst`
   and `count` hand that filter to the mask, which refuses it with
@@ -437,7 +437,9 @@ It runs no procedure and reads no stored row. A few rules of the op:
 - A `storageRules()` step replaces `ctx.db` on a request that has
   `ctx.storage`, which splits the `rls()` chain as a mask does. The op cannot
   tell whether a request has it, so it answers `BAD_REQUEST` for a procedure
-  with a `storageRules()` step ahead of an `rls()` step.
+  with a `storageRules()` step ahead of an `rls()` step. One that comes before
+  every `rls()` step splits nothing and is explained, unless the table is one
+  the `.rls("required")` guard protects, which the copied `ctx.db` reaches.
 - The table must be in the schema, and a caller must pass the app's
   `defineIdentity` contract; the op answers `BAD_REQUEST` otherwise.
 - On a `.rls("required")` schema, codegen hands the worker the list of

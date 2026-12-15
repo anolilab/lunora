@@ -446,6 +446,22 @@ describe("explainProcedureAccess", () => {
             ).toThrow(/cannot explain the restore/u);
         });
 
+        it("refuses a restore whose lookup goes through an empty filter, which still leaves out soft-deleted rows", () => {
+            expect.assertions(1);
+
+            const emptyRead = definePolicy({
+                on: "read",
+                table: "docs",
+                when: () => {
+                    return {};
+                },
+            });
+
+            expect(() =>
+                explainProcedureAccess(procedure(emptyRead), { identity: { userId: "ada" }, operation: "update", restore: true, row: {}, table: "docs" }),
+            ).toThrow(/cannot explain the restore/u);
+        });
+
         it("refuses to guess whether a relation read policy shows the row", () => {
             expect.assertions(1);
 
@@ -481,6 +497,54 @@ describe("explainProcedureAccess", () => {
             .query(() => null) as never;
 
         expect(explainProcedureAccess(procedure, { identity: { userId: "ada" }, operation: "read", table: "docs" }).reason).toMatch(/nested deeper than 64/u);
+    });
+
+    it("keeps an empty filter in the AND a mask() is handed, where it nests the other one level deeper", () => {
+        expect.assertions(1);
+
+        let nested: Record<string, unknown> = { ownerId: "x" };
+
+        for (let level = 0; level < 63; level += 1) {
+            nested = { NOT: nested };
+        }
+
+        const procedure = (builders.query as unknown as Chain)
+            .use(rls(definePolicies([definePolicy({ on: "read", table: "docs", when: () => true })])))
+            .use(mask({ docs: { secret: "redact" } } as never))
+            .use(
+                rls(
+                    definePolicies([
+                        definePolicy({
+                            on: "read",
+                            table: "docs",
+                            when: () => {
+                                return {};
+                            },
+                        }),
+                    ]),
+                ),
+            )
+            .use(rls(definePolicies([definePolicy({ on: "read", table: "docs", when: () => nested as never })])))
+            .query(() => null) as never;
+
+        expect(explainProcedureAccess(procedure, { identity: { userId: "ada" }, operation: "read", table: "docs" }).reason).toMatch(/nested deeper than 64/u);
+    });
+
+    it("reports a mask's refusal of a read filter ahead of the guard's, as the read meets the mask first", () => {
+        expect.assertions(2);
+
+        const procedure = (builders.query as unknown as Chain)
+            .use(mask({ docs: { ownerId: "redact" } } as never))
+            .use(rls(definePolicies([ownerRead])))
+            .query(() => null) as never;
+        const unmasked = (builders.query as unknown as Chain)
+            .use(mask({ docs: { secret: "redact" } } as never))
+            .use(rls(definePolicies([ownerRead])))
+            .query(() => null) as never;
+        const read = { identity: { userId: "ada" }, operation: "read" as const, rlsRequired: true, table: "docs" };
+
+        expect(explainProcedureAccess(procedure, read).reason).toMatch(/MASK_UNSUPPORTED/u);
+        expect(explainProcedureAccess(unmasked, read).reason).toMatch(/RLS_REQUIRED/u);
     });
 
     it("reports the mask's refusal of a filter before the undefined operand in it, as the mask checks first", () => {
@@ -541,6 +605,19 @@ describe("explainProcedureAccess", () => {
 
         expect(() => explainProcedureAccess(procedure, { identity: { userId: "ada" }, operation: "read", table: "docs" })).toThrow(/storageRules\(\)/u);
         expect(explainProcedureAccess(trailing, { identity: { userId: "ada" }, operation: "read", table: "docs" }).decision).toBe("allow");
+    });
+
+    it("explains a chain whose storageRules() comes first unless the guard would see the copied ctx.db", () => {
+        expect.assertions(2);
+
+        const procedure = (builders.query as unknown as Chain)
+            .use(storageRules([]))
+            .use(rls(definePolicies([ownerRead])))
+            .query(() => null) as never;
+        const read = { identity: { userId: "ada" }, operation: "read" as const, table: "docs" };
+
+        expect(explainProcedureAccess(procedure, read).decision).toBe("filter");
+        expect(() => explainProcedureAccess(procedure, { ...read, rlsRequired: true })).toThrow(/storageRules\(\)/u);
     });
 
     it("reads the masked columns off a middleware that carries only a mask tag", () => {

@@ -11,7 +11,7 @@ import { assertWhereScope } from "../mask/middleware";
 import type { AccessExplanation, ExplainAccessInput } from "./explain";
 import { callerPolicyContext, explainAccess, explainAccessWithReadWhere } from "./explain";
 import type { ExplainLayer } from "./explain-layers";
-import { computeReadBaseWhere, intersectBaseWheres, mergeBaseWhere, narrowsReads } from "./middleware";
+import { computeReadBaseWhere, intersectBaseWheres, mergeBaseWhere } from "./middleware";
 import type { Policy, Role, WhereInput } from "./types";
 import { provesWhere, refutesWhere } from "./where-match";
 
@@ -89,8 +89,9 @@ const wrappersOf = (
     let storageAhead = false;
 
     for (const layer of layers) {
+        // Ahead of every rls() step and with no guard to reach, a copied ctx.db changes no verdict.
         if (layer.kind === "storage") {
-            storageAhead = true;
+            storageAhead ||= step > 0 || input.rlsRequired === true;
         } else if (layer.kind === "rls") {
             if (storageAhead) {
                 throw new LunoraError(
@@ -250,7 +251,8 @@ const explainReads = (
         }
 
         explained.push(...own);
-        handed = mergeBaseWhere(handed, intersectBaseWheres(own.flatMap(({ readWhere }) => (narrowsReads(readWhere) ? [readWhere] : []))));
+        // An empty filter stays in the AND, as the wrapper keeps it there, where it adds a level of nesting.
+        handed = mergeBaseWhere(handed, intersectBaseWheres(own.flatMap(({ readWhere }) => (readWhere === undefined ? [] : [readWhere]))));
 
         const message = maskRefusal(handed, masks[wrapper], input.table);
 
@@ -364,11 +366,10 @@ const currentRowSight = (
         const members = wrappers[inner] ?? [];
         // This wrapper's filter goes through every mask() inside it, joined with the filters of the ones inside.
         const { explained, refused } = explainReads(steps, input, wrappers, masks, inner + 1);
-        const filters = explained.flatMap(({ index, readWhere }) =>
-            members.includes(index) && readWhere !== undefined && Object.keys(readWhere).length > 0 ? [readWhere] : [],
-        );
+        const filters = explained.flatMap(({ index, readWhere }) => (members.includes(index) && readWhere !== undefined ? [readWhere] : []));
 
-        // No read filter of its own: it returns the row it got from inside.
+        // No read filter of its own: it returns the row it got from inside. An empty filter is still a
+        // lookup, and one that leaves soft-deleted rows out.
         if (filters.length > 0) {
             if (refused !== undefined) {
                 return { refused };
@@ -415,6 +416,33 @@ const maskDenial = (
         reason: `${reasonOf(refused.entry)}, but a mask() ahead of it refuses that filter (${refused.message}), so ${what}`,
         steps: numbered(explained),
     };
+};
+
+/** What a list read the mask() refuses fails with; query() is told apart, as it filters the masked rows instead. */
+const READ_MASK_FAILURE =
+    "a findMany, findFirst or count through ctx.db fails with MASK_UNSUPPORTED; a query() read runs the filter over the masked rows instead, which the explainer cannot rebuild";
+
+/**
+ * A read's refusal by a mask() of the filters of the wrappers outside it, which a request meets on the
+ * way to the `.rls("required")` guard; `undefined` when every mask() lets them through to it.
+ */
+const readMaskDenialBeforeGuard = (
+    steps: ReadonlyArray<RlsStep>,
+    input: ExplainProcedureAccessInput,
+    { masks, wrappers }: ReturnType<typeof wrappersOf>,
+): ProcedureAccessExplanation | undefined => {
+    try {
+        const { explained, refused } = explainReads(steps, input, wrappers, masks, wrappers.length);
+
+        return refused === undefined ? undefined : maskDenial(reasonFor(steps), explained, refused, READ_MASK_FAILURE);
+    } catch (error) {
+        // An operand the store refuses would reach it only past the guard, which refuses the read first.
+        if (error instanceof LunoraError && error.code === "BAD_REQUEST") {
+            return undefined;
+        }
+
+        throw error;
+    }
 };
 
 /** Explain one wrapper's steps of a write into `explained`, in chain order; `true` once one denies, where the write stops. */
@@ -504,7 +532,10 @@ const explainRlsSteps = (
     // against their own policies, so their denial comes first. Every other operation reads through the
     // innermost wrapper before any outer policy runs.
     if (refusal !== undefined && input.operation !== "insert") {
-        return guardDenial(input, refusal, []);
+        return (
+            (input.operation === "read" && chain.wrappers.length > 1 ? readMaskDenialBeforeGuard(steps, input, chain) : undefined) ??
+            guardDenial(input, refusal, [])
+        );
     }
 
     if (input.operation !== "read") {
@@ -516,12 +547,7 @@ const explainRlsSteps = (
     // Only the filter-based reads hand the filter to the mask; query() runs it over the masked rows instead.
     return refused === undefined
         ? combineSteps(explained, reasonFor(steps), input, undefined)
-        : maskDenial(
-              reasonFor(steps),
-              explained,
-              refused,
-              "a findMany, findFirst or count through ctx.db fails with MASK_UNSUPPORTED; a query() read runs the filter over the masked rows instead, which the explainer cannot rebuild",
-          );
+        : maskDenial(reasonFor(steps), explained, refused, READ_MASK_FAILURE);
 };
 
 /**
