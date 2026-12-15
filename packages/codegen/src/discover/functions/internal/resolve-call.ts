@@ -148,6 +148,54 @@ const exportCallsOfDeclaration = (declaration: VariableDeclaration, isExported: 
     return call ? [[declaration.getName(), call]] : [];
 };
 
+/** The expression `node`'s value is read from: past a wrapper, to a property's object, or to a `const`'s initializer. */
+const valueSourceOf = (node: Node): Node | undefined => {
+    if (
+        Node.isParenthesizedExpression(node) ||
+        Node.isAsExpression(node) ||
+        Node.isSatisfiesExpression(node) ||
+        Node.isNonNullExpression(node) ||
+        Node.isPropertyAccessExpression(node)
+    ) {
+        return node.getExpression();
+    }
+
+    if (!Node.isIdentifier(node)) {
+        return undefined;
+    }
+
+    const value = node.getSymbol()?.getValueDeclaration();
+    const holder = Node.isBindingElement(value) ? value.getFirstAncestorByKind(SyntaxKind.VariableDeclaration) : value;
+
+    return Node.isVariableDeclaration(holder) ? holder.getInitializer() : undefined;
+};
+
+/**
+ * The factory call whose result an exported registration was read from, as `make()` in
+ * `const kit = make(); export const greet = kit.greet`, or undefined when the export reaches
+ * `registration` without one (a re-export, an alias, a namespace import). Each call of a factory
+ * builds its own registration from the one call in the factory's body.
+ */
+const factoryCallOf = (declaration: VariableDeclaration, localName: string, registration: CallExpression): CallExpression | undefined => {
+    const nameNode = declaration.getNameNode();
+    let node: Node | undefined = Node.isObjectBindingPattern(nameNode)
+        ? nameNode
+              .getElements()
+              .find((element) => element.getName() === localName)
+              ?.getNameNode()
+        : nameNode;
+
+    for (let depth = 0; node !== undefined && node !== registration && depth <= RE_EXPORT_RESOLVE_LIMIT; depth += 1) {
+        if (Node.isCallExpression(node)) {
+            return node;
+        }
+
+        node = valueSourceOf(node);
+    }
+
+    return undefined;
+};
+
 /**
  * The exported names of a variable declaration whose value lives in a published
  * package's `.d.ts` — `export const { heartbeat } = presence.functions` over a
@@ -172,4 +220,4 @@ const exportPublishedBindingsOfDeclaration = (declaration: VariableDeclaration, 
         : [];
 };
 
-export { exportCallsOfDeclaration, exportPublishedBindingsOfDeclaration, resolveExpressionToCall };
+export { exportCallsOfDeclaration, exportPublishedBindingsOfDeclaration, factoryCallOf, resolveExpressionToCall };

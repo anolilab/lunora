@@ -33,7 +33,7 @@ import { catalogCallOf, isDefineEventsCall } from "./internal/event-catalog";
 import { argsFromCall, exposeFromBuilderChain, x402FromBuilderChain } from "./internal/expose";
 import lazyMetadataFromBuilderChain from "./internal/lazy-metadata";
 import publishedFunctionIr from "./internal/published-function";
-import { exportCallsOfDeclaration, exportPublishedBindingsOfDeclaration, resolveExpressionToCall } from "./internal/resolve-call";
+import { exportCallsOfDeclaration, exportPublishedBindingsOfDeclaration, factoryCallOf, resolveExpressionToCall } from "./internal/resolve-call";
 
 interface DiscoveredFunction {
     /** Set when the builder chain carries `.use(platformAdmin(...))` — see `classifyProcedureCall`. */
@@ -713,17 +713,19 @@ const defaultExportFunctions = (
  * A name that is not an identifier (`export { run as "kebab-name" }`) cannot be
  * emitted that way and is left to `procedure_not_registered`.
  *
- * `listenerCalls` holds the `defineListener` calls this discovery pass already registered.
- * Two export names of one call, in one module or re-exported from another, are one listener:
- * only the first is wired to the event, so an emit schedules it once; the alias is marked
- * so it keeps the payload masking a listener's eager registry entry carries.
+ * `listenerCalls` holds the `defineListener` calls this discovery pass already registered, each
+ * with the factory calls ({@link factoryCallOf}) it was reached through. Two export names of one
+ * call through the same factory call, or none, in one module or re-exported from another, are
+ * one listener: only the first is wired to the event, so an emit schedules it once; the alias is
+ * marked so it keeps the payload masking a listener's eager registry entry carries. Each call of
+ * a factory builds a listener of its own, so each is wired.
  */
 const discoverFileFunctions = (
     source: SourceFile,
     relativePath: string,
     lazyFunctions: boolean,
     eventsFile: string,
-    listenerCalls: Set<CallExpression>,
+    listenerCalls: Map<CallExpression, Set<CallExpression | undefined>>,
 ): FunctionIR[] => {
     const exportNames = exportNamesByLocalOf(source);
     const exportedDescriptionOf = exportedDescriptionsOf(source);
@@ -746,30 +748,38 @@ const discoverFileFunctions = (
 
         roomCalls.set(entry.channel.name, call);
     };
-    const oneListenerPerCall = (entry: FunctionIR | undefined, call: CallExpression): FunctionIR | undefined => {
+    const oneListenerPerCall = (entry: FunctionIR | undefined, call: CallExpression, factoryCall: CallExpression | undefined): FunctionIR | undefined => {
         if (entry?.listener === undefined) {
             return entry;
         }
 
-        if (listenerCalls.has(call)) {
+        const instances = listenerCalls.get(call) ?? new Set<CallExpression | undefined>();
+
+        if (instances.has(factoryCall)) {
             return { ...entry, listener: { ...entry.listener, alias: true } };
         }
 
-        listenerCalls.add(call);
+        instances.add(factoryCall);
+        listenerCalls.set(call, instances);
 
         return entry;
     };
     const found = source
         .getVariableStatements()
         .flatMap((statement) => statement.getDeclarations())
-        .flatMap((declaration) => exportCallsOfDeclaration(declaration, (localName) => exportNames.has(localName)))
-        .flatMap(([localName, call]) =>
+        .flatMap((declaration) =>
+            exportCallsOfDeclaration(declaration, (localName) => exportNames.has(localName)).map(
+                ([localName, call]) => [localName, call, factoryCallOf(declaration, localName, call)] as const,
+            ),
+        )
+        .flatMap(([localName, call, factoryCall]) =>
             (exportNames.get(localName) ?? [])
                 .filter((name) => isAddressableExportName(name))
                 .flatMap((name) => {
                     const entry = oneListenerPerCall(
                         functionIrFromCall(call, name, relativePath, lazyFunctions, eventsFile, exportedDescriptionOf(name)),
                         call,
+                        factoryCall,
                     );
                     rememberRoomCall(entry, call);
 
@@ -799,7 +809,11 @@ const discoverFileFunctions = (
         }
 
         rememberRoomCall(entry, call);
-        found.push(oneListenerPerCall(entry, call) ?? entry);
+
+        // A default export's factory call is not traced, so any registration of its call is one it may alias.
+        const known = listenerCalls.get(call);
+
+        found.push(oneListenerPerCall(entry, call, known === undefined ? undefined : [...known][0]) ?? entry);
     }
 
     return found;
@@ -877,7 +891,7 @@ const assertNoNamespaceCollision = (functions: ReadonlyArray<FunctionIR>): void 
 const discoverFunctions = (project: Project, lunoraDirectory: string, options: { lazyFunctions?: boolean } = {}): FunctionIR[] => {
     const filePaths = listLunoraSourceFiles(lunoraDirectory);
     const functions: FunctionIR[] = [];
-    const listenerCalls = new Set<CallExpression>();
+    const listenerCalls = new Map<CallExpression, Set<CallExpression | undefined>>();
 
     // Sorted, so which module keeps a re-exported listener's event does not depend on the walk order.
     for (const filePath of filePaths.toSorted((a, b) => a.localeCompare(b))) {
