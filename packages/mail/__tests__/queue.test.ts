@@ -5,7 +5,7 @@ import createMailer from "../src/create-mailer";
 import type { SentMailStore } from "../src/queue";
 import { consumeQueuedSend } from "../src/queue";
 import { isOutcomeUnknownMailError, isRetryableMailError, MailSendError } from "../src/send-error";
-import type { Mailer, MailTransport, SendPayload } from "../src/types";
+import type { Mailer, MailTransport, SendOptions, SendPayload } from "../src/types";
 
 const captureTransport = (): { sent: SendPayload[]; transport: MailTransport } => {
     const sent: SendPayload[] = [];
@@ -756,5 +756,19 @@ describe("consumeQueuedSend with a sent-mail store", () => {
         expect.assertions(0);
 
         expectTypeOf<KVNamespace>().toExtend<SentMailStore>();
+    });
+});
+
+describe("a consumer's mailer", () => {
+    it("may be one whose send takes only plain messages", async () => {
+        expect.assertions(1);
+
+        // A custom mailer typed against plain sends, as a consumer Worker or a test double is: queued
+        // messages are already rendered, so it needs no template support.
+        const send = vi.fn<(options: SendOptions) => Promise<{ id: string }>>(async () => {
+            return { id: "plain" };
+        });
+
+        await expect(consumeQueuedSend({ send }, { idempotencyKey: "k", subject: "Hi", text: "Hi", to: "a@x.test" })).resolves.toMatchObject({ id: "plain" });
     });
 });
