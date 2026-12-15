@@ -107,6 +107,7 @@ const PACKAGE_OPT_OUT = new Map<string, string>([
     ["mcp", "add-on — installed directly when used"],
     ["notify", "add-on — installed directly when used"],
     ["nuxt", "framework adapter — installed per framework, not part of the base surface"],
+    ["og", "add-on — installed directly when used; it bundles the satori and resvg wasm"],
     ["payment", "optional add-on with heavy provider deps — installed directly"],
     ["platform-celld", "host/engine layer — experimental celld host, never app code"],
     ["platform-cloudflare", "host/engine layer — consumed by @lunora/do, never app code"],
