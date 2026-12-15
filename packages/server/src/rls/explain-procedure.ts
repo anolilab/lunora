@@ -13,12 +13,18 @@ import { callerPolicyContext, explainAccess, explainAccessWithReadWhere } from "
 import type { ExplainLayer } from "./explain-layers";
 import { computeReadBaseWhere, intersectBaseWheres, mergeBaseWhere } from "./middleware";
 import type { Policy, Role, WhereInput } from "./types";
-import { provesWhere, refutesWhere } from "./where-match";
+import { containsRelationPredicate, provesWhere, refutesWhere } from "./where-match";
 
 /** What to explain: {@link ExplainAccessInput} without the policies and roles, which the procedure supplies. */
 type ExplainProcedureAccessInput = Omit<ExplainAccessInput, "policies" | "roles"> & {
     /** `true` for `ctx.db.restore`, an `operation: "update"` whose current row is soft-deleted. */
     restore?: boolean;
+
+    /**
+     * The tables an `.rls("required")` schema protects, every one not `.public()`. The store gates the
+     * table a read filter's relation reaches as it resolves it, so a relation needs them judged too.
+     */
+    rlsProtectedTables?: ReadonlyArray<string>;
 
     /**
      * `true` when the schema is `.rls("required")` and `table` is not `.public()`. The guarded
@@ -185,6 +191,34 @@ const assertPreImageExplainable = (
         throw new LunoraError(
             "BAD_REQUEST",
             `cannot explain the ${input.operation}: an rls() step after a mask() that masks ${hidden.map((column) => `"${column}"`).join(", ")} of "${input.table}" judges the current row as the mask returns it, which the explainer cannot rebuild`,
+        );
+    }
+};
+
+/**
+ * Throw when a read filter crosses a relation and a table the `.rls("required")` schema protects has no
+ * read policy in the innermost wrapper: the store refuses a relation into such a table with
+ * `RLS_REQUIRED` as it resolves it, and which table a relation reaches only the store knows.
+ */
+const assertRelationsCovered = (
+    steps: ReadonlyArray<RlsStep>,
+    input: ExplainProcedureAccessInput,
+    wrappers: ReadonlyArray<ReadonlyArray<number>>,
+    filters: ReadonlyArray<WhereInput | undefined>,
+): void => {
+    if (input.rlsProtectedTables === undefined || !filters.some((filter) => filter !== undefined && containsRelationPredicate(filter))) {
+        return;
+    }
+
+    const [innermost = []] = wrappers;
+    const uncovered = input.rlsProtectedTables.filter(
+        (table) => !innermost.some((index) => steps[index]?.policies.some((policy) => policy.table === table && policy.on === "read")),
+    );
+
+    if (uncovered.length > 0) {
+        throw new LunoraError(
+            "BAD_REQUEST",
+            `cannot explain the ${input.operation}: a read filter crosses a relation, which fails with RLS_REQUIRED if it reaches a protected table no rls() step${wrappers.length > 1 ? " ahead of the chain's first mask() step" : ""} has a read policy for (${uncovered.map((table) => `"${table}"`).join(", ")}), and which table it reaches only the store resolves`,
         );
     }
 };
@@ -390,6 +424,8 @@ const currentRowSight = (
                 );
             }
 
+            assertRelationsCovered(steps, input, wrappers, filters);
+
             const seen = sqlSight(input.row, filters);
 
             if (seen === undefined) {
@@ -544,6 +580,15 @@ const explainRlsSteps = (
     }
 
     const { explained, refused } = explainReadsToStore(steps, input, chain.wrappers, chain.masks, chain.wrappers.length);
+
+    if (refused === undefined) {
+        assertRelationsCovered(
+            steps,
+            input,
+            chain.wrappers,
+            explained.map(({ readWhere }) => readWhere),
+        );
+    }
 
     // Only the filter-based reads hand the filter to the mask; query() runs it over the masked rows instead.
     return refused === undefined

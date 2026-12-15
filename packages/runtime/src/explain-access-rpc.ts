@@ -28,6 +28,8 @@ interface ExplainAccessRequest {
     operation: "delete" | "insert" | "read" | "update";
     /** A `restore` operation, explained as the update it is gated as, on a soft-deleted row. */
     restore?: boolean;
+    /** {@link ExplainAccessRpcDeps.rlsProtectedTables}, for the tables a relation filter reaches. */
+    rlsProtectedTables?: ReadonlyArray<string>;
     /** `table` is one of {@link ExplainAccessRpcDeps.rlsProtectedTables}. */
     rlsRequired?: boolean;
     row?: Record<string, unknown>;
@@ -240,13 +242,14 @@ const buildExplainAccess =
             );
         }
 
-        const rlsRequired = deps.rlsProtectedTables?.includes(input.table) === true;
+        const { rlsProtectedTables } = deps;
+        const guarded =
+            rlsProtectedTables === undefined
+                ? input
+                : { ...input, rlsProtectedTables, ...(rlsProtectedTables.includes(input.table) ? { rlsRequired: true } : {}) };
 
         // Same envelope as the shard-served admin ops: `client.query()` reads `decodeWire(body.result)`.
-        return Response.json(
-            { result: encodeWire(explain(rlsRequired ? { ...input, rlsRequired } : input)) },
-            { headers: { "content-type": "application/json" }, status: 200 },
-        );
+        return Response.json({ result: encodeWire(explain(guarded)) }, { headers: { "content-type": "application/json" }, status: 200 });
     };
 
 export type { ExplainableFunction, ExplainAccessRequest };

@@ -73,8 +73,17 @@ const claimOwnerRead = definePolicy({
 const ownUpdate = definePolicy({ on: "update", table: "docs", when: ({ row }) => row?.["ownerId"] === "ada" });
 const stringSinceRead = definePolicy({ on: "read", table: "docs", when: ({ auth }) => typeof auth.identity?.["since"] === "string" });
 
+const byAuthorRead = definePolicy({
+    on: "read",
+    table: "docs",
+    when: () => {
+        return { author: { is: { name: "ada" } } };
+    },
+});
+
 const functions = {
     "docs:bare": (builders.query as unknown as Chain).query(() => null),
+    "docs:by-author": (builders.query as unknown as Chain).use(rls(definePolicies([byAuthorRead]))).query(() => null),
     "docs:claimed": (builders.query as unknown as Chain).use(rls(definePolicies([claimOwnerRead]))).query(() => null),
     "docs:since": (builders.query as unknown as Chain).use(rls(definePolicies([stringSinceRead]))).query(() => null),
     "docs:own": (builders.mutation as unknown as Chain).use(rls(definePolicies([ownUpdate]))).mutation(() => null),
@@ -257,6 +266,17 @@ describe("createWorker — __lunora_admin__:explainAccess", () => {
 
         expect(protectedTable.body).toMatchObject({ decision: "deny", reason: expect.stringMatching(/requires RLS/u), steps: [] });
         expect(unlisted.body).toMatchObject({ decision: "allow" });
+    });
+
+    it("hands the protected tables on, so a relation filter into one no step covers is refused", async () => {
+        expect.assertions(2);
+
+        const args = { functionPath: "docs:by-author", operation: "read", table: "docs", userId: "ada" };
+        const refused = await explain(args, { rlsProtectedTables: ["authors"] });
+        const unprotected = await explain(args);
+
+        expect(refused).toMatchObject({ body: { error: { message: expect.stringMatching(/crosses a relation/u) } }, status: 400 });
+        expect(unprotected.body).toMatchObject({ decision: "filter" });
     });
 
     it("gives policies the top-level userId as the only caller id, and an empty claim bag as null", async () => {

@@ -582,6 +582,28 @@ describe("explainProcedureAccess", () => {
         );
     });
 
+    it("refuses a relation read filter while a protected table has no read policy, as the store gates the related table", () => {
+        expect.assertions(3);
+
+        const byAuthor = definePolicy({
+            on: "read",
+            table: "docs",
+            when: () => {
+                return { author: { is: { name: "ada" } } };
+            },
+        });
+        const authorsRead = definePolicy({ on: "read", table: "authors", when: () => true });
+        const read = { identity: { userId: "ada" }, operation: "read" as const, table: "docs" };
+
+        expect(() => explainProcedureAccess(guarded(definePolicies([byAuthor])) as never, { ...read, rlsProtectedTables: ["authors"] })).toThrow(
+            /crosses a relation, which fails with RLS_REQUIRED .*\("authors"\)/u,
+        );
+        expect(explainProcedureAccess(guarded(definePolicies([byAuthor, authorsRead])) as never, { ...read, rlsProtectedTables: ["authors"] }).decision).toBe(
+            "filter",
+        );
+        expect(explainProcedureAccess(guarded(definePolicies([byAuthor])) as never, read).decision).toBe("filter");
+    });
+
     it("calls a mask()'s bypass on its options, as the request does", () => {
         expect.assertions(1);
 

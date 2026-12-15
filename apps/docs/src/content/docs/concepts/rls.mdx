@@ -444,7 +444,10 @@ It runs no procedure and reads no stored row. A few rules of the op:
   `defineIdentity` contract; the op answers `BAD_REQUEST` otherwise.
 - On a `.rls("required")` schema, codegen hands the worker the list of
   protected tables, so the op denies what the guarded `ctx.db` refuses (see
-  `rlsRequired` above).
+  `rlsRequired` above). A relation in a read filter reaches the table it
+  names through that guard too, and the op cannot tell which table a relation
+  reaches, so it answers `BAD_REQUEST` for a read filter with a relation while
+  any protected table has no read policy in the steps ahead of the first mask.
 - Its procedure `ctx` holds only `ctx.auth` for the named caller. A policy or
   a mask `bypass` that reads a value an upstream middleware sets on `ctx` sees
   it as absent,
