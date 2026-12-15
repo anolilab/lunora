@@ -57,12 +57,26 @@ stay as placeholders for you to fill in, and everything else is copied verbatim.
 but is missing keys the example lists (say, you recently enabled an addon), it
 offers to append just those. Non-interactive runs (CI) skip the prompt.
 
+With `CLOUDFLARE_ENV` set and a `.dev.vars.<env>` beside the config, that file is
+the one topped up, and the studio reads its admin token from it alone. No secret
+is written to a file that is a link, or one git tracks or does not ignore; the
+dev server says which file to protect instead. And when there is no
+`.dev.vars` but the worker reads its bindings from `.env` files (or the
+shell), Lunora does not create one, because a new `.dev.vars` would hide them.
+
 You can also manage keys by hand:
 
 ```bash
 lunora env set RESEND_API_KEY "re_..."   # write a single key
 lunora env list                          # show configured keys
 lunora env doctor                        # check .dev.vars against its example
+```
+
+These commands work on the `.dev.vars` and `.dev.vars.example` in the current
+directory. For a wrangler config in a subdirectory, run them from there:
+
+```bash
+cd worker && lunora env doctor
 ```
 
 `lunora env doctor` reports missing keys, still-unset placeholders, and stray
