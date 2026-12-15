@@ -368,7 +368,8 @@ describe("app-events fixture", () => {
         const { functions } = generate(workdir);
 
         expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_1\.sendWelcome\.args/u);
-        expect(functions).toMatch(/sensitiveArgs/u);
+        // The registry entry the shard's sensitiveArgNames reads: the runtime validator carries no marker.
+        expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
     }, 300_000);
 
     it("masks the payload of a listener whose event it reaches through a const", () => {
@@ -389,7 +390,7 @@ describe("app-events fixture", () => {
             ].join("\n"),
         );
 
-        expect(generate(workdir).functions).toMatch(/sensitiveArgs/u);
+        expect(generate(workdir).functions).toMatch(/"aliased:viaAlias": \{ \.\.\.lunora_aliased_\d+\.viaAlias, sensitiveArgs: \["payload"\] \}/u);
     }, 300_000);
 
     it("refuses a listener whose event comes from a catalog outside lunora/events.ts", () => {
