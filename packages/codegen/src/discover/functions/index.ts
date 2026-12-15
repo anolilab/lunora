@@ -71,11 +71,18 @@ const roomNameOf = (call: CallExpression): string => {
 /**
  * The event a `defineListener(events.userSignedUp, …)` call listens to. Read at build
  * time because the emitted event → listener map must not evaluate the listener's
- * module. The property name is the event name: `defineEvents` names each event
- * after its key. The registration's type is the fallback, for an event reached
- * through a local alias.
+ * module. The registration's type carries the event's name as a literal, whatever
+ * expression reached it. The written `events.<name>` is the fallback, for a first
+ * run before `_generated/server` exists to type `defineListener`; it holds because
+ * `defineEvents` names each event after its key.
  */
 const listenerEventOf = (call: CallExpression): string => {
+    const typed = call.getType().getProperty("listener")?.getTypeAtLocation(call).getProperty("event")?.getTypeAtLocation(call);
+
+    if (typed?.isStringLiteral()) {
+        return typed.getLiteralValue() as string;
+    }
+
     const event = call.getArguments()[0];
 
     if (Node.isPropertyAccessExpression(event)) {
@@ -88,12 +95,6 @@ const listenerEventOf = (call: CallExpression): string => {
         if (key && (Node.isStringLiteral(key) || Node.isNoSubstitutionTemplateLiteral(key))) {
             return key.getLiteralValue();
         }
-    }
-
-    const typed = call.getType().getProperty("listener")?.getTypeAtLocation(call).getProperty("event")?.getTypeAtLocation(call);
-
-    if (typed?.isStringLiteral()) {
-        return typed.getLiteralValue() as string;
     }
 
     throw new LunoraError(

@@ -98,6 +98,27 @@ describe("app-events fixture", () => {
         expect(() => generate(workdir)).toThrow(/welcome:auditSignUp listens to "userSignedUp", but lunora\/events\.ts does not exist/u);
     }, 300_000);
 
+    it("reads the event from the listener's type when it is reached through another property", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "routed.ts"),
+            [
+                'import { defineListener } from "./_generated/server.js";',
+                'import events from "./events.js";',
+                "",
+                "const route = { event: events.userSignedUp };",
+                "",
+                "export const routed = defineListener(route.event, { handler: () => undefined });",
+                "",
+            ].join("\n"),
+        );
+
+        expect(generate(workdir).shard).toContain('{"userSignedUp":["routed:routed","welcome:auditSignUp","welcome:sendWelcome"]}');
+    }, 300_000);
+
     it("refuses a listener whose event is not written as events.<name>", () => {
         expect.assertions(1);
 
