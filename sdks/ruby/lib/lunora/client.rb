@@ -1748,27 +1748,44 @@ module Lunora
     # sent (the next socket's resend carries what still matters), or when the leave's sender call
     # dropped what +frame+ subscribes.
     def write_frame(attachment, frame)
-      unsubscribe = nil
-      topic = @mutex.synchronize do
-        if attachment.draining
-          next :unsent if frame["type"] == "whisper"
+      # Interrupts wait until a drain claimed here has its cleanup installed: claimed and then
+      # interrupted before it, the socket would stay draining with nobody to release it.
+      Thread.handle_interrupt(Object => :never) do
+        topic, unsubscribe = @mutex.synchronize { claim_write(attachment, frame) }
+        return false if topic == :unsent
+        return true if topic == :queued
 
-          attachment.queued << frame
-          hold_freeze(frame)
-          next :queued
+        begin
+          Thread.handle_interrupt(Object => :immediate) { send_claimed_write(attachment, frame, topic, unsubscribe) }
+        ensure
+          finish_drain(attachment) if topic
         end
-        unsubscribe = @owed_unsubscribes.shift&.last if @attach_generation == attachment.generation
-        drop_paid_owed_deadline
-        owed = @owed_whisper_leaves.first if @attach_generation == attachment.generation
-        attachment.draining = Thread.current if owed
-        # A re-subscribe sent behind the leave or the unsubscribe is not out yet: a frame of the old
-        # stream handled meanwhile must not move its query's cursor.
-        hold_freeze(frame) if owed || unsubscribe
-        owed
       end
-      return false if topic == :unsent
-      return true if topic == :queued
+    end
 
+    # [topic, unsubscribe] for +write_frame+: :queued or :unsent while another writer drains, else the
+    # owed leave to send first (claiming the drain) or nil, and the owed unsubscribe or nil. Runs with
+    # the lock held.
+    def claim_write(attachment, frame)
+      if attachment.draining
+        return [:unsent, nil] if frame["type"] == "whisper"
+
+        attachment.queued << frame
+        hold_freeze(frame)
+        return [:queued, nil]
+      end
+      unsubscribe = @owed_unsubscribes.shift&.last if @attach_generation == attachment.generation
+      drop_paid_owed_deadline
+      owed = @owed_whisper_leaves.first if @attach_generation == attachment.generation
+      attachment.draining = Thread.current if owed
+      # A re-subscribe sent behind the leave or the unsubscribe is not out yet: a frame of the old
+      # stream handled meanwhile must not move its query's cursor.
+      hold_freeze(frame) if owed || unsubscribe
+      [owed, unsubscribe]
+    end
+
+    # Send +frame+ behind what +claim_write+ found owed; see +write_frame+.
+    def send_claimed_write(attachment, frame, topic, unsubscribe) # rubocop:disable Naming/PredicateMethod -- a send verb: the boolean reports whether +frame+ went out
       unless topic
         if unsubscribe
           send_owed_unsubscribe(attachment, unsubscribe)
@@ -1778,22 +1795,12 @@ module Lunora
         attachment.sender.call(frame)
         return true
       end
-      begin
-        send_owed_unsubscribe(attachment, unsubscribe) if unsubscribe
-        send_owed_leave(topic, attachment)
-        sendable = @mutex.synchronize do
-          next false unless @attach_generation == attachment.generation && frame_still_wanted?(frame)
+      send_owed_unsubscribe(attachment, unsubscribe) if unsubscribe
+      send_owed_leave(topic, attachment)
+      return false unless @mutex.synchronize { still_to_send?(attachment, frame) }
 
-          lift_freeze(frame)
-          true
-        end
-        return false unless sendable
-
-        attachment.sender.call(frame)
-        true
-      ensure
-        send_queued(attachment)
-      end
+      attachment.sender.call(frame)
+      true
     end
 
     # Send the frames queued during +attachment+'s owed leave, then let other writers in. Held until
@@ -1826,11 +1833,25 @@ module Lunora
         in_flight = nil
       end
     ensure
+      release_drain(attachment, in_flight)
+    end
+
+    # The cleanup of a drain this thread claimed, installed with the claim and so run with interrupts
+    # deferred: they are let in only while the queued frames are sent, and the drain is released even
+    # when one lands there.
+    def finish_drain(attachment)
+      Thread.handle_interrupt(Object => :immediate) { send_queued(attachment) }
+    ensure
+      release_drain(attachment)
+    end
+
+    # Let other writers in if +attachment+'s drain is still this thread's. Left by an exception, a
+    # Thread#kill or Thread#raise included: this drain sends nothing more of what other callers
+    # queued, nor +in_flight+, the frame it held when interrupted.
+    def release_drain(attachment, in_flight = nil)
       dropped = @mutex.synchronize do
         next [] unless attachment.draining.equal?(Thread.current)
 
-        # Left by an exception, a Thread#kill or Thread#raise included: this drain sends nothing more
-        # of what other callers queued, nor the frame it held when interrupted.
         attachment.draining = nil
         frames = attachment.queued
         attachment.queued = []
@@ -1880,33 +1901,41 @@ module Lunora
     # Send every owed unsubscribe and whisper leave on +attachment+'s socket. Skipped while a drain is
     # under way: it sends what is owed ahead of its own frames.
     def flush_owed(attachment)
-      count, topics = @mutex.synchronize do
-        next nil if attachment.draining || @attach_generation != attachment.generation
+      # As in +write_frame+, interrupts wait until the drain claimed here has its cleanup installed.
+      Thread.handle_interrupt(Object => :never) do
+        count, topics = @mutex.synchronize do
+          next nil if attachment.draining || @attach_generation != attachment.generation
 
-        # A frame sent meanwhile queues behind these, as behind an owed leave.
-        attachment.draining = Thread.current
-        [@owed_unsubscribes.size, @owed_whisper_leaves.to_a]
-      end
-      return if count.nil?
-
-      begin
-        # Counted, not drained: one that raises is owed again, at the back.
-        count.times do
-          unsubscribe = @mutex.synchronize do
-            next nil unless @attach_generation == attachment.generation
-
-            taken = @owed_unsubscribes.shift&.last
-            drop_paid_owed_deadline
-            taken
-          end
-          break if unsubscribe.nil?
-
-          send_owed_unsubscribe(attachment, unsubscribe)
+          # A frame sent meanwhile queues behind these, as behind an owed leave.
+          attachment.draining = Thread.current
+          [@owed_unsubscribes.size, @owed_whisper_leaves.to_a]
         end
-        topics.each { |topic| send_owed_leave(topic, attachment) }
-      ensure
-        send_queued(attachment)
+        return if count.nil?
+
+        begin
+          Thread.handle_interrupt(Object => :immediate) { send_owed(attachment, count, topics) }
+        ensure
+          finish_drain(attachment)
+        end
       end
+    end
+
+    # Send +count+ owed unsubscribes and the owed leaves of +topics+ for +flush_owed+.
+    def send_owed(attachment, count, topics)
+      # Counted, not drained: one that raises is owed again, at the back.
+      count.times do
+        unsubscribe = @mutex.synchronize do
+          next nil unless @attach_generation == attachment.generation
+
+          taken = @owed_unsubscribes.shift&.last
+          drop_paid_owed_deadline
+          taken
+        end
+        break if unsubscribe.nil?
+
+        send_owed_unsubscribe(attachment, unsubscribe)
+      end
+      topics.each { |topic| send_owed_leave(topic, attachment) }
     end
 
     # [entry, was_poisoned] when +frame+ is the paced re-subscribe its query waits on, or nil. Runs

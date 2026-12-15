@@ -1055,6 +1055,32 @@ class TestSocketSession < Minitest::Test
     assert_empty client.instance_variable_get(:@unsent_replays), "the freeze lifts once the replay is sent"
   end
 
+  # A Thread#raise that lands as the idle flush claims the socket's drain, before its cleanup is
+  # installed, must not leave the socket draining with nobody to release it.
+  def test_an_interrupt_as_the_owed_flush_claims_the_drain_leaves_later_writes_unqueued
+    written = []
+    interrupted = Class.new(Exception) # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+    client = Lunora::Client.new("https://app.example")
+    client.attach_socket(->(frame) { written << frame })
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+    deadline = client.next_subscription_retry_at
+    armed = true
+    client.instance_variable_get(:@attachment).define_singleton_method(:draining=) do |owner|
+      super(owner)
+      next unless owner && armed
+
+      armed = false
+      # Delivered as from another thread: at once unless interrupts are deferred.
+      Thread.current.raise(interrupted)
+    end
+    written.clear
+
+    assert_raises(interrupted) { client.retry_due_subscriptions(deadline) }
+    client.subscribe("messages:list", {}, ->(_value) {})
+
+    assert_equal(%w[unsubscribe subscribe], written.map { |frame| frame["type"] }, "the next write reaches the transport")
+  end
+
   def test_a_replay_behind_an_interrupted_owed_unsubscribe_is_sent_and_answered_at_the_next_retry
     written = []
     seen = []
