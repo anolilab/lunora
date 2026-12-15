@@ -67,6 +67,22 @@ import { defaultWorkerSpawner, startContainerLogStreaming, superviseWorkers, tea
 import { normalizeAllowMail, printPublicWarning, startTunnelForPlan } from "./tunnel";
 import type { DevCommandOptions, DevCommandPlan, DevTunnelRequest, NodeDevWorker, WorkerProcess, WorkerSpawner } from "./types";
 
+/** The banner row saying the local data is a copy of a deployed environment, when `lunora pull` recorded one. */
+const warnPulledSnapshots = (logger: Logger, cwd: string): void => {
+    const pulled = readPulledSnapshots(cwd);
+
+    if (pulled.length > 0) {
+        logger.warn(`  ➜  Data:       ${describePulledSnapshots(pulled)}`);
+    }
+};
+
+/** The wrangler flavor prints the row in its banner once the worker is up; the Vite flavors print no banner of ours. */
+const warnPulledSnapshotsWithoutBanner = (plan: DevCommandPlan, logger: Logger, cwd: string): void => {
+    if (plan.flavor !== "wrangler") {
+        warnPulledSnapshots(logger, cwd);
+    }
+};
+
 /** Print the Convex-style startup banner once the studio + worker URLs are known. */
 const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUrl: string | undefined, manifestPath: string | undefined): void => {
     logger.info("");
@@ -116,11 +132,7 @@ const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUr
         logger.warn(`  ➜  ${describeWithheld(binding)}`);
     }
 
-    const pulled = readPulledSnapshots(cwd);
-
-    if (pulled.length > 0) {
-        logger.warn(`  ➜  Data:       ${describePulledSnapshots(pulled)}`);
-    }
+    warnPulledSnapshots(logger, cwd);
 
     logger.info("");
 };
@@ -811,6 +823,8 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
         await reportDevEnv(logger, cwd, plan);
 
         logger.info(startBanner(plan));
+
+        warnPulledSnapshotsWithoutBanner(plan, logger, cwd);
 
         // Before anything is spawned — see the helper.
         printCloudflareCliConfigWarning(logger, cwd);

@@ -15,6 +15,7 @@ import type { DevCommandOptions } from "../../src/commands/dev/types";
 import type { CodegenGeneration } from "../../src/util/codegen-watch";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { PULLED_SNAPSHOT_FILE } from "../../src/util/pulled-snapshot";
 
 /** When set, the next record claim reports that other starts kept claiming the file. */
 let contendNextClaim: true | undefined;
@@ -1729,6 +1730,35 @@ describe("lunora dev", () => {
 
             // The provisional record is cleared on shutdown.
             expect(readDevServerState(workdir)).toBeUndefined();
+        });
+
+        it("says the local data is a pulled snapshot on the vite flavor too, which prints no banner of ours", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "workspace:*" }, name: "app" }), "utf8");
+            mkdirSync(join(workdir, ".lunora"), { recursive: true });
+            writeFileSync(
+                join(workdir, PULLED_SNAPSHOT_FILE),
+                JSON.stringify({ snapshots: [{ from: "staging", pulledAt: "2026-01-01T00:00:00.000Z", rows: 3, source: "https://app.example.workers.dev" }] }),
+                "utf8",
+            );
+
+            const warnings: string[] = [];
+            const spawned = Promise.withResolvers<undefined>();
+            const runPromise = runDevCommand({
+                cwd: workdir,
+                logger: { ...silentLogger(), warn: (message) => warnings.push(message) },
+                startWorker: () => {
+                    spawned.resolve(undefined);
+
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            await spawned.promise;
+            await runPromise;
+
+            expect(warnings.some((line) => line.includes("Data:") && line.includes("snapshot of staging"))).toBe(true);
         });
 
         it("writes no placeholder in front of an Rsbuild dev server, whose plugin never replaces the record", async () => {
