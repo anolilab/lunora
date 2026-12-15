@@ -306,6 +306,14 @@ describe("callTool", () => {
         expect(mock.listFunctions).not.toHaveBeenCalled();
     });
 
+    it("lunora_explain_access says it runs mask() bypass predicates beside the policies", () => {
+        expect.assertions(1);
+
+        expect(READ_ONLY_TOOL_DEFINITIONS.find((tool) => tool.name === "lunora_explain_access")?.description).toMatch(
+            /policies and any mask\(\) bypass predicate/u,
+        );
+    });
+
     it("lunora_explain_access asks the deployment's explainAccess op, never the procedure itself", async () => {
         expect.assertions(3);
 

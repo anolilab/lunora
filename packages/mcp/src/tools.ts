@@ -96,7 +96,7 @@ const READ_ONLY_TOOL_DEFINITIONS: ReadonlyArray<ToolDefinition> = [
     {
         annotations: { ...READ_ONLY_ANNOTATIONS, title: "Explain an RLS decision" },
         description:
-            "Explain whether row-level security lets a caller read or write a table through a procedure: the decision (allow, deny, or the filter reads are narrowed to), its reason, and which policies matched or refused. Runs the policies only, never the procedure, and reads no stored rows. Use it to find out why a call was denied or returned fewer rows than expected. A bigint, bytes or date value in the result comes wire-tagged, as inputs do.",
+            "Explain whether row-level security lets a caller read or write a table through a procedure: the decision (allow, deny, or the filter reads are narrowed to), its reason, and which policies matched or refused. Runs the policies and any mask() bypass predicate only, never the procedure, and reads no stored rows. Use it to find out why a call was denied or returned fewer rows than expected. A bigint, bytes or date value in the result comes wire-tagged, as inputs do.",
         inputSchema: EXPLAIN_ACCESS_INPUT_SCHEMA,
         name: "lunora_explain_access",
     },
