@@ -63,7 +63,7 @@ const makeWatcher = (): Watcher => {
     };
 };
 
-const makeHarness = (): Harness => {
+const makeHarness = (root: string): Harness => {
     const watcher = makeWatcher();
     let notify: (() => void) | undefined;
     // Only the client's notification counts: the worker is told first, and a save is done once the browser hears of it.
@@ -78,7 +78,7 @@ const makeHarness = (): Harness => {
 
     // Typed as the slice of `ViteDevServer` the codegen plugin reads.
     const server = {
-        config: { logger: { error: noop, info: noop, warn: noop } },
+        config: { logger: { error: noop, info: noop, warn: noop }, root, server: {} },
         environments: { client: environment("client", notifyClient), worker: environment("worker", noop) },
         hot: { send: noop },
         httpServer: { once: noop },
@@ -106,7 +106,7 @@ interface Started {
 /** Run the plugin through Vite's serve startup: config → configResolved → configureServer → buildStart. */
 const start = async (fixture: string): Promise<Started> => {
     const plugin = codegenPlugin(resolvedOptions(fixture));
-    const harness = makeHarness();
+    const harness = makeHarness(fixture);
     const call = (hook: unknown, ...arguments_: unknown[]): unknown =>
         (hook as (...a: unknown[]) => unknown).call({ environment: { name: "client" } }, ...arguments_);
 
