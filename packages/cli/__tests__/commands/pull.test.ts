@@ -137,9 +137,13 @@ const capture = (): { lines: string[]; logger: Logger } => {
 };
 
 /** This project's running dev server, as `lunora dev` records it, with the SQL bindings its worker reaches off this machine. */
-const devSession = (cwd: string, record: { externalSql?: string[] }): void => {
+const devSession = (cwd: string, record: { externalSql?: string[]; readyAt?: string }): void => {
     mkdirSync(join(cwd, ".lunora"), { recursive: true });
-    writeFileSync(join(cwd, ".lunora", "dev.json"), JSON.stringify({ mode: "cli", pid: process.pid, url: LOCAL, ...record }), "utf8");
+    writeFileSync(
+        join(cwd, ".lunora", "dev.json"),
+        JSON.stringify({ mode: "cli", pid: process.pid, readyAt: "2026-12-15T00:00:00.000Z", url: LOCAL, ...record }),
+        "utf8",
+    );
 };
 
 const schema = (cwd: string, tables: ReadonlyArray<string | { columns: string[]; name: string }>): void => {
@@ -423,6 +427,21 @@ describe("lunora pull", () => {
         expect(result.code).toBe(EXIT_CODE.USAGE);
         expect(workers.seen).toHaveLength(0);
         expect(lines.join("\n")).toMatch(/does not say which databases/u);
+    });
+
+    it("refuses a dev session that has recorded its SQL but not yet answered", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        devSession(cwd, { externalSql: [], readyAt: undefined });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(workers.seen).toHaveLength(0);
+        expect(lines.join("\n")).toMatch(/is still starting/u);
     });
 
     it("refuses when no dev server of this project is running, rather than guessing a port", async () => {

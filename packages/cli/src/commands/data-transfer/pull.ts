@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 
 import { discoverSchema } from "@lunora/codegen";
 import { resolveSchemaDirectory } from "@lunora/config";
-import { readLiveDevServerState } from "@lunora/config/cli";
+import { isDevServerReady, readLiveDevServerState } from "@lunora/config/cli";
 import { join } from "@visulima/path";
 import { Project } from "ts-morph";
 
@@ -125,6 +125,11 @@ const resolveTarget = (cwd: string, logger: Logger): CommandResult<PullCommandDa
 
     if (session === undefined || session.provisional === true) {
         return fail(logger, EXIT_CODE.USAGE, "pull: no `lunora dev` is running for this project; start it, then pull again");
+    }
+
+    // A session records its SQL before its worker binds the port, so until it has answered nothing says what serves there.
+    if (!isDevServerReady(session)) {
+        return fail(logger, EXIT_CODE.USAGE, `pull: the dev server at ${session.url} is still starting; pull again once it answers`);
     }
 
     if (session.externalSql === undefined) {
