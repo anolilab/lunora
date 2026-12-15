@@ -516,7 +516,8 @@ describe(localHyperdrive, () => {
     });
 
     describe("with Vite's .env.<mode> files", () => {
-        const KEYS = ["CLOUDFLARE_ENV", "WRANGLER_HYPERDRIVE_LOCAL_CONNECTION_STRING_PG"] as const;
+        // eslint-disable-next-line no-secrets/no-secrets -- environment variable names, not secrets
+        const KEYS = ["CLOUDFLARE_ENV", "CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_PG", "WRANGLER_HYPERDRIVE_LOCAL_CONNECTION_STRING_PG"] as const;
         let saved: Partial<Record<(typeof KEYS)[number], string>>;
         let root: string;
 

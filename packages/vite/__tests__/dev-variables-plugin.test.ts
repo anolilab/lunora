@@ -62,9 +62,14 @@ describe("devVariablesPlugin", () => {
 
     beforeEach(() => {
         dir = mkdtempSync(join(tmpdir(), "lunora-vite-devvars-"));
+        // The wrangler flags that decide which local files the worker reads, at their defaults whatever the shell exports.
+        vi.stubEnv("CLOUDFLARE_ENV", "");
+        vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", undefined);
+        vi.stubEnv("CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV", undefined);
     });
 
     afterEach(() => {
+        vi.unstubAllEnvs();
         vi.restoreAllMocks();
         rmSync(dir, { force: true, recursive: true });
     });

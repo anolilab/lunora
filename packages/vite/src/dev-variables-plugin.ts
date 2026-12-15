@@ -177,6 +177,7 @@ const devVariablesPlugin = (
             const workerConfig = configPath();
             const devVariablesDirectory = workerConfig === undefined ? options.projectRoot : dirname(workerConfig);
             const scaffold = await ensureDevVariables({
+                configPath: workerConfig,
                 confirm: createConfirm("[lunora] "),
                 cwd: devVariablesDirectory,
                 info,
@@ -189,7 +190,7 @@ const devVariablesPlugin = (
                 // A refusal (a link, a file git would stage) was reported, and the fill would be refused the same way.
                 if (scaffold.status !== "refused") {
                     const secretSources = await secretSourcesOrUndefined(options.projectRoot, options.schemaDir, info);
-                    fillDevSecrets({ cwd: devVariablesDirectory, info, projectRoot: options.projectRoot, secretSources, warn });
+                    fillDevSecrets({ configPath: workerConfig, cwd: devVariablesDirectory, info, projectRoot: options.projectRoot, secretSources, warn });
                 }
 
                 // Judge the wrangler config the worker runs (the Cloudflare plugin's `configPath`, a framework's dev sidecar),
