@@ -189,10 +189,36 @@ const isWrittenTo = (reference: TsNode): boolean => {
     return (Node.isForInStatement(parent) || Node.isForOfStatement(parent)) && parent.getInitializer() === target;
 };
 
+/** Whether `node` sits in a function or class, whose code may run at any point of the file's run. */
+const runsAnytime = (node: TsNode): boolean =>
+    node
+        .getAncestors()
+        .some(
+            (ancestor) =>
+                Node.isFunctionLikeDeclaration(ancestor) ||
+                Node.isArrowFunction(ancestor) ||
+                Node.isFunctionExpression(ancestor) ||
+                Node.isClassDeclaration(ancestor) ||
+                Node.isClassExpression(ancestor),
+        );
+
+/**
+ * Where the top-level statement that reads `identifier` ends: top-level code past it runs only once the
+ * value is read, so a write there cannot change it. `undefined` for `export { name as default }`, which
+ * exports the live binding, and for a read that may run at any time.
+ */
+const readEnd = (identifier: TsNode): number | undefined =>
+    Node.isExportSpecifier(identifier.getParent()) || runsAnytime(identifier)
+        ? undefined
+        : identifier
+              .getAncestors()
+              .find((ancestor) => Node.isSourceFile(ancestor.getParent()))
+              ?.getEnd();
+
 /**
  * The initializer of the same-file binding `identifier` names, or `undefined` for anything else.
- * Throws for a `let` or `var` the file reassigns: the assignment can replace its initializer before
- * the export, and guessing would route the deployment by a schema it does not export.
+ * Throws for a `let` or `var` the file reassigns before it is read: the assignment can replace its
+ * initializer, and guessing would route the deployment by a schema it does not export.
  */
 const localInitializer = (identifier: TsNode): TsNode | undefined => {
     const declaration = identifier
@@ -205,14 +231,20 @@ const localInitializer = (identifier: TsNode): TsNode | undefined => {
     }
 
     const symbol = identifier.getSymbol();
+    const end = readEnd(identifier);
+    const before = (node: TsNode): boolean => end === undefined || node.getStart() < end || runsAnytime(node);
     // A second initialized `var` of the same name is an assignment too.
     const reassigned =
         declaration.getVariableStatement()?.getDeclarationKind() !== VariableDeclarationKind.Const &&
-        ((symbol?.getDeclarations().filter((candidate) => Node.isVariableDeclaration(candidate) && candidate.hasInitializer()).length ?? 0) > 1 ||
+        ((symbol?.getDeclarations().filter((candidate) => Node.isVariableDeclaration(candidate) && candidate.hasInitializer() && before(candidate)).length ??
+            0) > 1 ||
             identifier
                 .getSourceFile()
                 .getDescendantsOfKind(SyntaxKind.Identifier)
-                .some((reference) => reference.getText() === identifier.getText() && bindingSymbol(reference) === symbol && isWrittenTo(reference)));
+                .some(
+                    (reference) =>
+                        reference.getText() === identifier.getText() && bindingSymbol(reference) === symbol && isWrittenTo(reference) && before(reference),
+                ));
 
     if (reassigned) {
         throw diagnosticAt(
@@ -276,13 +308,27 @@ const traceDefaultExport = (file: SourceFile, isTarget: (node: TsNode) => boolea
  * local `const` bindings: `const schema = defineSchema(...).jurisdiction("eu"); export default
  * schema.rls("required")` yields both links. Each builder call returns a new schema, so a call whose
  * result the export never uses (`schema.rls("required");` on its own, or an unused variant) does not
- * count. When the default export cannot be traced back to `defineSchemaCall`, only the links wrapped
- * directly around it count.
+ * count. With no default export, only the links wrapped directly around `defineSchemaCall` count;
+ * a default export that cannot be traced back to it is refused, as its settings cannot be read.
  */
 const exportedSchemaChain = (defineSchemaCall: CallExpression): SchemaChainLink[] => {
-    const { links, target } = traceDefaultExport(defineSchemaCall.getSourceFile(), (node) => node === defineSchemaCall);
+    const file = defineSchemaCall.getSourceFile();
+    const { links, target } = traceDefaultExport(file, (node) => node === defineSchemaCall);
 
-    return target === undefined ? directChain(defineSchemaCall) : links;
+    if (target !== undefined) {
+        return links;
+    }
+
+    const exported = defaultExport(file);
+
+    if (exported !== undefined) {
+        throw diagnosticAt(
+            exported,
+            "codegen cannot trace the default export back to defineSchema() through builder calls and const bindings, so it cannot read its .rls(...) and .jurisdiction(...): export the builder chain itself, or a const that holds it",
+        );
+    }
+
+    return directChain(defineSchemaCall);
 };
 
 /** Which of a file's `defineSchema(...)` `calls` its default export is built on, if it traces back to one. */

@@ -117,6 +117,31 @@ describe("discoverSchema — the exported schema's chain", () => {
         expect(secured.jurisdiction).toBeUndefined();
     });
 
+    it("refuses a default export it cannot trace to defineSchema(), rather than read the chain around the call", () => {
+        expect.assertions(2);
+
+        expect(() => discover(`const base = defineSchema(${TABLES});\nexport default Object.freeze(base.rls("required"));`)).toThrow(
+            /cannot trace the default export back to defineSchema\(\)/u,
+        );
+        expect(() => discover(`const identity = (value) => value;\nexport default identity(defineSchema(${TABLES}).rls("required"));`)).toThrow(
+            /cannot trace the default export/u,
+        );
+    });
+
+    it("reads a let through an export default that a later top-level assignment cannot change", () => {
+        expect.assertions(3);
+
+        const snapshot = discover(`let schema = defineSchema(${TABLES}).rls("required");\nexport default schema;\nschema = schema.jurisdiction("eu");`);
+
+        expect([snapshot.rlsMode, snapshot.jurisdiction]).toStrictEqual(["required", undefined]);
+        expect(() =>
+            discover(`let schema = defineSchema(${TABLES});\nexport default schema;\nfunction later() {\n    schema = schema.rls("required");\n}\nlater();`),
+        ).toThrow(/"schema" is not a const/u);
+        expect(() => discover(`let schema = defineSchema(${TABLES});\nexport { schema as default };\nschema = schema.rls("required");`)).toThrow(
+            /"schema" is not a const/u,
+        );
+    });
+
     it("falls back to the chain around defineSchema(...) when nothing is default-exported", () => {
         expect.assertions(1);
 
