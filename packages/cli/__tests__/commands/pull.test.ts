@@ -137,7 +137,10 @@ const capture = (): { lines: string[]; logger: Logger } => {
 };
 
 /** This project's running dev server, as `lunora dev` records it, with the SQL bindings its worker reaches off this machine. */
-const devSession = (cwd: string, record: { devVariables?: { directory: string; environment?: string }; externalSql?: string[]; readyAt?: string }): void => {
+const devSession = (
+    cwd: string,
+    record: { devVariables?: { directory: string; environment?: string }; externalSql?: string[]; readyAt?: string; url?: string },
+): void => {
     mkdirSync(join(cwd, ".lunora"), { recursive: true });
     writeFileSync(
         join(cwd, ".lunora", "dev.json"),
@@ -270,6 +273,22 @@ describe("lunora pull", () => {
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
         expect(lines.join("\n")).toMatch(/no worker is linked for "staging"/u);
+    });
+
+    it("refuses --url given without a value, rather than sending the deployed token to a local port", async () => {
+        expect.assertions(3);
+
+        // The dev server is not on wrangler's port, so nothing local would stop an export sent there.
+        devSession(cwd, { externalSql: [], url: "http://localhost:5173" });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+        // What cerebro hands the handler for `--url` with nothing after it.
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "staging", logger, url: null, yes: true });
+
+        expect(workers.seen).toHaveLength(0);
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(lines.join("\n")).toMatch(/--url needs a value/u);
     });
 
     it("reads the deployed worker only through the export and replaces the local rows with its snapshot", async () => {

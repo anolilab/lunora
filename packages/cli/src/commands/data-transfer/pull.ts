@@ -116,11 +116,11 @@ interface PullCommandOptions {
     from?: string;
     logger: Logger;
     /** Comma-separated table allowlist; omit for the local schema's tables minus the auth and credential tables. */
-    tables?: string;
+    tables?: string | null;
     /** The deployed worker's admin bearer (else `LUNORA_ADMIN_TOKEN`). Never sent to the local worker. */
-    token?: string;
-    /** The deployed worker; overrides the `lunora link` record for `from`. */
-    url?: string;
+    token?: string | null;
+    /** The deployed worker; overrides the `lunora link` record for `from`. `null` is the flag given without a value. */
+    url?: string | null;
     /** Skip the confirmation before local rows are replaced. */
     yes?: boolean;
 }
@@ -291,18 +291,12 @@ const isLinkedProduction = (cwd: string, url: string): boolean => {
 const resolveSource = (options: PullCommandOptions, from: string): CommandResult<PullCommandData> | Source => {
     const { cwd, logger } = options;
     const url =
-        from === PRODUCTION ? resolveProductionWorkerUrl({ cwd, prod: true, url: options.url }) : resolveWorkerUrl({ cwd, env: from, url: options.url });
+        from === PRODUCTION
+            ? resolveProductionWorkerUrl({ cwd, prod: true, url: options.url ?? undefined })
+            : resolveWorkerUrl({ cwd, env: from, url: options.url ?? undefined });
 
     if (url === undefined) {
         return fail(logger, EXIT_CODE.USAGE, `pull: no worker is linked for "${from}" — run \`lunora link --url <url> --env ${from}\`, or pass --url`);
-    }
-
-    if (isLoopbackTarget(url)) {
-        return fail(logger, EXIT_CODE.USAGE, `pull: ${url} is the local machine; --from names a deployed environment to copy from`);
-    }
-
-    if (from !== PRODUCTION && isLinkedProduction(cwd, url)) {
-        return fail(logger, EXIT_CODE.USAGE, `pull: ${url} is this project's production worker; name it with --from production`);
     }
 
     // Enforces https for the deployed host, so the bearer never crosses the network in cleartext.
@@ -312,8 +306,17 @@ const resolveSource = (options: PullCommandOptions, from: string): CommandResult
         return { code: EXIT_CODE.USAGE, error: `pull: unusable --url ${url}` };
     }
 
+    // Checked on the URL the export is sent to, so no resolution step can turn it into a local listener.
+    if (isLoopbackTarget(baseUrl)) {
+        return fail(logger, EXIT_CODE.USAGE, `pull: ${url} is the local machine; --from names a deployed environment to copy from`);
+    }
+
+    if (from !== PRODUCTION && isLinkedProduction(cwd, url)) {
+        return fail(logger, EXIT_CODE.USAGE, `pull: ${url} is this project's production worker; name it with --from production`);
+    }
+
     // A remote target skips the `.dev.vars` fallback, so a dev secret is never sent to the deployed worker.
-    const { token } = resolveAdminBearer({ cwd, token: options.token, url: baseUrl });
+    const { token } = resolveAdminBearer({ cwd, token: options.token ?? undefined, url: baseUrl });
 
     if (token === undefined) {
         return fail(logger, EXIT_CODE.AUTH, `pull: reading ${from} needs its admin token — set LUNORA_ADMIN_TOKEN (or pass --token)`);
@@ -353,6 +356,23 @@ const exportSnapshot = async (
     return { rows: exported.rows };
 };
 
+/** Why a flag's value cannot be used, or `undefined` when every one can. */
+const unusableFlag = (options: PullCommandOptions): string | undefined => {
+    // A flag given without its value arrives as `null`; read as absent, `--url` would fall back to another worker.
+    const valueless = (["tables", "token", "url"] as const).find((flag) => options[flag] === null);
+
+    if (valueless !== undefined) {
+        return `pull: --${valueless} needs a value`;
+    }
+
+    // The export reads an empty list (an unset shell variable) as "every table", and replace then rewrites them all.
+    if (options.tables?.split(",").every((entry) => entry.trim() === "") === true) {
+        return "pull: --tables names no table; omit it to pull every table";
+    }
+
+    return undefined;
+};
+
 const runPullCommand = async (options: PullCommandOptions): Promise<CommandResult<PullCommandData>> => {
     const { cwd, logger } = options;
     const from = options.from?.trim();
@@ -361,9 +381,10 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
         return fail(logger, EXIT_CODE.USAGE, "pull: name the environment to copy from with --from <env> (e.g. --from staging, --from production)");
     }
 
-    // The export reads an empty list (an unset shell variable) as "every table", and replace then rewrites them all.
-    if (options.tables?.split(",").every((entry) => entry.trim() === "") === true) {
-        return fail(logger, EXIT_CODE.USAGE, "pull: --tables names no table; omit it to pull every table");
+    const unusable = unusableFlag(options);
+
+    if (unusable !== undefined) {
+        return fail(logger, EXIT_CODE.USAGE, unusable);
     }
 
     const source = resolveSource(options, from);
@@ -372,7 +393,7 @@ const runPullCommand = async (options: PullCommandOptions): Promise<CommandResul
         return source;
     }
 
-    const selected = options.tables === undefined ? defaultTables(cwd, logger) : { tables: options.tables };
+    const selected = options.tables === undefined || options.tables === null ? defaultTables(cwd, logger) : { tables: options.tables };
 
     if ("code" in selected) {
         return selected;

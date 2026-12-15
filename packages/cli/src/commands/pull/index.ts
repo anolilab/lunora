@@ -36,8 +36,8 @@ export type PullOptions = CreateOptions<{
     "dry-run": boolean | undefined;
     format: string | undefined;
     from: string | undefined;
-    tables: string | undefined;
-    token: string | undefined;
-    url: string | undefined;
+    tables: string | null | undefined;
+    token: string | null | undefined;
+    url: string | null | undefined;
     yes: boolean | undefined;
 }>;
