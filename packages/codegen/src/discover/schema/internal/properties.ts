@@ -1,5 +1,5 @@
 import type { CallExpression, Expression, Node as TsNode, ObjectLiteralExpression, SourceFile } from "ts-morph";
-import { Node, VariableDeclarationKind } from "ts-morph";
+import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
 import { diagnosticAt } from "../../../diagnostics";
 import type { VectorIndexIR } from "../../../ir";
@@ -113,10 +113,43 @@ const withoutTypeWrappers = (node: TsNode): TsNode => {
     return current;
 };
 
+/** Whether `reference` is written to: an assignment's target, destructured or not, `++`/`--`, or a for-in/of variable. */
+const isWrittenTo = (reference: TsNode): boolean => {
+    let target: TsNode = reference;
+    let parent = reference.getParent();
+
+    while (
+        parent !== undefined &&
+        (Node.isArrayLiteralExpression(parent) ||
+            Node.isObjectLiteralExpression(parent) ||
+            Node.isPropertyAssignment(parent) ||
+            Node.isShorthandPropertyAssignment(parent) ||
+            Node.isSpreadElement(parent) ||
+            Node.isParenthesizedExpression(parent))
+    ) {
+        target = parent;
+        parent = parent.getParent();
+    }
+
+    if (Node.isBinaryExpression(parent)) {
+        const operator = parent.getOperatorToken().getKind();
+
+        return parent.getLeft() === target && operator >= SyntaxKind.FirstAssignment && operator <= SyntaxKind.LastAssignment;
+    }
+
+    if (Node.isPrefixUnaryExpression(parent) || Node.isPostfixUnaryExpression(parent)) {
+        const operator = parent.getOperatorToken();
+
+        return operator === SyntaxKind.PlusPlusToken || operator === SyntaxKind.MinusMinusToken;
+    }
+
+    return (Node.isForInStatement(parent) || Node.isForOfStatement(parent)) && parent.getInitializer() === target;
+};
+
 /**
- * The initializer of the same-file `const` `identifier` names, or `undefined` for anything else.
- * Throws for a `let` or `var`: a later assignment can replace its initializer before the export,
- * and guessing would route the deployment by a schema it does not export.
+ * The initializer of the same-file binding `identifier` names, or `undefined` for anything else.
+ * Throws for a `let` or `var` the file reassigns: the assignment can replace its initializer before
+ * the export, and guessing would route the deployment by a schema it does not export.
  */
 const localInitializer = (identifier: TsNode): TsNode | undefined => {
     const declaration = identifier
@@ -128,10 +161,18 @@ const localInitializer = (identifier: TsNode): TsNode | undefined => {
         return undefined;
     }
 
-    if (declaration.getVariableStatement()?.getDeclarationKind() !== VariableDeclarationKind.Const) {
+    const symbol = identifier.getSymbol();
+    const reassigned =
+        declaration.getVariableStatement()?.getDeclarationKind() !== VariableDeclarationKind.Const &&
+        identifier
+            .getSourceFile()
+            .getDescendantsOfKind(SyntaxKind.Identifier)
+            .some((reference) => reference.getText() === identifier.getText() && reference.getSymbol() === symbol && isWrittenTo(reference));
+
+    if (reassigned) {
         throw diagnosticAt(
             identifier,
-            `the default-exported schema "${identifier.getText()}" is not a const: codegen reads its .rls(...) and .jurisdiction(...) only through const bindings, so declare it with const`,
+            `the default-exported schema "${identifier.getText()}" is not a const and is reassigned: codegen reads its .rls(...) and .jurisdiction(...) only through a binding it is never reassigned from, so declare it with const`,
         );
     }
 
