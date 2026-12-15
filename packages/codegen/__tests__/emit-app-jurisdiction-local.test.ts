@@ -32,18 +32,26 @@ const STUBS: Record<string, string> = {
     "./shard.js": "export const createShardDO = () => class ShardDO {};",
 };
 
-const stubs: Plugin = {
-    name: "generated-app-stubs",
-    setup(pluginBuild) {
-        pluginBuild.onResolve({ filter: /.*/ }, (arguments_) => (arguments_.path in STUBS ? { namespace: "stub", path: arguments_.path } : undefined));
-        pluginBuild.onLoad({ filter: /.*/, namespace: "stub" }, (arguments_) => {
-            return { contents: STUBS[arguments_.path], loader: "js" };
-        });
-    },
+/** Serves the generated app's sibling modules from `modules`; `resolveDir` lets a stub import the runtime. */
+const stubsFor = (modules: Record<string, string>): Plugin => {
+    return {
+        name: "generated-app-stubs",
+        setup(pluginBuild) {
+            pluginBuild.onResolve({ filter: /.*/ }, (arguments_) => (arguments_.path in modules ? { namespace: "stub", path: arguments_.path } : undefined));
+            pluginBuild.onLoad({ filter: /.*/, namespace: "stub" }, (arguments_) => {
+                return { contents: modules[arguments_.path], loader: "js", resolveDir: scratch };
+            });
+        },
+    };
 };
 
-/** Bundle the emitted `app.ts` against the real runtime and import it. */
-const load = async (source: string): Promise<{ defineApp: () => any }> => {
+// eslint-disable-next-line vitest/require-top-level-describe -- every describe here bundles into `scratch`, so it goes once they all finish
+afterAll(() => {
+    rmSync(scratch, { force: true, recursive: true });
+});
+
+/** Bundle the emitted `app.ts` against the real runtime and import it, with `overrides` replacing stubbed sibling modules. */
+const load = async (source: string, overrides: Record<string, string> = {}): Promise<{ defineApp: () => any }> => {
     const outfile = join(scratch, `app-${randomUUID()}.mjs`);
 
     await build({
@@ -54,7 +62,7 @@ const load = async (source: string): Promise<{ defineApp: () => any }> => {
         logLevel: "silent",
         outfile,
         platform: "node",
-        plugins: [stubs],
+        plugins: [stubsFor({ ...STUBS, ...overrides })],
         stdin: { contents: source, loader: "ts", resolveDir: scratch },
     });
 
@@ -102,10 +110,6 @@ describe("the generated worker of an app that declares a jurisdiction, on a runt
         warn.mockRestore();
         resetJurisdictionPinState();
         resetAppJurisdiction();
-    });
-
-    afterAll(() => {
-        rmSync(scratch, { force: true, recursive: true });
     });
 
     it("serves un-pinned in development, with one logged line", async () => {
@@ -249,5 +253,48 @@ describe("a hand-written client in an app whose schema declares a jurisdiction",
         expect(workerIds).toContain("global:__root__");
         expect(clientIds).toStrictEqual(["global:__root__"]);
         expect(pinnedTo).toStrictEqual([]);
+    });
+});
+
+describe("a pinned and an unpinned generated app in one isolate", () => {
+    beforeEach(() => {
+        resetAppJurisdiction();
+    });
+
+    afterEach(() => {
+        resetAppJurisdiction();
+    });
+
+    it.each([
+        ["after", false],
+        ["before", true],
+    ])("keeps the unpinned app on its un-pinned objects when it loads %s the pinned one", async (_order, unpinnedFirst) => {
+        expect.assertions(3);
+
+        const pinnedIds: string[] = [];
+        const unpinnedIds: string[] = [];
+        const unpinnedPins: string[] = [];
+        // Both bundles are imported before either serves, as a host that loads several apps does: the declaration the
+        // pinned app makes at module scope is in place for every request the unpinned app serves. No reset in between.
+        const bundles = unpinnedFirst
+            ? [await load(emitApp({ ...baseOptions })), await load(emitApp({ ...baseOptions, jurisdiction: "eu" }))]
+            : [await load(emitApp({ ...baseOptions, jurisdiction: "eu" })), await load(emitApp({ ...baseOptions }))];
+        const [unpinned, pinned] = unpinnedFirst ? bundles : [bundles[1], bundles[0]];
+        const environment = { LUNORA_ADMIN_TOKEN: "admin", WORKER_ENV: "production" };
+
+        await pinned
+            ?.defineApp()
+            .shard(() => idRecordingNamespace(pinnedIds, []))
+            .build()
+            .fetch(request(), environment, context);
+        await unpinned
+            ?.defineApp()
+            .shard(() => idRecordingNamespace(unpinnedIds, unpinnedPins))
+            .build()
+            .fetch(request(), environment, context);
+
+        expect(pinnedIds).toContain("eu:__root__");
+        expect(unpinnedIds).toContain("global:__root__");
+        expect(unpinnedPins).toStrictEqual([]);
     });
 });

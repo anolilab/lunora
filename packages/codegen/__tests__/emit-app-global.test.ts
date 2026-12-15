@@ -57,7 +57,7 @@ describe("emitApp — admin bulk-import wiring (.global())", () => {
             "...(this.shardRegistrySelector ? { shardRegistry: (rawEnv: Record<string, unknown>) => this.shardRegistrySelector?.(rawEnv as Env) } : {}),",
         );
         expect(output).toContain(
-            "options.queryCoordinator = createQueryCoordinator({ registry: createDynamicShardRegistry({ env, namespace: shardRegistry }) });",
+            "options.queryCoordinator = createQueryCoordinator({ registry: createDynamicShardRegistry({ jurisdiction: false, env, namespace: shardRegistry }) });",
         );
         expect(output).toContain("import { createDynamicShardRegistry, createQueryCoordinator, createWorker, resolveLogArchiveFromEnv }");
     });

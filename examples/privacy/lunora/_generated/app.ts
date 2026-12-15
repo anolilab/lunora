@@ -390,7 +390,7 @@ class AppBuilder<Env extends object> {
     private resolveScheduler(env: Env): ReturnType<typeof createScheduler> | undefined {
         const namespace = this.schedulerDeclaration?.namespace(env);
 
-        return namespace ? createScheduler({ namespace }) : undefined;
+        return namespace ? createScheduler({ jurisdiction: false, namespace }) : undefined;
     }
 
     /** The D1 binding `.auth()` uses for this env, resolved once: its own `d1`, else the `.global()` binding. */
@@ -411,6 +411,7 @@ class AppBuilder<Env extends object> {
             aiOptInLevel: (env as Record<string, unknown>)["LUNORA_AI_OPT_IN"] as WorkerOptions["aiOptInLevel"],
             cronJobs: LUNORA_CRONS,
             functions: LUNORA_FUNCTIONS,
+            jurisdiction: false,
             openApiSpec: () => import("./openapi.js").then((module) => module.openApiSpec),
             ...(this.httpRouterApp ? { httpRouter: this.httpRouterApp } : {}),
             routes: this.routeMap,
