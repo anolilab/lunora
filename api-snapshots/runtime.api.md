@@ -693,7 +693,7 @@ interface DynamicShardRegistryOptions {
     cacheTtlMs?: number;
     env?: unknown;
     instanceName?: string;
-    jurisdiction?: DurableObjectJurisdiction;
+    jurisdiction?: DurableObjectJurisdiction | false;
     namespace: ShardNamespaceLike | ShardRegistryRpc;
 }
 ```
@@ -2129,7 +2129,7 @@ interface ShardClient {
 interface ShardClientOptions {
     as?: ShardCallerIdentity;
     env?: unknown;
-    jurisdiction?: DurableObjectJurisdiction;
+    jurisdiction?: DurableObjectJurisdiction | false;
     shardKey?: string;
     system?: boolean;
 }
@@ -2561,7 +2561,7 @@ interface WorkerOptions {
     importGlobalsSupportsDelete?: boolean;
     importGlobalsSupportsDryRun?: boolean;
     importGlobalsSupportsReplace?: boolean;
-    jurisdiction?: DurableObjectJurisdiction;
+    jurisdiction?: DurableObjectJurisdiction | false;
     kvIntrospector?: KvIntrospector;
     listSchemaTables?: () => ReadonlyArray<string>;
     liveStreamRoutes?: ReadonlyArray<string>;
@@ -2617,7 +2617,7 @@ const analyticsEngineSink: (options: AnalyticsEngineSinkOptions) => Observabilit
 ### `applyJurisdiction` (const)
 
 ```ts
-const applyJurisdiction: (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction) => ShardNamespaceLike;
+const applyJurisdiction: (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction | false) => ShardNamespaceLike;
 ```
 
 ### `applyRestCache` (const)
@@ -2828,6 +2828,12 @@ const enrichSink: (sink: ObservabilitySink, enrich: SinkEnricher) => Observabili
 
 ```ts
 const filterSink: (sink: ObservabilitySink, options: SinkRouteOptions) => ObservabilitySink;
+```
+
+### `getAppJurisdiction` (const)
+
+```ts
+const getAppJurisdiction: () => AppJurisdiction | undefined;
 ```
 
 ### `handleCorsPreflight` (const)

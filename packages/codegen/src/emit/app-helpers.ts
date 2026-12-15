@@ -3,6 +3,7 @@ import type { AppMethodFacet, CapabilityKey } from "../capabilities";
 import { APP_METHOD_CAPABILITIES } from "../capabilities";
 import type { IdentityIR, JurisdictionIR, LiveStreamIR, TableIR } from "../ir";
 import { isShardByTable } from "../ir";
+import { jurisdictionLiteral } from "./shared";
 
 /** Which capability methods the generated `defineApp` builder exposes — one flag per package-backed feature the app actually uses. */
 interface EmitAppOptions {
@@ -251,7 +252,7 @@ const buildSchedulerHelper = (options: ResolvedAppOptions): string => {
 
     // `env` rides along with the jurisdiction so the scheduler judges its pin by the env of the app that owns the binding, not by
     // whatever another worker in the isolate recorded. Spread, so an older `@lunora/scheduler` without the option still typechecks.
-    const jurisdiction = options.jurisdiction ? ` jurisdiction: ${JSON.stringify(options.jurisdiction)}, ...{ env },` : "";
+    const jurisdiction = ` jurisdiction: ${jurisdictionLiteral(options.jurisdiction)},${options.jurisdiction ? " ...{ env }," : ""}`;
 
     return `
     /** Resolve the \`SchedulerDO\`-backed scheduler for this env; \`undefined\` until the namespace is wired. */

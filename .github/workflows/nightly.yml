@@ -79,6 +79,7 @@
                         "packages/d1",
                         "packages/do",
                         "packages/observability",
+                        "packages/og",
                         "packages/payment",
                         "packages/privacy",
                         "packages/queue",
@@ -117,7 +118,7 @@
                   "run-npm-audit": "false"
                   "run-signatures-audit": "false"
 
-            # The matrix is a hand-typed list of 24 workspaces (21 packages, two examples, apps/cloud), duplicated verbatim in
+            # The matrix is a hand-typed list of 25 workspaces (22 packages, two examples, apps/cloud), duplicated verbatim in
             # test.yml and nightly.yml, with nothing tying either copy to the workspaces
             # that actually declare a `workerd` vitest project. Drop one from either and
             # its workerd suites stop running with every check green. Each leg asserts

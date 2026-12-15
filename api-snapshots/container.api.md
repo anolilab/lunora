@@ -558,7 +558,7 @@ const containerClassName: (exportName: string) => string;
 ### `createContainerContext` (const)
 
 ```ts
-const createContainerContext: (env: Record<string, unknown>, specs: ReadonlyArray<ContainerBindingSpec>, jurisdiction?: DurableObjectJurisdiction, traceparent?: string, sampleErrors?: boolean) => Record<string, ContainerAccessor>;
+const createContainerContext: (env: Record<string, unknown>, specs: ReadonlyArray<ContainerBindingSpec>, jurisdiction?: DurableObjectJurisdiction | false, traceparent?: string, sampleErrors?: boolean) => Record<string, ContainerAccessor>;
 ```
 
 ### `createContainerTestContext` (const)
@@ -584,7 +584,7 @@ const defineContainer: {
 
 ```ts
 const getContainer: <Handle extends ContainerInstanceHandle = ContainerInstanceHandle>(env: Record<string, unknown>, exportName: string, name: string, options?: InstanceRetryOptions & {
-    jurisdiction?: DurableObjectJurisdiction;
+    jurisdiction?: DurableObjectJurisdiction | false;
 }) => Handle;
 ```
 
@@ -698,7 +698,7 @@ class ContainerProxy extends WorkerEntrypoint<Cloudflare.Env, ContainerProxyOpti
 ```ts
 class LunoraContainer<Env = unknown> extends Container<Env> {
     protected readonly lunoraName: string;
-    constructor(context: DurableObjectContext, env: Env, definition: ContainerDefinition, exportName?: string, jurisdiction?: DurableObjectJurisdiction);
+    constructor(context: DurableObjectContext, env: Env, definition: ContainerDefinition, exportName?: string, jurisdiction?: DurableObjectJurisdiction | false);
     lunoraSnapshot(options?: {
         name?: string;
     }): Promise<ContainerSnapshot>;

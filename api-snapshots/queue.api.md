@@ -101,7 +101,7 @@ interface QueueBindingSpec<Name extends string = string> {
 
 ```ts
 interface QueueCaptureOptions {
-    jurisdiction?: string;
+    jurisdiction?: string | false;
     rootShard?: string;
 }
 ```

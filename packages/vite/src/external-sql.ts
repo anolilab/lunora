@@ -22,9 +22,10 @@ const viteSessionWorker = (
     { environment, root, wranglerConfigPath }: { environment: string | undefined; root: string; wranglerConfigPath: string | undefined },
 ): { devVariablesDirectory: string; externalSql: string[] | undefined } => {
     const { auxiliaryWorkers, config, configPath: declared } = cloudflareOptions;
-    const configPath = cloudflareConfigPath({ configPath: declared ?? wranglerConfigPath }, root) ?? findWranglerFile(root);
+    const configPath =
+        cloudflareConfigPath({ cloudflare: { configPath: declared ?? wranglerConfigPath }, wranglerConfigPath: undefined }, root) ?? findWranglerFile(root);
     const siblings = (Array.isArray(auxiliaryWorkers) ? (auxiliaryWorkers as { config?: unknown; configPath?: unknown }[]) : []).map((worker) =>
-        worker.config === undefined ? cloudflareConfigPath(worker, root) : undefined,
+        worker.config === undefined ? cloudflareConfigPath({ cloudflare: worker, wranglerConfigPath: undefined }, root) : undefined,
     );
     const workers =
         config === undefined && !siblings.includes(undefined)

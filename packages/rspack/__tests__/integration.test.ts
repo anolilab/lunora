@@ -66,13 +66,15 @@ const fixture = (...args: Parameters<typeof createFixture>): string => {
 };
 
 /** A production (one-shot) compiler over `root`, with the plugin applied. */
-const productionCompiler = (root: string): Compiler =>
+const productionCompiler = (root: string, wranglerArgs?: string[]): Compiler =>
     rspack({
         context: root,
         entry: "./index.js",
         mode: "production",
         output: { path: join(root, "dist") },
-        plugins: [lunoraRspack({ projectRoot: root })],
+        plugins: [
+            wranglerArgs === undefined ? lunoraRspack({ projectRoot: root }) : new LunoraRspackPlugin(resolveOptions({ projectRoot: root }), wranglerArgs),
+        ],
     });
 
 /** Run a compiler once and resolve its stats. */
@@ -340,6 +342,33 @@ describe("rspack build (real compiler)", () => {
             const stats = await runOnce(productionCompiler(root));
 
             expect(errorsOf(stats).join("\n")).toContain("wrangler.jsonc not found");
+        },
+        TEST_TIMEOUT_MS,
+    );
+
+    it(
+        "validates the top-level config on a one-shot build, whatever --env the dev worker is given",
+        async () => {
+            expect.assertions(1);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "");
+
+            const root = fixture();
+
+            // The staging block declares no SHARD; the top level the build ships does.
+            writeFileSync(
+                join(root, "wrangler.jsonc"),
+                WRANGLER.replace('["ShardDO"] }]', '["ShardDO"] }],\n    "env": { "staging": { "name": "lunora-app-staging" } }'),
+                "utf8",
+            );
+
+            try {
+                const stats = await runOnce(productionCompiler(root, ["--env", "staging"]));
+
+                expect(errorsOf(stats).join("\n")).not.toContain("SHARD");
+            } finally {
+                vi.unstubAllEnvs();
+            }
         },
         TEST_TIMEOUT_MS,
     );

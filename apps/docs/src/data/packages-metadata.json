@@ -139,6 +139,11 @@
         "displayName": "Observability",
         "features": ["Trace folding & span buffers", "Durable function & query metrics", "Issue grouping + AI explainer"]
     },
+    "og": {
+        "displayName": "OG Image",
+        "description": "Open Graph images rendered inside the Worker: an element tree to a PNG with satori and resvg-wasm.",
+        "features": ["renderOgImage / ogImageResponse", "Workers-native wasm loading", "Bring your own fonts"]
+    },
     "payment": {
         "displayName": "Payment",
         "description": "Payment provider integration (Stripe) with typed actions and webhooks.",

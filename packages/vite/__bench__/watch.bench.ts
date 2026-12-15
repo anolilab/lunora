@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Plugin, ViteDevServer } from "vite";
@@ -26,6 +26,10 @@ const reduced = process.env["CODSPEED_ENV"] !== undefined || process.env["CI"] =
 const saveIterations = 6;
 // The synchronous rows cost the same on any project size; a small one keeps their startup cheap there.
 const procedures = reduced ? 10 : 40;
+
+/** The procedure a save renames; one name per save keeps the file the same size. */
+const SAVED_PROCEDURE = /export const saved\d+ = query\.input\(\{\}\)\.query\(async \(\) => \d+\);\n$/u;
+let saves = 0;
 
 type Listener = (file: string) => void;
 
@@ -63,7 +67,7 @@ const makeWatcher = (): Watcher => {
     };
 };
 
-const makeHarness = (): Harness => {
+const makeHarness = (root: string): Harness => {
     const watcher = makeWatcher();
     let notify: (() => void) | undefined;
     // Only the client's notification counts: the worker is told first, and a save is done once the browser hears of it.
@@ -78,7 +82,7 @@ const makeHarness = (): Harness => {
 
     // Typed as the slice of `ViteDevServer` the codegen plugin reads.
     const server = {
-        config: { logger: { error: noop, info: noop, warn: noop } },
+        config: { logger: { error: noop, info: noop, warn: noop }, root, server: {} },
         environments: { client: environment("client", notifyClient), worker: environment("worker", noop) },
         hot: { send: noop },
         httpServer: { once: noop },
@@ -106,7 +110,7 @@ interface Started {
 /** Run the plugin through Vite's serve startup: config → configResolved → configureServer → buildStart. */
 const start = async (fixture: string): Promise<Started> => {
     const plugin = codegenPlugin(resolvedOptions(fixture));
-    const harness = makeHarness();
+    const harness = makeHarness(fixture);
     const call = (hook: unknown, ...arguments_: unknown[]): unknown =>
         (hook as (...a: unknown[]) => unknown).call({ environment: { name: "client" } }, ...arguments_);
 
@@ -124,8 +128,14 @@ const start = async (fixture: string): Promise<Started> => {
 const save = async ({ fixture: root, harness }: Started, relativePath: string): Promise<void> => {
     const file = join(root, relativePath);
 
-    // A real edit, so codegen has something to refresh.
-    appendFileSync(file, "\n");
+    // An edit to the generated API: the plugin tells the client only when codegen's output changes, so a whitespace
+    // edit would wait for a notification that never comes. The name is new on every save, across instances too, so it
+    // differs from what each one generated at startup.
+    saves += 1;
+    writeFileSync(
+        file,
+        `${readFileSync(file, "utf8").replace(SAVED_PROCEDURE, "")}export const saved${String(saves)} = query.input({}).query(async () => ${String(saves)});\n`,
+    );
 
     const notified = harness.nextNotify();
 

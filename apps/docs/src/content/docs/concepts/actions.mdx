@@ -169,18 +169,43 @@ export const rebuildIndex = internalAction.action(async ({ ctx }) => {
 - When no one holds `key`, it runs `work` and resolves `{ ran: true, value }`.
 - When another caller holds `key`, it resolves `{ ran: false }` at once and does not call `work`.
 - The lease is released when `work` settles. If `work` throws, the lease is released and the error propagates. A release that fails
-  does not change the result: the lease expires after `ttlMs`.
-- `ttlMs` (default `60000`, one minute) bounds how long a crashed holder blocks the key. After it, the next caller takes the lease over.
+  does not change the result: the lease expires on its own.
+- `ttlMs` (default `60000`, one minute) sets the lease's first expiry and the default for `lease.extend()`. A crashed holder blocks the
+  key until its current expiry, which each extend resets to its own `ttlMs` from then. After it, the next caller takes the lease over.
   A holder that outlives its TTL cannot release its successor's lease, because each release deletes its own lease row by id.
+- `work` receives the lease. `lease.extend(ttlMs?)` sets its expiry to `ttlMs` from now (default: the run's `ttlMs`), earlier or later, and resolves
+  `true` while this run still holds the key. It resolves `false` once the lease has expired, been taken over or been released, and stays
+  `false` after that. Like release, it writes only to its own lease row by id, so it never extends a successor's lease.
+
+Work that can outlast one TTL keeps a short `ttlMs` and extends between steps, stopping when it has lost the lease. Each step must
+finish well within one `ttlMs`: an expiry does not interrupt a step already running, so a step that overruns can overlap the next
+holder, and the loss only shows at the next `extend`.
+
+```ts
+await lock.run(
+    ctx,
+    "feed:import",
+    async (lease) => {
+        for (const page of pages) {
+            if (!(await lease.extend())) {
+                return; // Another caller may hold the key now.
+            }
+
+            await importPage(ctx, page);
+        }
+    },
+    { ttlMs: 60 * 1000 },
+);
+```
 
 The lock is the unique index on `key`: acquiring is one insert, and the storage
 engine lets exactly one concurrent insert through. It therefore works on every
 target that runs `ctx.db`, with no extra binding.
 
 <Callout type="warn">
-    Set `ttlMs` above the longest `work` you expect. Once a lease expires, a second caller can take it over while the first is still running. The lease table is
-    shard-local, so two actions contend only on the same shard. With the default single shard that is the whole app. In a sharded app, run the guarded action on
-    one fixed shard.
+    Set `ttlMs` above the longest `work` you expect, or call `lease.extend()` before each TTL runs out. Once a lease expires, a second caller can take it over
+    while the first is still running, and an extend after that resolves `false`. The lease table is shard-local, so two actions contend only on the same shard.
+    With the default single shard that is the whole app. In a sharded app, run the guarded action on one fixed shard.
 </Callout>
 
 The `lock_leases` table is `.public()`: it is exempt from `.rls("required")`, so `run` works through the action's own `ctx.db` with no policy. The

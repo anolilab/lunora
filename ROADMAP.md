@@ -57,7 +57,7 @@ deliberate, and mostly a set of go/no-go decisions:
       `fingerprint`, `dispatch`, `payment`, `x402`.
     - **Experimental (excluded from the 1.0 promise, iterating on their own track):**
       `agent`, `replica`, `react-native`, `angular`, `ai`, `browser`, `container`, `jwt-auth`,
-      `platform-celld`, `platform-node`, `privacy`, `rspack`, `saas-ui`.
+      `og`, `platform-celld`, `platform-node`, `privacy`, `rspack`, `saas-ui`.
 - **Cut the beta channel.** Feature-freeze the Core + Stable-adapter tiers and
   promote `alpha → beta`; the experimental tier keeps iterating on `alpha`.
 - **Bake and dogfood.** Run a real application (the playground plus at least one
@@ -143,6 +143,7 @@ Where the tier stands today:
 | `browser`        | yes (0 — fully tracked)                            | partial — blocked on a live Browser Run check: `route.fetch` inside a real session, and the service-worker, prerender and WebRTC paths, are unverified on the real service |
 | `container`      | yes (0 — fully tracked)                            | partial — starting a container needs Docker, so lifecycle and `exec` are unverified                                                                                        |
 | `jwt-auth`       | yes (0 — fully tracked)                            | no                                                                                                                                                                         |
+| `og`             | yes (0 — fully tracked)                            | partial — a `workerd` project renders through the `.wasm` module imports; not yet run in CI                                                                                |
 | `platform-celld` | yes (0)                                            | n/a — verified by the `test:celld` TCK                                                                                                                                     |
 | `platform-node`  | yes (0)                                            | n/a — a Node host                                                                                                                                                          |
 | `privacy`        | yes (0 — fully tracked)                            | partial — a `workerd` project runs the package suite on a real Durable Object; legal review open (plan 468)                                                                |

@@ -39,6 +39,13 @@ AUTH_URL="http://localhost:5173"
 STORAGE_SECRET="replace-with-openssl-rand-hex-32"
 ```
 
+Wrangler reads `.dev.vars` beside the wrangler config the worker runs. If that
+config is in a subdirectory
+(`lunora({ cloudflare: { configPath: "worker/wrangler.jsonc" } })`, or
+`wranglerConfigPath` with your own Cloudflare plugin), keep `.dev.vars.example`
+there too: the Vite plugin scaffolds and fills `worker/.dev.vars`, and the
+studio reads its admin token from that file.
+
 ### Auto-scaffolding
 
 When you run `lunora dev` (or start Vite) without a `.dev.vars`,
@@ -50,12 +57,33 @@ stay as placeholders for you to fill in, and everything else is copied verbatim.
 but is missing keys the example lists (say, you recently enabled an addon), it
 offers to append just those. Non-interactive runs (CI) skip the prompt.
 
+With `CLOUDFLARE_ENV` set and a `.dev.vars.<env>` beside the config, the
+worker reads that file, and the studio reads its admin token from it alone.
+Lunora never writes to it: `lunora env push --env <env>` uploads every entry in
+it, so a value generated for local dev would replace the deployed secret. The
+dev server names the keys it lacks instead; add them yourself, or run
+`lunora env generate --set --env <env>`. No secret is written to a file that is
+a link, one git tracks or does not ignore, or one in a repository git cannot
+answer for (say, git is not installed); the dev server says which file to
+protect instead. And when there is no `.dev.vars` but the worker reads its
+bindings from `.env` files (or the shell, for a key in `secrets.required`),
+Lunora does not create one, because a new `.dev.vars` would hide them. That
+includes the `.env.<env>` files of the other environments in the config that
+have no `.dev.vars.<env>` of their own.
+
 You can also manage keys by hand:
 
 ```bash
 lunora env set RESEND_API_KEY "re_..."   # write a single key
 lunora env list                          # show configured keys
 lunora env doctor                        # check .dev.vars against its example
+```
+
+These commands work on the `.dev.vars` and `.dev.vars.example` in the current
+directory. For a wrangler config in a subdirectory, run them from there:
+
+```bash
+cd worker && lunora env doctor
 ```
 
 `lunora env doctor` reports missing keys, still-unset placeholders, and stray

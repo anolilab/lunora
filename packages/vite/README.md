@@ -77,6 +77,7 @@ lunora({
     overlay: false, // disable the runtime error overlay
     validateWrangler: false, // skip the wrangler.jsonc binding check
     cloudflare: false, // bring your own @cloudflare/vite-plugin
+    wranglerConfigPath: "wrangler.staging.jsonc", // with cloudflare: false, the config your own plugin runs
 });
 ```
 

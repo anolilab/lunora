@@ -993,6 +993,114 @@ describe("wrangler-validator", () => {
             expect(result.wranglerPath).toBe(join(workdir, "wrangler.jsonc"));
         });
 
+        describe("a configPath naming the config the worker runs", () => {
+            it("validates that config, not the default one beside it", () => {
+                expect.assertions(3);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                writeMainEntry();
+                writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
+                mkdirSync(join(workdir, "deploy"));
+
+                const custom = join(workdir, "deploy", "wrangler.jsonc");
+
+                writeFileSync(
+                    custom,
+                    '{ "name": "x", "compatibility_date": "2026-04-07", "containers": [{ "class_name": "C", "image": "./Dockerfile" }] }\n',
+                    "utf8",
+                );
+
+                const result = validateWranglerProject({ configPath: custom, projectRoot: workdir });
+
+                expect(result.wranglerPath).toBe(custom);
+                expect(result.problems.join("\n")).toMatch(SHARD_BINDING_ERROR_RE);
+                // Resolved beside the selected config, as wrangler resolves it.
+                expect(result.problems.join("\n")).toContain(`does not exist (resolved relative to ${custom})`);
+            });
+
+            it("names a configPath that does not exist rather than validating the default config", () => {
+                expect.assertions(2);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
+
+                const result = validateWranglerProject({ configPath: join(workdir, "wrangler.local.jsonc"), projectRoot: workdir });
+
+                expect(result.wranglerPath).toBeUndefined();
+                expect(result.problems).toStrictEqual([
+                    `${join(workdir, "wrangler.local.jsonc")} not found; create it, or point configPath at the wrangler config the worker runs.`,
+                ]);
+            });
+
+            it("validates the environment a build selects, outside dev too", () => {
+                expect.assertions(2);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                writeMainEntry();
+
+                const shardOnlyInStaging = join(workdir, "staging-shard.jsonc");
+                const shardOnlyAtTop = join(workdir, "top-shard.jsonc");
+                const { durable_objects: durableObjects, ...topLevel } = JSON.parse(VALID_WRANGLER) as Record<string, unknown>;
+
+                writeFileSync(
+                    shardOnlyInStaging,
+                    JSON.stringify({ ...topLevel, env: { staging: { d1_databases: topLevel["d1_databases"], durable_objects: durableObjects } } }),
+                    "utf8",
+                );
+                writeFileSync(shardOnlyAtTop, JSON.stringify({ ...JSON.parse(VALID_WRANGLER), env: { staging: { vars: {} } } }), "utf8");
+
+                // A Vite build reads no local files (`includeLocalEnv` unset) but still builds `env.staging`.
+                expect(validateWranglerProject({ configPath: shardOnlyInStaging, localEnvironment: "staging", projectRoot: workdir }).report.valid).toBe(true);
+                expect(validateWranglerProject({ configPath: shardOnlyAtTop, localEnvironment: "staging", projectRoot: workdir }).problems.join("\n")).toMatch(
+                    SHARD_BINDING_ERROR_RE,
+                );
+            });
+
+            it("checks the exports of the named config's main, not the composed src/worker.ts", () => {
+                expect.assertions(1);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                mkdirSync(join(workdir, "src"), { recursive: true });
+                // `lunora deploy`'s composed entry, which exports no ShardDO and is not what this config runs.
+                writeFileSync(join(workdir, "src", "worker.ts"), "export default { fetch() {} };\n", "utf8");
+                mkdirSync(join(workdir, "deploy"));
+                writeFileSync(join(workdir, "deploy", "entry.ts"), `export { ShardDO } from "./shard";\nexport default { fetch() {} };\n`, "utf8");
+
+                const custom = join(workdir, "deploy", "wrangler.jsonc");
+
+                writeFileSync(custom, JSON.stringify({ ...JSON.parse(VALID_WRANGLER), main: "entry.ts" }), "utf8");
+
+                expect(validateWranglerProject({ configPath: custom, projectRoot: workdir }).report.errors).toStrictEqual([]);
+            });
+
+            it("checks no conventional source file's exports when the named config's main is build output", () => {
+                expect.assertions(1);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                mkdirSync(join(workdir, "src"), { recursive: true });
+                // Another worker's entry, which exports no ShardDO and is not what this config runs.
+                writeFileSync(join(workdir, "src", "index.ts"), "export default { fetch() {} };\n", "utf8");
+
+                const custom = join(workdir, "wrangler.local.jsonc");
+
+                writeFileSync(custom, JSON.stringify({ ...JSON.parse(VALID_WRANGLER), main: "dist/server/index.js" }), "utf8");
+
+                expect(validateWranglerProject({ configPath: custom, projectRoot: workdir }).report.errors).toStrictEqual([]);
+            });
+
+            it("reports a configPath naming a directory instead of throwing", () => {
+                expect.assertions(2);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                mkdirSync(join(workdir, "deploy"));
+
+                const result = validateWranglerProject({ configPath: join(workdir, "deploy"), projectRoot: workdir });
+
+                expect(result.wranglerPath).toBe(join(workdir, "deploy"));
+                expect(result.problems).toStrictEqual([expect.stringContaining(`failed to read ${join(workdir, "deploy")}: `)]);
+            });
+        });
+
         describe("environment argument (env.<name>)", () => {
             // Top level declares everything (so a top-level-only validation
             // passes); env.production and env.staging each declare their OWN

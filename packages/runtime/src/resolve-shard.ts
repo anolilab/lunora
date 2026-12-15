@@ -1,7 +1,7 @@
 import type { ShardDirectory, ShardJurisdiction } from "@lunora/platform";
 import { LUNORA_ROLE_PREFIX, resolveShard as resolveShardStub } from "@lunora/platform";
 
-import { pinToJurisdiction } from "../../../shared/jurisdiction-pin";
+import { pinToJurisdiction, resolveJurisdiction } from "../../../shared/jurisdiction-pin";
 import type { RegionHint } from "../../../shared/region-hint";
 import { LunoraError } from "./errors";
 
@@ -193,16 +193,25 @@ export interface ResolvedShard {
  */
 export const pinNamespace = (
     namespace: ShardNamespaceLike,
-    jurisdiction: DurableObjectJurisdiction | undefined,
+    jurisdiction: DurableObjectJurisdiction | false | undefined,
     env?: unknown,
     name?: string,
     onSkip?: () => void,
 ): ShardNamespaceLike =>
-    pinToJurisdiction(namespace, jurisdiction, { env, label: name === undefined ? "@lunora/runtime" : `@lunora/runtime (${name})`, onSkip });
+    pinToJurisdiction(namespace, resolveJurisdiction(jurisdiction), {
+        env,
+        label: name === undefined ? "@lunora/runtime" : `@lunora/runtime (${name})`,
+        onSkip,
+    });
 
 /**
  * Return a jurisdiction-restricted view of `namespace`, or `namespace`
- * unchanged when no jurisdiction is configured.
+ * unchanged when no jurisdiction applies.
+ *
+ * The jurisdiction is the explicit argument, else the one the app declared on
+ * its schema (`declareAppJurisdiction`, which the generated worker calls). `false`
+ * is the explicit opt-out: the un-pinned namespace even when the app declared a
+ * jurisdiction.
  *
  * Fail-closed: if a jurisdiction is requested but the binding does not expose
  * `.jurisdiction()` (an older workers-types, or a misconfigured test double),
@@ -217,7 +226,7 @@ export const pinNamespace = (
  * `shared/jurisdiction-pin.ts` for the rule and the `LUNORA_JURISDICTION_STRICT`
  * opt-out.
  */
-export const applyJurisdiction = (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction): ShardNamespaceLike =>
+export const applyJurisdiction = (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction | false): ShardNamespaceLike =>
     pinNamespace(namespace, jurisdiction);
 
 /**

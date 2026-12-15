@@ -526,6 +526,16 @@ export const packages: PackageInfo[] = [
     {
         accentColor: categoryColors["Add-ons"]!,
         category: "Add-ons",
+        description: "Open Graph images rendered inside the Worker: an element tree to a PNG with satori and resvg-wasm.",
+        docsPath: "/docs/packages/og",
+        features: ["renderOgImage / ogImageResponse", "Workers-native wasm loading", "Bring your own fonts"],
+        name: "OG Image",
+        npmName: "@lunora/og",
+        slug: "og",
+    },
+    {
+        accentColor: categoryColors["Add-ons"]!,
+        category: "Add-ons",
         description: "Payment provider integration (Stripe) with typed actions and webhooks.",
         docsPath: "/docs/packages/payment",
         features: ["Stripe-first adapter", "Webhook sync & entitlements", "Subscription state machine"],

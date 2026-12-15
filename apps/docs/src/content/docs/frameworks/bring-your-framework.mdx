@@ -348,5 +348,27 @@ export default defineConfig({
 });
 ```
 
+Lunora cannot read another plugin's options. If your Cloudflare plugin runs a
+config other than the project's `wrangler.jsonc`, name the same file in
+`wranglerConfigPath`. Lunora then validates that file's bindings (and the
+Dockerfiles and directories it names), scaffolds and reads the `.dev.vars`
+beside it and starts the local Hyperdrive database from it. Reconciliation still
+writes the bindings it infers to the project's `wrangler.jsonc`, so declare them
+in the named file too:
+
+```ts
+export default defineConfig(({ command, isPreview }) => {
+    // A local-only config for `vite dev`; the build and `vite preview` keep the config you deploy.
+    const configPath = command === "serve" && !isPreview ? "wrangler.local.jsonc" : undefined;
+
+    return {
+        plugins: [frameworkPlugin(), cloudflare({ configPath }), lunora({ cloudflare: false, wranglerConfigPath: configPath })],
+    };
+});
+```
+
+With Lunora's own Cloudflare plugin, pass `cloudflare: { configPath }` instead;
+the same checks read it.
+
 Framework auto-detection from `package.json` and full one-worker emit for class-A
 frameworks are in progress.

@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { lunoraLine } from "@lunora/config";
 import type { Plugin, ResolvedConfig } from "vite";
 
+import cloudflareConfigPath from "./cloudflare-config-path";
 import type { ResolvedLunoraPluginOptions } from "./types";
 
 /** `@cloudflare/vite-plugin`'s name: with it in the build, the client environment's `outDir` is what Workers Static Assets uploads. */
@@ -56,7 +57,7 @@ const hashedNamePatterns = (build: ResolvedConfig["build"]): string[] => [
  * client `outDir` is not known to be the assets root, and a framework that copies
  * it under a sub-path would publish `_headers` as a file.
  */
-const assetHeadersPlugin = (options: ResolvedLunoraPluginOptions, wranglerPath?: string): Plugin => {
+const assetHeadersPlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
     let cloudflareBuild = false;
 
     return {
@@ -84,7 +85,7 @@ const assetHeadersPlugin = (options: ResolvedLunoraPluginOptions, wranglerPath?:
                     requireAssetsDirectory: false,
                     schemaDir: options.schemaDir,
                     target: options.target,
-                    wranglerPath,
+                    wranglerPath: cloudflareConfigPath(options, config.root),
                 },
                 {
                     info: (message) => {

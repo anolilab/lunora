@@ -16,7 +16,6 @@ import {
     DEV_LAUNCHER_ENV,
     DEV_LOG_FILE_ENV,
     DEV_STATE_FILE,
-    DEV_VARS_EXAMPLE_FILE,
     DEV_VARS_FILE,
     devTriggerHints,
     ensureDevVariables,
@@ -241,16 +240,15 @@ const offerDevVariablesScaffold = async (options: DevCommandOptions, cwd: string
     // otherwise the next failure is a cryptic runtime error from inside the
     // worker (e.g. `AUTH_SECRET is required`), not a setup prompt.
     if (result.status === "declined" && !isInteractive()) {
+        // The scaffold's own "Skipped" line already says what to add to which file, missing or present.
         options.logger.info(
-            `hint: ${DEV_VARS_FILE} was not scaffolded (non-interactive run). ` +
-                `Copy ${DEV_VARS_EXAMPLE_FILE} → ${DEV_VARS_FILE} and fill in secrets, ` +
-                `or run \`lunora dev\` in an interactive terminal to scaffold automatically.`,
+            `hint: ${DEV_VARS_FILE} was not scaffolded (non-interactive run). Run \`lunora dev\` in an interactive terminal to scaffold automatically.`,
         );
     }
 
-    // The scaffold warned it wrote nothing because a dev-vars file is not readable;
-    // filling secrets now would write `.dev.vars` behind that warning.
-    if (result.status === "unreadable") {
+    // The scaffold reported why it wrote nothing (a dev-vars file that is not readable, a link, one git would stage);
+    // filling secrets now would write behind that report.
+    if (result.status === "unreadable" || result.status === "refused") {
         return;
     }
 

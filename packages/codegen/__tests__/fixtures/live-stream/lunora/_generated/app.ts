@@ -209,6 +209,7 @@ class AppBuilder<Env extends object> {
             aiOptInLevel: (env as Record<string, unknown>)["LUNORA_AI_OPT_IN"] as WorkerOptions["aiOptInLevel"],
             cronJobs: LUNORA_CRONS,
             functions: LUNORA_FUNCTIONS,
+            jurisdiction: false,
             openApiSpec: () => import("./openapi.js").then((module) => module.openApiSpec),
             httpRouter: liveStreamRouter([
                 { id: "feed", load: () => import("../live.js").then((m) => m.feed) },

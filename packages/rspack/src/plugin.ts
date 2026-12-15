@@ -187,29 +187,33 @@ const secretSourcesOrUndefined = async (
  * All three steps are the shared `@lunora/config` implementations;
  * non-interactive runs decline silently.
  */
-const prepareDevSession = async (options: ResolvedLunoraRspackOptions): Promise<void> => {
+const prepareDevSession = async (options: ResolvedLunoraRspackOptions, wranglerArgs: ReadonlyArray<string>): Promise<void> => {
     const info = (message: string): void => {
         consoleLogger.info(lunoraLine(message));
     };
 
-    const scaffold = await ensureDevVariables({
-        confirm: createConfirm("[lunora] "),
-        cwd: options.projectRoot,
-        info,
-        warn: (message) => {
-            consoleLogger.warn(lunoraLine(message));
-        },
-    });
+    const warn = (message: string): void => {
+        consoleLogger.warn(lunoraLine(message));
+    };
+
+    // The worker reads its dev-vars file beside the config `--config` selects, for the environment `--env` selects.
+    const { env: environment, path: configPath } = resolveWranglerTarget(options.projectRoot, wranglerArgs);
+    const target = { configPath, cwd: configPath === undefined ? options.projectRoot : dirname(configPath), environment, projectRoot: options.projectRoot };
+    const scaffold = await ensureDevVariables({ ...target, confirm: createConfirm("[lunora] "), info, warn });
 
     // An unreadable dev-vars file was reported as "nothing written"; writing `.dev.vars` now would contradict it.
     if (scaffold.status !== "unreadable") {
-        const secretSources = await secretSourcesOrUndefined(options.projectRoot, options.schemaDir, info);
-        fillDevSecrets({ cwd: options.projectRoot, info, secretSources });
+        // A refusal (a link, a file git would stage) was reported, and the fill would be refused the same way.
+        if (scaffold.status !== "refused") {
+            const secretSources = await secretSourcesOrUndefined(options.projectRoot, options.schemaDir, info);
+            fillDevSecrets({ ...target, info, secretSources, warn });
+        }
+
         // `wrangler dev` loads `.dev.vars` but sets no `WORKER_ENV` of its own, and
         // this plugin never runs the Worker — so without this a developer running
         // plain `wrangler dev` alongside their build spends the session with
         // `isDevEnvironment` false. (`lunora dev` passes `--var` and is unaffected.)
-        ensureDevWorkerEnv(options.projectRoot, info);
+        ensureDevWorkerEnv(options.projectRoot, info, { configPath, environment });
     }
 
     if (!detectAgentRules(options.projectRoot).installed && claimAgentRulesHint()) {
@@ -322,7 +326,7 @@ class LunoraRspackPlugin {
 
         this.#started = true;
 
-        await prepareDevSession(this.#options);
+        await prepareDevSession(this.#options, this.#wranglerArgs);
     }
 
     /**
@@ -555,7 +559,7 @@ class LunoraRspackPlugin {
             // session — the one thing this plugin promises never to do. Leaving
             // `#started` unset on failure lets the next rebuild retry it.
             if (!this.#started && watching) {
-                await prepareDevSession(this.#options);
+                await prepareDevSession(this.#options, this.#wranglerArgs);
 
                 // It writes `.dev.vars`, which the fingerprint covers: keep the one taken before it
                 // and the next compilation sees a change nothing but this pass made.
@@ -684,8 +688,9 @@ class LunoraRspackPlugin {
 
         if (this.#options.validateWrangler) {
             // A watch run boots the worker from the local `.dev.vars` / `.env*`, so a var set there counts; a one-shot
-            // build ships neither file and still warns.
-            const { localConfigPath, localEnvironment } = this.#localEnvTarget();
+            // build ships neither file and still warns. The dev worker's `--config` / `--env` describe that local worker
+            // only: a one-shot build deploys through a separate wrangler call, so it validates the project config.
+            const { localConfigPath, localEnvironment } = watching ? this.#localEnvTarget() : { localConfigPath: undefined, localEnvironment: undefined };
 
             assertWranglerSatisfiesSchema(
                 { ...this.#options, includeLocalEnv: watching, localConfigPath, localEnvironment },

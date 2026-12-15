@@ -69,6 +69,7 @@ describe("buildStudioUrl", () => {
 
 /** Admin token written into the project root the plugin is configured with. */
 const PROJECT_ROOT_TOKEN = "tok-from-project-root";
+const WORKER_TOKEN = "tok-from-worker-directory";
 
 describe("studioPlugin", () => {
     it("is a dev-only plugin with a configureServer hook", () => {
@@ -221,6 +222,7 @@ describe("studioPlugin", () => {
             config: {
                 base,
                 logger: { info: vi.fn<(message: string) => void>(), warnOnce: vi.fn<(message: string) => void>() },
+                root: options.projectRoot,
                 server: { host: configuredHost },
             },
             httpServer: { listening: false, once: vi.fn<() => void>() },
@@ -319,6 +321,26 @@ describe("studioPlugin", () => {
         await answered.promise;
 
         expect((edit.end.mock.calls[0] as [string])[0]).not.toContain("no-schema-file");
+    });
+
+    it("reads the admin token from the .dev.vars beside the worker's wrangler config", async () => {
+        expect.assertions(2);
+
+        const root = mkdtempSync(join(tmpdir(), "lunora-studio-worker-"));
+
+        mkdirSync(join(root, "worker"), { recursive: true });
+        writeFileSync(join(root, ".dev.vars"), `LUNORA_ADMIN_TOKEN=${JSON.stringify(PROJECT_ROOT_TOKEN)}\n`, "utf8");
+        writeFileSync(join(root, "worker", ".dev.vars"), `LUNORA_ADMIN_TOKEN=${JSON.stringify(WORKER_TOKEN)}\n`, "utf8");
+
+        // The worker only verifies the token wrangler loads, from beside `cloudflare({ configPath })`.
+        const middleware = installMiddleware("localhost", "/", makeOptions({ cloudflare: { configPath: "worker/wrangler.jsonc" }, projectRoot: root }));
+        const { end, ended, response } = makeResponse();
+
+        middleware({ url: STUDIO_PATH }, response, vi.fn<() => void>());
+        await ended;
+
+        expect((end.mock.calls[0] as [string])[0]).toContain(WORKER_TOKEN);
+        expect((end.mock.calls[0] as [string])[0]).not.toContain(PROJECT_ROOT_TOKEN);
     });
 
     it("serves the token-bearing document with no-store and no ETag", async () => {

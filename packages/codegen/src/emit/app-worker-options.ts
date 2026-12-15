@@ -1,7 +1,7 @@
 import type { TableIR } from "../ir";
 import type { ResolvedAppOptions } from "./app-helpers";
 import { hasLiveStreamMounts, hasShardedTables } from "./app-helpers";
-import { assertIdentifier, IMPORT_PATH_RE } from "./shared";
+import { assertIdentifier, IMPORT_PATH_RE, jurisdictionLiteral } from "./shared";
 
 /** The declared claim names as a TS array literal, or `undefined` when the app declares none. */
 const authClaimsLiteral = (options: ResolvedAppOptions): string | undefined =>
@@ -77,7 +77,7 @@ ${options.tables.map((table) => `            [${JSON.stringify(table.name)}, ${s
               `        const shardRegistry = this.shardRegistrySelector?.(env);
 
         if (shardRegistry) {
-            options.queryCoordinator = createQueryCoordinator({ registry: createDynamicShardRegistry({ ${options.jurisdiction ? `jurisdiction: ${JSON.stringify(options.jurisdiction)}, ` : ""}env, namespace: shardRegistry }) });
+            options.queryCoordinator = createQueryCoordinator({ registry: createDynamicShardRegistry({ jurisdiction: ${jurisdictionLiteral(options.jurisdiction)}, env, namespace: shardRegistry }) });
         }`,
           ]
         : []),
@@ -594,9 +594,7 @@ const queueRegistryExpression = (options: ResolvedAppOptions): string =>
 /** The dispatch options' `capture` + `env` lines, shared by the native consumer and the forwarded-batch handler. */
 const queueCaptureLines = (options: ResolvedAppOptions): string[] => [
     `                    capture: shouldCaptureQueue(queueEnv as Record<string, unknown>)`,
-    `                        ? createQueueCaptureSink(queueEnv as Record<string, unknown>${
-        options.jurisdiction ? `, { jurisdiction: ${JSON.stringify(options.jurisdiction)} }` : ""
-    })`,
+    `                        ? createQueueCaptureSink(queueEnv as Record<string, unknown>, { jurisdiction: ${jurisdictionLiteral(options.jurisdiction)} })`,
     `                        : undefined,`,
     `                    env: queueEnv as Record<string, unknown>,`,
 ];
@@ -703,15 +701,17 @@ const buildBaseWorkerOptions = (options: ResolvedAppOptions): string[] => [
     // a contract, so apps without one keep unchanged output.
     ...(options.identity ? [`            identity: lunoraIdentityContract.${options.identity.exportName},`] : []),
     // Schema `.jurisdiction("…")` pins every DO the worker reaches to the
-    // Cloudflare data-residency region. Emitted only when declared, so apps
-    // without it keep the un-pinned global namespace (and unchanged output).
+    // Cloudflare data-residency region. An app that declares none passes `false`:
+    // an omitted option follows the isolate's declaration, which may be a sibling app's.
     //
     // `env` rides along with it: the local runtime cannot pin a jurisdiction, so the
     // runtime needs the Worker's environment to tell that development case (runs
     // un-pinned, one logged line) from a deployed worker (must pin or fail). Spread,
     // so an app on an older `@lunora/runtime`, whose `WorkerOptions` has no `env`,
     // still typechecks; that runtime ignores the key and keeps pinning strictly.
-    ...(options.jurisdiction ? [`            ...{ env },`, `            jurisdiction: ${JSON.stringify(options.jurisdiction)},`] : []),
+    ...(options.jurisdiction
+        ? [`            ...{ env },`, `            jurisdiction: ${JSON.stringify(options.jurisdiction)},`]
+        : [`            jurisdiction: false,`]),
     ...buildStudioDocumentLines(options),
     ...buildQueueConsumerLines(options),
     // Spread so an unset `.httpRouter()` leaves the key absent rather than

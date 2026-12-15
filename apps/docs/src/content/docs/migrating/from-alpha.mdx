@@ -402,6 +402,45 @@ refused with `GLOBAL_TRANSACTION_UNSUPPORTED` rather than written statement by s
 **Migration:** wrap the driver you pass in a function, and give `.global()` stores a
 pool (or a postgres.js client) rather than one connection.
 
+### `@lunora/runtime`: hand-written clients follow the schema's jurisdiction
+
+`createShardClient`, a hand-written `createWorker` / `createLunoraHandler`,
+`createDynamicShardRegistry`, `createScheduler`, `ctx.containers` and the queue
+capture sink now default to the jurisdiction the schema declares with
+`.jurisdiction("…")`. They used to default to the un-pinned namespace, so on a pinned
+app a hand-written client reached different Durable Objects than the generated worker.
+An explicit `jurisdiction` still wins, and `jurisdiction: false` keeps the un-pinned
+namespace.
+
+Only an app that declares a jurisdiction **and** has such a client without a
+`jurisdiction` option is affected. Rows those clients wrote before the upgrade stay in
+the un-pinned objects and are not visible through the new default.
+
+A hand-written `createWorker` / `createLunoraHandler` without the option also moves its
+scheduler, its admin token rows and its admin revocation store into new, empty pinned
+objects. Named admin tokens issued before the upgrade stop working, jobs armed in the
+old scheduler keep firing out of reach of the new worker's cancel and pause controls,
+and cron overlap leases start empty.
+
+The default is the value registered in the running isolate, which the generated
+`_generated/app.ts` does when it loads. A hand-written entry that never imports it must
+call `declareAppJurisdiction` with the schema's value, or pass `jurisdiction`, or it
+stays un-pinned.
+
+**Migration:** pass `jurisdiction: false` to keep addressing the un-pinned namespace,
+or copy the rows across with your own code while nothing writes to the un-pinned
+shards, then drop the option. Lunora has no tool
+that moves shard rows between the two. `false` leaves the namespace it is given
+unchanged, so pass the binding itself, not one you pinned with `applyJurisdiction`
+(which follows the declaration too). For a hand-written worker, keep
+`jurisdiction: false` on `createWorker` while you revoke the named admin tokens that must
+stay dead and drain or cancel the old jobs through an explicitly unpinned scheduler
+(`createScheduler({ jurisdiction: false, ... })`), once for every `instanceName` you use. Pause the deployment so running crons
+finish, then remove the option to switch, and mint replacement named tokens with the root
+token through the upgraded worker. Do not copy token rows across: their revocations
+would not come with them.
+The full text is in [Hand-written clients](/docs/concepts/data-residency#hand-written-clients).
+
 ## Recommended (non-breaking) follow-ups
 
 - **Enforce ephemeral WS admin tokens.** The worker can now reject the raw
