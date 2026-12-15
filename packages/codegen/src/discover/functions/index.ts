@@ -2,11 +2,14 @@ import { join } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
 import type {
+    BindingElement,
     CallExpression,
+    ElementAccessExpression,
     Expression,
     ObjectLiteralElementLike,
     ObjectLiteralExpression,
     Project,
+    PropertyAccessExpression,
     SourceFile,
     VariableDeclaration,
     VariableStatement,
@@ -82,12 +85,60 @@ const roomNameOf = (call: CallExpression): string => {
     return initializer.getLiteralValue();
 };
 
+const isConstVariable = (node: Node | undefined): node is VariableDeclaration =>
+    Node.isVariableDeclaration(node) && node.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const;
+
+/**
+ * Where a listener's event argument comes from: the `events.<name>` access it holds, or the
+ * `const { userSignedUp } = events` binding it destructures, following an identifier through the
+ * `const` it is bound to, since a `const` holds the value it was initialised with. A `let` may be
+ * reassigned and is not followed.
+ */
+const listenerEventSourceOf = (argument: Node | undefined): BindingElement | ElementAccessExpression | PropertyAccessExpression | undefined => {
+    let node = argument;
+
+    for (let hop = 0; node !== undefined && Node.isIdentifier(node) && hop < 8; hop += 1) {
+        const declaration = node.getSymbol()?.getValueDeclaration();
+
+        if (Node.isBindingElement(declaration)) {
+            const pattern = declaration.getParent();
+
+            return Node.isObjectBindingPattern(pattern) && isConstVariable(pattern.getParent()) ? declaration : undefined;
+        }
+
+        node = isConstVariable(declaration) ? declaration.getInitializer() : undefined;
+    }
+
+    return Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node) ? node : undefined;
+};
+
+/** The event name the written `events.<name>` access or destructured binding spells; undefined when it is computed. */
+const writtenEventName = (event: ReturnType<typeof listenerEventSourceOf>): string | undefined => {
+    if (Node.isBindingElement(event)) {
+        return event.getDotDotDotToken() === undefined ? staticPropertyName(event.getPropertyNameNode() ?? event.getNameNode()) : undefined;
+    }
+
+    if (Node.isPropertyAccessExpression(event)) {
+        return event.getName();
+    }
+
+    const key = event?.getArgumentExpression();
+
+    if (key && (Node.isStringLiteral(key) || Node.isNoSubstitutionTemplateLiteral(key))) {
+        return key.getLiteralValue();
+    }
+
+    // `defineEvents` registers a numeric key under its string form, which String() matches (`1e3` is "1000").
+    return key && Node.isNumericLiteral(key) ? String(key.getLiteralValue()) : undefined;
+};
+
 /**
  * The event a `defineListener(events.userSignedUp, …)` call listens to. Read at build
  * time because the emitted event → listener map must not evaluate the listener's
  * module. The registration's type carries the event's name as a literal, whatever
- * expression reached it. The written `events.<name>` is the fallback, for a first
- * run before `_generated/server` exists to type `defineListener`; it holds because
+ * expression reached it. The written `events.<name>`, or the `const` alias or
+ * destructured binding holding it, is the fallback for a checker that cannot type
+ * `defineListener` (no `@lunora/server` it can resolve); it holds because
  * `defineEvents` names each event after its key.
  */
 const listenerEventOf = (call: CallExpression): string => {
@@ -106,23 +157,10 @@ const listenerEventOf = (call: CallExpression): string => {
         );
     }
 
-    const event = call.getArguments()[0];
+    const written = writtenEventName(listenerEventSourceOf(call.getArguments()[0]));
 
-    if (Node.isPropertyAccessExpression(event)) {
-        return event.getName();
-    }
-
-    if (Node.isElementAccessExpression(event)) {
-        const key = event.getArgumentExpression();
-
-        if (key && (Node.isStringLiteral(key) || Node.isNoSubstitutionTemplateLiteral(key))) {
-            return key.getLiteralValue();
-        }
-
-        // `defineEvents` registers a numeric key under its string form, which String() matches (`1e3` is "1000").
-        if (key && Node.isNumericLiteral(key)) {
-            return String(key.getLiteralValue());
-        }
+    if (written !== undefined) {
+        return written;
     }
 
     throw new LunoraError(
@@ -203,31 +241,17 @@ const catalogEntryOf = (shape: ObjectLiteralExpression, event: string, walk: Cat
     return entry;
 };
 
-const isConstVariable = (node: Node | undefined): node is VariableDeclaration =>
-    Node.isVariableDeclaration(node) && node.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const;
-
-/**
- * The catalog a listener's event argument is read from: the `events` of an `events.<name>` access,
- * following an identifier through the `const` it is bound to, since a `const` holds the access it
- * was initialised with. A `const { userSignedUp } = events` binding reads its entry from the
- * destructured catalog, which is checked like any other. A `let` may be reassigned and is not followed.
- */
+/** The catalog a listener's event argument is read from; a destructured binding's catalog is checked like any other. */
 const listenerCatalogOf = (argument: Node | undefined): Node | undefined => {
-    let node = argument;
+    const source = listenerEventSourceOf(argument);
 
-    for (let hop = 0; node !== undefined && Node.isIdentifier(node) && hop < 8; hop += 1) {
-        const declaration = node.getSymbol()?.getValueDeclaration();
-        const pattern = Node.isBindingElement(declaration) ? declaration.getParent() : undefined;
-        const destructured = Node.isObjectBindingPattern(pattern) ? pattern.getParent() : undefined;
+    if (Node.isBindingElement(source)) {
+        const declaration = source.getParent().getParent();
 
-        if (isConstVariable(destructured)) {
-            return destructured.getInitializer();
-        }
-
-        node = isConstVariable(declaration) ? declaration.getInitializer() : undefined;
+        return Node.isVariableDeclaration(declaration) ? declaration.getInitializer() : undefined;
     }
 
-    return Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node) ? node.getExpression() : undefined;
+    return source?.getExpression();
 };
 
 /** Whether any node of `validator` stands for source codegen could not model. */

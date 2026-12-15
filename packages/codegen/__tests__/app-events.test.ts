@@ -5,7 +5,8 @@
  * reaches them. `emit-shard-app-events.dispatch.test.ts` drives the emitted shard; this
  * file pins the emission and the two declarations codegen must refuse.
  */
-import { readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -731,6 +732,29 @@ export default catalog;
 
         expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
         expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
+    }, 300_000);
+
+    it("wires aliased and destructured listeners when the checker cannot type defineListener", () => {
+        expect.assertions(1);
+
+        // Outside the workspace no `@lunora/server` resolves, so defineListener types as `any`
+        // and codegen reads the event from the written argument.
+        const workdir = mkdtempSync(join(tmpdir(), "lunora-app-events-"));
+
+        workdirs.push(workdir);
+        cpSync(join(fixtureRoot, "lunora"), join(workdir, "lunora"), { filter: (source) => !source.includes("_generated"), recursive: true });
+        writeFileSync(
+            join(workdir, "lunora", "aliased.ts"),
+            listenerModule(
+                "const signedUp = events.userSignedUp;",
+                "const { userSignedUp: renamed } = events;",
+                "",
+                "export const viaAlias = defineListener(signedUp, { handler: () => undefined });",
+                "export const viaDestructure = defineListener(renamed, { handler: () => undefined });",
+            ),
+        );
+
+        expect(generate(workdir).shard).toContain('{"userSignedUp":["aliased:viaAlias","aliased:viaDestructure","welcome:auditSignUp","welcome:sendWelcome"]}');
     }, 300_000);
 
     it("refuses a listener whose event lunora/events.ts does not declare", () => {
