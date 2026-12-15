@@ -181,7 +181,7 @@ describe("overlayDocumentationLinkPlugin", () => {
     });
 
     it("keeps a throwing getter on a thrown error or rejection reason inside its window listener", () => {
-        expect.assertions(3);
+        expect.assertions(5);
 
         const send = vi.fn<(event: string, payload: unknown) => void>();
         const listeners = new Map<string, (event: unknown) => void>();
@@ -200,11 +200,10 @@ describe("overlayDocumentationLinkPlugin", () => {
             },
         });
 
-        const hostile = Object.defineProperty(new Error("boom"), "docsUrl", {
-            get: () => {
-                throw new Error("getter");
-            },
+        const docsUrl = vi.fn<() => string>(() => {
+            throw new Error("getter");
         });
+        const hostile = Object.defineProperty(new Error("boom"), "docsUrl", { get: docsUrl });
 
         const listener = (type: string): ((event: unknown) => void) => {
             const registered = listeners.get(type);
@@ -221,9 +220,11 @@ describe("overlayDocumentationLinkPlugin", () => {
         expect(() => {
             onError({ error: hostile });
         }).not.toThrow();
+        expect(docsUrl).toHaveBeenCalledTimes(1);
         expect(() => {
             onRejection({ reason: hostile });
         }).not.toThrow();
+        expect(docsUrl).toHaveBeenCalledTimes(2);
         expect(send).not.toHaveBeenCalled();
     });
 });
