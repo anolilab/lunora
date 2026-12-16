@@ -28,8 +28,8 @@ describe("shardInput", () => {
     it("offers recorded shards as datalist options", () => {
         expect.assertions(2);
 
-        recordShard("room-7");
-        recordShard("room-9");
+        recordShard("", "room-7");
+        recordShard("", "room-9");
 
         render(<Harness />);
 

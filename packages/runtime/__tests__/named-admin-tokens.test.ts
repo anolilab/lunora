@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ADMIN_SIGNAL_HEADER, verifyAdminSignal } from "../../../shared/admin-token";
 import { createAuthAuditReader, createAuthAuditWriter } from "../../auth/src/audit";
@@ -167,6 +167,17 @@ const fakeShards = (
                 });
 
                 return reply(issued.answer);
+            }
+            case "__lunora_admin__:expireAdminToken": {
+                const held = store.get(String(args.name));
+
+                if (held === undefined || held.createdAt !== args.createdAt) {
+                    return reply({});
+                }
+
+                held.expiresAt = Math.min(Number(args.expiresAt), held.expiresAt ?? Number.POSITIVE_INFINITY);
+
+                return reply({ expiresAt: held.expiresAt });
             }
             case "__lunora_admin__:listAdminTokens": {
                 return reply({
@@ -991,6 +1002,184 @@ describe("named admin tokens", () => {
 
         expect(forwarded.headers.authorization).toBeUndefined();
         expect(forwarded.headers[ADMIN_SIGNAL_HEADER]).toBeUndefined();
+    });
+});
+
+describe("ending a token for a rotation", () => {
+    const listTables = { body: JSON.stringify({ args: {}, functionPath: "__lunora_admin__:listTables" }), method: "POST" };
+
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(5000);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("keeps the token working through its grace period and refuses it after, even from a warm cache", async () => {
+        expect.assertions(4);
+
+        const { seen, token, worker } = await setup();
+        const signalled = async (): Promise<boolean> => {
+            seen.length = 0;
+            await call(worker, `${ORIGIN}/_lunora/rpc`, token, listTables);
+
+            return seen.some((request) => request.headers[ADMIN_SIGNAL_HEADER] !== undefined);
+        };
+
+        // Cached before the rotation, with no expiry.
+        await expect(signalled()).resolves.toBe(true);
+
+        const ended = await call(worker, `${TOKENS}?name=ci&createdAt=5000&graceMs=60000`, ROOT, { method: "DELETE" });
+
+        await expect(ended.json()).resolves.toStrictEqual({ expiresAt: 65_000, revoked: false });
+
+        vi.setSystemTime(64_999);
+
+        await expect(signalled()).resolves.toBe(true);
+
+        vi.setSystemTime(65_000);
+
+        await expect(signalled()).resolves.toBe(false);
+    });
+
+    it("gives a shorter grace period one cache lifetime, so no other isolate honours the token past the time it answers", async () => {
+        expect.assertions(3);
+
+        const { namespace, seen } = fakeShards();
+        const options = { adminToken: ROOT, functions: REGISTRY, shardDO: namespace };
+        const rotating = createWorker(options);
+        const other = createWorker(options);
+        const created = await call(rotating, TOKENS, ROOT, { body: JSON.stringify({ name: "ci" }), method: "POST" });
+        const { token } = await created.json<{ token: string }>();
+        const honoured = async (): Promise<boolean> => {
+            seen.length = 0;
+            await call(other, `${ORIGIN}/_lunora/rpc`, token, listTables);
+
+            return seen.some((request) => request.headers[ADMIN_SIGNAL_HEADER] !== undefined);
+        };
+
+        await expect(honoured()).resolves.toBe(true);
+
+        const ended = await call(rotating, `${TOKENS}?name=ci&createdAt=5000&graceMs=1000`, ROOT, { method: "DELETE" });
+        const { expiresAt } = await ended.json<{ expiresAt: number }>();
+
+        expect(expiresAt).toBe(35_000);
+
+        vi.setSystemTime(expiresAt);
+
+        await expect(honoured()).resolves.toBe(false);
+    });
+
+    it.each(["", "&graceMs=10000"])("answers 409 and changes nothing when the name belongs to another token (%j)", async (grace) => {
+        expect.assertions(3);
+
+        const { namespace, store } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+
+        await call(worker, TOKENS, ROOT, { body: JSON.stringify({ name: "ci" }), method: "POST" });
+
+        await expect(status(call(worker, `${TOKENS}?name=ci&createdAt=4999${grace}`, ROOT, { method: "DELETE" }))).resolves.toBe(409);
+        expect(store.get("ci")).not.toHaveProperty("expiresAt");
+        expect(revocationStore.revoked.has("ci")).toBe(false);
+    });
+
+    it.each(["graceMs=", "graceMs=-1", "graceMs=1e3", "createdAt=x"])("refuses %s instead of revoking at once", async (query) => {
+        expect.assertions(2);
+
+        const { seen, worker } = await setup();
+
+        seen.length = 0;
+
+        await expect(status(call(worker, `${TOKENS}?name=ci&${query}`, ROOT, { method: "DELETE" }))).resolves.toBe(400);
+        expect(seen).toHaveLength(0);
+    });
+});
+
+describe("which credential a caller holds", () => {
+    const SELF = `${TOKENS}/self`;
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("tells a named token its own name, scopes and expiry, and never its secret", async () => {
+        expect.assertions(4);
+
+        const { namespace } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        const expiresAt = Date.now() + 3_600_000;
+        const created = await call(worker, TOKENS, ROOT, { body: JSON.stringify({ expiresAt, name: "ci", scopes: ["migrations"] }), method: "POST" });
+        const { token } = await created.json<{ token: string }>();
+
+        const response = await call(worker, SELF, token);
+        const text = await response.text();
+
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(JSON.parse(text)).toStrictEqual({ expiresAt, kind: "named", name: "ci", scopes: ["migrations"] });
+        expect(text).not.toContain(token.split(".")[2]);
+
+        const forever = await setup();
+        const answer = await call(forever.worker, SELF, forever.token);
+
+        // No expiry is an absent field, not a null or a date in the past.
+        await expect(answer.json()).resolves.toStrictEqual({ kind: "named", name: "ci", scopes: [] });
+    });
+
+    it("tells the root token and an admin gate grant apart", async () => {
+        expect.assertions(3);
+
+        const { namespace } = fakeShards();
+        const worker = createWorker({
+            adminGate: (request) => request.headers.get("x-access") === "ok",
+            adminToken: ROOT,
+            functions: REGISTRY,
+            shardDO: namespace,
+        });
+
+        const root = await call(worker, SELF, ROOT);
+
+        await expect(root.json()).resolves.toStrictEqual({ kind: "root" });
+
+        const gate = await worker.fetch(new Request(SELF, { headers: { "x-access": "ok" } }), {}, fakeContext);
+
+        await expect(gate.json()).resolves.toStrictEqual({ kind: "gate" });
+        await expect(status(call(worker, SELF, undefined))).resolves.toBe(403);
+    });
+
+    it("refuses a revoked token, a forged one, and any method but GET", async () => {
+        expect.assertions(4);
+
+        const { token, worker } = await setup();
+
+        await expect(status(call(worker, SELF, token, { method: "DELETE" }))).resolves.toBe(405);
+        await expect(status(call(worker, SELF, `lnat.ci.${"z".repeat(43)}`))).resolves.toBe(403);
+
+        await call(worker, `${TOKENS}?name=ci`, ROOT, { method: "DELETE" });
+
+        const refused = await call(worker, SELF, token);
+
+        expect(refused.status).toBe(403);
+        await expect(refused.json()).resolves.toMatchObject({ error: { code: "ADMIN_FORBIDDEN" } });
+    });
+
+    it("refuses a token past its expiry, even one it has just described", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(5000);
+
+        const { namespace } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        const created = await call(worker, TOKENS, ROOT, { body: JSON.stringify({ expiresAt: 6000, name: "ci" }), method: "POST" });
+        const { token } = await created.json<{ token: string }>();
+
+        await expect(status(call(worker, SELF, token))).resolves.toBe(200);
+
+        vi.setSystemTime(6000);
+
+        await expect(status(call(worker, SELF, token))).resolves.toBe(403);
     });
 });
 

@@ -3,9 +3,9 @@
  * `next-themes` (which is unmaintained and, more importantly, only ever toggles
  * `document.documentElement`; the studio scopes its `.dark` class to its own
  * root element so it can be embedded inside a host app without recoloring the
- * host). Storage is guarded exactly like {@link ./token-storage} /
- * {@link ./browser-storage} so a missing/throwing `localStorage` (SSR,
- * sandboxed iframe, privacy mode) degrades to in-memory defaults.
+ * host). Storage is guarded exactly like {@link ./browser-storage} so a
+ * missing/throwing `localStorage` (SSR, sandboxed iframe, privacy mode)
+ * degrades to in-memory defaults.
  */
 
 /** What the user picked. `system` follows the OS `prefers-color-scheme`. */

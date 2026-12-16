@@ -34,6 +34,7 @@ const ADMIN_FUNCTIONS: {
     readonly describeTable: "__lunora_admin__:describeTable";
     readonly describeTables: "__lunora_admin__:describeTables";
     readonly dropOutboxEntry: "__lunora_admin__:dropOutboxEntry";
+    readonly expireAdminToken: "__lunora_admin__:expireAdminToken";
     readonly explainAccess: "__lunora_admin__:explainAccess";
     readonly explainIssue: "__lunora_admin__:explainIssue";
     readonly exportShard: "__lunora_admin__:exportShard";
@@ -4536,6 +4537,12 @@ const envPositiveInt: (env: unknown, key: string, fallback: number) => number;
 
 ```ts
 const equalityPinnedFields: (where: undefined | WhereInput) => ReadonlySet<string>;
+```
+
+### `expireAdminTokenRecord` (const)
+
+```ts
+const expireAdminTokenRecord: (sql: SqlExec, name: string, createdAt: number, expiresAt: number) => number | undefined;
 ```
 
 ### `exportShardRows` (const)

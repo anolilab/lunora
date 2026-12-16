@@ -15,7 +15,7 @@ import type { BulkRowOpResult, FacetResult, FilterClause, TableInfo, TablePage, 
 import { ADMIN_FUNCTIONS } from "../../../lib/admin";
 import { adminRef, callOptions, facetFilterValue, fireAndForget, formatCell } from "../../../lib/internal";
 import type { DataView } from "../../../lib/saved-queries";
-import { recordShard } from "../../../lib/shard-history";
+import { recordShard, useShardScope } from "../../../lib/shard-history";
 import type { DataBrowserTableModel, TableRow } from "../data-browser-grid";
 import { rowId, useDataBrowserTable } from "../data-browser-grid";
 import type { EditableFilter } from "../data-filters";
@@ -415,6 +415,7 @@ const useDataBrowser = ({
     tableParam: string | undefined;
 }): DataBrowserModel => {
     const client = useStudioClient();
+    const shardScope = useShardScope();
 
     // Rows-per-page is user-adjustable (the pagination footer's selector); the
     // prop seeds the initial value. Changing it re-fetches the first page.
@@ -746,9 +747,9 @@ const useDataBrowser = ({
     // Record the browsed shard into recent-shards history once its tables resolve.
     useEffect(() => {
         if (tablesQuery.data !== undefined) {
-            recordShard(debouncedShard);
+            recordShard(shardScope, debouncedShard);
         }
-    }, [tablesQuery.data, debouncedShard]);
+    }, [tablesQuery.data, debouncedShard, shardScope]);
 
     // Select a table = navigate the URL to it (the host drops the previous
     // filters/sort/search so the new table opens clean). The selection itself is

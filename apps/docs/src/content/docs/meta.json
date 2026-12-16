@@ -104,6 +104,7 @@
         "concepts/monorepos-and-iac",
         "concepts/deploying-with-alchemy",
         "concepts/environments",
+        "concepts/host-the-studio",
         "production-checklist",
         "runaway-bill",
         "cost",

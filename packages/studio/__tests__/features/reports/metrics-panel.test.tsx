@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MetricsPanel } from "../../../src/features/reports/metrics-panel";
 import type { ShardMetrics } from "../../../src/lib/admin";
 import { ADMIN_FUNCTIONS } from "../../../src/lib/admin";
+import { recordShard } from "../../../src/lib/shard-history";
 import type { MockClientHooks } from "../../mock-client";
 import { createMockClient } from "../../mock-client";
 import wrapInRouter from "../../render-with-router";
@@ -39,6 +40,7 @@ const renderPanel = (mock: MockClientHooks) =>
 
 describe("metricsPanel", () => {
     afterEach(() => {
+        sessionStorage.clear();
         vi.useRealTimers();
     });
 
@@ -319,7 +321,7 @@ describe("metricsPanel", () => {
         expect.assertions(3);
 
         // Seed a recently-visited shard so the aggregate covers more than root.
-        sessionStorage.setItem("lunora-studio-recent-shards", JSON.stringify(["room-1"]));
+        recordShard("", "room-1");
 
         const mock = createMockClient({
             query: (reference, _args, options): unknown => {

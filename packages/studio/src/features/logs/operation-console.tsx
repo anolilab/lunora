@@ -4,17 +4,15 @@ import { useCallback, useState, useSyncExternalStore } from "react";
 import type { ConsoleShown } from "../../components/operation-console-provider";
 import { Badge } from "../../components/ui/badge";
 import { Input } from "../../components/ui/input";
+import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
 import { copyToClipboard } from "../../lib/internal";
 import type { OperationEntry } from "../../lib/operation-log";
-import { operationLog } from "../../lib/operation-log";
+import { operationLogOf } from "../../lib/operation-log";
 import { cn } from "../../lib/utils";
 
 /** Strip the reserved admin prefix so rows read as `readTablePage`, not `__lunora_admin__:readTablePage`. */
 const shortPath = (functionPath: string): string => functionPath.replace("__lunora_admin__:", "");
-
-/** Subscribe a component to the session's operation tape. */
-const useOperationLog = (): ReadonlyArray<OperationEntry> => useSyncExternalStore(operationLog.subscribe, operationLog.getSnapshot, operationLog.getSnapshot);
 
 /** Badge variant per outcome. */
 const statusVariant = (status: OperationEntry["status"]): "default" | "destructive" | "secondary" => {
@@ -126,7 +124,8 @@ const OperationConsole = ({
 }): ReactElement => {
     const t = useT();
 
-    const entries = useOperationLog();
+    const operationLog = operationLogOf(useStudioClient());
+    const entries = useSyncExternalStore(operationLog.subscribe, operationLog.getSnapshot, operationLog.getSnapshot);
     const [needle, setNeedle] = useState<string>("");
 
     const match = needle.trim().toLowerCase();
