@@ -638,6 +638,7 @@ type EventPayloadValidator = Validator;
 interface EventScheduler {
     runAfter: (delayMs: number, target: string, args: Record<string, unknown>, options?: {
         sensitive?: boolean;
+        shardKey?: string;
     }) => Promise<string>;
 }
 ```
@@ -3919,7 +3920,7 @@ const composeShapeReadWhere: (registry: RlsReadRegistry, request: ShapeReadWhere
 ### `createEvents` (const)
 
 ```ts
-const createEvents: <Catalog extends Readonly<Record<string, EventDefinition>>>(catalog: Catalog, listeners: Readonly<Partial<Record<Catalog[keyof Catalog]["name"], ReadonlyArray<string>>>>, scheduler: EventScheduler) => EventEmitter<Catalog>;
+const createEvents: <Catalog extends Readonly<Record<string, EventDefinition>>>(catalog: Catalog, listeners: Readonly<Partial<Record<Catalog[keyof Catalog]["name"], ReadonlyArray<string>>>>, scheduler: EventScheduler, shardKey?: string) => EventEmitter<Catalog>;
 ```
 
 ### `createPolicyDsl` (const)

@@ -100,13 +100,14 @@ ${actionOnlyBuild.replaceAll(/^(?=.)/gmu, "    ")}${actionOnlyFields.map((field)
     // A getter rather than a value: a composed mutation's ctx is a descriptor copy of
     // its caller's with its own deferring scheduler, and an emit there must go
     // through that scheduler so it waits for the composed transaction's commit.
+    // The ctx's `shardKey` goes with each job, so a listener runs on the emitting tenant's shard.
     // Only a mutation or an action may emit: a query, a stream, a shape predicate and an
     // admin ctx with no registered kind are read-only, so none of them carries it.
     const eventsDescriptor = `{
                     configurable: true,
                     enumerable: true,
-                    get(this: { scheduler: SchedulerLike }) {
-                        return createEvents(eventCatalog, LUNORA_EVENT_LISTENERS, this.scheduler);
+                    get(this: { scheduler: SchedulerLike; shardKey: string }) {
+                        return createEvents(eventCatalog, LUNORA_EVENT_LISTENERS, this.scheduler, this.shardKey);
                     },
                 }`;
     const eventsBlock = hasEvents

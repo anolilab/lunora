@@ -126,7 +126,7 @@ type DefineListener<Context> = <Event extends EventDefinition>(event: Event, con
 
 /** The slice of `ctx.scheduler` an emit needs. */
 interface EventScheduler {
-    runAfter: (delayMs: number, target: string, args: Record<string, unknown>, options?: { sensitive?: boolean }) => Promise<string>;
+    runAfter: (delayMs: number, target: string, args: Record<string, unknown>, options?: { sensitive?: boolean; shardKey?: string }) => Promise<string>;
 }
 
 /** The native error constructors, matched by prototype so a caller's subclass constructor is never run. */
@@ -432,11 +432,14 @@ const defineListener = <Event extends EventDefinition>(event: Event, config: Lis
  * Build `ctx.events` over a ctx's scheduler. `listeners` maps each event name to
  * the function paths of its listeners, in the order codegen found them. It is keyed by the
  * events' own names, so a misspelt key, which no emit would ever read, is a type error.
+ * `shardKey` is the emitting ctx's shard: a job scheduled without one runs on the default
+ * shard, where a listener would not see the tenant's `.shardBy()` rows.
  */
 const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>(
     catalog: Catalog,
     listeners: Readonly<Partial<Record<Catalog[keyof Catalog]["name"], ReadonlyArray<string>>>>,
     scheduler: EventScheduler,
+    shardKey?: string,
 ): EventEmitter<Catalog> => {
     return {
         emit: async (name: string, payload: unknown): Promise<void> => {
@@ -489,7 +492,11 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
             const byName: Readonly<Partial<Record<string, ReadonlyArray<string>>>> = listeners;
             const paths = Object.hasOwn(byName, definition.name) ? byName[definition.name] : undefined;
             // The scheduler keeps the payload for the listener and masks it in every job view.
-            const options = containsSensitive(definition.payload) ? { sensitive: true } : undefined;
+            const sensitive = containsSensitive(definition.payload);
+            const options =
+                sensitive || shardKey !== undefined
+                    ? { ...(sensitive ? { sensitive: true } : {}), ...(shardKey === undefined ? {} : { shardKey }) }
+                    : undefined;
 
             for (const path of paths ?? []) {
                 // eslint-disable-next-line no-await-in-loop -- sequential so a failed hand-off stops the rest, which is what the action-side contract documents

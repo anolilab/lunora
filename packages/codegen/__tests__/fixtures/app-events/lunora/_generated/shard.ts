@@ -1354,8 +1354,8 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 Object.defineProperty(ctx, "events", {
                     configurable: true,
                     enumerable: true,
-                    get(this: { scheduler: SchedulerLike }) {
-                        return createEvents(eventCatalog, LUNORA_EVENT_LISTENERS, this.scheduler);
+                    get(this: { scheduler: SchedulerLike; shardKey: string }) {
+                        return createEvents(eventCatalog, LUNORA_EVENT_LISTENERS, this.scheduler, this.shardKey);
                     },
                 });
             }
@@ -1397,8 +1397,8 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                                 events: {
                                     configurable: true,
                                     enumerable: true,
-                                    get(this: { scheduler: SchedulerLike }) {
-                                        return createEvents(eventCatalog, LUNORA_EVENT_LISTENERS, this.scheduler);
+                                    get(this: { scheduler: SchedulerLike; shardKey: string }) {
+                                        return createEvents(eventCatalog, LUNORA_EVENT_LISTENERS, this.scheduler, this.shardKey);
                                     },
                                 },
                             });

@@ -113,6 +113,34 @@ describe(createEvents, () => {
         expect(options).toStrictEqual([{ sensitive: true }, undefined]);
     });
 
+    it("schedules each listener on the emitting ctx's shard", async () => {
+        expect.assertions(1);
+
+        const options: unknown[] = [];
+        const scheduler = {
+            runAfter: async (
+                _delay: number,
+                _target: string,
+                _args: Record<string, unknown>,
+                given?: { sensitive?: boolean; shardKey?: string },
+            ): Promise<string> => {
+                options.push(given);
+
+                return "job";
+            },
+        };
+        const marked = defineEvents({
+            passwordReset: v.object({ token: v.sensitive(v.string()) }),
+            userSignedUp: v.object({ name: v.string() }),
+        });
+        const emitter = createEvents(marked, { passwordReset: ["mail:reset"], userSignedUp: ["welcome:send"] }, scheduler, "org_1");
+
+        await emitter.emit("passwordReset", { token: "t0ken" });
+        await emitter.emit("userSignedUp", { name: "Ada" });
+
+        expect(options).toStrictEqual([{ sensitive: true, shardKey: "org_1" }, { shardKey: "org_1" }]);
+    });
+
     it("refuses a listener map keyed by a name the catalog does not declare", async () => {
         expect.assertions(1);
 
