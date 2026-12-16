@@ -109,4 +109,4 @@ const resolveDeployedSource = (request: DeployedSourceRequest): DeployedSource |
 };
 
 export type { DeployedSource, DeployedSourceRequest };
-export { canonicalUrl, resolveDeployedSource };
+export { resolveDeployedSource };
