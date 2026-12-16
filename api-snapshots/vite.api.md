@@ -366,6 +366,7 @@ interface LunoraPluginContext {
 
 ```ts
 type SessionWorkerReader = (selection: CloudflareSelection) => {
+    configStamp?: string;
     devVariablesDirectory: string;
     externalSql: string[] | undefined;
 } | undefined;

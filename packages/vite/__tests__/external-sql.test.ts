@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -27,7 +27,21 @@ describe("viteSessionWorker", () => {
         expect.assertions(2);
 
         expect(viteSessionWorker({ configPath: "wrangler.custom.jsonc" }, select()).externalSql).toStrictEqual(["DB (D1)"]);
-        expect(viteSessionWorker({}, select())).toStrictEqual({ devVariablesDirectory: root, externalSql: [] });
+        expect(viteSessionWorker({}, select())).toStrictEqual({ configStamp: expect.any(String), devVariablesDirectory: root, externalSql: [] });
+    });
+
+    it("stamps the configs it read, so an edit that is reverted before the next reading still shows", () => {
+        expect.assertions(2);
+
+        const before = viteSessionWorker({}, select());
+
+        // The same content written again: only the write itself tells the readings apart.
+        utimesSync(join(root, "wrangler.jsonc"), new Date(1_000_000), new Date(1_000_000));
+
+        const after = viteSessionWorker({}, select());
+
+        expect(after.externalSql).toStrictEqual(before.externalSql);
+        expect(after.configStamp).not.toBe(before.configStamp);
     });
 
     it("reads the config the plugin's config-path variable names under Vite's root when configPath is unset", () => {

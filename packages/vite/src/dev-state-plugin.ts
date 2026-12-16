@@ -76,7 +76,9 @@ interface CloudflareSelection {
     wranglerConfigPath: string | undefined;
 }
 
-type SessionWorkerReader = (selection: CloudflareSelection) => { devVariablesDirectory: string; externalSql: string[] | undefined } | undefined;
+type SessionWorkerReader = (
+    selection: CloudflareSelection,
+) => { configStamp?: string; devVariablesDirectory: string; externalSql: string[] | undefined } | undefined;
 
 const cloudflareSelection = (mode: string, root: string): CloudflareSelection => {
     const variables = loadEnv(mode, root, "CLOUDFLARE_");
@@ -89,8 +91,12 @@ const cloudflareSelection = (mode: string, root: string): CloudflareSelection =>
     };
 };
 
-/** The record's `devVariables` and `externalSql`, each left out when the plugin cannot say. */
-const workerFields = (mode: string, root: string, read: SessionWorkerReader | undefined): Pick<DevServerState, "devVariables" | "externalSql"> => {
+/** The record's `devVariables` and `externalSql`, each left out when the plugin cannot say, and the stamp of the configs read. */
+const workerFields = (
+    mode: string,
+    root: string,
+    read: SessionWorkerReader | undefined,
+): Pick<DevServerState, "devVariables" | "externalSql"> & { configStamp?: string } => {
     if (read === undefined) {
         return {};
     }
@@ -106,8 +112,13 @@ const workerFields = (mode: string, root: string, read: SessionWorkerReader | un
     return {
         devVariables: { directory: worker.devVariablesDirectory, ...(environment === undefined ? {} : { environment }) },
         ...(worker.externalSql === undefined ? {} : { externalSql: worker.externalSql }),
+        ...(worker.configStamp === undefined ? {} : { configStamp: worker.configStamp }),
     };
 };
+
+/** What must match between the startup reading and the record for the record to vouch for the SQL. */
+const sqlReading = ({ configStamp, externalSql }: { configStamp?: string; externalSql?: string[] }): string | undefined =>
+    externalSql === undefined ? undefined : [configStamp ?? "", ...externalSql].join("\n");
 
 /**
  * The `tunnelUrl` a closing server's record carried, handed to the next record
@@ -135,7 +146,7 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions, worker?: SessionWo
     // the middleware/`buildEnd` mechanics and the restart-race rationale.
     // Without this, `.lunora/dev.json` would be left pointing at a dead pid.
     const pendingMiddlewareClears: PendingCloseMap = new Map();
-    let startupSql: string[] | undefined;
+    let startupSql: string | undefined;
 
     return {
         apply: "serve",
@@ -146,14 +157,15 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions, worker?: SessionWo
             // Vite gives `config.root` forward slashes on Windows, where `resolve` returns backslashes.
             const root = (userConfig.root === undefined || userConfig.root === "" ? process.cwd() : resolve(userConfig.root)).replaceAll("\\", "/");
 
-            startupSql = workerFields(mode, root, worker).externalSql;
+            startupSql = sqlReading(workerFields(mode, root, worker));
         },
         configureServer(server: ViteDevServer) {
             const root = options.projectRoot;
             const sessionFields = (): Pick<DevServerState, "devVariables" | "externalSql"> => {
-                const { externalSql, ...fields } = workerFields(server.config.mode, server.config.root, worker);
+                const { configStamp, externalSql, ...fields } = workerFields(server.config.mode, server.config.root, worker);
+                const reading = sqlReading({ configStamp, externalSql });
 
-                return externalSql === undefined || externalSql.join("\n") !== startupSql?.join("\n") ? fields : { ...fields, externalSql };
+                return externalSql === undefined || reading === undefined || reading !== startupSql ? fields : { ...fields, externalSql };
             };
 
             const record = (): void => {

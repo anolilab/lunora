@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { externalSqlBindings, findWranglerFile } from "@lunora/config/cloudflare";
@@ -20,7 +21,7 @@ import type { CloudflarePluginOptions } from "./types";
 const viteSessionWorker = (
     cloudflareOptions: CloudflarePluginOptions,
     { environment, root, wranglerConfigPath }: { environment: string | undefined; root: string; wranglerConfigPath: string | undefined },
-): { devVariablesDirectory: string; externalSql: string[] | undefined } => {
+): { configStamp: string; devVariablesDirectory: string; externalSql: string[] | undefined } => {
     const { auxiliaryWorkers, config, configPath: declared } = cloudflareOptions;
     const configPath =
         cloudflareConfigPath({ cloudflare: { configPath: declared ?? wranglerConfigPath }, wranglerConfigPath: undefined }, root) ?? findWranglerFile(root);
@@ -33,6 +34,11 @@ const viteSessionWorker = (
             : [undefined];
 
     return {
+        // Two readings that agree prove nothing when a config was edited and edited back between them: the Cloudflare
+        // plugin may have loaded the version in the middle. The modification times show it was written at all.
+        configStamp: [configPath, ...siblings]
+            .map((path) => (path === undefined ? "" : String(statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? "")))
+            .join(","),
         devVariablesDirectory: configPath === undefined ? root : dirname(configPath),
         externalSql: workers.includes(undefined) ? undefined : workers.flatMap((labels) => labels ?? []),
     };

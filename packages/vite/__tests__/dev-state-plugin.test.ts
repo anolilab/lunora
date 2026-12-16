@@ -180,6 +180,25 @@ describe("devStatePlugin", () => {
         mock.close();
     });
 
+    it("records the SQL as unknown when the worker's config was rewritten during startup, even back to the same bindings", () => {
+        expect.assertions(1);
+
+        const stamps = ["1", "2"];
+        const mock = createMockServer();
+
+        configure(
+            devStatePlugin(options(workdir), () => {
+                return { configStamp: stamps.shift(), devVariablesDirectory: workdir, externalSql: [] };
+            }),
+            mock.server,
+        );
+        mock.server.printUrls();
+
+        expect(readDevServerState(workdir)?.externalSql).toBeUndefined();
+
+        mock.close();
+    });
+
     it("takes the startup reading before the Cloudflare plugin loads the config, so an edit before configureServer counts", () => {
         expect.assertions(1);
 
