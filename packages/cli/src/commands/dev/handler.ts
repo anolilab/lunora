@@ -472,6 +472,9 @@ const startStudioBestEffort = async (
             apiSpec: options.apiSpec,
             lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
             cwd,
+            // The worker reads the dev-vars file of the environment it runs, which is not the shell's under
+            // `--remote-data <env>`, so the token Studio embeds must come from the same file.
+            environment: plan.remote.environment,
             logger: {
                 error: (message) => {
                     logger.error(message);

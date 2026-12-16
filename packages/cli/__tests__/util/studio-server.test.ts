@@ -338,6 +338,31 @@ describe("startStudioServer", () => {
         }
     });
 
+    it("embeds the token of the environment the worker runs, not the shell's", async () => {
+        expect.assertions(1);
+
+        vi.stubEnv("CLOUDFLARE_ENV", "");
+
+        const cwd = mkdtempSync(join(tmpdir(), "lunora-studio-env-token-"));
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(cwd, ".dev.vars"), "LUNORA_ADMIN_TOKEN=tokenBase\n");
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(cwd, ".dev.vars.staging"), "LUNORA_ADMIN_TOKEN=tokenStaging\n");
+
+        const port = await getFreePort();
+        const studio = await startStudioServer({ cwd, environment: "staging", port, workerOrigin: "http://localhost:8787" });
+
+        try {
+            const response = await requestStudio(port, "/", `127.0.0.1:${String(port)}`);
+
+            expect(response.body).toContain("tokenStaging");
+        } finally {
+            await studio.close();
+            rmSync(cwd, { force: true, recursive: true });
+            vi.unstubAllEnvs();
+        }
+    });
+
     it("refuses a forwarded request even with a localhost Host (shared transport guard), naming the header and logging it", async () => {
         expect.assertions(6);
 
