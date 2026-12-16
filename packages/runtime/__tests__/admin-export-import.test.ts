@@ -183,6 +183,88 @@ describe("createWorker — admin export endpoint", () => {
         expect(JSON.parse(lines[2]!)).toEqual({ end: true, rows: 2 });
     });
 
+    it("names in the terminal frame the requested tables its schema has, so a reader can tell an absent table from an empty one", async () => {
+        expect.assertions(1);
+
+        const worker = createWorker({
+            adminToken: ADMIN_TOKEN,
+            listSchemaTables: () => ["users", "posts"],
+            queryCoordinator: {
+                fanOut: vi.fn<() => never>(),
+                orchestrateApplyCdc: vi.fn<() => never>(),
+                orchestrateCdcSync: vi.fn<() => never>(),
+                orchestrateExport: vi.fn<() => Promise<unknown>>(async () => {
+                    return { failed: 0, ok: 1, shards: [{ rows: [{ doc: { _id: "u1" }, table: "users" }], shardKey: "__root__" }] };
+                }) as never,
+                orchestrateImport: vi.fn<() => never>(),
+                orchestrateImportSession: vi.fn<() => never>(),
+                orchestrateMigration: vi.fn<() => never>(),
+                orchestrateRank: vi.fn<() => never>(),
+                orchestrateRankPage: vi.fn<() => never>(),
+                orchestrateShardTraffic: vi.fn<() => never>(),
+                registry: {} as never,
+                shardKeysForTables: vi.fn<() => never>(),
+            },
+            shardDO: noopNamespace,
+        });
+
+        const response = await worker.fetch(
+            new Request("https://app.example/_lunora/admin/export", {
+                body: JSON.stringify({ tables: ["users", "posts", "drafts"] }),
+                headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+                method: "POST",
+            }),
+            {},
+            fakeContext,
+        );
+        const text = await response.text();
+        const lines = text.trim().split("\n");
+
+        expect(JSON.parse(lines.at(-1)!)).toStrictEqual({ end: true, rows: 1, tables: ["users", "posts"] });
+    });
+
+    it("leaves out of the terminal frame a .global() table it cannot read without exportGlobals", async () => {
+        expect.assertions(1);
+
+        const worker = createWorker({
+            adminToken: ADMIN_TOKEN,
+            listSchemaTables: () => ["users", "settings"],
+            queryCoordinator: {
+                fanOut: vi.fn<() => never>(),
+                orchestrateApplyCdc: vi.fn<() => never>(),
+                orchestrateCdcSync: vi.fn<() => never>(),
+                orchestrateExport: vi.fn<() => Promise<unknown>>(async () => {
+                    return { failed: 0, ok: 1, shards: [{ rows: [{ doc: { _id: "u1" }, table: "users" }], shardKey: "__root__" }] };
+                }) as never,
+                orchestrateImport: vi.fn<() => never>(),
+                orchestrateImportSession: vi.fn<() => never>(),
+                orchestrateMigration: vi.fn<() => never>(),
+                orchestrateRank: vi.fn<() => never>(),
+                orchestrateRankPage: vi.fn<() => never>(),
+                orchestrateShardTraffic: vi.fn<() => never>(),
+                registry: {} as never,
+                shardKeysForTables: vi.fn<() => never>(),
+            },
+            resolveTableSharding: (table: string): ShardingInfo | undefined =>
+                table === "settings" ? { mode: { kind: "global" } } : { mode: { kind: "root" } },
+            shardDO: noopNamespace,
+        });
+
+        const response = await worker.fetch(
+            new Request("https://app.example/_lunora/admin/export", {
+                body: JSON.stringify({ tables: ["users", "settings"] }),
+                headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+                method: "POST",
+            }),
+            {},
+            fakeContext,
+        );
+        const text = await response.text();
+        const lines = text.trim().split("\n");
+
+        expect(JSON.parse(lines.at(-1)!)).toStrictEqual({ end: true, rows: 1, tables: ["users"] });
+    });
+
     it("answers 502 when a shard's export failed instead of serving a short snapshot", async () => {
         expect.assertions(2);
 

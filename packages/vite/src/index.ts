@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { resolve } from "node:path";
 
 import { cloudflare } from "@cloudflare/vite-plugin";
 import {
@@ -24,6 +25,7 @@ import codegenPlugin from "./codegen-plugin";
 import containerLogsPlugin from "./container-logs-plugin";
 import devStatePlugin from "./dev-state-plugin";
 import devVariablesPlugin from "./dev-variables-plugin";
+import viteSessionWorker from "./external-sql";
 import { frameworkComposePlugin } from "./framework-compose-plugin";
 import { createPluginContext, frameworkDetectPlugin } from "./framework-detect-plugin";
 import localAiBinding from "./local-ai-binding";
@@ -195,6 +197,11 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     // `configResolved`, so the check sees them.
     let withheld: ReadonlyArray<string> = [];
     let withheldLocally: ReadonlyArray<string> = [];
+    // Set once the Cloudflare plugin Lunora adds is known: the BYO path (`cloudflare: false`) runs a worker whose
+    // config Lunora cannot see, so it reports nothing.
+    let sessionWorker: Parameters<typeof devStatePlugin>[1];
+    // The root the Cloudflare plugin's `config` hook resolved its worker config against; a later plugin can still move it.
+    let cloudflareRoot: string | undefined;
     // `devVariablesPlugin` is `enforce: "pre"` + `apply: "serve"`: it offers to
     // scaffold `.dev.vars` before `@cloudflare/vite-plugin` boots the worker.
     // The framework-detect plugin runs early (its `config` hook) so the
@@ -234,7 +241,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         signalDiagnosticsPlugin(),
         // Registers the running dev server in `.lunora/dev.json` so
         // `lunora dev --background|stop|status|logs` manage Vite projects too.
-        devStatePlugin(resolved),
+        devStatePlugin(resolved, (environment) => sessionWorker?.(environment)),
         agentRulesHintPlugin(resolved),
         // Unconditional, and on build as well as serve: a `cloudflare.config.ts`
         // beside the wrangler config goes stale whatever the checks are set to.
@@ -312,6 +319,22 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         const celld = celldDevSupport(resolved.projectRoot, resolved.target);
         const onCelld = (): boolean => ownDevServer && celld().runs;
 
+        // Only `config` is taken now: `localAiBinding`'s `config` hook swaps in its own customizer before anything
+        // reads it, while the remote-bindings hook injects the `configPath` the worker boots later, so that is read live.
+        const declaredConfig = cloudflareOptions["config"];
+
+        // The Cloudflare plugin, like wrangler, reads `.dev.vars` beside the config the worker boots.
+        sessionWorker = (selection) => {
+            if (onCelld()) {
+                return undefined;
+            }
+
+            const worker = viteSessionWorker({ ...cloudflareOptions, config: declaredConfig }, selection);
+
+            // Read from a root the worker's config did not come from, the bindings would describe another file.
+            return cloudflareRoot === undefined || cloudflareRoot === selection.root ? worker : { ...worker, externalSql: undefined };
+        };
+
         // Without a Cloudflare login, drop the `ai` binding from the dev worker so
         // its remote proxy session can't stop the dev server from booting.
         // Wrap the Cloudflare plugins' startup hooks so a Worker-entry evaluation
@@ -328,6 +351,17 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
                         projectRoot: resolved.projectRoot,
                     }),
                     ...withWorkerStartupHint(cloudflare(cloudflareOptions)),
+                    {
+                        // Right after the Cloudflare plugin, so it sees the root that plugin resolved, as that plugin does.
+                        config(userConfig) {
+                            // Vite gives `config.root` forward slashes on Windows, where `resolve` returns backslashes.
+                            cloudflareRoot = (userConfig.root === undefined || userConfig.root === "" ? process.cwd() : resolve(userConfig.root)).replaceAll(
+                                "\\",
+                                "/",
+                            );
+                        },
+                        name: "lunora:cloudflare-root",
+                    },
                 ],
                 onCelld,
             ),

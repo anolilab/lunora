@@ -1,9 +1,9 @@
 import type { Command, CommandExecute, CreateOptions, Toolbox } from "@visulima/cerebro";
 
 const resetCommand: Command = {
-    description: "Clear local Miniflare state (and .lunora-cache with --all)",
+    description: "Clear local dev data: Miniflare and Node-target state (and .lunora-cache with --all)",
     examples: [
-        ["lunora reset", "Clear local Miniflare state"],
+        ["lunora reset", "Clear local dev data"],
         ["lunora reset --all", "Also remove .lunora-cache"],
     ],
     group: "Develop",

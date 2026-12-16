@@ -17,6 +17,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { activeWranglerEnvironment } from "@lunora/config";
 import { DEV_VARS_FILE, parseDevVariableEntries } from "@lunora/config/cli";
 
 /** The `.dev.vars` key holding the worker's admin bearer. */
@@ -56,20 +57,29 @@ const isLoopbackTarget = (url: string | undefined): boolean => {
     }
 };
 
-/** Read `LUNORA_ADMIN_TOKEN` out of the project's `.dev.vars`, or `undefined` when absent/unreadable. */
-const readDevVariablesToken = (cwd: string): string | undefined => {
-    let content: string;
+/**
+ * Read `LUNORA_ADMIN_TOKEN` out of the dev-vars file the local worker loads, or `undefined` when absent/unreadable.
+ * Under a wrangler environment that is `.dev.vars.<env>` when it exists, read instead of `.dev.vars`, not over it.
+ * `environment` is explicit: `undefined` is the top-level config, which a session can record while this shell selects
+ * another one.
+ */
+const readDevVariablesToken = (cwd: string, environment: string | undefined): string | undefined => {
+    for (const name of environment === undefined ? [DEV_VARS_FILE] : [`${DEV_VARS_FILE}.${environment}`, DEV_VARS_FILE]) {
+        let content: string;
 
-    try {
-        content = readFileSync(join(cwd, DEV_VARS_FILE), "utf8");
-    } catch {
-        // No `.dev.vars` (or unreadable) is the normal case for a deployed target.
-        return undefined;
+        try {
+            content = readFileSync(join(cwd, name), "utf8");
+        } catch {
+            // No `.dev.vars` (or unreadable) is the normal case for a deployed target.
+            continue;
+        }
+
+        const entry = parseDevVariableEntries(content).find((candidate) => candidate.key === ADMIN_TOKEN_KEY);
+
+        return entry?.value === "" ? undefined : entry?.value;
     }
 
-    const entry = parseDevVariableEntries(content).find((candidate) => candidate.key === ADMIN_TOKEN_KEY);
-
-    return entry?.value === "" ? undefined : entry?.value;
+    return undefined;
 };
 
 /**
@@ -96,7 +106,7 @@ const resolveAdminBearer = ({ cwd, token, url }: ResolveAdminTokenInputs): Resol
         return {};
     }
 
-    const fromFile = readDevVariablesToken(cwd);
+    const fromFile = readDevVariablesToken(cwd, activeWranglerEnvironment());
 
     return fromFile === undefined ? {} : { source: "dev-vars", token: fromFile };
 };
@@ -120,4 +130,4 @@ const describeAdminTokenSource = (source: AdminTokenSource | undefined): string 
     return source === "env" ? ADMIN_TOKEN_KEY : DEV_VARS_FILE;
 };
 
-export { describeAdminTokenSource, resolveAdminBearer, targetsRemoteWorker };
+export { describeAdminTokenSource, isLoopbackTarget, readDevVariablesToken, resolveAdminBearer, targetsRemoteWorker };

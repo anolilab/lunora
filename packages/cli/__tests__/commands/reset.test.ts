@@ -43,6 +43,48 @@ describe("lunora reset", () => {
             expect(result.removed).toContain(stateDir);
         });
 
+        it("refuses when lunora dev starts while the prompt waits", async () => {
+            expect.assertions(3);
+
+            const stateDir = join(workdir, ".wrangler", "state");
+
+            mkdirSync(stateDir, { recursive: true });
+            writeFileSync(join(stateDir, "marker.txt"), "x", "utf8");
+
+            const result = await runResetCommand({
+                confirm: async () => {
+                    mkdirSync(join(workdir, ".lunora"), { recursive: true });
+                    writeFileSync(
+                        join(workdir, ".lunora", "dev.json"),
+                        JSON.stringify({ mode: "cli", pid: process.pid, url: "http://localhost:8787" }),
+                        "utf8",
+                    );
+
+                    return true;
+                },
+                cwd: workdir,
+                logger: silentLogger(),
+            });
+
+            expect(result.code).toBe(EXIT_CODE.USAGE);
+            expect(result.removed).toStrictEqual([]);
+            expect(existsSync(join(stateDir, "marker.txt"))).toBe(true);
+        });
+
+        it("removes the Node target's shard databases, which a pull can fill as well", async () => {
+            expect.assertions(2);
+
+            const nodeState = join(workdir, ".lunora", "node");
+
+            mkdirSync(nodeState, { recursive: true });
+            writeFileSync(join(nodeState, "shard.sqlite"), "x", "utf8");
+
+            const result = await runResetCommand({ cwd: workdir, logger: silentLogger(), yes: true });
+
+            expect(existsSync(nodeState)).toBe(false);
+            expect(result.removed).toContain(nodeState);
+        });
+
         it("--all also removes .lunora-cache", async () => {
             expect.assertions(4);
 

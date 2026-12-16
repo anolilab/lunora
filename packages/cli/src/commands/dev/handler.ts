@@ -50,11 +50,13 @@ import type { ReadinessProbe } from "../../util/dev-probe";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import { forceJsonLogging } from "../../util/logger";
+import { describePulledSnapshots, readPulledSnapshots } from "../../util/pulled-snapshot";
 import type { StudioServerHandle } from "../../util/studio-server";
 import { startStudioServer } from "../../util/studio-server";
 import { createTuiConfirm } from "../../util/tui-prompts";
 import markWorkerReadyWhenServing from "../../util/worker-ready";
 import { answerExistingServer, readLiveReportingExited } from "./existing-server";
+import { recordSessionExternalSql } from "./external-sql";
 import type { DevOptions } from "./index";
 import { codegenRequested, detectDevFlavor, printCloudflareCliConfigWarning, runLifecycleSubcommand, serverReplacesRecord, startBackground } from "./lifecycle";
 import { startNodeDevWorker } from "./node-dev-server";
@@ -64,6 +66,22 @@ import type { Teardown } from "./supervise";
 import { defaultWorkerSpawner, startContainerLogStreaming, superviseWorkers, teardown, waitForInterrupt } from "./supervise";
 import { normalizeAllowMail, printPublicWarning, startTunnelForPlan } from "./tunnel";
 import type { DevCommandOptions, DevCommandPlan, DevTunnelRequest, NodeDevWorker, WorkerProcess, WorkerSpawner } from "./types";
+
+/** The banner row saying the local data is a copy of a deployed environment, when `lunora pull` recorded one. */
+const warnPulledSnapshots = (logger: Logger, cwd: string): void => {
+    const pulled = readPulledSnapshots(cwd);
+
+    if (pulled.length > 0) {
+        logger.warn(`  ➜  Data:       ${describePulledSnapshots(pulled)}`);
+    }
+};
+
+/** The wrangler flavor prints the row in its banner once the worker is up; the Vite flavors print no banner of ours. */
+const warnPulledSnapshotsWithoutBanner = (plan: DevCommandPlan, logger: Logger, cwd: string): void => {
+    if (plan.flavor !== "wrangler") {
+        warnPulledSnapshots(logger, cwd);
+    }
+};
 
 /** Print the Convex-style startup banner once the studio + worker URLs are known. */
 const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUrl: string | undefined, manifestPath: string | undefined): void => {
@@ -102,6 +120,7 @@ const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUr
     if (plan.remote.enabled) {
         if (plan.remote.bindings.length > 0) {
             logger.info(`  ➜  Remote:     ${plan.remote.bindings.join(", ")} → deployed worker`);
+            logger.warn("  ➜  Writes to those bindings change deployed data; Durable Object shards stay local (`lunora pull` copies them)");
         } else if (plan.remote.reason !== undefined) {
             // No reason means the session still runs with a temp config (only
             // a remote-only binding was withheld), so "running fully local" would be wrong.
@@ -112,6 +131,8 @@ const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUr
     for (const binding of plan.remote.withheld) {
         logger.warn(`  ➜  ${describeWithheld(binding)}`);
     }
+
+    warnPulledSnapshots(logger, cwd);
 
     logger.info("");
 };
@@ -801,6 +822,8 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
 
         logger.info(startBanner(plan));
 
+        warnPulledSnapshotsWithoutBanner(plan, logger, cwd);
+
         // Before anything is spawned — see the helper.
         printCloudflareCliConfigWarning(logger, cwd);
 
@@ -910,6 +933,10 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
         }
 
         ensureSidecarGenerated(plan, options, cwd, logger, target);
+
+        // Just before the spawn: after the embedded Hyperdrive start, which sets the connection strings this reads, and
+        // after the startup `postcodegen` hook, which can rewrite the wrangler config the worker then loads.
+        handles.stopExternalSqlWatch = recordSessionExternalSql(plan, options, cwd, target, logger);
 
         const spawn = options.startWorker ?? defaultWorkerSpawner;
         const worker = await startPlannedWorker(plan, options, spawn, cwd, logger, { codegen: handles.codegen, reload: nodeReload });

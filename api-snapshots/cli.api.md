@@ -68,6 +68,7 @@ const COMMANDS: readonly [
     "migrate",
     "export",
     "import",
+    "pull",
     "seed",
     "auth",
     "shards",
@@ -317,6 +318,7 @@ interface ExportCommandOptions {
     missingUrlHint?: string;
     out?: string;
     prod?: boolean;
+    sections?: ReadonlyArray<string>;
     tables?: string;
     token?: string;
     url?: string;
@@ -362,7 +364,9 @@ interface ImportCommandOptions {
     logger: Logger;
     missingUrlHint?: string;
     mode?: ImportMode;
+    onWriteStart?: (tables: string[]) => void;
     prod?: boolean;
+    replaceTables?: ReadonlyArray<string>;
     scan?: boolean;
     storageDir?: string;
     table?: string;
