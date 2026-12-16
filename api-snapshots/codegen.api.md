@@ -434,6 +434,7 @@ interface FunctionIR {
     listener?: {
         alias?: true;
         event: string;
+        untraced?: true;
     };
     meta?: Record<string, unknown> | "unloaded";
     output?: ValidatorIR;

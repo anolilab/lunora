@@ -177,6 +177,11 @@ const objectLiteralOf = (node: Node): ObjectLiteralExpression | undefined => {
             return undefined;
         }
 
+        // A destructured binding holds one member of its initializer, not the initializer itself.
+        if (Node.isIdentifier(current) && Node.isBindingElement(current.getSymbol()?.getValueDeclaration())) {
+            return undefined;
+        }
+
         if (Node.isPropertyAccessExpression(current) || Node.isCallExpression(current)) {
             return undefined;
         }
@@ -219,22 +224,11 @@ const valueSourceOf = (node: Node): Node | undefined => {
 };
 
 /**
- * Whether `node` reads a member of an object literal that code in its file writes, as
- * `wrapped.greet = second.greet` or `Object.assign(wrapped, …)`, so the literal's own member
- * may not be the value read.
+ * Whether code in `literal`'s file writes a member onto it, as `wrapped.greet = second.greet` or
+ * `Object.assign(wrapped, …)`, so a member it was written with may not be the value read.
  */
-const isWrittenMember = (node: Node): boolean => {
-    if (!Node.isPropertyAccessExpression(node)) {
-        return false;
-    }
-
-    const literal = objectLiteralOf(node.getExpression());
-
-    if (literal === undefined) {
-        return false;
-    }
-
-    return literal
+const isWrittenLiteral = (literal: ObjectLiteralExpression): boolean =>
+    literal
         .getSourceFile()
         .getDescendants()
         .some((candidate) => {
@@ -258,6 +252,16 @@ const isWrittenMember = (node: Node): boolean => {
 
             return false;
         });
+
+/** Whether `node` reads a member of an object literal that code in its file writes (see {@link isWrittenLiteral}). */
+const isWrittenMember = (node: Node): boolean => {
+    if (!Node.isPropertyAccessExpression(node)) {
+        return false;
+    }
+
+    const literal = objectLiteralOf(node.getExpression());
+
+    return literal !== undefined && isWrittenLiteral(literal);
 };
 
 /**
@@ -312,4 +316,4 @@ const exportPublishedBindingsOfDeclaration = (declaration: VariableDeclaration, 
         : [];
 };
 
-export { exportCallsOfDeclaration, exportPublishedBindingsOfDeclaration, factoryCallOf, resolveExpressionToCall };
+export { exportCallsOfDeclaration, exportPublishedBindingsOfDeclaration, factoryCallOf, objectLiteralOf, resolveExpressionToCall };
