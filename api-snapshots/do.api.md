@@ -480,6 +480,7 @@ abstract class ShardDO {
     protected deferAfterCommit(work: () => Promise<void> | void): Promise<void>;
     protected runInTransaction<T>(handler: () => Promise<T> | T, options?: {
         independent: true;
+        replay?: true;
     }): Promise<T>;
     protected getInboundBookmark(): string | undefined;
     protected getCurrentUserId(): string | undefined;
