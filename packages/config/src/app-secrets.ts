@@ -49,11 +49,23 @@ const suppliesPlainValue = (name: string, value: unknown, credentials: ReadonlyS
 };
 
 /**
+ * Whether a generated copy records another environment than the one asked for. The Vite plugin writes `definedEnvironments` and, for a named
+ * environment, `targetEnvironment`; a copy without that record is taken to be the right one. Without `--env` wrangler reads `CLOUDFLARE_ENV`.
+ */
+const isForAnotherEnvironment = (copy: string, environment: string | undefined): boolean => {
+    const { parsed } = readWranglerJsonc<{ definedEnvironments?: unknown; targetEnvironment?: unknown }>(copy);
+    const requested = environment ?? (process.env["CLOUDFLARE_ENV"] === "" ? undefined : process.env["CLOUDFLARE_ENV"]);
+
+    return Array.isArray(parsed?.definedEnvironments) && (parsed.targetEnvironment ?? undefined) !== requested;
+};
+
+/**
  * The config wrangler deploys. A framework build leaves a redirect at `.wrangler/deploy/config.json` to the generated config it wrote,
  * and wrangler follows it, so the source config is not what a deploy ships: a `vars` entry added to the source after the build is not
- * in the Worker. With no readable redirect, the source is what it deploys.
+ * in the Worker. With no readable redirect, the source is what it deploys. A copy built for another environment is stale, since wrangler
+ * refuses to deploy it: the build still to come writes a new one from the source.
  */
-const deployedWranglerPath = (projectRoot: string, wranglerPath: string): { path: string; resolved: boolean } => {
+const deployedWranglerPath = (projectRoot: string, wranglerPath: string, environment: string | undefined): { path: string; resolved: boolean } => {
     try {
         const redirect = join(projectRoot, ".wrangler", "deploy", "config.json");
         const { configPath } = readWranglerJsonc<{ configPath?: unknown }>(redirect).parsed ?? {};
@@ -61,7 +73,7 @@ const deployedWranglerPath = (projectRoot: string, wranglerPath: string): { path
         if (typeof configPath === "string") {
             const copy = resolve(projectRoot, ".wrangler", "deploy", configPath);
 
-            if (existsSync(copy)) {
+            if (existsSync(copy) && !isForAnotherEnvironment(copy, environment)) {
                 return { path: copy, resolved: true };
             }
         }
@@ -80,7 +92,7 @@ const readDeployedScope = (projectRoot: string, environment: string | undefined)
         return {};
     }
 
-    const deployed = deployedWranglerPath(projectRoot, wranglerPath);
+    const deployed = deployedWranglerPath(projectRoot, wranglerPath, environment);
     let parsed: ReturnType<typeof readWranglerJsonc<LocalWorkerEnvOptions["config"]>>["parsed"];
 
     try {

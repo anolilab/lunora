@@ -54,6 +54,20 @@ const packageUse = (file: ts.SourceFile, specifier: string): PackageUse => {
     return use;
 };
 
+/** Whether a node is erased with the types. `class A extends make()` is not, though TypeScript parses its heritage clause as a type. */
+const isTypePosition = (node: ts.Node): boolean =>
+    ts.findAncestor(
+        node,
+        (ancestor) =>
+            ts.isTypeNode(ancestor) &&
+            !(
+                ts.isExpressionWithTypeArguments(ancestor) &&
+                ts.isHeritageClause(ancestor.parent) &&
+                ancestor.parent.token === ts.SyntaxKind.ExtendsKeyword &&
+                ts.isClassLike(ancestor.parent.parent)
+            ),
+    ) !== undefined;
+
 /** Every use of an imported name as a value. One whose declaration is not certain counts: that can keep a key and never drop one. */
 const valueUses = (checker: ts.TypeChecker, file: ts.SourceFile, binding: ts.ImportSpecifier): ts.Identifier[] => {
     const uses: ts.Identifier[] = [];
@@ -65,13 +79,7 @@ const valueUses = (checker: ts.TypeChecker, file: ts.SourceFile, binding: ts.Imp
     };
 
     const visit = (node: ts.Node): void => {
-        if (
-            ts.isIdentifier(node) &&
-            node.text === binding.name.text &&
-            !ts.isImportSpecifier(node.parent) &&
-            ts.findAncestor(node, ts.isTypeNode) === undefined &&
-            refersToBinding(node)
-        ) {
+        if (ts.isIdentifier(node) && node.text === binding.name.text && !ts.isImportSpecifier(node.parent) && !isTypePosition(node) && refersToBinding(node)) {
             uses.push(node);
         }
 

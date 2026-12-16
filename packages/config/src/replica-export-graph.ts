@@ -4,6 +4,7 @@
  * local exports. Each branch exists because a project reached the class that way and was told the wrong secret.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { dirname } from "node:path";
 
 import type { BindingElement, CallExpression, SourceFile } from "ts-morph";
@@ -167,8 +168,8 @@ const resolveBarrel = (fromFile: string, specifier: string): string | undefined 
     return [...files, ...indexes].find((candidate) => existsSync(candidate));
 };
 
-/** A path alias, which no package name can be. Not `$`: Svelte's own modules start with it, and its generated tsconfig maps `$lib`. */
-const PATH_ALIAS = /^(?:@\/|[#/~])/u;
+/** Modules a runtime or a framework's bundler plugin supplies, so no file resolves them. Not `$lib`, which is the app's own code. */
+const PROVIDED_MODULE = /^(?:cloudflare:|virtual:|\$app\/|\$env\/|\$service-worker$)/u;
 
 /** Files a bundler loads as assets, which import nothing. */
 const ASSET_EXTENSIONS = new Set([
@@ -197,9 +198,30 @@ const ASSET_EXTENSIONS = new Set([
 /** Lunora's own packages, whose mailers and adapters are known. */
 const LUNORA_PACKAGE = /^(?:@lunora|lunorash)(?:\/|$)/u;
 
+/** The packages a mailer or a payment adapter comes from. */
+const SECRET_PACKAGE = /^(?:@lunora\/(?:mail|payment)|lunorash)$/u;
+
+const PACKAGE_ROOT = /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/u;
+
+/** Whether an installed package can build a mailer or an adapter itself: it declares the package they come from, or its manifest cannot be read. */
+const declaresSecretPackage = (installedFile: string): boolean => {
+    try {
+        const manifest = JSON.parse(readFileSync(join(PACKAGE_ROOT.exec(installedFile)?.[0] ?? "", "package.json"), "utf8")) as Record<
+            string,
+            Record<string, string> | undefined
+        >;
+
+        return [manifest["dependencies"], manifest["optionalDependencies"], manifest["peerDependencies"]].some((group) =>
+            Object.keys(group ?? {}).some((name) => SECRET_PACKAGE.test(name)),
+        );
+    } catch {
+        return true;
+    }
+};
+
 /**
- * Whether a specifier names app code {@link resolveBarrel} does not follow: another package of the workspace, or a path alias only the
- * bundler's own config maps. What such a module builds is unknown.
+ * Whether a specifier names code {@link resolveBarrel} does not follow and that may build a mailer or a payment adapter: another package of
+ * the workspace, an installed package that depends on Lunora's, or a name that resolves to nothing, such as an alias only the bundler maps.
  */
 const isUnfollowedSource = (fromFile: string, specifier: string): boolean => {
     // Lunora's own packages and what codegen writes are known, also before either is on disk.
@@ -209,9 +231,13 @@ const isUnfollowedSource = (fromFile: string, specifier: string): boolean => {
 
     const resolved = resolveBareSpecifier(specifier, fromFile);
 
-    return resolved === undefined
-        ? PATH_ALIAS.test(specifier) && !ASSET_EXTENSIONS.has(specifier.split("?", 1)[0]?.split(".").pop() ?? "")
-        : resolved.isExternalLibraryImport === true && !resolved.resolvedFileName.includes("/node_modules/");
+    if (resolved === undefined) {
+        return !isBuiltin(specifier) && !PROVIDED_MODULE.test(specifier) && !ASSET_EXTENSIONS.has(specifier.split("?", 1)[0]?.split(".").pop() ?? "");
+    }
+
+    return (
+        resolved.isExternalLibraryImport === true && (!resolved.resolvedFileName.includes("/node_modules/") || declaresSecretPackage(resolved.resolvedFileName))
+    );
 };
 
 /** Where a binding reads a name from: the module it is imported or re-exported from, and the name it has there. */

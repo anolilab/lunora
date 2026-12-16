@@ -1089,6 +1089,11 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
         ["a namespace import", `import * as creem from "@lunora/payment/creem";\nexport const names = [];`, ["@lunora/payment/creem"]],
         ["a lazy import", `export const load = () => import("@lunora/payment/creem");`, ["@lunora/payment/creem"]],
         [
+            "a class that extends what the adapter builds",
+            `import { createCreemAdapter } from "@lunora/payment/creem";\nexport class Billing extends createCreemAdapter({}) {}`,
+            ["@lunora/payment/creem"],
+        ],
+        [
             "an import whose name only a property and a parameter share",
             `import { createCreemAdapter } from "@lunora/payment/creem";\nexport const build = (registry, createCreemAdapter) => [registry.createCreemAdapter, createCreemAdapter()];`,
             [],
@@ -1174,6 +1179,8 @@ export const mailer = () => createMailerFromEnv(env, env["SEND_EMAIL"] === undef
         ])("is not needed for the mailer %s scaffolds", async (scaffold) => {
             expect.assertions(1);
 
+            write("node_modules/better-auth/package.json", JSON.stringify({ exports: { "./api": "./api.js" }, name: "better-auth" }));
+            write("node_modules/better-auth/api.js", "");
             write("lunora/mail.ts", readFileSync(join(__dirname, "../../..", scaffold), "utf8"));
 
             await expect(needsResend()).resolves.toBe(false);
@@ -1268,12 +1275,13 @@ export const mailer = () => ${expression};
         it("is needed when a module imports another package of the workspace, which may build its own mailer", async () => {
             expect.assertions(2);
 
-            write("lunora/mail.ts", `import "@acme/emails";\n${GUARDED}`);
+            write("lunora/mail.ts", GUARDED);
             write("packages/emails/package.json", JSON.stringify({ exports: "./index.ts", name: "@acme/emails" }));
             write("packages/emails/index.ts", "export const send = 1;");
 
             await expect(needsResend()).resolves.toBe(false);
 
+            write("lunora/mail.ts", `import "@acme/emails";\n${GUARDED}`);
             mkdirSync(join(root, "node_modules/@acme"), { recursive: true });
             symlinkSync(join(root, "packages/emails"), join(root, "node_modules/@acme/emails"), "junction");
 
@@ -1281,8 +1289,47 @@ export const mailer = () => ${expression};
         });
 
         it.each([
+            ["is", { "@lunora/mail": "*" }, true],
+            ["is not", { react: "*" }, false],
+        ])("%s needed when a module imports an installed package that depends on %j", async (_label, dependencies, expected) => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", `import "acme-emails";\n${GUARDED}`);
+            write("node_modules/acme-emails/package.json", JSON.stringify({ dependencies, main: "./index.js", name: "acme-emails" }));
+            write("node_modules/acme-emails/index.js", "");
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it.each(["delete env.SEND_EMAIL;", "env.SEND_EMAIL = undefined;", "Object.assign(env, { SEND_EMAIL: undefined });"])(
+            "is needed when the app changes the binding through a name for the imported env (%s)",
+            async (change) => {
+                expect.assertions(1);
+
+                write("lunora/mail.ts", `${GUARDED}${change}\n`);
+
+                await expect(needsResend()).resolves.toBe(true);
+            },
+        );
+
+        it("reads the source config when the built copy is for another environment", async () => {
+            expect.assertions(2);
+
+            write("lunora/mail.ts", GUARDED);
+            write(".wrangler/deploy/config.json", JSON.stringify({ configPath: "../../dist/wrangler.json" }));
+            write("dist/wrangler.json", JSON.stringify({ definedEnvironments: ["production"], name: "app-production", targetEnvironment: "production" }));
+
+            await expect(needsResend()).resolves.toBe(false);
+            await expect(needsResend({ environment: "production" })).resolves.toBe(true);
+        });
+
+        it.each([
             ["is", "@/server/mail", true],
+            ["is", "@app/mail", true],
+            ["is", "$lib/mail", true],
             ["is not", "@/styles/app.css?url", false],
+            ["is not", "node:crypto", false],
+            ["is not", "$app/environment", false],
         ])("%s needed when a module imports %s through an alias no tsconfig maps", async (_label, specifier, expected) => {
             expect.assertions(1);
 

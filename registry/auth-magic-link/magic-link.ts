@@ -41,13 +41,14 @@
 import { isDevEnvironment } from "@lunora/auth";
 import { magicLink } from "@lunora/auth/plugins";
 import { createAuthEmails, createMailerFromEnv, negotiateLocale } from "@lunora/mail";
+import type { CloudflareBindings } from "#lunora/_generated/server.js";
 import { env as workerEnv } from "cloudflare:workers";
 
 /**
  * The Worker's own bindings. `SEND_EMAIL` is read here rather than off a passed `env`, so `lunora deploy` can tell that
  * mail goes through the binding and does not ask for `RESEND_API_KEY`.
  */
-const bindings = workerEnv as unknown as Record<string, unknown>;
+const bindings = workerEnv as CloudflareBindings;
 
 /** The env bindings this plugin reads. `MAIL_FROM` is the sender; the rest selects the transport. */
 export interface MagicLinkEnv {

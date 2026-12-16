@@ -29,13 +29,14 @@ import type { ShardNamespaceLike } from "lunorash/runtime";
 import { createShardClient } from "lunorash/runtime";
 
 import { internal } from "../_generated/internal.js";
+import type { CloudflareBindings } from "../_generated/server.js";
 import { INVITATION_EXPIRES_SECONDS } from "../seats.js";
 
 /**
  * The Worker's own bindings. `SEND_EMAIL` is read here rather than off a passed `env`, so `lunora deploy` can tell that
  * mail goes through the binding and does not ask for `RESEND_API_KEY`.
  */
-const bindings = workerEnv as unknown as Record<string, unknown>;
+const bindings = workerEnv as CloudflareBindings;
 
 /**
  * The Worker env bindings this module needs. Lunora generates a richer `Env`
