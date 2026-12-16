@@ -115,23 +115,41 @@ const refusedCommit = (
  */
 const REMOTE_DATA_FRAME_TIMEOUT_MS = 30_000;
 
+/** Aborts one frame after {@link REMOTE_DATA_FRAME_TIMEOUT_MS}: a timer rather than `AbortSignal.timeout`, whose clock a test cannot drive. */
+const frameDeadline = (): { clear: () => void; signal: AbortSignal } => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+        controller.abort(new Error(`no answer within ${String(REMOTE_DATA_FRAME_TIMEOUT_MS / 1000)}s`));
+    }, REMOTE_DATA_FRAME_TIMEOUT_MS);
+
+    return {
+        clear: () => {
+            clearTimeout(timer);
+        },
+        signal: controller.signal,
+    };
+};
+
+/** Why the proxy could not be reached: the deadline's own reason when it fired. */
+const proxyUnreachable = (environment: string, signal: AbortSignal, error: unknown): string => {
+    const reason = signal.aborted && signal.reason instanceof Error ? signal.reason : error;
+
+    return `the lunora dev proxy for ${environment} could not be reached: ${reason instanceof Error ? reason.message : String(reason)}`;
+};
+
 /** Post frames for `shardKey` to the session proxy. Never rejects (see {@link ReplicaTransport}). */
 const createRemoteDataTransport = (config: RemoteDataConfig, shardKey: string, fetchImpl: typeof fetch = fetch): RemoteDataTransport => {
     let failure: string | undefined;
 
     const send = async (frame: ReplicaFrame): Promise<unknown> => {
-        // A timer rather than `AbortSignal.timeout`, whose clock a test cannot drive.
-        const controller = new AbortController();
-        const timer = setTimeout(() => {
-            controller.abort(new Error(`no answer within ${String(REMOTE_DATA_FRAME_TIMEOUT_MS / 1000)}s`));
-        }, REMOTE_DATA_FRAME_TIMEOUT_MS);
+        const deadline = frameDeadline();
 
         try {
             const response = await fetchImpl(config.proxyUrl, {
                 body: JSON.stringify({ frame, shardKey }),
                 headers: { authorization: `Bearer ${config.key}`, "content-type": "application/json" },
                 method: "POST",
-                signal: controller.signal,
+                signal: deadline.signal,
             });
 
             if (!response.ok) {
@@ -153,21 +171,16 @@ const createRemoteDataTransport = (config: RemoteDataConfig, shardKey: string, f
 
             return body;
         } catch (error) {
-            const reason = controller.signal.aborted && controller.signal.reason instanceof Error ? controller.signal.reason : error;
-
-            failure = `the lunora dev proxy for ${config.environment} could not be reached: ${reason instanceof Error ? reason.message : String(reason)}`;
+            failure = proxyUnreachable(config.environment, deadline.signal, error);
 
             return undefined;
         } finally {
-            clearTimeout(timer);
+            deadline.clear();
         }
     };
 
     const commit = async (set: RemoteWriteSet): Promise<RemoteCommitAnswer> => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => {
-            controller.abort(new Error(`no answer within ${String(REMOTE_DATA_FRAME_TIMEOUT_MS / 1000)}s`));
-        }, REMOTE_DATA_FRAME_TIMEOUT_MS);
+        const deadline = frameDeadline();
 
         try {
             const response = await fetchImpl(config.proxyUrl, {
@@ -175,7 +188,7 @@ const createRemoteDataTransport = (config: RemoteDataConfig, shardKey: string, f
                 body: JSON.stringify({ frame: { set: encodeWire(set), type: "remote_write" }, shardKey }),
                 headers: { authorization: `Bearer ${config.key}`, "content-type": "application/json" },
                 method: "POST",
-                signal: controller.signal,
+                signal: deadline.signal,
             });
             const body = (await response.json().catch(() => undefined)) as
                 | { cursor?: unknown; error?: { code?: unknown; data?: unknown; message?: unknown } }
@@ -191,16 +204,9 @@ const createRemoteDataTransport = (config: RemoteDataConfig, shardKey: string, f
                 ? { committed: cursor, ...(replayed === true ? { replayed: { result } } : {}) }
                 : { error: new LunoraError("REMOTE_DATA_UNAVAILABLE", `the ${config.environment} shard answered a write without a changelog cursor`) };
         } catch (error) {
-            const reason = controller.signal.aborted && controller.signal.reason instanceof Error ? controller.signal.reason : error;
-
-            return {
-                error: new LunoraError(
-                    "REMOTE_DATA_UNAVAILABLE",
-                    `the lunora dev proxy for ${config.environment} could not be reached: ${reason instanceof Error ? reason.message : String(reason)}`,
-                ),
-            };
+            return { error: new LunoraError("REMOTE_DATA_UNAVAILABLE", proxyUnreachable(config.environment, deadline.signal, error)) };
         } finally {
-            clearTimeout(timer);
+            deadline.clear();
         }
     };
 

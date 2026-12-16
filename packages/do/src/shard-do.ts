@@ -12185,13 +12185,6 @@ abstract class ShardDO {
         return functionPath === ADMIN_FUNCTIONS.commitRemoteWrites ? this.serveRemoteWrites(args) : undefined;
     }
 
-    /**
-     * Serve `__lunora_admin__:commitRemoteWrites`: validate a `lunora dev --allow-remote-writes` mutation's write set
-     * against this shard's changelog and, if nothing it read or wrote changed since, replay its logical writes
-     * through this shard's own writer, so the triggers, validators, changelog and live queries are this deployment's.
-     * Validation and replay share one transaction under the writer gate. Every attempt is audited with the token that
-     * made it, a conflict included.
-     */
     private parseAuditedRemoteWriteSet(args: Record<string, unknown>): RemoteWriteSet {
         try {
             return parseRemoteWriteSet(args);
@@ -12210,6 +12203,13 @@ abstract class ShardDO {
         }
     }
 
+    /**
+     * Serve `__lunora_admin__:commitRemoteWrites`: validate a `lunora dev --allow-remote-writes` mutation's write set
+     * against this shard's changelog and, if nothing it read or wrote changed since, replay its logical writes
+     * through this shard's own writer, so the triggers, validators, changelog and live queries are this deployment's.
+     * Validation and replay share one transaction under the writer gate. Every attempt is audited with the token that
+     * made it, a conflict included.
+     */
     private async serveRemoteWrites(args: Record<string, unknown>): Promise<Response> {
         const owner = this.remoteWriteOwnerView();
 
