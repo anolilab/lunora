@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import type { ShardOrderRequest } from "../src/shard-order-streams";
 import { ShardOrderStreams } from "../src/shard-order-streams";
 
-const request = (overrides: Partial<Parameters<ShardOrderStreams["take"]>[0]> = {}) => {
-    return { clientId: "", defaultShard: "__root__", epoch: 0, shardKey: undefined, ...overrides };
+const request = (overrides: Partial<ShardOrderRequest> = {}): ShardOrderRequest => {
+    return { clientId: "", defaultShard: "__root__", epoch: 0, incarnation: "instance-1", shardKey: undefined, ...overrides };
 };
 
 describe("shard order streams", () => {
@@ -87,5 +88,47 @@ describe("shard order streams", () => {
         before.settle();
 
         expect(streams.take(request({ epoch: 1 }))).toMatchObject({ base: after.base, seq: 3 });
+    });
+
+    it("folds a counter taken under the shard's name before it was learned into the default's, and continues from it", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+
+        // Before the name is known, a call that names the default shard is on its own counter.
+        const before = [1, 2, 3].map(() => streams.take(request({ defaultShard: undefined, shardKey: "__root__" })));
+
+        expect(before.map((position) => position.seq)).toEqual([1, 2, 3]);
+
+        // The first call after the name is learned continues the same counter rather than restarting at 1.
+        expect(streams.take(request())).toMatchObject({ base: 1, seq: 4 });
+    });
+
+    it("keeps a folded counter's open positions in the base until they settle", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+        const first = streams.take(request({ defaultShard: undefined, shardKey: "__root__" }));
+
+        streams.take(request({ defaultShard: undefined, shardKey: "__root__" }));
+
+        const afterFold = streams.take(request());
+
+        expect(afterFold).toMatchObject({ base: 1, seq: 3 });
+
+        first.settle();
+
+        expect(streams.take(request())).toMatchObject({ base: 2, seq: 4 });
+    });
+
+    it("keeps separate counters for separate instances of one client id, so a reload is not held behind the last one", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+
+        streams.take(request({ incarnation: "old" }));
+        streams.take(request({ incarnation: "old" }));
+
+        expect(streams.take(request({ incarnation: "reloaded" }))).toMatchObject({ base: 1, seq: 1 });
     });
 });

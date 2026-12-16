@@ -914,6 +914,18 @@ class LunoraClient {
     /** Bumped each time an identity's optimistic layers are dropped, so a mutation can tell its user was signed out mid-update. */
     private identityRetirements = 0;
 
+    /**
+     * Counts the identity changes that retire the ordering streams: each one that `retirePreviousIdentity` handles,
+     * including a first sign-in on an anonymous session, which leaves `identityRetirements` where it was.
+     */
+    private orderEpoch = 0;
+
+    /**
+     * Names this client instance's ordering streams. A reload is a new instance and gets a new one, so its counter from 1
+     * is not held behind the position the last instance left on the shard's stream.
+     */
+    private readonly orderIncarnation = crypto.randomUUID();
+
     private readonly persistence: PersistenceAdapter | undefined;
 
     /** App/schema version stamped on persisted writes + cached reads; mismatches are purged. */
@@ -4240,6 +4252,9 @@ class LunoraClient {
      * left live. `true` when it evicted, which reconnects every socket cold.
      */
     private retirePreviousIdentity(previousIdentity: string | null, wasKnownNobody: boolean, previousToken: string | null, token: string | null): boolean {
+        // Every identity change reaches here except a same-credential relabel, so this is where the ordering streams move on.
+        this.orderEpoch += 1;
+
         const leaving = leavesSessionBehind(previousIdentity, wasKnownNobody, token);
 
         // Before the rejections below: each rolls back synchronously, and a
@@ -4889,9 +4904,10 @@ class LunoraClient {
 
         let commitCursor: number | undefined;
         const order = this.shardOrder.take({
-            clientId: options.replayClientId ?? "",
+            clientId: options.replayClientId ?? this.clientId,
             defaultShard: this.defaultShardKey,
-            epoch: this.identityRetirements,
+            epoch: this.orderEpoch,
+            incarnation: this.orderIncarnation,
             shardKey: options.shardKey,
         });
 
@@ -6605,6 +6621,7 @@ class LunoraClient {
         if (flags.clientOrder !== undefined) {
             headers["x-lunora-client-order"] = flags.clientOrder.seq.toString();
             headers["x-lunora-client-order-base"] = flags.clientOrder.base.toString();
+            headers["x-lunora-client-order-incarnation"] = this.orderIncarnation;
         }
 
         // Custom-mutator push protocol (server reads these in `classifyClientMutation`):

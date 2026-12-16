@@ -2596,6 +2596,23 @@ const queueNameOf = (batch: unknown): string => {
  */
 const executionContextByRequest = new WeakMap<Request, ExecutionContextLike>();
 
+/** The client's direct-mutation ordering headers, forwarded verbatim to the shard that holds the stream. */
+const CLIENT_ORDER_HEADERS = ["x-lunora-client-order", "x-lunora-client-order-base", "x-lunora-client-order-incarnation"] as const;
+
+const clientOrderHeadersOf = (request: Request): Record<string, string> => {
+    const forwarded: Record<string, string> = {};
+
+    for (const name of CLIENT_ORDER_HEADERS) {
+        const value = request.headers.get(name);
+
+        if (value) {
+            forwarded[name] = value;
+        }
+    }
+
+    return forwarded;
+};
+
 const resolveForwardContext = async (
     request: Request,
     env: unknown,
@@ -2627,8 +2644,6 @@ const resolveForwardContext = async (
     const clientSeq = request.headers.get("x-lunora-client-seq");
     // The position of a mutation in its client's stream to this shard, and the lowest position that client still has in
     // flight. Forwarded verbatim: the shard only ever orders the caller's own stream, and drops a stream it cannot read.
-    const clientOrder = request.headers.get("x-lunora-client-order");
-    const clientOrderBase = request.headers.get("x-lunora-client-order-base");
     // The caller's CDC baseline — the changelog cursor its view of the data was at
     // when it composed this write. Forwarded verbatim, and safe to: a
     // `.dropStalePatches()` table only ever uses it to DISCARD the caller's own
@@ -2660,13 +2675,7 @@ const resolveForwardContext = async (
         headers["x-lunora-client-seq"] = clientSeq;
     }
 
-    if (clientOrder) {
-        headers["x-lunora-client-order"] = clientOrder;
-    }
-
-    if (clientOrderBase) {
-        headers["x-lunora-client-order-base"] = clientOrderBase;
-    }
+    Object.assign(headers, clientOrderHeadersOf(request));
 
     if (baseSeq) {
         headers["x-lunora-base-seq"] = baseSeq;

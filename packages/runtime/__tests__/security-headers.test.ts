@@ -458,6 +458,28 @@ describe("handleCorsPreflight", () => {
         expect(allowHeaders).toContain("content-type");
     });
 
+    it("admits the order headers a cross-origin direct mutation sends, or the browser blocks the mutation at preflight", () => {
+        expect.hasAssertions();
+
+        const response = handleCorsPreflight(
+            httpsRequest({
+                method: "OPTIONS",
+                headers: {
+                    origin: "https://app.example.com",
+                    "access-control-request-method": "POST",
+                    "access-control-request-headers": "x-lunora-client-order, x-lunora-client-order-base, x-lunora-client-order-incarnation, content-type",
+                },
+            }),
+            cors,
+        );
+
+        const allowHeaders = (response?.headers.get("access-control-allow-headers") ?? "").toLowerCase();
+
+        expect(allowHeaders).toContain("x-lunora-client-order-incarnation");
+        expect(allowHeaders).toContain("x-lunora-client-order-base");
+        expect(allowHeaders).toContain("x-lunora-client-order,");
+    });
+
     it("ignores non-preflight OPTIONS and disabled CORS", () => {
         expect.hasAssertions();
 

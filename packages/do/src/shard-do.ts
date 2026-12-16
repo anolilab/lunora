@@ -8583,7 +8583,10 @@ abstract class ShardDO {
         // The identity is the one the worker verified; it strips any copy the caller sent.
         const user = decodeUserIdHeader(request.headers.get("x-lunora-userid")) ?? "";
 
-        return this.clientOrder.admit(`${user}\u0000${clientId}`, seq, lowestInFlight);
+        // The instance names the stream, so a reload's counter from 1 is not held behind the last instance's position.
+        const incarnation = request.headers.get("x-lunora-client-order-incarnation") ?? "";
+
+        return this.clientOrder.admit(`${user}\u0000${clientId}\u0000${incarnation}`, seq, lowestInFlight);
     }
 
     // eslint-disable-next-line sonarjs/cognitive-complexity -- the DO's central request router; the branching IS the route table, and splitting the request lifecycle across helpers would hurt readability more than the score costs

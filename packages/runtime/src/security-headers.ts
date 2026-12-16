@@ -130,6 +130,10 @@ const DEFAULT_CORS_HEADERS = [
     "Last-Event-ID",
     "X-D1-Bookmark",
     "X-Lunora-Client-Id",
+    // A direct mutation's position in its client's ordering stream; sent cross-origin like the client id.
+    "X-Lunora-Client-Order",
+    "X-Lunora-Client-Order-Base",
+    "X-Lunora-Client-Order-Incarnation",
     "X-Lunora-Client-Seq",
     // Sent on replayed offline writes under a cookie session; see
     // `assertExpectedSubject` in `create-worker.ts`.
