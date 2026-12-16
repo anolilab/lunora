@@ -61,6 +61,33 @@ describe("probeHealth", () => {
         expect(fetchImpl).toHaveBeenCalledTimes(3);
     });
 
+    it("starts no attempt past the deadline, however many the budget still allows", async () => {
+        expect.assertions(2);
+
+        let clock = 0;
+        // Each request takes 3s of a 10s deadline, so with 2s delays only two fit.
+        const fetchImpl = vi.fn<HealthFetch>(async () => {
+            clock += 3000;
+
+            return { headers: new Headers(), ok: false, status: 503 };
+        });
+
+        const result = await probeHealth({
+            attempts: 5,
+            baseUrl: "https://app.workers.dev",
+            deadlineMs: 10_000,
+            delayMs: 2000,
+            fetchImpl,
+            now: () => clock,
+            sleep: async (ms) => {
+                clock += ms;
+            },
+        });
+
+        expect(result.error).toContain("returned HTTP 503");
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
     it("falls back to the next path when the first 404s (an older deployment has no readiness gate)", async () => {
         expect.assertions(3);
 

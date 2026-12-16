@@ -135,6 +135,7 @@ interface DeployCommandOptions {
     format?: OutputFormat;
     frameworkBuild?: boolean;
     healthCheck?: boolean;
+    healthCheckTimeout?: number;
     healthFetch?: HealthFetch;
     healthSleep?: (ms: number) => Promise<void>;
     image?: string;

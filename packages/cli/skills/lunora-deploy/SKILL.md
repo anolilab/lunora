@@ -13,6 +13,13 @@ Local development is `lunora dev` (see `lunora-quickstart`). If the deploy is
 blocked by a breaking schema change, stage it with `lunora-migration-helper`
 first.
 
+First deploy to a new Cloudflare account: check the prerequisites first
+(workers.dev subdomain, R2 enabled, token rights, sending domain) at
+https://lunora.sh/docs/deployment#first-deploy-to-a-new-account. A missing
+workers.dev subdomain stops `lunora deploy` (dry runs too) and fails `lunora doctor`,
+even with `workers_dev` off. The registered name is public: ask the user for it, never
+derive it from the account name or an email address.
+
 ## What `lunora deploy` does
 
 In order, stopping at the first failure:
@@ -52,8 +59,10 @@ In order, stopping at the first failure:
 8. **Services, then `wrangler deploy`** — services declared in
    `lunora.config` deploy first (`--skip-services` to skip), then the app.
 9. **After a successful deploy** — records the URL as the project link
-   (`lunora link`), optionally runs `--migrate` and `--health-check`, and only
-   then re-blesses the schema baseline.
+   (`lunora link`) and re-blesses the schema baseline, then runs `--health-check`,
+   then `--migrate`. With `--migrate` the baseline waits for the migrations. A failed
+   health check exits 8 with the new version live: probe again with
+   `lunora verify --health-url <url>` instead of redeploying.
 
 `lunora prepare` runs steps 1–6 without deploying (useful in CI), but it takes
 no `--env`, so it validates the top-level config only. `lunora verify` runs
@@ -62,14 +71,15 @@ take `--env`.
 
 Flags worth knowing:
 
-| Flag                   | Effect                                                                          |
-| ---------------------- | ------------------------------------------------------------------------------- |
-| `--env <name>`         | Deploy a wrangler environment; checks read that env's (non-inherited) bindings. |
-| `--dry-run`            | Run every gate and bundle without publishing; `wrangler.jsonc` edits roll back. |
-| `--health-check`       | Probe `/_lunora/health/ready` on the new version; fail if it never answers.     |
-| `--prebuilt`           | Skip codegen and the drift gate when `lunora prepare` already ran in this job.  |
-| `--migrate`            | Run every declared data migration (`up` is idempotent) against the live worker. |
-| `--allow-schema-drift` | Deploy despite blocked drift; checks nothing, the baseline is not advanced.     |
+| Flag                         | Effect                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------- |
+| `--env <name>`               | Deploy a wrangler environment; checks read that env's (non-inherited) bindings. |
+| `--dry-run`                  | Run every gate and bundle without publishing; `wrangler.jsonc` edits roll back. |
+| `--health-check`             | Probe `/_lunora/health/ready` on the new version; fail if it never answers.     |
+| `--health-check-timeout <s>` | How long that probe waits (default 10s; 120s for a custom domain).              |
+| `--prebuilt`                 | Skip codegen and the drift gate when `lunora prepare` already ran in this job.  |
+| `--migrate`                  | Run every declared data migration (`up` is idempotent) against the live worker. |
+| `--allow-schema-drift`       | Deploy despite blocked drift; checks nothing, the baseline is not advanced.     |
 
 `--migrate` is checked before wrangler runs, so a missing requirement aborts the
 whole deploy:

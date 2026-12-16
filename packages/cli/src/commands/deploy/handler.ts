@@ -67,9 +67,11 @@ import snapshotWranglerConfig from "../../util/wrangler-snapshot";
 import { validateWrangler } from "../../util/wrangler-validator";
 import { clientBuildRefusal, clientBuildRuns, pluginBuildRuns, runClientBuild } from "../build/framework-build";
 import type { ExportTarget } from "../data-transfer/export-rows";
+import accountPreflightError from "./account-preflight";
 import type { PreDeployCommand } from "./checks";
 import { checkD1Placeholder, resolveComposedWorkerEntry, runOpenShardGate, runPreDeployChecks, validateMigrateDeployPreflight } from "./checks";
 import applySuppliedD1Ids from "./d1-ids";
+import { healthCheckTimeoutError } from "./health-check";
 import { generatedConfigPath, hasHyperdrivePlaceholder, provisionDeployHyperdrive } from "./hyperdrive";
 import type { DeployOptions } from "./index";
 import { buildNodeContainer, readNodeDeployProject } from "./node-container";
@@ -1736,6 +1738,7 @@ const CONTAINER_REFUSED_FLAGS: ReadonlyArray<[keyof DeployCommandOptions, string
     // it could use. `--no-framework-build` (false) asks for what it already does and passes.
     ["frameworkBuild", "--framework-build"],
     ["healthCheck", "--health-check"],
+    ["healthCheckTimeout", "--health-check-timeout"],
     ["migrate", "--migrate"],
     ["migrateAllowDestructive", "--migrate-allow-destructive"],
     ["migrateToken", "--migrate-token"],
@@ -1942,12 +1945,26 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
         return { code: EXIT_CODE.USAGE, descriptor: undefined, error: message, validation: NO_VALIDATION };
     }
 
+    const timeoutError = healthCheckTimeoutError(options);
+
+    if (timeoutError !== undefined) {
+        logger.error(timeoutError);
+
+        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: timeoutError, validation: NO_VALIDATION };
+    }
+
     // A refused deploy must not rewrite the project, and the client build rewrites `_generated/*` and `dist/`, so the refusals
     // that need no writes run before it.
     const preflight = preflightDeploy(options, options.commandName ?? "deploy", true);
 
     if (preflight.kind === "refused") {
         return { code: preflight.code ?? EXIT_CODE.USAGE, descriptor: undefined, error: preflight.error, validation: preflight.validation };
+    }
+
+    const accountError = await accountPreflightError(options, projectRoot, preflight.target);
+
+    if (accountError !== undefined) {
+        return { code: EXIT_CODE.FAILURE, descriptor: undefined, error: accountError, validation: NO_VALIDATION };
     }
 
     // The client build comes first: wrangler bundles whatever it finds on disk, so
@@ -2033,6 +2050,7 @@ const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, Depl
         env: environment,
         format,
         healthCheck: options.healthCheck === true,
+        healthCheckTimeout: options.healthCheckTimeout,
         image: options.image,
         logger,
         migrate: options.migrate === true,

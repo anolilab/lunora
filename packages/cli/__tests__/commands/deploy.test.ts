@@ -2984,6 +2984,228 @@ export const backfillNames = defineMigration({
             });
         });
 
+        describe("--health-check on a custom domain", () => {
+            const CUSTOM_DOMAIN_WRANGLER = VALID_WRANGLER.replace(
+                `"name": "lunora-app",`,
+                `"name": "lunora-app",\n    "workers_dev": false,\n    "routes": [{ "pattern": "app.example.com", "custom_domain": true }],`,
+            );
+            /** Wrangler's output for it: the domain has no scheme, and the only URL is a docs link. */
+            const CUSTOM_DOMAIN_OUTPUT =
+                "warning: see https://developers.cloudflare.com/workers/\nDeployed lunora-app triggers (4.18 sec)\n  app.example.com (custom domain)\n";
+
+            const answering = (ok: boolean) =>
+                vi.fn<HealthFetch>(async () => {
+                    return { headers: new Headers(), ok, status: ok ? 200 : 503 };
+                });
+
+            const readBaseline = (): string => readFileSync(join(workdir, "lunora", ".lunora-schema.json"), "utf8");
+
+            const deployCustomDomain = async (healthFetch: HealthFetch, options: Partial<Parameters<typeof runDeployCommand>[0]> = {}) => {
+                writeFileSync(join(workdir, "wrangler.jsonc"), CUSTOM_DOMAIN_WRANGLER, "utf8");
+
+                const { calls, spawner } = deployingSpawner(CUSTOM_DOMAIN_OUTPUT);
+                const recorded = silentLogger();
+                const delays: number[] = [];
+                const result = await runDeployCommand({
+                    cwd: workdir,
+                    healthCheck: true,
+                    healthFetch,
+                    healthSleep: async (ms) => {
+                        delays.push(ms);
+                    },
+                    logger: recorded.logger,
+                    secretLister: noRemoteSecrets,
+                    spawner,
+                    ...options,
+                });
+
+                return { ...recorded, calls, delays, result };
+            };
+
+            /** Deploy once for a baseline (codegen writes the first one itself), then add a column only a re-bless records. */
+            const driftSchema = async (): Promise<void> => {
+                await deployCustomDomain(answering(true));
+
+                const schemaPath = join(workdir, "lunora", "schema.ts");
+
+                writeFileSync(
+                    schemaPath,
+                    readFileSync(schemaPath, "utf8").replace(
+                        "title: v.optional(v.string()),",
+                        "title: v.optional(v.string()),\n        subtitle: v.optional(v.string()),",
+                    ),
+                    "utf8",
+                );
+                rmSync(join(workdir, ".lunora"), { force: true, recursive: true });
+            };
+
+            it("probes, links and reports the configured domain, not a URL from the output", async () => {
+                expect.assertions(5);
+
+                const healthFetch = answering(true);
+                const { infos, result } = await deployCustomDomain(healthFetch);
+                const link = JSON.parse(readFileSync(join(workdir, ".lunora", "project.json"), "utf8")) as { workerUrl?: string };
+
+                expect(result.code).toBe(0);
+                expect(healthFetch.mock.calls.map(([url]) => url)).toStrictEqual(["https://app.example.com/_lunora/health/ready"]);
+                expect(result.deployment?.url).toBe("https://app.example.com");
+                expect(link.workerUrl).toBe("https://app.example.com");
+                expect(infos).toContain("  url:     https://app.example.com");
+            });
+
+            it("waits longer by default than for a workers.dev URL, and as long as --health-check-timeout says", async () => {
+                expect.assertions(4);
+
+                const byDefault = await deployCustomDomain(answering(false));
+                const chosen = await deployCustomDomain(answering(false), { healthCheckTimeout: 30 });
+
+                expect(byDefault.delays).toHaveLength(59);
+                expect(byDefault.errors.join("\n")).toContain("did not answer within 120s");
+                expect(chosen.delays).toHaveLength(14);
+                expect(chosen.errors.join("\n")).toContain("did not answer within 30s");
+            });
+
+            it.each([
+                ["zero", { healthCheckTimeout: 0 }, "must be a positive number"],
+                ["not a number", { healthCheckTimeout: Number.NaN }, "must be a positive number"],
+                ["given without --health-check", { healthCheck: false, healthCheckTimeout: 30 }, "needs --health-check"],
+            ])("refuses a timeout that is %s before anything runs", async (_label, options, reason) => {
+                expect.assertions(3);
+
+                const { calls, result } = await deployCustomDomain(answering(true), options);
+
+                expect(result.code).toBe(EXIT_CODE.USAGE);
+                expect(result.error).toContain(reason);
+                expect(calls).toHaveLength(0);
+            });
+
+            it("records the deploy before the probe, so a failed probe leaves only the probe failed", async () => {
+                expect.assertions(4);
+
+                await driftSchema();
+
+                expect(readBaseline()).not.toContain("subtitle");
+
+                const { result } = await deployCustomDomain(answering(false));
+
+                expect(result.code).toBe(EXIT_CODE.UNAVAILABLE);
+                expect(readBaseline()).toContain("subtitle");
+                expect(existsSync(join(workdir, ".lunora", "project.json"))).toBe(true);
+            });
+
+            it("keeps the baseline back when --migrate never ran because the probe failed", async () => {
+                expect.assertions(3);
+
+                await driftSchema();
+
+                const fetchImpl = vi.fn<StreamingFetchLike>();
+                const { result } = await deployCustomDomain(answering(false), {
+                    fetchImpl,
+                    migrate: true,
+                    migrateToken: "token",
+                    migrateUrl: "https://app.example.com",
+                    migrateYes: true,
+                });
+
+                expect(result.code).toBe(EXIT_CODE.UNAVAILABLE);
+                expect(readBaseline()).not.toContain("subtitle");
+                expect(fetchImpl.mock.calls.filter(([url]) => url.includes("migrate"))).toHaveLength(0);
+            });
+        });
+
+        describe("workers.dev subdomain preflight", () => {
+            afterEach(() => {
+                vi.unstubAllEnvs();
+                vi.unstubAllGlobals();
+            });
+
+            const deployTo = async (
+                answer: () => Promise<Response>,
+                options: Partial<Parameters<typeof runDeployCommand>[0]> = {},
+                config: string = VALID_WRANGLER,
+            ) => {
+                writeFileSync(join(workdir, "wrangler.jsonc"), config, "utf8");
+
+                const fetchStub = vi.fn<typeof globalThis.fetch>(answer);
+
+                vi.stubEnv("CLOUDFLARE_API_TOKEN", "secret-token-value");
+                vi.stubGlobal("fetch", fetchStub);
+
+                const { calls, spawner } = deployingSpawner();
+                const recorded = silentLogger();
+
+                vi.mocked(runCodegen).mockClear();
+
+                const result = await runDeployCommand({ cwd: workdir, logger: recorded.logger, secretLister: noRemoteSecrets, spawner, ...options });
+                const asked = fetchStub.mock.calls.map(([url]) => url as string).filter((url) => url.endsWith("/workers/subdomain"));
+
+                return { ...recorded, asked, calls, result };
+            };
+
+            const missing = async (): Promise<Response> =>
+                Response.json({ errors: [{ code: 10_007, message: "no subdomain" }], result: null, success: false }, { status: 404 });
+
+            it.each([
+                ["a deploy", false],
+                ["a dry run", true],
+            ])("stops %s to an account without one before codegen or wrangler runs", async (_label, dryRun) => {
+                expect.assertions(5);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+
+                const { calls, errors, result } = await deployTo(missing, { dryRun });
+
+                expect(result.code).toBe(EXIT_CODE.FAILURE);
+                expect(result.error).toContain("has no workers.dev subdomain");
+                expect(errors.join("\n")).toContain("/accounts/acc/workers/subdomain");
+                expect(calls).toHaveLength(0);
+                expect(runCodegen).not.toHaveBeenCalled();
+            });
+
+            it("asks the account of the deployed environment", async () => {
+                expect.assertions(1);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
+
+                const config = validWranglerWithEnv("staging").replace(`"staging": {`, `"staging": {\n            "account_id": "staging-acc",`);
+                const { asked } = await deployTo(missing, { env: "staging" }, config);
+
+                expect(asked).toStrictEqual(["https://api.cloudflare.com/client/v4/accounts/staging-acc/workers/subdomain"]);
+            });
+
+            it.each([
+                ["a refused token", async () => Response.json({ errors: [{ code: 10_000 }], success: false }, { status: 403 }), "HTTP 403"],
+                [
+                    "a network failure",
+                    async () => {
+                        throw new TypeError("fetch failed");
+                    },
+                    "fetch failed",
+                ],
+            ])("deploys anyway on %s, saying it was not checked", async (_label, answer: () => Promise<Response>, reason) => {
+                expect.assertions(3);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+
+                const { calls, infos, result } = await deployTo(answer);
+
+                expect(result.code).toBe(0);
+                expect(calls).toHaveLength(1);
+                expect(infos.find((line) => line.includes("subdomain was not checked"))).toContain(reason);
+            });
+
+            it("asks nothing for a --temporary deploy, whose account wrangler makes", async () => {
+                expect.assertions(2);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+
+                const { asked, result } = await deployTo(missing, { temporary: true });
+
+                expect(result.code).toBe(0);
+                expect(asked).toHaveLength(0);
+            });
+        });
+
         describe("missing-secret gate", () => {
             it("mints a missing secret, records it in .dev.vars, and never logs the value", async () => {
                 expect.assertions(6);

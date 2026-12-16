@@ -62,6 +62,7 @@ lunora deploy [--env <name>]            # codegen, validate wrangler, then wrang
               [--prebuilt] [--dry-run]  #   --dry-run validates + bundles, never publishes
               [--temporary]             #   --temporary deploys with no account (~60min, then claim)
               [--health-check]          #   --health-check probes /_lunora/health/ready after deploying
+              [--health-check-timeout n] #  seconds to wait (default 10, custom domain 120)
 lunora alchemy init [--resources-only]  # write an Alchemy 2 program (alchemy.run.ts) from wrangler.jsonc
                [--out <file>] [--force]
 lunora preview deploy <name>            # isolated copy: own Worker, Durable Objects, D1, KV, R2
@@ -483,6 +484,9 @@ prose is not. New codes are added over time; treat an unknown one as advisory.
 | `version-counter-spread`           | info  | Same-channel `@lunora/*` pre-release counters differ (normal, worth noting).                                                 |
 | `version-skew-channels`            | warn  | `@lunora/*` packages mix release channels (stable + alpha).                                                                  |
 | `version-skew-cores`               | warn  | `@lunora/*` packages span different `major.minor.patch` versions.                                                            |
+| `workers-subdomain-missing`        | fail  | The Cloudflare account has no workers.dev subdomain, so every Worker upload to it fails.                                  |
+| `workers-subdomain-ok`             | pass  | The Cloudflare account has a workers.dev subdomain.                                                                       |
+| `workers-subdomain-unchecked`      | info  | No token / account id, or the API refused or did not answer, so the subdomain was not looked up.                          |
 | `wrangler-advisory`                | warn  | A wrangler.jsonc warning no more specific check claimed.                                                                     |
 | `wrangler-class-unexported`        | fail  | A `durable_objects` / `workflows` `class_name` is not exported by the worker entry.                                          |
 | `wrangler-invalid`                 | fail  | A wrangler.jsonc validation error no more specific check claimed.                                                            |
@@ -812,6 +816,13 @@ authenticated, so drop `--temporary` once you've signed in.)
 `--dry-run` runs the full pre-deploy pipeline (codegen, the schema-drift gate,
 `wrangler.jsonc` validation, and the wrangler bundle) without publishing.
 
+Before it builds anything, a Cloudflare deploy (and a dry run) asks the API whether the
+account has a workers.dev subdomain, and stops with the fix when it has none: Cloudflare
+refuses the upload otherwise, even with `workers_dev` off. Without `CLOUDFLARE_API_TOKEN`
+and an account id, or when the API refuses or does not answer, it says the subdomain was
+not checked and goes on. See [First deploy to a new
+account](/docs/deployment#first-deploy-to-a-new-account).
+
 A `lunora.config` that declares services deploys them first, then the app; pass
 `--skip-services` to deploy only the app. `--root <dir>` deploys a project other
 than the working directory (`lunora build` takes it too); a Vite or Rspack plugin
@@ -821,7 +832,10 @@ target any shard, so deploy refuses until shards are gated with `authorizeShard`
 `--allow-open-shards` deploys anyway and logs a warning.
 
 A successful deploy auto-writes `.lunora/project.json` (see `lunora link`) from
-the deployed URL, so follow-up commands don't need `--url`. Every real deploy
+the deployed URL, so follow-up commands don't need `--url`. That URL is the deployed
+environment's first `custom_domain` route, else its first whole-host route
+(`app.example.com/*`), else the workers.dev URL wrangler printed. The deploy summary,
+`deployment.url` and `--health-check` use the same one. Every real deploy
 re-checks it: if the URL you just published to disagrees with the recorded one
 (a custom domain added, the worker renamed), the deploy **warns and keeps the
 recorded value** rather than rewriting an explicit `lunora link`. Run
@@ -851,17 +865,21 @@ blocks: nothing `lunora deploy` runs reads the file.
 
 After a live deploy, probe the new version's health route
 (`/_lunora/health/ready`, falling back to `/_lunora/health` on deployments
-without a readiness gate) and fail the command when it never answers. Five
-attempts, two seconds apart. A fresh version takes a moment to propagate, and a
-fixed ceiling is what a CI timeout can be set against.
+without a readiness gate) and fail the command when it never answers. It asks every
+two seconds for up to 10 seconds, or up to 120 when the deployed URL is a custom
+domain, because Cloudflare has to create the DNS record and certificate of a new one
+first. `--health-check-timeout <seconds>` sets another limit. The limit covers the
+whole check, slow requests included, so a CI timeout can be set against it.
 
 It is opt-in on purpose: a worker whose health route is admin-gated or
 unreachable from the runner must still be deployable, and a default-on network
 step would turn a good deploy into a red build for an unrelated reason.
 
-A red probe exits non-zero and says which half failed: the deploy succeeded,
-the probe did not. The probe runs **before** `--migrate`, so a worker that can't
-serve is never migrated.
+A red probe exits `8` and says which half failed: the deploy succeeded, the probe
+did not. The link, the architecture record and the schema baseline are written
+**before** the probe, since the new version is live either way. The probe runs
+**before** `--migrate`, so a worker that can't serve is never migrated; with
+`--migrate` the schema baseline advances only once the migrations have succeeded.
 
 For a host behind Cloudflare Access, set `CF_ACCESS_CLIENT_ID` and
 `CF_ACCESS_CLIENT_SECRET` to a service token that a Service Auth policy on the
@@ -962,7 +980,7 @@ Refused before codegen writes anything:
   advice.
 - **Flags with nothing to act on:** `--env`, `--migrate` and its
   `--migrate-url`, `--migrate-token`, `--migrate-yes` and
-  `--migrate-allow-destructive`, `--health-check`, `--preview`, `--temporary`,
+  `--migrate-allow-destructive`, `--health-check`, `--health-check-timeout`, `--preview`, `--temporary`,
   `--emit-bindings`, and `--prebuilt`, since `lunora build` and `lunora prepare`
   never generate for this target.
 - **A malformed `secrets`**: anything but `{ "required": [...] }` listing

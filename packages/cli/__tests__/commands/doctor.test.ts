@@ -1926,6 +1926,49 @@ describe("runDoctor", () => {
         });
     });
 
+    describe("workers.dev subdomain", () => {
+        const subdomainFindings = async (wrangler: Record<string, unknown>, environment: Record<string, string>, fetchImpl: typeof globalThis.fetch) => {
+            seed(workdir, JSON.stringify({ ...(JSON.parse(CLEAN_WRANGLER) as object), ...wrangler }));
+
+            const { findings } = await runDoctor({ cwd: workdir, environment, fetch: fetchImpl, logger: makeLogger().logger });
+
+            return findings.filter((finding) => finding.code.startsWith("workers-subdomain"));
+        };
+
+        it("fails only the account that has none, and gives the fix", async () => {
+            expect.assertions(1);
+
+            const fetchImpl = vi.fn<typeof globalThis.fetch>(async (url) =>
+                (url as string).includes("/accounts/staging-acc/")
+                    ? Response.json({ errors: [{ code: 10_007, message: "no subdomain" }], success: false }, { status: 404 })
+                    : Response.json({ result: { subdomain: "acme" }, success: true }),
+            );
+
+            await expect(
+                subdomainFindings({ account_id: "top-acc", env: { staging: { account_id: "staging-acc" } } }, { CLOUDFLARE_API_TOKEN: "token" }, fetchImpl),
+            ).resolves.toMatchObject([
+                { code: "workers-subdomain-ok", level: "pass" },
+                {
+                    code: "workers-subdomain-missing",
+                    fix: expect.stringContaining("/accounts/staging-acc/workers/subdomain") as string,
+                    level: "fail",
+                    message: expect.stringContaining("account staging-acc:") as string,
+                },
+            ]);
+        });
+
+        it("says it did not check without credentials, and does not fail", async () => {
+            expect.assertions(2);
+
+            const fetchImpl = vi.fn<typeof globalThis.fetch>();
+
+            await expect(subdomainFindings({}, {}, fetchImpl)).resolves.toMatchObject([
+                { code: "workers-subdomain-unchecked", level: "info", message: expect.stringContaining("CLOUDFLARE_API_TOKEN is not set") as string },
+            ]);
+            expect(fetchImpl).not.toHaveBeenCalled();
+        });
+    });
+
     describe("durable object class budget", () => {
         /** A Cloudflare namespaces response reporting `total` classes on the account. */
         const namespacesApi = (total: number): typeof globalThis.fetch =>
