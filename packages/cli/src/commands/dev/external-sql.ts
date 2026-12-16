@@ -114,8 +114,24 @@ const recordSessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptio
     let blind = false;
     // Read once: wrangler loads its `.env` files when it starts, and a config reload does not read them again.
     const dotenv = wranglerDotenv(cwd);
+    // Every binding recorded so far. wrangler swaps in the edited bindings once its reload finishes, which this process
+    // cannot see, so a reading that drops one withdraws the record for good rather than vouch for a reload under way.
+    const reached = new Set<string>();
+    let narrowed = false;
     const record = (): void => {
-        const externalSql = blind ? undefined : sessionExternalSql(plan, options, cwd, target, dotenv);
+        const reading = blind || narrowed ? undefined : sessionExternalSql(plan, options, cwd, target, dotenv);
+
+        if (reading !== undefined && [...reached].some((label) => !reading.includes(label))) {
+            narrowed = true;
+            logger.warn("dev: the wrangler config no longer reaches a database it did; restart lunora dev before lunora pull");
+        }
+
+        const externalSql = narrowed ? undefined : reading;
+
+        for (const label of externalSql ?? []) {
+            reached.add(label);
+        }
+
         // The config {@link sessionExternalSql} classified: with no `--config`, the one wrangler finds from here up.
         const configPath = configArgs(plan.wrangler.args)[0] ?? wranglerDefaultConfig(cwd);
         const environment = activeWranglerEnvironment();

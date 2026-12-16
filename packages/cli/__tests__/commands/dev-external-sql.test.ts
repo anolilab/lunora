@@ -202,6 +202,27 @@ describe("sessionExternalSql", () => {
         expect(readDevServerState(cwd)?.externalSql).toStrictEqual(["DB (D1)"]);
     });
 
+    it("withdraws the record for good when an edit drops a remote binding, since wrangler may still be reloading", () => {
+        expect.assertions(3);
+
+        const config = join(cwd, "local.jsonc");
+
+        writeFileSync(config, JSON.stringify({ d1_databases: [{ binding: "DB", remote: true }] }), "utf8");
+        writeDevServerState(cwd, { mode: "cli", pid: process.pid, url: "http://localhost:8787" });
+        recordSessionExternalSql(plan({}, ["dev", "--config", config]), options(), cwd, "cloudflare", options().logger);
+
+        expect(readDevServerState(cwd)?.externalSql).toStrictEqual(["DB (D1)"]);
+
+        writeFileSync(config, JSON.stringify({ d1_databases: [{ binding: "DB" }] }), "utf8");
+        watched.get(cwd)?.listener("change", "local.jsonc");
+
+        expect(readDevServerState(cwd)?.externalSql).toBeUndefined();
+
+        watched.get(cwd)?.listener("change", "local.jsonc");
+
+        expect(readDevServerState(cwd)?.externalSql).toBeUndefined();
+    });
+
     it("with no --config, records again when a wrangler config is created where wrangler looks for one", () => {
         expect.assertions(2);
 
