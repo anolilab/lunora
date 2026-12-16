@@ -1957,7 +1957,10 @@ local worker as `lunora import --mode replace`. That decides what you get:
   one with `--tables` to copy it anyway. A snapshot that holds rows of any table
   or section `pull` did not ask for is refused before anything is written.
 - **Each pulled table ends up holding exactly the snapshot's rows**; a table with
-  no rows in the snapshot is emptied. Run `lunora reset` first to clear the
+  no rows in the snapshot is emptied when the deployed worker has it. One its
+  schema lacks (a table not deployed yet), or any table with no rows when the
+  worker is too old to say which tables it has, keeps its local rows, and
+  `pull` names it. Run `lunora reset` first to clear the
   tables the pull leaves out too. Replacing local rows asks first; without a TTY it needs `--yes`. One
   `pull` runs per project at a time; a second is refused while the first runs.
 - **Only into a session whose SQL is on this machine.** `.global()` tables are
@@ -1989,9 +1992,7 @@ run ends. Afterwards `lunora dev` prints which environments the local data came
 from and when, until `lunora reset` clears it: every source a pull has written
 stays listed (a `--tables` pull leaves the other tables as they were), and a
 pull that failed or was interrupted part-way is marked incomplete, naming its tables,
-until a later pull from that source replaces them. A pulled table the source holds
-no rows of is emptied locally, as `--mode replace` deletes any other row the
-snapshot lacks. `reset` clears
+until a later pull from that source replaces them. `reset` clears
 the embedded Hyperdrive database with the rest of `.wrangler/state`, but not a
 database of your own that a Hyperdrive binding points at: it says so, and the
 pulled `.global()` rows there are yours to clear.

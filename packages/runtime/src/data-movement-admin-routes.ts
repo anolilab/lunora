@@ -245,6 +245,9 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         // worker memory scales with the total shard-local row count — the
         // streaming only keeps the *response* from being buffered.
         const tableRows = await prepareExportRows(forwardedHeaders, body.tables);
+        // A named table outside the schema is skipped, not refused; the frame says which ones were covered.
+        const known = knownTables();
+        const covered = known.length === 0 ? undefined : (body.tables ?? known).filter((table) => known.includes(table));
         const sections = exportSectionRows(requestedSections);
         const rows = (async function* ordered(): AsyncGenerator<ExportRow> {
             // The header, when any section is present, is the file's first line.
@@ -272,7 +275,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
 
                     if (next.done) {
                         // Only a stream that read every row reaches here; an errored one never gets its end marker.
-                        controller.enqueue(NDJSON_ENCODER.encode(exportEndLine(written)));
+                        controller.enqueue(NDJSON_ENCODER.encode(exportEndLine(written, covered)));
                         controller.close();
                     } else {
                         written += 1;

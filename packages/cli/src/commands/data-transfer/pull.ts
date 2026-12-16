@@ -24,6 +24,7 @@ import { isDevServerReady, readLiveDevServerState } from "@lunora/config/cli";
 import { join } from "@visulima/path";
 import { Project } from "ts-morph";
 
+import { exportEndTables } from "../../../../../shared/export-end";
 import { isLoopbackTarget, readDevVariablesToken, resolveAdminBearer } from "../../util/admin-token";
 import { normalizeAdminBaseUrl, resolveAdminBaseUrl } from "../../util/admin-url";
 import { acquirePidLock } from "../../util/checkout-lock";
@@ -260,14 +261,17 @@ const parseRecord = (line: string): { table?: unknown } | undefined => {
 };
 
 /**
- * What the snapshot holds that pull did not ask for: the first table outside the request, or a reserved section
- * (`$kv`, `$auth`). The export request names its tables and no section, but the replace import trusts whatever the
- * file holds, so a deployed worker that ignores the request (an older version, say) must not get to overwrite or prune
- * any other table. A line that is not a record is named by its number, as the importer would.
+ * Reads the snapshot. `unrequested` is what it holds that pull did not ask for: the first table outside the request,
+ * or a reserved section (`$kv`, `$auth`). The export request names its tables and no section, but the replace import
+ * trusts whatever the file holds, so a deployed worker that ignores the request (an older version, say) must not get
+ * to overwrite or prune any other table. A line that is not a record is named by its number, as the importer would.
+ * `covered` is the tables the end frame says the source's schema has; `withRows` those the snapshot has rows of.
  */
-const unrequestedContent = async (snapshot: string, tables: string): Promise<string | undefined> => {
+const readSnapshot = async (snapshot: string, tables: string): Promise<{ covered?: string[]; unrequested?: string; withRows: Set<string> }> => {
     const requested = new Set(tables.split(",").map((entry) => entry.trim()));
     const lines = createInterface({ crlfDelay: Number.POSITIVE_INFINITY, input: createReadStream(snapshot, "utf8") });
+    const withRows = new Set<string>();
+    let covered: string[] | undefined;
     let number = 0;
 
     try {
@@ -277,18 +281,24 @@ const unrequestedContent = async (snapshot: string, tables: string): Promise<str
             const record = parseRecord(line);
 
             if (record === undefined) {
-                return `line ${String(number)}, which is not a JSON record`;
+                return { unrequested: `line ${String(number)}, which is not a JSON record`, withRows };
             }
 
             if (typeof record.table === "string" && (record.table.startsWith("$") || !requested.has(record.table))) {
-                return `rows of ${record.table}, which pull did not ask for`;
+                return { unrequested: `rows of ${record.table}, which pull did not ask for`, withRows };
             }
+
+            if (typeof record.table === "string") {
+                withRows.add(record.table);
+            }
+
+            covered = exportEndTables(record) ?? covered;
         }
     } finally {
         lines.close();
     }
 
-    return undefined;
+    return { covered, withRows };
 };
 
 /** `URL` lowercases the host and drops a default port, as the request itself does, so two spellings of one worker match. */
@@ -348,7 +358,7 @@ const resolveSource = (options: PullCommandOptions, from: string): CommandResult
 const exportSnapshot = async (
     options: PullCommandOptions,
     { from, snapshot, source, tables }: { from: string; snapshot: string; source: Source; tables: string },
-): Promise<CommandResult<PullCommandData> | { rows: number }> => {
+): Promise<CommandResult<PullCommandData> | { replaceTables: string[]; rows: number }> => {
     const exported = await runExportCommand({
         cwd: options.cwd,
         fetchImpl: options.fetchImpl,
@@ -366,13 +376,30 @@ const exportSnapshot = async (
         return { code: exported.code, error: exported.error ?? `pull: reading ${from} failed` };
     }
 
-    const unrequested = await unrequestedContent(snapshot, tables);
+    const { covered, unrequested, withRows } = await readSnapshot(snapshot, tables);
 
     if (unrequested !== undefined) {
         return fail(options.logger, EXIT_CODE.FAILURE, `pull: the ${from} export holds ${unrequested}; nothing was written locally`);
     }
 
-    return { rows: exported.rows };
+    // The export skips a named table its schema lacks, so no rows can mean "not deployed" as well as "empty". A table
+    // is emptied only when the source says it has it; one it does not, or a source too old to say, keeps its rows.
+    const requested = tables
+        .split(",")
+        .map((table) => table.trim())
+        .filter((table) => table !== "");
+    const replaceTables = requested.filter((table) => withRows.has(table) || covered?.includes(table) === true);
+    const kept = requested.filter((table) => !replaceTables.includes(table));
+
+    if (kept.length > 0) {
+        options.logger.warn(
+            covered === undefined
+                ? `pull: ${from} sent no rows of ${kept.join(", ")} and does not say whether it has those tables, so their local rows were left as they were`
+                : `pull: ${from} does not have ${kept.join(", ")}, so their local rows were left as they were`,
+        );
+    }
+
+    return { replaceTables, rows: exported.rows };
 };
 
 /** Why a flag's value cannot be used, or `undefined` when every one can. */
@@ -431,11 +458,8 @@ const copySnapshot = async (
             format: options.format,
             logger,
             mode: "replace",
-            // A requested table the source holds no rows of is emptied too, so the local table matches it.
-            replaceTables: tables
-                .split(",")
-                .map((table) => table.trim())
-                .filter((table) => table !== ""),
+            // A requested table the source has but holds no rows of is emptied too, so the local table matches it.
+            replaceTables: exported.replaceTables,
             // Batches land one by one, so a failed or interrupted import can leave part of the snapshot behind.
             // The record is read again at each write, not once up front: another pull from this source may have marked
             // tables while this one planned and asked.

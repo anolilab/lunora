@@ -40,13 +40,19 @@ interface SeenRequest {
 
 type Store = Map<string, Map<string, Doc>>;
 
-const exportFrom = (stored: Store, body: string): Awaited<ReturnType<StreamingFetchLike>> => {
+/** The admin export: a named table outside `schema` is skipped, and the frame names the ones covered unless `schema` is unknown (`undefined`), as an older worker's. */
+const exportFrom = (stored: Store, body: string, schema: ReadonlyArray<string> | undefined): Awaited<ReturnType<StreamingFetchLike>> => {
     const { tables } = JSON.parse(body) as { tables?: string[] };
-    const lines = (tables ?? [...stored.keys()]).flatMap((table) =>
-        [...(stored.get(table)?.values() ?? [])].map((doc) => `${JSON.stringify({ doc, table })}\n`),
-    );
+    const covered = (tables ?? [...stored.keys()]).filter((table) => schema?.includes(table) ?? true);
+    const lines = covered.flatMap((table) => [...(stored.get(table)?.values() ?? [])].map((doc) => `${JSON.stringify({ doc, table })}\n`));
 
-    return { body: stream(`${lines.join("")}${exportEndLine(lines.length)}`), json: async () => undefined, ok: true, status: 200, text: async () => "" };
+    return {
+        body: stream(`${lines.join("")}${exportEndLine(lines.length, schema === undefined ? undefined : covered)}`),
+        json: async () => undefined,
+        ok: true,
+        status: 200,
+        text: async () => "",
+    };
 };
 
 interface ImportRow {
@@ -97,12 +103,18 @@ const importInto = (stored: Store, searchParams: URLSearchParams, body: string):
 };
 
 /** The deployed worker and the local dev server behind one fetch, routed by origin. */
-const fakeWorkers = (deployed: Record<string, Doc[]>, local: Record<string, Doc[]>) => {
+const fakeWorkers = (
+    deployed: Record<string, Doc[]>,
+    local: Record<string, Doc[]>,
+    /** The tables the deployed schema has; `"unlisted"` for a worker whose export frame names none. */
+    deployedSchema: ReadonlyArray<string> | "unlisted" = [...new Set([...Object.keys(deployed), ...Object.keys(local)])],
+) => {
     const toStore = (rows: Record<string, Doc[]>): Store =>
         new Map(Object.entries(rows).map(([table, docs]) => [table, new Map(docs.map((doc) => [doc._id, doc]))]));
     const stores: Record<string, Store | undefined> = { [DEPLOYED]: toStore(deployed), [LOCAL]: toStore(local), [STAGING]: toStore(deployed) };
     const seen: SeenRequest[] = [];
 
+    const listed = deployedSchema === "unlisted" ? undefined : deployedSchema;
     const fetchImpl: StreamingFetchLike = async (url, init) => {
         const { origin, pathname, searchParams } = new URL(url);
         const body = typeof init?.body === "string" ? init.body : "";
@@ -114,7 +126,11 @@ const fakeWorkers = (deployed: Record<string, Doc[]>, local: Record<string, Doc[
             throw new TypeError(`fetch failed: unknown origin ${origin}`);
         }
 
-        return pathname === "/_lunora/admin/export" ? exportFrom(stored, body) : importInto(stored, searchParams, body);
+        if (pathname !== "/_lunora/admin/export") {
+            return importInto(stored, searchParams, body);
+        }
+
+        return exportFrom(stored, body, origin === LOCAL ? [...stored.keys()] : listed);
     };
 
     const ids = (origin: string, table: string): string[] => [...(stores[origin]?.get(table)?.keys() ?? [])].toSorted((a, b) => a.localeCompare(b));
@@ -915,6 +931,35 @@ export default defineSchema({
 
         expect(workers.ids(LOCAL, "posts")).toStrictEqual([]);
         expect(describePulledSnapshots(readPulledSnapshots(cwd))).not.toMatch(/incomplete/u);
+    });
+
+    it("keeps the local rows of a requested table the deployed schema does not have", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS, ["users"]);
+        const { lines, logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, tables: "users,posts", yes: true });
+
+        expect(result.code).toBe(0);
+        expect(workers.ids(LOCAL, "posts")).toStrictEqual(["p1"]);
+        expect(lines.join("\n")).toMatch(/production does not have posts, so their local rows were left as they were/u);
+    });
+
+    it("keeps the local rows of a table with no source rows when the source does not say which tables it has", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS, "unlisted");
+        const { lines, logger } = capture();
+
+        await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, tables: "users,posts", yes: true });
+
+        expect(workers.ids(LOCAL, "users")).toStrictEqual(["u1", "u3"]);
+        expect(workers.ids(LOCAL, "posts")).toStrictEqual(["p1"]);
+        expect(lines.join("\n")).toMatch(/production sent no rows of posts and does not say whether it has those tables/u);
     });
 
     it("keeps a table another pull from the same source marked while this one ran", async () => {
