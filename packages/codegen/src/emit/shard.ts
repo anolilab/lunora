@@ -27,7 +27,7 @@ import { isShardByTable, plainQueues } from "../ir";
 import renderJsonData from "../json-data";
 import renderLazyJsonData from "../lazy-json-data";
 import splitAdvisoryRules from "./advisory-rules";
-import ADMIN_WRITE_METHODS from "./shard-admin";
+import adminWriteMethods from "./shard-admin";
 import {
     emitCapabilityShardWiring,
     emitEnvFragments,
@@ -1246,7 +1246,7 @@ ${flagsOverrides.evaluateOverride}${flagsOverrides.subscriptionOverride}${workfl
             return LUNORA_ADVISORIES();
         }
 
-${ADMIN_WRITE_METHODS}
+${adminWriteMethods(hasVectorIndexes)}
 
         /**
          * Migrate the base schema. A UNIQUE index that existing duplicate rows block

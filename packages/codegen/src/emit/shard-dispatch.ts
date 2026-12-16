@@ -227,7 +227,7 @@ __PREPARE_FUNCTION__            const registered = LUNORA_FUNCTIONS[functionPath
          * must discard its own failed delete and schedule intents even when the
          * outer handler catches the error and commits.
          */
-        private async runMutationTransaction<T>(ctx: unknown, work: () => Promise<T>): Promise<T> {
+        private async runMutationTransaction<T>(ctx: unknown, work: () => Promise<T>, caller?: TransactionCaller): Promise<T> {
             const settleSchedules = beginDeferredSchedules(ctx as { scheduler?: unknown });
             // Synchronous and non-throwing (it only moves queue entries), so it can
             // settle first on every path and cannot mask the outcome.
@@ -261,6 +261,8 @@ __PREPARE_FUNCTION__            const registered = LUNORA_FUNCTIONS[functionPath
                         this.mutationContexts.delete(ctx as object);
                     }
                 }, {
+                    // An action's composed mutation passes the caller its ctx resolved (see \`buildCtx\`).
+                    ...(caller === undefined ? {} : { caller }),
                     independent: true,
                     // A \`--remote-data\` mirror runs \`work\` again after a write conflict: the abandoned run's
                     // object deletes must not ride the run that commits.

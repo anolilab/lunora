@@ -13,7 +13,7 @@
  * call site put seven copies of this block — and seven copies of its comments
  * — into every user's `_generated/shard.ts`, which was ~15% of the file.
  */
-const adminWriterMethod = `        /**
+const adminWriterMethod = (hasVectorIndexes: boolean): string => `        /**
          * The bare writer every admin/maintenance entry point writes through.
          *
          * Admin and maintenance writes go through the SAME reactive-cache hooks as a
@@ -31,11 +31,23 @@ const adminWriterMethod = `        /**
          * \`auth\` stamps \`serverDefault\` columns: a remote-dev write set replays as
          * the dev caller, so a \`createdBy\` default names that user. \`replay\` is set only by the
          * replica / \`--remote-data\` follower: the rows it copies already hold what the
-         * source's triggers wrote, so its writer skips them.
+         * source's triggers wrote, so its writer skips them.${
+             hasVectorIndexes
+                 ? `
+         *
+         * Vector-indexed rows keep their Vectorize entries in sync the way a
+         * mutation's writes do, held until the write commits: without it a Studio row
+         * edit or a replayed remote-dev write left the index behind its rows. A
+         * changelog replay and a bulk import pass \`vectorSync: false\`: the replay's
+         * owner already synced the index, and an import is indexed by \`backfillVectors\`.`
+                 : ""
+         }
          */
-        protected override adminWriter(headroom?: TransactionHeadroomTracker, auth?: { readonly identity: Record<string, unknown> | null; readonly userId: null | string }, options?: { replay?: boolean }): DatabaseWriterLike {
+        protected override adminWriter(headroom?: TransactionHeadroomTracker, auth?: { readonly identity: Record<string, unknown> | null; readonly userId: null | string }, options?: { replay?: boolean; vectorSync?: false }): DatabaseWriterLike {
             const env = (this.env ?? {}) as Record<string, unknown>;
-            const scheduler = (config.scheduler?.(env) ?? schedulerStub) as SchedulerLike;
+            const scheduler = (config.scheduler?.(env) ?? schedulerStub) as SchedulerLike;${
+                hasVectorIndexes ? "\n            const onWrite = options?.vectorSync === false ? undefined : this.vectorSync(env)?.onWrite;" : ""
+            }
 
             return createShardCtxDb({
                 ...this.ctxDbTuning(),
@@ -46,7 +58,11 @@ const adminWriterMethod = `        /**
                 cdc: config.cdc ?? false,
                 ...(headroom === undefined ? {} : { headroom }),
                 // Live predicate, same as the user-facing ctx — see \`databaseOptions\`.
-                inTransaction: () => this.isInTransaction(),
+                inTransaction: () => this.isInTransaction(),${
+                    hasVectorIndexes
+                        ? "\n                ...(onWrite === undefined ? {} : { onWrite: (event) => this.deferAfterCommit(() => onWrite(event)) }),"
+                        : ""
+                }
                 scheduler,
                 schema: schema as unknown as SchemaLike,
                 skipTriggers: options?.replay === true,
@@ -57,10 +73,20 @@ const adminWriterMethod = `        /**
 /** Call the generated {@link adminWriterMethod}; only `runShardWrite` needs a meter. */
 const adminWriterPrelude = (headroomExpression = ""): string => `            const writer = this.adminWriter(${headroomExpression});`;
 
-/** The writer for the two methods a follower replays through; `args.replay` is never read off the wire. */
-const replayWriterPrelude = "            const writer = this.adminWriter(undefined, undefined, { replay: args.replay === true });";
+/**
+ * The writer for the two methods a follower replays through; `args.replay` is never read off the wire. Both
+ * opt out of vector sync: see {@link adminWriteMethods}.
+ */
+const replayWriterPrelude = (hasVectorIndexes: boolean): string =>
+    `            const writer = this.adminWriter(undefined, undefined, { replay: args.replay === true${hasVectorIndexes ? ", vectorSync: false" : ""} });`;
 
-const ADMIN_WRITE_METHODS: string = `${adminWriterMethod}
+/**
+ * The admin write methods. With a vector index, `adminWriter` keeps Vectorize in sync, and two
+ * callers opt out: `runShardApplyCdc` replays another shard's changelog (a region replica, a
+ * `lunora dev --remote-data` mirror), whose owner already synced the index, and `runShardImport`
+ * would embed every imported row inline, which `backfillVectors` does a bounded page at a time.
+ */
+const adminWriteMethods = (hasVectorIndexes: boolean): string => `${adminWriterMethod(hasVectorIndexes)}
 
         protected override async runShardDataMigration(args: RunShardMigrationArgs): Promise<MigrationRunResult> {
             this.ensureMigrated();
@@ -191,7 +217,7 @@ ${adminWriterPrelude()}
                 this.ensureMigrated();
             }
 
-${replayWriterPrelude}
+${replayWriterPrelude(hasVectorIndexes)}
 
             // \`importShardRows\` inserts with \`allowExplicitId\`, so a source
             // database's \`_id\`s carry across verbatim and every foreign key
@@ -261,11 +287,11 @@ ${adminWriterPrelude()}
         protected override async runShardApplyCdc(args: RunShardApplyCdcArgs): Promise<{ applied: number }> {
             this.ensureMigrated();
 
-${replayWriterPrelude}
+${replayWriterPrelude(hasVectorIndexes)}
 
             await applyCdcChanges(writer, args.changes);
 
             return { applied: args.changes.length };
         }`;
 
-export default ADMIN_WRITE_METHODS;
+export default adminWriteMethods;
