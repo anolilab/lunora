@@ -3361,6 +3361,9 @@ abstract class ShardDO {
      */
     private readonly remoteData: RemoteDataLink | undefined;
 
+    /** Whether the last `--remote-data` follow tick failed, so open live queries hear of an outage once. */
+    private remoteDataFollowFailing = false;
+
     /**
      * The owner half of the replica seam — what answers `/_lunora/replica` for
      * the replicas following this shard. Present on every DO, because a DO
@@ -3655,7 +3658,7 @@ abstract class ShardDO {
                 // before it applied behind a cursor that says they were not.
                 // Independent: waits for the writer gate rather than failing the page when another
                 // transaction happens to be open on this DO.
-                const { applied } = await this.runInTransaction(() => this.runShardApplyCdc({ changes }), { independent: true });
+                const { applied } = await this.runInTransaction(() => this.runShardApplyCdc({ changes }), { independent: true, replay: true });
 
                 // Same post-replay step the `applyCdc` admin RPC takes: replayed
                 // rows are real writes, so any live subscriber on this DO has to
@@ -4594,10 +4597,11 @@ abstract class ShardDO {
         }
     }
 
-    protected async runInTransaction<T>(handler: () => Promise<T> | T, options?: { independent: true }): Promise<T> {
+    protected async runInTransaction<T>(handler: () => Promise<T> | T, options?: { independent: true; replay?: true }): Promise<T> {
         // A `--remote-data` mirror is read-only, and every mutation opens its span here however it was reached: the
-        // RPC, an action's `ctx.runMutation`, a room handler, a reactor. Only the follower's own replay is independent.
-        if (this.remoteData !== undefined && options?.independent !== true) {
+        // RPC, an action's `ctx.runMutation`, a room handler, a reactor. Only the follower's own replay may write.
+        // `independent` cannot stand for it: generated mutation dispatch passes it for every span it opens.
+        if (this.remoteData !== undefined && options?.replay !== true) {
             throw remoteDataReadOnlyError(this.remoteData.environment);
         }
 
@@ -8485,7 +8489,8 @@ abstract class ShardDO {
             return;
         }
 
-        // A subscription's first run reads the mirror like a query does, so it catches up first.
+        // A subscription's first run reads the mirror like a query does, so it catches up first. The follow alarm is
+        // armed here, on an accepted socket: one armed during the upgrade can fire before the socket counts, and stop.
         if (this.remoteData !== undefined && (envelope.type === "subscribe" || envelope.type === "shape_subscribe" || envelope.type === "stream")) {
             const unavailable = await followRemoteData(this.remoteData);
 
@@ -8494,6 +8499,8 @@ abstract class ShardDO {
 
                 return;
             }
+
+            await this.armRemoteDataFollow(this.remoteData);
         }
 
         if (envelope.type === "subscribe" && envelope.query) {
@@ -9185,7 +9192,7 @@ abstract class ShardDO {
         // nothing and diff every replicated row into a delete. Background work
         // belongs to the single writer; a follower only ever replays.
         if (this.remoteData !== undefined) {
-            await this.followRemoteDataForSockets(this.remoteData);
+            await this.remoteDataAlarmTick(this.remoteData);
 
             return;
         }
@@ -11123,7 +11130,7 @@ abstract class ShardDO {
 
     /**
      * The `--remote-data` gate (plan 798): a write is refused, and a read of rows first brings the mirror up to the
-     * deployed shard. Actions run: a mutation they compose is refused by `runInTransaction`.
+     * deployed shard. Actions run after the same catch-up: a mutation they compose is refused by `runInTransaction`.
      * @returns the refusal, or `undefined` when the dispatch may run
      */
     private async remoteDataRefusal(link: RemoteDataLink, functionPath: string): Promise<Response | undefined> {
@@ -11152,28 +11159,65 @@ abstract class ShardDO {
     }
 
     /**
-     * One tick of the `--remote-data` re-poll: while any socket is open, catch the mirror up (replayed rows flush the
-     * live queries they touch, see `applyChanges`) and wake again one staleness window later. The background tiers a
-     * replica never runs leave the alarm to this loop alone.
+     * One alarm tick of a `--remote-data` mirror, while any socket is open: catch the mirror up (replayed rows flush
+     * the live queries they touch, see `applyChanges`) and poll the `.global()` shapes, whose backend the session
+     * proxies too, so neither kind of subscription goes quiet. The other background tiers write rows, and a mirror
+     * holds only the deployed shard's, so they never run here.
      */
-    private async followRemoteDataForSockets(link: RemoteDataLink): Promise<void> {
+    private async remoteDataAlarmTick(link: RemoteDataLink): Promise<void> {
+        this.globalPollArmedAt = undefined;
+
         if (this.runner.sockets().length === 0) {
             return;
         }
 
         const unavailable = await followRemoteData(link);
 
-        if (unavailable !== undefined) {
+        if (unavailable === undefined) {
+            this.remoteDataFollowFailing = false;
+        } else {
             this.recordShapeError("remote-data.follow", unavailable);
+            this.refuseLiveQueriesOnce(link, unavailable);
         }
 
-        await this.armRemoteDataFollow(link);
+        let globalShapesRemaining: number;
+
+        try {
+            globalShapesRemaining = await this.pollGlobalShapes();
+        } catch (error) {
+            this.recordShapeError("shape:poll", error);
+            globalShapesRemaining = 1;
+        }
+
+        await (link.replica.isDivergent() && globalShapesRemaining > 0 ? this.scheduleGlobalPoll() : this.armRemoteDataFollow(link));
     }
 
+    /**
+     * Tell every open live query that the mirror stopped following, once per outage: the client keeps its last
+     * result otherwise, and it would read as deployed data that is current. A retry hint brings each one back through
+     * the subscribe path, which catches up first, unless the follower diverged, which this session cannot undo.
+     */
+    private refuseLiveQueriesOnce(link: RemoteDataLink, unavailable: LunoraError): void {
+        if (this.remoteDataFollowFailing) {
+            return;
+        }
+
+        this.remoteDataFollowFailing = true;
+
+        const retryAfterMs = link.replica.isDivergent() ? undefined : remoteDataPollIntervalMs(this.env);
+
+        for (const ws of this.runner.sockets()) {
+            for (const subId of Object.keys(this.readAttachment(ws).subs)) {
+                this.sendSubscriptionError(ws, subId, unavailable.code, unavailable.message, undefined, retryAfterMs);
+            }
+        }
+    }
+
+    /** Only ever moves the wake earlier (see `scheduleGlobalPoll`), so a stream of new sockets cannot push it out. */
     private async armRemoteDataFollow(link: RemoteDataLink): Promise<void> {
         // A diverged follower never recovers in this session; polling it would only repeat the error.
         if (!link.replica.isDivergent()) {
-            await this.shardHost.alarms.set(Date.now() + remoteDataPollIntervalMs(this.env));
+            await this.scheduleGlobalPoll(Date.now() + remoteDataPollIntervalMs(this.env));
         }
     }
 

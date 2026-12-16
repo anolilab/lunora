@@ -63,11 +63,15 @@ class MirrorShard extends ShardDO {
     public override async handleRpc(functionPath: string): Promise<unknown> {
         this.ran.push(functionPath);
 
-        // An action composing a mutation: generated `ctx.runMutation` opens the span through `runInTransaction`.
+        // An action composing a mutation: generated `ctx.runMutation` opens the span through `runInTransaction`, and
+        // `runMutationTransaction` always passes `independent`.
         if (functionPath === "messages:compose") {
-            await this.runInTransaction(() => {
-                this.rows.set("composed", { _id: "composed" });
-            });
+            await this.runInTransaction(
+                () => {
+                    this.rows.set("composed", { _id: "composed" });
+                },
+                { independent: true },
+            );
         }
 
         return [...this.rows.values()];
@@ -139,6 +143,23 @@ const errorOf = async (response: Response): Promise<{ code?: string; message?: s
     const body = await response.json<{ error: { code?: string; message?: string } }>();
 
     return body.error;
+};
+
+/** A hibernatable socket double: the attachment round-trips, and every frame sent is kept. */
+const liveSocket = (subs: Record<string, unknown> = {}) => {
+    return {
+        attachment: { admin: false, connectionId: "c1", subs } as unknown,
+        deserializeAttachment() {
+            return this.attachment;
+        },
+        send(data: string) {
+            this.sent.push(data);
+        },
+        sent: [] as string[],
+        serializeAttachment(value: unknown) {
+            this.attachment = value;
+        },
+    };
 };
 
 describe("shardDO --remote-data", () => {
@@ -256,6 +277,27 @@ describe("shardDO --remote-data", () => {
         expect(shard.ran).toStrictEqual(["messages:notify"]);
     });
 
+    it("catches the mirror up before an action, whose ctx.runQuery reads it past the gate", async () => {
+        expect.assertions(2);
+
+        const shard = mirror("tenant-7");
+        const response = await shard.fetch(rpc("messages:notify"));
+        const body = await response.json<{ result: unknown[] }>();
+
+        expect(body.result).toHaveLength(2);
+        expect(frames.map((frame) => frame.type)).toStrictEqual(["replica_bootstrap", "replica_pull"]);
+    });
+
+    it("catches the mirror up before a reserved relation read, which is registered as no function", async () => {
+        expect.assertions(1);
+
+        const shard = mirror("tenant-7");
+        // The base class has no schema to read relations with; what is under test is the catch-up before dispatch.
+        await shard.fetch(rpc("__lunora_relation__:read"));
+
+        expect(frames.map((frame) => frame.type)).toStrictEqual(["replica_bootstrap", "replica_pull"]);
+    });
+
     it("refuses a mutation an action composes, before it writes", async () => {
         expect.assertions(3);
 
@@ -321,6 +363,59 @@ describe("shardDO --remote-data", () => {
         expect(alarms).toHaveLength(1);
     });
 
+    it("arms the follow alarm once a subscription is on an accepted socket", async () => {
+        expect.assertions(1);
+
+        await mirror("tenant-7").webSocketMessage(
+            liveSocket() as unknown as WebSocket,
+            JSON.stringify({ id: "s1", query: { args: {}, functionPath: "messages:list" }, type: "subscribe" }),
+        );
+
+        expect(alarms).toHaveLength(1);
+    });
+
+    it("tells open live queries once when the follow tick fails, with a retry hint", async () => {
+        expect.assertions(2);
+
+        const shard = mirror("tenant-7");
+        const socket = liveSocket({ s1: { args: {}, functionPath: "messages:list" } });
+
+        await shard.fetch(rpc("messages:list"));
+        sockets = [socket as unknown as WebSocket];
+        deployed.cdc = false;
+        mirrorDatabase.sql.exec("UPDATE __replica_state SET synced_at = 0");
+
+        await shard.driveAlarm();
+        await shard.driveAlarm();
+
+        const errors = socket.sent
+            .map((raw) => JSON.parse(raw) as { error?: { retryAfterMs?: number }; id?: string; type: string })
+            .filter((frame) => frame.type === "error");
+
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toMatchObject({ error: { code: "REMOTE_DATA_UNAVAILABLE", retryAfterMs: 1000 }, id: "s1" });
+    });
+
+    it("polls the .global() shapes on the follow alarm, whose backend the session proxies too", async () => {
+        expect.assertions(1);
+
+        const shard = mirror("tenant-7");
+        let polls = 0;
+
+        Object.assign(shard, {
+            pollGlobalShapes: async () => {
+                polls += 1;
+
+                return 1;
+            },
+        });
+        sockets = [liveSocket() as unknown as WebSocket];
+
+        await shard.driveAlarm();
+
+        expect(polls).toBe(1);
+    });
+
     it("refuses a read it cannot follow, saying why", async () => {
         expect.assertions(3);
 
@@ -337,19 +432,7 @@ describe("shardDO --remote-data", () => {
     it("catches the mirror up before a subscription's first run, and refuses it with the reason when it cannot", async () => {
         expect.assertions(3);
 
-        const socket = {
-            attachment: { admin: false, connectionId: "c1", subs: {} } as unknown,
-            deserializeAttachment() {
-                return this.attachment;
-            },
-            send(data: string) {
-                this.sent.push(data);
-            },
-            sent: [] as string[],
-            serializeAttachment(value: unknown) {
-                this.attachment = value;
-            },
-        };
+        const socket = liveSocket();
 
         deployed.cdc = false;
 
