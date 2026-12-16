@@ -1,7 +1,7 @@
 import { LunoraError } from "@lunora/errors";
 import { useState } from "react";
 
-import type { Connection, StudioConnection } from "../lib/connections";
+import type { Connection, ConnectionChoice, StudioConnection } from "../lib/connections";
 import {
     forgetConnection,
     hostUrl,
@@ -46,6 +46,7 @@ interface ConnectionControls {
 
 interface UseConnectionsOptions {
     readonly adminToken?: string;
+    readonly basePath?: string;
     readonly baseUrl?: string;
     readonly connections?: ReadonlyArray<StudioConnection>;
 }
@@ -92,11 +93,7 @@ const useConnections = (options: UseConnectionsOptions): ConnectionControls => {
     const [own, setOwn] = useState<Connection[]>(() => (fixed ? [] : loadSavedConnections()));
     // `undefined` until the operator picks: then the page's default applies. An empty `id` is the state after
     // forgetting the active connection, which must ask rather than fall back to another deployment.
-    const [choice, setChoice] = useState<{ readonly id: string | undefined } | undefined>(() => {
-        const id = loadChoice();
-
-        return id === undefined ? undefined : { id };
-    });
+    const [choice, setChoice] = useState<ConnectionChoice | undefined>(() => loadChoice(options.basePath));
 
     const hosts = hostConnections(options);
     const list = [...hosts, ...own];
@@ -106,7 +103,7 @@ const useConnections = (options: UseConnectionsOptions): ConnectionControls => {
 
     const choose = (id: string | undefined): void => {
         leaveDeployment(active);
-        saveChoice(id);
+        saveChoice({ id }, options.basePath);
         setChoice({ id });
     };
 

@@ -352,6 +352,45 @@ describe("studio connections", () => {
         await expect(activeName()).resolves.toBe("alpha.example");
     });
 
+    it("still asks after a reload when the operator forgot the connection in use", async () => {
+        expect.assertions(2);
+
+        deployments({});
+
+        const { unmount } = render(<StudioApp adminToken="injected" baseUrl={ALPHA} />);
+
+        await addFromHeader({ name: "beta", token: "token-b", url: BETA });
+
+        await expect(activeName()).resolves.toBe("beta");
+
+        await openSwitcher();
+        fireEvent.click(screen.getByTestId("dash-connection-forget-beta"));
+        fireEvent.click(screen.getByTestId("dash-connection-forget-beta-confirm"));
+        await screen.findByTestId("lunora-studio-login");
+
+        unmount();
+        render(<StudioApp adminToken="injected" baseUrl={ALPHA} />);
+
+        await expect(screen.findByTestId("lunora-studio-login")).resolves.toBeDefined();
+    });
+
+    it("keeps its choice apart from a studio mounted at another path in the same tab", async () => {
+        expect.assertions(2);
+
+        deployments({});
+
+        const { unmount } = render(<StudioApp adminToken="injected" basePath="/one" baseUrl={ALPHA} />);
+
+        await addFromHeader({ name: "beta", token: "token-b", url: BETA });
+
+        await expect(activeName()).resolves.toBe("beta");
+
+        unmount();
+        render(<StudioApp adminToken="injected" basePath="/two" baseUrl={ALPHA} />);
+
+        await expect(activeName()).resolves.toBe("alpha.example");
+    });
+
     it("never writes a token the page injected to storage, and offers no way to forget it", async () => {
         expect.assertions(3);
 

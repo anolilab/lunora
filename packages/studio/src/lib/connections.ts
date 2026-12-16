@@ -33,6 +33,10 @@ const SAVED_KEY = "lunora-studio-connections";
 /** The connection this tab was told to use. Names it without its token, so a reload cannot land on another deployment unnoticed. */
 const CHOICE_KEY = "lunora-studio-active-connection";
 
+interface ConnectionChoice {
+    readonly id: string | undefined;
+}
+
 interface SavedConnection {
     readonly name: string;
     readonly token: string;
@@ -125,19 +129,23 @@ const forgetConnection = (name: string): void => {
     }
 };
 
-const loadChoice = (): string | undefined => {
-    const [id] = loadJsonArray<unknown>(CHOICE_KEY, "session");
+/** Studios mounted at different paths share the tab's storage, and each has its own choice. */
+const choiceKey = (basePath = "/"): string => `${CHOICE_KEY}:${basePath}`;
 
-    return typeof id === "string" ? id : undefined;
+/** What the operator chose in this tab, or `undefined` before the first choice. No `id` means they forgot the connection in use. */
+const loadChoice = (basePath?: string): ConnectionChoice | undefined => {
+    const [stored] = loadJsonArray<Partial<ConnectionChoice> | null>(choiceKey(basePath), "session");
+
+    if (typeof stored !== "object" || stored === null) {
+        return undefined;
+    }
+
+    return { id: typeof stored.id === "string" ? stored.id : undefined };
 };
 
-const saveChoice = (id: string | undefined): void => {
-    if (id === undefined) {
-        removeJson(CHOICE_KEY, "session");
-    } else {
-        saveJson(CHOICE_KEY, [id], "session");
-    }
+const saveChoice = (choice: ConnectionChoice, basePath?: string): void => {
+    saveJson(choiceKey(basePath), [choice], "session");
 };
 
 export { forgetConnection, hostUrl, loadChoice, loadSavedConnections, makeConnection, parseWorkerUrl, rememberConnection, saveChoice, urlLabel };
-export type { Connection, StudioConnection };
+export type { Connection, ConnectionChoice, StudioConnection };

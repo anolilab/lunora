@@ -247,7 +247,7 @@ const StudioApp = ({
         [],
     );
 
-    const connections = useConnections({ adminToken, baseUrl, connections: hostConnections });
+    const connections = useConnections({ adminToken, basePath, baseUrl, connections: hostConnections });
 
     // An injected client is still wrapped for recording: an embedded studio's admin calls belong on the tape too.
     // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- identity is behaviour: the wrapper is the client every panel's subscription depends on
