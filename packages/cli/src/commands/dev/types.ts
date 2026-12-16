@@ -9,6 +9,7 @@ import type { Logger } from "../../util/logger";
 import type { SpawnDescriptor, Spawner } from "../../util/spawn";
 import type { startStudioServer } from "../../util/studio-server";
 import type { DevFlavor } from "./lifecycle";
+import type { RemoteDataSession, startRemoteDataSession } from "./remote-data";
 
 /** A running worker child the orchestrator controls: send signals, await its exit. */
 interface WorkerProcess {
@@ -161,6 +162,14 @@ interface DevCommandOptions {
     probeReady?: ReadinessProbe;
     /** Proxy D1/KV/R2 bindings to the deployed worker during dev (`LUNORA_REMOTE=1` / `--remote`); DO shards stay local. */
     remote?: boolean;
+
+    /**
+     * `--remote-data <env>`: shard reads come live, read-only, from that deployed environment (plan 798). Implies
+     * `remote`. Wrangler flavor only.
+     */
+    remoteData?: string;
+    /** The running `--remote-data` proxy the planner wires into the worker; set by `buildDevPlan`, not by a caller. */
+    remoteDataSession?: RemoteDataSession;
     /** `remote` came from LUNORA_REMOTE or the project's `lunora.config` default rather than an explicit `--remote`. */
     remoteFromDefault?: boolean;
     /** Starts the celld dev session for the celld target; injected in tests. */
@@ -171,6 +180,8 @@ interface DevCommandOptions {
     startHyperdrive?: typeof startLocalHyperdrive;
     /** Starts the Node host for the node target; injected in tests. */
     startNodeWorker?: (inputs: NodeDevWorkerInputs) => Promise<NodeDevWorker>;
+    /** Injection seam for tests — defaults to the real `--remote-data` proxy. */
+    startRemoteData?: typeof startRemoteDataSession;
     /** Injection seam for tests — defaults to the real studio server. */
     startStudio?: typeof startStudioServer;
     /** Injection seam for tests — defaults to spawning a real `wrangler dev`. */
@@ -238,6 +249,8 @@ interface DevCommandPlan {
 
     /** The remote-binding decision: which D1/KV/R2 bindings hit the deployed worker. */
     remote: RemotePlan;
+    /** Set under `--remote-data`: the deployed environment shard reads come from, for the banner. */
+    remoteData?: { environment: string; origin: string };
     runsCodegenWatch: boolean;
 
     /**

@@ -61,7 +61,7 @@ import type { DevOptions } from "./index";
 import { codegenRequested, detectDevFlavor, printCloudflareCliConfigWarning, runLifecycleSubcommand, serverReplacesRecord, startBackground } from "./lifecycle";
 import { startNodeDevWorker } from "./node-dev-server";
 import { resolveTargetFlavor, startCelldWorker } from "./own-dev-server";
-import { buildDevPlan } from "./plan";
+import { buildDevPlan, remoteDataRefusal } from "./plan";
 import type { Teardown } from "./supervise";
 import { defaultWorkerSpawner, startContainerLogStreaming, superviseWorkers, teardown, waitForInterrupt } from "./supervise";
 import { normalizeAllowMail, printPublicWarning, startTunnelForPlan } from "./tunnel";
@@ -117,10 +117,18 @@ const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUr
         logger.info(`  ➜  Supervisor: ${manifestPath} (needs) · ${DEV_STATE_FILE} (status)`);
     }
 
+    if (plan.remoteData !== undefined) {
+        logger.warn(`  ➜  Data:       LIVE from ${plan.remoteData.environment} (${plan.remoteData.origin}), read-only — mutations are refused`);
+    }
+
     if (plan.remote.enabled) {
         if (plan.remote.bindings.length > 0) {
             logger.info(`  ➜  Remote:     ${plan.remote.bindings.join(", ")} → deployed worker`);
-            logger.warn("  ➜  Writes to those bindings change deployed data; Durable Object shards stay local (`lunora pull` copies them)");
+            logger.warn(
+                plan.remoteData === undefined
+                    ? "  ➜  Writes to those bindings change deployed data; Durable Object shards stay local (`lunora pull` copies them)"
+                    : "  ➜  Writes to those bindings change deployed data: an action that writes one directly is not refused",
+            );
         } else if (plan.remote.reason !== undefined) {
             // No reason means the session still runs with a temp config (only
             // a remote-only binding was withheld), so "running fully local" would be wrong.
@@ -1010,9 +1018,17 @@ const negatableDevFlags = (options: Pick<DevOptions, "codegen" | "studio" | "wor
  * without `--tunnel` there is nothing for it to protect, and an entry that is
  * not an email address (or `*@domain`) protects nothing either.
  */
-const devFlagConflict = (options: Pick<DevOptions, "allowMail" | "local" | "remote" | "tunnel">): string | undefined => {
+const devFlagConflict = (options: Pick<DevOptions, "allowMail" | "local" | "remote" | "tunnel"> & { remoteData?: string }): string | undefined => {
     if (options.local === true && options.remote === true) {
         return "`--local` and `--remote` are mutually exclusive — pass at most one.";
+    }
+
+    if (options.remoteData !== undefined && options.local === true) {
+        return "`--local` and `--remote-data` are mutually exclusive — `--remote-data` reads the deployed environment.";
+    }
+
+    if (options.remoteData === "") {
+        return "`--remote-data` names the deployed environment to read, e.g. `--remote-data staging`.";
     }
 
     const { entries, invalid } = normalizeAllowMail(options.allowMail);
@@ -1031,6 +1047,30 @@ const devFlagConflict = (options: Pick<DevOptions, "allowMail" | "local" | "remo
 /** The `--tunnel` request, built once from the parsed flags; `undefined` without `--tunnel`. */
 const tunnelRequest = (options: Pick<DevOptions, "allowMail" | "tunnel">): DevTunnelRequest | undefined =>
     options.tunnel === true ? { allowMail: normalizeAllowMail(options.allowMail).entries } : undefined;
+
+/**
+ * Why `--remote-data` cannot run in this session, or `undefined`. Checked before the background branch: a Vite
+ * project's background start runs its dev script directly, which would drop the flag and serve local rows under a
+ * session the user believes reads the deployed ones.
+ */
+const remoteDataUsageError = (cwd: string, options: DevOptions): string | undefined =>
+    options.remoteData === undefined
+        ? undefined
+        : remoteDataRefusal(
+              { target: options.target, tunnel: tunnelRequest(options), worker: options.worker === false ? false : undefined },
+              detectDevFlavor(cwd),
+          );
+
+/** `--remote-data` implies remote bindings: shard rows from the deployed shard beside local D1 rows would mix two worlds. */
+const resolveDevRemote = (cwd: string, options: DevOptions): boolean => {
+    if (options.remoteData !== undefined) {
+        return true;
+    }
+
+    return options.local === true
+        ? false
+        : resolveRemoteEnabled({ configPreference: readProjectRemotePreference(cwd), envValue: process.env["LUNORA_REMOTE"], flag: options.remote });
+};
 
 /**
  * Answer a foreground start that finds another live dev server, before `runDevCommand`'s binding scan
@@ -1110,7 +1150,7 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
     // `resolveRemoteEnabled` in @lunora/config.
     // `--local` is the opposite request, so the two flags together are a usage
     // error; on its own it beats a remote default from the env or the config.
-    const usageError = devFlagConflict(options);
+    const usageError = devFlagConflict(options) ?? remoteDataUsageError(cwd, options);
 
     if (usageError !== undefined) {
         logger.error(`dev: ${usageError}`);
@@ -1119,15 +1159,7 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
     }
 
     const tunnel = tunnelRequest(options);
-
-    const remote =
-        options.local === true
-            ? false
-            : resolveRemoteEnabled({
-                  configPreference: readProjectRemotePreference(cwd),
-                  envValue: process.env["LUNORA_REMOTE"],
-                  flag: options.remote,
-              });
+    const remote = resolveDevRemote(cwd, options);
 
     if (!isDaemon && (options.background === true || agent !== undefined)) {
         // A live record is answered, not overwritten: exit 0 when its server answers, 8 otherwise.
@@ -1162,8 +1194,9 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
             logger,
             port: options.port,
             remote,
-            // Only a default: an explicit `--remote` is the flag's own request.
-            remoteFromDefault: remote && options.remote !== true ? true : undefined,
+            remoteData: options.remoteData,
+            // Only a default: an explicit `--remote` (or `--remote-data`) is the flag's own request.
+            remoteFromDefault: remote && options.remote !== true && options.remoteData === undefined ? true : undefined,
             target: options.target,
             tunnel,
             workerPort: options.workerPort,

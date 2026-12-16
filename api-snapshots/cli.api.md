@@ -230,11 +230,14 @@ interface DevCommandOptions {
     port?: number;
     probeReady?: ReadinessProbe;
     remote?: boolean;
+    remoteData?: string;
+    remoteDataSession?: RemoteDataSession;
     remoteFromDefault?: boolean;
     startCelldSession?: typeof startCelldDevSession;
     startCodegen?: typeof startCodegenWatch;
     startHyperdrive?: typeof startLocalHyperdrive;
     startNodeWorker?: (inputs: NodeDevWorkerInputs) => Promise<NodeDevWorker>;
+    startRemoteData?: typeof startRemoteDataSession;
     startStudio?: typeof startStudioServer;
     startWorker?: WorkerSpawner;
     studio?: boolean;
@@ -257,6 +260,10 @@ interface DevCommandPlan {
     ipv4LoopbackForced: boolean;
     nodeHost?: true;
     remote: RemotePlan;
+    remoteData?: {
+        environment: string;
+        origin: string;
+    };
     runsCodegenWatch: boolean;
     serviceConfigCleanup?: () => void;
     sidecar?: SpawnDescriptor & {
@@ -1534,6 +1541,29 @@ interface RegistryPlanItem {
 }
 ```
 
+### `RemoteDataSession` (interface)
+
+```ts
+interface RemoteDataSession {
+    close: () => Promise<void>;
+    environment: string;
+    origin: string;
+    persistDirectory: string;
+    vars: Record<string, string>;
+}
+```
+
+### `RemoteDataSessionOptions` (interface)
+
+```ts
+interface RemoteDataSessionOptions {
+    cwd: string;
+    environment: string;
+    fetchImpl?: typeof fetch;
+    logger: Logger;
+}
+```
+
 ### `SecretListRunner` (type)
 
 ```ts
@@ -1637,6 +1667,12 @@ type WorkerSpawner = (descriptor: SpawnDescriptor & {
 
 ```ts
 const startCodegenWatch: (options: CodegenWatcherOptions) => CodegenWatcherHandle;
+```
+
+### `startRemoteDataSession` (const)
+
+```ts
+const startRemoteDataSession: (options: RemoteDataSessionOptions) => Promise<RemoteDataSession>;
 ```
 
 ### `startStudioServer` (const)

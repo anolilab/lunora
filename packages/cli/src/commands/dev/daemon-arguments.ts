@@ -4,6 +4,30 @@ import { resolveLazyFunctions } from "@lunora/config/cli";
 import type { DevOptions } from "./index";
 import { normalizeAllowMail } from "./tunnel";
 
+/** The flags that pick where the session's data comes from: local, remote bindings, or a deployed environment's shards. */
+const dataSourceArguments = (options: DevOptions): string[] => {
+    const args: string[] = [];
+
+    // Only the flag itself: the daemon reads LUNORA_REMOTE and the project's `lunora.config` default again, so a default
+    // reaches it as a default. Forwarded as `--remote` it would become an explicit request, which the Node target refuses.
+    // (`--remote` with `--local` is refused before a daemon starts, so the flag always means remote here.)
+    if (options.remote === true) {
+        args.push("--remote");
+    }
+
+    if (options.local === true) {
+        args.push("--local");
+    }
+
+    // The daemon runs the proxy that carries the deployed admin token, so the environment must reach it; it reads the
+    // token from the LUNORA_ADMIN_TOKEN it inherits, never from argv.
+    if (options.remoteData !== undefined) {
+        args.push("--remote-data", options.remoteData);
+    }
+
+    return args;
+};
+
 /**
  * Rebuild the argv a detached daemon `lunora dev` re-invocation needs, from the
  * already-parsed options. `--background`/`--json` are deliberately NOT
@@ -77,16 +101,7 @@ const daemonArguments = (options: DevOptions): string[] => {
         }
     }
 
-    // Only the flag itself: the daemon reads LUNORA_REMOTE and the project's `lunora.config` default again, so a default
-    // reaches it as a default. Forwarded as `--remote` it would become an explicit request, which the Node target refuses.
-    // (`--remote` with `--local` is refused before a daemon starts, so the flag always means remote here.)
-    if (options.remote === true) {
-        args.push("--remote");
-    }
-
-    if (options.local === true) {
-        args.push("--local");
-    }
+    args.push(...dataSourceArguments(options));
 
     return args;
 };

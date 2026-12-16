@@ -37,7 +37,7 @@ lunora mcp serve [--allow-writes]       # the stdio MCP server your editor spawn
             [--no-docs] [--url u] [--token t]
 lunora dev [--port n] [--worker-port n] # wrangler worker + studio + codegen watch
             [--inspector-port n]
-            [--remote | --local]
+            [--remote | --local | --remote-data <env>]
             [--no-studio] [--no-codegen] [--lazy-functions]
             [--tunnel [--allow-mail <email>…]]
 lunora codegen [--api-spec <spec>]      # one-shot codegen
@@ -513,6 +513,7 @@ lunora dev --no-studio           # Worker + codegen only
 lunora dev --no-worker           # codegen watch + studio only; an external task runner owns the worker
 lunora dev --local               # no remote proxy session (CI without Cloudflare credentials)
 lunora dev --remote              # D1, KV, R2, Vectorize, queues, services and AI hit the deployed resources
+lunora dev --remote-data staging # shard reads come live from the deployed staging environment, read-only
 ```
 
 `--remote` (or `LUNORA_REMOTE=1`, or `remote: true` in `lunora.config`) runs your
@@ -523,7 +524,49 @@ and AI by tagging those bindings `"remote": true` in a temp copy of
 where Lunora keeps every other table, stay local: Cloudflare has no remote
 Durable Object binding, and one would run the deployed code instead of yours. To
 work against deployed rows, copy them into the local shards with
-[`lunora pull`](#lunora-pull).
+[`lunora pull`](#lunora-pull), or read them live with `--remote-data` (below).
+
+#### Live deployed data: `--remote-data <env>`
+
+`--remote-data staging` runs your local functions against the rows of the deployed
+`staging` environment's shards, without copying them first. Each local shard
+follows the deployed shard of the same name: on its first read it copies that
+shard's rows, and every later read first pulls the deployed changelog, so a read
+is never older than `LUNORA_REPLICA_MAX_STALENESS_MS` (1 second by default).
+Open live queries stay live: while a socket is open the shard pulls once per
+staleness window and re-runs the queries whose tables changed.
+
+It is read-only. A mutation, a Studio write and the mutations an action runs are
+refused with [`REMOTE_DATA_READ_ONLY`](/docs/errors#remote_data_read_only), and so
+is a `defineWebSocket` route, whose frames run mutations. Queries and actions run.
+`--remote-data` implies `--remote`, so `.global()` tables and the other
+bindings are the deployed ones too, and **an action that writes one of those
+directly is not refused**; the banner says so.
+
+The environment is resolved the way [`lunora pull --from`](#lunora-pull) resolves
+it: the worker linked with `lunora link --env <env>`, over https, and
+`production` only when you name it. The deployed admin token comes from
+`LUNORA_ADMIN_TOKEN` in the shell, never from `.dev.vars`, and stays in the
+`lunora dev` process: the local worker reaches the deployed one through a
+loopback proxy that forwards nothing but the two follow requests, and gets a key
+for that proxy, not the token. The deployed shard must record a changelog
+(`.cdc()` on `defineApp()`); a shard without one, or with more rows than the
+deployed worker's `LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS` (50,000 by default), answers
+with [`REMOTE_DATA_UNAVAILABLE`](/docs/errors#remote_data_unavailable) and the
+reason. Use `lunora pull --from <env> --tables …` for those.
+
+You can always tell which data you are looking at. The banner reads
+`Data: LIVE from staging (https://…), read-only`, each copy and each pull that
+brought changes prints a `remote-data[staging]` line, every read prints the
+changelog position it was answered at, and the deployed audit log records each
+copy (`remoteDataBootstrap`) under the token's name.
+
+The copy lives in `.lunora/remote-data/<env>`, apart from your local data, and is
+deleted when the session starts and when it ends. `lunora dev --local` and your
+local rows are untouched. It runs where `lunora dev` spawns `wrangler dev` itself:
+not in a project whose worker runs inside Vite or a framework's dev server, not
+with `--target node`, `--no-worker` or `--tunnel` (which would publish the
+deployed rows), and not for an app that configures delivery authorization.
 
 A binding with no local mode (`ai`), in the app or in a `lunora.config`
 service, makes `wrangler dev` open a remote proxy session, and in a shell with
