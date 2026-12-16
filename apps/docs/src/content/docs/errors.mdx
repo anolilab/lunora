@@ -82,7 +82,7 @@ to branch on, see [Error handling](/docs/concepts/error-handling).
 
 ## Error codes
 
-All 247 codes Lunora publishes, generated from the catalog the runtime, CLI, overlay, Studio and client SDK all read.
+All 249 codes Lunora publishes, generated from the catalog the runtime, CLI, overlay, Studio and client SDK all read.
 Every heading is an anchor, so `/docs/errors#conflict` links straight to one.
 
 ### `ADMIN_FORBIDDEN`
@@ -875,6 +875,25 @@ This is what changing a RAG index's `embeddingModel` (or a provider's `dimension
 ### `RELAY_SHAPE_UNROUTABLE`
 
 `500` — Relay shape unroutable
+
+### `REMOTE_DATA_READ_ONLY`
+
+`403` — Remote data is read-only
+
+This `lunora dev` session was started with `--remote-data <env>`: shard reads come live from that deployed environment, and every write is refused so the local copy can never disagree with it.
+
+Restart `lunora dev` without `--remote-data` to write local data, or copy the deployed rows into local storage with `lunora pull --from <env>` and write those.
+
+### `REMOTE_DATA_UNAVAILABLE`
+
+`503` — Remote data unavailable
+
+The local shard could not bring its copy of the deployed shard up to date, so it will not answer from a copy it cannot vouch for. The message says why.
+
+- _no changelog_: the deployed app needs `.cdc()` on `defineApp()` (and a deploy) before its shards can be followed.
+- _refused_ with `ADMIN_FORBIDDEN`: `LUNORA_ADMIN_TOKEN` in the shell that ran `lunora dev` is not that environment's admin token.
+- _restored or reset_: the deployed shard's timeline changed under the session; restart `lunora dev --remote-data <env>`.
+- A shard larger than the deployed worker's `LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS` (default 50,000) cannot be mirrored; use `lunora pull --from <env> --tables ...` instead.
 
 ### `REPLICA_NOT_READY`
 

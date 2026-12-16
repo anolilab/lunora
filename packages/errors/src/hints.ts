@@ -55,6 +55,19 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
         "- If several matches are legitimate, use `.first()` (take one) or `.collect()` (take all) instead.",
         "- Otherwise tighten the query (e.g. filter on a unique/indexed field) so it can only match one row.",
     ],
+    REMOTE_DATA_READ_ONLY: [
+        "This `lunora dev` session was started with `--remote-data <env>`: shard reads come live from that deployed environment, and every write is refused so the local copy can never disagree with it.",
+        "",
+        "Restart `lunora dev` without `--remote-data` to write local data, or copy the deployed rows into local storage with `lunora pull --from <env>` and write those.",
+    ],
+    REMOTE_DATA_UNAVAILABLE: [
+        "The local shard could not bring its copy of the deployed shard up to date, so it will not answer from a copy it cannot vouch for. The message says why.",
+        "",
+        "- *no changelog*: the deployed app needs `.cdc()` on `defineApp()` (and a deploy) before its shards can be followed.",
+        "- *refused* with `ADMIN_FORBIDDEN`: `LUNORA_ADMIN_TOKEN` in the shell that ran `lunora dev` is not that environment's admin token.",
+        "- *restored or reset*: the deployed shard's timeline changed under the session; restart `lunora dev --remote-data <env>`.",
+        "- A shard larger than the deployed worker's `LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS` (default 50,000) cannot be mirrored; use `lunora pull --from <env> --tables ...` instead.",
+    ],
     RLS_REQUIRED: [
         "This table is secure-by-default: it has no `.public()` marker and no RLS policy resolved for the caller, so the read fails closed.",
         "",
