@@ -274,7 +274,7 @@ npx wrangler vectorize delete-vectors docs-body --ids <id> <id>
 
 The listing covers the whole index, every shard's namespace included, and returns
 ids only; `get-vectors` shows the namespace each one belongs to. For a declared
-index the vector id is the row id, or `<shard hash>#<row id>` when the table is
+index the vector id is the row id, or `<shard hash>:<row id>` when the table is
 sharded, so an id with no row in the shard its namespace names is a leftover. On a
 sharded index a bare row id predates the hash and is a leftover as well. List first and check the rows afterwards, not the other way
 round, or a row inserted in between looks like a leftover.
