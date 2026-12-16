@@ -28,9 +28,9 @@ import { env as workerEnv } from "cloudflare:workers";
 import type { ShardNamespaceLike } from "lunorash/runtime";
 import { createShardClient } from "lunorash/runtime";
 
-import { internal } from "../_generated/internal.js";
-import type { CloudflareBindings } from "../_generated/server.js";
-import { INVITATION_EXPIRES_SECONDS } from "../seats.js";
+import { internal } from "../_generated/internal";
+import type { CloudflareBindings } from "../_generated/server";
+import { INVITATION_EXPIRES_SECONDS } from "../seats";
 
 /**
  * The Worker's own bindings. `SEND_EMAIL` is read here rather than off a passed `env`, so `lunora deploy` can tell that

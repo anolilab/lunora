@@ -1104,4 +1104,18 @@ const authEnvKeys = (scannedFiles: ReadonlySet<string>, usesAuth: boolean): Auth
 };
 
 export type { AuthEnvKeys };
-export { authEnvKeys, checkerOf, constInitializer, declarationOf, ESCAPED_CHARACTER, isEnvRoot, MAX_DEPTH, memberKey, mentions, unwrap, wrapped };
+export {
+    authEnvKeys,
+    checkerOf,
+    constInitializer,
+    declarationOf,
+    ESCAPED_CHARACTER,
+    isEnvRoot,
+    isWritten,
+    MAX_DEPTH,
+    memberKey,
+    mentions,
+    referencesTo,
+    unwrap,
+    wrapped,
+};

@@ -7,7 +7,20 @@
  */
 import { ts } from "ts-morph";
 
-import { checkerOf, constInitializer, declarationOf, ESCAPED_CHARACTER, isEnvRoot, MAX_DEPTH, memberKey, mentions, unwrap, wrapped } from "./auth-env-keys";
+import {
+    checkerOf,
+    constInitializer,
+    declarationOf,
+    ESCAPED_CHARACTER,
+    isEnvRoot,
+    isWritten,
+    MAX_DEPTH,
+    memberKey,
+    mentions,
+    referencesTo,
+    unwrap,
+    wrapped,
+} from "./auth-env-keys";
 
 const MAIL_PACKAGE = "@lunora/mail";
 const RESEND_KEY_MENTION = /\bRESEND_API_KEY\b/u;
@@ -204,7 +217,8 @@ const isFunctionValue = (checker: ts.TypeChecker, expression: ts.Expression): bo
     const initializer = constInitializer(checker, value);
 
     return (
-        (declaration !== undefined && ts.isFunctionDeclaration(declaration)) ||
+        // A function declaration's name can be assigned to, as a `let` can.
+        (declaration !== undefined && ts.isFunctionDeclaration(declaration) && !referencesTo(checker, declaration).some((reference) => isWritten(reference))) ||
         (initializer !== undefined && (ts.isArrowFunction(unwrap(initializer)) || ts.isFunctionExpression(unwrap(initializer))))
     );
 };

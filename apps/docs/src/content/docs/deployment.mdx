@@ -295,7 +295,8 @@ target worker's secrets first:
 
 `lunora deploy --dry-run` makes the same check without asking, generating or pushing
 anything. It exits non-zero when the real deploy would stop, so a pull request's check
-catches the missing secret. Without credentials, or before the first deploy, it warns
+catches the missing secret. From a terminal, when every missing secret is generatable,
+it passes with a warning that a deploy in CI would stop. Without credentials, or before the first deploy, it warns
 that the secrets were not checked, and why, and passes. On celld, where the values reach
 `vars` at deploy time, it only warns. `lunora build` does not run the check.
 

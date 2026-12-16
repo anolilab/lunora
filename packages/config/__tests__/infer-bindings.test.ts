@@ -1269,6 +1269,29 @@ export const mailer = () => ${expression};
             await expect(needsResend()).resolves.toBe(expected);
         });
 
+        it.each([
+            ["is not", "", false],
+            ["is not", "void cloudflareSend();", false],
+            ["is", "cloudflareSend = undefined;", true],
+            ["is", "({ cloudflareSend } = options());", true],
+            ["is", "for (cloudflareSend of [undefined]);", true],
+        ])("%s needed for a sender declared as a function, followed by %j", async (_label, statement, expected) => {
+            expect.assertions(1);
+
+            write(
+                "lunora/mail.ts",
+                `import { env } from "cloudflare:workers";
+import { createMailerFromEnv } from "@lunora/mail";
+declare const options: () => any;
+async function cloudflareSend() {}
+${statement}
+export const mailer = () => createMailerFromEnv(env, { cloudflareSend });
+`,
+            );
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
         it("is needed when a module the worker entry reaches outside the scanned directories builds a Resend mailer", async () => {
             expect.assertions(1);
 

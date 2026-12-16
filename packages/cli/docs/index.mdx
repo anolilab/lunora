@@ -812,7 +812,9 @@ authenticated, so drop `--temporary` once you've signed in.)
 `--dry-run` runs the full pre-deploy pipeline (codegen, the schema-drift gate,
 `wrangler.jsonc` validation, the required-secrets check, and the wrangler bundle)
 without publishing. The secrets check lists the target's secret names and fails when a
-required one is missing; it never prompts, generates or pushes. Without credentials, or
+required one is missing; it never prompts, generates or pushes. From a terminal, when
+every missing secret can be generated, it passes with a warning that a deploy in CI
+would stop. Without credentials, or
 before the first deploy, it warns that the secrets were not checked.
 
 A `lunora.config` that declares services deploys them first, then the app; pass
