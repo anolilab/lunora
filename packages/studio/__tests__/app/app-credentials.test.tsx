@@ -25,7 +25,7 @@ describe("studioApp credentials", () => {
 
         fireEvent.change(await screen.findByTestId("lunora-studio-login-token"), { target: { value: "s3cret" } });
 
-        expect(screen.getByText("Leave empty to use https://app.example.")).toBe(true);
+        expect(screen.getAllByText("Leave empty to use https://app.example.")).toHaveLength(1);
 
         fireEvent.click(screen.getByTestId("lunora-studio-login-submit"));
 
