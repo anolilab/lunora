@@ -254,8 +254,8 @@ describe("default shard probe guards", () => {
         await drain();
 
         // Whether the write is sent or refused, it never goes out under the token that replaced its own.
-        if (requests.length === 2) {
-            answers[1]?.(answerWith("__root__"));
+        for (const answer of answers.slice(1)) {
+            answer(answerWith("__root__"));
         }
 
         await held;
