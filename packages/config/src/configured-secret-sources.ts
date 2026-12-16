@@ -181,7 +181,9 @@ const bindingGuard = (checker: ts.TypeChecker, condition: ts.Expression): Bindin
     const { kind } = test.operatorToken;
     const equal = kind === ts.SyntaxKind.EqualsEqualsEqualsToken || kind === ts.SyntaxKind.EqualsEqualsToken;
     const unequal = kind === ts.SyntaxKind.ExclamationEqualsEqualsToken || kind === ts.SyntaxKind.ExclamationEqualsToken;
-    const name = (equal || unequal) && isUndefined(checker, unwrap(test.right)) ? bindingName(checker, test.left) : undefined;
+    const [left, right] = [unwrap(test.left), unwrap(test.right)];
+    const compared = isUndefined(checker, left) ? right : left;
+    const name = (equal || unequal) && (isUndefined(checker, left) || isUndefined(checker, right)) ? bindingName(checker, compared) : undefined;
 
     return name === undefined ? undefined : { name, whenBound: unequal };
 };
