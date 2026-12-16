@@ -240,13 +240,34 @@ describe("lunora dev --remote-data", () => {
             expect(existsSync(directory)).toBe(false);
         });
 
+        it("leaves a live sibling session's mirror alone and clears a dead one's", async () => {
+            expect.assertions(3);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            // The parent of this test process is alive; a PID above any kernel's pid_max is not.
+            const live = remoteDataPersistDirectory(cwd, "staging", process.ppid);
+            const dead = remoteDataPersistDirectory(cwd, "staging", 999_999_999);
+
+            mkdirSync(live, { recursive: true });
+            mkdirSync(dead, { recursive: true });
+            session = await startRemoteDataSession({ cwd, environment: "staging", logger: capture().logger });
+
+            expect(existsSync(dead)).toBe(false);
+            expect(existsSync(live)).toBe(true);
+
+            await session.close();
+
+            expect(existsSync(live)).toBe(true);
+        });
+
         it("keeps an environment linked as .. inside remote-data/, so starting it cannot delete .lunora", async () => {
             expect.assertions(3);
 
             link(cwd, { env: "..", workerUrl: DEPLOYED });
             session = await startRemoteDataSession({ cwd, environment: "..", logger: capture().logger });
 
-            expect(session.persistDirectory).toBe(join(cwd, ".lunora", "remote-data", "_."));
+            expect(session.persistDirectory).toBe(join(cwd, ".lunora", "remote-data", "_.", String(process.pid)));
             expect(existsSync(join(cwd, ".lunora", "project.json"))).toBe(true);
 
             await session.close();

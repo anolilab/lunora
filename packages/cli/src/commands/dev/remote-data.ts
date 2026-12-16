@@ -8,10 +8,11 @@
  * hold it. The proxy forwards those two frames and nothing else, so it cannot be used to write.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { rmSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 
+import { isProcessAlive } from "@lunora/config";
 import { join } from "@visulima/path";
 
 import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR } from "../../../../../shared/remote-data-env";
@@ -101,15 +102,39 @@ const keyMatches = (header: string | undefined, key: string): boolean => {
 };
 
 /**
- * The directory a session's mirror persists in: per environment, under the gitignored `.lunora/`. It is deleted
- * recursively, so the name must stay one child of `remote-data/`: a leading dot is replaced too, or an environment
- * linked as `..` would name `.lunora` itself.
+ * The directory a session's mirror persists in: per environment and per `lunora dev` process, under the gitignored
+ * `.lunora/`. Per process, because a second launch that loses the race for the checkout has already started its
+ * session by then, and a shared directory would be deleted under the winner's running worker. It is deleted
+ * recursively, so the environment's name must stay one child of `remote-data/`: a leading dot is replaced too, or an
+ * environment linked as `..` would name `.lunora` itself.
  */
 const UNSAFE_DIRECTORY_CHARACTER = /[^\w.-]/gu;
 const LEADING_DOT = /^\./u;
+const PROCESS_DIRECTORY = /^\d+$/u;
 
-const remoteDataPersistDirectory = (cwd: string, environment: string): string =>
+const remoteDataEnvironmentDirectory = (cwd: string, environment: string): string =>
     join(cwd, ".lunora", "remote-data", environment.replaceAll(UNSAFE_DIRECTORY_CHARACTER, "_").replace(LEADING_DOT, "_"));
+
+const remoteDataPersistDirectory = (cwd: string, environment: string, pid: number = process.pid): string =>
+    join(remoteDataEnvironmentDirectory(cwd, environment), String(pid));
+
+/** Remove the mirrors of sessions whose process is gone (a crash skips `close()`), leaving every live one alone. */
+const removeOrphanedMirrors = (cwd: string, environment: string): void => {
+    const directory = remoteDataEnvironmentDirectory(cwd, environment);
+    let entries: string[];
+
+    try {
+        entries = readdirSync(directory);
+    } catch {
+        return;
+    }
+
+    for (const entry of entries) {
+        if (!PROCESS_DIRECTORY.test(entry) || !isProcessAlive(Number(entry))) {
+            rmSync(join(directory, entry), { force: true, recursive: true });
+        }
+    }
+};
 
 /** Count what a frame's answer carried, for the terminal line. The answer is wire-encoded, which leaves array lengths alone. */
 const describeAnswer = (frame: ProxyFrame, result: unknown): string | undefined => {
@@ -254,6 +279,7 @@ const startRemoteDataSession = async (options: RemoteDataSessionOptions): Promis
     // no longer has, and deployed rows should not outlive the session that needed them.
     const persistDirectory = remoteDataPersistDirectory(cwd, environment);
 
+    removeOrphanedMirrors(cwd, environment);
     rmSync(persistDirectory, { force: true, recursive: true });
 
     const key = randomBytes(32).toString("base64url");
