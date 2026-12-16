@@ -359,6 +359,11 @@ chunk, which is kept until the others are gone because it holds their count. Cal
 the previous one has the same window and cannot detect it, so leave time between
 the two. `sqliteVectorStore` reads its own writes and has no such window.
 
+**Do not run `index` and `remove` for one source at the same time.** A vector store has
+no lock, so a removal that overlaps a re-index can delete the new first chunk and leave
+the other new chunks searchable, where a later `remove` does not find them. Run both
+from one queue or workflow per source.
+
 Because the work is scheduled,
 re-scoping a row (a new namespace or metadata) is not atomic: its chunks stay
 retrievable in the old scope until the scheduled job runs. Lower `delayMs` to

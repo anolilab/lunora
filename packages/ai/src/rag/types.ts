@@ -822,7 +822,12 @@ export interface Rag {
      * hash, and stale chunks beyond the new count are deleted automatically.
      */
     index: (input: IndexInput) => Promise<IndexResult>;
-    /** Delete every chunk of a previously indexed source. Check the result: a source indexed moments ago may not be removable yet. */
+
+    /**
+     * Delete every chunk of a previously indexed source. Check the result: a source indexed moments ago may not be removable yet.
+     * Do not run it at the same time as `index()` for the same source: a vector store has no lock, so the two can leave
+     * chunks that a later `remove()` does not find.
+     */
     remove: (input: RemoveInput) => Promise<RemoveResult>;
     /** Embed the query and return ranked chunks + prompt-ready context. */
     retrieve: (query: string, options?: RetrieveOptions) => Promise<RetrieveResult>;
