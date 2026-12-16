@@ -27,12 +27,17 @@ const BARE_BUILDER_MODULE = /(?:^|\/)_generated\/server(?:\.js)?$|^(?:@lunora\/s
 
 /**
  * True when the chain rooted at `receiver` starts at a builder imported from another app module
- * (`import { authMutation } from "./builders"`). Discovery follows a builder only within its own
+ * (`import { authMutation } from "./builders"`, or `builders.authMutation` through `import * as builders`). Discovery follows a builder only within its own
  * file, so whatever middleware that module installed, an `rls()` behind a wrapper included, is
  * unknown here; the absence of `rls()` in the visible chain proves nothing.
  */
 const startsAtImportedBuilder = (receiver: TsNode): boolean => {
-    const { root } = walkBuilderChain(receiver);
+    let { root } = walkBuilderChain(receiver);
+
+    // `builders.authQuery` (a namespace import, or an imported object of builders) is as unknown as `authQuery`.
+    while (root && Node.isPropertyAccessExpression(root)) {
+        root = root.getExpression();
+    }
 
     if (!root || !Node.isIdentifier(root)) {
         return false;

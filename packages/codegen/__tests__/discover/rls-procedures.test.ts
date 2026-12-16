@@ -53,7 +53,9 @@ const BUILDERS = `${PREAMBLE}
 
 const APP = `${PREAMBLE}
     import { authQuery } from "./builders";
+    import * as builders from "./builders";
     export const viaImportedBuilder = authQuery.query(async ({ ctx }: { ctx: any }) => ctx.db.notes.findMany());
+    export const viaNamespaceBuilder = builders.authQuery.query(async ({ ctx }: { ctx: any }) => ctx.db.notes.findMany());
     export const viaFacade = c.query.query(async ({ ctx }: { ctx: any }) => {
         await ctx.db.posts.insert({ title: "t" });
 
@@ -141,6 +143,16 @@ describe("discoverRlsProcedures", () => {
 
         const procedure = discoverRlsProcedures(project, join(workdir, "lunora")).find((candidate) => candidate.exportName === "viaImportedBuilder");
 
+        expect(procedure?.usesRls).toBe(false);
+        expect(procedure?.rlsUnresolved).toBe(true);
+    });
+
+    it("marks a chain that starts at a builder reached through a namespace import as unresolved", () => {
+        expect.assertions(3);
+
+        const procedure = discoverRlsProcedures(project, join(workdir, "lunora")).find((candidate) => candidate.exportName === "viaNamespaceBuilder");
+
+        expect(procedure?.tablesRead).toStrictEqual(["notes"]);
         expect(procedure?.usesRls).toBe(false);
         expect(procedure?.rlsUnresolved).toBe(true);
     });
