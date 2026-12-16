@@ -391,7 +391,7 @@ await ctx.events.emit("userSignedUp", { userId });
   and park when the retries run out (Studio Schedule → Outbox → Retry now).
   Missing or mismatched on the Worker: jobs are accepted but every dispatch
   fails, so listeners retry and dead-letter.
-- A listener is an internal action on the default shard with no caller identity:
+- A listener is an internal action on the emitting shard with no caller identity:
   put what it needs in the payload, and make it idempotent.
 - Pass the event as `events.<name>`; codegen reads the name from that expression.
 - Prefer a topic when consumers are separate queues with batching; prefer events

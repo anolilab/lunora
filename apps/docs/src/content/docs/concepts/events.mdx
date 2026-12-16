@@ -135,8 +135,8 @@ listener job fails depends on which side is missing them:
 - **No ordering.** Listeners of one emit, and listeners of two emits, can run in
   any order and at the same time. Write each listener so a retry is harmless.
 
-A listener runs like any scheduled function: on the default shard, with no
-caller identity, so `ctx.auth` is anonymous. Put everything a listener needs to
+A listener runs on the shard that emitted the event, so it sees that tenant's
+`.shardBy()` rows. It has no caller identity, so `ctx.auth` is anonymous. Put everything a listener needs to
 find its data in the payload. An event with no listeners is still validated and
 schedules nothing. The payload is copied at the emit, so changing the object
 afterwards does not change what listeners receive, and a value no job can carry,
