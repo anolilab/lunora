@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import type { AdminTokenCommandOptions } from "../../src/commands/admin-token/handler";
 import { runAdminTokenCommand } from "../../src/commands/admin-token/handler";
 import type { FetchLike } from "../../src/commands/run/handler";
 import { EXIT_CODE } from "../../src/util/exit-code";
@@ -214,6 +215,9 @@ interface FakeRow {
     scopes?: string[];
 }
 
+/** The worker's clock, which the CLI must not be asked for. */
+const SERVER_NOW = Date.UTC(2026, 0, 1);
+
 /** The tokens route over a map, so a rotation is judged by what is left on the server rather than by the calls it made. */
 const tokenServer = (
     rows: FakeRow[],
@@ -246,10 +250,24 @@ const tokenServer = (
                 return reply(201, { ...row, createdAt: 1, token: `lnat.${row.name}.secret` });
             }
 
-            const name = new URL(url).searchParams.get("name") ?? "";
+            const { searchParams } = new URL(url);
+            const name = searchParams.get("name") ?? "";
+            const held = store.get(name);
+            const createdAt = searchParams.get("createdAt");
+            const graceMs = Number(searchParams.get("graceMs") ?? 0);
 
             if (name === options.failRevokeOf) {
                 return reply(503, { error: { code: "UNAVAILABLE" } });
+            }
+
+            if (held !== undefined && createdAt !== null && Number(createdAt) !== held.createdAt) {
+                return reply(409, { error: { code: "CONFLICT" } });
+            }
+
+            if (held !== undefined && graceMs > 0) {
+                held.expiresAt = SERVER_NOW + graceMs;
+
+                return reply(200, { expiresAt: held.expiresAt, revoked: false });
             }
 
             return store.delete(name) ? reply(200, { revoked: true }) : reply(404, { error: { code: "NOT_FOUND" } });
@@ -327,7 +345,7 @@ describe("lunora admin-token --output", () => {
     });
 
     it("leaves no empty file behind when the create is refused or never answered", async () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         const { logger } = capturingLogger();
         const base = { ...BASE, cwd, logger, name: "ci", output: "ci.token", subcommand: "create" };
@@ -336,15 +354,72 @@ describe("lunora admin-token --output", () => {
         expect(refused.code).toBe(EXIT_CODE.CONFLICT);
         expect(() => statSync(join(cwd, "ci.token"))).toThrow(/ENOENT/u);
 
-        await expect(
-            runAdminTokenCommand({
-                ...base,
-                fetchImpl: async () => {
-                    throw new Error("connection reset");
-                },
-            }),
-        ).rejects.toThrow("connection reset");
+        expect(refused.error).not.toContain("may exist");
+
+        const lost = await runAdminTokenCommand({
+            ...base,
+            fetchImpl: async () => {
+                throw new Error("connection reset");
+            },
+        });
+
+        expect(lost).toMatchObject({ code: EXIT_CODE.FAILURE, error: expect.stringContaining("connection reset") });
         expect(() => statSync(join(cwd, "ci.token"))).toThrow(/ENOENT/u);
+    });
+
+    it.each([
+        [
+            "a dropped connection",
+            async (): ReturnType<FetchLike> => {
+                throw new Error("socket hang up");
+            },
+        ],
+        [
+            "a body that cannot be read",
+            async (): ReturnType<FetchLike> => {
+                return {
+                    json: async () => undefined,
+                    ok: true,
+                    status: 201,
+                    text: async () => {
+                        throw new Error("terminated");
+                    },
+                };
+            },
+        ],
+        [
+            "a success that is not JSON",
+            async (): ReturnType<FetchLike> => {
+                return { json: async () => undefined, ok: true, status: 201, text: async () => "<html>" };
+            },
+        ],
+        [
+            "a gateway timeout",
+            async (): ReturnType<FetchLike> => {
+                return { json: async () => undefined, ok: false, status: 504, text: async () => "" };
+            },
+        ],
+    ])("says a token may exist after %s, and revokes nothing by name", async (_label, answer) => {
+        expect.assertions(4);
+
+        const methods: (string | undefined)[] = [];
+        const { logger } = capturingLogger();
+        const result = await runAdminTokenCommand({
+            ...BASE,
+            fetchImpl: async (_url, init) => {
+                methods.push(init?.method);
+
+                return answer();
+            },
+            logger,
+            name: "ci",
+            subcommand: "create",
+        });
+
+        expect(result.code).not.toBe(0);
+        expect(result.error).toContain("lunora admin-token list");
+        expect(result.error).toContain("lunora admin-token revoke ci");
+        expect(methods).toStrictEqual(["POST"]);
     });
 
     it("revokes a token whose file could not be written, and says how to when that fails too", async () => {
@@ -399,18 +474,105 @@ describe("lunora admin-token --output", () => {
 });
 
 describe("lunora admin-token rotate", () => {
-    it("replaces a token with one of the same scopes and lifetime, and revokes the old one last", async () => {
-        expect.assertions(4);
+    let cwd: string;
+
+    beforeEach(() => {
+        cwd = mkdtempSync(join(tmpdir(), "lunora-admin-token-rotate-"));
+    });
+
+    afterEach(() => {
+        rmSync(cwd, { force: true, recursive: true });
+    });
+
+    const rotate = async (options: Partial<AdminTokenCommandOptions>): ReturnType<typeof runAdminTokenCommand> =>
+        runAdminTokenCommand({ ...BASE, cwd, logger: capturingLogger().logger, name: "ci", output: "new.token", subcommand: "rotate", ...options });
+
+    it("writes a replacement of the same scopes and lifetime, then ends the old token after the default hour", async () => {
+        expect.assertions(5);
 
         const server = tokenServer([{ createdAt: 1000, expiresAt: 4000, name: "ci", scopes: ["migrations"] }]);
         const { lines, logger } = capturingLogger();
-        const result = await runAdminTokenCommand({ ...BASE, fetchImpl: server.fetchImpl, logger, name: "ci", now: () => 10_000, subcommand: "rotate" });
+        const result = await rotate({ fetchImpl: server.fetchImpl, logger, now: () => 10_000 });
 
-        expect(result).toMatchObject({ code: 0, data: { name: "ci-2", replaced: "ci", token: "lnat.ci-2.secret" } }); // gitleaks:allow -- a fixture token the stub server mints, not a real secret
-        expect([...server.rows.values()]).toStrictEqual([{ createdAt: 1, expiresAt: 13_000, name: "ci-2", scopes: ["migrations"] }]);
+        expect(result).toStrictEqual({
+            code: 0,
+            data: {
+                createdAt: 1,
+                expiresAt: 13_000,
+                name: "ci-2",
+                output: join(cwd, "new.token"),
+                replaced: "ci",
+                replacedExpiresAt: SERVER_NOW + 3_600_000,
+                scopes: ["migrations"],
+            },
+        });
+        expect(readFileSync(join(cwd, "new.token"), "utf8")).toBe("lnat.ci-2.secret");
         expect(server.calls.map((sent) => sent.method)).toStrictEqual(["GET", "POST", "DELETE"]);
-        // The new secret is on screen before the old token goes.
-        expect(lines.indexOf("info lnat.ci-2.secret")).toBeLessThan(lines.indexOf('success revoked admin token "ci"'));
+        expect(server.names()).toStrictEqual(["ci", "ci-2"]);
+        expect(lines).toContain('success "ci" stops working at 2026-01-01T01:00:00.000Z');
+    });
+
+    it("revokes the old token at once with --grace-minutes 0", async () => {
+        expect.assertions(3);
+
+        const server = tokenServer([{ createdAt: 1000, name: "ci" }]);
+        const result = await rotate({ fetchImpl: server.fetchImpl, graceMinutes: 0 });
+
+        expect(result.code).toBe(0);
+        expect(result.data).not.toHaveProperty("replacedExpiresAt");
+        expect(server.names()).toStrictEqual(["ci-2"]);
+    });
+
+    it.each(["json", "pretty"] as const)("refuses to run without --output in %s mode, before any request", async (format) => {
+        expect.assertions(4);
+
+        const server = tokenServer([{ createdAt: 1, name: "ci" }]);
+        const { lines, logger } = capturingLogger();
+        const result = await rotate({ fetchImpl: server.fetchImpl, format, logger, output: undefined });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(result.error).toContain("--output");
+        expect(lines.join("\n")).not.toContain("secret");
+        expect(server.calls).toHaveLength(0);
+    });
+
+    it.each([
+        ["rotate", -1],
+        ["rotate", Number.NaN],
+        ["rotate", 1e9],
+        ["create", 5],
+    ])("refuses %s --grace-minutes %s before any request", async (subcommand, graceMinutes) => {
+        expect.assertions(2);
+
+        const server = tokenServer([{ createdAt: 1, name: "ci" }]);
+        const result = await rotate({ fetchImpl: server.fetchImpl, graceMinutes, subcommand });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(server.calls).toHaveLength(0);
+    });
+
+    it.each([0, 60])("leaves a token that took over the name alone, with a grace of %s minutes", async (graceMinutes) => {
+        expect.assertions(4);
+
+        const server = tokenServer([{ createdAt: 1000, name: "ci" }]);
+        const result = await rotate({
+            fetchImpl: async (url, init) => {
+                const answer = await server.fetchImpl(url, init);
+
+                // Someone revokes and recreates the name while this run creates its replacement.
+                if (init?.method === "POST") {
+                    server.rows.set("ci", { createdAt: 2000, name: "ci" });
+                }
+
+                return answer;
+            },
+            graceMinutes,
+        });
+
+        expect(result).toMatchObject({ code: EXIT_CODE.CONFLICT, data: { name: "ci-2" } });
+        expect(result.error).toContain("belongs to another token");
+        expect(result.error).not.toContain("revoke ci");
+        expect(server.rows.get("ci")).toStrictEqual({ createdAt: 2000, name: "ci" });
     });
 
     it.each([
@@ -426,8 +588,7 @@ describe("lunora admin-token rotate", () => {
                 return { createdAt: 1, name: row };
             }),
         );
-        const { logger } = capturingLogger();
-        const result = await runAdminTokenCommand({ ...BASE, fetchImpl: server.fetchImpl, format: "json", logger, name, subcommand: "rotate" });
+        const result = await rotate({ fetchImpl: server.fetchImpl, name });
 
         expect(result.data).toMatchObject({ name: expected, replaced: name });
     });
@@ -436,9 +597,8 @@ describe("lunora admin-token rotate", () => {
         expect.assertions(1);
 
         const server = tokenServer([{ createdAt: 1000, name: "ci" }]);
-        const { logger } = capturingLogger();
 
-        await runAdminTokenCommand({ ...BASE, expiresDays: 1, fetchImpl: server.fetchImpl, logger, name: "ci", now: () => 5, subcommand: "rotate" });
+        await rotate({ expiresDays: 1, fetchImpl: server.fetchImpl, now: () => 5 });
 
         expect(server.rows.get("ci-2")?.expiresAt).toBe(5 + 86_400_000);
     });
@@ -447,11 +607,10 @@ describe("lunora admin-token rotate", () => {
         expect.assertions(3);
 
         const server = tokenServer([{ createdAt: 1, name: "ci" }], { failRevokeOf: "ci" });
-        const { logger } = capturingLogger();
-        const result = await runAdminTokenCommand({ ...BASE, fetchImpl: server.fetchImpl, format: "json", logger, name: "ci", subcommand: "rotate" });
+        const result = await rotate({ fetchImpl: server.fetchImpl, format: "json" });
 
         expect(result.code).toBe(EXIT_CODE.UNAVAILABLE);
-        expect(result.data).toMatchObject({ token: "lnat.ci-2.secret" }); // gitleaks:allow -- a fixture token the stub server mints, not a real secret
+        expect(readFileSync(join(cwd, "new.token"), "utf8")).toBe("lnat.ci-2.secret");
         expect(result.error).toContain("lunora admin-token revoke ci");
     });
 
@@ -459,12 +618,9 @@ describe("lunora admin-token rotate", () => {
         expect.assertions(3);
 
         const server = tokenServer([{ createdAt: 1, name: "gone", revoked: true }]);
-        const { logger } = capturingLogger();
-        const rotate = async (name: string): ReturnType<typeof runAdminTokenCommand> =>
-            runAdminTokenCommand({ ...BASE, fetchImpl: server.fetchImpl, logger, name, subcommand: "rotate" });
 
-        await expect(rotate("missing")).resolves.toMatchObject({ code: EXIT_CODE.NOT_FOUND });
-        await expect(rotate("gone")).resolves.toMatchObject({ code: EXIT_CODE.CONFLICT });
+        await expect(rotate({ fetchImpl: server.fetchImpl, name: "missing" })).resolves.toMatchObject({ code: EXIT_CODE.NOT_FOUND });
+        await expect(rotate({ fetchImpl: server.fetchImpl, name: "gone" })).resolves.toMatchObject({ code: EXIT_CODE.CONFLICT });
         expect(server.calls.every((sent) => sent.method === "GET")).toBe(true);
     });
 });

@@ -15,7 +15,10 @@ const adminTokenCommand: Command = {
         ["lunora admin-token create ci-migrate --scope migrations", "Create a token that can run additive SQL migrations, and nothing else root-only"],
         ["lunora admin-token create ci-deploy --output ./ci-deploy.token", "Write the secret to a new file only you can read, instead of printing it"],
         ["lunora admin-token list", "List tokens with created / last-used / expiry"],
-        ["lunora admin-token rotate ci-deploy", "Create ci-deploy-2 with the same scopes and lifetime, then revoke ci-deploy"],
+        [
+            "lunora admin-token rotate ci-deploy --output ./ci-deploy-2.token",
+            "Create ci-deploy-2 with the same scopes and lifetime; ci-deploy stops in an hour",
+        ],
         ["lunora admin-token revoke ci-deploy", "Revoke a token (refused everywhere within 30 seconds)"],
     ],
     group: "Deploy",
@@ -31,7 +34,16 @@ const adminTokenCommand: Command = {
             type: Number,
         },
         { description: "For `create` — a scope the token gets, comma-separated: `migrations` runs additive SQL migrations", name: "scope", type: String },
-        { description: "For `create` and `rotate` — write the token to this new file (mode 0600) instead of printing it", name: "output", type: String },
+        {
+            description: "For `create` and `rotate` — write the token to this new file (mode 0600) instead of printing it; `rotate` requires it",
+            name: "output",
+            type: String,
+        },
+        {
+            description: "For `rotate` — minutes the old token keeps working (default: 60; 0 revokes it at once)",
+            name: "grace-minutes",
+            type: Number,
+        },
         OUTPUT_FORMAT_OPTION,
         { description: "Target production: --url, else the production link from `lunora link` (unscoped or --env production)", name: "prod", type: Boolean },
         { description: "Worker URL (defaults to the running dev server)", name: "url", type: String },
@@ -44,6 +56,7 @@ export { adminTokenCommand };
 export type AdminTokenOptions = CreateOptions<{
     "expires-days": number | undefined;
     format: string | undefined;
+    "grace-minutes": number | undefined;
     output: string | undefined;
     prod: boolean | undefined;
     scope: string | undefined;

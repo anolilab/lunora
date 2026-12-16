@@ -10,8 +10,8 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { createStudioI18n, useT } from "../i18n/i18n-context";
 import { StudioI18nProvider } from "../i18n/i18n-provider";
 import type { Connection, StudioConnection } from "../lib/connections";
-import { operationLog } from "../lib/operation-log";
 import { withOperationRecording } from "../lib/recording-client";
+import { ShardScopeContext } from "../lib/shard-history";
 import { warnIfStylesheetMissing } from "../lib/stylesheet-check";
 import STUDIO_ROOT_CLASS from "../lib/theme-constants";
 import { cn } from "../lib/utils";
@@ -198,22 +198,22 @@ const ConnectedStudio = ({ basePath, connection, connections, i18n, rulesInstall
         () => (): void => {
             client.close();
             queryClient.clear();
-            // The tape is module state, so it would show this deployment's calls under the next one's name.
-            operationLog.clear();
         },
         [client, queryClient],
     );
 
     return (
-        <StudioShell
-            basePath={basePath}
-            client={client}
-            connections={connections}
-            i18n={i18n}
-            queryClient={queryClient}
-            rulesInstalled={rulesInstalled}
-            studio={studio}
-        />
+        <ShardScopeContext value={connection.id}>
+            <StudioShell
+                basePath={basePath}
+                client={client}
+                connections={connections}
+                i18n={i18n}
+                queryClient={queryClient}
+                rulesInstalled={rulesInstalled}
+                studio={studio}
+            />
+        </ShardScopeContext>
     );
 };
 

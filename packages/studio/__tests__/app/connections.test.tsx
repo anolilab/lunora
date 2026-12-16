@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { StudioApp } from "../../src/app/app";
 import { ADMIN_FUNCTIONS } from "../../src/lib/admin";
-import { operationLog } from "../../src/lib/operation-log";
+import { makeConnection } from "../../src/lib/connections";
 import { loadRecentShards, recordShard } from "../../src/lib/shard-history";
 
 const SAVED_KEY = "lunora-studio-connections";
@@ -125,13 +125,17 @@ const addFromHeader = async (draft: Parameters<typeof connect>[1]): Promise<void
     await connect("dash-connection-add", draft);
 };
 
+/** The shortcut that opens the operation console, and closes it again. */
+const toggleConsole = (): void => {
+    fireEvent.keyDown(document.body, { ctrlKey: true, key: "`" });
+};
+
 const stored = (): string => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]);
 
 describe("studio connections", () => {
     beforeEach(() => {
         FakeSocket.opened.length = 0;
         vi.stubGlobal("WebSocket", FakeSocket);
-        operationLog.clear();
     });
 
     afterEach(() => {
@@ -164,7 +168,6 @@ describe("studio connections", () => {
         });
 
         globalThis.history.replaceState(globalThis.history.state, "", "/data?table=alpha_orders");
-        recordShard("alpha-shard");
 
         const before = sent.length;
         const left = [...FakeSocket.opened];
@@ -175,7 +178,6 @@ describe("studio connections", () => {
         expect(screen.queryAllByText("alpha_orders")).toHaveLength(0);
         expect(left.every((socket) => socket.closed)).toBe(true);
         expect(parent.getQueryCache().getAll()).toHaveLength(0);
-        expect(loadRecentShards()).toStrictEqual([]);
         expect(globalThis.location.href).not.toContain("alpha_orders");
         expect(sent.slice(before).filter((request) => request.url.origin === BETA && request.authorization !== "Bearer token-b")).toHaveLength(0);
 
@@ -192,19 +194,95 @@ describe("studio connections", () => {
     });
 
     it("starts the operation tape again for the next deployment", async () => {
-        expect.assertions(2);
+        expect.hasAssertions();
 
-        deployments({}, new Set([ALPHA, BETA]));
+        deployments({ [ALPHA]: "alpha_orders" }, new Set([BETA]));
         render(<StudioApp />);
         await connect("lunora-studio-login", { name: "alpha", token: "token-a", url: ALPHA });
-        await activeName();
+        fireEvent.click(await screen.findByTestId("dash-tab-data"));
+        fireEvent.click(await screen.findByTestId("db-table-alpha_orders"));
+        toggleConsole();
 
-        operationLog.start("__lunora_admin__:writeRow", { table: "alpha_orders" }, "");
+        // The control: opening a table lands on the tape under its name.
+        await waitFor(() => {
+            expect(screen.getByTestId("lunora-operation-console").textContent).toContain("alpha_orders");
+        });
 
         await addFromHeader({ name: "beta", token: "token-b", url: BETA });
 
         await expect(activeName()).resolves.toBe("beta");
-        expect(JSON.stringify(operationLog.getSnapshot())).not.toContain("alpha_orders");
+
+        toggleConsole();
+
+        expect(screen.getByTestId("lunora-operation-console").textContent).not.toContain("alpha_orders");
+    });
+
+    it("leaves another mounted studio's operation tape alone when one is cleared or unmounted", async () => {
+        expect.hasAssertions();
+
+        deployments({});
+
+        const { container: alpha } = render(<StudioApp adminToken="token-a" baseUrl={ALPHA} />);
+        const { container: beta, unmount: unmountBeta } = render(<StudioApp adminToken="token-b" baseUrl={BETA} />);
+
+        await within(alpha).findByTestId("dash-connection");
+        await within(beta).findByTestId("dash-connection");
+        // One shortcut for the window, so it opens both consoles.
+        toggleConsole();
+
+        const recorded = (): number => within(alpha).queryAllByTestId("oc-row").length;
+
+        await waitFor(() => {
+            expect(recorded()).toBeGreaterThan(0);
+        });
+
+        const before = recorded();
+
+        fireEvent.click(within(beta).getByTestId("oc-clear"));
+
+        expect(within(beta).queryAllByTestId("oc-row")).toHaveLength(0);
+        expect(recorded()).toBeGreaterThanOrEqual(before);
+
+        unmountBeta();
+
+        expect(recorded()).toBeGreaterThanOrEqual(before);
+    });
+
+    it("keeps each connection's recent shards across a switch, and drops them when it is forgotten", async () => {
+        expect.assertions(6);
+
+        deployments({});
+        render(<StudioApp />);
+        await connect("lunora-studio-login", { name: "alpha", token: "s3cret", url: ALPHA });
+        await activeName();
+
+        const { id } = makeConnection({ name: "alpha", source: "tab", url: ALPHA });
+        const suggested = async (): Promise<(string | null)[]> => {
+            fireEvent.click(await screen.findByTestId("dash-tab-data"));
+            await screen.findByTestId("db-shard-input");
+
+            return screen.queryAllByRole("option", { hidden: true }).map((option) => option.getAttribute("value"));
+        };
+
+        recordShard(id, "alpha-shard");
+
+        await addFromHeader({ name: "beta", token: "token-b", url: BETA });
+
+        await expect(activeName()).resolves.toBe("beta");
+        await expect(suggested()).resolves.not.toContain("alpha-shard");
+
+        await openSwitcher();
+        fireEvent.click(screen.getByTestId("dash-connection-item-alpha"));
+
+        await expect(activeName()).resolves.toBe("alpha");
+        await expect(suggested()).resolves.toContain("alpha-shard");
+        expect(Object.keys(sessionStorage).join(" ")).not.toContain("s3cret");
+
+        await openSwitcher();
+        fireEvent.click(screen.getByTestId("dash-connection-forget-alpha"));
+        fireEvent.click(screen.getByTestId("dash-connection-forget-alpha-confirm"));
+
+        expect(loadRecentShards(id)).toStrictEqual([]);
     });
 
     it("keeps a token in memory unless asked to remember it, so a reload asks again", async () => {

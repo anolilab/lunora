@@ -1770,7 +1770,7 @@ const MESSAGE_IDS = [
     "Connection name (optional)",
     "Another connection has this name. Enter a different one.",
     "Worker URL (optional)",
-    "Enter a full URL that starts with https:// or http://.",
+    "Enter a full https:// URL. http:// works only for localhost.",
     "Leave empty to use this page's own server.",
     "Remember on this device",
     "Saves the token in this browser's storage. Otherwise it is gone when you close or reload the page.",

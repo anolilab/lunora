@@ -11,7 +11,7 @@ import type { SchemaFact, SqlConsoleResult } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { usePersistedValue } from "../../lib/browser-storage";
 import { adminRef, callOptions, errorMessage, fireAndForget, formatCell } from "../../lib/internal";
-import { recordShard } from "../../lib/shard-history";
+import { recordShard, useShardScope } from "../../lib/shard-history";
 import formatSql from "./format-sql";
 import { useSqlDiagnostics } from "./hooks/use-sql-diagnostics";
 import { useSqlEditorSurface } from "./hooks/use-sql-editor-surface";
@@ -103,6 +103,7 @@ const groundingFacts = (schema: SqlSchema): SchemaFact[] =>
  */
 export const SqlEditorPanel = ({ initialShardKey, now = defaultNow }: SqlEditorPanelProps): ReactElement => {
     const client = useStudioClient();
+    const shardScope = useShardScope();
 
     // Multiple editor tabs: each persisted tab owns its draft + the saved-query it
     // mirrors, plus an ephemeral per-tab output, so a reload restores the open tabs
@@ -327,7 +328,7 @@ export const SqlEditorPanel = ({ initialShardKey, now = defaultNow }: SqlEditorP
             runs.push(statement.rejection === undefined ? await runOne(statement.sql) : refused); // eslint-disable-line no-await-in-loop -- sequential on purpose: see above
         }
 
-        recordShard(shardKey);
+        recordShard(shardScope, shardKey);
 
         // The draft was replaced while this ran: its output must not land in the tab.
         if (!stillCurrent()) {

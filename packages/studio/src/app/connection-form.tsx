@@ -100,7 +100,7 @@ const ConnectionForm = ({ add, testId }: ConnectionFormProps): ReactElement => {
                 />
                 {problem === "invalid-url" && (
                     <p className="text-[11px] text-destructive" data-testid={`${testId}-url-error`} id={`${id}-url-error`} role="alert">
-                        {t("Enter a full URL that starts with https:// or http://.")}
+                        {t("Enter a full https:// URL. http:// works only for localhost.")}
                     </p>
                 )}
                 <p className="text-[11px] text-muted-foreground">{t("Leave empty to use this page's own server.")}</p>

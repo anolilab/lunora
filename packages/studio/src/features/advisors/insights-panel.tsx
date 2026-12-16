@@ -24,7 +24,7 @@ import type {
 } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { adminRef, callOptions, fireAndForget, formatBytes } from "../../lib/internal";
-import { recordShard } from "../../lib/shard-history";
+import { recordShard, useShardScope } from "../../lib/shard-history";
 import type { AdvisorRow } from "./advisor-view";
 import { AdvisorView, advisoryRow } from "./advisor-view";
 import { ApplyIndexButton } from "./apply-index-button";
@@ -143,6 +143,7 @@ const AddIndexButton = ({ onJump, table }: AddIndexButtonProps): ReactElement =>
  */
 export const InsightsPanel = ({ initialShardKey, loadShardTraffic }: InsightsPanelProps): ReactElement => {
     const client = useStudioClient();
+    const shardScope = useShardScope();
     const navigate = useNavigate();
     const t = useT();
 
@@ -294,7 +295,7 @@ export const InsightsPanel = ({ initialShardKey, loadShardTraffic }: InsightsPan
                 return;
             }
 
-            recordShard(shard);
+            recordShard(shardScope, shard);
             tableNames = tables.map((table) => table.name);
 
             let declared: DeclaredIndex[] = [];

@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ADMIN_SIGNAL_HEADER, verifyAdminSignal } from "../../../shared/admin-token";
 import { createAuthAuditReader, createAuthAuditWriter } from "../../auth/src/audit";
@@ -167,6 +167,17 @@ const fakeShards = (
                 });
 
                 return reply(issued.answer);
+            }
+            case "__lunora_admin__:expireAdminToken": {
+                const held = store.get(String(args.name));
+
+                if (held === undefined || held.createdAt !== args.createdAt) {
+                    return reply({});
+                }
+
+                held.expiresAt = Math.min(Number(args.expiresAt), held.expiresAt ?? Number.POSITIVE_INFINITY);
+
+                return reply({ expiresAt: held.expiresAt });
             }
             case "__lunora_admin__:listAdminTokens": {
                 return reply({
@@ -991,6 +1002,70 @@ describe("named admin tokens", () => {
 
         expect(forwarded.headers.authorization).toBeUndefined();
         expect(forwarded.headers[ADMIN_SIGNAL_HEADER]).toBeUndefined();
+    });
+});
+
+describe("ending a token for a rotation", () => {
+    const listTables = { body: JSON.stringify({ args: {}, functionPath: "__lunora_admin__:listTables" }), method: "POST" };
+
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(5000);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("keeps the token working through its grace period and refuses it after, even from a warm cache", async () => {
+        expect.assertions(4);
+
+        const { seen, token, worker } = await setup();
+        const signalled = async (): Promise<boolean> => {
+            seen.length = 0;
+            await call(worker, `${ORIGIN}/_lunora/rpc`, token, listTables);
+
+            return seen.some((request) => request.headers[ADMIN_SIGNAL_HEADER] !== undefined);
+        };
+
+        // Cached before the rotation, with no expiry.
+        await expect(signalled()).resolves.toBe(true);
+
+        const ended = await call(worker, `${TOKENS}?name=ci&createdAt=5000&graceMs=10000`, ROOT, { method: "DELETE" });
+
+        await expect(ended.json()).resolves.toStrictEqual({ expiresAt: 15_000, revoked: false });
+
+        vi.setSystemTime(14_999);
+
+        await expect(signalled()).resolves.toBe(true);
+
+        vi.setSystemTime(15_000);
+
+        await expect(signalled()).resolves.toBe(false);
+    });
+
+    it.each(["", "&graceMs=10000"])("answers 409 and changes nothing when the name belongs to another token (%j)", async (grace) => {
+        expect.assertions(3);
+
+        const { namespace, store } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+
+        await call(worker, TOKENS, ROOT, { body: JSON.stringify({ name: "ci" }), method: "POST" });
+
+        await expect(status(call(worker, `${TOKENS}?name=ci&createdAt=4999${grace}`, ROOT, { method: "DELETE" }))).resolves.toBe(409);
+        expect(store.get("ci")).not.toHaveProperty("expiresAt");
+        expect(revocationStore.revoked.has("ci")).toBe(false);
+    });
+
+    it.each(["graceMs=", "graceMs=-1", "graceMs=1e3", "createdAt=x"])("refuses %s instead of revoking at once", async (query) => {
+        expect.assertions(2);
+
+        const { seen, worker } = await setup();
+
+        seen.length = 0;
+
+        await expect(status(call(worker, `${TOKENS}?name=ci&${query}`, ROOT, { method: "DELETE" }))).resolves.toBe(400);
+        expect(seen).toHaveLength(0);
     });
 });
 

@@ -46,7 +46,7 @@ Create an empty project beside your app and install the packages:
 
 ```bash
 pnpm add @lunora/studio @lunora/cloudflare-access @lunora/mail @lunora/runtime react react-dom
-pnpm add -D vite wrangler typescript @cloudflare/workers-types
+pnpm add -D vite wrangler typescript
 ```
 
 `@lunora/mail` and `@lunora/runtime` are peer dependencies of the Studio.
@@ -63,11 +63,13 @@ Add a `tsconfig.json` that covers the page and the Worker:
         "skipLibCheck": true,
         "strict": true,
         "target": "ES2024",
-        "types": ["@cloudflare/workers-types", "vite/client"]
+        "types": ["vite/client"]
     },
-    "include": ["src"]
+    "include": ["src", "worker-configuration.d.ts"]
 }
 ```
+
+Step 4 generates `worker-configuration.d.ts`.
 
 ## 3. Add the page
 
@@ -131,11 +133,21 @@ Point the Worker at the built files and bind your app:
         "CF_ACCESS_TEAM_DOMAIN": "acme",
         "CF_ACCESS_AUD": "<the application's AUD tag>",
     },
+    "secrets": { "required": ["LUNORA_ADMIN_TOKEN"] },
 }
 ```
 
 `services` calls your app's Worker directly, without a public request. The two
 `CF_ACCESS_*` values are identifiers, not secrets.
+
+Generate the types for these bindings and for the Workers runtime:
+
+```bash
+pnpm exec wrangler types
+```
+
+This writes `worker-configuration.d.ts`, which declares the `Env` the Worker uses.
+Run it again after each change to `wrangler.jsonc`.
 
 ## 5. Add the proxy
 
@@ -144,14 +156,6 @@ forwards a call:
 
 ```ts title="src/worker.ts"
 import { accessAdminGate } from "@lunora/cloudflare-access/admin";
-
-interface Env {
-    APP: Fetcher;
-    ASSETS: Fetcher;
-    CF_ACCESS_AUD: string;
-    CF_ACCESS_TEAM_DOMAIN: string;
-    LUNORA_ADMIN_TOKEN: string;
-}
 
 let gate: ReturnType<typeof accessAdminGate> | undefined;
 

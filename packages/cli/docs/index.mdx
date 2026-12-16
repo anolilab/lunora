@@ -2180,7 +2180,7 @@ exporting or importing the auth section, and most auth admin writes. Each needs 
 lunora admin-token create ci-deploy --expires-days 90   # prints lnat.ci-deploy.<secret> once
 lunora admin-token list                                 # created / last used / expiry, never the secret
 lunora admin-token revoke ci-deploy                     # refused everywhere within 30 seconds
-lunora admin-token rotate ci-deploy --output ci.token   # creates ci-deploy-2, then revokes ci-deploy
+lunora admin-token rotate ci-deploy --output ci.token   # creates ci-deploy-2; ci-deploy stops in an hour
 lunora admin-token create ci-migrate --scope migrations # may run additive SQL migrations
 ```
 
@@ -2195,14 +2195,28 @@ only you can read (mode `0600`) and keeps it out of the terminal and out of
 before a token is created. If the write fails, the command revokes the new token,
 or names the `revoke` command to run when that fails too.
 
-`rotate <name>` creates the replacement first and revokes the old token after it
-has delivered the new one. The replacement gets the next free name (`ci-deploy`,
-then `ci-deploy-2`), because the old token holds its own name until it is
-revoked. It keeps the scopes, and the old token's lifetime counted from now unless you pass
-`--expires-days`. There is no grace period: the old token stops within 30 seconds,
-so a job that still holds it fails. To overlap the two, run `create`, move the
-jobs, then run `revoke`. If the old token cannot be revoked, the command exits
-non-zero and still delivers the new one.
+If the worker's answer to a create is lost or unreadable, the token may exist
+without anyone holding its secret. The command then fails and revokes nothing,
+because the name could belong to someone else's token. Check `admin-token list`,
+and revoke the token if this run created it.
+
+`rotate <name>` writes the replacement to the `--output` file, then ends the old
+token. It requires `--output` and never prints the secret. The replacement gets
+the next free name (`ci-deploy`, then `ci-deploy-2`), because the old token holds
+its own name until you revoke it. It keeps the scopes, and the old token's
+lifetime counted from now unless you pass `--expires-days`.
+
+The old token keeps working for `--grace-minutes` (default `60`), so you can move
+the jobs that hold it. The worker ends it by bringing its expiry closer, never
+further away, and the command prints when it stops (`replacedExpiresAt` in
+`--format json`). `--grace-minutes 0` revokes it at once. The expired token stays
+in `list` and keeps its name until you revoke it. Revoke it as well before you
+restore the main shard to a time before the rotation: a restore brings the old
+expiry back, but not a revoked token.
+
+If the old token cannot be ended, the command exits non-zero and still delivers
+the new one. That includes the case where someone revoked it and reused its name
+in the meantime: the worker answers 409 and leaves the other token alone.
 
 `--expires-days` must be a positive number. Revoking a token takes effect at once
 on the isolate that served the revoke and within 30 seconds on every other.

@@ -19,6 +19,13 @@ const ADMIN_TOKENS_PATH = "/_lunora/admin/tokens";
 
 const DAY_MS = 86_400_000;
 
+const MINUTE_MS = 60_000;
+
+/** How long a rotated token keeps working, so the jobs that hold it can be given the new one. */
+const DEFAULT_GRACE_MINUTES = 60;
+
+const MAX_GRACE_MINUTES = 525_600;
+
 const SUBCOMMANDS = ["create", "list", "revoke", "rotate"] as const;
 
 type Subcommand = (typeof SUBCOMMANDS)[number];
@@ -37,12 +44,14 @@ interface AdminTokenCommandOptions {
     expiresDays?: number;
     fetchImpl?: FetchLike;
     format?: OutputFormat;
+    /** For `rotate`: minutes the old token keeps working. `0` revokes it at once. */
+    graceMinutes?: number;
     logger: Logger;
     name?: string;
     now?: () => number;
     /** Opens the `--output` file; a test replaces it to make the write fail. */
     openFile?: typeof open;
-    /** For `create` and `rotate`: write the secret to this new file instead of printing it. */
+    /** Write the secret to this new file: instead of printing it for `create`, and required for `rotate`. */
     output?: string;
     prod?: boolean;
     /** For `create`: the comma-separated scopes the token gets, as typed. */
@@ -138,7 +147,9 @@ type Answer = { code: number; error: string; ok: false; status: number } | { dat
 
 type Send = (method: "DELETE" | "GET" | "POST", query?: string, issue?: IssueRequest) => Promise<Answer>;
 
-const revokeQuery = (name: string): string => `?name=${encodeURIComponent(name)}`;
+/** With `createdAt` the server refuses when the name now belongs to another token; with `graceMs` the token ends that much later. */
+const revokeQuery = (name: string, createdAt?: unknown, graceMs = 0): string =>
+    `?name=${encodeURIComponent(name)}${typeof createdAt === "number" ? `&createdAt=${String(createdAt)}` : ""}${graceMs > 0 ? `&graceMs=${String(graceMs)}` : ""}`;
 
 const createSender =
     (options: AdminTokenCommandOptions, subcommand: Subcommand, baseUrl: string, token: string): Send =>
@@ -174,11 +185,11 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
  * Revoke a token whose secret did not reach the user, so no live credential is left that nobody holds.
  * Returns what to tell them.
  */
-const withdraw = async (send: Send, name: string): Promise<string> => {
+const withdraw = async (send: Send, name: string, createdAt: unknown): Promise<string> => {
     const byHand = `it may still be live; revoke it with \`lunora admin-token revoke ${name}\``;
 
     try {
-        const answer = await send("DELETE", revokeQuery(name));
+        const answer = await send("DELETE", revokeQuery(name, createdAt));
 
         return answer.ok ? `the new token "${name}" was revoked` : `the new token "${name}" could not be revoked: ${byHand}`;
     } catch {
@@ -225,15 +236,17 @@ const issueToken = async (send: Send, issue: IssueRequest, options: AdminTokenCo
     try {
         answer = await send("POST", undefined, issue);
     } catch (error) {
-        await discardFile();
-
-        throw error;
+        answer = { code: EXIT_CODE.FAILURE, error: messageOf(error), ok: false, status: 0 };
     }
 
     if (!answer.ok) {
         await discardFile();
 
-        return failure(logger, answer.error, answer.code);
+        // Only a 4xx says no token was made. Nothing is revoked here: the name may belong to someone else's token.
+        const refused = answer.status >= 400 && answer.status < 500;
+        const unsure = `; a token named "${issue.name}" may exist now. Check \`lunora admin-token list\`, and if this run created it, remove it with \`lunora admin-token revoke ${issue.name}\``;
+
+        return failure(logger, refused ? answer.error : `${answer.error}${unsure}`, answer.code);
     }
 
     const { token, ...created } = answer.data;
@@ -242,7 +255,11 @@ const issueToken = async (send: Send, issue: IssueRequest, options: AdminTokenCo
     if (typeof token !== "string" || token.length === 0) {
         await discardFile();
 
-        return failure(logger, `the worker's answer did not include the created token; ${await withdraw(send, issue.name)}`, EXIT_CODE.FAILURE);
+        return failure(
+            logger,
+            `the worker's answer did not include the created token; ${await withdraw(send, issue.name, created.createdAt)}`,
+            EXIT_CODE.FAILURE,
+        );
     }
 
     if (handle === undefined) {
@@ -251,13 +268,17 @@ const issueToken = async (send: Send, issue: IssueRequest, options: AdminTokenCo
 
     try {
         await handle.writeFile(token);
-        // A full disk can surface only here or on close, and the old token may be revoked right after.
+        // A full disk can surface only here or on close, and a rotation ends the old token right after.
         await handle.sync();
         await handle.close();
     } catch (error) {
         await discardFile();
 
-        return failure(logger, `could not write the token to ${String(output)}: ${messageOf(error)}; ${await withdraw(send, issue.name)}`, EXIT_CODE.FAILURE);
+        return failure(
+            logger,
+            `could not write the token to ${String(output)}: ${messageOf(error)}; ${await withdraw(send, issue.name, created.createdAt)}`,
+            EXIT_CODE.FAILURE,
+        );
     }
 
     return { code: EXIT_CODE.SUCCESS, data: { ...created, output } };
@@ -278,6 +299,35 @@ const nextName = (name: string, taken: ReadonlySet<string>): string => {
         }
 
         next += 1;
+    }
+};
+
+/** End the token a rotation replaced, and only that one: its `expiresAt` after a grace period, none when it was revoked at once. */
+const endReplaced = async (send: Send, old: TokenRow, graceMinutes: number): Promise<{ code: number; error: string } | { expiresAt?: number }> => {
+    const { name } = old;
+    const unsure = (reason: string): string => `"${name}" was not revoked and may still be live: ${reason}. Run \`lunora admin-token revoke ${name}\``;
+
+    try {
+        const answer = await send("DELETE", revokeQuery(name, old.createdAt, Math.round(graceMinutes * MINUTE_MS)));
+
+        if (answer.ok) {
+            return typeof answer.data.expiresAt === "number" ? { expiresAt: answer.data.expiresAt } : {};
+        }
+
+        // Someone else revoking it in between is the outcome this run wanted.
+        if (answer.status === 404) {
+            return {};
+        }
+
+        return {
+            code: answer.code,
+            error:
+                answer.status === 409
+                    ? `"${name}" now belongs to another token, so nothing was revoked. Check \`lunora admin-token list\``
+                    : unsure(answer.error),
+        };
+    } catch (error) {
+        return { code: EXIT_CODE.FAILURE, error: unsure(messageOf(error)) };
     }
 };
 
@@ -317,45 +367,46 @@ const rotateToken = async (send: Send, name: string, options: AdminTokenCommandO
         return { ...issued, error: `${String(issued.error)}; "${name}" still works` };
     }
 
-    const data = { ...(issued.data as Record<string, unknown>), replaced: name };
+    const data: Record<string, unknown> = { ...(issued.data as Record<string, unknown>), replaced: name };
 
-    // Printed before the old token goes, so an interrupted run never leaves the user with neither.
     if (options.format !== "json") {
         report(logger, "rotate", data, name);
     }
 
-    let reason: string | undefined;
-    let code: number = EXIT_CODE.SUCCESS;
+    const ended = await endReplaced(send, old, options.graceMinutes ?? DEFAULT_GRACE_MINUTES);
 
-    try {
-        const revoked = await send("DELETE", revokeQuery(name));
-
-        // Someone else revoking it in between is the outcome this run wanted.
-        if (!revoked.ok && revoked.status !== 404) {
-            reason = revoked.error;
-            code = revoked.code;
-        }
-    } catch (error) {
-        reason = messageOf(error);
-        code = EXIT_CODE.FAILURE;
+    if ("error" in ended) {
+        return { ...failure(logger, `the replacement was created, but ${ended.error}`, ended.code), data };
     }
 
-    if (reason !== undefined) {
-        return {
-            ...failure(
-                logger,
-                `the replacement was created, but "${name}" was not revoked and may still be live: ${reason}. Run \`lunora admin-token revoke ${name}\``,
-                code,
-            ),
-            data,
-        };
+    if (ended.expiresAt !== undefined) {
+        data.replacedExpiresAt = ended.expiresAt;
     }
 
     if (options.format !== "json") {
-        logger.success(`revoked admin token "${name}"`);
+        logger.success(
+            ended.expiresAt === undefined
+                ? `revoked admin token "${name}"; it stops working within 30 seconds`
+                : `"${name}" stops working at ${when(ended.expiresAt, "?")}`,
+        );
     }
 
-    return { code, data };
+    return { code: EXIT_CODE.SUCCESS, data };
+};
+
+/** What is wrong with the flags a rotation needs, or that only a rotation takes. */
+const rotationProblem = ({ graceMinutes, output }: AdminTokenCommandOptions, subcommand: Subcommand): string | undefined => {
+    if (subcommand !== "rotate") {
+        return graceMinutes === undefined ? undefined : "--grace-minutes applies to `admin-token rotate` only";
+    }
+
+    if (output === undefined) {
+        return "admin-token rotate: --output <file> is required; the new token is written there and never printed";
+    }
+
+    return graceMinutes === undefined || (graceMinutes >= 0 && graceMinutes <= MAX_GRACE_MINUTES)
+        ? undefined
+        : `--grace-minutes must be between 0 and ${String(MAX_GRACE_MINUTES)}`;
 };
 
 /** The usage refusal for input that cannot be sent: a missing name, a bad expiry, a flag on the wrong verb, or `--prod` without `--url`. */
@@ -376,6 +427,12 @@ const inputRefusal = (options: AdminTokenCommandOptions, subcommand: Subcommand)
 
     if (options.output !== undefined && subcommand !== "create" && subcommand !== "rotate") {
         return failure(logger, "--output applies to `admin-token create` and `admin-token rotate` only", EXIT_CODE.USAGE);
+    }
+
+    const rotation = rotationProblem(options, subcommand);
+
+    if (rotation !== undefined) {
+        return failure(logger, rotation, EXIT_CODE.USAGE);
     }
 
     const parsed = parseScopes(options.scope);
@@ -452,6 +509,7 @@ const execute: CommandHandler<AdminTokenOptions> = defineHandler<AdminTokenOptio
         cwd,
         expiresDays: options.expiresDays,
         format,
+        graceMinutes: options.graceMinutes,
         logger,
         name: argument[1],
         output: options.output,

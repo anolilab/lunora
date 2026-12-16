@@ -99,13 +99,18 @@ its scopes and expiry date.
 
 Switching closes the old connection's sockets and drops its cached data, so one
 deployment's rows never appear under another's name. Saved queries and SQL
-history are text only and stay.
+history are text only and stay. Recent shard keys are kept per connection until
+you close the tab or forget the connection.
 
 A token you type is kept in memory, so a reload asks for it again. Tick
 **Remember on this device** to keep the connection in `localStorage`, where any
 script on the Studio's origin can read it. Forgetting the connection removes it.
 Under `lunora dev` the page supplies the token on every load, so a reload does not
 ask, and that token is never saved.
+
+A connection you add needs an `https://` URL, because the token travels in a
+header. Plain `http://` works only for this machine (`localhost`, `127.0.0.1`,
+`[::1]`), and that includes the empty field on a Studio served over `http://`.
 
 When a proxy in front of the Studio adds the credential, pass the deployments as
 `connections`, without tokens:

@@ -47,6 +47,9 @@ const isSavedConnection = (value: unknown): value is SavedConnection => {
 
 const WEB_SCHEME = /^https?:\/\//iu;
 
+/** The hosts plain `http://` is allowed for: the token never leaves this machine. */
+const LOOPBACK_HOST = /^(?:(?:.+\.)?localhost|127(?:\.\d+){3}|\[::1\])$/u;
+
 const trimSlashes = (url: string): string => {
     let trimmed = url;
 
@@ -63,17 +66,20 @@ const hostUrl = (baseUrl: string | undefined): string => trimSlashes(new URL(res
 /**
  * The worker URL an operator typed, or `undefined` when it is not one. A missing scheme is refused rather
  * than resolved: `app.example.com` would otherwise read as a path on this page and send the token there.
+ * `http://` to another machine is refused as well, since the token would cross the network in the clear.
  */
 const parseWorkerUrl = (input: string): string | undefined => {
-    if (input === "") {
-        return hostUrl(undefined);
-    }
+    const target = input === "" ? hostUrl(undefined) : input;
 
-    if (!WEB_SCHEME.test(input) || !URL.canParse(input)) {
+    if (!WEB_SCHEME.test(target) || !URL.canParse(target)) {
         return undefined;
     }
 
-    const { origin, pathname } = new URL(input);
+    const { hostname, origin, pathname, protocol } = new URL(target);
+
+    if (protocol === "http:" && !LOOPBACK_HOST.test(hostname)) {
+        return undefined;
+    }
 
     return trimSlashes(`${origin}${pathname}`);
 };

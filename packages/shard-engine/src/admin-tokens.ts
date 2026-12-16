@@ -156,6 +156,27 @@ const revokeAdminTokenRecord = (sql: SqlExec, name: string, createdAt: number): 
 };
 
 /**
+ * End the token called `name` that was issued at `createdAt` no later than `expiresAt`. An expiry only ever
+ * moves closer, so this can never extend a token. Returns the expiry now in force, or `undefined` when no
+ * such issuance exists, for the same reason {@link revokeAdminTokenRecord} matches on `createdAt`.
+ */
+const expireAdminTokenRecord = (sql: SqlExec, name: string, createdAt: number, expiresAt: number): number | undefined => {
+    ensureAdminTokenTable(sql);
+
+    const row = findRow(sql, name);
+
+    if (row?.created_at !== createdAt) {
+        return undefined;
+    }
+
+    const next = Math.min(expiresAt, row.expires_at ?? Number.POSITIVE_INFINITY);
+
+    runSql(sql, `UPDATE "${ADMIN_TOKEN_TABLE}" SET expires_at = ? WHERE name = ? AND created_at = ?`, next, name, createdAt);
+
+    return next;
+};
+
+/**
  * The live, unexpired token called `name` whose digest matches — its `createdAt` (with the name, the
  * identity a revocation is recorded under) and its expiry, so a
  * caller caching the answer never trusts it past that — or `undefined`. Compared
@@ -192,5 +213,5 @@ const adminTokenExists = (sql: SqlExec, name: string): boolean => {
 };
 
 export { ADMIN_TOKEN_TABLE } from "../../../shared/admin-token-table";
-export { adminTokenExists, createAdminTokenRecord, listAdminTokens, revokeAdminTokenRecord, verifyAdminTokenDigest };
+export { adminTokenExists, createAdminTokenRecord, expireAdminTokenRecord, listAdminTokens, revokeAdminTokenRecord, verifyAdminTokenDigest };
 export type { AdminTokenSummary };

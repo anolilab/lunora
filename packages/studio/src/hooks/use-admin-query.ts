@@ -3,7 +3,7 @@ import { keepPreviousData as keepPreviousDataPlaceholder, useQuery, useQueryClie
 import { useEffect, useState } from "react";
 
 import { adminRef, callOptions, errorMessage, fireAndForget } from "../lib/internal";
-import { operationLog } from "../lib/operation-log";
+import { operationLogOf } from "../lib/operation-log";
 import useStudioClient from "./use-studio-client";
 
 /**
@@ -277,6 +277,7 @@ function useAdminQuery<T>(path: string, args: Record<string, unknown>, options: 
 
         // One tape entry per CHANNEL: opened here, counted on each push, closed
         // in the teardown below (see `operation-log.ts`).
+        const operationLog = operationLogOf(client);
         const seq = operationLog.startSubscription(path, args, shardKey);
 
         const unsubscribe = client.subscribe(

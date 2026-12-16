@@ -1,6 +1,6 @@
 import type { LunoraAdminClient } from "@lunora/client/admin";
 
-import { operationLog } from "./operation-log";
+import { operationLogOf } from "./operation-log";
 
 /**
  * Wrap a {@link LunoraAdminClient} so every admin RPC the Studio issues lands on the
@@ -110,24 +110,11 @@ const shardKeyOf = (options: unknown): string => {
 /**
  * Return a recording view of `client`. Non-admin traffic and every non-dispatch
  * member pass straight through.
- *
- * A closed client stops recording. Closing it is how the studio leaves a deployment, and a handler
- * still running from before would otherwise write that deployment's calls onto the next one's tape.
  */
-const withOperationRecording = (client: LunoraAdminClient): LunoraAdminClient => {
-    let closed = false;
-
-    return new Proxy(client, {
+const withOperationRecording = (client: LunoraAdminClient): LunoraAdminClient =>
+    new Proxy(client, {
         get(target, property, receiver): unknown {
             const value = Reflect.get(target, property, receiver) as unknown;
-
-            if (property === "close" && typeof value === "function") {
-                return (...args: unknown[]): unknown => {
-                    closed = true;
-
-                    return (value as (...args: unknown[]) => unknown).apply(target, args);
-                };
-            }
 
             if (typeof value !== "function" || typeof property !== "string" || !RECORDED_METHODS.has(property)) {
                 return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
@@ -138,7 +125,7 @@ const withOperationRecording = (client: LunoraAdminClient): LunoraAdminClient =>
             return async (...parameters: unknown[]): Promise<unknown> => {
                 const path = adminPathOf(parameters[0]);
 
-                if (path === undefined || closed) {
+                if (path === undefined) {
                     return dispatch.apply(target, parameters);
                 }
 
@@ -150,6 +137,7 @@ const withOperationRecording = (client: LunoraAdminClient): LunoraAdminClient =>
                  * recorded assistant turn lands on the root shard.
                  */
                 const shardKey = shardKeyOf(parameters[2]) || (property === "streamRpc" ? shardKeyOf(args) : "");
+                const operationLog = operationLogOf(receiver as object);
                 const seq = operationLog.start(path, args, shardKey);
 
                 try {
@@ -167,6 +155,5 @@ const withOperationRecording = (client: LunoraAdminClient): LunoraAdminClient =>
             };
         },
     });
-};
 
 export { operationSeqOf, withOperationRecording };

@@ -80,6 +80,7 @@ const ADMIN_FUNCTIONS = {
     describeTable: "__lunora_admin__:describeTable",
     describeTables: "__lunora_admin__:describeTables",
     dropOutboxEntry: "__lunora_admin__:dropOutboxEntry",
+    expireAdminToken: "__lunora_admin__:expireAdminToken",
     explainAccess: "__lunora_admin__:explainAccess",
     explainIssue: "__lunora_admin__:explainIssue",
     exportShard: "__lunora_admin__:exportShard",

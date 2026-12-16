@@ -1,15 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { operationLog } from "../../src/lib/operation-log";
+import { operationLogOf } from "../../src/lib/operation-log";
 import { operationSeqOf, withOperationRecording } from "../../src/lib/recording-client";
 
 const REFERENCE = { __lunoraRef: "__lunora_admin__:aiChat" };
 
 describe("withOperationRecording", () => {
-    beforeEach(() => {
-        operationLog.clear();
-    });
-
     it("records a streamed call against the shard named in its args, not the options", async () => {
         expect.assertions(1);
 
@@ -21,7 +17,11 @@ describe("withOperationRecording", () => {
         // shard its tools read rides in the args.
         await client.streamRpc(REFERENCE, { shardKey: "channel:demo" }, { onFrame: () => undefined });
 
-        expect(operationLog.getSnapshot().map((entry) => entry.shardKey)).toStrictEqual(["channel:demo"]);
+        expect(
+            operationLogOf(client)
+                .getSnapshot()
+                .map((entry) => entry.shardKey),
+        ).toStrictEqual(["channel:demo"]);
     });
 
     type Dispatch = (reference: unknown, args?: unknown, options?: unknown) => Promise<unknown>;
@@ -32,52 +32,68 @@ describe("withOperationRecording", () => {
     it("prefers the options' shard over the args' for a streamed call", async () => {
         expect.assertions(1);
 
-        await wrap({ streamRpc: () => Promise.resolve({}) }).streamRpc?.(REFERENCE, { shardKey: "from-args" }, { shardKey: "from-options" });
+        const client = wrap({ streamRpc: () => Promise.resolve({}) });
 
-        expect(operationLog.getSnapshot().map((entry) => entry.shardKey)).toStrictEqual(["from-options"]);
+        await client.streamRpc?.(REFERENCE, { shardKey: "from-args" }, { shardKey: "from-options" });
+
+        expect(
+            operationLogOf(client)
+                .getSnapshot()
+                .map((entry) => entry.shardKey),
+        ).toStrictEqual(["from-options"]);
     });
 
     it("does not read the shard out of the args for a plain query", async () => {
         expect.assertions(1);
 
-        await wrap({ query: () => Promise.resolve({}) }).query?.(REFERENCE, { shardKey: "from-args" });
+        const client = wrap({ query: () => Promise.resolve({}) });
 
-        expect(operationLog.getSnapshot().map((entry) => entry.shardKey)).toStrictEqual([""]);
+        await client.query?.(REFERENCE, { shardKey: "from-args" });
+
+        expect(
+            operationLogOf(client)
+                .getSnapshot()
+                .map((entry) => entry.shardKey),
+        ).toStrictEqual([""]);
     });
 
     it("lands a streamed call with no shard anywhere on the root shard", async () => {
         expect.assertions(1);
 
-        await wrap({ streamRpc: () => Promise.resolve({}) }).streamRpc?.(REFERENCE, { shardKey: 7 });
+        const client = wrap({ streamRpc: () => Promise.resolve({}) });
 
-        expect(operationLog.getSnapshot().map((entry) => entry.shardKey)).toStrictEqual([""]);
+        await client.streamRpc?.(REFERENCE, { shardKey: 7 });
+
+        expect(
+            operationLogOf(client)
+                .getSnapshot()
+                .map((entry) => entry.shardKey),
+        ).toStrictEqual([""]);
     });
 
-    it("stops recording once the client is closed, and still dispatches", async () => {
-        expect.assertions(3);
+    it("keeps each client's calls on its own tape, so a late call never lands on the next one's", async () => {
+        expect.assertions(2);
 
-        let closes = 0;
-        const client = withOperationRecording({
-            close: () => {
-                closes += 1;
-            },
-            query: () => Promise.resolve("late"),
-        } as never);
+        const first = wrap({ query: () => Promise.resolve({}) });
+        const second = wrap({ query: () => Promise.resolve({}) });
 
-        client.close();
+        await first.query?.(REFERENCE, {});
+        await second.query?.(REFERENCE, {});
+        await first.query?.(REFERENCE, {});
+        operationLogOf(second).clear();
 
-        await expect((client as unknown as Record<string, Dispatch>).query?.(REFERENCE, {})).resolves.toBe("late");
-        expect(closes).toBe(1);
-        expect(operationLog.getSnapshot()).toHaveLength(0);
+        expect(operationLogOf(first).getSnapshot()).toHaveLength(2);
+        expect(operationLogOf(second).getSnapshot()).toHaveLength(0);
     });
 
     it("passes a path that is not a Studio admin op straight through, unrecorded", async () => {
         expect.assertions(2);
 
-        const result = await wrap({ query: () => Promise.resolve("user-data") }).query?.({ __lunoraRef: "messages:list" }, {});
+        const client = wrap({ query: () => Promise.resolve("user-data") });
+        const result = await client.query?.({ __lunoraRef: "messages:list" }, {});
 
         expect(result).toBe("user-data");
-        expect(operationLog.getSnapshot()).toHaveLength(0);
+        expect(operationLogOf(client).getSnapshot()).toHaveLength(0);
     });
 
     it("tags a rejected streamed call with its tape entry and rethrows the original error", async () => {
@@ -88,8 +104,8 @@ describe("withOperationRecording", () => {
 
         await expect(client.streamRpc?.(REFERENCE, {})).rejects.toBe(failure);
 
-        expect(operationLog.getSnapshot()[0]?.error).toBe("stream cut");
-        expect(operationSeqOf(failure)).toBe(operationLog.getSnapshot()[0]?.seq);
+        expect(operationLogOf(client).getSnapshot()[0]?.error).toBe("stream cut");
+        expect(operationSeqOf(failure)).toBe(operationLogOf(client).getSnapshot()[0]?.seq);
     });
 
     it("rethrows a frozen rejection unchanged rather than failing to tag it", async () => {
@@ -106,10 +122,10 @@ describe("withOperationRecording", () => {
         expect.assertions(1);
 
         // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- the case under test: a non-Error rejection
-        await wrap({ mutation: () => Promise.reject("plain string") })
-            .mutation?.(REFERENCE, {})
-            .catch(() => undefined);
+        const client = wrap({ mutation: () => Promise.reject("plain string") });
 
-        expect(operationLog.getSnapshot()[0]?.error).toBe("plain string");
+        await client.mutation?.(REFERENCE, {}).catch(() => undefined);
+
+        expect(operationLogOf(client).getSnapshot()[0]?.error).toBe("plain string");
     });
 });

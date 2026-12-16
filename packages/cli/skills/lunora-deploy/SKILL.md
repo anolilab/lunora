@@ -245,8 +245,9 @@ that is a placeholder (`changeme`) still counts as unfilled on an optional key.
 
 Give a CI job a named admin token, not the root `LUNORA_ADMIN_TOKEN`. Write it to
 a file with `--output`, so the secret never reaches your context or a log.
-Creating, rotating and revoking need the root token; rotating stops the old token
-within 30 seconds, so ask the user first.
+Creating, rotating and revoking need the root token. `rotate` requires `--output`;
+the old token stops after `--grace-minutes` (default 60, 0 revokes it at once), so
+ask the user first and tell them the time it prints.
 
 ```bash
 lunora admin-token create ci-deploy --expires-days 90 --output ci.token --prod --url https://app.example.com

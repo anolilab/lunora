@@ -7,6 +7,7 @@ import { AssistantProvider, useAssistant } from "../../../src/components/assista
 import { SqlEditorPanel } from "../../../src/features/sql/sql-editor-panel";
 import type { SqlConsoleResult } from "../../../src/lib/admin";
 import { ADMIN_FUNCTIONS } from "../../../src/lib/admin";
+import { loadRecentShards } from "../../../src/lib/shard-history";
 import type { MockClientHooks } from "../../mock-client";
 import { createMockClient } from "../../mock-client";
 
@@ -925,7 +926,7 @@ describe("sqlEditorPanel", () => {
         // The run records its shard just before it writes its output, so the record is
         // the milestone that the stale run has finished.
         await waitFor(() => {
-            if (sessionStorage.getItem("lunora-studio-recent-shards")?.includes("shard-a") !== true) {
+            if (!loadRecentShards("").includes("shard-a")) {
                 throw new Error("the run has not finished yet");
             }
         });

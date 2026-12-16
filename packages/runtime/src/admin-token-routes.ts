@@ -20,6 +20,7 @@ const ADMIN_TOKENS_PATH = "/_lunora/admin/tokens";
 const ADMIN_TOKEN_SELF_PATH = "/_lunora/admin/tokens/self";
 
 const CREATE_ADMIN_TOKEN_OP = "__lunora_admin__:createAdminToken";
+const EXPIRE_ADMIN_TOKEN_OP = "__lunora_admin__:expireAdminToken";
 const LIST_ADMIN_TOKENS_OP = "__lunora_admin__:listAdminTokens";
 const REVOKE_ADMIN_TOKEN_OP = "__lunora_admin__:revokeAdminToken";
 
@@ -30,7 +31,7 @@ interface AdminTokenRouteDeps {
     assertRootAdmin: (request: Request) => void;
     /** Run a token-store op on the default shard under the root token; throws the shard's error. */
     callStore: (functionPath: string, args: Record<string, unknown>) => Promise<unknown>;
-    /** Forget this isolate's cached answers for a token name, on revoke and on create. */
+    /** Forget this isolate's cached answers for a token name, on revoke, on expire and on create. */
     evict: (name: string) => void;
     /** Which admin credential an authorised request carries. */
     identify: (request: Request) => AdminTokenIdentity;
@@ -121,6 +122,26 @@ const requireScopes = (scopes: unknown): AdminTokenScope[] => {
 
     return [...new Set(scopes)];
 };
+
+const DIGITS = /^\d{1,15}$/u;
+
+/** A whole number from the query string, or `undefined` when the parameter is absent. */
+const integerParameter = (parameters: URLSearchParams, key: string): number | undefined => {
+    const raw = parameters.get(key);
+
+    if (raw === null) {
+        return undefined;
+    }
+
+    if (!DIGITS.test(raw)) {
+        throw new LunoraError(`\`${key}\` must be a whole number of milliseconds`, { code: "BAD_REQUEST", status: 400 });
+    }
+
+    return Number(raw);
+};
+
+const nameMoved = (name: string): LunoraError =>
+    new LunoraError(`the admin token named "${name}" is not the one given by \`createdAt\`; nothing was changed`, { code: "CONFLICT", status: 409 });
 
 const buildAdminTokenRoutes = (deps: AdminTokenRouteDeps): Record<string, (request: Request) => Promise<Response>> => {
     const now = deps.now ?? Date.now;
@@ -219,8 +240,12 @@ const buildAdminTokenRoutes = (deps: AdminTokenRouteDeps): Record<string, (reque
         return Response.json({ tokens: checked }, { headers: NO_STORE });
     };
 
+    // `createdAt` pins the issuance the caller saw, and `graceMs` ends the token that much later instead of now.
     const revoke = async (request: Request): Promise<Response> => {
-        const name = requireName(new URL(request.url).searchParams.get("name") ?? undefined);
+        const { searchParams } = new URL(request.url);
+        const name = requireName(searchParams.get("name") ?? undefined);
+        const createdAt = integerParameter(searchParams, "createdAt");
+        const graceMs = integerParameter(searchParams, "graceMs") ?? 0;
 
         if (deps.revocations === undefined) {
             throw new LunoraError("no admin revocation store is bound, so no named admin token can exist", { code: "ADMIN_TOKEN_NOT_CONFIGURED", status: 400 });
@@ -231,6 +256,26 @@ const buildAdminTokenRoutes = (deps: AdminTokenRouteDeps): Record<string, (reque
 
         if (issued === undefined) {
             throw new LunoraError(`no admin token named "${name}"`, { code: "NOT_FOUND", status: 404 });
+        }
+
+        if (createdAt !== undefined && createdAt !== issued.createdAt) {
+            throw nameMoved(name);
+        }
+
+        if (graceMs > 0) {
+            const { expiresAt } = (await deps.callStore(EXPIRE_ADMIN_TOKEN_OP, { createdAt: issued.createdAt, expiresAt: now() + graceMs, name })) as {
+                expiresAt?: number;
+            };
+
+            // The name changed hands after the list above.
+            if (expiresAt === undefined) {
+                throw nameMoved(name);
+            }
+
+            // A cached grant still carries the old expiry.
+            deps.evict(name);
+
+            return Response.json({ expiresAt, revoked: false }, { headers: NO_STORE });
         }
 
         try {

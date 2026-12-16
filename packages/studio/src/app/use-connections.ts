@@ -12,7 +12,7 @@ import {
     saveChoice,
     urlLabel,
 } from "../lib/connections";
-import { clearRecentShards } from "../lib/shard-history";
+import { forgetRecentShards } from "../lib/shard-history";
 import { clearPendingTraceFilter } from "../lib/trace-handoff";
 
 /** What an operator typed into the add form. */
@@ -59,12 +59,11 @@ const hostConnections = ({ adminToken, baseUrl, connections }: UseConnectionsOpt
 };
 
 /**
- * Drop what this tab kept about the deployment being left. Shard keys and a trace hand-off are read while the
- * next studio first renders, so they go before the switch; the query string names a table, shard or filter of
+ * Drop what this tab kept about the deployment being left. A trace hand-off is read while the next studio
+ * first renders, so it goes before the switch; the query string names a table, shard or filter of
  * the old deployment, and the page itself is kept.
  */
 const leaveDeployment = (left: Connection | undefined): void => {
-    clearRecentShards();
     clearPendingTraceFilter();
 
     if (left !== undefined && globalThis.location.search !== "") {
@@ -129,6 +128,7 @@ const useConnections = (options: UseConnectionsOptions): ConnectionControls => {
             forgetConnection(connection.name);
         }
 
+        forgetRecentShards(connection.id);
         setOwn(own.filter((entry) => entry.id !== connection.id));
 
         if (connection.id === active?.id) {
