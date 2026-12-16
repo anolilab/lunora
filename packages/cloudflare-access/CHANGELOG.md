@@ -1,3 +1,7 @@
+## @lunora/cloudflare-access [1.0.0-alpha.258](https://github.com/anolilab/lunora/compare/@lunora/cloudflare-access@1.0.0-alpha.257...@lunora/cloudflare-access@1.0.0-alpha.258) (2026-12-16)
+
+- feat(studio)!: switch between named deployments and host the Studio safely (#1921)
+
 ## @lunora/cloudflare-access [1.0.0-alpha.257](https://github.com/anolilab/lunora/compare/@lunora/cloudflare-access@1.0.0-alpha.256...@lunora/cloudflare-access@1.0.0-alpha.257) (2026-11-03)
 
 ### Build System

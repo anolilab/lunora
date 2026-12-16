@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.226](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.225...@lunora/shard-engine@1.0.0-alpha.226) (2026-12-16)
+
+- feat(studio)!: switch between named deployments and host the Studio safely (#1921)
+
 ## @lunora/shard-engine [1.0.0-alpha.225](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.224...@lunora/shard-engine@1.0.0-alpha.225) (2026-12-16)
 
 - feat(server): add forbid() policies and nudge towards rls("required") (#1901)

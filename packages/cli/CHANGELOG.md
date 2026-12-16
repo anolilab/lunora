@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.536](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.535...@lunora/cli@1.0.0-alpha.536) (2026-12-16)
+
+- feat(studio)!: switch between named deployments and host the Studio safely (#1921)
+
 ## @lunora/cli [1.0.0-alpha.535](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.534...@lunora/cli@1.0.0-alpha.535) (2026-12-16)
 
 - feat(server): add typed application events (#1898)
