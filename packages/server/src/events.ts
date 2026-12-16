@@ -473,7 +473,7 @@ const createEvents = <Catalog extends Readonly<Record<string, EventDefinition>>>
             } catch (error) {
                 throw new LunoraError(
                     "INVALID_INPUT",
-                    `ctx.events.emit: the "${name}" payload holds a value no scheduled job can carry (${(error as Error).message})`,
+                    `ctx.events.emit: the "${name}" payload holds a value no scheduled job can carry (${error instanceof Error ? error.message : String(error)})`,
                 );
             }
 

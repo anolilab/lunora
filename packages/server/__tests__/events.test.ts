@@ -381,6 +381,25 @@ describe(createEvents, () => {
         expect(scheduler.calls).toStrictEqual([]);
     });
 
+    it("refuses a payload whose getter throws a value that is not an Error", async () => {
+        expect.assertions(2);
+
+        const scheduler = recordingScheduler();
+        const loose = defineEvents({ anything: v.any() });
+        const payload = {
+            get note(): unknown {
+                // eslint-disable-next-line @typescript-eslint/only-throw-error -- the non-Error throw is what the emit must survive
+                throw undefined;
+            },
+        };
+        const failure = createEvents(loose, { anything: ["audit:record"] }, scheduler)
+            .emit("anything", payload)
+            .catch((error: unknown) => error);
+
+        await expect(failure).resolves.toMatchObject({ code: "INVALID_INPUT", message: expect.stringMatching(/\(undefined\)$/u) as unknown });
+        expect(scheduler.calls).toStrictEqual([]);
+    });
+
     it("carries the value a getter gave on its one read, not a function it turns into later", async () => {
         expect.assertions(2);
 
