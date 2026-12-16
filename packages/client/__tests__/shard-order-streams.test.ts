@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+
+import { ShardOrderStreams } from "../src/shard-order-streams";
+
+const request = (overrides: Partial<Parameters<ShardOrderStreams["take"]>[0]> = {}) => {
+    return { clientId: "", defaultShard: "__root__", epoch: 0, shardKey: undefined, ...overrides };
+};
+
+describe("shard order streams", () => {
+    it("numbers positions from one and reports the lowest one still open as the base", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+        const first = streams.take(request());
+        const second = streams.take(request());
+
+        expect([first.seq, first.base]).toEqual([1, 1]);
+        expect([second.seq, second.base]).toEqual([2, 1]);
+
+        first.settle();
+
+        expect(streams.take(request()).base).toBe(2);
+    });
+
+    it("settles a position once, whatever the outcome", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+        const first = streams.take(request());
+
+        first.settle();
+        first.settle();
+
+        expect(streams.take(request())).toMatchObject({ base: 2, seq: 2 });
+    });
+
+    it("counts the default shard once, however the call named it", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+        const omitted = streams.take(request());
+        const named = streams.take(request({ shardKey: "__root__" }));
+
+        expect([omitted.seq, named.seq]).toEqual([1, 2]);
+    });
+
+    it("keeps a named non-default shard on its own counter", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+        const defaults = streams.take(request());
+        const other = streams.take(request({ shardKey: "league-7" }));
+
+        expect([defaults.seq, other.seq]).toEqual([1, 1]);
+    });
+
+    it("keeps separate counters for separate replay client ids", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+        const live = streams.take(request());
+        const replay = streams.take(request({ clientId: "replay-1" }));
+
+        expect([live.seq, replay.seq]).toEqual([1, 1]);
+    });
+
+    it("does not hold a new identity's first mutation for positions the previous identity left open", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+
+        streams.take(request());
+        streams.take(request());
+
+        const afterSwitch = streams.take(request({ epoch: 1 }));
+
+        expect(afterSwitch).toMatchObject({ base: 3, seq: 3 });
+    });
+
+    it("settling a position from before an identity change leaves the new identity's positions alone", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+        const before = streams.take(request());
+        const after = streams.take(request({ epoch: 1 }));
+
+        before.settle();
+
+        expect(streams.take(request({ epoch: 1 }))).toMatchObject({ base: after.base, seq: 3 });
+    });
+});

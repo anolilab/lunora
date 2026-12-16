@@ -88,6 +88,7 @@ import {
 import { abortReason, raceAbort, withinRpcDeadline } from "./rpc-deadline";
 import type { PokeBuffer, ShapeCallback, ShapeSubscriptionState } from "./shape-state";
 import { commitPokeSlice, emitShapeRows, failUndecodableShapes, PokeAssembler } from "./shape-state";
+import { ShardOrderStreams } from "./shard-order-streams";
 import createSnapshotPrecondition from "./snapshot-precondition";
 import { registerSnapshotSource, snapshotSourceOf } from "./snapshot-precondition-source";
 import type { StreamHandle, StreamIterable } from "./stream";
@@ -908,7 +909,7 @@ class LunoraClient {
      * in `@lunora/do`. `epoch` is the identity retirement count the open positions
      * were taken under.
      */
-    private readonly shardOrder = new Map<string, { epoch: number; next: number; open: Set<number> }>();
+    private readonly shardOrder = new ShardOrderStreams();
 
     /** Bumped each time an identity's optimistic layers are dropped, so a mutation can tell its user was signed out mid-update. */
     private identityRetirements = 0;
@@ -4887,7 +4888,12 @@ class LunoraClient {
         }
 
         let commitCursor: number | undefined;
-        const order = this.takeShardOrder(options.shardKey ?? "", options.replayClientId ?? "");
+        const order = this.shardOrder.take({
+            clientId: options.replayClientId ?? "",
+            defaultShard: this.defaultShardKey,
+            epoch: this.identityRetirements,
+            shardKey: options.shardKey,
+        });
 
         try {
             const result = (await this.rpc(function_.__lunoraRef, argsRecord, options.shardKey, {
@@ -6551,50 +6557,6 @@ class LunoraClient {
      * instead of running twice.
      */
 
-    /**
-     * Takes this client's next position in `shardKey`'s stream for `clientId`, and the lowest position still open
-     * on it. `settle` releases the position once its request has finished, whatever the outcome.
-     *
-     * The counter runs on across an identity change, as the shard's stream for a returning identity does. The open
-     * positions do not: they belong to the previous identity's stream, which the shard keeps apart, so waiting on
-     * them here would hold the new identity's first mutation for a position its stream never receives.
-     */
-    private takeShardOrder(key = "", clientId = ""): { base: number; seq: number; settle: () => void } {
-        const mapKey = `${clientId}\u0000${key}`;
-        const stream = this.shardOrder.get(mapKey) ?? { epoch: this.identityRetirements, next: 1, open: new Set<number>() };
-
-        this.shardOrder.set(mapKey, stream);
-
-        if (stream.epoch !== this.identityRetirements) {
-            stream.epoch = this.identityRetirements;
-            stream.open = new Set<number>();
-        }
-
-        const seq = stream.next;
-
-        stream.next += 1;
-        stream.open.add(seq);
-
-        let base = seq;
-
-        for (const open of stream.open) {
-            base = Math.min(base, open);
-        }
-
-        let settled = false;
-
-        return {
-            base,
-            seq,
-            settle: () => {
-                if (!settled) {
-                    settled = true;
-                    stream.open.delete(seq);
-                }
-            },
-        };
-    }
-
     private rpcRequestHeaders(
         flags: {
             attachBookmark?: boolean;
@@ -6695,7 +6657,7 @@ class LunoraClient {
             baselineSeq?: number;
             captureBookmark?: boolean;
             clientId?: string;
-            /** This write's position in its shard stream; see `takeShardOrder`. */
+            /** This write's position in its shard stream; see `ShardOrderStreams`. */
             clientOrder?: { base: number; seq: number };
             clientSeq?: number;
             /** The user a replayed write was queued by; see `replayExpectation`. */
