@@ -319,7 +319,13 @@ const catalogEntryOf = (shape: ObjectLiteralExpression, event: string, walk: Cat
         entry = entryOfMember(member, event, walk) ?? entry;
     }
 
-    if (entry?.known === true && entry.sealed !== false && !isSealedShape(shape)) {
+    if (entry === undefined) {
+        // Code that reads the shape may add the event to it, so a shape that does not write the
+        // event proves it absent only while sealed; an earlier member must not stand for the added one.
+        if (!isSealedShape(shape)) {
+            entry = UNREAD_ENTRY;
+        }
+    } else if (entry.known && entry.sealed !== false && !isSealedShape(shape)) {
         entry = { ...entry, sealed: false };
     }
 

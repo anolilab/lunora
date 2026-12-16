@@ -833,6 +833,32 @@ export default catalog;
         );
     }, 300_000);
 
+    it("compiles no parser from a member a spread shape that code writes to may replace", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            [
+                'import { defineEvents, v } from "@lunora/server";',
+                "",
+                'const signedUp = v.object({ name: v.string(), userId: v.id("users") });',
+                "const extra: Record<string, typeof signedUp> = {};",
+                "",
+                'extra.userSignedUp = v.object({ name: v.string().min(5), userId: v.id("users") });',
+                "",
+                "export default defineEvents({ userSignedUp: signedUp, ...extra });",
+                "",
+            ].join("\n"),
+        );
+
+        const { functions } = generate(workdir);
+
+        expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
+        expect(functions).toMatch(/\{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
+    }, 300_000);
+
     it("types the payload of a catalog member code replaces by the type the catalog declares", () => {
         expect.assertions(1);
 
