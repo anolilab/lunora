@@ -486,6 +486,7 @@ const enforceWebSocketOrigin = (request: Request, resolved: ResolvedSecurity): R
 const DEFAULT_CORS_EXPOSED_HEADERS = [
     "Accept-Query",
     "X-D1-Bookmark",
+    "X-Lunora-Default-Shard",
     "X-Lunora-Edge-Cache",
     // A live connect's id: a cross-origin `connectLiveStream` scopes every control call to it.
     "X-Lunora-Live-Connection",
