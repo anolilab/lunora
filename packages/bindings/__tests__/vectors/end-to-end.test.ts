@@ -298,6 +298,24 @@ describe("createVectorSyncHook: cross-shard namespace isolation (codegen write p
         await expect(shard("workspace:acme").getByIds("docs", ["workspace%3Aacme#0"])).resolves.toMatchObject([{ namespace: "workspace:acme" }]);
     });
 
+    it("refuses an id that is too long before it defers the write", async () => {
+        expect.assertions(3);
+
+        const deferred: (() => Promise<void>)[] = [];
+        const vectors = createContextVectors(createVectors({ indexes: { docs: createStatefulVectorizeIndex() } }), {
+            deferAfterCommit: async (work) => {
+                deferred.push(work);
+            },
+            namespace: "shard-a",
+            shardedIndexNames: ["docs"],
+        });
+        const input = { embed, id: "x".repeat(52), input: "hello" };
+
+        await expect(vectors.upsert("docs", input)).rejects.toThrow("too long");
+        await expect(vectors.upsertMany?.("docs", [input])).rejects.toThrow("too long");
+        expect(deferred).toHaveLength(0);
+    });
+
     it("keeps a row's vector when another row's id is that vector's stored id", async () => {
         expect.assertions(2);
 

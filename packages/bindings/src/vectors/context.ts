@@ -196,9 +196,9 @@ const createNamespaceResolver = (
  * (codegen wires the shard host's), `upsert` holds the remote write until the
  * caller's transaction has committed and `upsertNow` writes inline, which is
  * what `MutationCtx`'s contract documents. Without it both write inline: a
- * caller with no transaction open has nothing to wait for. The NAMESPACE is
- * resolved eagerly either way — before the deferral, not inside it — so a
- * misconfiguration (the root-instance throw below) still reaches the handler
+ * caller with no transaction open has nothing to wait for. The NAMESPACE and the
+ * stored id are resolved eagerly either way — before the deferral, not inside it — so
+ * a misconfiguration (the root-instance throw below) still reaches the handler
  * that made the call instead of a post-commit log line nobody is holding.
  *
  * Tenant isolation (read side) — IMPORTANT: an explicit `namespace` argument
@@ -276,40 +276,42 @@ const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVect
         }
     };
 
-    const write = async (indexName: string, input: VectorUpsertInputLike, namespace: string | undefined): Promise<void> => {
-        await lunora.upsert(indexName, {
-            embed: input.embed,
-            id: requireStoredId(await storedIdsFor(indexName, namespace), input.id),
-            input: input.input,
-            metadata: input.metadata,
-            namespace,
-        });
+    const write = async (indexName: string, input: VectorUpsertInputLike, { id, namespace }: { id: string; namespace: string | undefined }): Promise<void> => {
+        await lunora.upsert(indexName, { embed: input.embed, id, input: input.input, metadata: input.metadata, namespace });
+    };
+
+    /** Where a vector goes. Throws for a namespace that cannot be resolved and for an id that does not fit. */
+    const resolveTarget = async (indexName: string, input: VectorUpsertInputLike): Promise<{ id: string; namespace: string | undefined }> => {
+        const namespace = resolveNamespace(indexName, input.namespace);
+
+        return { id: requireStoredId(await storedIdsFor(indexName, namespace), input.id), namespace };
     };
 
     const upsertNow = async (indexName: string, input: VectorUpsertInputLike): Promise<void> => {
-        await write(indexName, input, resolveNamespace(indexName, input.namespace));
+        await write(indexName, input, await resolveTarget(indexName, input));
     };
 
     const upsert =
         deferAfterCommit === undefined
             ? upsertNow
             : async (indexName: string, input: VectorUpsertInputLike, operation?: object): Promise<void> => {
-                  // Resolved HERE, not in the deferred closure: `resolveNamespace`
-                  // throws for a sharded index reached from the root instance, and
-                  // that error belongs to the handler that made the call — thrown
-                  // after the commit it is only a log line.
-                  const namespace = resolveNamespace(indexName, input.namespace);
+                  // Resolved HERE, not in the deferred closure: it throws for a
+                  // sharded index reached from the root instance and for an id that
+                  // is too long, and that error belongs to the handler that made the
+                  // call — thrown after the commit it is only a log line.
+                  const target = await resolveTarget(indexName, input);
 
-                  await deferAfterCommit(guardDeferred(async () => write(indexName, input, namespace), operation));
+                  await deferAfterCommit(guardDeferred(async () => write(indexName, input, target), operation));
               };
 
     const upsertMany = async (indexName: string, inputs: ReadonlyArray<VectorUpsertInputLike>, operation?: object): Promise<void> => {
-        // Resolved up front, like `upsert`: a root-instance error must reach the caller.
+        // Resolved up front, like `upsert`: a root-instance or id-length error must reach the caller.
         const resolved = inputs.map((input) => {
             return { embed: input.embed, id: input.id, input: input.input, metadata: input.metadata, namespace: resolveNamespace(indexName, input.namespace) };
         });
+        const stored = await withStoredIds(storedIdsFor, indexName, resolved);
         const send = async (): Promise<void> => {
-            await lunora.upsertMany(indexName, await withStoredIds(storedIdsFor, indexName, resolved));
+            await lunora.upsertMany(indexName, stored);
         };
 
         await (deferAfterCommit === undefined ? send() : deferAfterCommit(guardDeferred(send, operation)));
