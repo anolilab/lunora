@@ -1,4 +1,4 @@
-import { loadJsonArray, saveJson } from "./browser-storage";
+import { loadJsonArray, removeJson, saveJson } from "./browser-storage";
 
 /**
  * Recently-used shard keys, persisted in `sessionStorage` so every shard-scoped
@@ -15,6 +15,11 @@ const MAX_RECENTS = 10;
 
 /** Recent shard keys, most-recently-used first. Empty when storage is unavailable. */
 export const loadRecentShards = (): string[] => loadJsonArray<unknown>(STORAGE_KEY, "session").filter((entry): entry is string => typeof entry === "string");
+
+/** Forget every recent shard: the keys belong to the deployment they were visited on. */
+export const clearRecentShards = (): void => {
+    removeJson(STORAGE_KEY, "session");
+};
 
 /**
  * Record `shardKey` as recently used (moved to the front, de-duplicated, capped).

@@ -994,6 +994,92 @@ describe("named admin tokens", () => {
     });
 });
 
+describe("which credential a caller holds", () => {
+    const SELF = `${TOKENS}/self`;
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("tells a named token its own name, scopes and expiry, and never its secret", async () => {
+        expect.assertions(4);
+
+        const { namespace } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        const expiresAt = Date.now() + 3_600_000;
+        const created = await call(worker, TOKENS, ROOT, { body: JSON.stringify({ expiresAt, name: "ci", scopes: ["migrations"] }), method: "POST" });
+        const { token } = await created.json<{ token: string }>();
+
+        const response = await call(worker, SELF, token);
+        const text = await response.text();
+
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(JSON.parse(text)).toStrictEqual({ expiresAt, kind: "named", name: "ci", scopes: ["migrations"] });
+        expect(text).not.toContain(token.split(".")[2]);
+
+        const forever = await setup();
+        const answer = await call(forever.worker, SELF, forever.token);
+
+        // No expiry is an absent field, not a null or a date in the past.
+        await expect(answer.json()).resolves.toStrictEqual({ kind: "named", name: "ci", scopes: [] });
+    });
+
+    it("tells the root token and an admin gate grant apart", async () => {
+        expect.assertions(3);
+
+        const { namespace } = fakeShards();
+        const worker = createWorker({
+            adminGate: (request) => request.headers.get("x-access") === "ok",
+            adminToken: ROOT,
+            functions: REGISTRY,
+            shardDO: namespace,
+        });
+
+        const root = await call(worker, SELF, ROOT);
+
+        await expect(root.json()).resolves.toStrictEqual({ kind: "root" });
+
+        const gate = await worker.fetch(new Request(SELF, { headers: { "x-access": "ok" } }), {}, fakeContext);
+
+        await expect(gate.json()).resolves.toStrictEqual({ kind: "gate" });
+        await expect(status(call(worker, SELF, undefined))).resolves.toBe(403);
+    });
+
+    it("refuses a revoked token, a forged one, and any method but GET", async () => {
+        expect.assertions(4);
+
+        const { token, worker } = await setup();
+
+        await expect(status(call(worker, SELF, token, { method: "DELETE" }))).resolves.toBe(405);
+        await expect(status(call(worker, SELF, `lnat.ci.${"z".repeat(43)}`))).resolves.toBe(403);
+
+        await call(worker, `${TOKENS}?name=ci`, ROOT, { method: "DELETE" });
+
+        const refused = await call(worker, SELF, token);
+
+        expect(refused.status).toBe(403);
+        await expect(refused.json()).resolves.toMatchObject({ error: { code: "ADMIN_FORBIDDEN" } });
+    });
+
+    it("refuses a token past its expiry, even one it has just described", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(5000);
+
+        const { namespace } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        const created = await call(worker, TOKENS, ROOT, { body: JSON.stringify({ expiresAt: 6000, name: "ci" }), method: "POST" });
+        const { token } = await created.json<{ token: string }>();
+
+        await expect(status(call(worker, SELF, token))).resolves.toBe(200);
+
+        vi.setSystemTime(6000);
+
+        await expect(status(call(worker, SELF, token))).resolves.toBe(403);
+    });
+});
+
 describe("credentials that outlive the request", () => {
     // A signed URL, a session for another user or a chosen password would keep
     // working after the named token that minted it is revoked.

@@ -1442,6 +1442,7 @@ export interface FunctionDescriptor {
 // and re-exported here for SDK consumers — a single source of truth, no hand-kept
 // copies to drift. Type-only re-export, so no worker code reaches the browser SDK.
 export type {
+    AdminTokenIdentity,
     AdminTokenSummary,
     CreatedAdminToken,
     CronJobInfo,

@@ -20,13 +20,11 @@ const adminQueryKey = (path: string, args: Record<string, unknown>, shardKey: st
  * Append the identity of the client a result was fetched with.
  *
  * Every read here fetches THROUGH the client, so the credentials it carries are
- * a query input and belong in the key. They change at runtime: the studio shell
- * rebuilds the `LunoraClient` whenever the admin token changes (a `useMemo` on
- * the debounced token in `app/app.tsx`) and `LunoraProvider` is not keyed, so the
- * subtree never remounts — while `LunoraProvider` builds its `QueryClient` once
- * per mount with `useState`, so the cache outlives the swap. Without this, fixing
- * a bad admin token left every panel serving the results the *previous*,
- * unauthorized client fetched: 403s and empty tables that only a reload cleared.
+ * a query input and belong in the key. `StudioApp` remounts everything on a
+ * connection switch, but a host that owns the client can hand `LunoraProvider` a
+ * different one at any time: the subtree then never remounts, and the cache
+ * outlives the swap. Without this, every panel kept serving what the previous
+ * client fetched until a reload.
  *
  * Appended LAST so it never disturbs prefix matching — `useInvalidateAdmin`
  * deliberately builds the unscoped key, which then matches every client's
@@ -306,10 +304,8 @@ function useAdminQuery<T>(path: string, args: Record<string, unknown>, options: 
         };
         // `args`/`path`/`shardKey`/`queryKey` are all tracked via `keySignature`;
         // `queryClient` IS provider-stable (`LunoraProvider` builds it once per
-        // mount with `useState`). `client` is NOT — the studio shell rebuilds the
-        // `LunoraClient` whenever the admin token changes (a `useMemo` on the
-        // debounced token in `app/app.tsx`) and closes the old one, without
-        // remounting, so it must re-subscribe: see `clientScopedKey` above, which
+        // mount with `useState`). `client` is NOT — a host can swap the one it
+        // injected without remounting, so it must re-subscribe: see `clientScopedKey` above, which
         // exists for the read leg of the same swap. Omitting it left the live
         // bridge bound to the closed client for the life of the mount — the panel
         // re-fetched and looked fixed while it had silently stopped streaming.

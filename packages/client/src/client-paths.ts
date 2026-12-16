@@ -72,6 +72,8 @@ const KV_NAMESPACES_PATH = "/_lunora/admin/kv/namespaces";
 
 const ADMIN_TOKENS_PATH = "/_lunora/admin/tokens";
 
+const ADMIN_TOKEN_SELF_PATH = "/_lunora/admin/tokens/self";
+
 const KV_KEYS_PATH = "/_lunora/admin/kv/keys";
 
 const KV_VALUE_PATH = "/_lunora/admin/kv/value";
@@ -190,6 +192,7 @@ const GET_SESSION_PATH = "/get-session";
 const WS_KEEPALIVE_PING = "lunora-ping";
 
 export {
+    ADMIN_TOKEN_SELF_PATH,
     ADMIN_TOKENS_PATH,
     ARCHITECTURE_PATH,
     AUTH_ACCOUNTS_PATH,

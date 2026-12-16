@@ -1,0 +1,143 @@
+import { useState } from "react";
+
+import type { Connection, StudioConnection } from "../lib/connections";
+import {
+    forgetConnection,
+    hostUrl,
+    loadChoice,
+    loadSavedConnections,
+    makeConnection,
+    parseWorkerUrl,
+    rememberConnection,
+    saveChoice,
+    urlLabel,
+} from "../lib/connections";
+import { clearRecentShards } from "../lib/shard-history";
+import { clearPendingTraceFilter } from "../lib/trace-handoff";
+
+/** What an operator typed into the add form. */
+interface ConnectionDraft {
+    readonly name: string;
+    readonly remember: boolean;
+    readonly token: string;
+    readonly url: string;
+}
+
+type ConnectionProblem = "invalid-url" | "name-taken";
+
+/** The connections and what the studio's chrome may do with them. */
+interface ConnectionControls {
+    readonly active: Connection | undefined;
+    /** Add a connection and switch to it, or say why not. */
+    readonly add: (draft: ConnectionDraft) => ConnectionProblem | undefined;
+    /** The host supplied the whole list, so there is nothing to add or forget here. */
+    readonly fixed: boolean;
+    readonly forget: (connection: Connection) => void;
+    readonly list: ReadonlyArray<Connection>;
+    readonly select: (connection: Connection) => void;
+}
+
+interface UseConnectionsOptions {
+    readonly adminToken?: string;
+    readonly baseUrl?: string;
+    readonly connections?: ReadonlyArray<StudioConnection>;
+}
+
+/** The connections the page itself brings. Never written to storage, whatever the operator does with the others. */
+const hostConnections = ({ adminToken, baseUrl, connections }: UseConnectionsOptions): Connection[] => {
+    if (connections !== undefined) {
+        return connections.map((connection) => makeConnection({ name: connection.name, source: "host", url: hostUrl(connection.baseUrl) }));
+    }
+
+    if (adminToken === undefined || adminToken === "") {
+        return [];
+    }
+
+    const url = hostUrl(baseUrl);
+
+    return [makeConnection({ name: urlLabel(url), source: "host", token: adminToken, url })];
+};
+
+/**
+ * Drop what this tab kept about the deployment being left. Shard keys and a trace hand-off are read while the
+ * next studio first renders, so they go before the switch; the query string names a table, shard or filter of
+ * the old deployment, and the page itself is kept.
+ */
+const leaveDeployment = (left: Connection | undefined): void => {
+    clearRecentShards();
+    clearPendingTraceFilter();
+
+    if (left !== undefined && globalThis.location.search !== "") {
+        globalThis.history.replaceState(globalThis.history.state, "", globalThis.location.pathname);
+    }
+};
+
+const useConnections = (options: UseConnectionsOptions): ConnectionControls => {
+    const fixed = options.connections !== undefined;
+    const [own, setOwn] = useState<Connection[]>(() => (fixed ? [] : loadSavedConnections()));
+    // `undefined` until the operator picks: then the page's default applies. An empty `id` is the state after
+    // forgetting the active connection, which must ask rather than fall back to another deployment.
+    const [choice, setChoice] = useState<{ readonly id: string | undefined } | undefined>(() => {
+        const id = loadChoice();
+
+        return id === undefined ? undefined : { id };
+    });
+
+    const hosts = hostConnections(options);
+    const list = [...hosts, ...own];
+    // With nothing chosen: the page's own connection, else a saved one when there is only one to mean.
+    const fallback = hosts[0] ?? (own.length === 1 ? own[0] : undefined);
+    const active = choice === undefined ? fallback : list.find((connection) => connection.id === choice.id);
+
+    const choose = (id: string | undefined): void => {
+        leaveDeployment(active);
+        saveChoice(id);
+        setChoice({ id });
+    };
+
+    const add = (draft: ConnectionDraft): ConnectionProblem | undefined => {
+        const url = parseWorkerUrl(draft.url.trim());
+
+        if (url === undefined) {
+            return "invalid-url";
+        }
+
+        const name = draft.name.trim() || urlLabel(url);
+
+        if (list.some((connection) => connection.name === name)) {
+            return "name-taken";
+        }
+
+        const token = draft.token.trim();
+        const saved = draft.remember && rememberConnection({ name, token, url });
+        const added = makeConnection({ name, source: saved ? "saved" : "tab", token, url });
+
+        setOwn([...own, added]);
+        choose(added.id);
+
+        return undefined;
+    };
+
+    const select = (connection: Connection): void => {
+        if (connection.id !== active?.id) {
+            choose(connection.id);
+        }
+    };
+
+    const forget = (connection: Connection): void => {
+        if (connection.source === "saved") {
+            forgetConnection(connection.name);
+        }
+
+        setOwn(own.filter((entry) => entry.id !== connection.id));
+
+        if (connection.id === active?.id) {
+            choose(undefined);
+        }
+    };
+
+    return { active, add, fixed, forget, list, select };
+};
+
+export { useConnections };
+export type { ConnectionControls, ConnectionProblem };

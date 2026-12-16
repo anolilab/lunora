@@ -38,6 +38,21 @@ interface AccessIdentityLike {
 type AdminTableResolver = (table: string) => ShardingInfo | undefined;
 ```
 
+### `AdminTokenIdentity` (type)
+
+```ts
+type AdminTokenIdentity = {
+    kind: "gate";
+} | {
+    expiresAt?: number;
+    kind: "named";
+    name: string;
+    scopes: AdminTokenScope[];
+} | {
+    kind: "root";
+};
+```
+
 ### `AdminTokenSummary` (interface)
 
 ```ts

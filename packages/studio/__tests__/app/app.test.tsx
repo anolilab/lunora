@@ -6,8 +6,6 @@ import { StudioApp } from "../../src/app/app";
 import type { PrivacyRequestsSource } from "../../src/features/privacy/privacy-requests-source";
 import { createMockClient } from "../mock-client";
 
-const TOKEN_KEY = "lunora-studio-admin-token";
-
 // A token so the app mounts past the login gate. The gate (no token → login
 // page, nothing else) is covered by its own block below.
 const DEV_TOKEN = "dev-token";
@@ -18,7 +16,7 @@ describe("studioApp", () => {
         localStorage.clear();
     });
 
-    it("renders the header and token input", async () => {
+    it("renders the header, naming the injected connection after its host", async () => {
         expect.assertions(2);
 
         render(<StudioApp adminToken={DEV_TOKEN} baseUrl="https://app.example" />);
@@ -26,7 +24,7 @@ describe("studioApp", () => {
         // The header + sidebar chrome render inside the router's root route, which
         // resolves its first match a tick after mount — await rather than query sync.
         await expect(screen.findByTestId("dash-app-header")).resolves.toBeDefined();
-        expect(screen.getByTestId("dash-app-token")).toBeDefined();
+        expect(screen.getByTestId("dash-connection").textContent).toBe("app.example");
     });
 
     it("renders the studio shell under the provider", async () => {
@@ -35,28 +33,6 @@ describe("studioApp", () => {
         render(<StudioApp adminToken={DEV_TOKEN} baseUrl="https://app.example" />);
 
         await expect(screen.findByTestId("lunora-studio")).resolves.toBeDefined();
-    });
-
-    it("persists the admin token to sessionStorage and restores it on remount", async () => {
-        expect.assertions(3);
-
-        // No token → the login gate. Submitting it enters the app + persists the token.
-        const { unmount } = render(<StudioApp baseUrl="https://app.example" />);
-
-        fireEvent.change(await screen.findByTestId("lunora-studio-login-token"), { target: { value: "s3cret" } });
-        fireEvent.click(screen.getByTestId("lunora-studio-login-submit"));
-
-        await expect(screen.findByTestId("dash-app-header")).resolves.toBeDefined();
-        expect(sessionStorage.getItem(TOKEN_KEY)).toBe("s3cret");
-
-        unmount();
-        // Remount with no prop → the persisted token restores, dropping straight
-        // into the app (no login gate).
-        render(<StudioApp baseUrl="https://app.example" />);
-
-        const tokenInput = await screen.findByTestId<HTMLInputElement>("dash-app-token");
-
-        expect(tokenInput.value).toBe("s3cret");
     });
 
     it("shows the rules banner only when rulesInstalled is false", async () => {
@@ -89,21 +65,6 @@ describe("studioApp", () => {
         await screen.findByTestId("dash-app-header");
 
         expect(screen.queryByTestId("dash-app-rules-banner")).toBeNull();
-    });
-
-    it("clear removes the persisted token", async () => {
-        expect.assertions(2);
-
-        sessionStorage.setItem(TOKEN_KEY, "s3cret");
-        render(<StudioApp baseUrl="https://app.example" />);
-
-        const tokenInput = await screen.findByTestId<HTMLInputElement>("dash-app-token");
-
-        expect(tokenInput.value).toBe("s3cret");
-
-        fireEvent.click(screen.getByTestId("dash-app-clear-token"));
-
-        expect(sessionStorage.getItem(TOKEN_KEY)).toBeNull();
     });
 });
 

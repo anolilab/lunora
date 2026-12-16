@@ -1771,6 +1771,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `AdminTokenIdentity` (type)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
 ### `AdminTokenSummary` (interface)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
@@ -4734,6 +4738,10 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 ### `AdminTableResolver` (type)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
+### `AdminTokenIdentity` (type)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 

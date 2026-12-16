@@ -18,12 +18,12 @@ describe("studioApp credentials", () => {
         vi.mocked(createAdminWsTokenProvider).mockClear();
     });
 
-    it("builds the first post-login client with the token, not 300 ms later", () => {
+    it("builds the first post-login client with the token, not 300 ms later", async () => {
         expect.assertions(2);
 
         render(<StudioApp baseUrl="https://app.example" />);
 
-        fireEvent.change(screen.getByTestId("lunora-studio-login-token"), { target: { value: "s3cret" } });
+        fireEvent.change(await screen.findByTestId("lunora-studio-login-token"), { target: { value: "s3cret" } });
         fireEvent.click(screen.getByTestId("lunora-studio-login-submit"));
 
         // The gate opens on the RAW token, so the client the shell mounts against

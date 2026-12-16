@@ -53,6 +53,24 @@ describe("withOperationRecording", () => {
         expect(operationLog.getSnapshot().map((entry) => entry.shardKey)).toStrictEqual([""]);
     });
 
+    it("stops recording once the client is closed, and still dispatches", async () => {
+        expect.assertions(3);
+
+        let closes = 0;
+        const client = withOperationRecording({
+            close: () => {
+                closes += 1;
+            },
+            query: () => Promise.resolve("late"),
+        } as never);
+
+        client.close();
+
+        await expect((client as unknown as Record<string, Dispatch>).query?.(REFERENCE, {})).resolves.toBe("late");
+        expect(closes).toBe(1);
+        expect(operationLog.getSnapshot()).toHaveLength(0);
+    });
+
     it("passes a path that is not a Studio admin op straight through, unrecorded", async () => {
         expect.assertions(2);
 

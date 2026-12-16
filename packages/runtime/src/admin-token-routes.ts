@@ -1,7 +1,8 @@
 /**
- * `/_lunora/admin/tokens` — create, list and revoke named admin tokens.
+ * `/_lunora/admin/tokens` — create, list and revoke named admin tokens, and
+ * `/_lunora/admin/tokens/self` — which credential the caller holds.
  *
- * Root-only: the static admin token or an `adminGate` grant. A named token can
+ * Management is root-only: the static admin token or an `adminGate` grant. A named token can
  * use the admin plane but cannot manage tokens, or one leaked token could mint
  * its own replacements and outlive its revocation.
  *
@@ -16,18 +17,23 @@ import type { AdminRevocations } from "./admin-revocations";
 import { LunoraError } from "./errors";
 
 const ADMIN_TOKENS_PATH = "/_lunora/admin/tokens";
+const ADMIN_TOKEN_SELF_PATH = "/_lunora/admin/tokens/self";
 
 const CREATE_ADMIN_TOKEN_OP = "__lunora_admin__:createAdminToken";
 const LIST_ADMIN_TOKENS_OP = "__lunora_admin__:listAdminTokens";
 const REVOKE_ADMIN_TOKEN_OP = "__lunora_admin__:revokeAdminToken";
 
 interface AdminTokenRouteDeps {
+    /** Throw `ADMIN_FORBIDDEN` unless the caller holds any admin credential, a named token included. */
+    assertAdmin: (request: Request) => void;
     /** Throw `ADMIN_FORBIDDEN` / `ADMIN_ROOT_REQUIRED` unless the caller holds root admin authority. */
     assertRootAdmin: (request: Request) => void;
     /** Run a token-store op on the default shard under the root token; throws the shard's error. */
     callStore: (functionPath: string, args: Record<string, unknown>) => Promise<unknown>;
     /** Forget this isolate's cached answers for a token name, on revoke and on create. */
     evict: (name: string) => void;
+    /** Which admin credential an authorised request carries. */
+    identify: (request: Request) => AdminTokenIdentity;
 
     now?: () => number;
     readJsonBody: (request: Request) => Promise<Record<string, unknown>>;
@@ -67,6 +73,21 @@ interface CreatedAdminToken {
     /** The bearer, `lnat.<name>.<secret>`. Shown once; store it now. */
     token: string;
 }
+
+/**
+ * The answer to `GET /_lunora/admin/tokens/self`: the admin credential the request was authorised by.
+ * `gate` is an `adminGate` grant, such as a verified Cloudflare Access identity.
+ */
+type AdminTokenIdentity =
+    | { kind: "gate" }
+    | {
+          /** Epoch ms after which the token is refused; absent for a token that never expires. */
+          expiresAt?: number;
+          kind: "named";
+          name: string;
+          scopes: AdminTokenScope[];
+      }
+    | { kind: "root" };
 
 const NO_STORE = { "cache-control": "no-store" };
 
@@ -243,8 +264,19 @@ const buildAdminTokenRoutes = (deps: AdminTokenRouteDeps): Record<string, (reque
 
             return new Response(undefined, { headers: { allow: "GET, POST, DELETE" }, status: 405 });
         },
+        // Open to a named token, unlike its parent: it answers only about the credential that was presented.
+        [ADMIN_TOKEN_SELF_PATH]: (request) => {
+            deps.assertAdmin(request);
+
+            const answer =
+                request.method === "GET"
+                    ? Response.json(deps.identify(request), { headers: NO_STORE })
+                    : new Response(undefined, { headers: { allow: "GET" }, status: 405 });
+
+            return Promise.resolve(answer);
+        },
     };
 };
 
-export { ADMIN_TOKENS_PATH, buildAdminTokenRoutes };
-export type { AdminTokenRouteDeps, AdminTokenSummary, CreatedAdminToken };
+export { ADMIN_TOKEN_SELF_PATH, ADMIN_TOKENS_PATH, buildAdminTokenRoutes };
+export type { AdminTokenIdentity, AdminTokenRouteDeps, AdminTokenSummary, CreatedAdminToken };

@@ -243,6 +243,20 @@ and commas only: put an explanation on its own comment line.
 `env: { optional: ["SOMETHING_PREVIOUS"] }` in `lunora.config.ts` is the same as `# lunora:optional`. A value
 that is a placeholder (`changeme`) still counts as unfilled on an optional key.
 
+Give a CI job a named admin token, not the root `LUNORA_ADMIN_TOKEN`. Write it to
+a file with `--output`, so the secret never reaches your context or a log.
+Creating, rotating and revoking need the root token; rotating stops the old token
+within 30 seconds, so ask the user first.
+
+```bash
+lunora admin-token create ci-deploy --expires-days 90 --output ci.token --prod --url https://app.example.com
+lunora admin-token rotate ci-deploy --output ci-new.token --prod --url https://app.example.com
+```
+
+To host the Studio for a team, put it behind Cloudflare Access with the proxy
+Worker from the docs page "Host the Studio in production". Never build the admin
+token into the page.
+
 ## Schema-drift gate
 
 The gate blocks when the schema changed in a breaking way since

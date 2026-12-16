@@ -110,11 +110,24 @@ const shardKeyOf = (options: unknown): string => {
 /**
  * Return a recording view of `client`. Non-admin traffic and every non-dispatch
  * member pass straight through.
+ *
+ * A closed client stops recording. Closing it is how the studio leaves a deployment, and a handler
+ * still running from before would otherwise write that deployment's calls onto the next one's tape.
  */
-const withOperationRecording = (client: LunoraAdminClient): LunoraAdminClient =>
-    new Proxy(client, {
+const withOperationRecording = (client: LunoraAdminClient): LunoraAdminClient => {
+    let closed = false;
+
+    return new Proxy(client, {
         get(target, property, receiver): unknown {
             const value = Reflect.get(target, property, receiver) as unknown;
+
+            if (property === "close" && typeof value === "function") {
+                return (...args: unknown[]): unknown => {
+                    closed = true;
+
+                    return (value as (...args: unknown[]) => unknown).apply(target, args);
+                };
+            }
 
             if (typeof value !== "function" || typeof property !== "string" || !RECORDED_METHODS.has(property)) {
                 return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
@@ -125,7 +138,7 @@ const withOperationRecording = (client: LunoraAdminClient): LunoraAdminClient =>
             return async (...parameters: unknown[]): Promise<unknown> => {
                 const path = adminPathOf(parameters[0]);
 
-                if (path === undefined) {
+                if (path === undefined || closed) {
                     return dispatch.apply(target, parameters);
                 }
 
@@ -154,5 +167,6 @@ const withOperationRecording = (client: LunoraAdminClient): LunoraAdminClient =>
             };
         },
     });
+};
 
 export { operationSeqOf, withOperationRecording };

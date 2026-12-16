@@ -18,6 +18,10 @@ interface ActionCallOptions {
 }
 ```
 
+### `AdminTokenIdentity` (type)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
 ### `AdminTokenSummary` (interface)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
@@ -1915,6 +1919,7 @@ class LunoraAdminClient extends LunoraClient {
     }): Promise<VectorQueryMatch[]>;
     queryLogArchive(query?: PipelineLogQuery): Promise<PipelineLogPage>;
     listAdminTokens(): Promise<AdminTokenSummary[]>;
+    getAdminTokenIdentity(): Promise<AdminTokenIdentity>;
     createAdminToken(options: {
         expiresAt?: number;
         name: string;

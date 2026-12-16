@@ -1,0 +1,312 @@
+---
+title: Host the Studio in production
+description: Serve the Studio from its own Worker behind Cloudflare Access, with the admin token kept on the server.
+related:
+    - to: /docs/packages/studio
+      note: "connections, and what each page needs"
+    - to: /docs/packages/cloudflare-access
+      note: "`accessAdminGate` and the other Access helpers"
+    - to: /docs/production-checklist
+      note: "admin token hygiene"
+    - to: /docs/packages/cli
+      note: "`lunora admin-token`"
+---
+
+This guide puts the Studio on its own hostname, lets only people who pass
+Cloudflare Access open it, and keeps `LUNORA_ADMIN_TOKEN` out of the browser.
+
+A small proxy Worker does the work. It checks the Access JWT on every request,
+serves the Studio's files, and forwards the Studio's API calls to your app
+through a service binding with the admin token added.
+
+<Callout type="warn">
+    The proxy turns an Access session into root access to your app. Keep each check in the sample below. Leaving one out can let another site, or a hostname
+    that Access does not cover, act as an operator.
+</Callout>
+
+## Prerequisites
+
+- A deployed Lunora app with `LUNORA_ADMIN_TOKEN` set as a secret. The samples
+  call its Worker `my-app`.
+- A zone on the same Cloudflare account for the Studio's hostname. The samples
+  use `studio.example.com`.
+- A [Cloudflare Zero Trust](https://developers.cloudflare.com/cloudflare-one/) team with an identity provider.
+
+## 1. Create the Access application
+
+1. In Zero Trust, add a self-hosted application for `studio.example.com`, with
+   no path, so it covers the whole hostname.
+2. Add a policy that allows only your operators.
+3. Copy the application's **AUD tag** and your team name, the `acme` in
+   `acme.cloudflareaccess.com`.
+
+## 2. Create the project
+
+Create an empty project beside your app and install the packages:
+
+```bash
+pnpm add @lunora/studio @lunora/cloudflare-access @lunora/mail @lunora/runtime react react-dom
+pnpm add -D vite wrangler typescript @cloudflare/workers-types
+```
+
+`@lunora/mail` and `@lunora/runtime` are peer dependencies of the Studio.
+
+Add a `tsconfig.json` that covers the page and the Worker:
+
+```json title="tsconfig.json"
+{
+    "compilerOptions": {
+        "lib": ["ES2024", "DOM", "DOM.Iterable"],
+        "module": "ESNext",
+        "moduleResolution": "bundler",
+        "noEmit": true,
+        "skipLibCheck": true,
+        "strict": true,
+        "target": "ES2024",
+        "types": ["@cloudflare/workers-types", "vite/client"]
+    },
+    "include": ["src"]
+}
+```
+
+## 3. Add the page
+
+The page is one element and one script:
+
+```html title="index.html"
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width" />
+        <title>Lunora Studio</title>
+    </head>
+    <body>
+        <div id="root"></div>
+        <script type="module" src="/src/main.ts"></script>
+    </body>
+</html>
+```
+
+The script mounts the Studio with a fixed connection:
+
+```ts title="src/main.ts"
+import "@lunora/studio/styles.css";
+
+import { mountStudio } from "@lunora/studio/mount";
+
+mountStudio({ connections: [{ name: "production" }] });
+```
+
+A connection in `connections` carries no token, so the Studio asks for none. It
+calls its own origin, and the proxy adds the credential. The header always shows
+the connection's name.
+
+The Studio is read-only until you pass `studio: { dataEditable: true }`. That
+option only hides the edit controls: the proxy's token can still write.
+
+## 4. Configure the Worker
+
+Point the Worker at the built files and bind your app:
+
+```jsonc title="wrangler.jsonc"
+{
+    "$schema": "node_modules/wrangler/config-schema.json",
+    "name": "my-app-studio",
+    "main": "src/worker.ts",
+    "compatibility_date": "2026-12-01",
+    // Access protects the custom domain only. Any other hostname would skip it.
+    "workers_dev": false,
+    "preview_urls": false,
+    "routes": [{ "pattern": "studio.example.com", "custom_domain": true }],
+    "assets": {
+        "directory": "dist",
+        "binding": "ASSETS",
+        "not_found_handling": "single-page-application",
+        // Without this, Cloudflare serves the assets before the Access check runs.
+        "run_worker_first": true,
+    },
+    "services": [{ "binding": "APP", "service": "my-app" }],
+    "vars": {
+        "CF_ACCESS_TEAM_DOMAIN": "acme",
+        "CF_ACCESS_AUD": "<the application's AUD tag>",
+    },
+}
+```
+
+`services` calls your app's Worker directly, without a public request. The two
+`CF_ACCESS_*` values are identifiers, not secrets.
+
+## 5. Add the proxy
+
+This Worker rejects everyone Access did not sign in, then serves a file or
+forwards a call:
+
+```ts title="src/worker.ts"
+import { accessAdminGate } from "@lunora/cloudflare-access/admin";
+
+interface Env {
+    APP: Fetcher;
+    ASSETS: Fetcher;
+    CF_ACCESS_AUD: string;
+    CF_ACCESS_TEAM_DOMAIN: string;
+    LUNORA_ADMIN_TOKEN: string;
+}
+
+let gate: ReturnType<typeof accessAdminGate> | undefined;
+
+/** Whether the request carries a valid Access JWT for this application, from someone allowed in. */
+const isOperator = (request: Request, env: Env): Promise<boolean> => {
+    // Built once per isolate, so the Access signing keys are fetched once and then cached.
+    gate ??= accessAdminGate({
+        aud: env.CF_ACCESS_AUD,
+        isAdmin: (claims) => claims.groups?.includes("lunora-admins") ?? false,
+        teamDomain: env.CF_ACCESS_TEAM_DOMAIN,
+    });
+
+    return gate(request);
+};
+
+/** Whether the request was sent by a page on this origin, rather than by another site using the operator's session. */
+const isSameOrigin = (request: Request, upgrade: boolean): boolean => {
+    const { origin } = new URL(request.url);
+    const sentOrigin = request.headers.get("origin");
+
+    // Every browser sends Origin on a WebSocket handshake, and CORS does not cover one, so it must match.
+    if (upgrade) {
+        return sentOrigin === origin;
+    }
+
+    return (sentOrigin === null || sentOrigin === origin) && request.headers.get("sec-fetch-site") === "same-origin";
+};
+
+const forwardToApp = (request: Request, env: Env, upgrade: boolean): Promise<Response> => {
+    const headers = new Headers(request.headers);
+
+    // The Access session must not reach the app, and without a cookie the app sees a plain bearer request.
+    headers.delete("cookie");
+    headers.delete("cf-access-jwt-assertion");
+    headers.delete("cf-access-authenticated-user-email");
+
+    if (upgrade) {
+        // The socket URL already carries a 60-second ticket that the Studio minted through this proxy.
+        headers.delete("authorization");
+    } else {
+        headers.set("authorization", `Bearer ${env.LUNORA_ADMIN_TOKEN}`);
+    }
+
+    // The URL stays as it is: the app compares Origin with the host it was called on.
+    return env.APP.fetch(new Request(request, { headers }));
+};
+
+export default {
+    async fetch(request, env) {
+        if (!(await isOperator(request, env))) {
+            return new Response("Forbidden", { status: 403 });
+        }
+
+        const { pathname } = new URL(request.url);
+
+        if (pathname.startsWith("/_lunora/") || pathname === "/__lunora/advisor-procedures") {
+            const upgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
+
+            return isSameOrigin(request, upgrade) ? forwardToApp(request, env, upgrade) : new Response("Forbidden", { status: 403 });
+        }
+
+        const asset = await env.ASSETS.fetch(request);
+        const page = new Response(asset.body, asset);
+
+        // No other site may frame the Studio and have an operator click in it.
+        page.headers.set("content-security-policy", "frame-ancestors 'none'");
+        page.headers.set("referrer-policy", "no-referrer");
+
+        return page;
+    },
+} satisfies ExportedHandler<Env>;
+```
+
+Adjust `isAdmin` to your identity provider. If it sends no groups, compare
+`claims.email` with a list of operators.
+
+Each check stops a different request:
+
+| Check                             | What it stops                                                             |
+| --------------------------------- | ------------------------------------------------------------------------- |
+| Access JWT, with `aud`            | A request that reached the Worker without passing this Access application |
+| `isAdmin`                         | A signed-in person who is not an operator                                 |
+| `Sec-Fetch-Site` and `Origin`     | Another site sending a call with the operator's Access cookie             |
+| `Origin` on an upgrade            | Another site opening a WebSocket with that cookie                         |
+| `frame-ancestors 'none'`          | Another site framing the Studio to steal clicks                           |
+| `workers_dev`, `preview_urls` off | A hostname that Access does not protect                                   |
+
+The proxy forwards only `/_lunora/*` and the advisor list. Calls that the API tab
+makes to your app's own HTTP routes are not forwarded.
+
+## 6. Set the token and deploy
+
+Store the app's root admin token as a secret of the proxy, then build and deploy:
+
+```bash
+pnpm exec wrangler secret put LUNORA_ADMIN_TOKEN
+pnpm exec vite build
+pnpm exec wrangler deploy
+```
+
+Use the same value as the app. When you rotate it, set it on both Workers.
+
+The proxy needs the root token because a named token cannot open the Studio's
+live panels or manage tokens. Scopes do not change that: `migrations` is the only
+scope, and it adds additive SQL migrations, nothing else. With a named token in
+the secret, the pages that use plain HTTP work and the live panels do not.
+
+## 7. Check the result
+
+1. Open `https://studio.example.com` in a private window. Access asks you to sign
+   in.
+2. Open the connection's name in the header. It shows **Root admin
+   token**.
+3. Open **Logs** and call a function in your app. The entry appears without a
+   reload, so the WebSocket works.
+
+Under `wrangler dev` there is no Access in front of the Worker, so every request
+gets a 403. For local work, use the Studio that `lunora dev` serves.
+
+Every operator acts with the same token, so the app's audit log names the token
+and not the person. Cloudflare Access keeps its own log of who signed in.
+
+## What the Studio sends
+
+The Studio sends its token in the `Authorization` header, never in a URL. A
+browser cannot set that header on a WebSocket, so the Studio first requests a
+ticket from `/_lunora/admin/ws-token`. The ticket is valid for 60 seconds, and it
+is the only credential that appears in a URL.
+
+The Studio calls these routes:
+
+| Route                                                            | Used for                                         | In the query string                                                                                                                       |
+| ---------------------------------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `/_lunora/rpc`, `/_lunora/rpc-batch`                             | Data, schema, metrics, logs, the function runner | Nothing                                                                                                                                   |
+| `/_lunora/ws`                                                    | Live panels                                      | `token` (the ticket), `shard`                                                                                                             |
+| `/_lunora/admin/scheduled/ws`                                    | Live scheduled jobs                              | `token` (the ticket)                                                                                                                      |
+| `/_lunora/admin/ws-token`                                        | Requesting a ticket                              | Nothing                                                                                                                                   |
+| `/_lunora/admin/tokens`, `/_lunora/admin/tokens/self`            | Named tokens, and the details of the active one  | `name` on a revoke                                                                                                                        |
+| `/_lunora/admin/scheduled/*`, `cron-jobs`, `pause`               | Scheduler pages and the pause banner             | `id`, `cursor`                                                                                                                            |
+| `/_lunora/admin/workflows/*`                                     | Workflows                                        | `name`, `status`, `page`, `perPage`, `id`                                                                                                 |
+| `/_lunora/admin/kv/*`                                            | KV browser                                       | `namespace`, `prefix`, `cursor`, `limit`, `key`                                                                                           |
+| `/_lunora/admin/storage`, `storage/url`, `storage/buckets`       | File browser                                     | `key`, `bucket`, `prefix`, `cursor`, `limit`, `expiresIn`                                                                                 |
+| `/_lunora/admin/global/*`                                        | Global tables                                    | `table`, `column`, `limit`, `offset`, `filters`                                                                                           |
+| `/_lunora/admin/auth/*`                                          | Users, sessions, organizations                   | `search`, `searchField`, `filterField`, `filterValue`, `sortBy`, `sortDirection`, `userId`, `organizationId`, `teamId`, `limit`, `offset` |
+| `/_lunora/admin/vector/*`, `logs/archive`, `shard-traffic`       | Vector search, archived logs, shard traffic      | Nothing                                                                                                                                   |
+| `/_lunora/admin/functions`, `architecture`, `openapi`, `openrpc` | Function list, Architecture view, API tab        | Nothing                                                                                                                                   |
+| `/__lunora/advisor-procedures`                                   | Advisors health score, with the companion Worker | Nothing                                                                                                                                   |
+
+Proxy and access logs can record query strings. KV and storage keys, user search
+text, and global-table filter values can hold personal data, so treat those logs
+as you treat the data. Row contents and KV values travel in bodies.
+
+## Next steps
+
+- [Set `adminGate` on the app](/docs/packages/cloudflare-access#gating-the-studio-behind-access)
+  to let an Access identity use the app's admin routes without this proxy.
+- [Create named tokens](/docs/packages/cli#lunora-admin-token) for CI jobs, so the
+  root token stays in the two Workers.
