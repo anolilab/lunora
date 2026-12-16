@@ -604,6 +604,13 @@ const ERROR_CATALOG = {
      * routing verdict like `REPLICA_READ_ONLY`: there is no owner to retry against in the dev session.
      */
     REMOTE_DATA_READ_ONLY: { status: 403, title: "Remote data is read-only" },
+
+    /**
+     * `lunora dev --remote-data <env>`: a handler called something outside the mirror's rolled-back transaction that
+     * the session cannot let through: a `ctx.vectors` write on any mirror, or (with `--allow-remote-writes`) storage,
+     * KV, queue, workflow and similar I/O inside a mutation, which a write-conflict retry would repeat.
+     */
+    REMOTE_DATA_SIDE_EFFECT: { status: 403, title: "Side effect refused on remote data" },
     /** `lunora dev --remote-data <env>`: the local shard could not bring its copy of the deployed shard up to date. */
     REMOTE_DATA_UNAVAILABLE: { status: 503, title: "Remote data unavailable" },
 

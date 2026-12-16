@@ -876,6 +876,10 @@ const ERROR_CATALOG: {
         readonly status: 403;
         readonly title: "Remote data is read-only";
     };
+    readonly REMOTE_DATA_SIDE_EFFECT: {
+        readonly status: 403;
+        readonly title: "Side effect refused on remote data";
+    };
     readonly REMOTE_DATA_UNAVAILABLE: {
         readonly status: 503;
         readonly title: "Remote data unavailable";
