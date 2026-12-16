@@ -110,6 +110,12 @@ interface ReplicaBootstrapFrame {
 
 type ReplicaFrame = ReplicaBootstrapFrame | ReplicaPullFrame;
 
+/**
+ * Carries one frame to the owner and resolves its wire-encoded answer, or `undefined` when the owner could not be
+ * reached or refused. Never rejects: the follow loop reads `undefined` as "owner unreachable".
+ */
+type ReplicaTransport = (frame: ReplicaFrame) => Promise<unknown>;
+
 /** The owner's answer to a pull: a page of the changelog plus the timeline it belongs to. */
 interface ReplicaPullResult {
     changes: CdcChange[];
@@ -295,6 +301,24 @@ const writeReplicaState = (sql: SqlExec, state: ReplicaState): void => {
     );
 };
 
+/** Why a shard cannot be followed at all, whoever asks: `replica` (it is itself a copy) or `no-changelog`. */
+type OwnerRefusal = { message: string; reason: "no-changelog" | "replica" };
+
+/** The frame-independent refusals both follow channels share; see {@link replicaControlRefusal}. */
+const ownerRefusal = (host: ReplicaOwnerHost): OwnerRefusal | undefined => {
+    const name = host.doName();
+
+    if (name !== undefined && parseReplicaName(name) !== undefined) {
+        return { message: "replica cannot serve replicas", reason: "replica" };
+    }
+
+    if (host.ownerEpoch() === undefined) {
+        return { message: "shard has no changelog to replicate", reason: "no-changelog" };
+    }
+
+    return undefined;
+};
+
 /**
  * Whether this DO may serve the control channel at all, decided before a byte
  * of the request is read. Three refusals, none of which depend on the frame.
@@ -316,14 +340,10 @@ const writeReplicaState = (sql: SqlExec, state: ReplicaState): void => {
  * @returns the refusal, or `undefined` when the channel may proceed
  */
 const replicaControlRefusal = (host: ReplicaOwnerHost): Response | undefined => {
-    const name = host.doName();
+    const refusal = ownerRefusal(host);
 
-    if (name !== undefined && parseReplicaName(name) !== undefined) {
-        return new Response("replica cannot serve replicas", { status: 409 });
-    }
-
-    if (host.ownerEpoch() === undefined) {
-        return new Response("shard has no changelog to replicate", { status: 409 });
+    if (refusal !== undefined) {
+        return new Response(refusal.message, { status: 409 });
     }
 
     if (siblingSecretOf(host.env()) === undefined) {
@@ -364,12 +384,12 @@ const replicaControlRefusal = (host: ReplicaOwnerHost): Response | undefined => 
 const replicaResponse = (body: ReplicaBootstrapResult | ReplicaPullResult): Response => Response.json(encodeWire(body));
 
 /** Serve a `replica_bootstrap`: the whole shard, or a `truncated` refusal when it is too large for one response. */
-const serveBootstrap = async (host: ReplicaOwnerHost, epoch: string): Promise<Response> => {
+const serveBootstrap = async (host: ReplicaOwnerHost, epoch: string): Promise<ReplicaBootstrapResult> => {
     // Refuse BEFORE building the snapshot: the cap is the owner's memory budget,
     // and a shard past it would exhaust that budget producing rows nobody is
     // allowed to receive.
     if (host.rowCount() > maxBootstrapRows(host.env())) {
-        return replicaResponse({ cursor: 0, epoch, rows: [], truncated: true });
+        return { cursor: 0, epoch, rows: [], truncated: true };
     }
 
     // Read the cursor BEFORE the snapshot: a write that lands mid-export may or
@@ -379,7 +399,7 @@ const serveBootstrap = async (host: ReplicaOwnerHost, epoch: string): Promise<Re
     const cursor = host.ownerCursor() ?? 0;
     const rows = await host.exportRows();
 
-    return replicaResponse({ cursor, epoch, rows });
+    return { cursor, epoch, rows };
 };
 
 /**
@@ -395,11 +415,11 @@ const serveBootstrap = async (host: ReplicaOwnerHost, epoch: string): Promise<Re
  * that failed to be built. Answering with the floor and an empty page routes it
  * through `divergenceOf` into a re-snapshot, which is the recovery that exists.
  */
-const servePull = (host: ReplicaOwnerHost, epoch: string, sinceSeq: number): Response => {
+const servePull = (host: ReplicaOwnerHost, epoch: string, sinceSeq: number): ReplicaPullResult => {
     const floor = host.ownerFloor();
 
     if (cursorBelowRetainedFloor(floor, sinceSeq)) {
-        return replicaResponse({ changes: [], cursor: host.ownerCursor() ?? sinceSeq, epoch, floor });
+        return { changes: [], cursor: host.ownerCursor() ?? sinceSeq, epoch, floor };
     }
 
     const ownerCursor = host.ownerCursor() ?? 0;
@@ -417,12 +437,49 @@ const servePull = (host: ReplicaOwnerHost, epoch: string, sinceSeq: number): Res
     // instead of reporting the fork. The rewound cursor routes it through
     // `divergenceOf`, which reads it as a fork and stops following.
     if (sinceSeq > ownerCursor) {
-        return replicaResponse({ changes: [], cursor: ownerCursor, epoch, ...(floor === undefined ? {} : { floor }) });
+        return { changes: [], cursor: ownerCursor, epoch, ...(floor === undefined ? {} : { floor }) };
     }
 
     const { changes, cursor } = host.readChanges(sinceSeq, PULL_PAGE_SIZE);
 
-    return replicaResponse({ changes, cursor, epoch, ...(floor === undefined ? {} : { floor }) });
+    return { changes, cursor, epoch, ...(floor === undefined ? {} : { floor }) };
+};
+
+/** What a frame earns: the page or snapshot to send back, or why it is refused (with the status the channel answers). */
+type ReplicaFrameAnswer = { body: ReplicaBootstrapResult | ReplicaPullResult } | { refused: string; status: number };
+
+/** Answer one decoded frame for an owner that passed {@link ownerRefusal}. The frame is untrusted input. */
+const answerFrame = async (host: ReplicaOwnerHost, epoch: string, frame: { sinceSeq?: unknown; type?: unknown }): Promise<ReplicaFrameAnswer> => {
+    if (frame.type === "replica_bootstrap") {
+        return { body: await serveBootstrap(host, epoch) };
+    }
+
+    if (frame.type === "replica_pull") {
+        const sinceSeq = typeof frame.sinceSeq === "number" && Number.isInteger(frame.sinceSeq) && frame.sinceSeq >= 0 ? frame.sinceSeq : 0;
+
+        return { body: servePull(host, epoch, sinceSeq) };
+    }
+
+    return { refused: "unknown replica frame", status: 400 };
+};
+
+/**
+ * Serve a frame that arrived over the admin plane (`__lunora_admin__:replicaFrame`), for `lunora dev --remote-data`.
+ * The caller has already passed the admin gate, which is what stands in for the sibling HMAC; the frame-independent
+ * refusals are the channel's own, with the reason kept so the follower can say what to change.
+ */
+const serveReplicaFrame = async (host: ReplicaOwnerHost, frame: unknown): Promise<ReplicaFrameAnswer & { reason?: OwnerRefusal["reason"] }> => {
+    const refusal = ownerRefusal(host);
+
+    if (refusal !== undefined) {
+        return { reason: refusal.reason, refused: refusal.message, status: 409 };
+    }
+
+    if (typeof frame !== "object" || frame === null) {
+        return { refused: "unknown replica frame", status: 400 };
+    }
+
+    return answerFrame(host, host.ownerEpoch() as string, frame);
 };
 
 const handleReplicaControl = async (host: ReplicaOwnerHost, request: Request): Promise<Response> => {
@@ -457,17 +514,9 @@ const handleReplicaControl = async (host: ReplicaOwnerHost, request: Request): P
         return new Response("bad request", { status: 400 });
     }
 
-    if (frame.type === "replica_bootstrap") {
-        return serveBootstrap(host, epoch);
-    }
+    const answer = await answerFrame(host, epoch, frame);
 
-    if (frame.type === "replica_pull") {
-        const sinceSeq = typeof frame.sinceSeq === "number" && Number.isInteger(frame.sinceSeq) && frame.sinceSeq >= 0 ? frame.sinceSeq : 0;
-
-        return servePull(host, epoch, sinceSeq);
-    }
-
-    return new Response("unknown replica frame", { status: 400 });
+    return "refused" in answer ? new Response(answer.refused, { status: answer.status }) : replicaResponse(answer.body);
 };
 
 /** Whether the platform flagged a failure as transient: worth retrying (`retryable`), or caused by load (`overloaded`). */
@@ -554,8 +603,10 @@ class ShardReplica {
         private readonly host: ReplicaFollowerHost,
         /** The shard this replica follows. */
         public readonly ownerKey: string,
-        /** The region this replica serves. */
-        public readonly region: RegionHint,
+        /** The region this replica serves; `undefined` for a dev follower of a deployed shard. */
+        public readonly region: RegionHint | undefined,
+        /** How a frame reaches the owner. Defaults to the signed sibling channel. */
+        private readonly transport: ReplicaTransport = async (frame) => this.requestSibling(frame),
     ) {}
 
     /**
@@ -780,13 +831,13 @@ class ShardReplica {
 
     /** The owner's snapshot, or `undefined` when it can't be had (unreachable, or too large for one response). */
     private async fetchSnapshot(): Promise<ReplicaBootstrapResult | undefined> {
-        const response = await this.request({ type: "replica_bootstrap" });
+        const body = await this.transport({ type: "replica_bootstrap" });
 
-        if (response === undefined) {
+        if (body === undefined) {
             return undefined;
         }
 
-        const result = decodeWire(await response.json()) as ReplicaBootstrapResult;
+        const result = decodeWire(body) as ReplicaBootstrapResult;
 
         if (result.truncated === true) {
             // Too big to copy in one reply. Reads go to the owner rather than to
@@ -917,17 +968,18 @@ class ShardReplica {
 
     /** One page of the owner's changelog, or `undefined` when the owner can't be reached. */
     private async pull(sinceSeq: number): Promise<ReplicaPullResult | undefined> {
-        const response = await this.request({ sinceSeq, type: "replica_pull" });
+        const body = await this.transport({ sinceSeq, type: "replica_pull" });
 
-        return response === undefined ? undefined : (decodeWire(await response.json()) as ReplicaPullResult);
+        return body === undefined ? undefined : (decodeWire(body) as ReplicaPullResult);
     }
 
     /**
-     * POST a frame to the owner over the authenticated sibling channel.
+     * POST a frame to the owner over the authenticated sibling channel and
+     * return its (still wire-encoded) JSON body.
      * Best-effort: an unreachable owner returns `undefined` and the caller
      * degrades to an owner-served read rather than throwing into the dispatch.
      */
-    private async request(frame: ReplicaFrame): Promise<Response | undefined> {
+    private async requestSibling(frame: ReplicaFrame): Promise<unknown> {
         const binding = this.host.shardBinding();
         const stub = siblingStub(this.host.env(), binding, this.ownerKey, this.host.shardJurisdiction());
 
@@ -946,7 +998,7 @@ class ShardReplica {
         try {
             const response = await stub.fetch("https://replica.internal/_lunora/replica", { body, headers, method: "POST" });
 
-            return response.ok ? response : undefined;
+            return response.ok ? ((await response.json()) as unknown) : undefined;
         } catch {
             return undefined;
         }
@@ -1008,5 +1060,5 @@ const gateReplicaDispatch = async (replica: ShardReplica, request: Request, func
     );
 };
 
-export type { ReplicaFollowerHost, ReplicaOwnerHost, ReplicaReadiness, ShardSiblingHost };
-export { createReplicaLink, gateReplicaDispatch, handleReplicaControl };
+export type { ReplicaFollowerHost, ReplicaFrame, ReplicaFrameAnswer, ReplicaOwnerHost, ReplicaReadiness, ReplicaTransport, ShardSiblingHost };
+export { createReplicaLink, gateReplicaDispatch, handleReplicaControl, serveReplicaFrame, ShardReplica };

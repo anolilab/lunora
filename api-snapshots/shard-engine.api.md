@@ -91,6 +91,7 @@ const ADMIN_FUNCTIONS: {
     readonly recordQueueMessage: "__lunora_admin__:recordQueueMessage";
     readonly releaseShardRegistration: "__lunora_admin__:releaseShardRegistration";
     readonly replayQueueMessage: "__lunora_admin__:replayQueueMessage";
+    readonly replicaFrame: "__lunora_admin__:replicaFrame";
     readonly retryOutboxEntry: "__lunora_admin__:retryOutboxEntry";
     readonly resolveIssue: "__lunora_admin__:resolveIssue";
     readonly revokeAdminToken: "__lunora_admin__:revokeAdminToken";
@@ -2595,6 +2596,22 @@ interface RelayShapeUnsubscribe {
 }
 ```
 
+### `RemoteDataLink` (interface)
+
+```ts
+interface RemoteDataLink {
+    environment: string;
+    failure: () => string | undefined;
+    replica: ShardReplica;
+}
+```
+
+### `RemoteDataVerdict` (type)
+
+```ts
+type RemoteDataVerdict = "follow" | "refuse" | "serve";
+```
+
 ### `RenderedSql` (interface)
 
 ```ts
@@ -4307,6 +4324,12 @@ const createReadFootprint: () => ReadFootprint;
 const createRelayLink: (host: RelayHost) => OwnerRelay | RelayMember | undefined;
 ```
 
+### `createRemoteDataLink` (const)
+
+```ts
+const createRemoteDataLink: (host: ReplicaFollowerHost, ownerKey: string, fetchImpl?: typeof fetch) => RemoteDataLink | undefined;
+```
+
 ### `createReplicaLink` (const)
 
 ```ts
@@ -5408,6 +5431,30 @@ const relationHooks: (args: Pick<QueryArgs, "relationBaseWhere" | "relationMask"
 const relayCountFor: (subscribers: number, perRelayCapacity: number, maxRelays: number) => number;
 ```
 
+### `remoteDataPollIntervalMs` (const)
+
+```ts
+const remoteDataPollIntervalMs: (env: unknown) => number;
+```
+
+### `remoteDataReadOnlyError` (const)
+
+```ts
+const remoteDataReadOnlyError: (environment: string, functionPath: string) => LunoraError;
+```
+
+### `remoteDataUnavailableError` (const)
+
+```ts
+const remoteDataUnavailableError: (link: RemoteDataLink) => LunoraError;
+```
+
+### `remoteDataVerdict` (const)
+
+```ts
+const remoteDataVerdict: (functionPath: string, kind: "action" | "mutation" | "query") => RemoteDataVerdict;
+```
+
 ### `replaceRefusal` (const)
 
 ```ts
@@ -5608,6 +5655,14 @@ const selectShapeRows: (sql: SqlExec, table: string, effectiveWhere: WhereInput 
 
 ```ts
 const serializeSqlValue: (value: unknown) => unknown;
+```
+
+### `serveReplicaFrame` (const)
+
+```ts
+const serveReplicaFrame: (host: ReplicaOwnerHost, frame: unknown) => Promise<ReplicaFrameAnswer & {
+    reason?: OwnerRefusal["reason"];
+}>;
 ```
 
 ### `shapeRoutingKey` (const)
@@ -6231,6 +6286,15 @@ type ManifestState = "aborting" | "committed" | "committing" | "open";
 type OrderedAfterWrites = <T, U>(read: () => T, work: (value: T) => Promise<U>) => Promise<U>;
 ```
 
+### `OwnerRefusal` (type)
+
+```ts
+type OwnerRefusal = {
+    message: string;
+    reason: "no-changelog" | "replica";
+};
+```
+
 ### `REGION_HINTS` (const)
 
 ```ts
@@ -6362,6 +6426,68 @@ interface RelayLiveFrame {
 }
 ```
 
+### `ReplicaBootstrapFrame` (interface)
+
+```ts
+interface ReplicaBootstrapFrame {
+    type: "replica_bootstrap";
+}
+```
+
+### `ReplicaBootstrapResult` (interface)
+
+```ts
+interface ReplicaBootstrapResult {
+    cursor: number;
+    epoch: string;
+    rows: ExportRow[];
+    truncated?: boolean;
+}
+```
+
+### `ReplicaFrame` (type)
+
+```ts
+type ReplicaFrame = ReplicaBootstrapFrame | ReplicaPullFrame;
+```
+
+### `ReplicaFrameAnswer` (type)
+
+```ts
+type ReplicaFrameAnswer = {
+    body: ReplicaBootstrapResult | ReplicaPullResult;
+} | {
+    refused: string;
+    status: number;
+};
+```
+
+### `ReplicaPullFrame` (interface)
+
+```ts
+interface ReplicaPullFrame {
+    sinceSeq: number;
+    type: "replica_pull";
+}
+```
+
+### `ReplicaPullResult` (interface)
+
+```ts
+interface ReplicaPullResult {
+    changes: CdcChange[];
+    cursor: number;
+    epoch: string;
+    floor?: number;
+}
+```
+
+### `ReplicaTransport` (type)
+
+```ts
+type ReplicaTransport = (frame: ReplicaFrame) => Promise<unknown>;
+```
+
 ### `ResolveContext` (interface)
 
 ```ts
@@ -6419,8 +6545,8 @@ type SerializeValue = (value: unknown, field: string) => unknown;
 ```ts
 class ShardReplica {
     readonly ownerKey: string;
-    readonly region: RegionHint;
-    constructor(host: ReplicaFollowerHost, ownerKey: string, region: RegionHint);
+    readonly region: RegionHint | undefined;
+    constructor(host: ReplicaFollowerHost, ownerKey: string, region: RegionHint | undefined, transport?: ReplicaTransport);
     ensureFresh(minSeq?: number): Promise<ReplicaReadiness>;
     appliedSeq(): number;
     isDivergent(): boolean;
