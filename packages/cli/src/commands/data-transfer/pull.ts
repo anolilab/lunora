@@ -335,6 +335,20 @@ const resolveSource = (options: PullCommandOptions, from: string): CommandResult
         return fail(logger, EXIT_CODE.USAGE, `pull: no worker is linked for "${from}" — run \`lunora link --url <url> --env ${from}\`, or pass --url`);
     }
 
+    // The URL is logged and kept in the pull record the dev banner prints, so it must not carry a credential; the
+    // admin paths are appended to it, so a query or fragment would not reach the worker as meant either.
+    if (URL.canParse(url)) {
+        const { hash, password, search, username } = new URL(url);
+
+        if (username !== "" || password !== "" || search !== "" || hash !== "") {
+            return fail(
+                logger,
+                EXIT_CODE.USAGE,
+                "pull: the source URL carries credentials, a query or a fragment; give its origin and pass the token with --token",
+            );
+        }
+    }
+
     // Enforces https for the deployed host, so the bearer never crosses the network in cleartext.
     const baseUrl = resolveAdminBaseUrl(url, logger);
 

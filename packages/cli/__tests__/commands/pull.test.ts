@@ -319,6 +319,22 @@ describe("lunora pull", () => {
         expect(lines.join("\n")).toMatch(/--url is empty/u);
     });
 
+    it.each([
+        ["a query", `${STAGING}/?key=s3cret`],
+        ["userinfo", "https://user:s3cret@staging.example.workers.dev"],
+    ])("refuses a source URL with %s, and never logs or records it", async (_name, url) => {
+        expect.assertions(4);
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "staging", logger, url, yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(workers.seen).toHaveLength(0);
+        expect(lines.join("\n")).not.toContain("s3cret");
+        expect(readPulledSnapshots(cwd)).toStrictEqual([]);
+    });
+
     it("refuses --url given without a value, rather than sending the deployed token to a local port", async () => {
         expect.assertions(3);
 
