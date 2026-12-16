@@ -14,15 +14,23 @@ interface Env extends Record<string, unknown> {
  * Worker entry for the leaderboard benchmark. The benchmark measures the
  * live-query path without auth or row-level security, and every league is a
  * throwaway shard that the harness creates and abandons. That openness is for
- * the local dev server only: it is on when `BENCH_OPEN_SHARD=1` is in `.dev.vars`,
- * and a deployed Worker, which has no such variable, stays behind auth.
+ * the local dev server only: it is on when `BENCH_OPEN_SHARD=1` is in `.dev.vars`.
+ * A deployed Worker, which has no such variable, requires a signed-in caller on
+ * every shard, the default one included.
  */
 const app = defineApp<Env>()
     .shard((env) => env.SHARD)
     .adminRevocations((env) => env.ADMIN_REVOCATIONS)
     .shardRegistry((env) => env.SHARD_REGISTRY)
     .extend((env) => {
-        return { allowUnauthenticatedShardAccess: env.BENCH_OPEN_SHARD === "1" };
+        const open = env.BENCH_OPEN_SHARD === "1";
+
+        // `authorizeShard` runs for every shard, the default one included, so with the flag off the default shard needs a
+        // signed-in caller too. `allowUnauthenticatedShardAccess` alone exempts the default shard.
+        return {
+            allowUnauthenticatedShardAccess: open,
+            authorizeShard: ({ identity }) => open || identity !== null,
+        };
     })
     .build();
 
