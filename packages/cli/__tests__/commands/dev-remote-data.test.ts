@@ -293,6 +293,45 @@ describe("lunora dev --remote-data", () => {
             }
         });
 
+        it("answers 504 when the deployed worker sends its headers and then stalls the body", async () => {
+            expect.assertions(1);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            let reached: () => void = () => {};
+            const arrived = new Promise<void>((resolve) => {
+                reached = resolve;
+            });
+            const stalling = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+                const body = new ReadableStream<Uint8Array>({
+                    start: (controller) => {
+                        init?.signal?.addEventListener("abort", () => {
+                            controller.error(new Error("aborted"));
+                        });
+                        reached();
+                    },
+                });
+
+                return new Response(body, { headers: { "content-type": "application/json" }, status: 200 });
+            }) as typeof fetch;
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: stalling, logger: capture().logger });
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+            try {
+                const answer = post(session, { frame: { sinceSeq: 0, type: "replica_pull" }, shardKey: "tenant-7" });
+
+                await arrived;
+                await vi.advanceTimersByTimeAsync(25_000);
+
+                const response = await answer;
+
+                expect(response.status).toBe(504);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
         it("removes the mirror before close() settles, since the dev teardown exits without awaiting it", async () => {
             expect.assertions(1);
 

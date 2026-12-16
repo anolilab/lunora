@@ -153,13 +153,15 @@ const acceptFrame = async (request: IncomingMessage, key: string): Promise<{ fra
     return { frame, shardKey };
 };
 
-/** Post one frame to the deployed worker, or say why it got no answer. */
+type UpstreamBody = { error?: { code?: unknown; message?: unknown }; result?: unknown };
+
+/** Post one frame to the deployed worker and read its answer, or say why it got none. */
 const forwardFrame = async (
     fetchImpl: typeof fetch,
     source: DeployedSource,
     frame: ProxyFrame,
     shardKey: string,
-): Promise<Response | { failed: { message: string; status: number } }> => {
+): Promise<{ body: UpstreamBody | undefined; ok: boolean; status: number } | { failed: { message: string; status: number } }> => {
     // A timer rather than `AbortSignal.timeout`, whose clock a test cannot drive.
     const controller = new AbortController();
     const timer = setTimeout(() => {
@@ -167,12 +169,21 @@ const forwardFrame = async (
     }, UPSTREAM_TIMEOUT_MS);
 
     try {
-        return await fetchImpl(`${source.baseUrl}/_lunora/rpc`, {
+        const upstream = await fetchImpl(`${source.baseUrl}/_lunora/rpc`, {
             body: JSON.stringify({ args: { frame }, functionPath: REPLICA_FRAME_OP, shardKey }),
             headers: { authorization: `Bearer ${source.token}`, "content-type": "application/json" },
             method: "POST",
             signal: controller.signal,
         });
+        // Inside the deadline: a worker that sends its headers and then stalls would otherwise hold this request
+        // open with no timer at all, long after the shard that asked has given up on it.
+        const body = (await upstream.json().catch(() => undefined)) as UpstreamBody | undefined;
+
+        if (controller.signal.aborted) {
+            throw controller.signal.reason;
+        }
+
+        return { body, ok: upstream.ok, status: upstream.status };
     } catch (error) {
         if (controller.signal.aborted) {
             return { failed: { message: `${source.baseUrl} did not answer within ${String(UPSTREAM_TIMEOUT_MS / 1000)}s`, status: 504 } };
@@ -206,7 +217,7 @@ const createProxyHandler =
             return;
         }
 
-        const body = (await upstream.json().catch(() => undefined)) as { error?: { code?: unknown; message?: unknown }; result?: unknown } | undefined;
+        const { body } = upstream;
 
         if (!upstream.ok || body === undefined || !("result" in body)) {
             const code = typeof body?.error?.code === "string" ? body.error.code : "REMOTE_DATA_UNAVAILABLE";
