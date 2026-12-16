@@ -393,18 +393,31 @@ export {
     createRemoteDataLink,
     remoteDataPollIntervalMs,
     remoteDataReadOnlyError,
+    remoteDataSideEffectError,
     remoteDataUnavailableError,
     remoteDataVerdict,
     remoteWriteRefusedError,
+    remoteWriteRetries,
 } from "./remote-data";
-export type { RemoteWrite, RemoteWriteConflict, RemoteWriteHooks, RemoteWriteOwnerView, RemoteWriteSet } from "./remote-writes";
+export type {
+    RefusedCalls,
+    RemoteWrite,
+    RemoteWriteCaptureLike,
+    RemoteWriteConflict,
+    RemoteWriteHooks,
+    RemoteWriteOwnerView,
+    RemoteWriteSet,
+} from "./remote-writes";
 export {
     parseRemoteWriteSet,
     recordRemoteWrites,
+    refuseRemoteSideEffects,
     refuseRemoteWrites,
+    REMOTE_WRITE_SIDE_EFFECTS,
     remoteWriteConflictError,
     replayRemoteWrites,
     validateRemoteWriteSet,
+    VECTOR_WRITE_METHODS,
 } from "./remote-writes";
 export type { ReplicaFollowerHost, ReplicaOwnerHost, ReplicaReadiness, ShardSiblingHost } from "./replica";
 export { createReplicaLink, gateReplicaDispatch, handleReplicaControl, serveReplicaFrame } from "./replica";

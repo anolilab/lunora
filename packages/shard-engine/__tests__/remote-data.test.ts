@@ -136,13 +136,21 @@ describe("readRemoteDataConfig", () => {
 
     it("reads a complete loopback configuration", () => {
         expect.assertions(1);
-        expect(readRemoteDataConfig(complete)).toStrictEqual({ environment: "staging", key: "k", proxyUrl: PROXY, writes: false });
+        expect(readRemoteDataConfig(complete)).toStrictEqual({ environment: "staging", key: "k", proxyUrl: PROXY, retries: 3, writes: false });
     });
 
     it("turns writes on only for the exact value the CLI sets", () => {
         expect.assertions(2);
         expect(readRemoteDataConfig({ ...complete, [REMOTE_DATA_WRITES_VAR]: "1" })?.writes).toBe(true);
         expect(readRemoteDataConfig({ ...complete, [REMOTE_DATA_WRITES_VAR]: "true" })?.writes).toBe(false);
+    });
+
+    it("reads LUNORA_REMOTE_WRITE_RETRIES as a positive integer, keeping 3 for a malformed value", () => {
+        expect.assertions(4);
+        expect(readRemoteDataConfig({ ...complete, LUNORA_REMOTE_WRITE_RETRIES: "5" })?.retries).toBe(5);
+        expect(readRemoteDataConfig({ ...complete, LUNORA_REMOTE_WRITE_RETRIES: "0" })?.retries).toBe(3);
+        expect(readRemoteDataConfig({ ...complete, LUNORA_REMOTE_WRITE_RETRIES: "2x" })?.retries).toBe(3);
+        expect(readRemoteDataConfig({ ...complete, LUNORA_REMOTE_WRITE_RETRIES: "1.5" })?.retries).toBe(3);
     });
 
     it("refuses a half configuration rather than serving local rows as deployed ones", () => {
@@ -458,7 +466,7 @@ describe("remote-data follower", () => {
     it("explains a proxy it cannot reach", async () => {
         expect.assertions(2);
 
-        const transport = createRemoteDataTransport({ environment: "staging", key: "k", proxyUrl: PROXY, writes: false }, "tenant-7", async () => {
+        const transport = createRemoteDataTransport({ environment: "staging", key: "k", proxyUrl: PROXY, retries: 3, writes: false }, "tenant-7", async () => {
             throw new TypeError("fetch failed");
         });
 
@@ -469,7 +477,11 @@ describe("remote-data follower", () => {
     it("forgets a failure once a frame goes through", async () => {
         expect.assertions(2);
 
-        const transport = createRemoteDataTransport({ environment: "staging", key: "session-key", proxyUrl: PROXY, writes: false }, "tenant-7", proxy);
+        const transport = createRemoteDataTransport(
+            { environment: "staging", key: "session-key", proxyUrl: PROXY, retries: 3, writes: false },
+            "tenant-7",
+            proxy,
+        );
 
         proxyRefusal = { message: "admin endpoint requires a valid admin bearer", status: 403 };
         await transport.send({ type: "replica_bootstrap" });
@@ -484,7 +496,7 @@ describe("remote-data follower", () => {
 });
 
 describe("remote-data write commits", () => {
-    const config = { environment: "staging", key: "k", proxyUrl: PROXY, writes: true };
+    const config = { environment: "staging", key: "k", proxyUrl: PROXY, retries: 3, writes: true };
     const set = { baseSeq: 3, epoch: "epoch-1", tables: ["posts"], writes: [{ doc: { n: 1n }, id: "p1", op: "insert" as const, table: "posts" }] };
 
     it("posts the set wire-encoded as a remote_write frame and answers the deployed cursor", async () => {

@@ -26,6 +26,8 @@ interface RemoteDataConfig {
     environment: string;
     key: string;
     proxyUrl: string;
+    /** How many times a conflicting mutation runs again before its caller sees the conflict. */
+    retries: number;
     /** `--allow-remote-writes`: mutations commit to the deployed shard instead of being refused. */
     writes: boolean;
 }
@@ -35,6 +37,13 @@ const stringVariable = (env: unknown, name: string): string | undefined => {
 
     return typeof value === "string" && value !== "" ? value : undefined;
 };
+
+/**
+ * How many times an `--allow-remote-writes` mutation runs again after a write conflict, read from the local worker
+ * env: each conflict pulls the deployed change it collided with, so one retry usually succeeds, and running out
+ * means the table is written faster than a round trip from the developer's machine.
+ */
+const remoteWriteRetries = (env: unknown): number => envPositiveInt(env, "LUNORA_REMOTE_WRITE_RETRIES", 3);
 
 /**
  * The session's remote-data settings, or `undefined` when the worker was not started with `--remote-data`.
@@ -63,7 +72,7 @@ const readRemoteDataConfig = (env: unknown): RemoteDataConfig | undefined => {
         throw new LunoraError("REMOTE_DATA_UNAVAILABLE", `${REMOTE_DATA_PROXY_VAR} must be an http:// loopback URL`);
     }
 
-    return { environment, key, proxyUrl, writes: stringVariable(env, REMOTE_DATA_WRITES_VAR) === "1" };
+    return { environment, key, proxyUrl, retries: remoteWriteRetries(env), writes: stringVariable(env, REMOTE_DATA_WRITES_VAR) === "1" };
 };
 
 /**
@@ -206,6 +215,8 @@ interface RemoteDataLink {
     /** Why reads are unavailable, for the `REMOTE_DATA_UNAVAILABLE` message. */
     failure: () => string | undefined;
     replica: ShardReplica;
+    /** How many times a conflicting mutation runs again before its caller sees the conflict. */
+    retries: number;
     /** `--allow-remote-writes`: mutations commit to the deployed shard instead of being refused. */
     writes: boolean;
 }
@@ -230,6 +241,7 @@ const createRemoteDataLink = (host: ReplicaFollowerHost, ownerKey: string, fetch
         environment: config.environment,
         failure: transport.lastFailure,
         replica: new ShardReplica(host, ownerKey, undefined, transport.send),
+        retries: config.retries,
         writes: config.writes,
     };
 };
@@ -356,6 +368,13 @@ const remoteDataReadOnlyError = (environment: string, functionPath?: string): Lu
 const remoteWriteRefusedError = (environment: string, what: string): LunoraError =>
     new LunoraError("REMOTE_DATA_READ_ONLY", `${what}: this dev session writes ${environment} only from a mutation a client called, so it was refused`);
 
+/**
+ * The refusal a call gets that reaches outside the mirror's rolled-back transaction: `call` names it
+ * (`ctx.storage.store`), `why` says what it would do wrong.
+ */
+const remoteDataSideEffectError = (environment: string, call: string, why: string): LunoraError =>
+    new LunoraError("REMOTE_DATA_SIDE_EFFECT", `${call} was refused: this dev session reads live data from ${environment}, and ${why}`);
+
 /** The refusal a read gets when the mirror cannot be brought up to date. */
 const remoteDataUnavailableError = (link: RemoteDataLink): LunoraError =>
     new LunoraError(
@@ -376,7 +395,9 @@ export {
     readRemoteDataConfig,
     remoteDataPollIntervalMs,
     remoteDataReadOnlyError,
+    remoteDataSideEffectError,
     remoteDataUnavailableError,
     remoteDataVerdict,
     remoteWriteRefusedError,
+    remoteWriteRetries,
 };

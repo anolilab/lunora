@@ -55,6 +55,7 @@ interface RemoteWriteSet {
     replay?: { mutationId: string; namespace: string; result: unknown };
     /** Every table the mutation read or wrote: a deployed change to any of them since `baseSeq` is a conflict. */
     tables: string[];
+    /** Empty only for a probe, which carries `replay` and asks whether a set with that key already committed. */
     writes: RemoteWrite[];
 }
 
@@ -210,12 +211,14 @@ const parseRemoteWriteSet = (args: Record<string, unknown>): RemoteWriteSet => {
         throw new LunoraError("BAD_REQUEST", "remote write: `tables` must be a list of table names");
     }
 
-    if (!Array.isArray(writes) || writes.length === 0) {
-        throw new LunoraError("BAD_REQUEST", "remote write: `writes` must be a non-empty list");
+    const replayKey = replay === undefined ? undefined : requireRecord(replay, "replay");
+
+    // An empty set is a probe: it asks only whether a set with this replay key already committed.
+    if (!Array.isArray(writes) || (writes.length === 0 && replayKey === undefined)) {
+        throw new LunoraError("BAD_REQUEST", "remote write: `writes` must be a non-empty list, or empty with a `replay` key");
     }
 
     const caller = identity === undefined ? undefined : requireRecord(identity, "identity");
-    const replayKey = replay === undefined ? undefined : requireRecord(replay, "replay");
 
     return {
         baseSeq,
@@ -315,14 +318,21 @@ const replayRemoteWrites = async (writer: DatabaseWriterLike, writes: ReadonlyAr
     }
 };
 
+/** The writes one capture has recorded, and the patches `.dropStalePatches()` dropped while it ran. */
+interface RemoteWriteCaptureLike {
+    /** Filled by the shard's stale-patch hook: a dropped patch changed nothing on the mirror, so it must not ship. */
+    dropped: { id: string; table: string }[];
+    writes: RemoteWrite[];
+}
+
 /** How the handler-facing writer reaches the shard while a remote-data session runs. */
 interface RemoteWriteHooks {
     /**
-     * The write list of the capture this call belongs to, or `undefined` when no capture is open: the session is
-     * read-only, or the write was made outside a mutation (an action's direct `ctx.db` write), which commits on its
-     * own and so has no set to join.
+     * The capture this call belongs to, or `undefined` when no capture is open: the session is read-only, or the
+     * write was made outside a mutation (an action's direct `ctx.db` write), which commits on its own and so has no
+     * set to join.
      */
-    capture: () => RemoteWrite[] | undefined;
+    capture: () => RemoteWriteCaptureLike | undefined;
     /** `.global()` tables: they live in the deployed D1 (`--remote-data` implies `--remote`), outside any rollback. */
     globalTables: ReadonlySet<string>;
     /** The error a write that cannot be captured throws. */
@@ -349,7 +359,8 @@ const WRITE_METHODS: ReadonlySet<string> = new Set([
 
 type WriterCall = (...args: unknown[]) => Promise<unknown>;
 
-type Recorder = (table: string, args: unknown[], result: unknown) => RemoteWrite[];
+/** `dropped`: the ids of the call's table whose patch `.dropStalePatches()` dropped during this call. */
+type Recorder = (table: string, args: unknown[], result: unknown, dropped: ReadonlySet<string>) => RemoteWrite[];
 
 const optionalHard = (options: unknown): { hard?: boolean } => {
     const { hard } = (options ?? {}) as { hard?: boolean };
@@ -361,6 +372,29 @@ const optionalLimitOf = (options: unknown): { limit?: number } => {
     const { limit } = (options ?? {}) as { limit?: number };
 
     return limit === undefined ? {} : { limit };
+};
+
+/**
+ * A `patchWhere` some of whose rows `.dropStalePatches()` dropped: the deployed writer has no baseline to drop them
+ * again, so they are excluded by id. Validation holds the table unchanged, so the deployed match order is the
+ * mirror's, and a `limit` shrunk by the dropped rows picks the rows the mirror patched.
+ */
+const patchWhereWithout = (write: Extract<RemoteWrite, { op: "patchWhere" }>, dropped: ReadonlySet<string>, patched: number): RemoteWrite[] => {
+    if (dropped.size === 0) {
+        return [write];
+    }
+
+    if (patched <= dropped.size) {
+        return [];
+    }
+
+    return [
+        {
+            ...write,
+            where: { AND: [write.where, { _id: { notIn: [...dropped] } }] },
+            ...(write.limit === undefined ? {} : { limit: write.limit - dropped.size }),
+        },
+    ];
 };
 
 /** How each completed call is recorded; `result` is what it returned (the ids an insert minted). */
@@ -393,23 +427,60 @@ const RECORDERS: Readonly<Record<string, Recorder>> = {
             table,
         },
     ],
-    patch: (table, args) => [{ id: args[1] as string, op: "patch", patch: args[2] as Record<string, unknown>, table }],
-    // The condition was decided on the mirror's row, which validation holds unchanged until the replay.
+    patch: (table, args, _result, dropped) =>
+        dropped.has(args[1] as string) ? [] : [{ id: args[1] as string, op: "patch", patch: args[2] as Record<string, unknown>, table }],
+    // The condition was decided on the mirror's row, which validation holds unchanged until the replay. A stale
+    // patch `.dropStalePatches()` dropped answers `applied: false`.
     patchIf: (table, args, result) =>
         (result as { applied: boolean }).applied
             ? [{ id: args[1] as string, op: "patch", patch: (args[2] as { patch: Record<string, unknown> }).patch, table }]
             : [],
-    patchMany: (table, args) =>
-        (args[1] as ReadonlyArray<{ id: string; patch: Record<string, unknown> }>).map((entry) => {
-            return { id: entry.id, op: "patch", patch: entry.patch, table };
-        }),
-    patchWhere: (table, args) => {
+    patchMany: (table, args, _result, dropped) =>
+        (args[1] as ReadonlyArray<{ id: string; patch: Record<string, unknown> }>)
+            .filter((entry) => !dropped.has(entry.id))
+            .map((entry) => {
+                return { id: entry.id, op: "patch", patch: entry.patch, table };
+            }),
+    patchWhere: (table, args, result, dropped) => {
         const { patch, where } = args[1] as { patch: Record<string, unknown>; where: WhereInput };
 
-        return [{ op: "patchWhere", patch, table, where, ...optionalLimitOf(args[2]) }];
+        return patchWhereWithout({ op: "patchWhere", patch, table, where, ...optionalLimitOf(args[2]) }, dropped, (result as { patched: number }).patched);
     },
     replace: (table, args) => [{ doc: args[2] as Record<string, unknown>, id: args[1] as string, op: "replace", table }],
     restore: (table, args) => [{ id: args[1] as string, op: "restore", table }],
+};
+
+/** Columns the deployed writer stamps itself; a stored row read back must not carry the mirror's. */
+const DEPLOYED_STAMPED_FIELDS: ReadonlySet<string> = new Set(["_commitSeq"]);
+
+/**
+ * Swap the documents a trusted replay (`allowExplicitId`) would store verbatim for the rows the mirror stored. That
+ * path skips the `v.from` transforms, which the local run applied, so the handler's raw input would land
+ * untransformed. A UUID insert replays through `clientId`, which runs them deployed-side, and keeps its input.
+ */
+const withStoredDocuments = async (
+    writes: RemoteWrite[],
+    read: (table: string, id: string) => Promise<Record<string, unknown> | null>,
+): Promise<RemoteWrite[]> => {
+    const stored = async (table: string, id: string, fallback: Record<string, unknown>): Promise<Record<string, unknown>> => {
+        const row = await read(table, id);
+
+        return row === null ? fallback : Object.fromEntries(Object.entries(row).filter(([key]) => !DEPLOYED_STAMPED_FIELDS.has(key)));
+    };
+
+    return Promise.all(
+        writes.map(async (write) => {
+            if (write.op === "insert" && !UUID_RE.test(write.id)) {
+                return { ...write, doc: await stored(write.table, write.id, write.doc) };
+            }
+
+            if (write.op === "insertManyUnsafe") {
+                return { ...write, docs: await Promise.all(write.docs.map(async (document) => stored(write.table, String(document["_id"]), document))) };
+            }
+
+            return write;
+        }),
+    );
 };
 
 /**
@@ -441,9 +512,9 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
             }
 
             return async (...args: unknown[]): Promise<unknown> => {
-                const writes = hooks.capture();
+                const capture = hooks.capture();
 
-                if (writes === undefined) {
+                if (capture === undefined) {
                     throw hooks.refuse(`a ctx.db ${property} outside a mutation (an action's direct write)`);
                 }
 
@@ -451,15 +522,31 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
                     throw hooks.refuse("ctx.db.wipeShard is not replayed to a deployed shard");
                 }
 
-                if (typeof args[0] === "string" && hooks.globalTables.has(args[0])) {
-                    throw hooks.refuse(`"${args[0]}" is a .global() table in the deployed D1, which a remote write cannot roll back`);
+                const table = args[0] as string;
+
+                if (typeof table === "string" && hooks.globalTables.has(table)) {
+                    throw hooks.refuse(`"${table}" is a .global() table in the deployed D1, which a remote write cannot roll back`);
                 }
 
+                const droppedBefore = capture.dropped.length;
                 const result = await (value as WriterCall).apply(receiver, args);
+                const dropped = new Set(
+                    capture.dropped
+                        .slice(droppedBefore)
+                        .filter((entry) => entry.table === table)
+                        .map((entry) => entry.id),
+                );
+                // The rows as stored, read past any RLS or mask wrapper: they are the mirror's own, just written.
+                const reader = ((Reflect.get(target, RLS_UNWRAP_SYMBOL) as object | undefined) ?? target) as Partial<Pick<DatabaseWriterLike, "get">>;
+                const recorded = RECORDERS[property]?.(table, args, result, dropped) ?? [];
+                const writes =
+                    reader.get === undefined
+                        ? recorded
+                        : await withStoredDocuments(recorded, async (name, id) => (reader.get as DatabaseWriterLike["get"])(name, id));
 
                 // Copied now: the set ships after the handler returns, and a handler that reuses one document or patch
                 // object across calls would otherwise ship its last state for every write.
-                writes.push(...structuredClone(RECORDERS[property]?.(args[0] as string, args, result) ?? []));
+                capture.writes.push(...structuredClone(writes));
 
                 return result;
             };
@@ -490,5 +577,102 @@ const refuseRemoteWrites = <T extends object>(database: T, refuse: (reason: stri
         },
     });
 
-export type { RemoteWrite, RemoteWriteConflict, RemoteWriteHooks, RemoteWriteOwnerView, RemoteWriteSet };
-export { parseRemoteWriteSet, recordRemoteWrites, refuseRemoteWrites, remoteWriteConflictError, replayRemoteWrites, validateRemoteWriteSet };
+/** Which calls on a `ctx` surface are refused: the named methods, at any depth, or every call. */
+type RefusedCalls = ReadonlySet<string> | "every call";
+
+/** The `ctx.vectors` methods that write the index. */
+const VECTOR_WRITE_METHODS: ReadonlySet<string> = new Set(["deleteByIds", "upsert", "upsertMany", "upsertNow"]);
+
+/**
+ * The `ctx` surfaces a mutation reaches outside the shard's transaction, and the calls on each that do I/O a
+ * remote-write capture cannot hold back: a conflict runs the handler again, so each would run once per attempt, and
+ * the capture's rollback undoes none of it. Buffered surfaces are absent: `ctx.scheduler` (refused through its
+ * outbox), `ctx.storage.deleteAfterCommit` (dropped on a retry, run once after the commit) and `ctx.events` (which
+ * schedules). `ctx.analytics` is absent too: a retried data point is sampled telemetry, not state. `ctx.vectors` writes
+ * are refused on every mirror, mutation or not ({@link VECTOR_WRITE_METHODS}).
+ */
+const REMOTE_WRITE_SIDE_EFFECTS: Readonly<Record<string, RefusedCalls>> = {
+    agents: "every call",
+    containers: "every call",
+    kv: new Set(["delete", "put"]),
+    notify: "every call",
+    push: "every call",
+    queues: "every call",
+    storage: new Set(["createMultipartUpload", "delete", "resumeMultipartUpload", "store", "upload"]),
+    topics: "every call",
+    workflows: "every call",
+};
+
+/** A synchronous result or member worth guarding: a facade object, not an array of rows or a pending promise. */
+const isFacade = (value: unknown): value is object =>
+    typeof value === "object" && value !== null && !Array.isArray(value) && typeof (value as { then?: unknown }).then !== "function";
+
+/**
+ * A view of `value` whose refused calls throw `refuse(path)` instead of running. A sub-facade a call returns
+ * synchronously (`ctx.storage.bucket(name)`) or a nested object (`ctx.queues.emails`) is wrapped the same way.
+ * The proxy's own target is an empty object, so a frozen facade's non-configurable members break no proxy invariant.
+ */
+const refuseCalls = <T extends object>(value: T, refused: RefusedCalls, refuse: (path: string) => Error, path: string): T =>
+    new Proxy({} as T, {
+        get(_shadow, property) {
+            const member: unknown = Reflect.get(value, property);
+
+            if (typeof property !== "string") {
+                return member;
+            }
+
+            const memberPath = `${path}.${property}`;
+
+            if (typeof member === "function") {
+                if (refused === "every call" || refused.has(property)) {
+                    return (): never => {
+                        throw refuse(memberPath);
+                    };
+                }
+
+                return (...args: unknown[]): unknown => {
+                    const result: unknown = (member as (...callArgs: unknown[]) => unknown).apply(value, args);
+
+                    return isFacade(result) ? refuseCalls(result, refused, refuse, `${memberPath}()`) : result;
+                };
+            }
+
+            return isFacade(member) ? refuseCalls(member, refused, refuse, memberPath) : member;
+        },
+        // Reported configurable: the shadow holds none of them, and a proxy may not claim a fixed property it lacks.
+        getOwnPropertyDescriptor: (_shadow, property) => {
+            const descriptor = Reflect.getOwnPropertyDescriptor(value, property);
+
+            return descriptor === undefined ? undefined : { ...descriptor, configurable: true };
+        },
+        has: (_shadow, property) => Reflect.has(value, property),
+        ownKeys: () => Reflect.ownKeys(value),
+    });
+
+/**
+ * Replace each of `surfaces`' fields on a handler `ctx` with a view that refuses the listed calls (see
+ * {@link refuseCalls}); `refuse` gets the call's path, as `ctx.storage.store`. A field the ctx lacks, or exposes
+ * through a getter, is left alone.
+ */
+const refuseRemoteSideEffects = (ctx: Record<string, unknown>, surfaces: Readonly<Record<string, RefusedCalls>>, refuse: (call: string) => Error): void => {
+    for (const [surface, refused] of Object.entries(surfaces)) {
+        const descriptor = Object.getOwnPropertyDescriptor(ctx, surface);
+
+        if (descriptor !== undefined && "value" in descriptor && typeof descriptor.value === "object" && descriptor.value !== null) {
+            Object.defineProperty(ctx, surface, { ...descriptor, value: refuseCalls(descriptor.value as object, refused, refuse, `ctx.${surface}`) });
+        }
+    }
+};
+
+export type { RefusedCalls, RemoteWrite, RemoteWriteCaptureLike, RemoteWriteConflict, RemoteWriteHooks, RemoteWriteOwnerView, RemoteWriteSet };
+export {
+    parseRemoteWriteSet,
+    recordRemoteWrites,
+    refuseRemoteSideEffects,
+    refuseRemoteWrites,
+    REMOTE_WRITE_SIDE_EFFECTS,
+    remoteWriteConflictError,
+    replayRemoteWrites,
+    validateRemoteWriteSet,
+    VECTOR_WRITE_METHODS,
+};

@@ -2005,6 +2005,12 @@ const RELATION_FUNCTION_PREFIX = "__lunora_relation__:";
 const RELAY_SIGNATURE_HEADER = "x-lunora-relay-sig";
 ```
 
+### `REMOTE_WRITE_SIDE_EFFECTS` (const)
+
+```ts
+const REMOTE_WRITE_SIDE_EFFECTS: Readonly<Record<string, RefusedCalls>>;
+```
+
 ### `REPROJECTION_MIGRATION_PREFIX` (const)
 
 ```ts
@@ -2304,6 +2310,12 @@ interface RecordQueueMessageInput {
     queue: string;
     timestamp: number;
 }
+```
+
+### `RefusedCalls` (type)
+
+```ts
+type RefusedCalls = ReadonlySet<string> | "every call";
 ```
 
 ### `RelatedDirection` (type)
@@ -2623,6 +2635,7 @@ interface RemoteDataLink {
     environment: string;
     failure: () => string | undefined;
     replica: ShardReplica;
+    retries: number;
     writes: boolean;
 }
 ```
@@ -2683,6 +2696,18 @@ type RemoteWrite = {
 };
 ```
 
+### `RemoteWriteCaptureLike` (interface)
+
+```ts
+interface RemoteWriteCaptureLike {
+    dropped: {
+        id: string;
+        table: string;
+    }[];
+    writes: RemoteWrite[];
+}
+```
+
 ### `RemoteWriteConflict` (type)
 
 ```ts
@@ -2693,7 +2718,7 @@ type RemoteWriteConflict = "below-floor" | "changed" | "forked";
 
 ```ts
 interface RemoteWriteHooks {
-    capture: () => RemoteWrite[] | undefined;
+    capture: () => RemoteWriteCaptureLike | undefined;
     globalTables: ReadonlySet<string>;
     refuse: (reason: string) => Error;
 }
@@ -3883,6 +3908,12 @@ const UNVOUCHABLE_DEP = "!unvouchable";
 
 ```ts
 const VECTOR_BACKFILL_MAX_PAGES = 20;
+```
+
+### `VECTOR_WRITE_METHODS` (const)
+
+```ts
+const VECTOR_WRITE_METHODS: ReadonlySet<string>;
 ```
 
 ### `ValidatorLike` (interface)
@@ -5556,6 +5587,12 @@ const recordSchemaVersion: (sql: SqlExec, hash: string, snapshotJson: string, no
 const recordShapeProbePass: (counters: ShapeProbeCounters, run: number, served: number) => ShapeProbeCounters;
 ```
 
+### `refuseRemoteSideEffects` (const)
+
+```ts
+const refuseRemoteSideEffects: (ctx: Record<string, unknown>, surfaces: Readonly<Record<string, RefusedCalls>>, refuse: (call: string) => Error) => void;
+```
+
 ### `refuseRemoteWrites` (const)
 
 ```ts
@@ -5586,6 +5623,12 @@ const remoteDataPollIntervalMs: (env: unknown) => number;
 const remoteDataReadOnlyError: (environment: string, functionPath?: string) => LunoraError;
 ```
 
+### `remoteDataSideEffectError` (const)
+
+```ts
+const remoteDataSideEffectError: (environment: string, call: string, why: string) => LunoraError;
+```
+
 ### `remoteDataUnavailableError` (const)
 
 ```ts
@@ -5608,6 +5651,12 @@ const remoteWriteConflictError: (conflict: RemoteWriteConflict, cursor: number) 
 
 ```ts
 const remoteWriteRefusedError: (environment: string, what: string) => LunoraError;
+```
+
+### `remoteWriteRetries` (const)
+
+```ts
+const remoteWriteRetries: (env: unknown) => number;
 ```
 
 ### `replaceRefusal` (const)

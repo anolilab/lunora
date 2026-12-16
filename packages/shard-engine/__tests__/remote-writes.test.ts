@@ -4,7 +4,9 @@ import type { RemoteWrite, RemoteWriteOwnerView } from "../src/remote-writes";
 import {
     parseRemoteWriteSet,
     recordRemoteWrites,
+    refuseRemoteSideEffects,
     refuseRemoteWrites,
+    REMOTE_WRITE_SIDE_EFFECTS,
     remoteWriteConflictError,
     replayRemoteWrites,
     validateRemoteWriteSet,
@@ -165,9 +167,86 @@ describe("replayRemoteWrites", () => {
 });
 
 describe("recordRemoteWrites", () => {
-    const hooks = (writes: RemoteWrite[] | undefined, globalTables: string[] = []) => {
-        return { capture: () => writes, globalTables: new Set(globalTables), refuse: (reason: string) => new Error(`refused: ${reason}`) };
+    const hooks = (writes: RemoteWrite[] | undefined, globalTables: string[] = [], dropped: { id: string; table: string }[] = []) => {
+        return {
+            capture: () => (writes === undefined ? undefined : { dropped, writes }),
+            globalTables: new Set(globalTables),
+            refuse: (reason: string) => new Error(`refused: ${reason}`),
+        };
     };
+
+    it("ships the rows the mirror stored for a trusted-id insert, which skips the deployed transforms", async () => {
+        expect.assertions(1);
+
+        const uuid = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        const writes: RemoteWrite[] = [];
+        // The mirror stored `v.from` output (a number) where the handler passed a string.
+        const stored = (id: string): Record<string, unknown> => {
+            return { _commitSeq: 9, _creationTime: 100, _id: id, n: 42 };
+        };
+        const { writer } = fakeWriter({
+            get: async (_table: string, id: string) => stored(id),
+            insert: async (_table: string, _document: unknown, options?: { clientId?: string }) => options?.clientId ?? "k57abc",
+        });
+        const database = recordRemoteWrites(writer, hooks(writes));
+
+        await database.insertManyUnsafe?.("posts", [{ n: "42" }]);
+        await database.insert("posts", { n: "42" });
+        await database.insert("posts", { n: "42" }, { clientId: uuid });
+
+        expect(writes).toStrictEqual([
+            { docs: [{ _creationTime: 100, _id: "u0", n: 42 }], op: "insertManyUnsafe", table: "posts" },
+            { doc: { _creationTime: 100, _id: "k57abc", n: 42 }, id: "k57abc", op: "insert", table: "posts" },
+            // A UUID replays through `clientId`, whose validated path runs the transforms deployed-side.
+            { doc: { n: "42" }, id: uuid, op: "insert", table: "posts" },
+        ]);
+    });
+
+    it("leaves out the patches .dropStalePatches() dropped on the mirror", async () => {
+        expect.assertions(1);
+
+        const writes: RemoteWrite[] = [];
+        const dropped: { id: string; table: string }[] = [];
+        const drop = (table: string, id: string): void => {
+            if (id === "stale" || id === "stale-2") {
+                dropped.push({ id, table });
+            }
+        };
+        const { writer } = fakeWriter({
+            patch: async (table: string, id: string) => {
+                drop(table, id);
+            },
+            patchMany: async (table: string, patches: { id: string }[]) => {
+                for (const entry of patches) {
+                    drop(table, entry.id);
+                }
+
+                return { patched: patches.length };
+            },
+            patchWhere: async (table: string, _args: unknown, options?: { limit?: number }) => {
+                drop(table, "stale");
+
+                return { patched: options?.limit === 1 ? 1 : 3 };
+            },
+        });
+        const database = recordRemoteWrites(writer, hooks(writes, [], dropped));
+
+        await database.patch("posts", "stale", { n: 1 });
+        await database.patch("posts", "fresh", { n: 2 });
+        await database.patchMany?.("posts", [
+            { id: "stale-2", patch: { n: 3 } },
+            { id: "fresh", patch: { n: 4 } },
+        ]);
+        await database.patchWhere?.("posts", { patch: { n: 5 }, where: { done: false } }, { limit: 3 });
+        // Its one matched row was the stale one: nothing applied.
+        await database.patchWhere?.("posts", { patch: { n: 6 }, where: { done: false } }, { limit: 1 });
+
+        expect(writes).toStrictEqual([
+            { id: "fresh", op: "patch", patch: { n: 2 }, table: "posts" },
+            { id: "fresh", op: "patch", patch: { n: 4 }, table: "posts" },
+            { limit: 2, op: "patchWhere", patch: { n: 5 }, table: "posts", where: { AND: [{ done: false }, { _id: { notIn: ["stale"] } }] } },
+        ]);
+    });
 
     it("records each logical write with the id the mirror minted, and expands the bulk calls", async () => {
         expect.assertions(2);
@@ -279,5 +358,68 @@ describe("parseRemoteWriteSet replay key", () => {
             result: { id: "p1" },
         });
         expect(() => parseRemoteWriteSet({ ...base, replay: { mutationId: "", namespace: "user-1" } })).toThrow("replay.mutationId");
+    });
+});
+
+describe("parseRemoteWriteSet probe", () => {
+    it("takes an empty set only with a replay key", () => {
+        expect.assertions(2);
+
+        const probe = { baseSeq: 1, epoch: "e1", replay: { mutationId: "m-1", namespace: "user-1" }, tables: [], writes: [] };
+
+        expect(parseRemoteWriteSet(probe).writes).toStrictEqual([]);
+        expect(() => parseRemoteWriteSet({ ...probe, replay: undefined })).toThrow(/non-empty/u);
+    });
+});
+
+describe("refuseRemoteSideEffects", () => {
+    const refuse = (call: string): Error => new Error(`refused ${call}`);
+
+    it("refuses the listed calls at any depth and passes the rest through", async () => {
+        expect.assertions(6);
+
+        const stored: string[] = [];
+        const bucket = { store: async (key: string) => stored.push(key) };
+        const storage = Object.freeze({
+            bucket: () => bucket,
+            deleteAfterCommit: (key: string) => key,
+            getUrl: (key: string) => `https://cdn/${key}`,
+            store: async (key: string) => stored.push(key),
+        });
+        const ctx: Record<string, unknown> = {
+            kv: { get: async () => "v", put: async () => undefined },
+            queues: { emails: { send: async () => undefined } },
+            storage,
+        };
+
+        refuseRemoteSideEffects(ctx, REMOTE_WRITE_SIDE_EFFECTS, refuse);
+
+        const view = ctx as {
+            kv: { get: () => Promise<string>; put: () => Promise<void> };
+            queues: { emails: { send: () => Promise<void> } };
+            storage: typeof storage;
+        };
+
+        expect(() => view.storage.store("a")).toThrow("refused ctx.storage.store");
+        expect(() => view.storage.bucket().store("b")).toThrow("refused ctx.storage.bucket().store");
+        expect([view.storage.getUrl("c"), view.storage.deleteAfterCommit("d")]).toStrictEqual(["https://cdn/c", "d"]);
+        expect(() => view.queues.emails.send()).toThrow("refused ctx.queues.emails.send");
+        expect(() => view.kv.put()).toThrow("refused ctx.kv.put");
+        await expect(view.kv.get()).resolves.toBe("v");
+    });
+
+    it("leaves a getter field and an absent surface alone", () => {
+        expect.assertions(1);
+
+        const ctx: Record<string, unknown> = Object.defineProperty({}, "notify", {
+            enumerable: true,
+            get: () => {
+                return { send: () => "sent" };
+            },
+        });
+
+        refuseRemoteSideEffects(ctx, REMOTE_WRITE_SIDE_EFFECTS, refuse);
+
+        expect((ctx["notify"] as { send: () => string }).send()).toBe("sent");
     });
 });
