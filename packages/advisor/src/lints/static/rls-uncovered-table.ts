@@ -73,8 +73,8 @@ const rlsUncoveredTable: Lint = {
         const findings = [];
 
         for (const procedure of context.rlsProcedures) {
-            // Already RLS-protected → skip.
-            if (procedure.usesRls) {
+            // Already RLS-protected → skip. An unresolved chain may well carry rls() through its imported builder.
+            if (procedure.usesRls || procedure.rlsUnresolved === true) {
                 continue;
             }
 

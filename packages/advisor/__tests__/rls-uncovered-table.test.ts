@@ -53,6 +53,17 @@ describe("rls_uncovered_table", () => {
         expect(run(procedures)).toHaveLength(0);
     });
 
+    it("skips a procedure whose builder chain starts at an imported builder it cannot read", () => {
+        expect.assertions(1);
+
+        const procedures: AdvisorRlsProcedure[] = [
+            proc({ exportName: "secureList", rlsTables: ["documents"], usesRls: true }),
+            proc({ exportName: "viaAuthQuery", rlsUnresolved: true }),
+        ];
+
+        expect(run(procedures)).toHaveLength(0);
+    });
+
     it("flags a public reader of a policy-covered table that omits .use(rls())", () => {
         expect.assertions(4);
 
