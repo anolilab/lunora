@@ -108,8 +108,8 @@ const FRAMEWORK_DIRECTORIES = ["app", "pages", "plugins", "server"] as const;
 
 const FRAMEWORK_ROOT_FILE = /^(?:instrumentation|middleware|proxy)\.[cm]?[jt]s$/u;
 
-/** A component whose script the TypeScript parse cannot read. */
-const COMPONENT_FILE = /\.(?:astro|svelte|vue)$/u;
+/** Components, whose script the TypeScript parse cannot read. */
+const COMPONENT_EXTENSIONS = new Set([".astro", ".svelte", ".vue"]);
 
 const SECRET_PACKAGE_PATTERN = /["'](?:@lunora|lunorash)\/(?:mail|payment)["'/]/u;
 
@@ -533,8 +533,8 @@ type CapabilityScan = Omit<Capabilities, "usesResend"> & { scannedFiles: Readonl
 /** A relative module specifier in an import or re-export: `from "./x"`, `from "../y"`. */
 const RELATIVE_IMPORT_PATTERN = /\bfrom\s+["']\.{1,2}\//u;
 
-/** Recursively collect scannable source files under `directory`. */
-const collectSourceFiles = (directory: string, accumulator: string[]): void => {
+/** Recursively collect the files under `directory` with one of `extensions`. */
+const collectSourceFiles = (directory: string, accumulator: string[], extensions: ReadonlySet<string> = SOURCE_EXTENSIONS): void => {
     let entries: Dirent[];
 
     try {
@@ -546,7 +546,7 @@ const collectSourceFiles = (directory: string, accumulator: string[]): void => {
     for (const entry of entries) {
         if (entry.isDirectory()) {
             if (!IGNORED_DIRECTORIES.has(entry.name)) {
-                collectSourceFiles(join(directory, entry.name), accumulator);
+                collectSourceFiles(join(directory, entry.name), accumulator, extensions);
             }
 
             continue;
@@ -554,7 +554,7 @@ const collectSourceFiles = (directory: string, accumulator: string[]): void => {
 
         const dotIndex = entry.name.lastIndexOf(".");
 
-        if (dotIndex !== -1 && SOURCE_EXTENSIONS.has(entry.name.slice(dotIndex))) {
+        if (dotIndex !== -1 && extensions.has(entry.name.slice(dotIndex))) {
             accumulator.push(join(directory, entry.name));
         }
     }
@@ -944,17 +944,13 @@ const workerModules = (roots: Iterable<string>, generatedRoot: string): ts.Sourc
  * Nuxt keeps `app.vue` and `error.vue` at the project root.
  */
 const componentNamesSecretPackage = (projectRoot: string, scanDirectories: ReadonlyArray<string>): boolean => {
-    const components = readdirSync(projectRoot).filter((name) => COMPONENT_FILE.test(name));
+    const components = ["app.vue", "error.vue"].map((name) => join(projectRoot, name)).filter((file) => existsSync(file));
 
     for (const directory of new Set([...scanDirectories, ...FRAMEWORK_DIRECTORIES])) {
-        if (existsSync(join(projectRoot, directory))) {
-            const names = readdirSync(join(projectRoot, directory), { encoding: "utf8", recursive: true });
-
-            components.push(...names.filter((name) => COMPONENT_FILE.test(name)).map((name) => join(directory, name)));
-        }
+        collectSourceFiles(join(projectRoot, directory), components, COMPONENT_EXTENSIONS);
     }
 
-    return components.some((name) => SECRET_PACKAGE_PATTERN.test(readFileSync(join(projectRoot, name), "utf8")));
+    return components.some((file) => SECRET_PACKAGE_PATTERN.test(readFileSync(file, "utf8")));
 };
 
 /** The files a framework loads by their path, outside the scanned directories. */

@@ -1432,6 +1432,7 @@ export const mailer = () => ${expression};
 
             write("lunora/mail.ts", GUARDED);
             write("app.vue", `<script setup>import { useQuery } from "@lunora/vue";</script>`);
+            write("src/widgets/node_modules/acme/Form.vue", `<script setup>import { createMailer } from "@lunora/mail";</script>`);
 
             await expect(needsResend()).resolves.toBe(false);
         });
