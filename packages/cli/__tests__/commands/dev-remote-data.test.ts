@@ -625,6 +625,35 @@ describe("lunora dev --remote-data", () => {
             expect(JSON.parse(plan.wrangler.env?.[REMOTE_DATA_SESSION_ENV] ?? "{}")).not.toHaveProperty("worker");
         });
 
+        it("names the sidecar's deployed bindings, and that an action can write them, in the terminal", async () => {
+            expect.assertions(3);
+
+            const { lines, logger } = capture();
+            const result = await runDevCommand({
+                codegen: false,
+                cwd,
+                flavor: "framework-worker",
+                logger,
+                materializeDev: () => {
+                    return {
+                        cleanup: () => {},
+                        configPath: join(cwd, "wrangler.sidecar-tmp.jsonc"),
+                        remoteBindings: [{ binding: "DB", kind: "D1", path: [0], section: "d1_databases" }],
+                        withheld: [],
+                    };
+                },
+                remoteData: "staging",
+                startRemoteData: async () => fakeSession(),
+                startWorker: () => {
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            expect(result.plan.remote.bindings).toStrictEqual(["DB (D1)"]);
+            expect(lines).toContain("  ➜  Remote:     DB (D1) → deployed worker");
+            expect(lines.join("\n")).toMatch(/an action that writes one directly is not refused/u);
+        });
+
         it("refuses to plan a sidecar it cannot point at the deployed shards", () => {
             expect.assertions(1);
 

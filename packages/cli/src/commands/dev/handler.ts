@@ -77,8 +77,37 @@ const warnPulledSnapshots = (logger: Logger, cwd: string): void => {
     }
 };
 
-/** The wrangler flavor prints the row in its banner once the worker is up; the Vite flavors print no banner of ours. */
-const warnPulledSnapshotsWithoutBanner = (plan: DevCommandPlan, logger: Logger, cwd: string): void => {
+/** The banner rows naming the bindings that reach deployed resources, and the remote-only ones a logged-out session left out. */
+const printRemoteRows = (logger: Logger, plan: DevCommandPlan): void => {
+    if (plan.remote.enabled) {
+        if (plan.remote.bindings.length > 0) {
+            logger.info(`  ➜  Remote:     ${plan.remote.bindings.join(", ")} → deployed worker`);
+            logger.warn(
+                plan.remoteData === undefined
+                    ? "  ➜  Writes to those bindings change deployed data; Durable Object shards stay local (`lunora pull` copies them)"
+                    : "  ➜  Writes to those bindings change deployed data: an action that writes one directly is not refused",
+            );
+        } else if (plan.remote.reason !== undefined) {
+            // No reason means the session still runs with a temp config (only
+            // a remote-only binding was withheld), so "running fully local" would be wrong.
+            logger.warn(`  ➜  Remote:     requested but inactive (${plan.remote.reason}) — running fully local`);
+        }
+    }
+
+    for (const binding of plan.remote.withheld) {
+        logger.warn(`  ➜  ${describeWithheld(binding)}`);
+    }
+};
+
+/**
+ * The wrangler flavor prints these rows in its banner once the worker is up; the Vite flavors print no banner of ours.
+ * The framework-worker sidecar's bindings are this process's to name: the framework dev server does not run that worker.
+ */
+const warnWithoutBanner = (plan: DevCommandPlan, logger: Logger, cwd: string): void => {
+    if (plan.flavor === "framework-worker") {
+        printRemoteRows(logger, plan);
+    }
+
     if (plan.flavor !== "wrangler") {
         warnPulledSnapshots(logger, cwd);
     }
@@ -122,24 +151,7 @@ const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUr
         logger.warn(`  ➜  Data:       ${describeRemoteDataSession(plan.remoteData)}`);
     }
 
-    if (plan.remote.enabled) {
-        if (plan.remote.bindings.length > 0) {
-            logger.info(`  ➜  Remote:     ${plan.remote.bindings.join(", ")} → deployed worker`);
-            logger.warn(
-                plan.remoteData === undefined
-                    ? "  ➜  Writes to those bindings change deployed data; Durable Object shards stay local (`lunora pull` copies them)"
-                    : "  ➜  Writes to those bindings change deployed data: an action that writes one directly is not refused",
-            );
-        } else if (plan.remote.reason !== undefined) {
-            // No reason means the session still runs with a temp config (only
-            // a remote-only binding was withheld), so "running fully local" would be wrong.
-            logger.warn(`  ➜  Remote:     requested but inactive (${plan.remote.reason}) — running fully local`);
-        }
-    }
-
-    for (const binding of plan.remote.withheld) {
-        logger.warn(`  ➜  ${describeWithheld(binding)}`);
-    }
+    printRemoteRows(logger, plan);
 
     warnPulledSnapshots(logger, cwd);
 
@@ -876,7 +888,7 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
 
         logger.info(startBanner(plan));
 
-        warnPulledSnapshotsWithoutBanner(plan, logger, cwd);
+        warnWithoutBanner(plan, logger, cwd);
 
         // Before anything is spawned — see the helper.
         printCloudflareCliConfigWarning(logger, cwd);

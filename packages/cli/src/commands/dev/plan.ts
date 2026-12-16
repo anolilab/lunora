@@ -352,7 +352,7 @@ const planSidecarRemoteData = (
     options: DevCommandOptions,
     cwd: string,
     session: RemoteDataSession,
-): { args: string[]; cleanup: () => void; configPath: string; withheld: WithheldBinding[] } => {
+): { args: string[]; bindings: string[]; cleanup: () => void; configPath: string; withheld: WithheldBinding[] } => {
     const materialize = options.materializeDev ?? materializeDevWranglerConfig;
     const result = materialize({ projectRoot: cwd, remote: true, vars: session.vars, wranglerPath: join(cwd, DEV_WRANGLER_CONFIG) });
 
@@ -360,7 +360,13 @@ const planSidecarRemoteData = (
         throw new Error(`--remote-data could not prepare the worker sidecar's config: ${result.reason ?? `${DEV_WRANGLER_CONFIG} could not be copied`}`);
     }
 
-    return { args: ["--persist-to", session.persistDirectory], cleanup: result.cleanup, configPath: result.configPath, withheld: result.withheld };
+    return {
+        args: ["--persist-to", session.persistDirectory],
+        bindings: toRemotePlan(result, true).bindings,
+        cleanup: result.cleanup,
+        configPath: result.configPath,
+        withheld: result.withheld,
+    };
 };
 
 /** Merge the session variable into a child's optional `env`. */
@@ -412,7 +418,7 @@ const planWorkerSidecar = (
     options: DevCommandOptions,
     cwd: string,
     manager: ReturnType<typeof detectPackageManager>,
-): { cleanup: () => void; sidecar: SpawnDescriptor & { tag: string }; withheld: WithheldBinding[] } => {
+): { bindings: string[]; cleanup: () => void; sidecar: SpawnDescriptor & { tag: string }; withheld: WithheldBinding[] } => {
     // The sidecar runs `--config wrangler.dev.jsonc`, not the deploy
     // `wrangler.jsonc` — check its own `dev.ip` first.
     const loopbackArgs = resolveLoopbackArgs(cwd, options.hasIpv6Loopback ?? hasIpv6Loopback, DEV_WRANGLER_CONFIG);
@@ -438,6 +444,7 @@ const planWorkerSidecar = (
     const exec = toolchainExecArgs(manager, devCommand);
 
     return {
+        bindings: mirror?.bindings ?? [],
         cleanup: () => {
             services.cleanup();
             mirror?.cleanup();
@@ -520,7 +527,8 @@ const planDevCommand = (options: DevCommandOptions): DevCommandPlan => {
             flavor,
             ipv4LoopbackForced: false,
             remote: {
-                bindings: [],
+                // The sidecar's deployed bindings: the actions it runs can write them directly.
+                bindings: worker?.bindings ?? [],
                 // The session's proxy and mirror live in this process, whichever child runs the shards.
                 cleanup: session === undefined ? noopCleanup : closeSession(session),
                 enabled: options.remote === true || session !== undefined,
