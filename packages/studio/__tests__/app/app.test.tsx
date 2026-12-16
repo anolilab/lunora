@@ -50,6 +50,36 @@ describe("studioApp", () => {
         await expect(screen.findByTestId("dash-app-rules-banner")).resolves.toBeDefined();
     });
 
+    it("shows where the rows come from while a --remote-data session runs, and nothing for local rows", async () => {
+        expect.assertions(4);
+
+        const { unmount } = render(<StudioApp adminToken={DEV_TOKEN} baseUrl="https://app.example" />);
+
+        await screen.findByTestId("dash-app-header");
+
+        expect(screen.queryByTestId("remote-data-banner")).toBeNull();
+
+        unmount();
+        render(<StudioApp adminToken={DEV_TOKEN} baseUrl="https://app.example" remoteData={{ environment: "staging", writable: false }} />);
+
+        const banner = await screen.findByTestId("remote-data-banner");
+
+        expect(banner.textContent).toContain("LIVE from staging, read-only");
+        expect(banner.textContent).toContain("mutations are refused");
+        expect(banner.dataset["writable"]).toBe("false");
+    });
+
+    it("says when a --remote-data session lets mutations write the deployed environment", async () => {
+        expect.assertions(2);
+
+        render(<StudioApp adminToken={DEV_TOKEN} baseUrl="https://app.example" remoteData={{ environment: "staging", writable: true }} />);
+
+        const banner = await screen.findByTestId("remote-data-banner");
+
+        expect(banner.textContent).toContain("LIVE from staging, writes enabled");
+        expect(banner.textContent).toContain("mutations write to staging");
+    });
+
     it("dismisses the rules banner and remembers it across remounts", async () => {
         expect.assertions(2);
 

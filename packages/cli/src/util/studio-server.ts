@@ -28,7 +28,7 @@ import { pipeline } from "node:stream";
 
 import type { CodegenOptions } from "@lunora/codegen";
 import { probeAgentRulesInstalled, resolveLazyFunctions, resolveSchemaDirectory } from "@lunora/config";
-import type { LocalEndpointHandler } from "@lunora/config/studio-host";
+import type { LocalEndpointHandler, StudioRemoteData } from "@lunora/config/studio-host";
 import {
     ADVISOR_PROCEDURES_ENDPOINT,
     assetContentType,
@@ -209,6 +209,7 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
                     advisorProcedures: isLoopback,
                     basePath: "/",
                     dataEditable: isLoopback,
+                    remoteData: options.remoteData,
                     rulesInstalled,
                     runAsIdentity: isLoopback,
                     schemaEditable: isLoopback,
@@ -497,6 +498,8 @@ export interface StudioServerOptions {
     logger?: { error?: (message: string) => void; warnOnce?: (message: string) => void };
     /** Port to listen on. */
     port: number;
+    /** The `--remote-data` session the worker runs under, for the studio's banner. */
+    remoteData?: StudioRemoteData;
     /** Origin of the `wrangler dev` worker, e.g. `http://localhost:8787`. */
     workerOrigin: string;
 }

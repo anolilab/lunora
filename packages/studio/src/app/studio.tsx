@@ -19,6 +19,8 @@ import BrandMark from "../components/brand-mark";
 import { DeploymentPauseBanner } from "../components/deployment-pause";
 import { ErrorBoundary } from "../components/error-boundary";
 import { OperationConsoleProvider, useOperationConsole } from "../components/operation-console-provider";
+import type { StudioRemoteData } from "../components/remote-data-banner";
+import { RemoteDataBanner } from "../components/remote-data-banner";
 import RulesBanner from "../components/rules-banner";
 import { EnsureThemeProvider } from "../components/theme-provider";
 import { Badge } from "../components/ui/badge";
@@ -340,6 +342,8 @@ type StudioShellProps = Omit<StudioProps, "i18n" | "locale">;
 interface StudioChrome {
     /** Absent when the host injected its own client, which then decides what the studio talks to. */
     readonly connections?: ConnectionControls;
+    /** The `lunora dev --remote-data` session the dev host reported; absent when the rows are local. */
+    readonly remoteData?: StudioRemoteData;
     readonly rulesInstalled?: boolean;
 }
 
@@ -898,6 +902,7 @@ const StudioLayoutShell = (): ReactElement => {
                         page={tabLabel[current]}
                     />
 
+                    {chrome?.remoteData !== undefined && <RemoteDataBanner remoteData={chrome.remoteData} />}
                     {chrome?.rulesInstalled === false && <RulesBanner />}
                     <DeploymentPauseBanner />
 

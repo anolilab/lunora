@@ -9,6 +9,7 @@ export { ConfirmButton } from "./components/confirm-button";
 export { default as ConnectionBadge } from "./components/connection-badge";
 export type { ErrorBoundaryProps } from "./components/error-boundary";
 export { ErrorBoundary } from "./components/error-boundary";
+export type { StudioRemoteData } from "./components/remote-data-banner";
 export type { ShardInputProps } from "./components/shard-input";
 export { ShardInput } from "./components/shard-input";
 export { default as AdvisorHealthPanel } from "./features/advisors/advisor-health-panel";

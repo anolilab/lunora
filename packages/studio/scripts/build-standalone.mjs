@@ -37,6 +37,8 @@ const entry = [
     // The loopback dev hosts inject `__LUNORA_RULES_INSTALLED__=false` when the
     // project's agent skills are missing; absent (static deploy) means installed.
     "  rulesInstalled: g.__LUNORA_RULES_INSTALLED__ !== false,",
+    // A `lunora dev --remote-data` session: the dev hosts inject its environment and whether writes reach it.
+    '  remoteData: typeof g.__LUNORA_REMOTE_DATA__?.environment === "string" ? { environment: g.__LUNORA_REMOTE_DATA__.environment, writable: g.__LUNORA_REMOTE_DATA__.writable === true } : undefined,',
     "});",
 ].join("\n");
 

@@ -33,4 +33,4 @@ export type { LocalEndpointContext, LocalEndpointHandler, LocalEndpointRequest, 
 export { serveJsonHandler } from "./serve-json-handler";
 export { consumeStudioWrite, STUDIO_WRITE_TEMP_SUFFIX } from "./studio-writes";
 export { ALLOW_FORWARDED_ENV, headerValue, isLoopbackAddress, transportRejectionReason } from "./transport-guard";
-export type { StudioAssets, StudioHtmlConfig, WarnLogger } from "./types";
+export type { StudioAssets, StudioHtmlConfig, StudioRemoteData, WarnLogger } from "./types";

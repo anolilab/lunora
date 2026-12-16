@@ -13,7 +13,7 @@ import { handleSeedRequest, SEED_ENDPOINT } from "./seed-handler";
 import type { LocalEndpointContext, LocalEndpointHandler } from "./serve-json-handler";
 import { serveJsonHandler } from "./serve-json-handler";
 import { transportRejectionReason } from "./transport-guard";
-import type { StudioAssets, WarnLogger } from "./types";
+import type { StudioAssets, StudioRemoteData, WarnLogger } from "./types";
 
 /** Dev-server path the studio SPA is served from. */
 const STUDIO_PATH = "/__lunora";
@@ -55,6 +55,9 @@ interface StudioMiddlewareOptions extends LocalEndpointContext {
 
     /** Directory holding `lunora/`, and `.dev.vars` unless `devVariablesDirectory` names another. */
     projectRoot: string;
+
+    /** The `lunora dev --remote-data` session this dev server runs under, for the studio's banner. */
+    remoteData?: StudioRemoteData;
 }
 
 /** Hosts a dev server can be told to bind that stay on this machine. */
@@ -124,6 +127,7 @@ const createStudioMiddleware = (options: StudioMiddlewareOptions): ((request: In
                 // developer owns the data — let them edit rows, run-as a user, and edit
                 // the schema by default.
                 dataEditable: true,
+                remoteData: options.remoteData,
                 rulesInstalled,
                 runAsIdentity: true,
                 schemaEditable: true,

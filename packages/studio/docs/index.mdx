@@ -246,6 +246,12 @@ each page shows only when its better-auth plugin is enabled.
 - **KV**: _Browse and edit key-value pairs in your Workers KV namespaces_
   ([`@lunora/bindings`](/docs/packages/bindings)).
 
+While `lunora dev --remote-data <env>` runs, the studio shows a fixed
+"LIVE from <env>, read-only" banner above every tab: shard rows are the deployed
+environment's, and mutations are refused. A session started to write shows
+"LIVE from <env>, writes enabled" instead. The dev host passes the session as
+`window.__LUNORA_REMOTE_DATA__` (`remoteData` on `StudioApp`).
+
 ## Observability
 
 Operational streams and per-shard signal from a running deployment.
@@ -254,7 +260,9 @@ Operational streams and per-shard signal from a running deployment.
   by fingerprint_ ([`@lunora/fingerprint`](/docs/packages/fingerprint)), so many
   instances of one bug read as a single row.
 - **Logs**: _A live stream of recent function logs_ (the shard's log ring
-  buffer).
+  buffer). During `lunora dev --remote-data <env>`, each request-log row
+  carries an `<env> @<seq>` badge: the deployed environment it read and the
+  changelog position the local mirror had reached.
 - **Traces**: _Recent `ctx.trace` waterfalls for this shard_, the drill-down
   from a log line (see [observability](/docs/concepts/observability)).
 - **Evals**: _Each eval's headline score, its trend, and recent graded runs._
