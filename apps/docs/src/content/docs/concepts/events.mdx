@@ -54,11 +54,16 @@ export const signUp = mutation.input({ email: v.string() }).mutation(async ({ ct
 file under `lunora/`; codegen finds it and wires it to the event. Pass the event
 as `events.<name>` from the default export of `lunora/events.ts`, or a `const`
 that holds it (an alias, a destructured binding, or a member of a `const` object
-literal nothing reassigns): codegen follows it to the event's validator to compile
-the payload parser and to see which fields are `v.sensitive`. An event reached
-another way, such as a function's parameter or result, is still wired, but its
-payload is masked in job views as a whole and validated without a compiled
-parser, and codegen warns `listener_event_untraced`.
+literal): codegen follows it to the event's validator to compile the payload
+parser and to see which fields are `v.sensitive`. An object literal is followed
+only while no code can change it: its `const` is not exported, and every other
+use of it reads one member as a function argument or a `const`'s value, or
+destructures it or copies it into another `const` held to the same rule. A
+write, a `delete`, a method call (which may change it through `this`), passing
+the object itself to a function such as `Object.assign`, or an export stops the
+tracing. An event reached another way, such as a function's parameter or result,
+is still wired, but its payload is masked in job views as a whole and validated
+without a compiled parser, and codegen warns `listener_event_untraced`.
 
 ```ts title="lunora/welcome.ts"
 import { internal } from "@/lunora/_generated/internal";

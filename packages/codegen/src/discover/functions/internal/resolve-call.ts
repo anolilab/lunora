@@ -316,4 +316,4 @@ const exportPublishedBindingsOfDeclaration = (declaration: VariableDeclaration, 
         : [];
 };
 
-export { exportCallsOfDeclaration, exportPublishedBindingsOfDeclaration, factoryCallOf, isWrittenLiteral, objectLiteralOf, resolveExpressionToCall };
+export { exportCallsOfDeclaration, exportPublishedBindingsOfDeclaration, factoryCallOf, objectLiteralOf, resolveExpressionToCall };

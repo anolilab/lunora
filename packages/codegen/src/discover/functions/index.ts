@@ -14,13 +14,13 @@ import type {
     VariableDeclaration,
     VariableStatement,
 } from "ts-morph";
-import { Node, VariableDeclarationKind } from "ts-morph";
+import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
 import declaredOutputWins from "../../declared-output";
 import type { ExposeCacheIR, FunctionIR, ValidatorIR } from "../../ir";
 import { parseFrom, parseValidatorReadingShapes, resolveObjectLiteral } from "../../parse-validator";
 import { sanitizeNamespace } from "../../paths";
-import { defaultExportDeclaration, listLunoraSourceFiles, lunoraRelativePath } from "../ast";
+import { defaultExportDeclaration, isSameNode, listLunoraSourceFiles, lunoraRelativePath, outermostValueWrapper } from "../ast";
 import { exportNamesByLocalOf, isAddressableExportName } from "../attribution";
 import { collectErasures, reportErasures } from "../erased-returns";
 import mayReadIp from "../ip-reads";
@@ -37,7 +37,6 @@ import {
     exportCallsOfDeclaration,
     exportPublishedBindingsOfDeclaration,
     factoryCallOf,
-    isWrittenLiteral,
     objectLiteralOf,
     resolveExpressionToCall,
 } from "./internal/resolve-call";
@@ -134,14 +133,73 @@ const lastMemberOf = (literal: ObjectLiteralExpression, key: string): ObjectLite
     return member;
 };
 
+/** Whether `access` only reads its member's value: as a call's argument or a `const`'s initializer. */
+const isPlainMemberRead = (access: Node): boolean => {
+    const outer = outermostValueWrapper(access);
+    const parent = outer.getParent();
+
+    return (
+        ((Node.isCallExpression(parent) || Node.isNewExpression(parent)) && parent.getArguments().includes(outer)) ||
+        (isConstVariable(parent) && isSameNode(parent.getInitializer(), outer))
+    );
+};
+
+/**
+ * Whether no code can change the object `binding` holds: it is not exported, and each reference
+ * to it in a value reads one member (see {@link isPlainMemberRead}), destructures it into a
+ * `const`, or is the initializer of a `const` alias that holds to the same rule. Any other
+ * reference (a write, `delete`, a method call that may use `this`, an argument to a helper,
+ * `Object.assign`, an export) may change a member, so the member it was written with is not
+ * trusted.
+ */
+const isUnchangedBinding = (binding: VariableDeclaration, depth = 0): boolean => {
+    const name = binding.getNameNode();
+
+    if (Node.isObjectBindingPattern(name)) {
+        // A literal destructured where it is written has no other reference.
+        return true;
+    }
+
+    if (!Node.isIdentifier(name) || binding.getVariableStatement()?.isExported() !== false || depth > 8) {
+        return false;
+    }
+
+    return name.findReferencesAsNodes().every((reference) => {
+        if (reference === name || reference.getFirstAncestorByKind(SyntaxKind.TypeQuery) !== undefined) {
+            return true;
+        }
+
+        const outer = outermostValueWrapper(reference);
+        const parent = outer.getParent();
+
+        if ((Node.isPropertyAccessExpression(parent) || Node.isElementAccessExpression(parent)) && parent.getExpression() === outer) {
+            return isPlainMemberRead(parent);
+        }
+
+        return isConstVariable(parent) && isSameNode(parent.getInitializer(), outer) && isUnchangedBinding(parent, depth + 1);
+    });
+};
+
+/** Whether no code can change `literal`: a `const` holds it under the rule of {@link isUnchangedBinding}, or it is read where it is written. */
+const isUnchangedLiteral = (literal: ObjectLiteralExpression): boolean => {
+    const outer = outermostValueWrapper(literal);
+    const holder = outer.getParent();
+
+    if (isConstVariable(holder)) {
+        return isSameNode(holder.getInitializer(), outer) && isUnchangedBinding(holder);
+    }
+
+    return (Node.isPropertyAccessExpression(holder) || Node.isElementAccessExpression(holder)) && holder.getExpression() === outer;
+};
+
 /**
  * The expression the member `key` of the object literal `object` holds is written as, when `object`
- * is that literal or a `const` bound to it and nothing in its file writes to it (see
- * {@link lastMemberOf}). A shorthand member answers its name, which reads the binding it names.
+ * is that literal or a `const` bound to it and no code can change it (see {@link isUnchangedLiteral}
+ * and {@link lastMemberOf}). A shorthand member answers its name, which reads the binding it names.
  */
 const constMemberOf = (object: Node, key: string | undefined): Node | undefined => {
     const literal = key === undefined ? undefined : objectLiteralOf(object);
-    const member = literal === undefined || key === undefined || isWrittenLiteral(literal) ? undefined : lastMemberOf(literal, key);
+    const member = literal === undefined || key === undefined || !isUnchangedLiteral(literal) ? undefined : lastMemberOf(literal, key);
 
     if (Node.isPropertyAssignment(member)) {
         return member.getInitializer();
@@ -214,8 +272,8 @@ const identifierSourceOf = (identifier: Node): SourceStep => {
  * `const { userSignedUp } = events` binding it destructures. An identifier is followed through the
  * `const` it is bound to, since a `const` holds the value it was initialised with, and a member of
  * an object literal (`route.event` over `const route = { event: events.userSignedUp }`) through
- * the member it was written with, while no code in its file writes to the literal. A `let` may be
- * reassigned and is not followed.
+ * the member it was written with, while no code can change the literal (see
+ * {@link isUnchangedLiteral}). A `let` may be reassigned and is not followed.
  */
 const listenerEventSourceOf = (argument: Node | undefined): BindingElement | ElementAccessExpression | PropertyAccessExpression | undefined => {
     let node = unwrapExpression(argument);
@@ -466,8 +524,9 @@ const holdsOpaqueValidator = (validator: ValidatorIR): boolean => {
     return children.some((child) => child !== undefined && holdsOpaqueValidator(child));
 };
 
-const isDeclaredIn = (declaration: Node | undefined, source: SourceFile | undefined): boolean =>
-    source !== undefined && declaration?.getSourceFile() === source;
+/** Whether `declaration` is the one the default export of lunora/events.ts names. */
+const isWiredDeclaration = (declaration: Node | undefined, wiredSource: SourceFile | undefined): boolean =>
+    declaration !== undefined && wiredSource !== undefined && declaration === defaultExportDeclaration(wiredSource);
 
 /**
  * The payload validator a listener's event declares, read from the `defineEvents` call
@@ -503,8 +562,8 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
     const wiredSource = call.getProject().getSourceFile(eventsFile);
 
     if (catalogCall === undefined) {
-        // A catalog lunora/events.ts declares but codegen cannot read (a `let`) is no fault of the listener's.
-        return isDeclaredIn(catalogDeclaration, wiredSource) ? { payload: unread() } : { payload: unread(), untraced: true };
+        // A wired catalog codegen cannot read (a `let`) is no fault of the listener's.
+        return isWiredDeclaration(catalogDeclaration, wiredSource) ? { payload: unread() } : { payload: unread(), untraced: true };
     }
     const isDefineEvents = isDefineEventsCall(catalogCall);
 

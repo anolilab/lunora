@@ -2,9 +2,14 @@ import type { Finding } from "@lunora/advisor";
 
 import type { FunctionIR } from "../ir";
 
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/u;
+
+/** How `events` reads `event`: `events.order`, or `events["order-paid"]` for a name that is no identifier. */
+const catalogAccessOf = (event: string): string => (IDENTIFIER.test(event) ? `events.${event}` : `events[${JSON.stringify(event)}]`);
+
 /**
  * Report a `defineListener` whose event argument codegen could not follow to the event catalog
- * (a function's parameter or result, a `let`, an object code writes to). The listener is still
+ * (a function's parameter or result, a `let`, an object code may change). The listener is still
  * wired, by the event its type names, but with no catalog entry to read codegen cannot tell whether
  * the payload holds a `v.sensitive` field, so it masks the whole payload in job views and compiles
  * no parser for it.
@@ -25,7 +30,7 @@ const findingFor = (entry: FunctionIR, event: string): Finding => {
         level: "WARN",
         metadata: { event, exportName: entry.exportName, filePath: entry.filePath },
         name: "listener_event_untraced",
-        remediation: `Pass \`events.${event}\` (the default export of lunora/events.ts) to defineListener, or a \`const\` that holds it; both unmask the payload and compile its parser.`,
+        remediation: `Pass \`${catalogAccessOf(event)}\` (the default export of lunora/events.ts) to defineListener, or a \`const\` that holds it, so codegen can read the event's validator: where the catalog entry is statically readable, it then compiles the payload's parser and masks only its \`v.sensitive\` fields.`,
         title: "Listener event is not traced to the event catalog",
     };
 };
