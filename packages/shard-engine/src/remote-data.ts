@@ -130,7 +130,8 @@ const createRemoteDataLink = (host: ReplicaFollowerHost, ownerKey: string, fetch
 /**
  * Admin ops a remote-data shard still serves: reads of the mirror and of its own logs and metrics, and the dev
  * catchers' telemetry. Anything else
- * (row edits, imports, CDC apply, migrations, `runAs`, `runSql`, AI helpers that call out) is refused, because a
+ * (row edits, imports, CDC apply, migrations, `runAs`, `runSql`, admin-token issue, expiry and revocation, AI helpers
+ * that call out) is refused, because a
  * write to the mirror would never reach the deployed shard and would make the copy disagree with it silently.
  */
 const REMOTE_DATA_ADMIN_READS: ReadonlySet<string> = new Set([

@@ -194,6 +194,7 @@ describe("remoteDataVerdict", () => {
             "createWorkflowInstance",
             "deleteRows",
             "dropOutboxEntry",
+            "expireAdminToken",
             "explainAccess",
             "explainIssue",
             "getWorkflowInstanceStatus",
