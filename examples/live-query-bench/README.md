@@ -67,8 +67,9 @@ subscription to the room's `cursors` table.
 - **Visitors.** Eight, each sampling its pointer at 60 Hz. A flush carries every visitor's newest sample in one
   `cursors.flush` mutation. A tick is skipped while the previous flush is still in flight; the skipped count is reported.
 - **Observer.** One `LunoraClient` subscribed to `cursors.list` for the room.
-- **Clock.** From a sample's scheduled instant to the observer's frame that includes it. Frames are checked against the
-  sample they name, and a frame that goes back in time fails the run.
+- **Clock.** From a sample's scheduled instant to the observer's frame that names it. A frame credits only the sample it
+  names. An older sample the observer never saw (a newer frame arrived first) is counted as coalesced, not delivered, and
+  a frame that goes back in time fails the run.
 - **Output.** Per-sample latencies in `samples.jsonl`, the summary in `summary.json`, and the same `env.json` as the
   leaderboard. Options: `--visitors`, `--hz`, `--flush`, `--seconds`, `--rounds`, `--drain`.
 
@@ -81,20 +82,28 @@ the writer is HTTP RPC.
 `pnpm bench:sweep` runs the leaderboard at fixed write rates, following the Kyber "Writes on a schedule" and "Delivery
 ceilings" tables. Each rate runs for `--seconds` (4) on a fresh league after eight warmup writes.
 
-- **Schedule.** Writes are due at a fixed interval. Up to `--maxPending` (64) are in flight. A slot is skipped when that
-  cap is reached or the writer has fallen a whole interval behind. Skipped slots count as offered.
-- **Ordering.** Writes to one player are sent in order, as Kyber's benchmark does, so each player's last write is its
-  final score. Writes to different players are not ordered by the harness.
-- **Delivered.** A write is delivered when the observer holds exactly the board it produced. Otherwise it was coalesced.
-- **Mixed frames.** A board that no sequential prefix of writes produces is counted, not failed, as long as every row is
-  a score that player really held and the board is sorted. A run fails if the final board does not converge.
+- **Schedule.** Writes are due at a fixed interval and dispatched one at a time, in schedule order: each write waits for
+  the reply to the one before it. Up to `--maxPending` (64) scheduled writes may wait in that queue. A slot is skipped
+  when the queue is full or the writer has fallen a whole interval behind. Skipped slots count as offered.
+- **Why one at a time.** Writes in flight together can commit out of send order (`bench/cross-key-order.mjs` shows it). A
+  delivered board can then equal the expected board of one prefix while a different set of writes is committed, and the
+  observer cannot tell which writes it holds. Serial dispatch keeps the committed writes a prefix of the send order, so
+  each delivered board names exactly one write. The sweep therefore measures what one serial writer delivers. Its
+  ceilings are not Kyber's concurrent-writer numbers.
+- **Delivered.** A write is delivered when the observer holds exactly the board it produced. Otherwise it was coalesced
+  into a later board.
+- **Invalid boards.** A board that no prefix of the schedule produces fails the run. With serial dispatch that means a
+  server fault, not a timing artefact.
+- **Latency.** `queue` runs from schedule to dispatch. The p50 and p99 columns run from dispatch to the observer's board,
+  for delivered writes only.
 - **Ceiling.** The highest rate whose delivered share of offered writes meets the bar in every round.
 
 Caveat on the first sweep: the machine was busy (load about 16 on 18 cores, other Node and esbuild processes running),
 so rounds disagreed a lot. Read the ceilings as indicative.
 
-Diagnostic: with one write in flight (`--maxPending 1`), no mixed frames appeared at 120, 240 or 480 writes/s. The mixed
-states therefore come from concurrent writes committing out of send order.
+Concurrent repro: `pnpm exec node bench/cross-key-order.mjs --rounds 200` sends one write to each of 30 players at once and
+records every board the observer sees. Most rounds show a board that no send-order prefix produces. With `--serial`, each
+write waits for the last, and no round does.
 
 ## Advisor warnings
 

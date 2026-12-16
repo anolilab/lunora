@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { LunoraClient } from "lunorash/client";
 
 import { api } from "../lunora/_generated/api.ts";
+import { parseNumber } from "./common.mjs";
 
 const { values } = parseArgs({
     options: {
@@ -17,8 +18,8 @@ const { values } = parseArgs({
     },
 });
 
-const rounds = Number(values.rounds);
-const load = Number(values.load);
+const rounds = parseNumber("rounds", values.rounds, { integer: true, min: 1 });
+const load = parseNumber("load", values.load, { integer: true, min: 0 });
 const client = new LunoraClient({ url: values.url });
 let reversed = 0;
 const examples = [];

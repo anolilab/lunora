@@ -6,6 +6,26 @@ import { initialScores, playerId, PLAYERS } from "./workload.mjs";
 
 const SEED_BATCH = 250;
 
+/**
+ * Reads one numeric command-line option and rejects anything a run cannot use: NaN, infinities, values below `min`
+ * (or at it, with `exclusive`), values above `max`, and fractions when `integer` is set. Without this, `--total 0`
+ * divides by zero and `--warmup Infinity` never ends.
+ */
+export function parseNumber(name, raw, { integer = false, exclusive = false, min = 0, max = Number.POSITIVE_INFINITY } = {}) {
+    const value = Number(raw);
+    const aboveMin = exclusive ? value > min : value >= min;
+    const valid = Number.isFinite(value) && aboveMin && value <= max && (!integer || Number.isInteger(value));
+
+    if (!valid) {
+        const kind = integer ? "an integer" : "a number";
+        const bound = `${exclusive ? "greater than" : "at least"} ${min}${max < Number.POSITIVE_INFINITY ? `, at most ${max}` : ""}`;
+
+        throw new RangeError(`--${name} must be ${kind} ${bound}, got ${raw}`);
+    }
+
+    return value;
+}
+
 /** Nearest-rank percentiles, as the Kyber benchmarks compute them. */
 export function percentiles(values) {
     const sorted = [...values].sort((a, b) => a - b);

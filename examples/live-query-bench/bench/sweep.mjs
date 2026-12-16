@@ -4,10 +4,12 @@
 //   pnpm dev              # in one terminal: the worker on http://localhost:8787
 //   pnpm bench:sweep      # in another: each rate for --seconds, on a fresh league
 //
-// Writes are scheduled at a fixed rate and sent without waiting for their replies, up to --max-pending in flight. A slot
-// is skipped when that cap is reached or the writer has fallen a whole interval behind; skipped slots count as offered.
-// A write is delivered when the observer holds exactly the board it produced. A write the observer never sees exactly
-// was coalesced into a later board. A ceiling is the highest rate whose delivered share of offered writes meets a bar.
+// Writes are scheduled at a fixed rate. They are dispatched one at a time, in schedule order, so each write is queued
+// until the previous write's reply arrives. A slot is skipped when --max-pending writes are already queued or the
+// writer has fallen a whole interval behind; skipped slots count as offered. Because the committed writes are always a
+// prefix of the schedule, every delivered board names exactly one write, and a board that names none fails the run. A
+// write is delivered when the observer holds exactly the board it produced. A write the observer never sees exactly was
+// coalesced into a later board. A ceiling is the highest rate whose delivered share of offered writes meets a bar.
 
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -18,8 +20,9 @@ import { parseArgs } from "node:util";
 import { LunoraClient } from "lunorash/client";
 
 import { api } from "../lunora/_generated/api.ts";
-import { environment, percentiles, seedLeague } from "./common.mjs";
-import { expectedBoards, initialScores, playerId, PLAYERS, signature, versionsBySignature, writeForVersion } from "./workload.mjs";
+import { environment, parseNumber, percentiles, seedLeague } from "./common.mjs";
+import { versionOfBoard } from "./verify.mjs";
+import { expectedBoards, playerId, signature, versionsBySignature, writeForVersion } from "./workload.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -37,21 +40,18 @@ const { values } = parseArgs({
     },
 });
 
-const drainMs = Number(values.drain);
-const maxPending = Number(values.maxPending);
-const rates = values.rates.split(",").map(Number);
-const rounds = Number(values.rounds);
-const seconds = Number(values.seconds);
-const warmup = Number(values.warmup);
+const drainMs = parseNumber("drain", values.drain, { exclusive: true });
+const maxPending = parseNumber("maxPending", values.maxPending, { integer: true, min: 1 });
+const rounds = parseNumber("rounds", values.rounds, { integer: true, min: 1 });
+const seconds = parseNumber("seconds", values.seconds, { exclusive: true });
+const warmup = parseNumber("warmup", values.warmup, { integer: true, min: 0 });
+const rates = values.rates.split(",").map((rate) => parseNumber("rates", rate, { exclusive: true }));
 const url = values.url;
 
-for (const [name, value] of Object.entries({ drainMs, maxPending, rounds, seconds })) {
-    if (!Number.isFinite(value) || value <= 0) {
-        throw new Error(`--${name} must be a positive number, got ${value}`);
+for (const rate of rates) {
+    if (Math.round(rate * seconds) < 1) {
+        throw new RangeError(`--rates ${rate} at --seconds ${seconds} schedules no writes`);
     }
-}
-if (rates.some((rate) => !Number.isFinite(rate) || rate <= 0)) {
-    throw new Error(`--rates must be positive numbers, got ${values.rates}`);
 }
 
 const runStamp = new Date()
@@ -71,31 +71,24 @@ async function runRate(writer, reader, rate, round) {
 
     await seedLeague(writer, api, league);
 
-    // Every score a player held, with the first version that set it, so a delivered row can be checked for plausibility.
-    const legal = Array.from({ length: PLAYERS }, () => new Map());
-    initialScores().forEach((score, index) => legal[index].set(score, 0));
-    for (let version = 1; version <= warmup + offered; version++) {
-        const { index, score } = writeForVersion(version);
-
-        if (!legal[index].has(score)) {
-            legal[index].set(score, version);
-        }
-    }
-
-    const sentAt = [];
+    const scheduledAt = [];
+    const dispatchedAt = [];
     const ackAt = [];
     const seenAt = new Map();
-    let sentVersion = 0;
+    let scheduledVersion = 0;
+    let dispatchedVersion = 0;
     let highestSeen = 0;
     let regressions = 0;
-    let mixedFrames = 0;
     let lastBoard;
     let failure;
 
-    const plausible = (row) => {
-        const index = Number(row.playerId.slice(1));
-
-        return legal[index]?.has(row.score) && legal[index].get(row.score) <= sentVersion;
+    const fail = (error) => {
+        failure ??= error instanceof Error ? error : new Error(String(error));
+    };
+    const check = () => {
+        if (failure) {
+            throw failure;
+        }
     };
 
     const unsubscribe = reader.subscribe(
@@ -106,91 +99,94 @@ async function runRate(writer, reader, rate, round) {
 
             lastBoard = signature(rows);
 
-            const candidates = versionsOf.get(lastBoard);
-            const exact = candidates?.find((version) => version <= sentVersion);
+            const version = versionOfBoard(versionsOf, rows, dispatchedVersion);
 
-            if (exact === undefined) {
-                // Writes can commit out of send order, so a board may be a state no sequential prefix produced. It has to
-                // be made of scores the players really held, in order, or the run is wrong.
-                const ordered = rows.every((row, i) => i === 0 || rows[i - 1].score >= row.score);
-
-                if (!ordered || !rows.every((row) => plausible(row))) {
-                    failure ??= new Error(`delivered board is not a valid leaderboard state: ${lastBoard}`);
-
-                    return;
-                }
-
-                mixedFrames++;
+            if (version === null) {
+                fail(new Error(`delivered board is no state of the writes sent so far: ${lastBoard}`));
 
                 return;
             }
 
-            if (seenAt.has(exact)) {
+            if (seenAt.has(version)) {
                 return;
             }
 
-            if (exact < highestSeen) {
+            if (version < highestSeen) {
                 regressions++;
             }
 
-            highestSeen = Math.max(highestSeen, exact);
-            seenAt.set(exact, at);
+            highestSeen = Math.max(highestSeen, version);
+            seenAt.set(version, at);
         },
         {
             shardKey: league,
-            onError: (error) => {
-                failure ??= error instanceof Error ? error : new Error(String(error));
-            },
+            onError: fail,
         },
     );
 
-    const check = () => {
-        if (failure) {
-            throw failure;
-        }
-    };
-
-    // Writes to one player go out in order, as the Kyber benchmark sends them, so the player's last write is its final
-    // score. Writes to different players can still commit out of order.
-    const chains = new Map();
-    const send = (version) => {
+    // Dispatch is serial: a write is sent only after the previous write's reply. Concurrent writes can commit out of
+    // send order, and then a delivered board can equal a prefix board while a different set of writes is committed. The
+    // harness cannot tell those apart, so it never measures concurrent commits: the committed writes stay a prefix.
+    let dispatchTail = Promise.resolve();
+    let queued = 0;
+    let completed = 0;
+    const dispatch = (version) => {
         const { index, score } = writeForVersion(version);
 
-        sentAt[version] = performance.now();
+        queued++;
 
-        const write = (chains.get(index) ?? Promise.resolve())
-            .then(() => writer.mutation(api.leaderboard.setScore, { league, playerId: playerId(index), score }, { shardKey: league }))
-            .then(() => {
+        const done = dispatchTail
+            .then(async () => {
+                queued--;
+
+                if (failure) {
+                    return;
+                }
+
+                dispatchedVersion = version;
+                dispatchedAt[version] = performance.now();
+
+                await writer.mutation(api.leaderboard.setScore, { league, playerId: playerId(index), score }, { shardKey: league });
                 ackAt[version] = performance.now();
+            })
+            .catch(fail)
+            .finally(() => {
+                completed++;
             });
 
-        chains.set(
-            index,
-            write.catch(() => {}),
-        );
+        dispatchTail = done;
 
-        return write;
+        return done;
+    };
+
+    const waitFor = async (done, deadline, what) => {
+        while (!done()) {
+            check();
+
+            if (performance.now() > deadline) {
+                throw new Error(`${what} within ${drainMs} ms`);
+            }
+
+            await sleep(1);
+        }
+
+        check();
     };
 
     try {
         for (let i = 0; i < warmup; i++) {
-            const version = ++sentVersion;
+            const version = ++scheduledVersion;
 
-            await send(version);
+            scheduledAt[version] = performance.now();
 
-            while (!seenAt.has(version)) {
-                check();
-                await sleep(1);
-            }
+            await dispatch(version);
+            await waitFor(() => seenAt.has(version), performance.now() + drainMs, `no board for warmup version ${version}`);
         }
 
-        const measuredFrom = sentVersion;
+        const measuredFrom = scheduledVersion;
         const start = performance.now();
         const interval = 1000 / rate;
-        const inFlight = new Set();
-        const onWriteError = (error) => {
-            failure ??= error;
-        };
+        let scheduled = 0;
         let skipped = 0;
 
         for (let slot = 0; slot < offered; slot++) {
@@ -203,38 +199,33 @@ async function runRate(writer, reader, rate, round) {
 
             check();
 
-            if (performance.now() - due > interval || inFlight.size >= maxPending) {
+            if (performance.now() - due > interval || queued >= maxPending) {
                 skipped++;
 
                 continue;
             }
 
-            const version = ++sentVersion;
-            const write = send(version);
+            const version = ++scheduledVersion;
 
-            inFlight.add(write);
-            write.finally(() => inFlight.delete(write)).catch(onWriteError);
+            scheduledAt[version] = due;
+            scheduled++;
+            dispatch(version);
         }
 
-        await Promise.allSettled(inFlight);
+        await waitFor(
+            () => completed === warmup + scheduled && lastBoard === signature(boards[scheduledVersion]),
+            performance.now() + drainMs,
+            `board did not converge to version ${scheduledVersion}`,
+        );
 
-        const deadline = performance.now() + drainMs;
-
-        while (lastBoard !== signature(boards[sentVersion]) && performance.now() < deadline) {
-            check();
-            await sleep(5);
-        }
-
-        check();
-
-        if (lastBoard !== signature(boards[sentVersion])) {
-            throw new Error(`board did not converge to version ${sentVersion} within ${drainMs} ms`);
-        }
-
-        const measured = Array.from({ length: sentVersion - measuredFrom }, (_, i) => measuredFrom + 1 + i);
-
+        const measured = Array.from({ length: scheduledVersion - measuredFrom }, (_, i) => measuredFrom + 1 + i);
         const delivered = measured.filter((version) => seenAt.has(version));
-        const lastSeen = Math.max(start, ...delivered.map((version) => seenAt.get(version)));
+        let lastSeen = start;
+
+        for (const version of delivered) {
+            lastSeen = Math.max(lastSeen, seenAt.get(version));
+        }
+        const elapsedSeconds = (lastSeen - start) / 1000;
 
         return {
             round,
@@ -245,16 +236,17 @@ async function runRate(writer, reader, rate, round) {
             delivered: delivered.length,
             coalesced: measured.length - delivered.length,
             deliveredPct: Math.round((delivered.length / offered) * 10000) / 100,
-            updatesPerSecond: Math.round((delivered.length / ((lastSeen - start) / 1000)) * 100) / 100,
+            updatesPerSecond: elapsedSeconds > 0 ? Math.round((delivered.length / elapsedSeconds) * 100) / 100 : 0,
             regressions,
-            mixedFrames,
-            total: percentiles(delivered.map((version) => seenAt.get(version) - sentAt[version])),
-            writeReply: percentiles(measured.filter((version) => ackAt[version] !== undefined).map((version) => ackAt[version] - sentAt[version])),
+            queue: percentiles(measured.map((version) => dispatchedAt[version] - scheduledAt[version])),
+            total: percentiles(delivered.map((version) => seenAt.get(version) - dispatchedAt[version])),
+            writeReply: percentiles(measured.filter((version) => ackAt[version] !== undefined).map((version) => ackAt[version] - dispatchedAt[version])),
             samples: measured.map((version) => ({
                 round,
                 rate,
                 version,
-                sentMs: elapsed(sentAt[version]),
+                scheduledMs: elapsed(scheduledAt[version]),
+                dispatchedMs: elapsed(dispatchedAt[version]),
                 seenMs: seenAt.has(version) ? elapsed(seenAt.get(version)) : null,
             })),
         };
@@ -308,7 +300,11 @@ const summary = {
 mkdirSync(outDir, { recursive: true });
 writeFileSync(
     join(outDir, "env.json"),
-    JSON.stringify(environment({ root, url, workload: { rates, seconds, maxPending, rounds, warmup, mode: "scheduled writes" } }), null, 2) + "\n",
+    JSON.stringify(
+        environment({ root, url, workload: { rates, seconds, maxPending, rounds, warmup, mode: "scheduled writes, dispatched serially" } }),
+        null,
+        2,
+    ) + "\n",
 );
 writeFileSync(join(outDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
 for (const result of results) {
@@ -320,13 +316,14 @@ for (const result of results) {
 const fmt = (x) => (x === undefined ? "n/a" : x.toFixed(2)).padStart(9);
 const lines = [
     "",
-    `Lunora rate sweep: ${seconds} s per rate, ${maxPending} writes max in flight, ${rounds} round(s)`,
-    `${"rate/s".padEnd(8)}${"offered".padStart(9)}${"skipped".padStart(9)}${"delivered".padStart(11)}${"%".padStart(8)}${"upd/s".padStart(10)}${"p50 ms".padStart(10)}${"p99 ms".padStart(10)}${"regress".padStart(9)}${"mixed".padStart(8)}`,
+    `Lunora rate sweep: ${seconds} s per rate, ${maxPending} writes max queued, ${rounds} round(s), writes dispatched one at a time`,
+    `${"rate/s".padEnd(8)}${"offered".padStart(9)}${"skipped".padStart(9)}${"delivered".padStart(11)}${"%".padStart(8)}${"upd/s".padStart(10)}${"queue p50".padStart(11)}${"p50 ms".padStart(10)}${"p99 ms".padStart(10)}${"regress".padStart(9)}`,
     ...results.map(
         (r) =>
-            `${String(r.rate).padEnd(8)}${String(r.offered).padStart(9)}${String(r.skipped).padStart(9)}${String(r.delivered).padStart(11)}${r.deliveredPct.toFixed(2).padStart(8)}${r.updatesPerSecond.toFixed(1).padStart(10)}${fmt(r.total.p50)}${fmt(r.total.p99)}${String(r.regressions).padStart(9)}${String(r.mixedFrames).padStart(8)}`,
+            `${String(r.rate).padEnd(8)}${String(r.offered).padStart(9)}${String(r.skipped).padStart(9)}${String(r.delivered).padStart(11)}${r.deliveredPct.toFixed(2).padStart(8)}${r.updatesPerSecond.toFixed(1).padStart(10)}${fmt(r.queue.p50)}${fmt(r.total.p50)}${fmt(r.total.p99)}${String(r.regressions).padStart(9)}`,
     ),
     "",
+    "queue = scheduled to dispatched; p50/p99 = dispatched to observer, delivered writes only.",
     `ceiling >=99% delivered: ${summary.ceilings.delivered99 ?? "none"}/s, >=95%: ${summary.ceilings.delivered95 ?? "none"}/s, >=50%: ${summary.ceilings.delivered50 ?? "none"}/s`,
     `results: ${outDir}`,
     "",
