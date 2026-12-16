@@ -115,21 +115,31 @@ index names. `lunorash/server` exports the schema/HTTP/validator surface and
 
 ```ts
 // lunora/messages.ts
-import { LunoraError } from "lunorash/server";
+import { definePolicies, definePolicy, LunoraError, rls } from "lunorash/server";
 
 import { api } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/server.js";
 import { action, mutation, query, v } from "./_generated/server.js";
 
-export const listByChannel = query.input({ channelId: v.id("channels") }).query(async ({ ctx, args: { channelId } }): Promise<Doc<"messages">[]> =>
-    ctx.db
-        .query("messages")
-        .withIndex("by_channel", (q) => q.eq("channelId", channelId))
-        .take(100),
-);
+// Signed-in users read every message and post only as themselves.
+const messagePolicies = definePolicies([
+    definePolicy({ on: "read", table: "messages", when: ({ auth }) => auth.userId !== null }),
+    definePolicy({ on: "insert", table: "messages", when: ({ auth, row }) => auth.userId !== null && row?.authorId === auth.userId }),
+]);
+
+export const listByChannel = query
+    .input({ channelId: v.id("channels") })
+    .use(rls(messagePolicies))
+    .query(async ({ ctx, args: { channelId } }): Promise<Doc<"messages">[]> =>
+        ctx.db
+            .query("messages")
+            .withIndex("by_channel", (q) => q.eq("channelId", channelId))
+            .take(100),
+    );
 
 export const send = mutation
     .input({ channelId: v.id("channels"), body: v.string() })
+    .use(rls(messagePolicies))
     .mutation(async ({ ctx, args: { channelId, body } }): Promise<Id<"messages">> => {
         if (!ctx.auth.userId) {
             throw new LunoraError("UNAUTHORIZED", "not signed in");
