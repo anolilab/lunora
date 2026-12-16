@@ -1361,6 +1361,21 @@ export const mailer = () => ${expression};
         );
 
         it.each([
+            ["is", "import mailers = require", true],
+            ["is not", "import type mailers = require", false],
+        ])("%s needed when a module reaches a Resend mailer through `%s`", async (_label, load, expected) => {
+            expect.assertions(1);
+
+            write(
+                "app/mailers.ts",
+                `import { createMailer } from "@lunora/mail";\nexport const mailer = (apiKey: string) => createMailer({ apiKey, from: "a@b.c" });\n`,
+            );
+            write("lunora/mail.ts", `${load}("../app/mailers");\n${GUARDED}export type Mailers = typeof mailers;\n`);
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it.each([
             ["is", "../app/Form.svelte", true],
             ["is", "../app/missing", true],
             ["is not", "../app/welcome.html?raw", false],

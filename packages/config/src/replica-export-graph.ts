@@ -767,7 +767,7 @@ const loadsUnnamedModule = (source: ts.SourceFile): boolean => {
 };
 
 /**
- * The module specifiers a file loads at run time: static imports and re-exports, and an `import()` or `require()` of a string literal. A type-only
+ * The module specifiers a file loads at run time: static imports and re-exports, `import x = require("…")`, and an `import()` or `require()` of a string literal. A type-only
  * declaration compiles away, so it loads nothing.
  */
 const runtimeSpecifiersOf = (source: ts.SourceFile): string[] => {
@@ -778,6 +778,13 @@ const runtimeSpecifiersOf = (source: ts.SourceFile): string[] => {
             specifiers.push(node.moduleSpecifier.text);
         } else if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
             specifiers.push(node.moduleSpecifier.text);
+        } else if (
+            ts.isImportEqualsDeclaration(node) &&
+            !node.isTypeOnly &&
+            ts.isExternalModuleReference(node.moduleReference) &&
+            ts.isStringLiteralLike(node.moduleReference.expression)
+        ) {
+            specifiers.push(node.moduleReference.expression.text);
         } else if (ts.isCallExpression(node) && isModuleLoad(node)) {
             const [argument] = node.arguments;
 
