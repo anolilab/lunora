@@ -865,6 +865,9 @@ class LunoraClient {
     /** Whether a probe has been sent. One probe is enough: an answer without the name leaves the name unknown, and no further probe is sent. */
     private defaultShardProbed = false;
 
+    /** Direct mutations sent without a shard name that have not answered yet; a probe waits for them. */
+    private readonly omittedSends = new Set<Promise<unknown>>();
+
     /**
      * `true` when the constructor's hydration microtask has finished loading the
      * durable read cache (Pillar 2) into `hydratedQueryCache`. Signals that
@@ -4911,7 +4914,7 @@ class LunoraClient {
 
         let commitCursor: number | undefined;
         try {
-            const result = (await this.sendAfterDefaultShardProbe(options.shardKey, (answerProbe) => {
+            const result = (await this.sendAfterDefaultShardProbe(options.shardKey, this.authToken, (answerProbe) => {
                 const order = this.takeOrder(options);
 
                 return this.rpc(function_.__lunoraRef, argsRecord, options.shardKey, {
@@ -6583,14 +6586,57 @@ class LunoraClient {
      * Runs `send` at once when no probe is out, in this turn; otherwise once the probe has answered. `send` is given the
      * call that answers a probe, if this one is the probe.
      */
-    private sendAfterDefaultShardProbe<T>(shardKey: string | undefined, send: (answerProbe: () => void) => Promise<T>): Promise<T> {
+    private sendAfterDefaultShardProbe<T>(shardKey: string | undefined, issuedUnder: null | string, send: (answerProbe: () => void) => Promise<T>): Promise<T> {
         const probeOut = this.defaultShardProbe;
 
         if (probeOut !== undefined) {
-            return probeOut.then(() => this.sendAfterDefaultShardProbe(shardKey, send));
+            return probeOut.then(() => this.sendAfterDefaultShardProbe(shardKey, issuedUnder, send));
         }
 
-        return send(this.claimDefaultShardProbe(shardKey));
+        const answerProbe = this.claimDefaultShardProbe(shardKey);
+        const dispatch = (answer: () => void): Promise<T> => {
+            // A send that waited may have been overtaken by `close()` or a credential change. It is not sent: the caller
+            // unwinds its optimistic layers through its error path.
+            this.assertOpen();
+
+            if (this.authToken !== issuedUnder) {
+                throw new LunoraError("INTERNAL", "the session changed while this write waited, so it was not sent");
+            }
+
+            const sent = send(answer);
+
+            if (shardKey === undefined) {
+                this.trackOmittedSend(sent);
+            }
+
+            return sent;
+        };
+
+        if (answerProbe === undefined) {
+            return dispatch(() => {});
+        }
+
+        return this.omittedSendsSettled()
+            .then(() => dispatch(answerProbe))
+            .catch((error: unknown) => {
+                answerProbe();
+                throw error;
+            });
+    }
+
+    /** Records a direct mutation sent without a shard name, until its answer or failure. */
+    private trackOmittedSend(sent: Promise<unknown>): void {
+        const settle = (): void => {
+            this.omittedSends.delete(sent);
+        };
+
+        this.omittedSends.add(sent);
+        sent.finally(settle).catch(() => undefined);
+    }
+
+    /** Resolves once every direct mutation sent without a shard name so far has answered or failed. */
+    private omittedSendsSettled(): Promise<void> {
+        return Promise.allSettled(this.omittedSends).then(() => undefined);
     }
 
     /**
@@ -6598,9 +6644,9 @@ class LunoraClient {
      * first such call is sent alone as a probe, and its answer teaches the name; direct mutations issued while it is out
      * wait for it, so their send order holds. Returns the call that marks the probe answered.
      */
-    private claimDefaultShardProbe(shardKey: string | undefined): () => void {
+    private claimDefaultShardProbe(shardKey: string | undefined): (() => void) | undefined {
         if (shardKey === undefined || this.defaultShardKey !== undefined || this.defaultShardProbed) {
-            return () => {};
+            return undefined;
         }
 
         this.defaultShardProbed = true;
@@ -6790,6 +6836,9 @@ class LunoraClient {
             },
         );
 
+        // Read before any error is raised: a probe that fails with a coded error still teaches the default's name.
+        this.learnDefaultShardKey(response, shardKey);
+
         if (flags.captureBookmark) {
             const value = response.headers.get("x-d1-bookmark");
 
@@ -6844,7 +6893,6 @@ class LunoraClient {
         // Remember how far this shard had committed, so a later read can demand
         // at least this much from a replica — filed under the one key both an
         // implicit call and an explicit default-shard call resolve to.
-        this.learnDefaultShardKey(response, shardKey);
         this.recordShardCursor(shardKey, body.commitCursor);
 
         try {

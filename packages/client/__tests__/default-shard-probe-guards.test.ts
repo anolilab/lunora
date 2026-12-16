@@ -1,0 +1,151 @@
+import { encodeWire } from "@lunora/wire";
+import { describe, expect, it, vi } from "vitest";
+
+import { LunoraClient } from "../src/lunora-client";
+import { fnRef } from "./lib/harness";
+
+/** A fetch whose answers the test gives, one request at a time, so the order requests go out in is observable. */
+const controlledFetch = () => {
+    const requests: Headers[] = [];
+    const answers: ((response: Response) => void)[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(
+        (_url, init) =>
+            new Promise<Response>((resolve) => {
+                requests.push(new Headers(init?.headers));
+                answers.push(resolve);
+            }),
+    );
+
+    return { answers, fetchImpl, requests };
+};
+
+/** A mutation's answer, naming `defaultShard` as the worker's default. */
+const answerWith = (defaultShard: string) =>
+    Response.json(
+        { result: encodeWire(null), commitCursor: 0, lastMutationId: 0 },
+        { headers: { "x-lunora-default-shard": defaultShard, "x-lunora-shard-key": defaultShard } },
+    );
+
+/** A coded failure that still names the default. */
+const failWith = (defaultShard: string) =>
+    Response.json({ error: { code: "INTERNAL", message: "refused" } }, { headers: { "x-lunora-default-shard": defaultShard }, status: 400 });
+
+/** Lets every pending continuation run: one macrotask drains the microtasks queued so far. */
+const drain = () =>
+    new Promise<void>((resolve) => {
+        setImmediate(resolve);
+    });
+
+describe("default shard probe guards", () => {
+    it("a probe that fails with a coded error still teaches the default, so the next named call is ordered", async () => {
+        expect.hasAssertions();
+
+        const { answers, fetchImpl, requests } = controlledFetch();
+        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
+
+        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" });
+        const next = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "__root__" });
+
+        await vi.waitFor(() => {
+            expect(requests).toHaveLength(1);
+        });
+
+        answers[0]?.(failWith("__root__"));
+
+        await expect(probe).rejects.toThrow("refused");
+
+        await vi.waitFor(() => {
+            expect(requests).toHaveLength(2);
+        });
+
+        expect(requests[1]?.get("x-lunora-client-order")).toBe("1");
+
+        answers[1]?.(answerWith("__root__"));
+        await next;
+
+        client.close();
+    });
+
+    it("a send held behind the probe is not sent once the client has closed", async () => {
+        expect.hasAssertions();
+
+        const { answers, fetchImpl, requests } = controlledFetch();
+        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
+
+        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" }).catch(() => undefined);
+        const held = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "__root__" });
+
+        await vi.waitFor(() => {
+            expect(requests).toHaveLength(1);
+        });
+
+        client.close();
+        answers[0]?.(answerWith("__root__"));
+        await probe;
+
+        await expect(held).rejects.toThrow("closed");
+
+        await drain();
+
+        expect(requests).toHaveLength(1);
+    });
+
+    it("a send held behind the probe is refused when the bearer changed while it waited", async () => {
+        expect.hasAssertions();
+
+        const { answers, fetchImpl, requests } = controlledFetch();
+        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
+
+        client.setAuthToken("token-a");
+
+        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" });
+        const held = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "__root__" });
+
+        await vi.waitFor(() => {
+            expect(requests).toHaveLength(1);
+        });
+
+        client.setAuthToken("token-b");
+        answers[0]?.(answerWith("__root__"));
+        await probe;
+
+        await expect(held).rejects.toThrow("session changed");
+
+        await drain();
+
+        expect(requests).toHaveLength(1);
+
+        client.close();
+    });
+
+    it("a probe waits for an omitted-shard mutation that is still in flight", async () => {
+        expect.hasAssertions();
+
+        const { answers, fetchImpl, requests } = controlledFetch();
+        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
+
+        const omitted = client.mutation(fnRef("cursors.flush"), {});
+
+        await vi.waitFor(() => {
+            expect(requests).toHaveLength(1);
+        });
+
+        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" });
+
+        await drain();
+
+        expect(requests).toHaveLength(1);
+
+        answers[0]?.(answerWith("__root__"));
+        await omitted;
+
+        await vi.waitFor(() => {
+            expect(requests).toHaveLength(2);
+        });
+
+        answers[1]?.(answerWith("__root__"));
+        await probe;
+
+        client.close();
+    });
+});
