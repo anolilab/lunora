@@ -240,6 +240,59 @@ describe("lunora dev --remote-data", () => {
             expect(existsSync(directory)).toBe(false);
         });
 
+        it("keeps an environment linked as .. inside remote-data/, so starting it cannot delete .lunora", async () => {
+            expect.assertions(3);
+
+            link(cwd, { env: "..", workerUrl: DEPLOYED });
+            session = await startRemoteDataSession({ cwd, environment: "..", logger: capture().logger });
+
+            expect(session.persistDirectory).toBe(join(cwd, ".lunora", "remote-data", "_."));
+            expect(existsSync(join(cwd, ".lunora", "project.json"))).toBe(true);
+
+            await session.close();
+
+            expect(existsSync(join(cwd, ".lunora", "project.json"))).toBe(true);
+        });
+
+        it("answers 504 when the deployed worker never does, so a hung request cannot hold the shard's reads", async () => {
+            expect.assertions(2);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            let reached: () => void = () => {};
+            const arrived = new Promise<void>((resolve) => {
+                reached = resolve;
+            });
+            const hanging = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+                reached();
+
+                return new Promise<Response>((_resolve, reject) => {
+                    init?.signal?.addEventListener("abort", () => {
+                        reject(new Error("aborted"));
+                    });
+                });
+            }) as typeof fetch;
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: hanging, logger: capture().logger });
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+            try {
+                const answer = post(session, { frame: { sinceSeq: 0, type: "replica_pull" }, shardKey: "tenant-7" });
+
+                await arrived;
+                await vi.advanceTimersByTimeAsync(25_000);
+
+                const response = await answer;
+
+                expect(response.status).toBe(504);
+                await expect(response.json()).resolves.toStrictEqual({
+                    error: { code: "REMOTE_DATA_UNAVAILABLE", message: `${DEPLOYED} did not answer within 25s` },
+                });
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
         it("removes the mirror before close() settles, since the dev teardown exits without awaiting it", async () => {
             expect.assertions(1);
 

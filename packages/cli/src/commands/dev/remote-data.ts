@@ -24,6 +24,12 @@ const MAX_FRAME_BYTES = 16 * 1024;
 
 const REPLICA_FRAME_OP = "__lunora_admin__:replicaFrame";
 
+/**
+ * How long the deployed worker gets to answer one frame. Shorter than the shard's own limit on the whole hop
+ * (`REMOTE_DATA_FRAME_TIMEOUT_MS` in `@lunora/shard-engine`), so the shard hears this answer, which names the cause.
+ */
+const UPSTREAM_TIMEOUT_MS = 25_000;
+
 interface RemoteDataSession {
     /** Stop the proxy and delete the mirror. Idempotent. */
     close: () => Promise<void>;
@@ -94,8 +100,16 @@ const keyMatches = (header: string | undefined, key: string): boolean => {
     return given.length === expected.length && timingSafeEqual(given, expected);
 };
 
-/** The directory a session's mirror persists in: per environment, under the gitignored `.lunora/`. */
-const remoteDataPersistDirectory = (cwd: string, environment: string): string => join(cwd, ".lunora", "remote-data", environment.replaceAll(/[^\w.-]/gu, "_"));
+/**
+ * The directory a session's mirror persists in: per environment, under the gitignored `.lunora/`. It is deleted
+ * recursively, so the name must stay one child of `remote-data/`: a leading dot is replaced too, or an environment
+ * linked as `..` would name `.lunora` itself.
+ */
+const UNSAFE_DIRECTORY_CHARACTER = /[^\w.-]/gu;
+const LEADING_DOT = /^\./u;
+
+const remoteDataPersistDirectory = (cwd: string, environment: string): string =>
+    join(cwd, ".lunora", "remote-data", environment.replaceAll(UNSAFE_DIRECTORY_CHARACTER, "_").replace(LEADING_DOT, "_"));
 
 /** Count what a frame's answer carried, for the terminal line. The answer is wire-encoded, which leaves array lengths alone. */
 const describeAnswer = (frame: ProxyFrame, result: unknown): string | undefined => {
@@ -139,6 +153,37 @@ const acceptFrame = async (request: IncomingMessage, key: string): Promise<{ fra
     return { frame, shardKey };
 };
 
+/** Post one frame to the deployed worker, or say why it got no answer. */
+const forwardFrame = async (
+    fetchImpl: typeof fetch,
+    source: DeployedSource,
+    frame: ProxyFrame,
+    shardKey: string,
+): Promise<Response | { failed: { message: string; status: number } }> => {
+    // A timer rather than `AbortSignal.timeout`, whose clock a test cannot drive.
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+        controller.abort();
+    }, UPSTREAM_TIMEOUT_MS);
+
+    try {
+        return await fetchImpl(`${source.baseUrl}/_lunora/rpc`, {
+            body: JSON.stringify({ args: { frame }, functionPath: REPLICA_FRAME_OP, shardKey }),
+            headers: { authorization: `Bearer ${source.token}`, "content-type": "application/json" },
+            method: "POST",
+            signal: controller.signal,
+        });
+    } catch (error) {
+        if (controller.signal.aborted) {
+            return { failed: { message: `${source.baseUrl} did not answer within ${String(UPSTREAM_TIMEOUT_MS / 1000)}s`, status: 504 } };
+        }
+
+        return { failed: { message: `could not reach ${source.baseUrl}: ${error instanceof Error ? error.message : String(error)}`, status: 502 } };
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
 const createProxyHandler =
     (context: { environment: string; fetchImpl: typeof fetch; key: string; logger: Logger; source: DeployedSource }) =>
     async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
@@ -152,19 +197,11 @@ const createProxyHandler =
         }
 
         const { frame, shardKey } = accepted;
-        let upstream: Response;
+        const upstream = await forwardFrame(fetchImpl, source, frame, shardKey);
 
-        try {
-            upstream = await fetchImpl(`${source.baseUrl}/_lunora/rpc`, {
-                body: JSON.stringify({ args: { frame }, functionPath: REPLICA_FRAME_OP, shardKey }),
-                headers: { authorization: `Bearer ${source.token}`, "content-type": "application/json" },
-                method: "POST",
-            });
-        } catch (error) {
-            const message = `could not reach ${source.baseUrl}: ${error instanceof Error ? error.message : String(error)}`;
-
-            logger.warn(`remote-data[${environment}] shard ${shardKey}: ${message}`);
-            sendJson(response, 502, { error: { code: "REMOTE_DATA_UNAVAILABLE", message } });
+        if ("failed" in upstream) {
+            logger.warn(`remote-data[${environment}] shard ${shardKey}: ${upstream.failed.message}`);
+            sendJson(response, upstream.failed.status, { error: { code: "REMOTE_DATA_UNAVAILABLE", message: upstream.failed.message } });
 
             return;
         }
