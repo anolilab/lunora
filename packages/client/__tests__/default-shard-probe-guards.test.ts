@@ -201,7 +201,7 @@ describe("default shard probe guards", () => {
         client.close();
     });
 
-    it("a token refresh for the same user while a send waits is sent with the bearer it was issued under", async () => {
+    it("a refresh for the same named subject while a send waits is sent with the live token", async () => {
         expect.hasAssertions();
 
         const { answers, fetchImpl, requests } = controlledFetch();
@@ -224,7 +224,7 @@ describe("default shard probe guards", () => {
             expect(requests).toHaveLength(2);
         });
 
-        expect(requests[1]?.get("authorization")).toBe("Bearer token-a");
+        expect(requests[1]?.get("authorization")).toBe("Bearer token-b");
 
         answers[1]?.(answerWith("__root__"));
         await held;
@@ -263,6 +263,37 @@ describe("default shard probe guards", () => {
         for (const request of requests.slice(1)) {
             expect(request.get("authorization")).not.toBe("Bearer token-b");
         }
+
+        client.close();
+    });
+
+    it("a refresh that names no subject while a send waits keeps the bearer the send was issued under", async () => {
+        expect.hasAssertions();
+
+        const { answers, fetchImpl, requests } = controlledFetch();
+        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
+
+        client.setAuthToken("token-a", "user-1");
+
+        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" });
+        const held = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "__root__" });
+
+        await vi.waitFor(() => {
+            expect(requests).toHaveLength(1);
+        });
+
+        client.setAuthToken("token-b");
+        answers[0]?.(answerWith("__root__"));
+        await probe;
+
+        await vi.waitFor(() => {
+            expect(requests).toHaveLength(2);
+        });
+
+        expect(requests[1]?.get("authorization")).toBe("Bearer token-a");
+
+        answers[1]?.(answerWith("__root__"));
+        await held;
 
         client.close();
     });

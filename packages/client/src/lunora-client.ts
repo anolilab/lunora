@@ -1067,6 +1067,9 @@ class LunoraClient {
      */
     private authSubject: string | null | undefined = undefined;
 
+    /** The subject the caller named with the current bearer; `undefined` when the install named none. */
+    private bearerSubject: string | undefined = undefined;
+
     /**
      * The bearer token `authSubject` was last asserted against. A subject
      * is a claim about WHO a specific credential belongs to; once the token
@@ -1617,6 +1620,9 @@ class LunoraClient {
         const previousToken = this.authToken;
 
         this.authToken = token;
+        // The subject the caller named with this token, and only that: an install without one must not inherit the previous
+        // subject, or a write would look same-user when the account may have changed.
+        this.bearerSubject = typeof subject === "string" ? subject : undefined;
 
         // The cache holds the raw bearer it hashed. Neither a sign-out nor a
         // subject-labelled identity ever re-hashes, so nothing else evicts it.
@@ -4916,7 +4922,7 @@ class LunoraClient {
         try {
             const result = (await this.sendAfterDefaultShardProbe(
                 options.shardKey,
-                { bearer: this.authToken, epoch: this.orderEpoch },
+                { bearer: this.authToken, epoch: this.orderEpoch, subject: this.bearerSubject },
                 (answerProbe, bearer) => {
                     const order = this.takeOrder(options);
                     let responded = false;
@@ -6597,7 +6603,7 @@ class LunoraClient {
      */
     private sendAfterDefaultShardProbe<T>(
         shardKey: string | undefined,
-        issued: { bearer: null | string; epoch: number },
+        issued: { bearer: null | string; epoch: number; subject: string | undefined },
         send: (answerProbe: (responded: boolean) => void, bearer: null | string) => Promise<T>,
     ): Promise<T> {
         const probeOut = this.defaultShardProbe;
@@ -6618,9 +6624,11 @@ class LunoraClient {
                 throw new LunoraError("INTERNAL", "the session changed while this write waited, so it was not sent");
             }
 
-            // The write goes out under the bearer it was issued under, as a replay does: a token installed while it waited
-            // cannot send it as another account.
-            const sent = send(answer, issued.bearer);
+            // A refreshed token for the same named subject sends with the live token, so an expired bearer does not fail
+            // it. Otherwise the write goes out under the bearer it was issued under, as a replay does: a token installed
+            // without a named subject cannot send it as another account.
+            const sameSubject = issued.subject !== undefined && this.bearerSubject === issued.subject;
+            const sent = send(answer, sameSubject ? this.authToken : issued.bearer);
 
             if (shardKey === undefined) {
                 this.trackOmittedSend(sent);
