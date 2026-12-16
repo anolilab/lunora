@@ -676,6 +676,28 @@ describe("materializeDevWranglerConfig for a named environment", () => {
         result.cleanup();
     });
 
+    it("keeps the services Lunora owns in the environment local, by that environment's ownership", () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({
+                env: { staging: { services: [{ binding: "PARSER", service: "parser-staging" }] } },
+                name: "app",
+                services: [{ binding: "PARSER", service: "parser-legacy" }],
+            }),
+            "utf8",
+        );
+        // Hand-written at the top level, written by Lunora in staging.
+        writeFileSync(join(root, "package.json"), `{ "lunora": { "services": { "env.staging.services": ["PARSER"] } } }`, "utf8");
+
+        const result = materializeDevWranglerConfig({ environment: "staging", hasCredentials: () => true, projectRoot: root, remote: true });
+
+        expect(result.remoteBindings.map((binding) => binding.binding)).toStrictEqual([]);
+
+        result.cleanup();
+    });
+
     it("keeps the top level for an environment the config does not declare", () => {
         expect.assertions(2);
 

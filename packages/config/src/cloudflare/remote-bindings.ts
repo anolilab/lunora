@@ -314,7 +314,7 @@ const materializeDevWranglerConfig = (options: MaterializeDevOptions): Materiali
 
     // A Lunora-owned service binding (plan 457) runs locally beside the app in the
     // same dev session, so remoting it would call the deployed Worker instead.
-    const localServices = ownedServiceBindings(readManifest(options.projectRoot));
+    const localServices = ownedServiceBindings(readManifest(options.projectRoot), scope);
     const plans = options.remote ? planRemoteBindings(parsed).filter((plan) => plan.section !== "services" || !localServices.has(plan.binding)) : [];
     const withheld = withheldBindings(parsed, options.hasCredentials ?? (() => hasCloudflareCredentials({ projectRoot: options.projectRoot })));
     const remoteBindings = withheld.some(({ kind }) => kind === "ai") ? plans.filter((plan) => plan.section !== "ai") : plans;
