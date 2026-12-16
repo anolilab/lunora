@@ -201,7 +201,7 @@ describe("default shard probe guards", () => {
         client.close();
     });
 
-    it("a token refresh for the same user while a send waits is sent with the refreshed token", async () => {
+    it("a token refresh for the same user while a send waits is sent with the bearer it was issued under", async () => {
         expect.hasAssertions();
 
         const { answers, fetchImpl, requests } = controlledFetch();
@@ -224,10 +224,45 @@ describe("default shard probe guards", () => {
             expect(requests).toHaveLength(2);
         });
 
-        expect(requests[1]?.get("authorization")).toBe("Bearer token-b");
+        expect(requests[1]?.get("authorization")).toBe("Bearer token-a");
 
         answers[1]?.(answerWith("__root__"));
         await held;
+
+        client.close();
+    });
+
+    it("a token installed without a subject while a send waits does not send that write as the new bearer", async () => {
+        expect.hasAssertions();
+
+        const { answers, fetchImpl, requests } = controlledFetch();
+        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
+
+        client.setAuthToken("token-a", "user-1");
+
+        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" });
+        const held = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "__root__" }).catch(() => undefined);
+
+        await vi.waitFor(() => {
+            expect(requests).toHaveLength(1);
+        });
+
+        client.setAuthToken("token-b");
+        answers[0]?.(answerWith("__root__"));
+        await probe;
+
+        await drain();
+
+        // Whether the write is sent or refused, it never goes out under the token that replaced its own.
+        if (requests.length === 2) {
+            answers[1]?.(answerWith("__root__"));
+        }
+
+        await held;
+
+        for (const request of requests.slice(1)) {
+            expect(request.get("authorization")).not.toBe("Bearer token-b");
+        }
 
         client.close();
     });

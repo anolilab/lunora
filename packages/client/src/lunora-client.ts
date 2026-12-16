@@ -4914,28 +4914,33 @@ class LunoraClient {
 
         let commitCursor: number | undefined;
         try {
-            const result = (await this.sendAfterDefaultShardProbe(options.shardKey, this.orderEpoch, (answerProbe) => {
-                const order = this.takeOrder(options);
-                let responded = false;
+            const result = (await this.sendAfterDefaultShardProbe(
+                options.shardKey,
+                { bearer: this.authToken, epoch: this.orderEpoch },
+                (answerProbe, bearer) => {
+                    const order = this.takeOrder(options);
+                    let responded = false;
 
-                return this.rpc(function_.__lunoraRef, argsRecord, options.shardKey, {
-                    baselineSeq: composedBaselineSeq,
-                    captureBookmark: true,
-                    clientId: options.replayClientId,
-                    clientOrder: order.clientOrder,
-                    ...replay?.flags,
-                    mutationId,
-                    onCommitCursor: (cursor) => {
-                        commitCursor = cursor;
-                    },
-                    onResponse: () => {
-                        responded = true;
-                    },
-                }).finally(() => {
-                    answerProbe(responded);
-                    order.settle();
-                });
-            })) as ReturnOf<F>;
+                    return this.rpc(function_.__lunoraRef, argsRecord, options.shardKey, {
+                        authToken: bearer,
+                        baselineSeq: composedBaselineSeq,
+                        captureBookmark: true,
+                        clientId: options.replayClientId,
+                        clientOrder: order.clientOrder,
+                        ...replay?.flags,
+                        mutationId,
+                        onCommitCursor: (cursor) => {
+                            commitCursor = cursor;
+                        },
+                        onResponse: () => {
+                            responded = true;
+                        },
+                    }).finally(() => {
+                        answerProbe(responded);
+                        order.settle();
+                    });
+                },
+            )) as ReturnOf<F>;
 
             // Confirm each per-call optimistic layer against the write's committed
             // CDC cursor: the layer drops gaplessly when (or once) a frame at that
@@ -6592,27 +6597,30 @@ class LunoraClient {
      */
     private sendAfterDefaultShardProbe<T>(
         shardKey: string | undefined,
-        issuedEpoch: number,
-        send: (answerProbe: (responded: boolean) => void) => Promise<T>,
+        issued: { bearer: null | string; epoch: number },
+        send: (answerProbe: (responded: boolean) => void, bearer: null | string) => Promise<T>,
     ): Promise<T> {
         const probeOut = this.defaultShardProbe;
 
         if (probeOut !== undefined) {
-            return probeOut.then(() => this.sendAfterDefaultShardProbe(shardKey, issuedEpoch, send));
+            return probeOut.then(() => this.sendAfterDefaultShardProbe(shardKey, issued, send));
         }
 
         const answerProbe = this.claimDefaultShardProbe(shardKey);
         const dispatch = (answer: (responded: boolean) => void): Promise<T> => {
-            // A send that waited may have been overtaken by `close()` or a credential change. It is not sent: the caller
-            // unwinds its optimistic layers through its error path.
+            // A send that waited may have been overtaken by `close()`. It is not sent: the caller unwinds its optimistic
+            // layers through its error path.
             this.assertOpen();
 
-            // The epoch moves on an identity change, not on a token refresh for the same user, so a refreshed token still sends.
-            if (this.orderEpoch !== issuedEpoch) {
+            // An identity change moved the ordering epoch. The write's position belongs to the stream of the identity it was
+            // issued under, so it is refused rather than sent on the new identity's counter.
+            if (this.orderEpoch !== issued.epoch) {
                 throw new LunoraError("INTERNAL", "the session changed while this write waited, so it was not sent");
             }
 
-            const sent = send(answer);
+            // The write goes out under the bearer it was issued under, as a replay does: a token installed while it waited
+            // cannot send it as another account.
+            const sent = send(answer, issued.bearer);
 
             if (shardKey === undefined) {
                 this.trackOmittedSend(sent);
