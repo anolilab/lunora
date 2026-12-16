@@ -97,6 +97,7 @@ import ratelimitKeySpoofableOrGlobal from "./lints/static/ratelimit-key-spoofabl
 import ratelimitMiddlewareFailOpen from "./lints/static/ratelimit-middleware-fail-open";
 import relationReferencesUnknownField from "./lints/static/relation-references-unknown-field";
 import relationReferencesUnknownTable from "./lints/static/relation-references-unknown-table";
+import rlsNotRequired from "./lints/static/rls-not-required";
 import rlsUncoveredTable from "./lints/static/rls-uncovered-table";
 import selfRescheduleWithoutProgress from "./lints/static/self-reschedule-without-progress";
 import shapeTargetsGlobalTable from "./lints/static/shape-targets-global-table";
@@ -255,6 +256,7 @@ export { default as ratelimitKeySpoofableOrGlobal } from "./lints/static/ratelim
 export { default as ratelimitMiddlewareFailOpen } from "./lints/static/ratelimit-middleware-fail-open";
 export { default as relationReferencesUnknownField } from "./lints/static/relation-references-unknown-field";
 export { default as relationReferencesUnknownTable } from "./lints/static/relation-references-unknown-table";
+export { default as rlsNotRequired } from "./lints/static/rls-not-required";
 export { default as rlsUncoveredTable } from "./lints/static/rls-uncovered-table";
 export { default as selfRescheduleWithoutProgress } from "./lints/static/self-reschedule-without-progress";
 export { default as shapeTargetsGlobalTable } from "./lints/static/shape-targets-global-table";
@@ -384,6 +386,7 @@ export const STATIC_LINTS: ReadonlyArray<Lint> = [
     authApiCallWithoutHeaders,
     policyReferencesUnknownTable,
     rlsUncoveredTable,
+    rlsNotRequired,
     maskUncoveredPiiColumn,
     maskWeakHashStrategyOnPii,
     containerLongSleepAfter,

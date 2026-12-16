@@ -895,6 +895,7 @@ interface RlsMetadataIR {
 
 ```ts
 interface RlsPolicyIR {
+    effect?: "forbid";
     file: string;
     on: "delete" | "insert" | "read" | "update";
     procedure: string;
@@ -910,6 +911,7 @@ interface RlsProcedureIR {
     file: string;
     line?: number;
     rlsTables: string[];
+    rlsUnresolved?: boolean;
     tablesRead: string[];
     tablesWritten: string[];
     usesRls: boolean;

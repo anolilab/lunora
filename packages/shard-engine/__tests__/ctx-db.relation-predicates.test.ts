@@ -4,6 +4,7 @@ import type { DatabaseWriterLike, SchemaLike, SqlExec } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
 import { resolveRelationPredicates } from "../src/relation-predicates";
 import type { QueryArgs, QueryPage } from "../src/schema-types";
+import type { WhereInput } from "../src/where-types";
 import { RELATION_EXISTS_KEY } from "../src/where-types";
 import createSqliteExec from "./_helpers/node-sqlite";
 
@@ -130,6 +131,19 @@ describe("ctx-db relation predicates", () => {
 
             // Only m3; mNull (null FK) is excluded even though it has no author.
             expect(ids(page)).toEqual(["m3"]);
+        });
+
+        it("nOT { is } keeps a row with a null FK, which has no related record to match", async () => {
+            expect.assertions(1);
+
+            const writer = makeWriter();
+
+            await seed(writer);
+
+            // A read forbid on a relation is negated this way; `NULL IN (…)` alone is unknown and would hide mNull.
+            const { page } = await writer.findMany("messages", { where: { NOT: { author: { is: { name: "Ada" } } } } });
+
+            expect(ids(page)).toEqual(["m3", "mGhost", "mNull"]);
         });
 
         it("isNot — matches non-matching rows PLUS rows with an absent/dangling FK", async () => {
@@ -585,5 +599,63 @@ describe("ctx-db relation predicates", () => {
 
             expect(Object.keys(resolved ?? {})).not.toContain(RELATION_EXISTS_KEY);
         });
+    });
+});
+
+describe("read policies that reach each other through relations", () => {
+    beforeEach(() => {
+        harness = createSqliteExec();
+    });
+
+    afterEach(() => {
+        harness.close();
+    });
+
+    /** The policies as `rls()` hands them in, counted so a runaway expansion fails the test instead of the isolate. */
+    const countedPolicies = (policies: Record<string, WhereInput>): ((table: string) => undefined | WhereInput) => {
+        let calls = 0;
+
+        return (table) => {
+            calls += 1;
+
+            if (calls > 200) {
+                throw new Error("read policies expanded without end");
+            }
+
+            return policies[table];
+        };
+    };
+
+    it.each([
+        ["a policy that follows a relation back to its own table", { messages: { reactions: { some: { message: { is: { body: "hi" } } } } }, reactions: {} }],
+        ["two policies that name each other's tables", { messages: { author: { is: { name: "Ada" } } }, users: { messages: { some: { body: "hi" } } } }],
+    ])("refuses %s rather than expanding it forever", async (_label, policies) => {
+        expect.assertions(1);
+
+        const writer = makeWriter();
+
+        await seed(writer);
+
+        await expect(
+            writer.findMany("users", {
+                relationBaseWhere: countedPolicies(policies as Record<string, WhereInput>),
+                where: { messages: { some: { body: "hi" } } },
+            }),
+        ).rejects.toThrow(/policy cycle cannot be resolved/u);
+    });
+
+    it("still resolves policies that chain without coming back", async () => {
+        expect.assertions(1);
+
+        const writer = makeWriter();
+
+        await seed(writer);
+
+        const { page } = await writer.findMany("users", {
+            relationBaseWhere: countedPolicies({ messages: { reactions: { some: { emoji: "👍" } } } }),
+            where: { messages: { some: {} } },
+        });
+
+        expect(ids(page)).toStrictEqual(["u1"]);
     });
 });

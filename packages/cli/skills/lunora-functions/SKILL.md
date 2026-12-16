@@ -98,6 +98,16 @@ land in `_generated/api.ts`, `internal*` ones in `_generated/internal.ts`.
 | `mutation` | yes            | yes, transactional  | no                     | —        |
 | `action`   | yes            | yes, autocommitting | yes                    | —        |
 
+Row-level security: chain `.rls("required")` onto `defineSchema(...)` so a function
+that forgets `.use(rls(policies))` is refused (`RLS_REQUIRED`) instead of reading
+every row; mark a genuinely open table `.public()`. Read policies OR (any grant
+reveals a row), write policies AND, and a table with policies but none allowing an
+operation refuses it. On a read, a policy returning `false` only declines to grant;
+on a write it refuses (return `undefined` to opt a write policy out, though an
+update still checks the patched row). To refuse whatever the grants say, use
+`forbid({ table, on, when })`, whose `when` returns `true` or a predicate naming
+the forbidden rows.
+
 Import the builders from `_generated/server`, not from `lunorash/server`: codegen
 binds them to your schema, which is what types `ctx.db`, `v.id("channels")`, and
 index names. `lunorash/server` exports the schema/HTTP/validator surface and
@@ -105,21 +115,31 @@ index names. `lunorash/server` exports the schema/HTTP/validator surface and
 
 ```ts
 // lunora/messages.ts
-import { LunoraError } from "lunorash/server";
+import { definePolicies, definePolicy, LunoraError, rls } from "lunorash/server";
 
 import { api } from "./_generated/api.js";
 import type { Doc, Id } from "./_generated/server.js";
 import { action, mutation, query, v } from "./_generated/server.js";
 
-export const listByChannel = query.input({ channelId: v.id("channels") }).query(async ({ ctx, args: { channelId } }): Promise<Doc<"messages">[]> =>
-    ctx.db
-        .query("messages")
-        .withIndex("by_channel", (q) => q.eq("channelId", channelId))
-        .take(100),
-);
+// Signed-in users read every message and post only as themselves.
+const messagePolicies = definePolicies([
+    definePolicy({ on: "read", table: "messages", when: ({ auth }) => auth.userId !== null }),
+    definePolicy({ on: "insert", table: "messages", when: ({ auth, row }) => auth.userId !== null && row?.authorId === auth.userId }),
+]);
+
+export const listByChannel = query
+    .input({ channelId: v.id("channels") })
+    .use(rls(messagePolicies))
+    .query(async ({ ctx, args: { channelId } }): Promise<Doc<"messages">[]> =>
+        ctx.db
+            .query("messages")
+            .withIndex("by_channel", (q) => q.eq("channelId", channelId))
+            .take(100),
+    );
 
 export const send = mutation
     .input({ channelId: v.id("channels"), body: v.string() })
+    .use(rls(messagePolicies))
     .mutation(async ({ ctx, args: { channelId, body } }): Promise<Id<"messages">> => {
         if (!ctx.auth.userId) {
             throw new LunoraError("UNAUTHORIZED", "not signed in");

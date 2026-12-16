@@ -546,6 +546,8 @@ export type RlsOperation = "delete" | "insert" | "read" | "update";
  * lives in code, so the inspector reports only that a policy exists.
  */
 export interface RlsPolicyMetadata {
+    /** Set for a `forbid(...)` policy, which refuses rows and grants none. */
+    effect?: "forbid";
     /** Source file (relative to `lunora/`, without extension) the policy is declared in. */
     file: string;
     /** Operation gated by the policy. */

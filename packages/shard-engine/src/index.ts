@@ -399,6 +399,7 @@ export type {
     AggregateOptions,
     AggregateResult,
     BroadcastDelta,
+    CascadeVerifier,
     ColumnMetaLike,
     CrossShardCountArgs,
     CrossShardReadArgs,

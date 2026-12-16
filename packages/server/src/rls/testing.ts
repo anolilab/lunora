@@ -26,7 +26,7 @@
  * ada.cannot("insert", "docs", { ownerId: "x" }); // true  — denied
  * ```
  */
-import type { AccessIdentity } from "./explain";
+import type { AccessIdentity, ExplainSchema } from "./explain";
 import { explainAccess } from "./explain";
 import type { Policy, PolicyOperation, Role } from "./types";
 
@@ -45,6 +45,13 @@ export interface ExpectPolicyOptions<Context = unknown> {
      * `can(...)` fails closed exactly as it does in production.
      */
     roles?: ReadonlyArray<Role>;
+
+    /**
+     * The app's schema. Pass it when the schema is `.rls("required")`, so a
+     * protected table the policies do not authorize answers `false` as the
+     * schema guard does at request time, instead of `true`.
+     */
+    schema?: ExplainSchema;
 }
 
 /** A harness bound to one identity; answers can/cannot for an `(op, table, row)`. */
@@ -57,7 +64,9 @@ export interface BoundPolicyAssertion {
      * - `update` / `delete` — is the pre-write `row` allowed? For `update` pass `nextRow` to also assert the post-image (WITH CHECK) — a policy can't be satisfied by the old row while the patch reassigns it to another tenant.
      *
      * A table with **no** policy in the list is unguarded → always `true`
-     * (mirrors the middleware passing such tables through unwrapped). A table
+     * (mirrors the middleware passing such tables through unwrapped), unless
+     * {@link ExpectPolicyOptions.schema} is `.rls("required")` and the table is
+     * not `.public()`: then the schema guard refuses it → `false`. A table
      * that participates but declares no policy for the write `op` denies
      * (default-DENY), exactly as the middleware does.
      */
@@ -92,6 +101,7 @@ export const expectPolicy = <Context = unknown>(policies: ReadonlyArray<Policy<C
                     operation: op,
                     policies,
                     roles: options.roles,
+                    schema: options.schema,
                     // A read with no row asks "is an empty row visible?", which only
                     // an unrestricted table answers yes to; without the default the
                     // explain would report a filter instead of a yes/no.

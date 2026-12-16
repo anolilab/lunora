@@ -34,6 +34,8 @@
  *     (`lunora backup pitr --at <ISO>`), which reads the platform's own change
  *     log rather than a snapshot.
  */
+import { definePolicies, definePolicy, rls } from "@lunora/server";
+
 import { internalAction, v } from "#lunora/_generated/server.js";
 import type { CloudflareBindings } from "#lunora/_generated/server.js";
 import { createStorage } from "@lunora/storage";
@@ -58,6 +60,15 @@ const TABLES: readonly string[] = [
     // "messages",
     // "users",
 ];
+
+/**
+ * The read grant {@link snapshot} needs on a `.rls("required")` schema: every row of every table in
+ * {@link TABLES}, which is what a backup is. It is internal and runs from a cron for no caller, so
+ * there is nobody to scope rows to. A `{ tables }` override naming a table outside {@link TABLES} is
+ * refused there with `RLS_REQUIRED`, unless that table is `.public()`, which the guard lets anyone
+ * read; add the table to the list instead.
+ */
+const snapshotPolicies = definePolicies(TABLES.map((table) => definePolicy({ on: "read", table, when: () => true })));
 
 /** Key prefix every snapshot object is written under, inside the bucket. */
 const BACKUP_PREFIX = "snapshots";
@@ -290,6 +301,7 @@ const toNdjson = (table: string, rows: ReadonlyArray<Record<string, unknown>>): 
  * schema declares no `.shardBy()` table — this item is yours.
  */
 export const snapshot = internalAction
+    .use(rls(snapshotPolicies))
     .input({
         /** Optional override of the configured table list (e.g. a partial backup). */
         tables: v.optional(v.array(v.string())),

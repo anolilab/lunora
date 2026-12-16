@@ -15,7 +15,28 @@
  * through that package's compiler unchanged.
  */
 
-import type { WhereOf } from "../data-model";
+import type { Where, WhereOf } from "../data-model";
+
+/** An all-optional object type with at least one of its keys set. */
+type NonEmpty<O> = { [K in keyof O]-?: O & Required<Pick<O, K>> }[keyof O];
+
+/** `M` with an all-optional object member (an operator bag, a relation node) required to set a key. */
+type WithoutEmptyBag<M> = M extends object ? (Record<string, never> extends M ? NonEmpty<M> : M) : M;
+
+/**
+ * A forbid's `where`: `W` with no field compared with `{}`. The runtime refuses that comparison
+ * with `BAD_REQUEST` (SQL reads `{}` as a value, the row check as an empty bag of operators), so a
+ * type-checked forbid would otherwise fail every request that reaches it.
+ */
+type ForbidWhere<W> = {
+    [K in keyof W]: K extends "AND" | "OR"
+        ? W[K] extends ReadonlyArray<infer Branch> | undefined
+            ? ForbidWhere<Branch>[] | undefined
+            : W[K]
+        : K extends "NOT"
+          ? ForbidWhere<NonNullable<W[K]>> | undefined
+          : WithoutEmptyBag<W[K]>;
+};
 
 /** Structural mirror of `@lunora/do`'s `WhereInput`. */
 export interface WhereInput {
@@ -32,23 +53,30 @@ export type PolicyOperation = "delete" | "insert" | "read" | "update";
  * A policy's `when` decision:
  *
  * - `WhereInput`: a row-shape predicate. On reads it is AND-merged into every
- * query against the table — the row is invisible unless it matches. On writes
+ * query against the table — the row is invisible unless it (or another read
+ * policy's predicate: read policies OR) matches. On writes
  * it is evaluated against the candidate document (`insert`) or the pre-write
  * row (`update`/`delete`); a mismatch denies the write with
  * `LunoraError("FORBIDDEN")`. Same operator set as the SQL compiler
  * (`eq`/`ne`/`in`/`notIn`/`lt`/`lte`/`gt`/`gte`/`isNull`/`contains` +
  * `AND`/`OR`/`NOT`).
- * - `true`: unrestricted. On reads no predicate is merged; on writes the row is
- * allowed.
- * - `false`: deny. On reads the table is forced to match zero rows (a sentinel
- * predicate); on writes the operation throws `LunoraError("FORBIDDEN")`.
+ * - `true`: grants every row. On reads no grant predicate is merged (a forbid
+ * still filters the rows); on writes the row is allowed.
+ * - `false`: grants nothing. On reads that alone is no refusal: rows another
+ * read policy admits stay visible, and only when no read policy grants does the
+ * table match zero rows. On writes, where every policy must allow, it throws
+ * `LunoraError("FORBIDDEN")`.
+ *
+ * A policy built with `forbid(...)` reads the decision the other way round:
+ * `true` refuses everything, a `WhereInput` refuses the rows it matches, and
+ * `false`/`undefined` refuse nothing. It never grants, and it wins over every
+ * allowing policy on reads and writes alike.
  *
  * Returning `undefined` opts this specific policy out (rare; useful when
  * branching on `ctx.auth.roles`). It never grants: a read or write whose
  * policies all opt out is denied, as if none applied. On an update, a policy
- * that opts out of the old row is still run on the patched row of a patch or
- * replace and denies it if it refuses that row; `restore()` has no patched row,
- * so only the old row is checked.
+ * that opts out of the old row is still run on the patched row of a patch,
+ * replace or `restore()` and denies it if it refuses that row.
  */
 export type PolicyDecision = WhereInput | boolean | undefined;
 
@@ -76,6 +104,28 @@ export interface TypedDefinePolicyInput<DM, REL extends Record<keyof DM, object>
     table: T;
     when: (context: PolicyContext<Context, Identity>) => PolicyDecisionOf<DM, REL, T>;
 }
+
+/**
+ * The project-bound `definePolicy.forbid`. A relation predicate is only resolved by a SQL read, so a read
+ * forbid takes the relation-aware decision and a write forbid the table's column-only one, rather than
+ * type-checking a predicate that throws `RELATION_PREDICATE_UNSUPPORTED` when it runs.
+ */
+export type TypedForbidInput<DM, REL extends Record<keyof DM, object>, T extends keyof DM, Context = unknown, Identity = Record<string, unknown>> =
+    | {
+          on: "read";
+          table: T;
+          when: (context: PolicyContext<Context, Identity>) => ForbidWhere<WhereOf<DM, REL, T>> | boolean | undefined;
+      }
+    | {
+          on: Exclude<PolicyOperation, "read">;
+          table: T;
+          when: (context: PolicyContext<Context, Identity>) => ForbidWhere<Where<DM[T]>> | boolean | undefined;
+      };
+
+/** See {@link TypedForbidInput}. */
+export type TypedForbid<DM, REL extends Record<keyof DM, object>, Identity = Record<string, unknown>> = <T extends keyof DM, Context = unknown>(
+    input: TypedForbidInput<DM, REL, T, Context, Identity>,
+) => Policy<Context>;
 
 /**
  * Context handed to a policy. `auth.roles` is the per-request role list, read
@@ -116,6 +166,11 @@ export interface PolicyContext<Context = unknown, Identity = Record<string, unkn
 
 /** A registered policy as stored in the policy table. */
 export interface Policy<Context = unknown> {
+    /**
+     * `"forbid"` for a policy built by `forbid(...)`: its `when` names what it
+     * refuses and it can never grant. Absent on an allowing policy.
+     */
+    readonly effect?: "forbid";
     readonly on: PolicyOperation;
     readonly table: string;
     readonly when: (context: PolicyContext<Context>) => PolicyDecision;

@@ -19,14 +19,20 @@ const POLICY_OPERATIONS = new Set<RlsPolicyIR["on"]>(["delete", "insert", "read"
 const extractPolicies = (rlsCall: CallExpression, file: string, procedure: string): RlsPolicyIR[] => {
     const policies: RlsPolicyIR[] = [];
 
-    for (const element of policyObjectLiterals(rlsCall)) {
-        const on = stringPropertyOf(element, "on");
+    for (const { forbid, object } of policyObjectLiterals(rlsCall)) {
+        const on = stringPropertyOf(object, "on");
 
         if (on === undefined || !POLICY_OPERATIONS.has(on as RlsPolicyIR["on"])) {
             continue;
         }
 
-        policies.push({ file, on: on as RlsPolicyIR["on"], procedure, table: stringPropertyOf(element, "table") ?? "" });
+        policies.push({
+            ...(forbid ? { effect: "forbid" as const } : {}),
+            file,
+            on: on as RlsPolicyIR["on"],
+            procedure,
+            table: stringPropertyOf(object, "table") ?? "",
+        });
     }
 
     return policies;

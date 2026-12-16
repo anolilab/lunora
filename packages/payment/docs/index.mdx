@@ -67,6 +67,15 @@ provider secrets, comes from a `config.payment(env)` thunk you pass to
 `createShardDO()`. The store is built per request from `ctx.db`, and the default
 authorizer ties `referenceId` to `ctx.auth.userId`.
 
+On a `.rls("required")` schema the store writes the `payment_*` tables past the
+schema guard, so they need no `rls()` policy for `ctx.payments` to work. The
+authorizer is what scopes a caller there. A payment table your procedure's
+`rls()` policies do name keeps those policies on top of the authorizer. Your own
+reads of those tables, `ctx.payments.store` included, still go through the guard
+and need a policy. A procedure that uses `mask()` is the exception: the mask
+keeps the unguarded writer out of reach so no step can route around it, so
+there the payment tables need `rls()` read and write policies like any other.
+
 ```ts
 import { createStripeAdapter } from "@lunora/payment/stripe";
 import { createShardDO } from "./_generated/shard";

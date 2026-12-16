@@ -20,6 +20,12 @@ export interface AdvisorRlsProcedure {
      * statically-readable array literal (conservative: `usesRls` is still `true`).
      */
     rlsTables: ReadonlyArray<string>;
+
+    /**
+     * `true` when `usesRls` is `false` only because the chain starts at a builder imported from
+     * another app module, whose middleware (an `rls()` among it) the feeder cannot see.
+     */
+    rlsUnresolved?: boolean;
     /** Tables read by the procedure via `ctx.db.query("table")` / `ctx.db.findMany(...)` etc. */
     tablesRead: ReadonlyArray<string>;
 

@@ -726,7 +726,15 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Public REST API",
     },
     {
-        headings: ["Policies", "Permissions and roles", "Relation predicates", "What's covered, what isn't", "Testing policies", "See also"],
+        headings: [
+            'Start with .rls("required")',
+            "Policies",
+            "Permissions and roles",
+            "Relation predicates",
+            "What's covered, what isn't",
+            "Testing policies",
+            "See also",
+        ],
         id: "concepts/rls",
         summary: "Server-side authorization that decides which rows a procedure can read or write.",
         title: "Row-level security",

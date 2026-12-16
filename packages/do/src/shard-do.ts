@@ -4248,8 +4248,8 @@ abstract class ShardDO {
      * Dispatched with NO request identity, under the system flag (which satisfies
      * the internal-visibility gate). There is genuinely no caller here — the
      * instance was constructed because the runtime needed it, not because a user
-     * asked — so `ctx.auth` is anonymous and RLS does not apply, exactly as for a
-     * cron tick. `withRequestIdentity` is deliberately NOT used: inheriting
+     * asked — so `ctx.auth` is anonymous and RLS does not apply (a cron tick, by
+     * contrast, runs RLS-guarded). `withRequestIdentity` is deliberately NOT used: inheriting
      * whatever identity happens to be on the instance would run a rebuild as an
      * arbitrary user.
      *

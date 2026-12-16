@@ -888,7 +888,7 @@ describe("explainAccess", () => {
             ]);
 
         expect(explainAccess({ operation: "read", policies: withTerm("Σ hello"), row: { title: "ΟΣ HELLO" }, table: "docs" }).decision).toBe("filter");
-        expect(explainAccess({ operation: "read", policies: withTerm("x"), row: { title: "ΟΣ" }, table: "docs" }).decision).toBe("deny");
+        expect(explainAccess({ operation: "read", policies: withTerm("x"), row: { title: "OS" }, table: "docs" }).decision).toBe("deny");
     });
 
     it("reads a number cell as text for contains where SQL reads the predicate", () => {
@@ -1057,8 +1057,8 @@ describe("explainAccess", () => {
         expect(readDecision({ NOT: undefined })).toBe("deny");
     });
 
-    it("keeps an explicit refusal before a later true in denied", () => {
-        expect.assertions(2);
+    it("lists a read policy returning false beside a later true as granting nothing, not as a refusal", () => {
+        expect.assertions(3);
 
         const explanation = explainAccess({
             operation: "read",
@@ -1070,7 +1070,8 @@ describe("explainAccess", () => {
         });
 
         expect(explanation.decision).toBe("allow");
-        expect(explanation.denied).toStrictEqual([0]);
+        expect(explanation.denied).toStrictEqual([]);
+        expect(explanation.evaluated[0]).toMatchObject({ reason: "returned false: grants nothing", verdict: "abstain" });
     });
 
     it("denies an update whose only policy abstains on the row, even when it allows the post-image", () => {

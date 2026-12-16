@@ -74,22 +74,32 @@ const readTargetOf = (call: CallExpression): { options: TsNode | undefined; tabl
     return undefined;
 };
 
-/** True when `call` is a `ctx.db.<method>(...)` or bare `db.<method>(...)` call against `methodSet`. */
-const isDatabaseCall = (call: CallExpression, methodSet: ReadonlySet<string>): boolean => {
-    const callee = call.getExpression();
-
-    if (!Node.isPropertyAccessExpression(callee) || !methodSet.has(callee.getName())) {
-        return false;
-    }
-
-    return isDatabaseAccessor(callee.getExpression());
-};
-
 /** String-literal first argument of a `ctx.db.<method>("table", ...)` call, or `""` when the argument is not a string literal (dynamic table — not lintable). */
 const tableArgumentOf = (call: CallExpression): string => {
     const argument = call.getArguments()[0];
 
     return argument && Node.isStringLiteral(argument) ? argument.getLiteralText() : "";
+};
+
+/**
+ * The table a `methodSet` call on the database addresses: the string-literal first argument of
+ * `ctx.db.<method>("table", ...)` (`""` when it is not a literal), or the receiver's name in the
+ * facade form `ctx.db.<table>.<method>(...)`. `undefined` when the call is neither.
+ */
+const accessedTableOf = (call: CallExpression, methodSet: ReadonlySet<string>): string | undefined => {
+    const callee = call.getExpression();
+
+    if (!Node.isPropertyAccessExpression(callee) || !methodSet.has(callee.getName())) {
+        return undefined;
+    }
+
+    const receiver = callee.getExpression();
+
+    if (isDatabaseAccessor(receiver)) {
+        return tableArgumentOf(call);
+    }
+
+    return Node.isPropertyAccessExpression(receiver) && isDatabaseAccessor(receiver.getExpression()) ? receiver.getName() : undefined;
 };
 
 /**
@@ -106,18 +116,16 @@ const tablesAccessedIn = (
     const tablesWritten = new Set<string>();
 
     for (const call of descendantsOfKind(declaration, SyntaxKind.CallExpression)) {
-        if (isDatabaseCall(call, readMethods)) {
-            const table = tableArgumentOf(call);
+        // A method in both sets (an upsert reads, then writes) is recorded as both.
+        const read = accessedTableOf(call, readMethods);
+        const written = accessedTableOf(call, writeMethods);
 
-            if (table !== "") {
-                tablesRead.add(table);
-            }
-        } else if (isDatabaseCall(call, writeMethods)) {
-            const table = tableArgumentOf(call);
+        if (read) {
+            tablesRead.add(read);
+        }
 
-            if (table !== "") {
-                tablesWritten.add(table);
-            }
+        if (written) {
+            tablesWritten.add(written);
         }
     }
 

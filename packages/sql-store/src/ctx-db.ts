@@ -28,6 +28,7 @@ import type {
     AggregateOptions,
     AggregateResult,
     AggregateTally,
+    CascadeVerifier,
     CdcChange,
     CrossShardCountArgs,
     CrossShardReadArgs,
@@ -4447,7 +4448,15 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
                         return holders.page;
                     },
-                    onCascade: (holderTable, holderId) => writer.delete(holderTable, holderId, deleteOptions),
+                    // `verify` judges the row this delete targets; a holder is judged by `verifyCascade`, for its own table.
+                    onCascade: (holderTable, holderId) => {
+                        const verifyCascade = deleteOptions?.verifyCascade;
+
+                        return writer.delete(holderTable, holderId, {
+                            ...deleteOptions,
+                            verify: verifyCascade === undefined ? undefined : (row) => verifyCascade(holderTable, row),
+                        });
+                    },
                     onRestrict: (message) => {
                         throw new ConflictError(message, "restrict");
                     },
@@ -4543,10 +4552,11 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
             const tableName = await resolveGlobalTable(table);
 
-            const verifyOf = (id: string): { verify: DeleteVerifier } | undefined => {
+            const verifyOf = (id: string): { verify?: DeleteVerifier; verifyCascade?: CascadeVerifier } | undefined => {
                 const verify = batchOptions?.verify?.get(id);
+                const verifyCascade = batchOptions?.verifyCascade;
 
-                return verify === undefined ? undefined : { verify };
+                return verify === undefined && verifyCascade === undefined ? undefined : { verify, verifyCascade };
             };
 
             if (tableName === undefined || !deleteBatchEligible(tableName)) {
@@ -5082,7 +5092,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             );
         },
 
-        async restore(table, id) {
+        async restore(table, id, restoreOptions) {
             const tableName = await resolveGlobalTable(table);
             // Snapshot the raw row before the patch so we know whether it was
             // actually soft-deleted (drives the rank re-add) and have its sort
@@ -5105,7 +5115,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             const wasDeleted = snapshot[field] !== null && snapshot[field] !== undefined;
 
             // eslint-disable-next-line unicorn/no-null -- clearing the soft-delete marker writes SQL NULL into the column
-            await writer.patch(table, id, { [field]: null });
+            await writer.patch(table, id, { [field]: null }, restoreOptions);
 
             // Soft delete dropped this row's rank-companion entry; `patch`'s rank
             // sync skips re-adding it (rank fields unchanged, so its fast path

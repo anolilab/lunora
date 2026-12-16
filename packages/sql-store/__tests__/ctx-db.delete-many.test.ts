@@ -511,3 +511,79 @@ describe("createSqlCtxDb deleteMany with a per-id verify", () => {
         expect(storedIds()).toStrictEqual(ids.slice(1));
     });
 });
+
+describe("verify on a global delete that cascades", () => {
+    it("judges only the targeted row, not the holder rows its cascade deletes", async () => {
+        expect.assertions(2);
+
+        const sqlite = createSqliteBatchHarness();
+        const schema = notes(
+            {},
+            {},
+            {
+                comments: {
+                    indexes: [],
+                    relationMap: { note: { field: "noteId", kind: "one", onDelete: "cascade", references: "_id", table: "notes" } },
+                    shape: { noteId: col("string") },
+                    shardMode: { kind: "global" },
+                },
+            },
+        );
+
+        try {
+            const writer = createSqlCtxDb({ clock: () => 7, dialect, exec: sqlite.exec, schema });
+            const note = await writer.insert("notes", { body: "owned", n: 1 });
+            const comment = await writer.insert("comments", { noteId: note });
+
+            // A comment has no body, so the note's verdict would refuse it.
+            await writer.delete("notes", note, { verify: (row) => row["body"] === "owned" });
+
+            await expect(writer.get("notes", note)).resolves.toBeNull();
+            await expect(writer.get("comments", comment)).resolves.toBeNull();
+        } finally {
+            sqlite.close();
+        }
+    });
+});
+
+describe("verifyCascade on a global delete that cascades", () => {
+    const unpinned = (table: string, row: Record<string, unknown>): boolean => table !== "comments" || row["pinned"] !== true;
+
+    it("asks it about each holder, by the holder's table, and a refusal deletes nothing", async () => {
+        expect.assertions(5);
+
+        const sqlite = createSqliteBatchHarness();
+        const schema = notes(
+            {},
+            {},
+            {
+                comments: {
+                    indexes: [],
+                    relationMap: { note: { field: "noteId", kind: "one", onDelete: "cascade", references: "_id", table: "notes" } },
+                    shape: { noteId: col("string"), pinned: col("boolean") },
+                    shardMode: { kind: "global" },
+                },
+            },
+        );
+
+        try {
+            const writer = createSqlCtxDb({ clock: () => 7, dialect, exec: sqlite.exec, schema });
+            const pinnedNote = await writer.insert("notes", { body: "pinned", n: 1 });
+            const pinned = await writer.insert("comments", { noteId: pinnedNote, pinned: true });
+            const looseNote = await writer.insert("notes", { body: "loose", n: 2 });
+
+            await writer.insert("comments", { noteId: looseNote, pinned: false });
+
+            await expect(writer.delete("notes", pinnedNote, { verifyCascade: unpinned })).rejects.toMatchObject({ code: "FORBIDDEN" });
+            await expect(writer.deleteMany?.("notes", [pinnedNote], { verifyCascade: unpinned })).rejects.toMatchObject({ code: "FORBIDDEN" });
+            await expect(writer.get("notes", pinnedNote)).resolves.not.toBeNull();
+            await expect(writer.get("comments", pinned)).resolves.not.toBeNull();
+
+            await writer.delete("notes", looseNote, { verifyCascade: unpinned });
+
+            await expect(writer.get("notes", looseNote)).resolves.toBeNull();
+        } finally {
+            sqlite.close();
+        }
+    });
+});

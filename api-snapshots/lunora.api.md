@@ -233,6 +233,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `ExplainSchema` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `ExposeConfig` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -1281,6 +1285,14 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `TypedForbid` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `TypedForbidInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `UNLOADED_META` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -1622,6 +1634,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `flushDeferredDeletes` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `forbid` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -6023,6 +6039,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `ExplainSchema` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `ExposeConfig` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -7071,6 +7091,14 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `TypedForbid` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `TypedForbidInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `UNLOADED_META` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -7412,6 +7440,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `flushDeferredDeletes` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `forbid` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

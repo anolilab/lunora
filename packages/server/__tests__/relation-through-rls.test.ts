@@ -8,7 +8,7 @@ import type { FacadeEntry, FacadeWriterLike } from "../src/facade";
 import { bindTableFacade } from "../src/facade";
 import { createInProcessRuntime, resolveInProcessIdentity } from "../src/in-process";
 import type { Middleware, Policy } from "../src/index";
-import { definePolicy, initLunora, rls } from "../src/index";
+import { definePolicy, forbid, initLunora, rls } from "../src/index";
 import { defineSchema, defineTable } from "../src/schema";
 
 /**
@@ -154,6 +154,48 @@ describe("r.many through under rls()", () => {
             expect(open.count).toBe(2);
             expect(open.matching).toBe(1);
         });
+    });
+
+    it("applies the target's read policy to a relation forbid on a by-id read, as findMany does", async () => {
+        expect.assertions(4);
+
+        const policies = (): Policy<TestContext>[] => [
+            definePolicy<TestContext>({ on: "read", table: "posts", when: () => true }),
+            definePolicy<TestContext>({
+                on: "read",
+                table: "tags",
+                when: () => {
+                    return { _id: tags.visible };
+                },
+            }),
+            // The caller cannot see the hidden tag, so to them the post has none and the forbid refuses it.
+            forbid<TestContext>({
+                on: "read",
+                table: "posts",
+                when: () => {
+                    return { tags: { none: { label: "hidden" } } };
+                },
+            }),
+        ];
+
+        const read = await asQuery(policies(), async (db) => {
+            const { page } = (await db["posts"]!.findMany()) as { page: unknown[] };
+            const located = await (db as unknown as { lookupById: (id: string) => Promise<unknown> }).lookupById(post);
+
+            return { get: await db["posts"]!.get(post), listed: page.length, located };
+        });
+
+        expect(read.listed).toBe(0);
+        expect(read.get).toBeNull();
+        expect(read.located).toBeNull();
+
+        // Without the target's policy the hidden tag counts, the forbid lets the post through, and get returns it.
+        const open = await asQuery(
+            policies().filter((policy) => policy.table !== "tags"),
+            async (db) => db["posts"]!.get(post),
+        );
+
+        expect(open).toMatchObject({ _id: post });
     });
 
     it("a write policy on the join table gates the insert a connect makes, and leaves no join row", async () => {
