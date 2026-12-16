@@ -488,6 +488,7 @@ interface RagSourceOptions {
     onObject?: (info: {
         chunks: number;
         key: string;
+        queued?: ReadonlyArray<string>;
         status: "indexed" | "skipped" | "unchanged";
         undeleted?: ReadonlyArray<string>;
     }) => void;

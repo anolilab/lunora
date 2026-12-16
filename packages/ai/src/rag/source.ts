@@ -80,9 +80,16 @@ interface RagSourceOptions {
 
     /**
      * Called after each object is handled — for progress reporting. `undeleted`
-     * lists the stale chunk ids a shrinking re-index left in the index.
+     * lists the stale chunk ids a shrinking re-index left in the index, and
+     * `queued` those whose delete waits for the open transaction to commit.
      */
-    onObject?: (info: { chunks: number; key: string; status: "indexed" | "skipped" | "unchanged"; undeleted?: ReadonlyArray<string> }) => void;
+    onObject?: (info: {
+        chunks: number;
+        key: string;
+        queued?: ReadonlyArray<string>;
+        status: "indexed" | "skipped" | "unchanged";
+        undeleted?: ReadonlyArray<string>;
+    }) => void;
 }
 
 /** Per-pass options for {@link RagSourceSync.sync}. */
@@ -125,8 +132,9 @@ interface RagSyncReport {
      * here once recent writes have settled (minutes, on Vectorize) is not in the
      * index and can be dropped.
      *
-     * A key that is also in `indexed` shrank and left stale chunks. A later pass
-     * does not retry those, so delete the ids `onObject` got as `undeleted`.
+     * A key that is also in `indexed` shrank, and its stale chunks may still be
+     * there. A later pass does not retry those, so delete the ids `onObject` got
+     * as `undeleted` or `queued`.
      */
     unconfirmed: string[];
 }
@@ -256,7 +264,7 @@ const defineRagSource = (rag: Rag, options: RagSourceOptions = {}): RagSourceSyn
                 report.indexed.push(object.key);
             }
 
-            if (result.undeleted.length > 0) {
+            if (result.undeleted.length > 0 || result.queued !== undefined) {
                 report.unconfirmed.push(object.key);
             }
 
@@ -264,6 +272,7 @@ const defineRagSource = (rag: Rag, options: RagSourceOptions = {}): RagSourceSyn
                 chunks: result.chunks,
                 key: object.key,
                 status: result.unchanged ? "unchanged" : "indexed",
+                ...(result.queued === undefined ? {} : { queued: result.queued }),
                 ...(result.undeleted.length === 0 ? {} : { undeleted: result.undeleted }),
             });
         });

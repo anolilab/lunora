@@ -262,15 +262,18 @@ describe("defineRag index batching", () => {
             };
             const vectors: RagVectors = {
                 deferredDelete: true,
-                deleteByIds: async (_indexName, ids, _namespace, operation, afterDelete) =>
-                    run(operation, async () => {
+                deleteByIds: async (_indexName, ids, _namespace, operation, afterDelete) => {
+                    await run(operation, async () => {
                         for (const id of ids) {
                             stored.delete(id);
                         }
 
                         events.push("vectors-deleted");
                         await afterDelete?.();
-                    }),
+                    });
+
+                    return inline ? { skipped: [] } : { deferred: true, skipped: [] };
+                },
                 getByIds: async (_indexName, ids) => ids.flatMap((id) => (stored.has(id) ? [{ id, metadata: stored.get(id)?.metadata }] : [])),
                 query: async () => {
                     return { count: 0, matches: [] };
@@ -341,6 +344,26 @@ describe("defineRag index batching", () => {
 
             expect([...stored.keys()].toSorted((left, right) => left.localeCompare(right))).toStrictEqual(["doc#0", "doc#1"]);
             expect(stored.get("doc#0")?.metadata?.["__ragChunks"]).toBe(2);
+        });
+
+        it("reports the trim as queued until the commit, and as done when nothing is deferred", async () => {
+            expect.assertions(2);
+
+            const { defer, textRag, vectors } = deferredVectors(undefined);
+            const bound = textRag(ctxFor(vectors));
+
+            await bound.index({ id: "doc", text: "a|b|c|d" });
+
+            await expect(bound.index({ id: "doc", text: "x|y|z" })).resolves.toStrictEqual({
+                chunks: 3,
+                ids: ["doc#0", "doc#1", "doc#2"],
+                unchanged: false,
+                undeleted: [],
+            });
+
+            defer();
+
+            await expect(bound.index({ id: "doc", text: "x|y" })).resolves.toMatchObject({ queued: ["doc#2"], undeleted: [] });
         });
 
         it("keeps the inline order, delete then text removal, when no token is given", async () => {

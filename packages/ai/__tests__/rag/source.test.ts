@@ -130,6 +130,23 @@ describe("defineRagSource", () => {
         expect(onObject.mock.calls.flatMap(([info]) => info.undeleted ?? [])).toStrictEqual(["a.txt#1"]);
     });
 
+    it("reports a shrunken object whose trim waits for a commit, with the queued ids", async () => {
+        expect.assertions(2);
+
+        const { rag } = fakeRag();
+        const onObject = vi.fn<(info: { queued?: ReadonlyArray<string> }) => void>();
+        const deferring: Rag = {
+            ...rag,
+            index: async (input) => {
+                return { chunks: 1, ids: [`${input.id}#0`], queued: [`${input.id}#1`], unchanged: false, undeleted: [] };
+            },
+        };
+        const report = await defineRagSource(deferring, { onObject }).sync(source({ "a.txt": "alpha" }));
+
+        expect(report.unconfirmed).toStrictEqual(["a.txt"]);
+        expect(onObject.mock.calls.flatMap(([info]) => info.queued ?? [])).toStrictEqual(["a.txt#1"]);
+    });
+
     it("prunes nothing without knownKeys, however many passes it has run", async () => {
         expect.assertions(3);
 

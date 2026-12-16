@@ -135,11 +135,15 @@ const writeRecords = async (
     notify(0);
 };
 
-/** The ids a store's delete says it left alone — see {@link RagVectorStore.deleteByIds}. */
-const skippedIds = (result: unknown): ReadonlyArray<string> => {
-    const skipped = (result as { skipped?: unknown } | null | undefined)?.skipped;
+/** What a store's delete of `ids` says it did not do, or not yet — see {@link RagVectorStore.deleteByIds}. */
+const deleteOutcome = (ids: ReadonlyArray<string>, result: unknown): Pick<IndexResult, "queued" | "undeleted"> => {
+    const { deferred, skipped } = (result ?? {}) as { deferred?: unknown; skipped?: unknown };
 
-    return Array.isArray(skipped) ? (skipped as string[]) : [];
+    if (deferred === true) {
+        return { queued: ids, undeleted: [] };
+    }
+
+    return { undeleted: Array.isArray(skipped) ? (skipped as string[]) : [] };
 };
 
 /**
@@ -788,18 +792,17 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             };
         };
 
-        /** Resolves with the ids the store left alone. */
         const deleteChunkRange = async (
             sourceId: string,
             from: number,
             to: number,
             namespace: string | undefined,
             operation?: object,
-        ): Promise<ReadonlyArray<string>> => {
+        ): Promise<Pick<IndexResult, "queued" | "undeleted">> => {
             const ids = Array.from({ length: to - from }, (_, offset) => chunkVectorId(namespace, sourceId, from + offset));
 
             if (ids.length === 0) {
-                return [];
+                return { undeleted: [] };
             }
 
             const removeText = async (): Promise<void> => {
@@ -816,10 +819,10 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
 
                 await removeText();
 
-                return skippedIds(result);
+                return deleteOutcome(ids, result);
             }
 
-            return skippedIds(await store.deleteByIds(ids, namespace, operation, removeText));
+            return deleteOutcome(ids, await store.deleteByIds(ids, namespace, operation, removeText));
         };
 
         const index = async (input: IndexInput): Promise<IndexResult> => {
@@ -957,12 +960,12 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             // them so they cannot keep matching. New chunks are already written,
             // so retrieval never observes a gap. Carries the call's token so a
             // deferred facade queues it after chunk #0 and skips it if a write failed.
-            const undeleted =
+            const trimmed =
                 previous.chunks !== undefined && previous.chunks > pieces.length
                     ? await deleteChunkRange(input.id, pieces.length, previous.chunks, effectiveNamespace, operation)
-                    : [];
+                    : { undeleted: [] };
 
-            return { chunks: pieces.length, ids, unchanged: false, undeleted };
+            return { chunks: pieces.length, ids, unchanged: false, ...trimmed };
         };
 
         const remove = async (input: RemoveInput): Promise<RemoveResult> => {
@@ -979,13 +982,15 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             // itself to clean up.
             // Chunk #0 goes last, and only once the others are gone: it holds the
             // count a repeated `remove()` needs to find them.
-            const trailing = await deleteChunkRange(input.id, 1, totalChunks, effectiveNamespace);
+            const { undeleted: trailing } = await deleteChunkRange(input.id, 1, totalChunks, effectiveNamespace);
 
             if (trailing.length > 0) {
                 return { found: previous.found, undeleted: [chunkVectorId(effectiveNamespace, input.id, 0), ...trailing] };
             }
 
-            return { found: previous.found, undeleted: await deleteChunkRange(input.id, 0, 1, effectiveNamespace) };
+            const { undeleted } = await deleteChunkRange(input.id, 0, 1, effectiveNamespace);
+
+            return { found: previous.found, undeleted };
         };
 
         /** Fetch chunk texts by vector id — from the text store or from vector metadata. */

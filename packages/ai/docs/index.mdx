@@ -819,9 +819,25 @@ A key whose removal could not be confirmed (see `remove` above) is in
 `unconfirmed` instead of `pruned`: keep it in `knownKeys` so the next pass tries
 again, and drop it if it is still there once recent writes have settled.
 
-A key in both `indexed` and `unconfirmed` shrank and left stale chunks behind. The
-next pass finds it unchanged and does not retry, so delete the ids that `onObject`
-receives as `undeleted` with `ctx.vectors.deleteByIds`.
+A key in both `indexed` and `unconfirmed` shrank, and its stale chunks may still be
+there. The next pass finds it unchanged and does not retry, so delete them yourself,
+once recent writes have settled. `onObject` receives their ids as `undeleted`, or as
+`queued` when the sync runs inside a mutation and the delete waits for its commit.
+Pass the namespace the chunks were written to. With `embeddingModelVersion` set that is
+`<version>::<namespace>`, or only the version without a namespace:
+
+```ts
+const stale: string[] = [];
+const ingest = defineRagSource(docs(ctx), {
+    namespace: ctx.shardKey,
+    onObject: ({ queued = [], undeleted = [] }) => stale.push(...queued, ...undeleted),
+});
+
+// Later, with the stale ids you stored. The index name is the one given to `defineRag`.
+const { skipped } = await ctx.vectors.deleteByIds("docs", stale, `bge-large-v1.5::${ctx.shardKey}`);
+```
+
+Ids in `skipped` were not readable in that namespace: already gone, or not served yet.
 
 It is explicit because nothing else can hold that set honestly: the shape above
 builds the source per request, from a per-request `docs(ctx)`, so a set

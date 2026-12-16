@@ -83,7 +83,7 @@ export interface RagVectorUpsertInput {
 export interface RagVectors {
     /** Set by a facade whose `deleteByIds` honours `operation` and `afterDelete`; see `RagVectorStoreCapabilities.deferredDelete`. */
     deferredDelete?: boolean;
-    /** May resolve `{ skipped }`, the ids it left alone; see `RagVectorStore.deleteByIds`. */
+    /** May resolve `{ skipped }`, the ids it left alone, or `{ deferred: true }`; see `RagVectorStore.deleteByIds`. */
     deleteByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string, operation?: object, afterDelete?: () => Promise<void>) => Promise<unknown>;
     getByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string) => Promise<ReadonlyArray<RagVectorRecord>>;
     query: (indexName: string, input: RagVectorQueryInput) => Promise<RagVectorMatches>;
@@ -647,6 +647,12 @@ export interface IndexResult {
     ids: ReadonlyArray<string>;
 
     /**
+     * Stale trailing chunk ids whose delete waits for the open transaction to
+     * commit, so this call cannot say whether it worked. Absent otherwise.
+     */
+    queued?: ReadonlyArray<string>;
+
+    /**
      * True when the source's identity hash — its `text`, `metadata` and
      * `importance` together — matched the previously indexed one, so
      * chunking/embedding/upserts were skipped entirely (a no-op re-sync).
@@ -658,7 +664,7 @@ export interface IndexResult {
     /**
      * Stale trailing chunk ids a shrinking re-index could not delete, because the
      * store could not read them back in this namespace. Empty when there was
-     * nothing to trim, and when the delete is still queued behind a commit.
+     * nothing to trim, and when the delete is still `queued`.
      */
     undeleted: ReadonlyArray<string>;
 }
