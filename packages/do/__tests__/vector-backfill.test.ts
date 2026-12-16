@@ -99,6 +99,7 @@ const memoryVectors = (): RowVectorsLike & VectorSearchLike & { store: Map<strin
     };
 
     return {
+        deleteBareIds: async () => {},
         deleteByIds: async () => {
             return { skipped: [] };
         },

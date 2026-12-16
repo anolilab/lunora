@@ -1877,6 +1877,7 @@ interface QueryInput<TInput = unknown> {
 
 ```ts
 interface RowVectorsLike {
+    deleteBareIds: (indexName: string, ids: ReadonlyArray<string>) => Promise<void>;
     deleteRowVectors: (indexName: string, ids: ReadonlyArray<string>) => Promise<void>;
     upsertMany: (indexName: string, inputs: ReadonlyArray<VectorUpsertInputLike>) => Promise<void>;
     upsertNow: VectorSearchLike["upsertNow"];

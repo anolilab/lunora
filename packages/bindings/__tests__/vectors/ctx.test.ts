@@ -669,6 +669,7 @@ const fakeVectorSearch = (): RowVectorsLike & VectorSearchLike & { deletes: [str
     const deletes: [string, ReadonlyArray<string>][] = [];
 
     return {
+        deleteBareIds: async () => {},
         deleteByIds: vi.fn<VectorSearchLike["deleteByIds"]>(async () => {
             return { skipped: [] };
         }),
@@ -746,6 +747,19 @@ describe("row-driven deletes on a sharded index", () => {
         await expect(backfill("docs", page("text"))).resolves.toStrictEqual([]);
         expect(vi.mocked(index.deleteByIds).mock.calls).toStrictEqual([[["bare", "unscoped"]]]);
         expect(vi.mocked(index.upsert).mock.calls.flatMap(([vectors]) => vectors.map((vector) => vector.id))).toStrictEqual(ids.map((id) => inA(id)));
+    });
+
+    it("fails the page when the vectors under bare ids cannot be removed, so the backfill retries it", async () => {
+        expect.assertions(2);
+
+        const { index, rows } = pendingIndex();
+
+        vi.mocked(index.getByIds).mockRejectedValueOnce(new Error("vectorize unreachable"));
+
+        const page = createVectorBackfillSync({ namespace: "tenant-a", schema, vectors: rows })("docs", [{ doc: { body: "hi" }, id: "bare" }]);
+
+        await expect(page).rejects.toThrow("vectorize unreachable");
+        expect(index.upsert).not.toHaveBeenCalled();
     });
 
     it("refuses a row id that leaves no room for the shard, and fails only that row in a backfill", async () => {

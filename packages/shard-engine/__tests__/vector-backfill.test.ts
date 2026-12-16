@@ -64,6 +64,7 @@ const memoryVectors = (): MemoryVectors => {
     const store = new Map<string, string>();
     const vectors: MemoryVectors = {
         batchCalls: 0,
+        deleteBareIds: async () => {},
         deleteByIds: async () => {
             return { skipped: [] };
         },

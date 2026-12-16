@@ -26,6 +26,7 @@ const fakeVectorSearch = (): RowVectorsLike & VectorSearchLike & { deletes: [str
     const deletes: [string, ReadonlyArray<string>][] = [];
 
     return {
+        deleteBareIds: async () => {},
         deleteByIds: vi.fn<VectorSearchLike["deleteByIds"]>(async () => {
             return { skipped: [] };
         }),

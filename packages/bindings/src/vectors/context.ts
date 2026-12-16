@@ -446,9 +446,11 @@ const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVect
 
 /** The writes the sync hook and the backfill make for rows this shard owns. */
 interface RowVectorsLike {
+    /** Removes what these rows stored before their ids carried the shard. The backfill runs it before it writes them. */
+    deleteBareIds: (indexName: string, ids: ReadonlyArray<string>) => Promise<void>;
     /** Unlike `deleteByIds`, also deletes an id that cannot be read back. */
     deleteRowVectors: (indexName: string, ids: ReadonlyArray<string>) => Promise<void>;
-    /** The backfill's batch write. Also removes what these rows stored before their ids carried the shard. */
+    /** The backfill's batch write. */
     upsertMany: (indexName: string, inputs: ReadonlyArray<VectorUpsertInputLike>) => Promise<void>;
     upsertNow: VectorSearchLike["upsertNow"];
 }
@@ -467,7 +469,13 @@ const createRowVectors = (lunora: LunoraVectors, options?: Pick<CreateContextVec
      * have stored the same bare id, so only a record read back is deleted: as this shard's, or with no namespace,
      * which predates sharding.
      */
-    const deleteBareIds = async (indexName: string, ids: ReadonlyArray<string>, namespace: string): Promise<void> => {
+    const deleteBareIds = async (indexName: string, ids: ReadonlyArray<string>): Promise<void> => {
+        const namespace = resolveNamespace(indexName, undefined);
+
+        if (namespace === undefined) {
+            return;
+        }
+
         const records = await lunora.getByIds(indexName, ids);
         const owned = records.filter((record) => record.namespace === undefined || record.namespace === namespace).map((record) => record.id);
 
@@ -477,6 +485,7 @@ const createRowVectors = (lunora: LunoraVectors, options?: Pick<CreateContextVec
     };
 
     return {
+        deleteBareIds,
         deleteRowVectors: async (indexName: string, ids: ReadonlyArray<string>): Promise<void> => {
             const resolved = resolveNamespace(indexName, undefined);
 
@@ -498,20 +507,9 @@ const createRowVectors = (lunora: LunoraVectors, options?: Pick<CreateContextVec
                 await lunora.deleteByIds(indexName, stored);
             }
 
-            await deleteBareIds(indexName, ids, resolved);
+            await deleteBareIds(indexName, ids);
         },
         upsertMany: async (indexName: string, inputs: ReadonlyArray<VectorUpsertInputLike>): Promise<void> => {
-            const resolved = resolveNamespace(indexName, undefined);
-
-            // Before the write, so a refused batch, which is then written row by row, has had it too.
-            if (resolved !== undefined) {
-                await deleteBareIds(
-                    indexName,
-                    inputs.map((input) => input.id),
-                    resolved,
-                );
-            }
-
             await lunora.upsertMany(indexName, await withStoredIds(storedIdsFor, indexName, inputs));
         },
         upsertNow: createContextVectors(lunora, options).upsertNow,
@@ -1017,6 +1015,13 @@ const writeIndex = async (
     });
 
     for (const batch of chunk(inputs, MAX_BATCH)) {
+        // Outside the `try`: the row by row fallback would hide its failure, and the page would pass with the old vectors left.
+        // eslint-disable-next-line no-await-in-loop -- one batch call per index at a time keeps the subrequest count flat
+        await vectors.deleteBareIds(
+            name,
+            batch.map((input) => input.id),
+        );
+
         try {
             // eslint-disable-next-line no-await-in-loop -- one batch call per index at a time keeps the subrequest count flat
             await vectors.upsertMany(name, batch);
