@@ -1414,10 +1414,13 @@ export default catalog;
                 "",
                 "export const viaAlias = defineListener(signedUp, { handler: () => undefined });",
                 "export const viaDestructure = defineListener(renamed, { handler: () => undefined });",
+                "export const viaParentheses = defineListener((events).userSignedUp, { handler: () => undefined });",
             ),
         );
 
-        expect(generate(workdir).shard).toContain('{"userSignedUp":["aliased:viaAlias","aliased:viaDestructure","welcome:auditSignUp","welcome:sendWelcome"]}');
+        expect(generate(workdir).shard).toContain(
+            '{"userSignedUp":["aliased:viaAlias","aliased:viaDestructure","aliased:viaParentheses","welcome:auditSignUp","welcome:sendWelcome"]}',
+        );
     }, 300_000);
 
     it("refuses a listener read through an untraced object when the checker cannot type defineListener", () => {

@@ -348,10 +348,10 @@ const listenerCatalogOf = (argument: Node | undefined): Node | undefined => {
     if (Node.isBindingElement(source)) {
         const declaration = source.getParent().getParent();
 
-        return Node.isVariableDeclaration(declaration) ? declaration.getInitializer() : undefined;
+        return Node.isVariableDeclaration(declaration) ? unwrapExpression(declaration.getInitializer()) : undefined;
     }
 
-    return source?.getExpression();
+    return unwrapExpression(source?.getExpression());
 };
 
 /** The declaration of the catalog a listener's event argument is read from, through an imported alias. */
