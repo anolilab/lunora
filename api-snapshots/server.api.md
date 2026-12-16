@@ -3427,12 +3427,14 @@ type TypedForbid<DM, REL extends Record<keyof DM, object>, Identity = Record<str
 ### `TypedForbidInput` (type)
 
 ```ts
-type TypedForbidInput<DM, REL extends Record<keyof DM, object>, T extends keyof DM, Context = unknown, Identity = Record<string, unknown>> = (TypedDefinePolicyInput<DM, REL, T, Context, Identity> & {
+type TypedForbidInput<DM, REL extends Record<keyof DM, object>, T extends keyof DM, Context = unknown, Identity = Record<string, unknown>> = {
     on: "read";
-}) | {
+    table: T;
+    when: (context: PolicyContext<Context, Identity>) => ForbidWhere<WhereOf<DM, REL, T>> | boolean | undefined;
+} | {
     on: Exclude<PolicyOperation, "read">;
     table: T;
-    when: (context: PolicyContext<Context, Identity>) => Where<DM[T]> | boolean | undefined;
+    when: (context: PolicyContext<Context, Identity>) => ForbidWhere<Where<DM[T]>> | boolean | undefined;
 };
 ```
 
@@ -7093,6 +7095,14 @@ interface FacadeInsertOptions {
 }
 ```
 
+### `ForbidWhere` (type)
+
+```ts
+type ForbidWhere<W> = {
+    [K in keyof W]: K extends "AND" | "OR" ? W[K] extends ReadonlyArray<infer Branch> | undefined ? ForbidWhere<Branch>[] | undefined : W[K] : K extends "NOT" ? ForbidWhere<NonNullable<W[K]>> | undefined : WithoutEmptyBag<W[K]>;
+};
+```
+
 ### `FunctionHandle` (interface)
 
 ```ts
@@ -7400,6 +7410,14 @@ type NestedSelectArgument<WK> = WK extends {
 type NestedWithArgument<WK> = WK extends {
     with: infer NW;
 } ? NW : {};
+```
+
+### `NonEmpty` (type)
+
+```ts
+type NonEmpty<O> = {
+    [K in keyof O]-?: O & Required<Pick<O, K>>;
+}[keyof O];
 ```
 
 ### `NumberFieldOperator` (type)
@@ -8188,6 +8206,12 @@ interface UpsertResult {
 
 ```ts
 type UpsertTarget = ReadonlyArray<string> | string;
+```
+
+### `WithoutEmptyBag` (type)
+
+```ts
+type WithoutEmptyBag<M> = M extends object ? (Record<string, never> extends M ? NonEmpty<M> : M) : M;
 ```
 
 ### `WorkflowCreateBatchError` (interface)

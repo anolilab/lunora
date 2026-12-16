@@ -17,6 +17,27 @@
 
 import type { Where, WhereOf } from "../data-model";
 
+/** An all-optional object type with at least one of its keys set. */
+type NonEmpty<O> = { [K in keyof O]-?: O & Required<Pick<O, K>> }[keyof O];
+
+/** `M` with an all-optional object member (an operator bag, a relation node) required to set a key. */
+type WithoutEmptyBag<M> = M extends object ? (Record<string, never> extends M ? NonEmpty<M> : M) : M;
+
+/**
+ * A forbid's `where`: `W` with no field compared with `{}`. The runtime refuses that comparison
+ * with `BAD_REQUEST` (SQL reads `{}` as a value, the row check as an empty bag of operators), so a
+ * type-checked forbid would otherwise fail every request that reaches it.
+ */
+type ForbidWhere<W> = {
+    [K in keyof W]: K extends "AND" | "OR"
+        ? W[K] extends ReadonlyArray<infer Branch> | undefined
+            ? ForbidWhere<Branch>[] | undefined
+            : W[K]
+        : K extends "NOT"
+          ? ForbidWhere<NonNullable<W[K]>> | undefined
+          : WithoutEmptyBag<W[K]>;
+};
+
 /** Structural mirror of `@lunora/do`'s `WhereInput`. */
 export interface WhereInput {
     [field: string]: unknown;
@@ -90,11 +111,15 @@ export interface TypedDefinePolicyInput<DM, REL extends Record<keyof DM, object>
  * type-checking a predicate that throws `RELATION_PREDICATE_UNSUPPORTED` when it runs.
  */
 export type TypedForbidInput<DM, REL extends Record<keyof DM, object>, T extends keyof DM, Context = unknown, Identity = Record<string, unknown>> =
-    | (TypedDefinePolicyInput<DM, REL, T, Context, Identity> & { on: "read" })
+    | {
+          on: "read";
+          table: T;
+          when: (context: PolicyContext<Context, Identity>) => ForbidWhere<WhereOf<DM, REL, T>> | boolean | undefined;
+      }
     | {
           on: Exclude<PolicyOperation, "read">;
           table: T;
-          when: (context: PolicyContext<Context, Identity>) => Where<DM[T]> | boolean | undefined;
+          when: (context: PolicyContext<Context, Identity>) => ForbidWhere<Where<DM[T]>> | boolean | undefined;
       };
 
 /** See {@link TypedForbidInput}. */
