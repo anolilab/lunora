@@ -8,6 +8,7 @@ import {
     clearDevServerState,
     createDiscoveryCache,
     describeDevEnvCheck,
+    describeRemoteDataSession,
     detectAgentRules,
     detectAiAgent,
     DEV_BINDINGS_FILE,
@@ -118,7 +119,7 @@ const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUr
     }
 
     if (plan.remoteData !== undefined) {
-        logger.warn(`  ➜  Data:       LIVE from ${plan.remoteData.environment} (${plan.remoteData.origin}), read-only — mutations are refused`);
+        logger.warn(`  ➜  Data:       ${describeRemoteDataSession(plan.remoteData)}`);
     }
 
     if (plan.remote.enabled) {
