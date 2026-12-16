@@ -2602,6 +2602,31 @@ importers:
         specifier: catalog:cloudflare
         version: 4.169.1(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@types/node@26.6.11)(vitest@5.1.2)
 
+  examples/live-query-bench:
+    dependencies:
+      lunorash:
+        specifier: workspace:*
+        version: link:../../packages/lunora
+      ws:
+        specifier: catalog:tooling
+        version: 8.23.1
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: catalog:cloudflare
+        version: 5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd)
+      '@types/node':
+        specifier: catalog:types
+        version: 26.6.11
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vite:
+        specifier: catalog:vite
+        version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)
+      wrangler:
+        specifier: catalog:cloudflare
+        version: 4.169.1(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@types/node@26.6.11)(vitest@5.1.2)
+
   examples/notify-demo:
     dependencies:
       '@lunora/notify':
@@ -20359,6 +20384,7 @@ packages:
   html-minifier-next@9.1.2:
     resolution: {integrity: sha512-51a1Thb6AiyDf4Bj0ulPFk0IEsTnKAr5wuTxM5K6KOVl8cEiL1BNTQzw8sXwA1CbIkL6rMIOa9AtwA/LjAnKaA==}
     engines: {node: '>=22.13'}
+    deprecated: Continued as html-minifier; see https://meiert.com/blog/html-minifier-next-to-html-minifier/
     hasBin: true
     peerDependencies:
       '@swc/core': ^1.15.7

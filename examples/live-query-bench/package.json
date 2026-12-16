@@ -1,0 +1,39 @@
+{
+    "name": "@lunora-example/live-query-bench",
+    "version": "0.0.0",
+    "private": true,
+    "license": "Apache-2.0",
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#lunora/*": "./lunora/*"
+    },
+    "scripts": {
+        "codegen": "node node_modules/lunorash/dist/bin.mjs codegen",
+        "dev": "node node_modules/lunorash/dist/bin.mjs dev",
+        "typecheck": "tsc --noEmit",
+        "bench": "node bench/leaderboard.mjs",
+        "bench:sweep": "node bench/sweep.mjs",
+        "bench:cursors": "node bench/cursors.mjs",
+        "bench:mutation-cost": "node bench/mutation-cost.mjs",
+        "bench:order": "node bench/order-check.mjs",
+        "bench:cross-key": "node bench/cross-key-order.mjs",
+        "draw:adapter": "node bench/kyber-draw/adapter.mjs",
+        "draw:page": "vite --config bench/kyber-draw/vite.config.mjs",
+        "draw:scene": "node bench/kyber-draw/scene.mjs"
+    },
+    "dependencies": {
+        "lunorash": "workspace:*",
+        "ws": "catalog:tooling"
+    },
+    "devDependencies": {
+        "@cloudflare/workers-types": "catalog:cloudflare",
+        "@types/node": "catalog:types",
+        "typescript": "catalog:tsc",
+        "vite": "catalog:vite",
+        "wrangler": "catalog:cloudflare"
+    },
+    "engines": {
+        "node": "^22.15.0 || >=24.11.0"
+    }
+}
