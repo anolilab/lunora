@@ -253,6 +253,27 @@ describe("shardDO --remote-data", () => {
         expect(info.mock.calls.flat().join("\n")).toMatch(/remote-data staging: messages:list read deployed rows/u);
     });
 
+    it("files each dispatch in the request log under the environment and the changelog seq it read at", async () => {
+        expect.assertions(2);
+
+        vi.spyOn(console, "info").mockImplementation(() => {});
+
+        const shard = mirror("tenant-7");
+
+        await shard.fetch(rpc("messages:list"));
+        await shard.fetch(rpc("messages:notify"));
+
+        const response = await shard.fetch(rpc(ADMIN_FUNCTIONS.getRequestLog, {}, LOCAL_ADMIN_TOKEN));
+        const { result } = await response.json<{ result: { entries: { dataSource?: unknown; functionPath: string }[] } }>();
+        const logged = result.entries.filter((entry) => !entry.functionPath.startsWith("__lunora_admin__"));
+
+        expect(logged.map((entry) => entry.functionPath).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["messages:list", "messages:notify"]);
+        expect(logged.map((entry) => entry.dataSource)).toStrictEqual([
+            { changelogSeq: 2, environment: "staging" },
+            { changelogSeq: 2, environment: "staging" },
+        ]);
+    });
+
     it("follows the default shard as __root__", async () => {
         expect.assertions(1);
 
