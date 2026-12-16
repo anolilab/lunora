@@ -417,7 +417,7 @@ export default defineSchema({
         expect(exports.map((request) => (JSON.parse(request.body) as { tables?: string[] }).tables)).toStrictEqual([["users", "messages"]]);
     });
 
-    it("leaves out plural and compound credential names at any depth, but not a count of tokens", async () => {
+    it("leaves out plural and compound credential and header names at any depth, but not a count of tokens", async () => {
         expect.assertions(1);
 
         link(cwd, { workerUrl: DEPLOYED });
@@ -427,6 +427,9 @@ export default defineSchema({
             { columns: ["name", "apiKeys: v.array(v.string())"], name: "integrations" },
             { columns: ["settings: v.object({ privateKeys: v.array(v.string()) })"], name: "wallets" },
             { columns: ["config: v.object({ access_key: v.string() })"], name: "buckets" },
+            { columns: ["url", "requestHeaders: v.record(v.string(), v.string())"], name: "webhooks" },
+            { columns: ["url", "authHeader: v.string()"], name: "callbacks" },
+            { columns: ["proxyAuthorization: v.string()"], name: "proxies" },
             { columns: ["text", "inputTokens: v.optional(v.number())", "pushTokens: v.union(v.null(), v.number())"], name: "messages" },
         ]);
 

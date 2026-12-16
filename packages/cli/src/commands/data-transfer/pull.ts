@@ -68,10 +68,7 @@ const AUTH_TABLES: ReadonlySet<string> = new Set([
 ]);
 
 /** Parts of a column name, lowercased without `_` or `-`, that mark a credential whatever the table is called (`apiKeys`). */
-const CREDENTIAL_STEMS: ReadonlyArray<string> = ["accesskey", "apikey", "bearer", "credential", "passwd", "password", "privatekey", "secret"];
-
-/** Field names whose value is a set of HTTP headers or one of them, where a bearer token travels. */
-const HEADER_FIELDS: ReadonlySet<string> = new Set(["authorization", "headers"]);
+const CREDENTIAL_STEMS: ReadonlyArray<string> = ["accesskey", "apikey", "authorization", "bearer", "credential", "passwd", "password", "privatekey", "secret"];
 
 /** The slice of codegen's `ValidatorIR` that says what a field nests and whether it was declared sensitive. */
 interface FieldValidator {
@@ -100,7 +97,9 @@ const isCredentialField = (field: string, validator: FieldValidator): boolean =>
     const name = field.toLowerCase().replaceAll(/[-_]/gu, "");
 
     return (
-        HEADER_FIELDS.has(name) ||
+        // A set of HTTP headers or one of them (`requestHeaders`, `authHeader`), where a bearer token travels.
+        name.endsWith("header") ||
+        name.endsWith("headers") ||
         CREDENTIAL_STEMS.some((stem) => name.includes(stem)) ||
         ((name.endsWith("token") || name.endsWith("tokens")) && !isCount(validator))
     );
