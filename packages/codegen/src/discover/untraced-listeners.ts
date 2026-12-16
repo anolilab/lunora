@@ -28,7 +28,7 @@ const findingFor = (entry: FunctionIR, event: string): Finding => {
         detail: `\`${where}\` listens to "${event}" through an argument codegen could not trace to lunora/events.ts, so its payload is masked in job views and validated without a compiled parser.`,
         facing: "INTERNAL",
         level: "WARN",
-        metadata: { event, exportName: entry.exportName, filePath: entry.filePath },
+        metadata: { event, exportName: entry.exportName, file: `lunora/${entry.filePath}.ts`, filePath: entry.filePath },
         name: "listener_event_untraced",
         remediation: `Pass \`${catalogAccessOf(event)}\` (the default export of lunora/events.ts) to defineListener, or a \`const\` that holds it, so codegen can read the event's validator: where the catalog entry is statically readable, it then compiles the payload's parser and masks only its \`v.sensitive\` fields.`,
         title: "Listener event is not traced to the event catalog",

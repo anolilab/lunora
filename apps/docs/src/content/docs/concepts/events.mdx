@@ -61,7 +61,8 @@ use of it reads one member as a function argument or a `const`'s value, or
 destructures it or copies it into another `const` held to the same rule. A
 write, a `delete`, a method call (which may change it through `this`), passing
 the object itself to a function such as `Object.assign`, or an export stops the
-tracing. An event reached another way, such as a function's parameter or result,
+tracing, and so does a getter or a `__proto__` member, since reading one can run
+code. An event reached another way, such as a function's parameter or result,
 is still wired, but its payload is masked in job views as a whole and validated
 without a compiled parser, and codegen warns `listener_event_untraced`.
 

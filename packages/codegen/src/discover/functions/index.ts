@@ -180,8 +180,27 @@ const isUnchangedBinding = (binding: VariableDeclaration, depth = 0): boolean =>
     });
 };
 
-/** Whether no code can change `literal`: a `const` holds it under the rule of {@link isUnchangedBinding}, or it is read where it is written. */
+/** Whether reading a member of `literal` can run code: a getter, or a `__proto__` that may supply one, can write to the literal on any read. */
+const mayRunOnRead = (literal: ObjectLiteralExpression): boolean =>
+    literal
+        .getProperties()
+        .some(
+            (member) =>
+                Node.isGetAccessorDeclaration(member) ||
+                (Node.isPropertyAssignment(member) &&
+                    !Node.isComputedPropertyName(member.getNameNode()) &&
+                    staticPropertyName(member.getNameNode()) === "__proto__"),
+        );
+
+/**
+ * Whether no code can change `literal`: it has no member whose read runs code (see {@link mayRunOnRead}), and a `const`
+ * holds it under the rule of {@link isUnchangedBinding}, or it is read where it is written.
+ */
 const isUnchangedLiteral = (literal: ObjectLiteralExpression): boolean => {
+    if (mayRunOnRead(literal)) {
+        return false;
+    }
+
     const outer = outermostValueWrapper(literal);
     const holder = outer.getParent();
 
