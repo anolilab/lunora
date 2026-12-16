@@ -1,3 +1,8 @@
+## @lunora/runtime [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.314...@lunora/runtime@1.0.0-alpha.315) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
 ## @lunora/runtime [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.313...@lunora/runtime@1.0.0-alpha.314) (2026-12-16)
 
 - feat: explain an RLS decision from Studio, MCP and the CLI (#1895)

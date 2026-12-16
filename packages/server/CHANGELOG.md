@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.301](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.300...@lunora/server@1.0.0-alpha.301) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
 ## @lunora/server [1.0.0-alpha.300](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.299...@lunora/server@1.0.0-alpha.300) (2026-12-16)
 
 - feat(server): add forbid() policies and nudge towards rls("required") (#1901)

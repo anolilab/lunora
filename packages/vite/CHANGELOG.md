@@ -1,3 +1,7 @@
+## @lunora/vite [1.0.0-alpha.440](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.439...@lunora/vite@1.0.0-alpha.440) (2026-12-16)
+
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
 ## @lunora/vite [1.0.0-alpha.439](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.438...@lunora/vite@1.0.0-alpha.439) (2026-12-16)
 
 - fix(config): harden dev-vars scaffolding against pipes, links and stale state (#1914)

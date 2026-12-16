@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.492](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.491...@lunora/config@1.0.0-alpha.492) (2026-12-16)
+
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
 ## @lunora/config [1.0.0-alpha.491](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.490...@lunora/config@1.0.0-alpha.491) (2026-12-16)
 
 - feat(cli)!: app secrets in the gate, `doctor --strict` replaces `env doctor`, `alchemy init` (#1881)

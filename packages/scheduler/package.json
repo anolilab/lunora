@@ -1,6 +1,6 @@
 {
     "name": "@lunora/scheduler",
-    "version": "1.0.0-alpha.180",
+    "version": "1.0.0-alpha.181",
     "description": "Scheduling for Lunora: runAfter / runAt and Cron Triggers via SchedulerDO",
     "keywords": [
         "cloudflare",
@@ -64,8 +64,8 @@
     },
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/platform": "^1.0.0-alpha.81",
-        "@lunora/wire": "^1.0.0-alpha.8",
+        "@lunora/platform": "^1.0.0-alpha.88",
+        "@lunora/wire": "^1.0.0-alpha.9",
         "@visulima/cron-parser": "catalog:tooling"
     },
     "devDependencies": {

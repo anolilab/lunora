@@ -1,6 +1,6 @@
 {
     "name": "@lunora/client",
-    "version": "1.0.0-alpha.313",
+    "version": "1.0.0-alpha.314",
     "description": "Lunora browser SDK: WebSocket transport, optimistic updates, and an offline mutation queue",
     "keywords": [
         "cloudflare",
@@ -88,7 +88,7 @@
     },
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/wire": "^1.0.0-alpha.8",
+        "@lunora/wire": "^1.0.0-alpha.9",
         "@visulima/storage-client": "catalog:storage"
     },
     "devDependencies": {
@@ -96,7 +96,7 @@
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@codspeed/vitest-plugin": "catalog:test",
         "@lunora/do": "^1.0.0-alpha.312",
-        "@lunora/runtime": "^1.0.0-alpha.312",
+        "@lunora/runtime": "^1.0.0-alpha.315",
         "@lunora/shard-engine": "^1.0.0-alpha.223",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",

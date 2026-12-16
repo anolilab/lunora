@@ -1,3 +1,8 @@
+## @lunora/advisor [1.0.0-alpha.304](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.303...@lunora/advisor@1.0.0-alpha.304) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
 ## @lunora/advisor [1.0.0-alpha.303](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.302...@lunora/advisor@1.0.0-alpha.303) (2026-12-16)
 
 - feat(server): add forbid() policies and nudge towards rls("required") (#1901)

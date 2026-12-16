@@ -3686,7 +3686,7 @@ importers:
         specifier: workspace:*
         version: link:../seed
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.9
         version: link:../wire
       '@visulima/cerebro':
         specifier: catalog:cli
@@ -3813,7 +3813,7 @@ importers:
         specifier: workspace:*
         version: link:../errors
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.8
+        specifier: ^1.0.0-alpha.9
         version: link:../wire
       '@visulima/storage-client':
         specifier: catalog:storage
@@ -5574,7 +5574,7 @@ importers:
         specifier: workspace:*
         version: link:../platform
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.8
+        specifier: ^1.0.0-alpha.9
         version: link:../wire
       '@noble/hashes':
         specifier: catalog:storage
@@ -5698,7 +5698,7 @@ importers:
         specifier: workspace:*
         version: link:../runtime
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.8
+        specifier: ^1.0.0-alpha.9
         version: link:../wire
       '@visulima/cron-parser':
         specifier: catalog:tooling
@@ -5827,7 +5827,7 @@ importers:
         specifier: workspace:*
         version: link:../values
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.8
+        specifier: ^1.0.0-alpha.9
         version: link:../wire
       drizzle-orm:
         specifier: catalog:drizzle
@@ -6341,7 +6341,7 @@ importers:
         specifier: workspace:*
         version: link:../server
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.9
         version: link:../wire
       '@playwright/test':
         specifier: ^1.61.1
@@ -20359,6 +20359,7 @@ packages:
   html-minifier-next@9.1.2:
     resolution: {integrity: sha512-51a1Thb6AiyDf4Bj0ulPFk0IEsTnKAr5wuTxM5K6KOVl8cEiL1BNTQzw8sXwA1CbIkL6rMIOa9AtwA/LjAnKaA==}
     engines: {node: '>=22.13'}
+    deprecated: Continued as html-minifier; see https://meiert.com/blog/html-minifier-next-to-html-minifier/
     hasBin: true
     peerDependencies:
       '@swc/core': ^1.15.7

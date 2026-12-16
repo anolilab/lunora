@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.470](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.469...@lunora/codegen@1.0.0-alpha.470) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
 ## @lunora/codegen [1.0.0-alpha.469](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.468...@lunora/codegen@1.0.0-alpha.469) (2026-12-16)
 
 - feat(server): add forbid() policies and nudge towards rls("required") (#1901)
