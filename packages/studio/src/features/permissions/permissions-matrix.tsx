@@ -308,7 +308,8 @@ export const PermissionsMatrix = ({ onExplain, onProbe }: PermissionsMatrixProps
                                                             className="justify-start px-0 text-[11px]"
                                                             data-testid={`pm-explain-${row.table}-${operation}`}
                                                             onClick={() => {
-                                                                onExplain(row.table, operation, cell.path ?? "");
+                                                                // A refusal-only cell has no grant to seed from, so its forbid's procedure is explained.
+                                                                onExplain(row.table, operation, cell.path ?? cell.forbid?.path ?? "");
                                                             }}
                                                             size="xs"
                                                             type="button"

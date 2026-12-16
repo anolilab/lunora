@@ -114,6 +114,30 @@ describe("permissionsMatrix", () => {
         expect(probes).toStrictEqual(["documents:listDocuments", "moderation:hideFlagged"]);
     });
 
+    it("seeds Explain on a refusal-only cell from the forbid's procedure", async () => {
+        expect.assertions(1);
+
+        const explained: string[] = [];
+        const forbidOnly: RlsPoliciesResult = {
+            policies: [{ effect: "forbid", file: "moderation", on: "read", procedure: "hideFlagged", table: "documents" }],
+            roles: [],
+        };
+
+        render(
+            <LunoraProvider client={createMatrixClient(forbidOnly).asClient}>
+                <PermissionsMatrix
+                    onExplain={(_table, _operation, functionPath) => {
+                        explained.push(functionPath);
+                    }}
+                />
+            </LunoraProvider>,
+        );
+
+        fireEvent.click(await screen.findByTestId("pm-explain-documents-read"));
+
+        expect(explained).toStrictEqual(["moderation:hideFlagged"]);
+    });
+
     it("marks an uncovered table flagged by the advisor", async () => {
         expect.assertions(2);
 
