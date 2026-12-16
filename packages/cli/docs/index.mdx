@@ -1935,14 +1935,18 @@ local worker as `lunora import --mode replace`. That decides what you get:
   anywhere else.
 - **Production is read only when you name it.** `--from` has no default. It
   resolves the worker from the `lunora link` record for that environment (or
-  `--url`), and refuses the worker of a production link under any other name.
+  `--url`; an empty one, or one carrying credentials, a query or a fragment, is
+  refused), and refuses the worker of a production link under any other name.
   `.lunora/project.json` holds one link, so once it points at another
   environment that check has nothing to compare against.
 - **Schema tables only.** KV and file storage are left out (`lunora dev --remote`
   reads them live), and so are the auth tables, which hold password hashes. With
   no `--tables`, `pull` asks the deployed worker for the tables your local
   `schema.ts` declares (it refuses when the `lunora()` plugin's `schemaDir` is
-  computed in the Vite config, since it cannot tell which `schema.ts` that is), minus better-auth's credential tables (`account`,
+  computed or overridden by a later spread in the Vite config, when two `lunora()`
+  calls name different directories, or when the config loads `@lunora/vite`
+  through `require`, `import()` or a default import, since it cannot tell which
+  `schema.ts` that is), minus better-auth's credential tables (`account`,
   `session`, `verification`, `twoFactor`, `passkey`, `apikey`, `jwks`, …), its
   `user` table (replacing it would delete your local identities and leave their
   accounts and sessions behind), the organization plugin's `member`, `teamMember`
@@ -1958,7 +1962,8 @@ local worker as `lunora import --mode replace`. That decides what you get:
   one with `--tables` to copy it anyway. A snapshot that holds rows of any table
   or section `pull` did not ask for is refused before anything is written.
 - **Each pulled table ends up holding exactly the snapshot's rows**; a table with
-  no rows in the snapshot is emptied when the deployed worker has it. One its
+  no rows in the snapshot is emptied when the deployed worker has it and could
+  read it (a `.global()` table needs the worker's global export). One its
   schema lacks (a table not deployed yet), or any table with no rows when the
   worker is too old to say which tables it has, keeps its local rows, and
   `pull` names it. Run `lunora reset` first to clear the
@@ -1980,7 +1985,9 @@ local worker as `lunora import --mode replace`. That decides what you get:
   to the generated config), a Cloudflare plugin given a
   `config` customizer (it can change the bindings after the file is read) or
   whose root a later Vite plugin moved after it read its config, a
-  `vite dev` whose wrangler config changed while it started, a
+  `vite dev` whose wrangler config changed while it started, a `lunora dev`
+  whose wrangler config was edited to drop a remote binding (wrangler may still
+  be reloading; restart `lunora dev`), a
   worker the project's own Cloudflare plugin (`cloudflare: false`) or a
   framework's dev server runs (Nuxt, SvelteKit), or one still starting.
 
