@@ -732,7 +732,7 @@ const discoverFileFunctions = (
     relativePath: string,
     lazyFunctions: boolean,
     eventsFile: string,
-    listenerCalls: Map<CallExpression, Set<CallExpression | undefined>>,
+    listenerCalls: Map<CallExpression, Set<Node | undefined>>,
 ): FunctionIR[] => {
     const exportNames = exportNamesByLocalOf(source);
     const exportedDescriptionOf = exportedDescriptionsOf(source);
@@ -755,12 +755,12 @@ const discoverFileFunctions = (
 
         roomCalls.set(entry.channel.name, call);
     };
-    const oneListenerPerCall = (entry: FunctionIR | undefined, call: CallExpression, factoryCall: CallExpression | undefined): FunctionIR | undefined => {
+    const oneListenerPerCall = (entry: FunctionIR | undefined, call: CallExpression, factoryCall: Node | undefined): FunctionIR | undefined => {
         if (entry?.listener === undefined) {
             return entry;
         }
 
-        const instances = listenerCalls.get(call) ?? new Set<CallExpression | undefined>();
+        const instances = listenerCalls.get(call) ?? new Set<Node | undefined>();
 
         if (instances.has(factoryCall)) {
             return { ...entry, listener: { ...entry.listener, alias: true } };
@@ -898,7 +898,7 @@ const assertNoNamespaceCollision = (functions: ReadonlyArray<FunctionIR>): void 
 const discoverFunctions = (project: Project, lunoraDirectory: string, options: { lazyFunctions?: boolean } = {}): FunctionIR[] => {
     const filePaths = listLunoraSourceFiles(lunoraDirectory);
     const functions: FunctionIR[] = [];
-    const listenerCalls = new Map<CallExpression, Set<CallExpression | undefined>>();
+    const listenerCalls = new Map<CallExpression, Set<Node | undefined>>();
 
     // Sorted, so which module keeps a re-exported listener's event does not depend on the walk order.
     for (const filePath of filePaths.toSorted((a, b) => a.localeCompare(b))) {

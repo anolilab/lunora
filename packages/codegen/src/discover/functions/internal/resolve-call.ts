@@ -1,5 +1,5 @@
 import type { CallExpression, ObjectLiteralExpression, VariableDeclaration } from "ts-morph";
-import { Node, SyntaxKind } from "ts-morph";
+import { Node, SyntaxKind, VariableDeclarationKind } from "ts-morph";
 
 import { bindingKeyName } from "../../ast";
 
@@ -148,13 +148,33 @@ const exportCallsOfDeclaration = (declaration: VariableDeclaration, isExported: 
     return call ? [[declaration.getName(), call]] : [];
 };
 
-/** The object literal `node` holds, past wrappers and the variables it is read through; undefined when it holds another value. */
+/** The calls that write members onto the object they are given first. */
+const OBJECT_WRITERS = new Set(["Object.assign", "Object.defineProperties", "Object.defineProperty"]);
+
+/** Whether `node` names a `let` or `var` binding, whose value may no longer be its initializer's. */
+const isRebindable = (node: Node): boolean => {
+    if (!Node.isIdentifier(node)) {
+        return false;
+    }
+
+    const value = node.getSymbol()?.getValueDeclaration();
+    const holder = Node.isBindingElement(value) ? value.getFirstAncestorByKind(SyntaxKind.VariableDeclaration) : value;
+    const list = holder?.getParent();
+
+    return Node.isVariableDeclaration(holder) && !(Node.isVariableDeclarationList(list) && list.getDeclarationKind() === VariableDeclarationKind.Const);
+};
+
+/** The object literal `node` holds, past wrappers and the `const`s it is read through; undefined when it holds another value. */
 const objectLiteralOf = (node: Node): ObjectLiteralExpression | undefined => {
     let current: Node | undefined = node;
 
     for (let depth = 0; current !== undefined && depth <= RE_EXPORT_RESOLVE_LIMIT; depth += 1) {
         if (Node.isObjectLiteralExpression(current)) {
             return current;
+        }
+
+        if (isRebindable(current)) {
+            return undefined;
         }
 
         if (Node.isPropertyAccessExpression(current) || Node.isCallExpression(current)) {
@@ -199,12 +219,56 @@ const valueSourceOf = (node: Node): Node | undefined => {
 };
 
 /**
+ * Whether `node` reads a member of an object literal that code in its file writes, as
+ * `wrapped.greet = second.greet` or `Object.assign(wrapped, …)`, so the literal's own member
+ * may not be the value read.
+ */
+const isWrittenMember = (node: Node): boolean => {
+    if (!Node.isPropertyAccessExpression(node)) {
+        return false;
+    }
+
+    const literal = objectLiteralOf(node.getExpression());
+
+    if (literal === undefined) {
+        return false;
+    }
+
+    return literal
+        .getSourceFile()
+        .getDescendants()
+        .some((candidate) => {
+            if (Node.isBinaryExpression(candidate)) {
+                const operator = candidate.getOperatorToken().getKind();
+                const target = candidate.getLeft();
+
+                return (
+                    operator >= SyntaxKind.FirstAssignment &&
+                    operator <= SyntaxKind.LastAssignment &&
+                    (Node.isPropertyAccessExpression(target) || Node.isElementAccessExpression(target)) &&
+                    objectLiteralOf(target.getExpression()) === literal
+                );
+            }
+
+            if (Node.isCallExpression(candidate) && OBJECT_WRITERS.has(candidate.getExpression().getText())) {
+                const [target] = candidate.getArguments();
+
+                return target !== undefined && objectLiteralOf(target) === literal;
+            }
+
+            return false;
+        });
+};
+
+/**
  * The factory call whose result an exported registration was read from, as `make()` in
  * `const kit = make(); export const greet = kit.greet`, or undefined when the export reaches
  * `registration` without one (a re-export, an alias, a namespace import). Each call of a factory
- * builds its own registration from the one call in the factory's body.
+ * builds its own registration from the one call in the factory's body. A value code may have
+ * replaced (a `let`, a member written after the literal) answers the node it was read at, which
+ * no other export shares, so the export keeps a job of its own rather than being taken as an alias.
  */
-const factoryCallOf = (declaration: VariableDeclaration, localName: string, registration: CallExpression): CallExpression | undefined => {
+const factoryCallOf = (declaration: VariableDeclaration, localName: string, registration: CallExpression): Node | undefined => {
     const nameNode = declaration.getNameNode();
     let node: Node | undefined = Node.isObjectBindingPattern(nameNode)
         ? nameNode
@@ -214,7 +278,7 @@ const factoryCallOf = (declaration: VariableDeclaration, localName: string, regi
         : nameNode;
 
     for (let depth = 0; node !== undefined && node !== registration && depth <= RE_EXPORT_RESOLVE_LIMIT; depth += 1) {
-        if (Node.isCallExpression(node)) {
+        if (Node.isCallExpression(node) || isRebindable(node) || isWrittenMember(node)) {
             return node;
         }
 

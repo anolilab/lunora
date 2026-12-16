@@ -432,6 +432,53 @@ describe("app-events fixture", () => {
         expect(generate(workdir).shard).toMatch(/\{"userSignedUp":\["kit:(?:firstGreet|viaWrapper)","welcome:auditSignUp","welcome:sendWelcome"\]\}/u);
     }, 300_000);
 
+    it("schedules a factory's listener an object literal member is reassigned to", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "kit.ts"),
+            listenerModule(
+                "const listeners = () => ({ greet: defineListener(events.userSignedUp, { handler: () => undefined }) });",
+                "",
+                "const first = listeners();",
+                "const second = listeners();",
+                "const wrapped = { greet: first.greet };",
+                "",
+                "wrapped.greet = second.greet;",
+                "",
+                "export const firstGreet = first.greet;",
+                "export const viaWrapper = wrapped.greet;",
+            ),
+        );
+
+        expect(generate(workdir).shard).toMatch(/\{"userSignedUp":\["kit:firstGreet","kit:viaWrapper","welcome:auditSignUp","welcome:sendWelcome"\]\}/u);
+    }, 300_000);
+
+    it("schedules a factory's listener a let holds apart from the one it was first assigned", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "kit.ts"),
+            listenerModule(
+                "const listeners = () => ({ greet: defineListener(events.userSignedUp, { handler: () => undefined }) });",
+                "",
+                "const first = listeners();",
+                "let current = first;",
+                "",
+                "current = listeners();",
+                "",
+                "export const firstGreet = first.greet;",
+                "export const currentGreet = current.greet;",
+            ),
+        );
+
+        expect(generate(workdir).shard).toMatch(/\{"userSignedUp":\["kit:currentGreet","kit:firstGreet","welcome:auditSignUp","welcome:sendWelcome"\]\}/u);
+    }, 300_000);
+
     it("types an argument a let validator holds as required, and masks it", () => {
         expect.assertions(1);
 
