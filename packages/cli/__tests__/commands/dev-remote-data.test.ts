@@ -625,6 +625,51 @@ describe("lunora dev --remote-data", () => {
             expect(JSON.parse(plan.wrangler.env?.[REMOTE_DATA_SESSION_ENV] ?? "{}")).not.toHaveProperty("worker");
         });
 
+        it("leaves no service config copy behind when the sidecar cannot be pointed at the deployed shards", () => {
+            expect.assertions(2);
+
+            const cleanup = vi.fn<() => void>();
+            const materializeServiceConfigs = vi.fn<NonNullable<Parameters<typeof planDevCommand>[0]["materializeServiceConfigs"]>>(() => {
+                return { cleanup, configPaths: [join(cwd, "svc", ".wrangler.lunora-service.1.1.jsonc")], withheld: [] };
+            });
+
+            expect(() =>
+                planDevCommand({
+                    cwd,
+                    flavor: "framework-worker",
+                    logger: capture().logger,
+                    materializeDev: () => {
+                        return { cleanup: () => {}, reason: "wrangler.dev.jsonc not found", remoteBindings: [], withheld: [] };
+                    },
+                    materializeServiceConfigs,
+                    remoteDataSession: fakeSession(),
+                }),
+            ).toThrow(/wrangler\.dev\.jsonc not found/u);
+            expect(cleanup).toHaveBeenCalledTimes(materializeServiceConfigs.mock.calls.length);
+        });
+
+        it("removes the sidecar's config copy when the service configs cannot be planned", () => {
+            expect.assertions(2);
+
+            const cleanup = vi.fn<() => void>();
+
+            expect(() =>
+                planDevCommand({
+                    cwd,
+                    flavor: "framework-worker",
+                    logger: capture().logger,
+                    materializeDev: () => {
+                        return { cleanup, configPath: join(cwd, "wrangler.sidecar-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                    },
+                    materializeServiceConfigs: () => {
+                        throw new Error("service config unreadable");
+                    },
+                    remoteDataSession: fakeSession(),
+                }),
+            ).toThrow(/service config unreadable/u);
+            expect(cleanup).toHaveBeenCalledTimes(1);
+        });
+
         it("names the sidecar's deployed bindings, and that an action can write them, in the terminal", async () => {
             expect.assertions(3);
 

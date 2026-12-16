@@ -435,8 +435,19 @@ const planWorkerSidecar = (
 
     // The sidecar's worker hosts the actions, so it runs the services beside it;
     // reconcile writes their bindings into `wrangler.dev.jsonc`.
-    const services = planServiceConfigs(options, cwd);
+    // The mirror's copy first: it is the half that refuses to plan, and a refusal after the services' copies were written
+    // would leave those in the project.
     const mirror = options.remoteDataSession === undefined ? undefined : planSidecarRemoteData(options, cwd, options.remoteDataSession);
+    let services: ReturnType<typeof planServiceConfigs>;
+
+    try {
+        services = planServiceConfigs(options, cwd);
+    } catch (error) {
+        mirror?.cleanup();
+
+        throw error;
+    }
+
     const devCommand = driver.toolchain.dev({
         configPath: mirror?.configPath ?? DEV_WRANGLER_CONFIG,
         extraArgs: [...loopbackArgs, ...localArgs(options), "--var", "WORKER_ENV:development", ...services.args, ...(mirror?.args ?? [])],
