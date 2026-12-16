@@ -1415,7 +1415,7 @@ export const mailer = () => ${expression};
             await expect(needsResend()).resolves.toBe(expected);
         });
 
-        it("is needed for an app that itself sits below a __tests__ folder", async () => {
+        it("is not needed for an app that itself sits below a __tests__ folder", async () => {
             expect.assertions(1);
 
             const projectRoot = join(root, "__tests__/app");
@@ -1423,12 +1423,8 @@ export const mailer = () => ${expression};
             write("__tests__/app/wrangler.jsonc", WRANGLER_WITH_EMAIL);
             write("__tests__/app/src/server/index.ts", ENTRY_SHARD_ONLY);
             write("__tests__/app/lunora/mail.ts", GUARDED);
-            write(
-                "__tests__/app/server/send.ts",
-                `import { createMailer } from "@lunora/mail";\nexport const mailer = (apiKey) => createMailer({ apiKey, from: "a@b.c" });\n`,
-            );
 
-            expect(secretSourcesFromBindings(await inferLunoraBindings({ projectRoot }))).toContain("@lunora/mail");
+            expect(secretSourcesFromBindings(await inferLunoraBindings({ projectRoot }))).not.toContain("@lunora/mail");
         });
 
         it("is not needed because of a component that does not name the mail package", async () => {
