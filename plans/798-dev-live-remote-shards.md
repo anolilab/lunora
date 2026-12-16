@@ -246,7 +246,10 @@ Decision 2. The handler-facing `ctx.db` on a mirror is wrapped (`recordRemoteWri
 `deleteMany` / `deleteWhere` / `deleteAll` / `restore` call is recorded after it ran on the mirror, with the id
 the mirror minted. The writer's own derived writes (triggers, cascades, companions) go through its internal
 reference and are not recorded; the deployed writer derives them again. `patchIf` is recorded as a `patch` only
-when it applied (validation keeps its condition's row unchanged until the replay).
+when it applied (validation keeps its condition's row unchanged until the replay). Each recorded write is a copy
+taken when the call returns, so a handler that reuses one document object across writes ships each write's own
+state. Only a `ctx.db` built for a mutation records (`ShardDO.handlerDb`, given the function kind by the
+generated `buildCtx`); an action's `ctx.db` refuses even while a mutation's capture is open beside it.
 
 `__lunora_admin__:commitRemoteWrites` validates and replays in **one** transaction under the deployed writer gate,
 through the generated `adminWriter(headroom, auth)` (now `protected override`, with an `auth` parameter so
@@ -260,7 +263,13 @@ queries.
 to `runRemoteDataTransaction`: `ensureFresh(pullTo)`, run the handler inside a local transaction that is always
 rolled back (capture by rollback), ship the set through the proxy, and on commit `ensureFresh(cursor)` before
 answering, so the caller reads its own write. A conflict pulls to the cursor the refusal named and runs the handler
-again, at most 3 attempts, then `REMOTE_WRITE_CONFLICT`. The follower's own replay calls `runLocalTransaction`
+again, at most 3 attempts, then `REMOTE_WRITE_CONFLICT`. Before each re-run `runInTransaction` calls the generated
+span's `onRetry`, which drops the abandoned run's deferred object deletes.
+
+A set from a called mutation carries the request's replay key (`x-lunora-mutation-id` under its dedup namespace)
+and the local result. The deployed shard checks `__idempotency` under `remote-dev:<namespace>` before validating
+and records the key in the replay's transaction, so a retried request answers the first run's result instead of
+committing twice. A mutation an action composed shares the action's key, so its set carries none. The follower's own replay calls `runLocalTransaction`
 directly. A commit whose pull-back fails is reported (`recordShapeError`), not thrown: the write stands, and a
 client told "failed" would retry it.
 
@@ -271,7 +280,7 @@ client told "failed" would retry it.
 | scheduled, cron and lifecycle-hook mutations (system dispatches) | the deployed environment runs its own; a local one would run twice  |
 | `ctx.scheduler` inside a mutation (outbox custody throws)        | the replay drops the schedule, and the local scheduler would run it |
 | an action's direct `ctx.db` write (no capture open)              | it commits on its own, outside any span to ship                     |
-| a `.global()` table write                                        | the deployed D1, which the capture rollback cannot undo             |
+| a `.global()` table write, a cascade's or trigger's included     | the deployed D1, which the capture rollback cannot undo             |
 | `wipeShard`                                                      | not replayed                                                        |
 | admin row edits, imports, `runSql`, `runAs` on the mirror        | unchanged from phase 1                                              |
 | `defineWebSocket` routes                                         | unchanged from phase 1                                              |
@@ -291,8 +300,9 @@ All answer `REMOTE_DATA_READ_ONLY` with the reason.
   only when named, by the phase-1 source rules.
 - The write decision lives in the proxy: a read-only proxy refuses `remote_write` frames even if the worker sets
   `LUNORA_REMOTE_DATA_WRITES` itself. Write frames may be up to 1 MiB (follow frames 16 KiB).
-- Every attempt is audited on the deployed shard: `remoteDevWrite` / `remoteDevWriteConflict` with `token` (the
-  named token, or `root`), `baseSeq`, `cursor`, the ops, the conflict and the dev caller's `asUserId`.
+- Every attempt is audited on the deployed shard: `remoteDevWrite` / `remoteDevWriteConflict` /
+  `remoteDevWriteReplayed` / `remoteDevWriteFailed` with `token` (the named token, or `root`), the
+  `functionPath` whose `ctx.db` wrote, `baseSeq`, `cursor`, the ops, the conflict and the dev caller's `asUserId`.
 - Banner: `Data: LIVE from <env> (<origin>), writes enabled — mutations write deployed data`. The proxy prints one
   line per commit with its changelog position, and a warning per conflict.
 
@@ -333,10 +343,19 @@ Open after phase 2:
 1. **Validation grain.** Table-grained conflicts retry on any deployed write to a touched table; a busy table can
    exhaust the 3 attempts. Row/range-grained validation needs the `(table, id, seq)` index (`.dropStalePatches()`
    tables only today) or the range versions of the old §7 design.
-2. **Idempotency.** A client mutation id is not carried into the remote commit, so a client retry after a lost reply
-   can commit twice. Carry `(identity, mutationId)` and dedup deployed-side?
-3. **RLS on the deployed replay.** Procedure middleware (RLS) runs locally; the replay uses the unguarded
-   `adminWriter`, so only writer-level checks run deployed-side. Re-check policies deployed-side as the dev caller?
-4. **Audit detail.** The set does not name the mutation (`functionPath` is in the wire shape but unset, because
-   `runInTransaction` does not know it); thread it through for the audit entry?
-5. **Retry budget.** 3 attempts, fixed. Make it `LUNORA_REMOTE_WRITE_ATTEMPTS`, or leave it?
+2. **RLS on the deployed replay.** Procedure middleware (RLS) runs locally; the replay uses the unguarded
+   `adminWriter`, so only writer-level checks run deployed-side. Recommended: keep it. A `remote-dev:write` token can
+   send any write set to `commitRemoteWrites` directly, so a deployed re-check is no boundary against its holder; it
+   would only catch policy drift between the local and the deployed code.
+3. **Retry budget.** 3 attempts, fixed. Make it `LUNORA_REMOTE_WRITE_ATTEMPTS`, or leave it?
+4. **Vector sync on admin writes.** The generated `adminWriter` passes no Vectorize `onWrite`, so a replayed write
+   (and a Studio row edit) leaves a vector index behind its rows, and `ctx.vectors` writes in a captured mutation
+   are dropped with the rollback. Give `adminWriter` the sync hook, and refuse `ctx.vectors` writes on a mirror?
+5. **`.dropStalePatches()` tables.** A patch the local writer dropped as stale is still recorded and lands
+   deployed-side, where `adminWriter` has no baseline to drop it. Record only applied patches (needs the writer to
+   say), or refuse such tables with writes on?
+6. **Caller fields on a composed mutation.** The replay identity and the system-dispatch check read the shard's
+   per-request fields, which an action's `ctx.runMutation` (outside the dispatch gate) may find overwritten by a
+   sibling request, as the local `runInTransaction` already does. Thread the ctx's caller into the span instead?
+7. **Side effects of a re-run.** A conflict runs the handler again; `ctx.storage.put` and other direct I/O are not
+   buffered and repeat. Refuse them in a captured mutation, or document?
