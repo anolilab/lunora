@@ -234,13 +234,14 @@ const startRemoteDataSession = async (options: RemoteDataSessionOptions): Promis
             }
 
             closed = true;
+            // Before the first await: the dev teardown cannot await this, and the process exits right after it.
+            rmSync(persistDirectory, { force: true, recursive: true });
             await new Promise<void>((resolve) => {
                 server.close(() => {
                     resolve();
                 });
                 server.closeAllConnections();
             });
-            rmSync(persistDirectory, { force: true, recursive: true });
         },
         environment,
         origin: source.baseUrl,

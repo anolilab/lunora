@@ -239,6 +239,20 @@ describe("lunora dev --remote-data", () => {
 
             expect(existsSync(directory)).toBe(false);
         });
+
+        it("removes the mirror before close() settles, since the dev teardown exits without awaiting it", async () => {
+            expect.assertions(1);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+            session = await startRemoteDataSession({ cwd, environment: "staging", logger: capture().logger });
+            mkdirSync(session.persistDirectory, { recursive: true });
+
+            const closing = session.close();
+
+            expect(existsSync(session.persistDirectory)).toBe(false);
+
+            await closing;
+        });
     });
 
     describe("the plan", () => {
