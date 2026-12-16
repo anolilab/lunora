@@ -3,8 +3,8 @@ import type { Command, CommandExecute, CreateOptions, Toolbox } from "@visulima/
 import { OUTPUT_FORMAT_OPTION } from "../../util/output-format";
 
 const envCommand: Command = {
-    argument: { description: "list | get <KEY> | set <KEY> <VALUE> | unset <KEY> | generate [KEY] | push | diff | doctor", name: "subcommand", type: String },
-    description: "Manage .dev.vars and sync secrets via wrangler (list | get | set | unset | generate | push | diff | doctor)",
+    argument: { description: "list | get <KEY> | set <KEY> <VALUE> | unset <KEY> | generate [KEY] | push | diff", name: "subcommand", type: String },
+    description: "Manage .dev.vars and sync secrets via wrangler (list | get | set | unset | generate | push | diff)",
     examples: [
         ["lunora env list", "List .dev.vars keys"],
         ["lunora env set API_KEY secret", "Set a local variable"],

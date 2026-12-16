@@ -12,8 +12,10 @@ import {
     DEV_VARS_EXAMPLE_FILE,
     DEV_VARS_FILE,
     DEV_VARS_NEWLINE,
+    dotenvStatements,
     parseDevVariableEntries,
     parseDevVariableLine,
+    readDevVariableMarkers,
     wranglerDotenvFiles,
 } from "./dev-variables-format";
 import { gitSecretFileStatus } from "./git-check-ignore";
@@ -97,7 +99,7 @@ const MARKER_ENDS_ALPHANUMERIC = /[a-z0-9]$/u;
  * Whether an (already-unquoted) value looks like a fill-me-in placeholder —
  * empty, angle-bracketed, or containing a known marker — rather than a real
  * value. Used both when scaffolding (which values to regenerate) and by
- * `lunora env doctor` (which set values are still unfilled).
+ * `lunora doctor` (which set values are still unfilled).
  */
 const isPlaceholderValue = (value: string): boolean => {
     const normalised = value.trim().toLowerCase();
@@ -144,7 +146,7 @@ const DEFAULT_MINTABLE_KEYS: ReadonlySet<string> = new Set([...MINTABLE_SECRET_K
  * `GITHUB_CLIENT_SECRET`, a project's own `*_TOKEN`) is provider-issued as far
  * as Lunora knows, so minting for it would write a value the provider rejects at
  * runtime — over the developer's own half-filled `.dev.vars` — and hide the gap
- * from `lunora env doctor`, whose job is to report it as unfilled.
+ * from `lunora doctor`, whose job is to report it as unfilled.
  */
 const isMintableSecretKey = (key: string, value: string, mintable: ReadonlySet<string> = DEFAULT_MINTABLE_KEYS): boolean =>
     key === SHARD_RELAY_SECRET_KEY ? mintable.has(key) && (value.trim() === "" || value === SHARD_RELAY_HOST_PLACEHOLDER) : mintable.has(key);
@@ -160,11 +162,24 @@ const isMintableSecretKey = (key: string, value: string, mintable: ReadonlySet<s
  * provider-issued placeholders (e.g. `RESEND_API_KEY`, `STRIPE_SECRET_KEY`) and
  * every key outside the registry (`OPENAI_API_KEY`, a project's own
  * `*_CLIENT_SECRET`) are left verbatim so they stay detectable as unfilled by
- * `lunora env doctor` — minting a random value for one would be actively wrong
+ * `lunora doctor` — minting a random value for one would be actively wrong
  * (the provider would reject it) and would hide the misconfiguration.
  */
 const generatedSecretFor = (key: string, value: string, randomHex: (bytes: number) => string, mintable: ReadonlySet<string>): string | undefined =>
     isMintableSecretKey(key, value, mintable) && isPlaceholderValue(value) ? randomHex(SECRET_BYTES) : undefined;
+
+/**
+ * `base` plus the keys the example marks `# lunora:generate` (an app's own secret that Lunora may mint like its packages' keys: the
+ * marker is the app's statement that a random 32-byte hex is a valid value), minus the keys it marks `# lunora:optional` alone: an
+ * app that reads a package's secret under another name leaves the package's key empty on purpose, and minting one would hide that.
+ * A key the active wrangler scope requires is never optional, whatever the example says. Only the example's markers count here: this
+ * module is part of `@lunora/config/cli`, which must not load codegen, the reader of `env.optional`. A key marked both is minted.
+ */
+const mintableWithMarked = (base: ReadonlySet<string>, exampleContent: string, required: ReadonlySet<string> = new Set<string>()): ReadonlySet<string> => {
+    const { generate, optional } = readDevVariableMarkers(exampleContent);
+
+    return new Set([...[...base].filter((key) => !optional.has(key) || required.has(key)), ...generate]);
+};
 
 /** Mint a fresh strong secret value — 64 hex chars (32 bytes), like `openssl rand -hex 32`. */
 const generateSecretValue = (randomHex: (bytes: number) => string = defaultRandomHex): string => randomHex(SECRET_BYTES);
@@ -181,17 +196,19 @@ const fillSecretLines = (
     filledKeys: string[],
     mintable: ReadonlySet<string> = DEFAULT_MINTABLE_KEYS,
 ): string[] =>
-    content.split(DEV_VARS_NEWLINE).map((line) => {
-        const parsed = parseDevVariableLine(line);
+    dotenvStatements(content.split(DEV_VARS_NEWLINE)).flatMap((statement) => {
+        // A placeholder is one line. A value quoted across lines is a value someone typed, so it is kept whole, lines and all.
+        const [line = ""] = statement;
+        const parsed = statement.length === 1 ? parseDevVariableLine(line) : undefined;
         const secret = parsed ? generatedSecretFor(parsed.key, parsed.value, randomHex, mintable) : undefined;
 
         if (!parsed || secret === undefined) {
-            return line;
+            return statement;
         }
 
         filledKeys.push(parsed.key);
 
-        return `${parsed.key}="${secret}"`;
+        return [`${parsed.key}="${secret}"`];
     });
 
 /**
@@ -210,6 +227,8 @@ const planDevVariablesScaffold = (input: {
     exampleContent: string | undefined;
     /** Injectable for deterministic tests; defaults to `crypto.randomBytes`. */
     randomHex?: (bytes: number) => string;
+    /** The `secrets.required` names of the active wrangler scope: never skipped as optional. */
+    required?: ReadonlySet<string>;
 }): ScaffoldPlan => {
     if (input.devVarsExists) {
         return { status: "exists" };
@@ -220,7 +239,12 @@ const planDevVariablesScaffold = (input: {
     }
 
     const generatedKeys: string[] = [];
-    const lines = fillSecretLines(input.exampleContent, input.randomHex ?? defaultRandomHex, generatedKeys);
+    const lines = fillSecretLines(
+        input.exampleContent,
+        input.randomHex ?? defaultRandomHex,
+        generatedKeys,
+        mintableWithMarked(DEFAULT_MINTABLE_KEYS, input.exampleContent, input.required),
+    );
 
     return { content: lines.join("\n"), generatedKeys, status: "generate" };
 };
@@ -269,22 +293,28 @@ const planDevVariablesAugment = (input: {
     existingContent: string;
     /** Injectable for deterministic tests; defaults to `crypto.randomBytes`. */
     randomHex?: (bytes: number) => string;
+    /** The `secrets.required` names of the active wrangler scope: a key it requires is prompted for even when the example marks it optional. */
+    required?: ReadonlySet<string>;
 }): AugmentPlan => {
     const randomHex = input.randomHex ?? defaultRandomHex;
+    const required = input.required ?? new Set<string>();
     const present = new Set(parseDevVariableEntries(input.existingContent).map((entry) => entry.key));
+    const mintable = mintableWithMarked(DEFAULT_MINTABLE_KEYS, input.exampleContent, required);
+    const { generate, optional } = readDevVariableMarkers(input.exampleContent);
 
     const additions: string[] = [];
     const generatedKeys: string[] = [];
     const missingKeys: string[] = [];
 
-    for (const line of input.exampleContent.split(DEV_VARS_NEWLINE)) {
-        const parsed = parseDevVariableLine(line);
+    for (const statement of dotenvStatements(input.exampleContent.split(DEV_VARS_NEWLINE))) {
+        const parsed = parseDevVariableLine(statement.join("\n"));
 
-        if (!parsed || present.has(parsed.key)) {
+        // A key the example marks optional may be left out of `.dev.vars`, so its absence is not worth a prompt, unless the scope requires it.
+        if (!parsed || present.has(parsed.key) || (optional.has(parsed.key) && !generate.has(parsed.key) && !required.has(parsed.key))) {
             continue;
         }
 
-        const secret = generatedSecretFor(parsed.key, parsed.value, randomHex, DEFAULT_MINTABLE_KEYS);
+        const secret = generatedSecretFor(parsed.key, parsed.value, randomHex, mintable);
 
         missingKeys.push(parsed.key);
 
@@ -774,6 +804,22 @@ const scopeFallbackSources = (cwd: string, config: LocalWorkerEnvOptions["config
 };
 
 /**
+ * The `secrets.required` names of the wrangler scope the worker runs for `environment`: a key the worker cannot start without is never
+ * optional, whatever the example's markers say. Empty when the scope declares none or its config cannot be resolved.
+ */
+const requiredInScope = (target: DevVariablesTarget, environment: string | undefined): ReadonlySet<string> => {
+    try {
+        return (
+            resolveLocalWorkerEnv({ config: readWorkerConfig(target), configPath: undefined, environment, projectRoot: target.cwd }).secrets?.required ??
+            new Set<string>()
+        );
+    } catch {
+        // A malformed wrangler flag makes wrangler refuse to start, and it says why; there is no scope to read here.
+        return new Set<string>();
+    }
+};
+
+/**
  * What a new `.dev.vars` in `target.cwd` would hide: wrangler reads the `.env` files (and, with a `secrets` block or
  * `CLOUDFLARE_INCLUDE_PROCESS_ENV`, the shell) only while no dev-vars file applies. Asked for every scope the base file
  * would apply to: the active one, the top level, and each configured environment without its own `.dev.vars.<env>`.
@@ -812,8 +858,9 @@ const generateDevVariables = async (
     devVariablesPath: string,
     exampleContent: string,
     environment: string | undefined,
+    required: ReadonlySet<string>,
 ): Promise<EnsureDevVariablesResult> => {
-    const plan = planDevVariablesScaffold({ devVarsExists: false, exampleContent, randomHex: deps.randomHex });
+    const plan = planDevVariablesScaffold({ devVarsExists: false, exampleContent, randomHex: deps.randomHex, required });
 
     if (plan.status !== "generate") {
         return { addedKeys: [], generatedKeys: [], status: "no-example" };
@@ -873,10 +920,11 @@ const augmentDevVariables = async (
     contents: { example: string; existing: string },
     /** The environment whose `.dev.vars.<env>` this is, or `undefined` for the base file. */
     namedEnvironment: string | undefined,
+    required: ReadonlySet<string>,
 ): Promise<EnsureDevVariablesResult> => {
     const exampleContent = contents.example;
     const devVariablesName = names.devVariables;
-    const augment = planDevVariablesAugment({ existingContent: contents.existing, exampleContent, randomHex: deps.randomHex });
+    const augment = planDevVariablesAugment({ existingContent: contents.existing, exampleContent, randomHex: deps.randomHex, required });
 
     if (augment.missingKeys.length === 0) {
         return { addedKeys: [], generatedKeys: [], status: "exists" };
@@ -924,7 +972,7 @@ const augmentDevVariables = async (
     // and skips them, instead of clobbering the peer's append.
     let written: string[] = [];
     const outcome = rewriteDevVariables(devVariablesPath, (currentContent) => {
-        written = planDevVariablesAugment({ existingContent: currentContent, exampleContent, randomHex: deps.randomHex }).additions;
+        written = planDevVariablesAugment({ existingContent: currentContent, exampleContent, randomHex: deps.randomHex, required }).additions;
 
         return written.length === 0 ? undefined : withLinesAppended(currentContent, written);
     });
@@ -1009,6 +1057,8 @@ const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureD
 
     const exampleContent = example.content;
 
+    const required = requiredInScope(deps, environment);
+
     // File missing entirely → offer to generate the whole thing.
     if (devVariables.kind !== "read") {
         // A `.dev.vars.<env>` is selected only because it existed. Gone by the read, it is still what
@@ -1019,7 +1069,7 @@ const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureD
             return { addedKeys: [], generatedKeys: [], status: "refused" };
         }
 
-        return generateDevVariables(deps, { devVariables: devVariablesName, example: exampleName }, devVariablesPath, exampleContent, environment);
+        return generateDevVariables(deps, { devVariables: devVariablesName, example: exampleName }, devVariablesPath, exampleContent, environment, required);
     }
 
     // File present → top up any keys the example lists but the file lacks.
@@ -1029,6 +1079,7 @@ const ensureDevVariables = async (deps: EnsureDevVariablesDeps): Promise<EnsureD
         devVariablesPath,
         { example: exampleContent, existing: devVariables.content },
         devVariablesFile === DEV_VARS_FILE ? undefined : environment,
+        required,
     );
 };
 
@@ -1121,7 +1172,7 @@ interface DevSecretsFillPlan {
  * freshly generated value, so a `lunora add`-scaffolded `.dev.vars` (which
  * writes each secret blank) becomes usable on `lunora dev` / `vite dev` without
  * the user running `openssl` by hand. A provider-issued key (`OPENAI_API_KEY`,
- * `STRIPE_SECRET_KEY`) is left verbatim so `lunora env doctor` can still report
+ * `STRIPE_SECRET_KEY`) is left verbatim so `lunora doctor` can still report
  * it as unfilled. Second, any {@link CORE_SECRETS} key absent from
  * the file is appended (generated) — notably `LUNORA_ADMIN_TOKEN`, which the
  * local Studio needs to call the worker's admin gate in dev (without it the
@@ -1144,7 +1195,8 @@ const planDevSecretsFill = (input: { existingContent: string; mintable?: Readonl
     const additions: string[] = [];
 
     for (const entry of CORE_SECRETS) {
-        if (present.has(entry.key)) {
+        // `mintable` has left out a key the example marks optional.
+        if (present.has(entry.key) || input.mintable?.has(entry.key) === false) {
             continue;
         }
 
@@ -1211,6 +1263,19 @@ const rewriteFilledSecrets = (
     return outcome.kind === "written" ? written : undefined;
 };
 
+/** The keys fill may mint: the project's secret sources when given, else the registry defaults, plus the example's `generate` markers. */
+const mintableForFill = (
+    deps: DevVariablesTarget & { secretSources?: ReadonlyArray<string> },
+    environment: string | undefined,
+): { mintable: ReadonlySet<string>; sourced: ReadonlySet<string> | undefined } => {
+    const examplePath = join(deps.cwd, DEV_VARS_EXAMPLE_FILE);
+    const exampleContent = existsSync(examplePath) ? readFileSync(examplePath, "utf8") : "";
+    const sourced = deps.secretSources === undefined ? undefined : mintableSecretKeysFor(deps.secretSources);
+    const required = requiredInScope(deps, environment);
+
+    return { mintable: mintableWithMarked(sourced ?? DEFAULT_MINTABLE_KEYS, exampleContent, required), sourced };
+};
+
 /**
  * Generate any missing/empty dev secrets in the project's `.dev.vars`, in place.
  *
@@ -1261,10 +1326,12 @@ const fillDevSecrets = (
     const exists = read.kind === "read";
     const existingContent = exists ? read.content : "";
 
-    const mintable = deps.secretSources === undefined ? undefined : mintableSecretKeysFor(deps.secretSources);
+    const { mintable, sourced } = mintableForFill(deps, environment);
     const plan = planDevSecretsFill({ existingContent, mintable, randomHex: deps.randomHex });
 
-    reportClientRelayPlaceholder(plan, mintable, deps.info);
+    // A worker that only constructs the client takes the host's value, which fill cannot mint. Say so here: the template would otherwise
+    // reach a request as a secret and fail every signed call with a 403.
+    reportClientRelayPlaceholder(plan, sourced === undefined ? undefined : mintable, deps.info);
 
     if (plan.filledKeys.length === 0 && plan.addedKeys.length === 0) {
         return { addedKeys: [], filledKeys: [], status: "unchanged" };

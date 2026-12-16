@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { readServiceBindings, SCHEMA_SNAPSHOT_FILENAME } from "@lunora/codegen";
+import { readAppSecretDeclarations } from "@lunora/config";
 import { generateSecretValue } from "@lunora/config/cli";
 import { applyModify, findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
@@ -22,6 +23,7 @@ import { nonEmpty, resolveCloudflareCredentials } from "../../util/cloudflare-cr
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { resolveTargetOrError } from "../../util/deploy-target-resolve";
+import effectiveEnvironment from "../../util/effective-environment";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { HealthFetch } from "../../util/health-probe";
 import type { Logger } from "../../util/logger";
@@ -342,12 +344,12 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
  */
 const previewSecrets = async (
     cwd: string,
-    config: PreviewConfig,
     worker: string,
     options: PreviewCommandOptions,
 ): Promise<{ adminToken: string; error?: never; missing: string[]; values: Record<string, string> } | { error: string }> => {
     const environment = options.environment ?? process.env;
-    const values: Record<string, string> = {};
+    // A Map, not an object: a secret named `__proto__` would hit the prototype's setter on a plain object and never be stored.
+    const values = new Map<string, string>();
     const seed = environment[SECRET_SEED_KEY];
     const mint = (key: string): string =>
         seed === undefined || seed === "" ? generateSecretValue() : createHmac("sha256", seed).update(`${worker}/${key}`).digest("hex");
@@ -359,29 +361,28 @@ const previewSecrets = async (
             return { error: `--secret ${key}: ${key} is not set in the environment, so there is no value to give the preview` };
         }
 
-        values[key] = value;
+        values.set(key, value);
     }
 
-    const { fromLocal, fromPackages, mintableKeys } = await resolveRequiredSecretKeys(cwd, undefined);
+    const { fromApp, fromLocal, fromPackages, mintableKeys } = await resolveRequiredSecretKeys(cwd, undefined, options.env);
 
-    for (const key of [...fromPackages, ...fromLocal, ADMIN_TOKEN_KEY]) {
-        if (values[key] === undefined && (mintableKeys.has(key) || key === ADMIN_TOKEN_KEY)) {
-            values[key] = mint(key);
+    for (const key of [...fromPackages, ...fromApp, ...fromLocal, ADMIN_TOKEN_KEY]) {
+        if (!values.has(key) && (mintableKeys.has(key) || key === ADMIN_TOKEN_KEY)) {
+            values.set(key, mint(key));
         }
     }
 
-    const missing = [...new Set([...fromPackages, ...fromLocal])].filter((key) => values[key] === undefined);
-    // Wrangler refuses a first deploy without the config's required secrets; say so before anything is created.
-    const required = Array.isArray(config.secrets?.required)
-        ? (config.secrets.required as unknown[]).filter((key): key is string => typeof key === "string")
-        : [];
-    const unmet = required.filter((key) => values[key] === undefined);
+    const missing = [...new Set([...fromPackages, ...fromApp, ...fromLocal])].filter((key) => !values.has(key));
+    // Wrangler refuses a first deploy without the named environment's required secrets, which a named environment does not inherit
+    // from the top level; say so before anything is created.
+    const { required } = readAppSecretDeclarations({ environment: options.env, projectRoot: cwd });
+    const unmet = required.filter((key) => !values.has(key));
 
     if (unmet.length > 0) {
         return { error: `the config requires ${unmet.join(", ")}, which a preview only gets when you pass ${unmet.map((key) => `--secret ${key}`).join(" ")}` };
     }
 
-    return { adminToken: values[ADMIN_TOKEN_KEY] ?? "", missing, values };
+    return { adminToken: values.get(ADMIN_TOKEN_KEY) ?? "", missing, values: Object.fromEntries(values) };
 };
 
 /** A resource the record already lists: its id, once checked that the id still names that resource. */
@@ -869,14 +870,14 @@ const shipPreview = async (
     options: PreviewCommandOptions,
     request: Request,
 ): Promise<PreviewCommandResult> => {
-    const { appId, config, cwd } = context;
+    const { appId, cwd } = context;
     const { logger } = options;
 
     if (appId === undefined) {
         return fail(logger, "the project has no id to key the preview record by");
     }
 
-    const secrets = await previewSecrets(cwd, config, plan.worker, options);
+    const secrets = await previewSecrets(cwd, plan.worker, options);
 
     if (secrets.error !== undefined) {
         return fail(logger, secrets.error);
@@ -1634,11 +1635,12 @@ const deleteForHead = async (context: PreviewContext, options: PreviewCommandOpt
         return deletePreview(checked, options, name);
     }
 
-    // Under the head's account too, as `--env` does: the head may have moved the project to another one.
+    // Under the head's account too, as `--env` does: the head may have moved the project to another one, or given an environment another
+    // account, which only the head's own config (not the checkout's) names.
     const asHead: PreviewContext = {
         ...checked,
         appId,
-        config: { ...context.config, ...(typeof headConfig.account_id === "string" ? { account_id: headConfig.account_id } : {}), name: production },
+        config: { ...headConfig, name: production },
         requireOrigin: true,
     };
     const contexts = [checked, asHead];
@@ -1686,7 +1688,7 @@ const execute: CommandHandler<PreviewOptions> = defineHandler<PreviewOptions, Pr
     const result = await runPreviewCommand({
         cwd,
         dryRun: options.dryRun === true,
-        env: options.env,
+        env: effectiveEnvironment(options.env, cwd),
         format,
         headDir: options.headDir,
         logger,

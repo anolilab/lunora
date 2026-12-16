@@ -10,6 +10,8 @@ import type { ApiSpec } from "../../util/api-spec";
 import { parseApiSpec } from "../../util/api-spec";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
+import { resolveDeployTargetOrError } from "../../util/deploy-target-resolve";
+import effectiveEnvironment from "../../util/effective-environment";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
 import projectRootFor from "../../util/project-root";
@@ -202,6 +204,9 @@ const runBuildCommand = async (options: BuildCommandOptions): Promise<BuildComma
     // and the deploy result has no field to carry it.
     const { logger } = options;
     const projectRoot = options.cwd ?? process.cwd();
+    // Wrangler follows CLOUDFLARE_ENV for a build as for a deploy, and the client build and the D1 ids must agree with it. `deploy`
+    // resolves it at its entry; `build` has no `--env`, so it is resolved here, for the cloudflare target only.
+    const { target } = resolveDeployTargetOrError(projectRoot, options.target);
 
     // The Vite child writes a per-run file, but the out-dir destination keeps its stable name. Both are cleared first, so a leftover
     // from an earlier run cannot stand in for this run's output.
@@ -238,6 +243,7 @@ const runBuildCommand = async (options: BuildCommandOptions): Promise<BuildComma
             // deploy writes it inside its own dry-run rollback window rather than
             // handing it back here, where the committed config is already restored.
             emitBindings: options.emitBindings,
+            env: target === "cloudflare" ? effectiveEnvironment(undefined, projectRoot) : undefined,
             format: undefined,
             interactive: jsonMode ? false : undefined,
             logger,

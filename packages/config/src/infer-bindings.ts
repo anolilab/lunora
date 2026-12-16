@@ -47,6 +47,8 @@ import { AUTHORIZATION_SERVER_PREFIX, DEFAULT_AUTH_BASE_PATH, PROTECTED_RESOURCE
 import { withoutComments } from "../../../shared/code-only";
 import type { AgentIR } from "./agent-info";
 import { discoverAgentInfo } from "./agent-info";
+import type { AuthEnvKeys } from "./auth-env-keys";
+import { authEnvKeys } from "./auth-env-keys";
 import type { ContainerIR } from "./container-info";
 import { discoverContainerInfo } from "./container-info";
 import { escapeRegExp } from "./dev-variables-format";
@@ -54,7 +56,7 @@ import { discoverIr } from "./discover-info";
 import type { DiscoveryCache } from "./discovery-cache";
 import { discoverFlagsInfo } from "./flags-info";
 import isWithinDirectory from "./is-within-directory";
-import { PACKAGE_SECRETS_REGISTRY } from "./package-secrets-registry";
+import { PACKAGE_SECRETS_REGISTRY, renameSource } from "./package-secrets-registry";
 import join from "./path";
 import type { QueueIR } from "./queue-info";
 import { discoverQueueInfo } from "./queue-info";
@@ -151,8 +153,10 @@ const flagOf = <K extends CodegenCapability>(key: K): `uses${Capitalize<K>}` =>
  */
 const CONFIG_ONLY_SOURCES = [
     // Usually imported statically, but a lazy `import("@lunora/auth")` where the
-    // auth instance is first built needs the same hint — see FLAG_PACKAGES.
+    // auth instance is first built needs the same hint — see FLAG_PACKAGES. The
+    // `./worker` subpath exports the same `createAuth`, so it is the same signal.
     ["usesAuth", "@lunora/auth"],
+    ["usesAuth", "@lunora/auth/worker"],
     // The Workers CIMD transport (plan 461). No binding and no signal: it needs a
     // compatibility flag, which `lunora doctor` checks against the wrangler config
     // this inference never reads.
@@ -288,8 +292,15 @@ type InferredQueue = QueueIR;
 interface InferredBindings {
     /** Agents declared in `lunora/agents.ts` (exported or not — see {@link InferredAgent.exported}); reconciled into wrangler `exports`. */
     agents: InferredAgent[];
+
+    /**
+     * The env names the app passes to `createAuth` as `secret` and `baseURL` when they are not the registry's `AUTH_SECRET` and
+     * `AUTH_URL`: the keys the app actually reads. Empty when the source is ambiguous (see {@link authEnvKeys}).
+     */
+    authEnvKeys?: AuthEnvKeys;
     /** Containers declared in `lunora/containers.ts` (exported or not — see {@link InferredContainer.exported}). */
     containers: InferredContainer[];
+
     /** Durable Objects the worker entry exports → safe to bind. */
     durableObjects: DurableObjectSpec[];
 
@@ -315,6 +326,7 @@ interface InferredBindings {
     jurisdiction?: SchemaInfo["jurisdiction"];
     /** Schema declares a `.global()` table → needs the `DB` D1 binding. */
     needsD1: boolean;
+
     /** Queues declared in `lunora/queues.ts` → reconciled into `queues.producers[]` / `queues.consumers[]`. */
     queues: InferredQueue[];
 
@@ -332,6 +344,7 @@ interface InferredBindings {
     usesAiSearch: boolean;
     /** `@lunora/bindings/analytics` is imported or `ctx.analytics` read → self-describing `analytics_engine_datasets` binding (auto-writeable). */
     usesAnalytics: boolean;
+
     /** `@lunora/bindings/analytics-sql` is value-imported or `ctx.analyticsSql` read → self-describing `analytics` binding (`{ binding: ANALYTICS_SQL }`; auto-writeable, wrangler >= 4.145.0). */
     usesAnalyticsSql: boolean;
 
@@ -680,11 +693,18 @@ const scanCapabilities = (projectRoot: string, scanDirectories: ReadonlyArray<st
     // Config counts a dynamic `import()` like a static one (see FLAG_PACKAGES).
     const imports = new Set([...everywhere.valueImports, ...everywhere.dynamicImports]);
     const used = capabilitiesUsedBy({ contextReads: lunora.contextReads, valueImports: imports });
+    // A flag may name several sources (`usesAuth`): it is set when any of them is imported.
+    const configOnly = new Map<CapabilityFlag, boolean>();
+
+    for (const [flag, source] of CONFIG_ONLY_SOURCES) {
+        configOnly.set(flag, (configOnly.get(flag) ?? false) || imports.has(source));
+    }
+
     // The one widening `Object.fromEntries` forces: its keys are exactly the `CapabilityFlag`s.
-    const flags = Object.fromEntries([
-        ...CODEGEN_CAPABILITIES.map((key) => [flagOf(key), used.has(key)] as const),
-        ...CONFIG_ONLY_SOURCES.map(([flag, source]) => [flag, imports.has(source)] as const),
-    ]) as Record<CapabilityFlag, boolean>;
+    const flags = Object.fromEntries([...CODEGEN_CAPABILITIES.map((key) => [flagOf(key), used.has(key)] as const), ...configOnly]) as Record<
+        CapabilityFlag,
+        boolean
+    >;
 
     return {
         ...flags,
@@ -1003,6 +1023,7 @@ const inferBindings = (options: InferOptions): InferredBindings => {
         ...capabilities,
         usesEventLogClient: capabilities.usesEventLogClient || entryUsesClient,
         agents,
+        authEnvKeys: authEnvKeys(scannedFiles, capabilities.usesAuth),
         containers,
         durableObjects,
         flagshipBinding,
@@ -1032,10 +1053,13 @@ const inferBindings = (options: InferOptions): InferredBindings => {
  * flag-name order — followed by the configured `@lunora/notify` channels
  * ({@link SECRET_SOURCE_FLAGS}), keeping only sources that carry secrets.
  */
-const secretSourcesFromBindings = (bindings: InferredBindings): string[] =>
-    [...FLAG_PACKAGES, ...SECRET_SOURCE_FLAGS]
+const secretSourcesFromBindings = (bindings: InferredBindings): string[] => [
+    ...[...FLAG_PACKAGES, ...SECRET_SOURCE_FLAGS]
         .filter(([flag, source]) => bindings[flag] && PACKAGE_SECRETS_REGISTRY[source] !== undefined)
-        .map(([, source]) => source);
+        .map(([, source]) => source),
+    ...(bindings.authEnvKeys?.secret === undefined ? [] : [renameSource("@lunora/auth", "AUTH_SECRET", bindings.authEnvKeys.secret)]),
+    ...(bindings.authEnvKeys?.url === undefined ? [] : [renameSource("@lunora/auth", "AUTH_URL", bindings.authEnvKeys.url)]),
+];
 
 /**
  * Scan a Lunora project and report which Cloudflare bindings its code implies.
@@ -1049,5 +1073,6 @@ const inferLunoraBindings = async (options: InferOptions): Promise<InferredBindi
     return withModuleResolutionCache(() => inferBindings(options));
 };
 
+export type { AuthEnvKeys } from "./auth-env-keys";
 export type { ExportedClasses, InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredQueue, InferredWorkflow };
 export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings };

@@ -143,6 +143,7 @@ export {
     loadProjectConfig,
     PROJECT_CONFIG_FILENAMES,
     readProjectConfigLiterals,
+    readProjectEnvOptional,
     readProjectLazyFunctions,
     readProjectSecurityHeaders,
 } from "./project-config-file";

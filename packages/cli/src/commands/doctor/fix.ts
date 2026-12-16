@@ -11,6 +11,7 @@ import {
     isPlaceholderValue,
     mintableSecretKeysFor,
     parseDevVariableEntries,
+    readAppSecretDeclarations,
     resolveSchemaDirectory,
     secretSourcesFromBindings,
     upsertDevVariableLine,
@@ -44,6 +45,38 @@ const isUnfinishedD1Id = (databaseId: string): boolean => isTemplateD1Id(databas
  * {@link isUnfinishedD1Id}, so `--fix` never overwrites a real id that merely contains "replace".
  */
 const isD1PlaceholderId = (databaseId: string): boolean => isUnfinishedD1Id(databaseId);
+
+const D1_ID_VARIABLE_PREFIX = "LUNORA_D1_ID_";
+const NON_VARIABLE_CHARACTER = /[^A-Za-z0-9]/gu;
+
+/** The environment variable that supplies one D1 binding's `database_id`: `DB` reads `LUNORA_D1_ID_DB`, `my-db` reads `LUNORA_D1_ID_MY_DB`. */
+const d1IdVariable = (binding: string): string => `${D1_ID_VARIABLE_PREFIX}${binding.replaceAll(NON_VARIABLE_CHARACTER, "_").toUpperCase()}`;
+
+/** A D1 `database_id`: Cloudflare issues UUIDs, so anything else is a mistake and no database. */
+const D1_DATABASE_ID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu;
+
+/** The all-zero UUID: a local-only stand-in some projects put in a binding manifest, never a database. */
+const NIL_D1_ID = "00000000-0000-0000-0000-000000000000";
+
+/**
+ * What the environment holds for `binding`'s variable, or `undefined` when it is unset, blank or itself a stand-in. A stand-in
+ * is an unfinished value, not an id: written over the placeholder it would pass the gate.
+ */
+const d1IdFromEnvironment = (environment: NodeJS.ProcessEnv, binding: string): string | undefined => {
+    const value = environment[d1IdVariable(binding)]?.trim();
+
+    return value === undefined || value === NIL_D1_ID || isUnfinishedD1Id(value) ? undefined : value;
+};
+
+/**
+ * The `database_id` the environment supplies for `binding`: {@link d1IdFromEnvironment} when it is a UUID. Anything else is not
+ * supplied, so a mistyped value is never written over the id a config already has.
+ */
+const suppliedD1Id = (environment: NodeJS.ProcessEnv, binding: string): string | undefined => {
+    const value = d1IdFromEnvironment(environment, binding);
+
+    return value !== undefined && D1_DATABASE_ID.test(value) ? value : undefined;
+};
 
 const LINE_BREAK = /\r?\n/u;
 
@@ -85,6 +118,8 @@ interface D1Placeholder {
     name: string | undefined;
     /** Where the `database_id` sits in the config: the top level, or an `env` block's own array. */
     path: ReadonlyArray<string | number>;
+    /** Another binding in the same array reads the same variable, whatever its `database_id` holds. */
+    sharesVariableInScope: boolean;
 }
 
 const defaultRunner = async (args: ReadonlyArray<string>, cwd: string, environment?: string): Promise<WranglerRunnerResult> => {
@@ -145,6 +180,11 @@ const listD1Databases = async (runner: WranglerRunner, cwd: string, environment:
 /** The placeholder entries of one `d1_databases` array, with the path that reaches it from the document root. */
 const placeholdersInScope = (databasesValue: unknown, prefix: ReadonlyArray<string>, environment: string | undefined): D1Placeholder[] => {
     const databases = Array.isArray(databasesValue) ? databasesValue : [];
+    const variables = databases.map((entry) => {
+        const named = (entry as { binding?: unknown } | null)?.binding;
+
+        return typeof named === "string" && named !== "" ? d1IdVariable(named) : undefined;
+    });
 
     return databases.flatMap((entry, index): D1Placeholder[] => {
         if (entry === null || typeof entry !== "object") {
@@ -158,12 +198,15 @@ const placeholdersInScope = (databasesValue: unknown, prefix: ReadonlyArray<stri
             return [];
         }
 
+        const binding = typeof database.binding === "string" && database.binding !== "" ? database.binding : "<unnamed>";
+
         return [
             {
-                binding: typeof database.binding === "string" && database.binding !== "" ? database.binding : "<unnamed>",
+                binding,
                 environment,
                 path: [...prefix, "d1_databases", index],
                 name: typeof database.database_name === "string" && database.database_name !== "" ? database.database_name : undefined,
+                sharesVariableInScope: variables.filter((variable) => variable === d1IdVariable(binding)).length > 1,
             },
         ];
     });
@@ -242,6 +285,38 @@ const resolveD1Id = async (
 };
 
 /**
+ * Why the environment's variable cannot fill this placeholder, or `undefined` when it can or is not set. Either way nothing is
+ * created: a database made instead would be the very resource the variable was meant to avoid.
+ */
+const suppliedIdRefusal = (placeholder: D1Placeholder, all: ReadonlyArray<D1Placeholder>, supplied: string | undefined, celld: boolean): string | undefined => {
+    // celld takes its id from the file.
+    if (celld) {
+        return undefined;
+    }
+
+    const variable = d1IdVariable(placeholder.binding);
+
+    // Set but no UUID: a typo.
+    if (supplied === undefined) {
+        return d1IdFromEnvironment(process.env, placeholder.binding) === undefined
+            ? undefined
+            : `D1 "${placeholder.binding}": ${variable} is not a D1 database id (a UUID), so nothing was written or created. Fix or unset it.`;
+    }
+
+    // One variable names one database, so it cannot fill two placeholders: the same binding in the top level and an environment or
+    // in two environments, or a binding whose name differs from another in the same array only in punctuation, whether or not that
+    // one is finished (`deploy` refuses those too, once the variable is set).
+    // `--env` narrows deploy to one array, which clears the first case and cannot clear the second: deploy refuses that one itself.
+    if (placeholder.sharesVariableInScope) {
+        return `D1 "${placeholder.binding}" shares ${variable} with another binding in the same array, whose name differs only in punctuation, and one variable names a single database, so it is not written. Rename one so their names differ in letters or digits, or set each database_id yourself.`;
+    }
+
+    return all.filter(({ binding }) => d1IdVariable(binding) === variable).length > 1
+        ? `D1 "${placeholder.binding}" shares ${variable} with the same binding in another environment, and one variable names a single database, so it is not written. Run \`lunora deploy --env <name>\` with it set, which fills only that environment, or set each database_id yourself.`
+        : undefined;
+};
+
+/**
  * Replace each placeholder `database_id` with the uuid of the D1 database of the
  * same `database_name`, creating the database first when the account has none.
  * An existing database is reused, never recreated. Edits go through `jsonc-parser`
@@ -254,10 +329,32 @@ const fixD1Placeholders = async (options: DoctorFixOptions, result: DoctorFixRes
 
     const runner = options.runner ?? defaultRunner;
     const text = readFileSync(options.configPath, "utf8");
-    const placeholders = placeholdersIn(text, (readProjectTarget(options.cwd) ?? DEFAULT_TARGET) === "celld");
+    const celld = (readProjectTarget(options.cwd) ?? DEFAULT_TARGET) === "celld";
+    const placeholders = placeholdersIn(text, celld);
     let edited = text;
 
     for (const placeholder of placeholders) {
+        // An id the environment supplies is the database's identity, so there is nothing to look up or create. celld takes its id from the file.
+        const supplied = celld ? undefined : suppliedD1Id(process.env, placeholder.binding);
+
+        const refusal = suppliedIdRefusal(placeholder, placeholders, supplied, celld);
+
+        if (refusal !== undefined) {
+            result.skipped.push(refusal);
+
+            continue;
+        }
+
+        if (supplied !== undefined) {
+            edited = applyEdits(
+                edited,
+                modify(edited, [...placeholder.path, "database_id"], supplied, { formattingOptions: { eol: "\n", insertSpaces: true, tabSize: 4 } }),
+            );
+            result.applied.push(`${placeholder.binding}: database_id set from ${d1IdVariable(placeholder.binding)}`);
+
+            continue;
+        }
+
         if (placeholder.name === undefined) {
             result.skipped.push(`D1 "${placeholder.binding}" has no database_name, so there is no database to create or reuse.`);
 
@@ -361,18 +458,35 @@ const keysToMint = (
         }),
     );
 
+    const { generate, optional } = readAppSecretDeclarations({ projectRoot: cwd });
+
     // The same resolver doctor uses for `admin-token-missing`, so an admin token
     // already exported in the environment is not shadowed by a second one in .dev.vars.
-    if (resolveAdminBearer({ cwd }).source === undefined && !realKeys.has("LUNORA_ADMIN_TOKEN")) {
+    if (resolveAdminBearer({ cwd }).source === undefined && !realKeys.has("LUNORA_ADMIN_TOKEN") && !optional.has("LUNORA_ADMIN_TOKEN")) {
         minted.push("LUNORA_ADMIN_TOKEN");
     }
 
-    for (const entry of entries) {
-        if (!isSecretKeyName(entry.key) || !isPlaceholderValue(entry.value) || realKeys.has(entry.key)) {
+    // A `# lunora:generate` key the example lists but the file lacks is missing, so it is minted like one the file holds.
+    const present = new Set(entries.map((entry) => entry.key));
+    const absent = [...generate]
+        .filter((key) => !present.has(key))
+        .map((key) => {
+            return { key, value: "" };
+        });
+
+    for (const entry of [...entries, ...absent]) {
+        // An optional key is left as the app wrote it, empty or not; `# lunora:generate` lets a key past the secret-name check.
+        if (
+            optional.has(entry.key) ||
+            (!isSecretKeyName(entry.key) && !generate.has(entry.key)) ||
+            !isPlaceholderValue(entry.value) ||
+            realKeys.has(entry.key)
+        ) {
             continue;
         }
 
-        if (isMintableSecretKey(entry.key, entry.value, mintable)) {
+        // `# lunora:generate` is the app saying a random hex is a valid value for this key.
+        if (generate.has(entry.key) || isMintableSecretKey(entry.key, entry.value, mintable)) {
             minted.push(entry.key);
         } else {
             result.skipped.push(`${DEV_VARS_FILE}: ${entry.key} is a provider key and cannot be minted here; fill it in by hand.`);
@@ -436,5 +550,5 @@ const applyDoctorFixes = async (options: DoctorFixOptions): Promise<DoctorFixRes
     return result;
 };
 
-export { applyDoctorFixes, isD1PlaceholderId, isUnfinishedD1Id };
+export { applyDoctorFixes, D1_ID_VARIABLE_PREFIX, d1IdFromEnvironment, d1IdVariable, isD1PlaceholderId, isUnfinishedD1Id, suppliedD1Id };
 export type { DoctorFixOptions, DoctorFixResult };

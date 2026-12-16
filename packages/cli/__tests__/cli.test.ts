@@ -93,6 +93,17 @@ describe("lunora CLI entry", () => {
         expect(`${lines.join("\n")}\n${stdout}`).toMatch(/Usage|lunora <command>/u);
     });
 
+    // cerebro drops an unknown flag unless strict options are on, so a mistyped `--resources-only` would run the command without it.
+    it("refuses an unknown flag instead of running the command without it", async () => {
+        expect.assertions(2);
+
+        const { lines, logger } = captureLogger();
+        const code = await runCli({ argv: ["--not-a-real-flag"], logger });
+
+        expect(code).not.toBe(0);
+        expect(`${lines.join("\n")}\n${stdout}${stderr}`).toMatch(/unknown option/iu);
+    });
+
     it("`--version` prints a version and exits 0", async () => {
         expect.assertions(2);
 

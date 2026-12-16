@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -103,9 +103,13 @@ describe("runDoctor", () => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-cli-doctor-"));
         savedToken = process.env.LUNORA_ADMIN_TOKEN;
         delete process.env.LUNORA_ADMIN_TOKEN;
+        // A shell that exports a database id must not change what these tests see.
+        vi.stubEnv("LUNORA_D1_ID_DB", "");
+        vi.stubEnv("LUNORA_D1_ID_MY_DB", "");
     });
 
     afterEach(() => {
+        vi.unstubAllEnvs();
         rmSync(workdir, { force: true, recursive: true });
 
         if (savedToken === undefined) {
@@ -124,6 +128,95 @@ describe("runDoctor", () => {
 
         expect(result.code).toBe(1);
         expect(result.findings.some((finding) => finding.level === "fail" && /placeholder database_id/u.test(finding.message))).toBe(true);
+    });
+
+    it("points the placeholder failure at the variable that supplies the id", async () => {
+        expect.assertions(1);
+
+        seed(workdir, PLACEHOLDER_WRANGLER);
+
+        const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+        expect(result.findings.find((finding) => finding.code === "d1-placeholder-id")?.fix).toContain("LUNORA_D1_ID_DB");
+    });
+
+    it("does not fail a placeholder whose id the environment supplies, since deploy writes it first", async () => {
+        expect.assertions(1);
+
+        seed(workdir, PLACEHOLDER_WRANGLER);
+        vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+        try {
+            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+            expect(result.findings.some((finding) => finding.code === "d1-placeholder-id")).toBe(false);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
+    it("keeps failing two placeholders that would read the same variable, which deploy refuses", async () => {
+        expect.assertions(1);
+
+        seed(
+            workdir,
+            PLACEHOLDER_WRANGLER.replace('"binding": "DB"', '"binding": "MY_DB"').replace(
+                /"d1_databases": \[/u,
+                '"d1_databases": [\n        { "binding": "my-db", "database_id": "<replace-with-d1-create-id>" },',
+            ),
+        );
+        vi.stubEnv("LUNORA_D1_ID_MY_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+        try {
+            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+            expect(result.findings.filter((finding) => finding.code === "d1-placeholder-id")).toHaveLength(2);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
+    it("keeps failing a placeholder in each of two scopes that the environment's one variable would fill", async () => {
+        expect.assertions(2);
+
+        seed(
+            workdir,
+            JSON.stringify({
+                d1_databases: [{ binding: "DB", database_id: "<replace-with-d1-create-id>", database_name: "app-db" }],
+                env: {
+                    staging: {
+                        d1_databases: [{ binding: "DB", database_id: "<replace-with-d1-create-id>", database_name: "staging-db" }],
+                    },
+                },
+                name: "app",
+            }),
+        );
+        vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+        try {
+            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+            // `--fix` refuses to write one variable into both scopes, so the report must not pass them as supplied.
+            expect(result.code).toBe(1);
+            expect(result.findings.filter((finding) => finding.code === "d1-placeholder-id")).toHaveLength(2);
+        } finally {
+            vi.unstubAllEnvs();
+        }
+    });
+
+    it("does not treat the all-zero UUID as a supplied database id", async () => {
+        expect.assertions(1);
+
+        seed(workdir, PLACEHOLDER_WRANGLER);
+        vi.stubEnv("LUNORA_D1_ID_DB", "00000000-0000-0000-0000-000000000000");
+
+        try {
+            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+
+            expect(result.findings.some((finding) => finding.code === "d1-placeholder-id" && finding.level === "fail")).toBe(true);
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
 
     it("passes on a clean project (only an INFO for the missing admin token)", async () => {
@@ -449,6 +542,229 @@ describe("runDoctor", () => {
 
         expect(result.code).toBe(0);
         expect(result.findings.some((finding) => finding.level === "warn" && /AUTH_SECRET/u.test(finding.message))).toBe(true);
+    });
+
+    it("does not warn about an empty optional .dev.vars secret, but still about a placeholder one", async () => {
+        expect.assertions(3);
+
+        seed(workdir, CLEAN_WRANGLER);
+        writeFileSync(
+            join(workdir, ".dev.vars.example"),
+            ["# lunora:optional", "SOMETHING_SECRET_PREVIOUS=", "", "# lunora:optional", "OTHER_SECRET_PREVIOUS=", ""].join("\n"),
+            "utf8",
+        );
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(workdir, ".dev.vars"), ['SOMETHING_SECRET_PREVIOUS=""', 'OTHER_SECRET_PREVIOUS="changeme"', ""].join("\n"), "utf8");
+
+        const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger });
+        const unfilled = result.findings.find((finding) => finding.code === "dev-vars-missing-secret")?.message ?? "";
+
+        expect(unfilled).toContain("OTHER_SECRET_PREVIOUS");
+        expect(unfilled).not.toContain("SOMETHING_SECRET_PREVIOUS");
+        expect(result.code).toBe(0);
+    });
+
+    // `.dev.vars` against its example: every finding is a warning, so the exit code only moves under --strict.
+    describe(".dev.vars against its example", () => {
+        const codesOf = async (options: { env?: string; strict?: boolean } = {}): Promise<{ code: number; codes: string[] }> => {
+            const result = await runDoctor({ cwd: workdir, logger: makeLogger().logger, ...options });
+
+            return { code: result.code, codes: result.findings.map((finding) => finding.code).filter((code) => code.startsWith("dev-vars-")) };
+        };
+
+        beforeEach(() => {
+            seed(workdir, CLEAN_WRANGLER);
+        });
+
+        it("passes when .dev.vars covers the example with real values", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), 'AUTH_SECRET="replace-me"\nAUTH_URL="x"\n', "utf8");
+            // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+            writeFileSync(join(workdir, ".dev.vars"), 'AUTH_SECRET="a-real-secret-value"\nAUTH_URL="http://localhost:5173"\n', "utf8");
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-ok"] });
+        });
+
+        it("warns about a missing key and a placeholder value, and exits 1 only under --strict", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), 'AUTH_SECRET="replace-me"\nAUTH_URL="x"\n', "utf8");
+            // AUTH_URL missing entirely; AUTH_SECRET present but still a placeholder.
+            writeFileSync(join(workdir, ".dev.vars"), 'AUTH_SECRET="replace-me"\n', "utf8");
+
+            const lenient = await codesOf();
+
+            expect(lenient).toStrictEqual({ code: 0, codes: ["dev-vars-missing-key", "dev-vars-missing-secret"] });
+
+            const strict = await runDoctor({ cwd: workdir, logger: makeLogger().logger, strict: true });
+
+            expect(strict.code).toBe(1);
+            expect(strict.ok).toBe(false);
+        });
+
+        it("reports the keys .dev.vars sets when the example exists but lists none", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'STRAY="x"\n', "utf8");
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: [] });
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "# nothing to fill in yet\n", "utf8");
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-extra"] });
+        });
+
+        it("reports a placeholder on a key that is not secret-named, and a stray extra as info", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), 'LOG_LEVEL="replace-me"\n', "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'LOG_LEVEL="replace-me"\nSTRAY="x"\n', "utf8");
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-placeholder", "dev-vars-extra"] });
+        });
+
+        it("warns that .dev.vars is missing when the example lists keys, and stays quiet with no example", async () => {
+            expect.assertions(2);
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: [] });
+
+            writeFileSync(join(workdir, ".dev.vars.example"), 'AUTH_SECRET="replace-me"\n', "utf8");
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-missing"] });
+        });
+
+        it("checks .dev.vars.<name> under --env, not the bare file", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), 'AUTH_URL="x"\n', "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'AUTH_URL="http://localhost:5173"\n', "utf8");
+
+            await expect(codesOf({ env: "staging" })).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-missing"] });
+
+            writeFileSync(join(workdir, ".dev.vars.staging"), 'AUTH_URL="https://staging.acme.dev"\n', "utf8");
+
+            await expect(codesOf({ env: "staging" })).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-ok"] });
+        });
+
+        // `--fix` writes the bare `.dev.vars`, so with `--env` the report would check one file while the fix changed another.
+        it("refuses --fix together with --env, before writing anything", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'OTHER="x"\n', "utf8");
+            // With no ambient environment, the refusal can only come from the explicit --env.
+            vi.stubEnv("CLOUDFLARE_ENV", "");
+
+            const { code } = await runExecute<DoctorOptions, DoctorData>(execute, {
+                commandName: "doctor",
+                cwd: workdir,
+                options: { env: "staging", fix: true },
+            });
+
+            expect(code).toBe(2);
+            expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).toBe('OTHER="x"\n');
+            expect(existsSync(join(workdir, ".dev.vars.staging"))).toBe(false);
+        });
+
+        // Wrangler follows CLOUDFLARE_ENV, so the file it would load is the named one even when no --env is given.
+        it("checks the environment CLOUDFLARE_ENV names when no --env is given", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "AUTH_URL=\n", "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), 'AUTH_URL="http://localhost:5173"\n', "utf8");
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+            try {
+                const { document } = await runExecute<DoctorOptions, DoctorData>(execute, { commandName: "doctor", cwd: workdir, options: { format: "json" } });
+                const codes = document?.data?.findings.map((finding) => finding.code) ?? [];
+
+                expect(codes).toContain("dev-vars-missing");
+                expect(codes).not.toContain("dev-vars-ok");
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        });
+
+        it("refuses --fix while CLOUDFLARE_ENV names an environment, before writing anything", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars"), 'OTHER="x"\n', "utf8");
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+            try {
+                const { code } = await runExecute<DoctorOptions, DoctorData>(execute, { commandName: "doctor", cwd: workdir, options: { fix: true } });
+
+                expect(code).toBe(2);
+                expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).toBe('OTHER="x"\n');
+            } finally {
+                vi.unstubAllEnvs();
+            }
+        });
+
+        it("reports an example it cannot read instead of aborting the report", async () => {
+            expect.assertions(1);
+
+            mkdirSync(join(workdir, ".dev.vars.example"));
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-example-unreadable"] });
+        });
+
+        it("reports a .dev.vars it cannot read instead of passing it", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "AUTH_SECRET=\n", "utf8");
+            mkdirSync(join(workdir, ".dev.vars"));
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-unreadable"] });
+        });
+
+        it("points a named environment's unfilled secret at the commands that edit that file", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), "AUTH_SECRET=\n", "utf8");
+            writeFileSync(join(workdir, ".dev.vars.staging"), 'AUTH_SECRET="changeme"\n', "utf8");
+
+            const result = await runDoctor({ cwd: workdir, env: "staging", logger: makeLogger().logger });
+            const finding = result.findings.find((entry) => entry.code === "dev-vars-missing-secret");
+
+            // A secret typed into `env set` lands in shell history, so the hint names the file to edit.
+            expect(finding?.fix).toContain(".dev.vars.staging by hand");
+            expect(finding?.fix).not.toContain("lunora env set");
+        });
+
+        it("does not warn that .dev.vars is missing when the example lists only optional keys", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, ".dev.vars.example"), ["# lunora:optional", "SOMETHING_PREVIOUS=", ""].join("\n"), "utf8");
+
+            await expect(codesOf({ strict: true })).resolves.toStrictEqual({ code: 0, codes: [] });
+        });
+
+        it("refuses an --env the env command would refuse, instead of checking nothing", async () => {
+            expect.assertions(1);
+
+            const { code } = await runExecute<DoctorOptions, DoctorData>(execute, {
+                commandName: "doctor",
+                cwd: workdir,
+                options: { env: "example", strict: true },
+            });
+
+            expect(code).toBe(2);
+        });
+
+        it("does not call an empty optional key unfilled or missing, from the example marker or from env.optional", async () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(workdir, ".dev.vars.example"),
+                ["# lunora:optional", "SOMETHING_PREVIOUS=", "", "OTHER_PREVIOUS=", "", "REAL_KEY=replace-me", ""].join("\n"),
+                "utf8",
+            );
+            writeFileSync(join(workdir, "lunora.config.ts"), "export default { env: { optional: ['OTHER_PREVIOUS'] } };\n", "utf8");
+            writeFileSync(join(workdir, ".dev.vars"), ['SOMETHING_PREVIOUS=""', 'OTHER_PREVIOUS=""', 'REAL_KEY="real-value"', ""].join("\n"), "utf8");
+
+            await expect(codesOf()).resolves.toStrictEqual({ code: 0, codes: ["dev-vars-ok"] });
+        });
     });
 
     it("counts a .dev.vars LUNORA_ADMIN_TOKEN as set", async () => {

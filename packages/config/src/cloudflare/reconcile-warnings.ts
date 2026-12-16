@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { readAppSecretDeclarations } from "../app-secrets";
 import artifactsBindingHint from "../artifacts-hint";
 import { DEV_VARS_FILE, parseDevVariableEntries } from "../dev-variables-format";
 import type { InferredBindings } from "../infer-bindings";
@@ -277,7 +278,7 @@ const hasConfiguredPaymentProvider = (projectRoot: string): boolean => {
  * omits is therefore stripped in dev — the worker then throws on its first read
  * of it. Only checked when the list exists; without one wrangler loads every key.
  */
-const missingRequiredSecretWarnings = (inferred: InferredBindings, parsed?: WranglerShape): string[] => {
+const missingRequiredSecretWarnings = (inferred: InferredBindings, projectRoot: string, parsed?: WranglerShape): string[] => {
     const required = parsed?.secrets?.required;
 
     if (!Array.isArray(required)) {
@@ -285,9 +286,11 @@ const missingRequiredSecretWarnings = (inferred: InferredBindings, parsed?: Wran
     }
 
     const declared = new Set<unknown>(required);
+    // An optional key is one the app says it does not need, so a list without it is not missing anything.
+    const { optional } = readAppSecretDeclarations({ projectRoot });
     const missing = requiredSecrets(secretSourcesFromBindings(inferred))
         .map((entry) => entry.key)
-        .filter((key) => !declared.has(key));
+        .filter((key) => !declared.has(key) && !optional.has(key));
 
     return missing.length === 0
         ? []
@@ -346,7 +349,7 @@ const collectWarnings = (inferred: InferredBindings, projectRoot: string, parsed
     warnings.push(
         ...collectX402Warnings(inferred),
         ...collectHintBindingWarnings(inferred, parsed, target),
-        ...missingRequiredSecretWarnings(inferred, parsed),
+        ...missingRequiredSecretWarnings(inferred, projectRoot, parsed),
     );
 
     if (parsed !== undefined) {

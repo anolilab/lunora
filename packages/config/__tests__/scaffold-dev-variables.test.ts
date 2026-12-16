@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MINTABLE_SECRET_KEYS, mintableSecretKeysFor } from "../src/package-secrets-registry";
+import { MINTABLE_SECRET_KEYS, mintableSecretKeysFor, renameSource } from "../src/package-secrets-registry";
 import type { ScaffoldPlan } from "../src/scaffold-dev-variables";
 import {
     ensureDevVariables,
@@ -204,7 +204,7 @@ describe("planDevVariablesScaffold", () => {
                 devVarsExists: false,
                 // Neither key is in the registry, so neither is one Lunora can mint:
                 // a random value would be rejected by the provider at runtime AND
-                // would hide the gap from `lunora env doctor`.
+                // would hide the gap from `lunora doctor`.
                 exampleContent: 'OPENAI_API_KEY="<your-openai-api-key>"\nGITHUB_CLIENT_SECRET=""\nAUTH_SECRET="TODO"\n',
                 randomHex: fixedHex,
             }),
@@ -248,7 +248,7 @@ describe("planDevVariablesScaffold", () => {
         expect(plan.generatedKeys).toStrictEqual(["AUTH_SECRET"]);
         expect(plan.content).toContain('RESEND_API_KEY="<your-resend-api-key>"');
         expect(plan.content).toContain('STRIPE_SECRET_KEY="<your-stripe-secret-key>"');
-        // The provider placeholders remain detectable as unfilled by `lunora env doctor`.
+        // The provider placeholders remain detectable as unfilled by `lunora doctor`.
         expect(isPlaceholderValue("<your-resend-api-key>")).toBe(true);
     });
 
@@ -268,6 +268,32 @@ describe("planDevVariablesScaffold", () => {
         expect(plan.generatedKeys).toStrictEqual([]);
         expect(plan.content).toContain('WEBHOOK_SECRET="https://todoist.com/hooks/abc"');
         expect(plan.content).toContain('DEPLOY_TOKEN="prodexamplesecret"');
+    });
+});
+
+describe("planDevVariablesAugment and the scope's required names", () => {
+    const example = ["# lunora:optional", "LUNORA_ADMIN_TOKEN=", "", "# lunora:optional", "OLD_PREVIOUS=", ""].join("\n");
+
+    it("prompts for a key the wrangler scope requires even when the example marks it optional", () => {
+        expect.assertions(2);
+
+        const plan = planDevVariablesAugment({
+            exampleContent: example,
+            existingContent: "",
+            randomHex: fixedHex,
+            required: new Set(["LUNORA_ADMIN_TOKEN"]),
+        });
+
+        expect(plan.missingKeys).toStrictEqual(["LUNORA_ADMIN_TOKEN"]);
+        expect(plan.generatedKeys).toStrictEqual(["LUNORA_ADMIN_TOKEN"]);
+    });
+
+    it("still leaves out an optional key the scope does not require", () => {
+        expect.assertions(1);
+
+        const plan = planDevVariablesAugment({ exampleContent: example, existingContent: "", randomHex: fixedHex, required: new Set() });
+
+        expect(plan.missingKeys).toStrictEqual([]);
     });
 });
 
@@ -736,6 +762,19 @@ describe("ensureDevVariables", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("planDevSecretsFill", () => {
+    // A value quoted across lines is a value someone typed: its continuation is neither a key nor a placeholder to rewrite.
+    it("keeps a multi-line secret whole, even when its first line reads as a placeholder", () => {
+        expect.assertions(3);
+
+        const existing = 'AUTH_SECRET="replace\nreal-tail"\nSIGNING_KEY="x"\n';
+
+        const plan = planDevSecretsFill({ existingContent: existing, randomHex: fixedHex });
+
+        expect(plan.filledKeys).toStrictEqual([]);
+        expect(plan.content).toContain('AUTH_SECRET="replace\nreal-tail"');
+        expect(plan.content).toContain('SIGNING_KEY="x"');
+    });
+
     it("fills empty secret-keyed values + appends the missing core admin token", () => {
         expect.assertions(5);
 
@@ -769,6 +808,15 @@ describe("planDevSecretsFill", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 // fillDevSecrets — I/O
 // ─────────────────────────────────────────────────────────────────────────────
+
+describe("a renamed key takes the new name only when no package declares that name as provider-issued", () => {
+    it("mints the renamed key under its new name, and not under a provider's", () => {
+        expect.assertions(2);
+
+        expect(mintableSecretKeysFor([renameSource("@lunora/auth", "AUTH_SECRET", "AUTH_MATERIAL")]).has("AUTH_MATERIAL")).toBe(true);
+        expect(mintableSecretKeysFor([renameSource("@lunora/auth", "AUTH_SECRET", "RESEND_API_KEY"), "@lunora/mail"]).has("RESEND_API_KEY")).toBe(false);
+    });
+});
 
 describe("the relay secret is withheld only from a client-only project", () => {
     const CLIENT_TEMPLATE = "<copy-from-the-worker-that-hosts-the-registry>";
@@ -821,6 +869,20 @@ describe("fillDevSecrets", () => {
         rmSync(dir, { force: true, recursive: true });
     });
 
+    // The wrangler scope is the authority on what the worker needs: an example's `# lunora:optional` does not excuse a required key.
+    it("adds a core key the wrangler scope requires even when the example marks it optional", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify({ name: "app", secrets: { required: ["LUNORA_ADMIN_TOKEN"] } }));
+        writeFileSync(join(dir, ".dev.vars.example"), "# lunora:optional\nLUNORA_ADMIN_TOKEN=\n");
+        writeFileSync(join(dir, ".dev.vars"), 'OTHER="x"\n');
+
+        const result = fillDevSecrets({ cwd: dir, randomHex: fixedHex });
+
+        expect(result.addedKeys).toStrictEqual(["LUNORA_ADMIN_TOKEN"]);
+        expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toContain(`LUNORA_ADMIN_TOKEN="${"a".repeat(64)}"`);
+    });
+
     it("leaves a .dev.vars that is a directory alone instead of throwing", () => {
         expect.assertions(2);
 
@@ -831,6 +893,18 @@ describe("fillDevSecrets", () => {
 
         expect(fillDevSecrets({ cwd: dir, info, randomHex: fixedHex })).toStrictEqual({ addedKeys: [], filledKeys: [], status: "unchanged" });
         expect(info).not.toHaveBeenCalled();
+    });
+
+    it("fills a key the example marks # lunora:generate, and leaves an unmarked provider key blank", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(dir, ".dev.vars.example"), ["# lunora:generate", "ENGINE_SECRET=", "", "PAYMENT_SECRET="].join("\n"), "utf8");
+        writeFileSync(join(dir, ".dev.vars"), "ENGINE_SECRET=\nPAYMENT_SECRET=\n", "utf8");
+
+        const result = fillDevSecrets({ cwd: dir, randomHex: (bytes) => "a".repeat(bytes * 2) });
+
+        expect(result.filledKeys).toStrictEqual(["ENGINE_SECRET"]);
+        expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toContain("PAYMENT_SECRET=\n");
     });
 
     it("fills a feature-scaffolded .dev.vars (blank secrets, no admin token) so dev boots with real values", () => {

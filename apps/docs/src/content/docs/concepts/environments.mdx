@@ -53,11 +53,11 @@ secret's value. It is the check that catches the "deployed to staging, forgot
 the new secret" failure before the deploy: run `lunora env diff --env staging`
 against the environment you are about to ship to.
 
-`lunora env doctor` is a narrower, offline check — it validates `.dev.vars`
-against `.dev.vars.example` only (keys the example lists but the file lacks, and
-values that still look like placeholders). It reads no bindings and no schema,
-and with no `.dev.vars.example` present it exits 0 having checked nothing, so a
-secret nobody added to the example file is invisible to it.
+The `.dev.vars` part of `lunora doctor` is a narrower, offline check — it
+validates `.dev.vars` against `.dev.vars.example` only (keys the example lists but
+the file lacks, and values that still look like placeholders). It never asks the
+target, and with no `.dev.vars.example` present it checks nothing, so a secret
+nobody added to the example file is invisible to it.
 
 <Callout type="warn">
     Give each environment its own D1 database and R2 buckets. Sharing a database between staging and production means a staging migration is a production

@@ -39,7 +39,8 @@ import { describeWithheld, reconcileStudioAssets, resolveRemoteEnabled, startLoc
 
 import type { ApiSpec } from "../../util/api-spec";
 import { parseApiSpec } from "../../util/api-spec";
-import { writeBindingManifestFile } from "../../util/binding-manifest-file";
+import type { ManifestSecrets } from "../../util/binding-manifest-file";
+import { resolveManifestSecrets, writeBindingManifestFile } from "../../util/binding-manifest-file";
 import type { CodegenWatcherHandle } from "../../util/codegen-watch";
 import { startCodegenWatch } from "../../util/codegen-watch";
 import type { CommandHandler } from "../../util/command";
@@ -376,16 +377,17 @@ const answerLostClaim = async (claim: ClaimDevServerStateResult, logger: Logger,
  * Extracted from `runDevCommand` because that function is at the repo's
  * cognitive-complexity ceiling, and startup orchestration keeps being added.
  */
-const emitDevBindingManifest = (options: {
+const emitDevBindingManifest = async (options: {
     cwd: string;
     destination: string | undefined;
     logger: Logger;
     plan: DevCommandPlan;
-}): { error?: string; written?: string } => {
-    const { cwd, destination, logger, plan } = options;
+    secrets: ManifestSecrets;
+}): Promise<{ error?: string; written?: string }> => {
+    const { cwd, destination, logger, plan, secrets } = options;
     const requested = destination !== undefined;
     const target = destination ?? DEV_BINDINGS_FILE;
-    const result = writeBindingManifestFile({
+    const result = await writeBindingManifestFile({
         destination: target,
         dev: {
             // Only where the CLI owns the port. On the Vite flavors
@@ -399,6 +401,7 @@ const emitDevBindingManifest = (options: {
         },
         logger,
         projectRoot: cwd,
+        secrets,
         // The default write must not announce itself on every `lunora dev`; the
         // requested one should say where it put the file.
         quiet: !requested,
@@ -805,6 +808,10 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
 
         const nodeReload = createNodeReloadLatch();
 
+        // The manifest's list of secrets is one more scan, and one made after the release below would keep its parse in this process
+        // beside the watcher's. The manifest itself is written later, since the watcher's first pass is what finishes the config it describes.
+        const secrets = await resolveManifestSecrets(cwd);
+
         // Binding inference is done for this session (provisioning and the scaffold above), and its parse is gigabytes on a
         // large backend: kept, it shares this process with the watcher's codegen program and the two exceed the default heap.
         releaseBindingScan();
@@ -830,7 +837,7 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
         // in here — the manifest is written once and readiness arrives later, so
         // it names `.lunora/dev.json` rather than shipping a `ready: false` that
         // never changes.
-        const emitted = emitDevBindingManifest({ cwd, destination: options.emitBindings, logger, plan });
+        const emitted = await emitDevBindingManifest({ cwd, destination: options.emitBindings, logger, plan, secrets });
 
         // Fatal, unlike most of dev's best-effort startup: the flag exists
         // because something else is waiting on this file, and starting the server

@@ -8,6 +8,7 @@ import { closestMatch } from "../../../shared/suggest";
 import { addCommand } from "./commands/add";
 import { adminTokenCommand } from "./commands/admin-token";
 import { advisorCommand } from "./commands/advisor";
+import { alchemyCommand } from "./commands/alchemy";
 import { analyzeCommand } from "./commands/analyze";
 import { authCommand } from "./commands/auth";
 import { backupCommand } from "./commands/backup";
@@ -66,6 +67,7 @@ const COMMANDS = [
     "preview",
     "link",
     "cloudflare",
+    "alchemy",
     "logs",
     "run",
     "insights",
@@ -112,6 +114,7 @@ const CLI_COMMANDS = [
     previewCommand,
     linkCommand,
     cloudflareCommand,
+    alchemyCommand,
     cloudCommand,
     logsCommand,
     runCommand,
@@ -259,6 +262,8 @@ const buildCli = (options: RunCliOptions): BuildCliResult => {
         logger: options.logger,
         packageName: "@lunora/cli",
         packageVersion: VERSION,
+        // A mistyped flag is an error, not a silent no-op: `alchemy init --resources-onyl` would otherwise write the full program.
+        strictOptions: true,
     });
 
     for (const command of REGISTERED_COMMANDS) {

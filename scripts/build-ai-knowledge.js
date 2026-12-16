@@ -57,8 +57,11 @@ const capSummary = (text) => {
 /** Cap on one heading. */
 const HEADING_CAP = 60;
 
-/** Headings kept per page, in document order. Beyond this a page is an outline nobody reads inside a 2,000-character budget. */
-const MAX_HEADINGS = 8;
+/**
+ * Headings kept per page, in document order. Sized to the longest page, so no section is cut: a cut heading is a section the assistant
+ * cannot name, and the trailing ones are the ones a page adds last ("Not verified", say).
+ */
+const MAX_HEADINGS = 16;
 
 /** Every `.mdx` under `contentDir`, recursively, in a stable order. */
 const docFiles = (directory) => {

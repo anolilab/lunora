@@ -43,6 +43,10 @@ The following `wrangler.jsonc` declares the Worker, its Durable Object classes, 
 }
 ```
 
+When another tool creates the database (an infrastructure program), `lunora deploy` and `lunora prepare` take its
+`database_id` from `LUNORA_D1_ID_DB` (the binding name, upper-cased) and write it into the config, so the placeholder
+need not be edited by hand. See [Deploying with Alchemy](/docs/concepts/deploying-with-alchemy#the-d1-database-id).
+
 :::note[Vite-first apps: the scheduler wires itself]
 `ctx.scheduler.runAfter` / `runAt` dispatch through a `SchedulerDO`, and wrangler
 binds only what the worker entry exports. In a Vite-first app (`"main":
@@ -123,7 +127,7 @@ generated worker entry imports for the `app` hook would not resolve.
 
 Codegen checks the file before it reads it, on every `lunora dev`, `codegen`,
 `build` and `deploy` run and in the Vite and Rspack plugins. A key that is not
-one of `advisor`, `app`, `codegen`, `durableObjects`, `remote`, `security`,
+one of `advisor`, `app`, `codegen`, `durableObjects`, `env`, `remote`, `security`,
 `services`, `studio` and `target` (or not one of a section's keys, down to an
 `advisor.accept` entry), a literal of the wrong type such as `remote: "true"`
 or `rpc: true`, and a file with only named exports and no `export default` each
@@ -132,7 +136,7 @@ closest valid spelling:
 
 ```text
 lunora.config.ts is invalid:
-  - unknown key `remot`. Did you mean `remote`? Valid keys: advisor, app, codegen, durableObjects, remote, security, services, studio, target.
+  - unknown key `remot`. Did you mean `remote`? Valid keys: advisor, app, codegen, durableObjects, env, remote, security, services, studio, target.
 ```
 
 A computed value (`remote: process.env.REMOTE === "1"`) is not checked, because
@@ -240,8 +244,9 @@ paste, and a real value is never overwritten.
 You can also manage keys by hand: `lunora env set NAME VALUE`, `lunora env list`,
 or generate strong values explicitly with `lunora env generate` (see below). To
 check a `.dev.vars` against its example for missing keys, still-unset
-placeholders, and stray extras, run `lunora env doctor`; it exits non-zero when
-anything is actionable, so it works as a CI gate or a pre-`dev` sanity check.
+placeholders, and stray extras, run `lunora doctor`; its findings are warnings,
+so add `--strict` to exit non-zero on them and use it as a CI gate or a
+pre-`dev` sanity check.
 
 ### Generating strong secrets
 

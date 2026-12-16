@@ -58,7 +58,7 @@ Cloudflare Worker secrets, set per environment. `wrangler deploy` never pushes
 - [ ] Generated secrets are strong. `lunora env generate` mints 32-byte-hex
       values for everything locally generatable; provider keys (Resend,
       Stripe, …) come from the provider dashboard.
-- [ ] `lunora env doctor` exits zero; it checks `.dev.vars` against the
+- [ ] `lunora doctor --strict` exits zero; it checks `.dev.vars` against the
       example for missing keys, still-unset placeholders, and stray extras,
       and works as a CI gate.
 - [ ] If you use Cloudflare Secrets Store bindings, functions read them with

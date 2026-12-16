@@ -32,7 +32,8 @@
  * Emitting text keeps this module pure and dependency-free. Alchemy is invoked
  * as a CLI against the generated file, so it only has to exist on the machine
  * that deploys (`alchemy` and `@alchemy.run/cloudflare` at `2.0.0-beta.88`
- * with `effect@4.2.0`: the pins the emitted header and the eject README name).
+ * with `effect@4.2.1`: the pins the emitted header and the eject README name,
+ * which are the repo's `catalog:cloudflare` set).
  * The provision box pins its own, older pair; the Cloudflare provider moved
  * out of `alchemy/Cloudflare` between the two, so the emitted imports follow
  * the newer one.
@@ -59,6 +60,7 @@
  * emitted source saying to set the real one before deploying to an account
  * that already has the namespace.
  */
+import { isSecretKeyName } from "../../../../shared/secret-key";
 import type { WranglerObservability, WranglerObservabilityTraces, WranglerQueueConsumer } from "./wrangler-config";
 import { DEFAULT_OBSERVABILITY } from "./wrangler-config";
 
@@ -90,7 +92,7 @@ interface WranglerConfigShape {
     observability?: WranglerObservability;
     queues?: { consumers?: ReadonlyArray<WranglerQueueConsumer>; producers?: ReadonlyArray<{ binding?: string; queue?: string }> };
     r2_buckets?: ReadonlyArray<{ binding?: string; bucket_name?: string; jurisdiction?: string }>;
-    tail_consumers?: ReadonlyArray<{ service?: string }>;
+    tail_consumers?: ReadonlyArray<{ environment?: string; service?: string }>;
     triggers?: { crons?: ReadonlyArray<string> };
     vars?: Readonly<Record<string, unknown>>;
     vectorize?: ReadonlyArray<{ binding?: string; index_name?: string }>;
@@ -98,23 +100,43 @@ interface WranglerConfigShape {
     workflows?: ReadonlyArray<{ binding?: string; class_name?: string; name?: string; script_name?: string }>;
 }
 
+/** How {@link wranglerToAlchemy} shapes the program. */
+interface AlchemyOptions {
+    /** Declare the provisioned resources only (no Worker, no queue consumers) and return the ids to paste into `wrangler.jsonc`. */
+    resourcesOnly?: boolean;
+}
+
 /** What the translation could not carry over, so the caller can say so out loud. */
 interface AlchemyTranslation {
+    /**
+     * The D1 bindings whose `databaseId` a resources-only program returns, so the caller can name the variable each one goes into.
+     * Empty for the full program, which returns its URL, and for a database the app already has an id for.
+     */
+    d1Ids: ReadonlyArray<string>;
+
     /** The emitted program source (`alchemy.run.ts`). */
     source: string;
 
     /**
-     * Sections present in `wrangler.jsonc` that this translation drops.
+     * What `wrangler.jsonc` holds that this translation drops, or carries only in part.
      *
      * Reported rather than silently omitted: a deploy that quietly loses a
      * service binding produces a worker whose `env.AUTH` is undefined at
-     * runtime, and nothing in the build says why.
+     * runtime, and nothing in the build says why. Entries that were carried with a caveat (a name Alchemy would have to
+     * guess, a credential copied into source) are listed too, because the operator has to act on them.
      */
     unsupported: ReadonlyArray<string>;
 }
 
-/** JSON-encode for embedding in emitted source. */
-const literal = (value: unknown): string => JSON.stringify(value);
+/**
+ * JSON-encode for embedding in emitted source. Every config value that reaches the program goes through here, comments included:
+ * `wrangler.jsonc` is data from whoever last edited it, so a value is never spliced in raw, where a newline or a quote could end a
+ * comment or a string and start code. U+2028 and U+2029 are escaped on top of JSON's own rules: JSON leaves them raw, and
+ * JavaScript ends a `//` comment at either. `JSON.stringify(undefined)` is `undefined` at runtime, whatever its type says, and
+ * interpolated into the program it reads `undefined`, which is what this keeps returning for it.
+ */
+const literal = (value: unknown): string =>
+    (JSON.stringify(value) as string | undefined)?.replaceAll("\u2028", String.raw`\u2028`).replaceAll("\u2029", String.raw`\u2029`) ?? "undefined";
 
 /**
  * Whether a binding name can be emitted as a bare object key / identifier.
@@ -125,10 +147,35 @@ const literal = (value: unknown): string => JSON.stringify(value);
  */
 const SAFE_IDENTIFIER = /^[A-Z_a-z][\w$]*$/u;
 
+/**
+ * Words an identifier cannot be, so `const class = …` or a shorthand `default,` would not parse. A property key may still be one.
+ * `eval` and `arguments` are in: a module is strict, and strict mode forbids declaring either.
+ */
+const RESERVED_WORDS: ReadonlySet<string> = new Set(
+    "arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield".split(
+        " ",
+    ),
+);
+
 const isSafeIdentifier = (name: string): boolean => SAFE_IDENTIFIER.test(name);
 
+/** Whether `name` can stand as a local const or a shorthand property: well-formed, and not a reserved word. */
+const isBareIdentifier = (name: string): boolean => isSafeIdentifier(name) && !RESERVED_WORDS.has(name);
+
 /** The local const an emitted resource would bind to; distinct names can map to the same one (see `Emission.claim`). */
-const localName = (binding: string): string => (isSafeIdentifier(binding) ? binding : `binding_${binding.replaceAll(/\W/gu, "_")}`);
+const localName = (binding: string): string => (isBareIdentifier(binding) ? binding : `binding_${binding.replaceAll(/\W/gu, "_")}`);
+
+/**
+ * An object key for `binding`. `__proto__` is computed: written as a plain key it sets the object's prototype instead of adding a
+ * property, so the binding would be lost.
+ */
+const objectKey = (binding: string): string => {
+    if (binding === "__proto__") {
+        return `[${literal(binding)}]`;
+    }
+
+    return isSafeIdentifier(binding) ? binding : literal(binding);
+};
 
 /** Names the emitted program declares itself, which a resource const must not shadow or redeclare. */
 const PROGRAM_NAMES = ["AdoptPolicy", "Cloudflare", "Effect", "Stack", "localState", "worker"];
@@ -140,15 +187,8 @@ const PROGRAM_NAMES = ["AdoptPolicy", "Cloudflare", "Effect", "Stack", "localSta
  * the generated file gets read by humans debugging a deploy, and `DB: DB` is
  * noise.
  */
-const envEntry = (binding: string, value: string): string => {
-    const safe = isSafeIdentifier(binding);
-
-    if (safe && value === binding) {
-        return `${binding},`;
-    }
-
-    return `${safe ? binding : literal(binding)}: ${value},`;
-};
+const envEntry = (binding: string, value: string): string =>
+    isBareIdentifier(binding) && value === binding ? `${binding},` : `${objectKey(binding)}: ${value},`;
 
 /**
  * The set of Durable Object classes that use SQLite storage.
@@ -172,7 +212,6 @@ const sqliteClasses = (config: WranglerConfigShape): ReadonlySet<string> => {
 /** Sections this translation emits, or deliberately has no use for. Anything else is reported. */
 const HANDLED_FIELDS = new Set([
     "$schema",
-    "account_id",
     "ai",
     "analytics_engine_datasets",
     "assets",
@@ -182,11 +221,9 @@ const HANDLED_FIELDS = new Set([
     "d1_databases",
     "durable_objects",
     "images",
-    "keep_vars",
     "kv_namespaces",
     "main",
     "migrations",
-    "minify",
     "name",
     "observability",
     "queues",
@@ -199,9 +236,15 @@ const HANDLED_FIELDS = new Set([
     "workflows",
 ]);
 
-/** Why a section with an Alchemy 2 resource still cannot be carried over from wrangler alone. */
+/**
+ * Why a section the translation does not carry is reported. Fields listed in `HANDLED_FIELDS` are emitted; these are the others, which
+ * the program leaves out or carries only in part, or that a resources-only program omits by design.
+ */
 const UNSUPPORTED_REASONS: Readonly<Record<string, string>> = {
+    account_id: "account_id (the program selects the account through CLOUDFLARE_ACCOUNT_ID, so deploy it with that account's id)",
     hyperdrive: "hyperdrive (Alchemy creates a Hyperdrive config from origin credentials wrangler.jsonc does not carry)",
+    keep_vars: "keep_vars (not emitted, and whether Alchemy keeps dashboard-set vars on deploy is not checked)",
+    minify: "minify (not emitted: the program does not set the Worker's bundle minification)",
 };
 
 /**
@@ -215,7 +258,11 @@ interface Emission {
      * `binding_foo_bar`, and a duplicate `const` does not compile.
      */
     claim: (base: string) => string;
+    /** The D1 bindings whose `databaseId` the program returns. */
+    d1Ids: string[];
     env: string[];
+    /** `binding: resource.idProperty` entries for the resources whose id wrangler.jsonc needs pasted back (D1, KV). */
+    ids: string[];
     /** Statements after the worker (queue consumers need its script name). */
     post: string[];
     resources: string[];
@@ -241,10 +288,65 @@ const jurisdictionProp = (jurisdiction: unknown, resource: string): string => {
     return `, jurisdiction: ${literal(jurisdiction)}`;
 };
 
+/** Whether a config name is set: a blank one names nothing, so adoption would fall back to the binding. */
+const isNamed = (name: unknown): name is string => typeof name === "string" && name.trim() !== "";
+
+/**
+ * How a D1 entry names its database. `guessed` is a real id with no name: adoption would look the database up by the binding name,
+ * so the id Alchemy returned could name another one.
+ */
+const d1Naming = (d1: { binding?: string; database_id?: unknown; database_name?: string }): { guessed: boolean; named: boolean } => {
+    const named = isNamed(d1.database_name);
+
+    return { guessed: !named && D1_DATABASE_ID.test(String(d1.database_id)) && d1.binding !== undefined, named };
+};
+
+/** The bucket a wrangler entry names. Without one, Alchemy would look for a bucket named after the binding, which is said out loud. */
+const r2BucketName = (r2: { binding?: string; bucket_name?: string }, out: Emission): string | undefined => {
+    if (isNamed(r2.bucket_name)) {
+        return r2.bucket_name;
+    }
+
+    if (r2.binding !== undefined) {
+        out.unsupported.push(
+            `r2_buckets ${JSON.stringify(r2.binding)} (no bucket_name, so Alchemy would look for a bucket named ${JSON.stringify(r2.binding)})`,
+        );
+    }
+
+    return r2.binding;
+};
+
+/**
+ * What the program cannot carry for one D1 entry, reported, and whether its id is one the program returns. A guessed id is not: the app
+ * already has that database's id, and a lookup by a guessed name could hand back another database to paste over it.
+ */
+const d1Entry = (d1: { binding?: string; database_id?: unknown; database_name?: string }, out: Emission): { guessed: boolean; named: boolean } => {
+    const naming = d1Naming(d1);
+    const { binding } = d1;
+
+    if (binding !== undefined) {
+        // Migrations are not in wrangler.jsonc, so no program can apply them: a fresh database is created empty.
+        out.unsupported.push(
+            `d1_databases ${JSON.stringify(binding)} (the program applies no SQL migrations: run lunora migrate apply once the Worker is deployed)`,
+        );
+
+        if (naming.guessed) {
+            // `JSON.stringify` keeps a hand-edited multiline binding on one line, since this lands in the eject README.
+            out.unsupported.push(
+                `d1_databases ${JSON.stringify(binding)} (has a database_id but no database_name, so Alchemy would look for a database named ${JSON.stringify(binding)})`,
+            );
+        } else {
+            out.d1Ids.push(binding);
+        }
+    }
+
+    return naming;
+};
+
 /** D1, R2, KV, Queue producers and Vectorize: declared by physical name so `read` adopts an existing one. */
 const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string, string> => {
     const queueConsts = new Map<string, string>();
-    const declare = (binding: string | undefined, construct: string, props: string, comment?: string): string | undefined => {
+    const declare = (binding: string | undefined, construct: string, props: string, comment?: string, idProperty?: string): string | undefined => {
         if (binding === undefined) {
             return undefined;
         }
@@ -258,6 +360,10 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
         out.resources.push(`const ${name} = yield* Cloudflare.${construct}(${literal(binding)}, ${props});`);
         out.env.push(envEntry(binding, name));
 
+        if (idProperty !== undefined) {
+            out.ids.push(`${objectKey(binding)}: ${name}.${idProperty}`);
+        }
+
         return name;
     };
 
@@ -267,19 +373,15 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
         // Adoption matches the physical name, which wrangler only records here as `database_name`. Without it (or with a
         // blank one) the binding name stands in, and a database named differently would be created next to the real one
         // or the wrong one adopted.
-        const named = d1.database_name !== undefined && d1.database_name !== "";
-
-        if (!named && D1_DATABASE_ID.test(String(d1.database_id)) && d1.binding !== undefined) {
-            // `JSON.stringify` keeps a hand-edited multiline binding on one line, since this lands in the eject README.
-            out.unsupported.push(
-                `d1_databases ${JSON.stringify(d1.binding)} (has a database_id but no database_name, so Alchemy would look for a database named ${JSON.stringify(d1.binding)})`,
-            );
-        }
+        const { guessed, named } = d1Entry(d1, out);
 
         declare(
             d1.binding,
             "D1.Database",
             `{ name: ${literal(named ? d1.database_name : d1.binding)}${jurisdictionProp(d1.jurisdiction, `d1_databases ${JSON.stringify(d1.binding ?? "")}`)} }`,
+            undefined,
+            // The app already has this database's id, so there is none to paste back, and a guessed one must not replace it.
+            guessed ? undefined : "databaseId",
         );
     }
 
@@ -287,7 +389,7 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
         declare(
             r2.binding,
             "R2.Bucket",
-            `{ name: ${literal(r2.bucket_name ?? r2.binding)}${jurisdictionProp(r2.jurisdiction, `r2_buckets ${JSON.stringify(r2.binding ?? "")}`)} }`,
+            `{ name: ${literal(r2BucketName(r2, out))}${jurisdictionProp(r2.jurisdiction, `r2_buckets ${JSON.stringify(r2.binding ?? "")}`)} }`,
         );
     }
 
@@ -297,6 +399,7 @@ const emitProvisioned = (config: WranglerConfigShape, out: Emission): Map<string
             "KV.Namespace",
             `{ title: ${literal(kv.binding)} }`,
             `Adopted by title, and wrangler records only the id: set the namespace's real title here before deploying to an account that has it.`,
+            "namespaceId",
         );
     }
 
@@ -360,7 +463,7 @@ const emitDurableObjects = (config: WranglerConfigShape, out: Emission): void =>
         // KV-backed class this Worker hosts needs saying out loud.
         if (durableObject.script_name === undefined && !sqlite.has(durableObject.class_name)) {
             out.env.push(
-                `// ${durableObject.class_name} is KV-backed in wrangler.jsonc; Alchemy 2 keeps an existing class as-is but creates a new one SQLite-backed.`,
+                `// ${literal(durableObject.class_name)} is KV-backed in wrangler.jsonc; Alchemy 2 keeps an existing class as-is but creates a new one SQLite-backed.`,
             );
         }
 
@@ -385,7 +488,7 @@ const emitWorkflows = (config: WranglerConfigShape, out: Emission): void => {
 
         // Alchemy names a Workflow `<script>-<class>-<hash>`, not wrangler's `name`.
         if (workflow.name !== undefined) {
-            out.env.push(`// Workflow "${workflow.name}": Alchemy 2 registers it under its own derived name, so instances of the old one stay there.`);
+            out.env.push(`// Workflow ${literal(workflow.name)}: Alchemy 2 registers it under its own derived name, so instances of the old one stay there.`);
         }
 
         out.env.push(envEntry(workflow.binding, `Cloudflare.Workflows.Workflow(${literal(className)}, { className: ${literal(className)}${scriptName} })`));
@@ -430,17 +533,20 @@ const emitConsumers = (config: WranglerConfigShape, queueConsts: Map<string, str
             `queueId: ${queueConst}.queueId`,
             "scriptName: worker.workerName",
             consumer.dead_letter_queue === undefined ? undefined : `deadLetterQueue: ${literal(consumer.dead_letter_queue)}`,
-            settings.length === 0 ? undefined : `settings: { ${settings.map(([key, value]) => `${key}: ${String(value)}`).join(", ")} }`,
+            settings.length === 0 ? undefined : `settings: { ${settings.map(([key, value]) => `${key}: ${literal(value)}`).join(", ")} }`,
         ].filter((prop): prop is string => prop !== undefined);
 
         out.post.push(`yield* Cloudflare.Queues.Consumer(${literal(`${consumer.queue}-consumer`)}, { ${props.join(", ")} });`);
     }
 };
 
+/** A config section that holds something: not absent and not an empty list. */
+const isPresent = (value: unknown): boolean => value !== undefined && !(Array.isArray(value) && value.length === 0);
+
 /** Everything present in the config that no emitter above consumed. */
 const collectUnsupported = (config: WranglerConfigShape, out: Emission): void => {
     for (const [field, value] of Object.entries(config)) {
-        if (HANDLED_FIELDS.has(field) || value === undefined || (Array.isArray(value) && value.length === 0)) {
+        if (HANDLED_FIELDS.has(field) || !isPresent(value)) {
             continue;
         }
 
@@ -498,25 +604,59 @@ const emitObservability = (observability: WranglerObservability | undefined, out
     const { logs, traces } = observability;
 
     return objectLiteral({
-        enabled: String(enabled),
+        enabled: literal(enabled),
         headSamplingRate: observability.head_sampling_rate === undefined ? undefined : literal(observability.head_sampling_rate),
         logs:
             logs === undefined
                 ? undefined
                 : objectLiteral({
-                      enabled: String(logs.enabled ?? enabled),
-                      invocationLogs: String(logs.invocation_logs ?? true),
+                      enabled: literal(logs.enabled ?? enabled),
+                      invocationLogs: literal(logs.invocation_logs ?? true),
                       ...observabilityChannel(logs),
                   }),
         traces:
             traces === undefined
                 ? undefined
-                : objectLiteral({ enabled: traces.enabled === undefined ? undefined : String(traces.enabled), ...observabilityChannel(traces) }),
+                : objectLiteral({ enabled: traces.enabled === undefined ? undefined : literal(traces.enabled), ...observabilityChannel(traces) }),
     });
 };
 
+/**
+ * The services to attach as tail consumers. Alchemy resolves a consumer to its script name alone, so an entry that names an
+ * `environment` is reported instead: the bare service would attach a different Worker than the config named.
+ */
+const emitTailConsumers = (config: WranglerConfigShape, out: Emission): string[] => {
+    const services: string[] = [];
+
+    for (const consumer of config.tail_consumers ?? []) {
+        if (consumer.service === undefined) {
+            continue;
+        }
+
+        if (consumer.environment === undefined) {
+            services.push(consumer.service);
+        } else if (isNamed(consumer.environment)) {
+            out.unsupported.push(
+                `tail_consumers ${JSON.stringify(consumer.service)} (environment ${JSON.stringify(consumer.environment)}: Alchemy 2 attaches a tail consumer by script name only)`,
+            );
+        } else {
+            out.unsupported.push(
+                `tail_consumers ${JSON.stringify(consumer.service)} (environment ${JSON.stringify(consumer.environment)} is not a name, so the consumer was left off: correct or remove it)`,
+            );
+        }
+    }
+
+    return services;
+};
+
 /** The worker's props, one line each, omitting what the config does not set. */
-const workerProps = (config: WranglerConfigShape, workerName: string, env: ReadonlyArray<string>, observability: string | undefined): string[] => {
+const workerProps = (
+    config: WranglerConfigShape,
+    workerName: string,
+    env: ReadonlyArray<string>,
+    observability: string | undefined,
+    tailConsumers: ReadonlyArray<string>,
+): string[] => {
     const { assets } = config;
     const assetsProps =
         assets?.directory === undefined
@@ -536,7 +676,6 @@ const workerProps = (config: WranglerConfigShape, workerName: string, env: Reado
     })
         .filter(([, value]) => value !== undefined)
         .map(([key, value]) => `${key}: ${literal(value)}`);
-    const tailConsumers = (config.tail_consumers ?? []).flatMap((consumer) => (consumer.service === undefined ? [] : [consumer.service]));
 
     return [
         `name: ${literal(workerName)},`,
@@ -545,22 +684,129 @@ const workerProps = (config: WranglerConfigShape, workerName: string, env: Reado
         compatibility.length === 0 ? undefined : `compatibility: { ${compatibility.join(", ")} },`,
         config.triggers?.crons === undefined || config.triggers.crons.length === 0 ? undefined : `crons: ${literal(config.triggers.crons)},`,
         tailConsumers.length === 0 ? undefined : `tailConsumers: ${literal(tailConsumers)},`,
-        config.workers_dev === undefined ? undefined : `workersDev: ${String(config.workers_dev)},`,
+        config.workers_dev === undefined ? undefined : `workersDev: ${literal(config.workers_dev)},`,
         observability === undefined ? undefined : `observability: ${observability},`,
         env.length === 0 ? undefined : `env: {\n                ${env.join("\n                ")}\n            },`,
     ].filter((line): line is string => line !== undefined);
 };
+
+/** What a resources-only program still leaves out of the resources it covers: a Hyperdrive config, named environments, and the account the config names. */
+const RESOURCE_ONLY_OMISSIONS = ["hyperdrive", "env", "account_id"] as const;
+
+/** Whether a parsed JSON value is one object, not `null` and not a list. */
+const isObjectEntry = (value: unknown): value is object => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * A list section as the emitters read it. `wrangler.jsonc` is parsed JSONC, so a list can hold anything: a `null` entry or a section that
+ * is not a list is left out and reported by its path, rather than stopping the run in whichever emitter reads it first.
+ */
+const cleanList = <T extends object>(section: string, list: ReadonlyArray<T> | undefined, out: Emission): ReadonlyArray<T> | undefined => {
+    const value: unknown = list;
+
+    if (value === undefined) {
+        return undefined;
+    }
+
+    if (!Array.isArray(value)) {
+        out.unsupported.push(`${section} (not a list, so it was left out: correct or remove it)`);
+
+        return [];
+    }
+
+    return value.flatMap((entry: unknown, index: number): T[] => {
+        if (isObjectEntry(entry)) {
+            return [entry as T];
+        }
+
+        out.unsupported.push(`${section}[${String(index)}] (not an object, so it was left out: correct or remove it)`);
+
+        return [];
+    });
+};
+
+/** The config with every list section the emitters read cut to its object entries, so they never see a malformed one. */
+const readableConfig = (config: WranglerConfigShape, out: Emission): WranglerConfigShape => {
+    return {
+        ...config,
+        analytics_engine_datasets: cleanList("analytics_engine_datasets", config.analytics_engine_datasets, out),
+        d1_databases: cleanList("d1_databases", config.d1_databases, out),
+        durable_objects: config.durable_objects && {
+            ...config.durable_objects,
+            bindings: cleanList("durable_objects.bindings", config.durable_objects.bindings, out),
+        },
+        hyperdrive: cleanList("hyperdrive", config.hyperdrive, out),
+        kv_namespaces: cleanList("kv_namespaces", config.kv_namespaces, out),
+        queues: config.queues && {
+            ...config.queues,
+            consumers: cleanList("queues.consumers", config.queues.consumers, out),
+            producers: cleanList("queues.producers", config.queues.producers, out),
+        },
+        r2_buckets: cleanList("r2_buckets", config.r2_buckets, out),
+        tail_consumers: cleanList("tail_consumers", config.tail_consumers, out),
+        vectorize: cleanList("vectorize", config.vectorize, out),
+        workflows: cleanList("workflows", config.workflows, out),
+    };
+};
+
+/**
+ * Queues a consumer names that no producer binding declares. The full program declares them for the consumer; resources-only has
+ * no consumer, so nothing creates or adopts them.
+ */
+const consumerOnlyQueues = (config: WranglerConfigShape): string[] => {
+    const declared = new Set(
+        (config.queues?.producers ?? []).flatMap((producer) => (producer.binding === undefined ? [] : [producer.queue ?? producer.binding])),
+    );
+    const named = (config.queues?.consumers ?? []).flatMap((consumer) => [consumer.queue, consumer.dead_letter_queue].filter((queue) => isNamed(queue)));
+
+    return [...new Set(named)].filter((queue) => !declared.has(queue));
+};
+
+/** The `resourcesOnly` program: the resources, then the ids of those `wrangler.jsonc` records by id. */
+const resourcesOnlySource = (workerName: string, out: Emission): string =>
+    [
+        "// GENERATED by @lunora/config from wrangler.jsonc — resources only. `lunora deploy` keeps shipping the Worker.",
+        "//",
+        "// Provision with Alchemy 2. Pinned to the set Lunora's own Alchemy deploys run on: alchemy@2.0.0-beta.88,",
+        "// @alchemy.run/cloudflare@2.0.0-beta.88, effect@4.2.1. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN from a file or your",
+        "// secret store, not typed on the command line, so the token stays out of shell history. Then run:",
+        "//   npx alchemy deploy alchemy.run.ts --stage production",
+        "// Give each D1 id it prints to `lunora deploy` as LUNORA_D1_ID_<BINDING> (DB → LUNORA_D1_ID_DB), and paste a KV `id` into",
+        "// wrangler.jsonc, then run `lunora deploy` as usual.",
+        "// Use one shape per stage: this program shares its stack name and state with the full one, so running it where the full",
+        "// program was deployed plans the Worker's deletion.",
+        "// State is kept locally in .alchemy/ (localState); swap in Cloudflare.state() to keep it in your account.",
+        "// Existing resources are adopted by name, never re-created (see AdoptPolicy.adopt below).",
+        "",
+        `import { AdoptPolicy, Stack } from "alchemy";`,
+        `import { localState } from "alchemy/State";`,
+        `import * as Cloudflare from "@alchemy.run/cloudflare";`,
+        `import { Effect } from "effect";`,
+        "",
+        "export default Stack(",
+        `    ${literal(workerName)},`,
+        "    { providers: Cloudflare.providers(), state: localState() },",
+        "    Effect.gen(function* () {",
+        ...out.resources.map((line) => `        ${line}`),
+        ...(out.resources.length === 0 ? [] : [""]),
+        out.ids.length === 0 ? "        return {};" : `        return { ${out.ids.join(", ")} };`,
+        "    })",
+        "        // Adopt what already exists instead of failing on it: the in-program `alchemy deploy --adopt`.",
+        "        .pipe(AdoptPolicy.adopt(true)),",
+        ");",
+        "",
+    ].join("\n");
 
 /**
  * Translate a parsed `wrangler.jsonc` into an Alchemy 2 program.
  *
  * Pure: it reads nothing and writes nothing, so the caller decides where the
  * source lands and the whole thing stays testable as a string comparison.
- * @param config The parsed `wrangler.jsonc`.
+ * @param input The parsed `wrangler.jsonc`.
+ * @param options `resourcesOnly` declares the D1, R2, KV, queue and Vectorize resources and returns the ids `wrangler.jsonc` needs
+ * back, leaving out the Worker and the queue consumers: `lunora deploy` keeps shipping the Worker.
  * @returns the program source, plus whatever could not be carried over.
  */
-const wranglerToAlchemy = (config: WranglerConfigShape): AlchemyTranslation => {
-    const workerName = config.name ?? "worker";
+const wranglerToAlchemy = (input: WranglerConfigShape, options: AlchemyOptions = {}): AlchemyTranslation => {
     const claimed = new Set(PROGRAM_NAMES);
     const out: Emission = {
         claim: (base) => {
@@ -576,19 +822,54 @@ const wranglerToAlchemy = (config: WranglerConfigShape): AlchemyTranslation => {
 
             return name;
         },
+        d1Ids: [],
         env: [],
+        ids: [],
         post: [],
         resources: [],
         unsupported: [],
     };
+    const config = readableConfig(input, out);
+    const workerName = config.name ?? "worker";
 
     const queueConsts = emitProvisioned(config, out);
+
+    if (options.resourcesOnly === true) {
+        // The Worker-only sections are not listed as dropped here, since no Worker is emitted.
+        const omitted = RESOURCE_ONLY_OMISSIONS.filter((field) => isPresent(Reflect.get(config, field)));
+
+        return {
+            d1Ids: out.d1Ids,
+            source: resourcesOnlySource(workerName, out),
+            unsupported: [
+                ...out.unsupported,
+                ...consumerOnlyQueues(config).map(
+                    (queue) => `queues.consumers ${JSON.stringify(queue)} (a queue only a consumer names is not declared here, so create it yourself)`,
+                ),
+                ...omitted.map((field) => UNSUPPORTED_REASONS[field] ?? field),
+            ],
+        };
+    }
 
     emitBindingOnly(config, out);
     emitDurableObjects(config, out);
     emitWorkflows(config, out);
 
     for (const [key, value] of Object.entries(config.vars ?? {})) {
+        // The program is committed and read by people, so a credential stays out of it. The report carries the name only: it reaches
+        // CLI output, JSON and the eject README.
+        if (isSecretKeyName(key)) {
+            // A secret is text: a JSON var that becomes one has to be parsed by the Worker.
+            const textNote = typeof value === "string" ? "" : " (a secret is text and this var is JSON, so the Worker must parse it)";
+
+            out.unsupported.push(
+                `vars ${JSON.stringify(key)} (credential-shaped name: its value is left out of the program, so set it as a secret${textNote}, and take it out of wrangler.jsonc, since setting a secret rewrites neither file)`,
+            );
+            out.env.push(`// ${literal(key)} is credential-shaped, so its value is not written here: set it as a secret.`);
+
+            continue;
+        }
+
         // `literal(value)`, not `literal(String(value))`: wrangler `vars` are
         // JSON, and Alchemy binds a non-string literal as a `json` binding, so a
         // numeric `"MAX": 5` stays a number on the deployed worker.
@@ -599,14 +880,17 @@ const wranglerToAlchemy = (config: WranglerConfigShape): AlchemyTranslation => {
     collectUnsupported(config, out);
 
     const observability = emitObservability(config.observability, out);
+    const tailConsumers = emitTailConsumers(config, out);
 
     const indent = (lines: ReadonlyArray<string>): string[] => lines.map((line) => `        ${line}`);
 
     const source = [
         "// GENERATED by @lunora/config from wrangler.jsonc — edit wrangler.jsonc and regenerate instead.",
         "//",
-        "// Deploy with Alchemy 2 (pinned: alchemy@2.0.0-beta.88, @alchemy.run/cloudflare@2.0.0-beta.88, effect@4.2.0):",
-        "//   CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=… npx alchemy deploy alchemy.run.ts --stage production",
+        "// Deploy with Alchemy 2. Pinned to the set Lunora's own Alchemy deploys run on: alchemy@2.0.0-beta.88,",
+        "// @alchemy.run/cloudflare@2.0.0-beta.88, effect@4.2.1. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN from a file or your",
+        "// secret store, not typed on the command line, so the token stays out of shell history. Then run:",
+        "//   npx alchemy deploy alchemy.run.ts --stage production",
         "// State is kept locally in .alchemy/ (localState); swap in Cloudflare.state() to keep it in your account.",
         "// Existing resources are adopted by name, never re-created (see AdoptPolicy.adopt below).",
         "",
@@ -622,7 +906,7 @@ const wranglerToAlchemy = (config: WranglerConfigShape): AlchemyTranslation => {
         ...indent(out.resources),
         ...(out.resources.length === 0 ? [] : [""]),
         `        const worker = yield* Cloudflare.Workers.Worker("Worker", {`,
-        ...workerProps(config, workerName, out.env, observability).map((line) => `            ${line}`),
+        ...workerProps(config, workerName, out.env, observability, tailConsumers).map((line) => `            ${line}`),
         "        });",
         ...(out.post.length === 0 ? [] : ["", ...indent(out.post)]),
         "",
@@ -634,8 +918,8 @@ const wranglerToAlchemy = (config: WranglerConfigShape): AlchemyTranslation => {
         "",
     ].join("\n");
 
-    return { source, unsupported: out.unsupported };
+    return { d1Ids: [], source, unsupported: out.unsupported };
 };
 
-export type { AlchemyTranslation, WranglerConfigShape };
+export type { AlchemyOptions, AlchemyTranslation, WranglerConfigShape };
 export { sqliteClasses, wranglerToAlchemy };

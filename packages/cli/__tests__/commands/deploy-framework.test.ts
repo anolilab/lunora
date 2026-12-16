@@ -236,6 +236,51 @@ describe("lunora deploy — client build before wrangler", () => {
     });
 });
 
+// A copy an earlier build left: it records no environment, and it is what wrangler follows while the redirect to it stands.
+const SUPPLIED_D1_ID = "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e";
+const STALE_D1_ID = "9d3e7c10-2a4b-4c8d-8e6f-0a1b2c3d4e5f";
+
+describe("lunora deploy — a D1 id supplied with a build that writes no copy", () => {
+    beforeEach(() => {
+        workdir = mkdtempSync(join(tmpdir(), "lunora-deploy-d1-copy-"));
+        cpSync(join(fixtureRoot, "lunora"), join(workdir, "lunora"), { recursive: true });
+        writeFileSync(join(workdir, "wrangler.jsonc"), wranglerWith({ main: "virtual:lunora/worker" }), "utf8");
+        writeFileSync(join(workdir, "vite.config.ts"), "export default {};\n", "utf8");
+        mkdirSync(join(workdir, ".wrangler", "deploy"), { recursive: true });
+        mkdirSync(join(workdir, "dist"), { recursive: true });
+        writeFileSync(join(workdir, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+        writeFileSync(join(workdir, "dist", "wrangler.json"), JSON.stringify({ d1_databases: [{ binding: "DB", database_id: STALE_D1_ID }] }), "utf8");
+        vi.stubEnv("LUNORA_D1_ID_DB", SUPPLIED_D1_ID);
+    });
+
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        rmSync(workdir, { force: true, recursive: true });
+    });
+
+    // The build ran but wrote no redirect (an assets-only step), so the copy is an earlier build's, not this run's, and wrangler's
+    // redirect is gone: the ids belong in the source config alone.
+    it("writes the id into the source config and leaves an earlier build's copy alone when the client build writes no copy", async () => {
+        expect.assertions(2);
+
+        // A dry run restores the source config once it is done, so what wrangler read is captured while it runs.
+        const { spawner } = createRecordingSpawner();
+        const sourceAsWranglerReadIt: string[] = [];
+        const recording = (descriptor: SpawnDescriptor) => {
+            if (descriptor.args.includes("--dry-run")) {
+                sourceAsWranglerReadIt.push(readFileSync(join(workdir, "wrangler.jsonc"), "utf8"));
+            }
+
+            return spawner(descriptor);
+        };
+
+        await runDeployCommand({ cwd: workdir, dryRun: true, logger: silentLogger(), spawner: recording, secretLister: noSecretList });
+
+        expect(JSON.parse(readFileSync(join(workdir, "dist", "wrangler.json"), "utf8"))).toMatchObject({ d1_databases: [{ database_id: STALE_D1_ID }] });
+        expect(sourceAsWranglerReadIt.join("")).toContain(SUPPLIED_D1_ID);
+    });
+});
+
 describe("lunora deploy — a service's client build", () => {
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-deploy-service-"));

@@ -14,6 +14,7 @@ import {
     isPlaceholderValue,
     mintableSecretKeysFor,
     parseDevVariableEntries,
+    readAppSecretDeclarations,
     requiredSecrets,
     resolveSchemaDirectory,
     secretSourcesFromBindings,
@@ -34,6 +35,7 @@ import {
     UNCONFIRMED_MINT_MARKER,
 } from "../../util/dev-variables-file";
 import type { Logger } from "../../util/logger";
+import shellWord from "../../util/shell-word";
 import { defaultSpawner } from "../../util/spawn";
 import { createTuiConfirm } from "../../util/tui-prompts";
 import type { ListRemoteSecretsResult } from "../../util/wrangler-secrets";
@@ -88,25 +90,44 @@ const warnDevVariablesNotPushed = (cwd: string, logger: Logger, driver: DeployDr
     );
 };
 
+/** The packages whose secrets the project's code implies. A failed scan yields none (the gate's fallback), or throws when `strict`. */
+const packageSecretSources = async (cwd: string, cache: DiscoveryCache | undefined, strict: boolean): Promise<ReadonlyArray<string>> => {
+    try {
+        return secretSourcesFromBindings(await inferLunoraBindings({ cache, projectRoot: cwd, schemaDir: resolveSchemaDirectory(cwd) }));
+    } catch (error) {
+        if (strict) {
+            throw error;
+        }
+
+        // Scan failure → fall back to the core secrets + whatever is declared locally.
+        return [];
+    }
+};
+
 /**
  * The secret keys this project requires on the deployed worker, by source: its packages', and the secret-typed local vars.
  * A named `environment` reads its own `.dev.vars.<name>` as well as the bare file, since `env set --env` declares keys there.
+ * A scan that fails falls back to the app's own declarations, which is right for a gate that must not die on a project it cannot read;
+ * `strict` rethrows it instead, for a document that would otherwise hand a deployer a list with the packages' secrets silently missing.
  */
 const resolveRequiredSecretKeys = async (
     cwd: string,
     cache: DiscoveryCache | undefined,
     environment?: string,
-): Promise<{ fromLocal: string[]; fromPackages: string[]; mintableKeys: ReadonlySet<string> }> => {
-    let packages: ReadonlyArray<string> = [];
-
-    try {
-        packages = secretSourcesFromBindings(await inferLunoraBindings({ cache, projectRoot: cwd, schemaDir: resolveSchemaDirectory(cwd) }));
-    } catch {
-        // Scan failure → fall back to the core secrets + whatever is declared locally.
-    }
-
-    // A development-only key (the dev payment provider's) lives in `.dev.vars`; a deployed worker never reads it.
-    const fromPackages = [...new Set(requiredSecrets(packages).map((entry) => entry.key))].filter((key) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key));
+    strict = false,
+): Promise<{ fromApp: string[]; fromLocal: string[]; fromPackages: string[]; mintableKeys: ReadonlySet<string>; suppliedByVars: ReadonlySet<string> }> => {
+    const packages = await packageSecretSources(cwd, cache, strict);
+    // The names the packages mint are credentials whatever they are called: a renamed signing key (`AUTH_MATERIAL`) is not a plain value.
+    const declared = readAppSecretDeclarations({ credentials: mintableSecretKeysFor(packages), environment, projectRoot: cwd });
+    // A development-only key (the dev payment provider's) lives in `.dev.vars`; a deployed worker never reads it. An optional key is
+    // one the app says it does not need, which is how an app that reads a package's secret under another name drops the package's.
+    const fromPackages = [...new Set(requiredSecrets(packages).map((entry) => entry.key))].filter(
+        (key) => !DEVELOPMENT_ONLY_SECRET_KEYS.has(key) && !declared.optional.has(key),
+    );
+    // The app's own `secrets.required` names are kept apart from the packages': Lunora knows its packages read these from env, but
+    // only the app knows how it reads its own, which on a host without a secret store may be a secret manager at runtime.
+    // A name wrangler lists is required whatever it is called: the development-only exemption is for keys Lunora itself infers.
+    const fromApp = [...new Set(declared.required)].filter((key) => !fromPackages.includes(key));
 
     const localFiles = new Set([DEV_VARS_FILE, devVariablesFileFor(environment)].filter((file) => file !== undefined));
     const fromLocal = new Set<string>();
@@ -119,7 +140,8 @@ const resolveRequiredSecretKeys = async (
                 // Only secret-typed local vars count as "required secrets" on the worker;
                 // a non-secret var (e.g. a URL) belongs in wrangler.jsonc `vars`, not secrets.
                 for (const { key } of parseDevVariableEntries(readFileSync(devVariablesPath, "utf8"))) {
-                    if (isSecretKeyName(key) && !DEVELOPMENT_ONLY_SECRET_KEYS.has(key)) {
+                    // An optional key is empty by design, so the target does not need it.
+                    if (isSecretKeyName(key) && !DEVELOPMENT_ONLY_SECRET_KEYS.has(key) && !declared.optional.has(key)) {
                         fromLocal.add(key);
                     }
                 }
@@ -129,7 +151,13 @@ const resolveRequiredSecretKeys = async (
         }
     }
 
-    return { fromLocal: [...fromLocal].filter((key) => !fromPackages.includes(key)), fromPackages, mintableKeys: mintableSecretKeysFor(packages) };
+    return {
+        fromApp,
+        fromLocal: [...fromLocal].filter((key) => !fromPackages.includes(key) && !fromApp.includes(key)),
+        fromPackages,
+        mintableKeys: new Set([...mintableSecretKeysFor(packages), ...declared.generate]),
+        suppliedByVars: declared.vars,
+    };
 };
 
 /**
@@ -240,7 +268,9 @@ const pushMintableSecrets = async (
         const pushCode = await exitCodeOf({ args: exec.args, command: exec.command, cwd, input: value });
 
         if (pushCode !== 0) {
-            logger.error(`failed to push secret ${key} (exit ${String(pushCode)}); set it manually with \`wrangler secret put ${key}${environmentFlag}\`.`);
+            logger.error(
+                `failed to push secret ${key} (exit ${String(pushCode)}); set it manually with \`wrangler secret put ${shellWord(key)}${environmentFlag}\`.`,
+            );
 
             if (bulkFailed) {
                 return { minted: pending, ok: false, uncertain: pending.slice(index).map((entry) => entry.key) };
@@ -407,7 +437,16 @@ const checkVariablesForSecrets = async (cwd: string, options: DeployCommandOptio
         return isSecretKeyName(key) && isPlaceholderValue(value);
     };
     const describe = (key: string): string => (Object.hasOwn(deployed, key) ? `${key} (empty or a placeholder)` : key);
-    const { fromLocal, fromPackages } = await resolveRequiredSecretKeys(cwd, options.discoveryCache, options.env);
+    const { fromApp, fromLocal, fromPackages } = await resolveRequiredSecretKeys(cwd, options.discoveryCache, options.env);
+    const appUnset = fromApp.filter((key) => isUnset(key));
+
+    if (appUnset.length > 0) {
+        options.logger.warn(
+            `\`secrets.required\` name(s) not set in the wrangler vars: ${appUnset.map((key) => describe(key)).join(", ")}. ` +
+                `${driver.name} has no secret store: a key the app reads from env must be a \`vars\` entry; one it loads from a secret manager at runtime need not.`,
+        );
+    }
+
     const localUnset = fromLocal.filter((key) => isUnset(key));
 
     if (localUnset.length > 0) {
@@ -472,6 +511,26 @@ const unrecordableMintError = (cwd: string, environment: string | undefined, min
 };
 
 /**
+ * The abort for a deploy whose target lacks required secrets. In a terminal only the keys the operator must set are named, since the
+ * rest are minted on the re-run; otherwise every missing key is named, and the ones Lunora can mint point at a terminal.
+ */
+const missingOnTargetAbort = (
+    missing: ReadonlyArray<string>,
+    options: { environmentFlag: string; interactive: boolean; mintable: ReadonlyArray<string>; providerIssued: ReadonlyArray<string> },
+): MissingSecretsOutcome => {
+    const { environmentFlag, interactive, mintable, providerIssued } = options;
+    const named = interactive ? providerIssued : missing;
+    const fixes = [
+        ...providerIssued.map((key) => `\`wrangler secret put ${shellWord(key)}${environmentFlag}\``),
+        ...(interactive || mintable.length === 0
+            ? []
+            : [`for ${mintable.join(", ")}, run \`lunora deploy${environmentFlag}\` from a terminal to generate, push and record them`]),
+    ];
+
+    return { error: `missing required secret(s) on the deploy target: ${named.join(", ")}. Set them: ${fixes.join("; ")}. Then re-deploy.` };
+};
+
+/**
  * Before a live deploy, detect required secrets that are NOT yet set on the
  * target worker and resolve them. INTERACTIVE: offer to generate + push the
  * mintable secrets (`AUTH_SECRET`, `LUNORA_ADMIN_TOKEN`, …) in place and flag
@@ -498,6 +557,8 @@ const offerMissingSecrets = async (cwd: string, options: DeployCommandOptions, i
         return checkVariablesForSecrets(cwd, options, driver);
     }
 
+    // Only wrangler reads `CLOUDFLARE_ENV`: a host with no secret store has no such environment to name.
+
     const { logger } = options;
     const environmentFlag = options.env === undefined ? "" : ` --env ${options.env}`;
 
@@ -515,38 +576,27 @@ const offerMissingSecrets = async (cwd: string, options: DeployCommandOptions, i
     }
 
     const remoteNames = new Set(remote.names);
-    const { fromLocal, fromPackages, mintableKeys } = await resolveRequiredSecretKeys(cwd, options.discoveryCache, options.env);
-    const missing = [...fromPackages, ...fromLocal].filter((key) => !remoteNames.has(key));
+    const { fromApp, fromLocal, fromPackages, mintableKeys, suppliedByVars } = await resolveRequiredSecretKeys(cwd, options.discoveryCache, options.env);
+    // A name the config sets in `vars` reaches the Worker as a plain value, so it is never in the secret list.
+    const missing = [...fromPackages, ...fromApp, ...fromLocal].filter((key) => !remoteNames.has(key) && !suppliedByVars.has(key));
 
     if (missing.length === 0) {
         return {};
     }
 
+    // A key Lunora cannot mint is one only the operator can set, so a deploy missing one stops in either mode: a terminal can mint the
+    // rest, but it cannot make up that one, and the Worker would start without it.
+    const providerIssued = missing.filter((key) => !mintableKeys.has(key));
+    const mintable = missing.filter((key) => mintableKeys.has(key));
+
     // No TTY to prompt on → fail fast rather than deploy a worker that will crash
     // on a missing required secret.
-    if (!interactive) {
+    if (!interactive || providerIssued.length > 0) {
         // Not `env generate --set` + `env push`: with no key named they mint every generatable secret and
         // upload the whole file, rotating the ones already live on the target. An interactive deploy mints
         // exactly the missing ones and records them.
-        const generatable = missing.filter((key) => mintableKeys.has(key));
-        const providerIssued = missing.filter((key) => !mintableKeys.has(key));
-        const fixes = [
-            ...providerIssued.map((key) => `\`wrangler secret put ${key}${environmentFlag}\``),
-            ...(generatable.length === 0
-                ? []
-                : [`for ${generatable.join(", ")}, run \`lunora deploy${environmentFlag}\` from a terminal to generate, push and record them`]),
-        ];
-
-        return {
-            error: `missing required secret(s) on the deploy target: ${missing.join(", ")}. Set them: ${fixes.join("; ")}. Then re-deploy.`,
-        };
+        return missingOnTargetAbort(missing, { environmentFlag, interactive, mintable, providerIssued });
     }
-
-    for (const key of missing.filter((name) => !mintableKeys.has(name))) {
-        logger.warn(`required secret ${key} is not set on the target — set it with: wrangler secret put ${key}${environmentFlag}`);
-    }
-
-    const mintable = missing.filter((key) => mintableKeys.has(key));
 
     if (mintable.length === 0) {
         return {};

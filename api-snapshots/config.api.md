@@ -109,6 +109,17 @@ interface AgentRulesStatus {
 }
 ```
 
+### `AppSecretDeclarations` (interface)
+
+```ts
+interface AppSecretDeclarations {
+    generate: ReadonlySet<string>;
+    optional: ReadonlySet<string>;
+    required: string[];
+    vars: ReadonlySet<string>;
+}
+```
+
 ### `ApplyEditResult` (type)
 
 ```ts
@@ -876,6 +887,7 @@ interface InferredAgent extends AgentIR {
 ```ts
 interface InferredBindings {
     agents: InferredAgent[];
+    authEnvKeys?: AuthEnvKeys;
     containers: InferredContainer[];
     durableObjects: DurableObjectSpec[];
     flagshipBinding?: string;
@@ -1810,6 +1822,12 @@ const isRecordedProcessCurrent: (state: DevServerState) => boolean;
 const isRunnableTarget: (target: string) => boolean;
 ```
 
+### `isUnfilledValue` (const)
+
+```ts
+const isUnfilledValue: (key: string, value: string, optional: ReadonlySet<string>) => boolean;
+```
+
 ### `localWorkerEnvFiles` (const)
 
 ```ts
@@ -1878,6 +1896,7 @@ const planDevVariablesAugment: (input: {
     exampleContent: string;
     existingContent: string;
     randomHex?: (bytes: number) => string;
+    required?: ReadonlySet<string>;
 }) => AugmentPlan;
 ```
 
@@ -1888,6 +1907,7 @@ const planDevVariablesScaffold: (input: {
     devVarsExists: boolean;
     exampleContent: string | undefined;
     randomHex?: (bytes: number) => string;
+    required?: ReadonlySet<string>;
 }) => ScaffoldPlan;
 ```
 
@@ -1951,6 +1971,16 @@ const promptYesNo: (prompt: string, options?: {
 
 ```ts
 const readApiSpecMarker: (projectRoot: string) => MarkedApiSpec | undefined;
+```
+
+### `readAppSecretDeclarations` (const)
+
+```ts
+const readAppSecretDeclarations: (options: {
+    credentials?: ReadonlySet<string>;
+    environment?: string;
+    projectRoot: string;
+}) => AppSecretDeclarations;
 ```
 
 ### `readDevServerState` (const)
@@ -2663,10 +2693,19 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 
 ## `@lunora/config/cloudflare`
 
+### `AlchemyOptions` (interface)
+
+```ts
+interface AlchemyOptions {
+    resourcesOnly?: boolean;
+}
+```
+
 ### `AlchemyTranslation` (interface)
 
 ```ts
 interface AlchemyTranslation {
+    d1Ids: ReadonlyArray<string>;
     source: string;
     unsupported: ReadonlyArray<string>;
 }
@@ -3492,6 +3531,7 @@ interface WranglerConfigShape {
         jurisdiction?: string;
     }>;
     tail_consumers?: ReadonlyArray<{
+        environment?: string;
         service?: string;
     }>;
     triggers?: {
@@ -3884,7 +3924,7 @@ const wranglerCodegenInputs: (projectRoot: string, target?: string) => WranglerC
 ### `wranglerToAlchemy` (const)
 
 ```ts
-const wranglerToAlchemy: (config: WranglerConfigShape) => AlchemyTranslation;
+const wranglerToAlchemy: (input: WranglerConfigShape, options?: AlchemyOptions) => AlchemyTranslation;
 ```
 
 ### `writeAssetHeaders` (const)
@@ -4280,6 +4320,15 @@ const transportRejectionReason: (request: IncomingMessage, logger?: WarnLogger) 
 Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
+
+### `AuthEnvKeys` (interface)
+
+```ts
+interface AuthEnvKeys {
+    secret?: string;
+    url?: string;
+}
+```
 
 ### `BindingEntry` (interface)
 

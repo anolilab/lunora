@@ -112,6 +112,29 @@ describe("lunora build", () => {
         expect(successes.join("\n")).toContain("bundle written to dist-worker");
     });
 
+    // The client build writes the output wrangler deploys, so it must be built for the environment wrangler will deploy.
+    it("builds the client for the environment CLOUDFLARE_ENV names, as the wrangler deploy that follows will", async () => {
+        expect.assertions(2);
+
+        writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER.replace('"main": "src/index.ts"', '"main": "virtual:lunora/worker"'), "utf8");
+        writeFileSync(join(workdir, "vite.config.ts"), "export default {};\n", "utf8");
+        vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+        const { calls, spawner } = createRecordingSpawner();
+        const { logger } = silentLogger();
+
+        try {
+            await runBuildCommand({ cwd: workdir, logger, outDir: "dist-worker", spawner });
+        } finally {
+            vi.unstubAllEnvs();
+        }
+
+        const viteBuild = calls.find((call) => call.descriptor.args.includes("vite") && call.descriptor.args.includes("build"));
+
+        expect(viteBuild).toBeDefined();
+        expect(viteBuild?.descriptor.env?.["CLOUDFLARE_ENV"]).toBe("staging");
+    });
+
     it("writes nothing extra without --emit-bindings", async () => {
         expect.assertions(1);
 
@@ -319,5 +342,24 @@ describe("lunora build", () => {
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
         expect(existsSync(join(workdir, "bindings.json"))).toBe(false);
+    });
+
+    it("--emit-bindings puts the reason in the result when the build passed and the manifest could not be written", async () => {
+        expect.assertions(2);
+
+        const { spawner: recording } = createRecordingSpawner();
+        // The build runs with its config, then the config is unreadable: the manifest has nothing to derive from.
+        const spawner: Spawner = async (descriptor) => {
+            writeFileSync(join(workdir, "wrangler.jsonc"), "{ not json", "utf8");
+
+            return recording(descriptor);
+        };
+        const { logger } = silentLogger();
+
+        const result = await runBuildCommand({ cwd: workdir, emitBindings: "bindings.json", logger, spawner });
+
+        // A caller in `--format json` reads the reason from the result: the logger's line is on stderr.
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(result.error).toContain("no readable wrangler config");
     });
 });

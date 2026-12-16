@@ -47,6 +47,7 @@ import { deploysAsContainer, resolveDeployTargetOrError, resolveRunnableTargetOr
 import { detectPackageManager, toolchainExecArgs } from "../../util/detect-package-manager";
 import { isDockerAvailable } from "../../util/docker";
 import { checkDurableObjectBudget } from "../../util/durable-object-budget";
+import effectiveEnvironment from "../../util/effective-environment";
 import type { ExitCode } from "../../util/exit-code";
 import { EXIT_CODE } from "../../util/exit-code";
 import { runLazySmokeLoad } from "../../util/lazy-smoke-load";
@@ -68,6 +69,7 @@ import { clientBuildRefusal, clientBuildRuns, pluginBuildRuns, runClientBuild } 
 import type { ExportTarget } from "../data-transfer/export-rows";
 import type { PreDeployCommand } from "./checks";
 import { checkD1Placeholder, resolveComposedWorkerEntry, runOpenShardGate, runPreDeployChecks, validateMigrateDeployPreflight } from "./checks";
+import applySuppliedD1Ids from "./d1-ids";
 import { generatedConfigPath, hasHyperdrivePlaceholder, provisionDeployHyperdrive } from "./hyperdrive";
 import type { DeployOptions } from "./index";
 import { buildNodeContainer, readNodeDeployProject } from "./node-container";
@@ -824,6 +826,20 @@ const rowReaders = (
     command === "deploy" ? { checkStoredRows: storedRowChecker(cwd, options, codegen), countExpiringRows: expiringRowCounter(cwd, options) } : {};
 
 /**
+ * The D1 ids the environment supplies, written into the project's config and, when this run's client build made one, its generated copy.
+ * `options.env` is the environment wrangler deploys: `lunora deploy` resolves `CLOUDFLARE_ENV` into it at its entry (see
+ * `effectiveEnvironment`), so nothing here reads the variable itself. `lunora prepare` takes no `--env` and leaves it unset.
+ */
+const applyPipelineD1Ids = (cwd: string, options: DeployCommandOptions, command: PreDeployCommand): string | undefined =>
+    applySuppliedD1Ids({
+        clientBuilt: options.clientBuilt,
+        command,
+        cwd,
+        logger: options.logger,
+        wranglerEnvironment: options.env,
+    });
+
+/**
  * Everything both `lunora prepare` and `lunora deploy` must do before anything
  * ships: resolve the target, run codegen (with its post-hook, platform
  * diagnostics and ERROR-advisory gate), gate on schema drift, provision the
@@ -941,6 +957,16 @@ const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreD
         serviceDeploySkipReason(options) !== undefined,
     );
 
+    // After provisioning, which is what writes the placeholder, and before the guard that refuses it. Not for a preview: its
+    // `env` block holds databases made for that preview alone, and a supplied id would point it at the shared one. Not for a
+    // temporary deploy either: its Worker goes to a throwaway account that does not own the supplied database.
+    const d1IdError =
+        target === "cloudflare" && options.isolatedPreview !== true && options.temporary !== true ? applyPipelineD1Ids(cwd, options, command) : undefined;
+
+    if (d1IdError !== undefined) {
+        return { code: EXIT_CODE.USAGE, error: d1IdError, target, validation: NO_VALIDATION };
+    }
+
     // Checks only, here: the Hyperdrive config is created just before wrangler runs (in `executeDeploy`),
     // so a later precheck or validation failure cannot leave an account resource behind.
     const hyperdriveError = await provisionDeployHyperdrive(cwd, options, command, target, "check");
@@ -967,8 +993,8 @@ const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreD
     return { codegen, reblessSchemaBaseline, recordArchitecture, target, validation };
 };
 
-// Clears the redirect a service build left behind, so one present after the build is this run's.
-const clearServiceRedirect = (directory: string): void => {
+// Clears the redirect a build left behind, so one present after the build is this run's.
+const clearDeployRedirect = (directory: string): void => {
     rmSync(join(directory, ".wrangler", "deploy", "config.json"), { force: true });
 };
 
@@ -990,7 +1016,7 @@ const buildService = async (
     const built = clientBuildRuns(serviceBuild.cwd, frameworkBuild, environment);
 
     if (built) {
-        clearServiceRedirect(serviceBuild.cwd);
+        clearDeployRedirect(serviceBuild.cwd);
     }
 
     return { built, error: await runClientBuild(serviceBuild) };
@@ -1667,6 +1693,12 @@ const runDeployClientBuild = async (options: DeployCommandOptions): Promise<Depl
     // The spec a client build records is read after it runs, so a record left by an earlier run must not survive into this one.
     clearApiSpecMarker(projectRoot);
 
+    // The redirect a build leaves is what wrangler deploys, and the build reads it too. One left by an earlier run, for another
+    // environment, must not outlive this build: a build that does not write one then leaves wrangler on the source config.
+    if (clientBuildRuns(projectRoot, clientBuild.frameworkBuild, options.env)) {
+        clearDeployRedirect(projectRoot);
+    }
+
     const clientBuildError = await runClientBuild(clientBuild);
 
     if (clientBuildError !== undefined) {
@@ -1684,6 +1716,14 @@ const clientBuildEnvironmentFor = (projectRoot: string, options: DeployCommandOp
 
     return clientBuildRuns(projectRoot, frameworkBuild, options.env) ? options.env : undefined;
 };
+
+/**
+ * Whether this run's client build wrote the generated copy wrangler deploys. The redirect was cleared before the build, so one present
+ * afterwards is the build's own, and a build that writes none leaves nothing this run vouches for.
+ */
+const clientBuildWroteCopy = (projectRoot: string, options: DeployCommandOptions): boolean =>
+    clientBuildRuns(projectRoot, options.skipCodegen === true ? false : options.frameworkBuild, options.env) &&
+    existsSync(join(projectRoot, ".wrangler", "deploy", "config.json"));
 
 /**
  * Flags that act on a remote deployment, which a container deploy does not make. Refused rather than ignored, so a CI script
@@ -1926,18 +1966,24 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
         result = await executeDeploy({
             ...options,
             clientBuildEnvironment: clientBuildEnvironmentFor(projectRoot, options),
+            clientBuilt: clientBuildWroteCopy(projectRoot, options),
             clientBuildRan: pluginBuildRuns(projectRoot, options.skipCodegen === true ? false : options.frameworkBuild, options.env),
             logger,
             openShardGatePassed: true,
         });
 
         if (result.code === 0 && options.emitBindings !== undefined) {
-            const { error } = writeBindingManifestFile({ destination: options.emitBindings, logger, projectRoot: options.cwd ?? process.cwd() });
+            const { error } = await writeBindingManifestFile({
+                destination: options.emitBindings,
+                environment: options.env,
+                logger,
+                projectRoot: options.cwd ?? process.cwd(),
+            });
 
             if (error !== undefined) {
                 logger.error(error);
 
-                result = { ...result, code: EXIT_CODE.USAGE };
+                result = { ...result, code: EXIT_CODE.USAGE, error };
             }
         }
     } finally {
@@ -1971,6 +2017,9 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
 /** `lunora deploy` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, DeployCommandData>(async ({ cwd: workingDirectory, format, logger, options }) => {
     const cwd = projectRootFor(workingDirectory, options.root);
+    const { target } = resolveDeployTargetOrError(cwd, options.target);
+    // Only wrangler follows `CLOUDFLARE_ENV`: a container or celld deploy has no environment, and refuses `--env`.
+    const environment = target === "cloudflare" ? effectiveEnvironment(options.env, cwd) : options.env;
 
     const result = await runDeployCommand({
         allowOpenShards: options.allowOpenShards === true,
@@ -1981,7 +2030,7 @@ const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, Depl
         lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
         cwd,
         dryRun: options.dryRun === true,
-        env: options.env,
+        env: environment,
         format,
         healthCheck: options.healthCheck === true,
         image: options.image,
@@ -1994,9 +2043,7 @@ const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, Depl
         // production-linked checkout must not silently supply its URL to a
         // `--env staging --migrate` run (see resolveWorkerUrl's env guard).
         // A container deploy has no worker to migrate and refuses `--migrate-url`, so only the flag itself reaches it.
-        migrateUrl: deploysAsContainer(resolveDeployTargetOrError(cwd, options.target).target ?? "")
-            ? options.migrateUrl
-            : resolveWorkerUrl({ cwd, env: options.env, url: options.migrateUrl }),
+        migrateUrl: deploysAsContainer(target ?? "") ? options.migrateUrl : resolveWorkerUrl({ cwd, env: environment, url: options.migrateUrl }),
         migrateAllowDestructive: options.migrateAllowDestructive === true,
         migrateYes: options.migrateYes === true,
         preview: options.preview === true,
