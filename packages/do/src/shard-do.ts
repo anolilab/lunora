@@ -2196,6 +2196,8 @@ interface RemoteWriteCapture {
     dropped: { id: string; table: string }[];
     /** The function whose `ctx.db` made the first write, named in the deployed audit entry. */
     functionPath?: string;
+    /** Why the set must not commit though the handler returned: a bulk write it caught had partly applied. */
+    refused?: Error;
     tables: Set<string>;
     writes: RemoteWrite[];
 }
@@ -11978,7 +11980,13 @@ abstract class ShardDO {
                 this.remoteWriteCapture = capture;
 
                 try {
-                    captured = { position, result: await handler(), ...capture };
+                    const result = await handler();
+
+                    if (capture.refused !== undefined) {
+                        throw capture.refused;
+                    }
+
+                    captured = { position, result, ...capture };
                 } finally {
                     this.remoteWriteCapture = undefined;
                 }

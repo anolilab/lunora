@@ -118,6 +118,13 @@ class MirrorShard extends ShardDO {
 
                             return `n${String(this.handlerRuns)}`;
                         },
+                        // The first chunk lands on the mirror, then the second throws, as `insertManyUnsafe` can.
+                        insertManyUnsafe: async (table: string, documents: Record<string, unknown>[]) => {
+                            this.localWrites.push([table, documents[0]]);
+                            (this.sql as { exec: (query: string) => unknown }).exec("INSERT INTO local_scratch (v) VALUES (1)");
+
+                            throw new Error("the second chunk failed");
+                        },
                         // `.dropStalePatches()` drops the patch of a row named "stale", reporting it as the writer does.
                         patch: async (table: string, id: string, _patch: Record<string, unknown>) => {
                             if (id === "stale") {
@@ -183,6 +190,15 @@ class MirrorShard extends ShardDO {
             });
         }
 
+        // Catches a bulk insert that failed after its first chunk landed, and returns as if nothing happened.
+        if (functionPath === "messages:bulkCaught") {
+            return this.runInTransaction(async () => {
+                await database.insertManyUnsafe?.("messages", [{ text: "a" }, { text: "b" }]).catch(() => undefined);
+
+                return "done";
+            });
+        }
+
         if (functionPath === "messages:patchStale") {
             return this.runInTransaction(async () => {
                 this.handlerRuns += 1;
@@ -240,6 +256,7 @@ class MirrorShard extends ShardDO {
     // eslint-disable-next-line class-methods-use-this -- stands in for the generated LUNORA_FUNCTIONS lookup
     protected override isMutationFunction(functionPath: string): boolean {
         return [
+            "messages:bulkCaught",
             "messages:patchStale",
             "messages:schedule",
             "messages:send",
@@ -702,6 +719,19 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         });
         await expect(globalWriter.get()).resolves.toBeUndefined();
         expect(deleted).toStrictEqual([]);
+    });
+
+    it("refuses to commit a mutation that caught a partly applied bulk write", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+        const response = await shard.fetch(rpc("messages:bulkCaught"));
+
+        await expect(errorOf(response)).resolves.toMatchObject({
+            code: "REMOTE_DATA_READ_ONLY",
+            message: expect.stringMatching(/insertManyUnsafe on "messages" failed part-way/u),
+        });
+        expect(commits).toBe(0);
     });
 
     it("refuses ctx.scheduler inside a mutation, which the deployed replay would drop", async () => {

@@ -322,6 +322,8 @@ const replayRemoteWrites = async (writer: DatabaseWriterLike, writes: ReadonlyAr
 interface RemoteWriteCaptureLike {
     /** Filled by the shard's stale-patch hook: a dropped patch changed nothing on the mirror, so it must not ship. */
     dropped: { id: string; table: string }[];
+    /** Set when a bulk call failed part-way: the shard must refuse to commit the set even if the handler caught it. */
+    refused?: Error;
     writes: RemoteWrite[];
 }
 
@@ -338,6 +340,21 @@ interface RemoteWriteHooks {
     /** The error a write that cannot be captured throws. */
     refuse: (reason: string) => Error;
 }
+
+/**
+ * The write methods that apply row by row (or chunk by chunk) and can throw after some rows landed. The mirror's
+ * transaction has no savepoint to undo them, so a handler that catches the error goes on over rows the set never
+ * recorded, and the deployed replay would miss them.
+ */
+const PARTIAL_WRITE_METHODS: ReadonlySet<string> = new Set([
+    "deleteAll",
+    "deleteMany",
+    "deleteWhere",
+    "insertMany",
+    "insertManyUnsafe",
+    "patchMany",
+    "patchWhere",
+]);
 
 /** The writer methods that write: each is recorded by {@link RECORDERS} or refused. Everything else passes through. */
 const WRITE_METHODS: ReadonlySet<string> = new Set([
@@ -529,7 +546,19 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
                 }
 
                 const droppedBefore = capture.dropped.length;
-                const result = await (value as WriterCall).apply(receiver, args);
+                let result: unknown;
+
+                try {
+                    result = await (value as WriterCall).apply(receiver, args);
+                } catch (error) {
+                    if (PARTIAL_WRITE_METHODS.has(property)) {
+                        capture.refused ??= hooks.refuse(
+                            `a ctx.db ${property} on "${table}" failed part-way, and the rows it wrote before failing cannot be shipped`,
+                        );
+                    }
+
+                    throw error;
+                }
                 const dropped = new Set(
                     capture.dropped
                         .slice(droppedBefore)

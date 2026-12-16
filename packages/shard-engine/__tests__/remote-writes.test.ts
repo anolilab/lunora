@@ -294,6 +294,30 @@ describe("recordRemoteWrites", () => {
         expect(writes.map((write) => (write as { doc: unknown }).doc)).toStrictEqual([{ n: 1 }, { n: 2 }]);
     });
 
+    it("marks the capture refused when a bulk call fails part-way, even if the handler catches it", async () => {
+        expect.assertions(4);
+
+        const capture: { dropped: { id: string; table: string }[]; refused?: Error; writes: RemoteWrite[] } = { dropped: [], writes: [] };
+        const { writer } = fakeWriter({
+            insert: async () => {
+                throw new Error("duplicate key");
+            },
+            insertManyUnsafe: async () => {
+                throw new Error("chunk 2 failed");
+            },
+        });
+        const database = recordRemoteWrites(writer, { ...hooks([]), capture: () => capture });
+
+        await expect(database.insert("posts", {})).rejects.toThrow("duplicate key");
+
+        // A single write that throws landed nothing, so a handler may catch it and go on.
+        expect(capture.refused).toBeUndefined();
+
+        await expect(database.insertManyUnsafe?.("posts", [{}, {}])).rejects.toThrow("chunk 2 failed");
+
+        expect(capture.refused?.message).toMatch(/insertManyUnsafe on "posts" failed part-way/u);
+    });
+
     it("refuses a write with no capture open before it reaches the mirror", async () => {
         expect.assertions(2);
 
