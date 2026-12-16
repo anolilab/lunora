@@ -28,10 +28,12 @@ const adminWriterMethod = `        /**
          * row cap alone. The TTL sweep (an alarm work item, no dispatch) passes its
          * own by-value tracker explicitly instead.
          *
-         * \`replay\` is set only by the replica / \`--remote-data\` follower: the rows it copies
-         * already hold what the source's triggers wrote, so its writer skips them.
+         * \`auth\` stamps \`serverDefault\` columns: a remote-dev write set replays as
+         * the dev caller, so a \`createdBy\` default names that user. \`replay\` is set only by the
+         * replica / \`--remote-data\` follower: the rows it copies already hold what the
+         * source's triggers wrote, so its writer skips them.
          */
-        private adminWriter(headroom?: TransactionHeadroomTracker, replay?: true): DatabaseWriterLike {
+        protected override adminWriter(headroom?: TransactionHeadroomTracker, auth?: { readonly identity: Record<string, unknown> | null; readonly userId: null | string }, options?: { replay?: boolean }): DatabaseWriterLike {
             const env = (this.env ?? {}) as Record<string, unknown>;
             const scheduler = (config.scheduler?.(env) ?? schedulerStub) as SchedulerLike;
 
@@ -40,13 +42,14 @@ const adminWriterMethod = `        /**
                 broadcast: (delta) => {
                     this.recordChangedTable(delta.table, delta.indexKeys);
                 },
+                ...(auth === undefined ? {} : { auth }),
                 cdc: config.cdc ?? false,
                 ...(headroom === undefined ? {} : { headroom }),
                 // Live predicate, same as the user-facing ctx — see \`databaseOptions\`.
                 inTransaction: () => this.isInTransaction(),
                 scheduler,
                 schema: schema as unknown as SchemaLike,
-                skipTriggers: replay === true,
+                skipTriggers: options?.replay === true,
                 sql: this.sql as SqlExec,
             });
         }`;
@@ -55,7 +58,7 @@ const adminWriterMethod = `        /**
 const adminWriterPrelude = (headroomExpression = ""): string => `            const writer = this.adminWriter(${headroomExpression});`;
 
 /** The writer for the two methods a follower replays through; `args.replay` is never read off the wire. */
-const replayWriterPrelude = "            const writer = this.adminWriter(undefined, args.replay);";
+const replayWriterPrelude = "            const writer = this.adminWriter(undefined, undefined, { replay: args.replay === true });";
 
 const ADMIN_WRITE_METHODS: string = `${adminWriterMethod}
 

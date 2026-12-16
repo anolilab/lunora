@@ -5289,7 +5289,11 @@ abstract class ShardDO {
      * interleaved write in between would let it delete a refreshed row.
      */
     // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass overrides this and uses `this` to build a schema-aware writer
-    protected adminWriter(_headroom?: TransactionHeadroomTracker, _auth?: ServerDefaultContextLike["auth"]): DatabaseWriterLike {
+    protected adminWriter(
+        _headroom?: TransactionHeadroomTracker,
+        _auth?: ServerDefaultContextLike["auth"],
+        _options?: { replay?: boolean },
+    ): DatabaseWriterLike {
         throw new LunoraError("NOT_IMPLEMENTED", "this shard has no schema bound, so it has no writer", { status: 500 });
     }
 
