@@ -32,6 +32,14 @@ const MAX_WAITERS = 4096;
 
 const passed: Release = () => {};
 
+/** The timers a shard uses: its own clock, which the tests replace with a manual one. */
+const wallClockTimers: ClientOrderTimers = {
+    cancel: (handle) => {
+        clearTimeout(handle as ReturnType<typeof setTimeout>);
+    },
+    schedule: (run, ms) => setTimeout(run, ms),
+};
+
 export class ClientOrder {
     /** The position each stream runs next, once nothing is running on it. */
     private readonly next = new Map<string, number>();
@@ -45,12 +53,7 @@ export class ClientOrder {
 
     public constructor(
         private readonly waitMs: number,
-        private readonly timers: ClientOrderTimers = {
-            cancel: (handle) => {
-                clearTimeout(handle as ReturnType<typeof setTimeout>);
-            },
-            schedule: (run, ms) => setTimeout(run, ms),
-        },
+        private readonly timers: ClientOrderTimers = wallClockTimers,
     ) {}
 
     /** Resolves when `seq` may run for `key`, with the call to make once it has finished. */

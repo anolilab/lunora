@@ -671,6 +671,8 @@ abstract class ShardDO {
     protected recordMetric(event: MetricEvent, sink?: TelemetrySink): void;
     protected handleWebSocketMessage(ws: ShardSocketLike, message: string | ArrayBuffer, deliveredAfterClose?: boolean): Promise<void>;
     protected handleFetchCloudflare(request: Request): Promise<Response>;
+    protected admitInClientOrder(request: Request): Promise<() => void>;
+    protected dispatchFetchCloudflare(request: Request): Promise<Response>;
     protected handleAlarmCloudflare(): Promise<void>;
     protected captureRequestScope(): RequestScope;
     protected restoreRequestScope(scope: RequestScope): void;
