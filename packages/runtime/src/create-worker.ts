@@ -2625,6 +2625,10 @@ const resolveForwardContext = async (
     // so a forged value can only reorder a caller's own mutator stream.
     const clientId = request.headers.get("x-lunora-client-id");
     const clientSeq = request.headers.get("x-lunora-client-seq");
+    // The position of a mutation in its client's stream to this shard, and the lowest position that client still has in
+    // flight. Forwarded verbatim: the shard only ever orders the caller's own stream, and drops a stream it cannot read.
+    const clientOrder = request.headers.get("x-lunora-client-order");
+    const clientOrderBase = request.headers.get("x-lunora-client-order-base");
     // The caller's CDC baseline — the changelog cursor its view of the data was at
     // when it composed this write. Forwarded verbatim, and safe to: a
     // `.dropStalePatches()` table only ever uses it to DISCARD the caller's own
@@ -2654,6 +2658,14 @@ const resolveForwardContext = async (
 
     if (clientSeq) {
         headers["x-lunora-client-seq"] = clientSeq;
+    }
+
+    if (clientOrder) {
+        headers["x-lunora-client-order"] = clientOrder;
+    }
+
+    if (clientOrderBase) {
+        headers["x-lunora-client-order-base"] = clientOrderBase;
     }
 
     if (baseSeq) {

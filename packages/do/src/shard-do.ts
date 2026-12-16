@@ -393,6 +393,7 @@ import {
 import { buildBatchEntryRequest } from "./batch";
 import CdcMeta from "./cdc-meta";
 import { CdcRetentionRunner } from "./cdc-retention";
+import { ClientOrder } from "./client-order";
 import { deliveryAccessDenied, isDeliveryAccessDenied } from "./delivery-access-denied";
 import type { DeliveryAuthorization, DeliveryAuthorizationRequest, DeliveryPermit } from "./delivery-authorization";
 import { DeliveryFence, validDeliveryPermit } from "./delivery-authorization";
@@ -621,6 +622,12 @@ const MAX_PENDING_SOCKETS = 1024;
  * ponytail: a pending socket on a quiet shard lingers until the next upgrade; it holds a slot, not work.
  */
 const PENDING_CONNECT_DEADLINE_MS = 10_000;
+
+/**
+ * How long a mutation waits for an earlier one its client sent to this shard. Past it the stream
+ * goes on without the missing request, so one lost request cannot stall a client for longer.
+ */
+const CLIENT_ORDER_WAIT_MS = 5000;
 
 /** `authenticated: false` only on a pending socket, so the attachment budget is spent only when the flag matters. */
 const pendingAttachment = (authenticated: boolean, now: number): { authenticated?: false; pendingSince?: number } =>
@@ -2796,6 +2803,12 @@ abstract class ShardDO {
      * `undefined` when absent or non-numeric.
      */
     private currentRequestClientSeq: number | undefined;
+
+    /**
+     * Admits each client's mutations in the order the client sent them. The
+     * stream lives in this shard's memory; see {@link ClientOrder}.
+     */
+    private readonly clientOrder = new ClientOrder(CLIENT_ORDER_WAIT_MS);
 
     /**
      * The in-flight push's custom-mutator classification, stashed by `fetch`
@@ -8530,8 +8543,38 @@ abstract class ShardDO {
      * routes. Injected into {@link ShardRunner} as the host-specific handler while
      * the engine is progressively extracted.
      */
-    // eslint-disable-next-line sonarjs/cognitive-complexity -- the DO's central request router; the branching IS the route table, and splitting the request lifecycle across helpers would hurt readability more than the score costs
     protected async handleFetchCloudflare(request: Request): Promise<Response> {
+        const release = await this.admitInClientOrder(request);
+
+        try {
+            return await this.dispatchFetchCloudflare(request);
+        } finally {
+            release();
+        }
+    }
+
+    /**
+     * Waits until the mutation this request carries is the next one its client
+     * sent to this shard. A request without the order headers, a query or a
+     * client that predates them, is not held.
+     */
+    protected admitInClientOrder(request: Request): Promise<() => void> {
+        const clientId = request.headers.get("x-lunora-client-id");
+        const seq = Number(request.headers.get("x-lunora-client-order"));
+        const lowestInFlight = Number(request.headers.get("x-lunora-client-order-base") ?? seq);
+
+        if (clientId === null || !Number.isSafeInteger(seq) || seq < 1 || !Number.isSafeInteger(lowestInFlight) || lowestInFlight < 1 || lowestInFlight > seq) {
+            return Promise.resolve(() => {});
+        }
+
+        // The identity is the one the worker verified; it strips any copy the caller sent.
+        const user = decodeUserIdHeader(request.headers.get("x-lunora-userid")) ?? "";
+
+        return this.clientOrder.admit(`${user}\u0000${clientId}`, seq, lowestInFlight);
+    }
+
+    // eslint-disable-next-line sonarjs/cognitive-complexity -- the DO's central request router; the branching IS the route table, and splitting the request lifecycle across helpers would hurt readability more than the score costs
+    protected async dispatchFetchCloudflare(request: Request): Promise<Response> {
         const url = new URL(request.url);
 
         // Learn the DO namespace binding the runtime routes through, so this DO can

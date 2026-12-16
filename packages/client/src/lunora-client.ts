@@ -901,6 +901,14 @@ class LunoraClient {
     /** Orders offline-queued writes by when they were issued; see {@link QueuedMutation.issueSeq}. */
     private mutationIssueCounter = 0;
 
+    /**
+     * This client's direct mutations to each shard, by position in that shard's
+     * stream, and the positions it has not heard back on. The server holds a
+     * mutation until every earlier position has settled; see `ClientOrder` in
+     * `@lunora/do`.
+     */
+    private readonly shardOrder = new Map<string, { next: number; open: Set<number> }>();
+
     /** Bumped each time an identity's optimistic layers are dropped, so a mutation can tell its user was signed out mid-update. */
     private identityRetirements = 0;
 
@@ -4878,18 +4886,20 @@ class LunoraClient {
         }
 
         let commitCursor: number | undefined;
+        const order = this.takeShardOrder(options.shardKey ?? "");
 
         try {
             const result = (await this.rpc(function_.__lunoraRef, argsRecord, options.shardKey, {
                 baselineSeq: composedBaselineSeq,
                 captureBookmark: true,
                 clientId: options.replayClientId,
+                clientOrder: { base: order.base, seq: order.seq },
                 ...replay?.flags,
                 mutationId,
                 onCommitCursor: (cursor) => {
                     commitCursor = cursor;
                 },
-            })) as ReturnOf<F>;
+            }).finally(order.settle)) as ReturnOf<F>;
 
             // Confirm each per-call optimistic layer against the write's committed
             // CDC cursor: the layer drops gaplessly when (or once) a frame at that
@@ -6539,6 +6549,41 @@ class LunoraClient {
      * so a mutation the server already committed returns its cached result
      * instead of running twice.
      */
+
+    /**
+     * Takes this client's next position in `shardKey`'s stream, and the lowest position still open
+     * on it. `settle` releases the position once its request has finished, whatever the outcome.
+     */
+    private takeShardOrder(key = ""): { base: number; seq: number; settle: () => void } {
+        const stream = this.shardOrder.get(key) ?? { next: 1, open: new Set<number>() };
+
+        this.shardOrder.set(key, stream);
+
+        const seq = stream.next;
+
+        stream.next += 1;
+        stream.open.add(seq);
+
+        let base = seq;
+
+        for (const open of stream.open) {
+            base = Math.min(base, open);
+        }
+
+        let settled = false;
+
+        return {
+            base,
+            seq,
+            settle: () => {
+                if (!settled) {
+                    settled = true;
+                    stream.open.delete(seq);
+                }
+            },
+        };
+    }
+
     private rpcRequestHeaders(
         flags: {
             attachBookmark?: boolean;
@@ -6546,6 +6591,7 @@ class LunoraClient {
             authToken?: null | string;
             baselineSeq?: number;
             clientId?: string;
+            clientOrder?: { base: number; seq: number };
             clientSeq?: number;
             expectSubject?: null | string;
             mutationId?: string;
@@ -6581,6 +6627,11 @@ class LunoraClient {
 
         if (flags.mutationId) {
             headers["x-lunora-mutation-id"] = flags.mutationId;
+        }
+
+        if (flags.clientOrder !== undefined) {
+            headers["x-lunora-client-order"] = flags.clientOrder.seq.toString();
+            headers["x-lunora-client-order-base"] = flags.clientOrder.base.toString();
         }
 
         // Custom-mutator push protocol (server reads these in `classifyClientMutation`):
@@ -6633,6 +6684,8 @@ class LunoraClient {
             baselineSeq?: number;
             captureBookmark?: boolean;
             clientId?: string;
+            /** This write's position in its shard stream; see `takeShardOrder`. */
+            clientOrder?: { base: number; seq: number };
             clientSeq?: number;
             /** The user a replayed write was queued by; see `replayExpectation`. */
             expectSubject?: null | string;
