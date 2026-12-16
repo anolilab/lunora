@@ -126,6 +126,10 @@ interface SweepOptions {
  */
 type ScheduledDispatch = (kind: "action" | "mutation", reference: unknown, context: unknown, args: unknown, nowMs: number) => Promise<unknown>;
 
+/** A job as `ctx.scheduler.get`/`list` answer it: the SchedulerDO's `readerView`, which shows each argument of a sensitive job as `"[redacted]"`. */
+const readerView = <T extends { args: Record<string, unknown>; sensitive?: true }>(job: T): T =>
+    job.sensitive === true ? { ...job, args: Object.fromEntries(Object.keys(job.args).map((name) => [name, "[redacted]"])) } : job;
+
 /**
  * Create a fake in-memory `Scheduler` implementation for use in
  * `lunoraTest`. The virtual clock is isolated to this instance, so
@@ -149,10 +153,6 @@ type ScheduledDispatch = (kind: "action" | "mutation", reference: unknown, conte
  * `MAX_RETRY_ATTEMPTS` / `RETRY_BASE_DELAY_MS` verbatim, so a harness retries
  * exactly the way production does.
  */
-/** A job as `ctx.scheduler.get`/`list` answer it: the SchedulerDO's `readerView`, which shows each argument of a sensitive job as `"[redacted]"`. */
-const readerView = <T extends { args: Record<string, unknown>; sensitive?: true }>(job: T): T =>
-    job.sensitive === true ? { ...job, args: Object.fromEntries(Object.keys(job.args).map((name) => [name, "[redacted]"])) } : job;
-
 const createFakeScheduler = (
     getDispatch: () => ScheduledDispatch,
     getMutationContext: () => unknown,
