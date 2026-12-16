@@ -12,7 +12,6 @@
         "codegen": "node node_modules/lunorash/dist/bin.mjs codegen",
         "dev": "node node_modules/lunorash/dist/bin.mjs dev",
         "typecheck": "tsc --noEmit",
-        "test": "node --test bench/verify.test.mjs",
         "bench": "node bench/leaderboard.mjs",
         "bench:sweep": "node bench/sweep.mjs",
         "bench:cursors": "node bench/cursors.mjs",
@@ -22,7 +21,7 @@
         "draw:adapter": "node bench/kyber-draw/adapter.mjs",
         "draw:page": "vite --config bench/kyber-draw/vite.config.mjs",
         "draw:scene": "node bench/kyber-draw/scene.mjs",
-        "test": "vitest run"
+        "test": "vitest run && node --test bench/verify.test.mjs"
     },
     "dependencies": {
         "lunorash": "workspace:*",
