@@ -310,16 +310,24 @@ const nextName = (name: string, taken: ReadonlySet<string>): string => {
     }
 };
 
-/** End the token a rotation replaced, and only that one: its `expiresAt` after a grace period, none when it was revoked at once. */
-const endReplaced = async (send: Send, old: TokenRow, graceMinutes: number): Promise<{ code: number; error: string } | { expiresAt?: number }> => {
+/**
+ * End the token a rotation replaced, and only that one: its `expiresAt` after a grace period, none when it was revoked at once.
+ * `graceIgnored` when a grace period was asked for and the worker revoked anyway, as one that predates it does.
+ */
+const endReplaced = async (
+    send: Send,
+    old: TokenRow,
+    graceMinutes: number,
+): Promise<{ code: number; error: string } | { expiresAt?: number; graceIgnored?: boolean }> => {
     const { name } = old;
+    const graceMs = Math.round(graceMinutes * MINUTE_MS);
     const unsure = (reason: string): string => `"${name}" was not revoked and may still be live: ${reason}. Run \`lunora admin-token revoke ${name}\``;
 
     try {
-        const answer = await send("DELETE", revokeQuery(name, old.createdAt, Math.round(graceMinutes * MINUTE_MS)));
+        const answer = await send("DELETE", revokeQuery(name, old.createdAt, graceMs));
 
         if (answer.ok) {
-            return typeof answer.data.expiresAt === "number" ? { expiresAt: answer.data.expiresAt } : {};
+            return typeof answer.data.expiresAt === "number" ? { expiresAt: answer.data.expiresAt } : { graceIgnored: graceMs > 0 };
         }
 
         // Someone else revoking it in between is the outcome this run wanted.
@@ -389,6 +397,12 @@ const rotateToken = async (send: Send, name: string, options: AdminTokenCommandO
 
     if (ended.expiresAt !== undefined) {
         data.replacedExpiresAt = ended.expiresAt;
+    }
+
+    if (ended.graceIgnored === true) {
+        logger.warn(
+            `the worker ignored the grace period and revoked "${name}" now: deploy it with this Lunora version. Move the jobs that use "${name}" at once`,
+        );
     }
 
     if (options.format !== "json") {

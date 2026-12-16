@@ -551,6 +551,20 @@ describe("lunora admin-token rotate", () => {
         expect(server.names()).toStrictEqual(["ci-2"]);
     });
 
+    it("warns when an older worker revokes at once instead of after the grace period", async () => {
+        expect.assertions(2);
+
+        const server = tokenServer([{ createdAt: 1000, name: "ci" }]);
+        const { lines, logger } = capturingLogger();
+        const result = await rotate({
+            fetchImpl: async (url, init) => (init?.method === "DELETE" ? Response.json({ revoked: true }) : server.fetchImpl(url, init)),
+            logger,
+        });
+
+        expect(result.code).toBe(0);
+        expect(lines.filter((line) => line.startsWith("warn"))).toStrictEqual([expect.stringContaining('revoked "ci" now')]);
+    });
+
     it.each(["json", "pretty"] as const)("refuses to run without --output in %s mode, before any request", async (format) => {
         expect.assertions(4);
 

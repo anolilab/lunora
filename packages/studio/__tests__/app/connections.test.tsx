@@ -369,6 +369,19 @@ describe("studio connections", () => {
         expect(stored()).not.toContain("injected");
     });
 
+    it("leaves out a saved connection whose URL would send its token in the clear", async () => {
+        expect.assertions(2);
+
+        localStorage.setItem(SAVED_KEY, JSON.stringify([{ name: "mine", token: "s3cret", url: "http://beta.example" }]));
+
+        const sent = deployments({});
+
+        render(<StudioApp />);
+
+        await expect(screen.findByLabelText(/admin token/iu)).resolves.toBeDefined();
+        expect(sent).toHaveLength(0);
+    });
+
     it("refuses a host's list that names two deployments alike", () => {
         expect.assertions(1);
 

@@ -99,9 +99,10 @@ const makeConnection = (connection: Omit<Connection, "id">): Connection => {
 
 const readSaved = (): SavedConnection[] => loadJsonArray<unknown>(SAVED_KEY).filter((entry) => isSavedConnection(entry));
 
+/** An entry whose URL the add form would refuse is left out: storage can be edited, and its token must not go there either. */
 const loadSavedConnections = (): Connection[] =>
     readSaved()
-        .filter((entry) => URL.canParse(entry.url))
+        .filter((entry) => parseWorkerUrl(entry.url) === entry.url)
         .map((entry) => makeConnection({ name: entry.name, source: "saved", token: entry.token, url: entry.url }));
 
 /**
