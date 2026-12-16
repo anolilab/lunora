@@ -121,6 +121,23 @@ describe("shard order streams", () => {
         expect(streams.take(request())).toMatchObject({ base: 2, seq: 4 });
     });
 
+    it("keeps a current-identity position taken under the name in the base when the default's counter is from an earlier identity", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+
+        // The previous identity's omitted call, whose response then teaches the default's name.
+        streams.take(request({ defaultShard: "__root__", epoch: 0 }));
+
+        // The current identity names the default before the name is known, on its own counter.
+        const named = streams.take(request({ defaultShard: undefined, epoch: 1, shardKey: "__root__" }));
+
+        expect(named).toMatchObject({ base: 1, seq: 1 });
+
+        // Once the name is known, the next call folds that counter in: the named position is still open, so it holds the base.
+        expect(streams.take(request({ epoch: 1 }))).toMatchObject({ base: 1, seq: 2 });
+    });
+
     it("keeps separate counters for separate instances of one client id, so a reload is not held behind the last one", () => {
         expect.hasAssertions();
 

@@ -135,7 +135,14 @@ export class ShardOrderStreams {
 
         defaultStream.next = Math.max(defaultStream.next, named.next);
 
-        if (defaultStream.epoch === named.epoch) {
+        // The folded counter runs under the current identity. Its open positions from an earlier identity are not waited
+        // for, but a position the current identity took under the name must still hold the base down until it settles.
+        if (defaultStream.epoch !== request.epoch) {
+            defaultStream.epoch = request.epoch;
+            defaultStream.open = new Set<number>();
+        }
+
+        if (named.epoch === request.epoch) {
             for (const seq of named.open) {
                 defaultStream.open.add(seq);
             }

@@ -8,6 +8,7 @@ import { PAGE_DELTA_CAPABILITY } from "../../../shared/page-result";
 import { REFRESH_BATCH_CAPABILITY } from "../../../shared/refresh-batch";
 import { onSessionChanged, sessionSourceDeclared } from "../../../shared/session-change";
 import { CLAIMS_FINGERPRINT_PATH, IDENTITY_CHANGED_CLOSE_REASON, IDENTITY_STALE_CLOSE_CODE, SOCKET_REAUTH_PATH } from "../../../shared/socket-reauth";
+import { randomId } from "../../../shared/uuid";
 import { encodeBearerProtocol, LUNORA_WS_PROTOCOL } from "../../../shared/ws-bearer-protocol";
 import type { AdminHost } from "./admin/host";
 import { decodeRecordArgs } from "./admin/scheduler";
@@ -924,7 +925,7 @@ class LunoraClient {
      * Names this client instance's ordering streams. A reload is a new instance and gets a new one, so its counter from 1
      * is not held behind the position the last instance left on the shard's stream.
      */
-    private readonly orderIncarnation = crypto.randomUUID();
+    private readonly orderIncarnation = randomId();
 
     private readonly persistence: PersistenceAdapter | undefined;
 
