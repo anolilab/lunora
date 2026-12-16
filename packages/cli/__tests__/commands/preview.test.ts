@@ -494,7 +494,9 @@ const fakeAccount = (
 
     const handle = (method: string, path: string, search: URLSearchParams, body: string | undefined): Response => {
         if (path === "/workers/subdomain") {
-            return envelope(options.noSubdomain === true ? {} : { subdomain: "acme" });
+            return options.noSubdomain === true
+                ? json({ errors: [{ code: 10_007, message: "no subdomain" }], result: null, success: false }, 404)
+                : envelope({ subdomain: "acme" });
         }
 
         const settings = SCRIPT_SETTINGS_PATH.exec(path);

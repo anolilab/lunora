@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { CloudflareRestOutcome } from "../../../../../shared/cloudflare-rest";
+import { isMissingSubdomain, MISSING_SUBDOMAIN, registerSubdomainFix } from "../../util/workers-subdomain";
 import type { PreviewResourceKind } from "./plan";
 import { previewResourceName } from "./plan";
 
@@ -706,10 +707,16 @@ const workerMarker = async (request: Request, worker: string, variable: string):
 
 /** The account's workers.dev subdomain, which the preview's URL is on. */
 const workersSubdomain = async (request: Request): Promise<string> => {
-    const { subdomain } = resultObject(expectOk(await request("/workers/subdomain"), "reading the workers.dev subdomain"));
+    const outcome = await request("/workers/subdomain");
+
+    if (isMissingSubdomain(outcome)) {
+        throw new Error(`${MISSING_SUBDOMAIN} ${registerSubdomainFix()}`);
+    }
+
+    const { subdomain } = resultObject(expectOk(outcome, "reading the workers.dev subdomain"));
 
     if (typeof subdomain !== "string" || subdomain === "") {
-        throw new TypeError("the account has no workers.dev subdomain; register one in the Cloudflare dashboard (Workers & Pages) first");
+        throw new TypeError("reading the workers.dev subdomain failed (the answer carried none)");
     }
 
     return subdomain;

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
-import { DEFAULT_TARGET, readProjectTarget } from "@lunora/codegen";
+import { DEFAULT_TARGET, readProjectTarget, readServiceBindings } from "@lunora/codegen";
 import {
     D1_PLACEHOLDER_ID,
     DEV_VARS_EXAMPLE_FILE,
@@ -50,6 +50,7 @@ import checkObservabilitySampling from "./observability-checks";
 import checkQueryStringRedaction from "./observability-redaction-checks";
 import checkPaidProducts from "./paid-product-checks";
 import checkServices from "./service-checks";
+import checkSubdomains from "./subdomain-checks";
 
 /** Severity of a single doctor check. `fail` drives a non-zero exit; `warn`/`info`/`pass` don't. */
 type FindingLevel = "fail" | "info" | "pass" | "warn";
@@ -114,6 +115,9 @@ const DOCTOR_CODES = [
     "version-counter-spread",
     "version-skew-channels",
     "version-skew-cores",
+    "workers-subdomain-missing",
+    "workers-subdomain-ok",
+    "workers-subdomain-unchecked",
     "wrangler-advisory",
     "wrangler-class-unexported",
     "wrangler-invalid",
@@ -1164,6 +1168,12 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     await checkDurableObjectClassBudget(cwd, parsed, options, findings);
     if ((readProjectTarget(cwd) ?? DEFAULT_TARGET) === "cloudflare") {
         await checkCloudflareToken(parsed, options, findings);
+        await checkSubdomains(
+            parsed,
+            readServiceBindings(cwd).services.map((service) => service.wranglerPath),
+            options,
+            findings,
+        );
     }
     await checkArtifactsJurisdictions(cwd, parsed, inferred?.jurisdiction, options, findings);
     checkCimdFetchFlag(parsed, inferred?.usesCimdWorkers === true, findings);
