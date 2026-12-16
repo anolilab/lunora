@@ -520,7 +520,11 @@ const createRowVectors = (lunora: LunoraVectors, options?: Pick<CreateContextVec
             await deleteBareIds(indexName, ids);
         },
         upsertMany: async (indexName: string, inputs: ReadonlyArray<VectorUpsertInputLike>): Promise<void> => {
-            await lunora.upsertMany(indexName, await withStoredIds(storedIdsFor, indexName, inputs));
+            const resolved = inputs.map((input) => {
+                return { ...input, namespace: resolveNamespace(indexName, input.namespace) };
+            });
+
+            await lunora.upsertMany(indexName, await withStoredIds(storedIdsFor, indexName, resolved));
         },
         upsertNow: createContextVectors(lunora, options).upsertNow,
     };

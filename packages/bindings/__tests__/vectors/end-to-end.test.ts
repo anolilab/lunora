@@ -298,6 +298,17 @@ describe("createVectorSyncHook: cross-shard namespace isolation (codegen write p
         await expect(shard("workspace:acme").getByIds("docs", ["workspace%3Aacme#0"])).resolves.toMatchObject([{ namespace: "workspace:acme" }]);
     });
 
+    it("createRowVectors: upsertMany writes to this shard's namespace when an input names none", async () => {
+        expect.assertions(1);
+
+        const lunora = createVectors({ indexes: { docs: createStatefulVectorizeIndex() } });
+        const scope = { namespace: "shard-a", shardedIndexNames: ["docs"] };
+
+        await createRowVectors(lunora, scope).upsertMany("docs", [{ embed, id: "x", input: "hello" }]);
+
+        await expect(createContextVectors(lunora, scope).getByIds("docs", ["x"])).resolves.toMatchObject([{ id: "x", namespace: "shard-a" }]);
+    });
+
     it("refuses an id that is too long before it defers the write", async () => {
         expect.assertions(3);
 

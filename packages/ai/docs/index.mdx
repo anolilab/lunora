@@ -842,7 +842,9 @@ for (let start = 0; start < stale.length; start += 1000) {
 
 Do this before the next sync. Chunk ids are reused, so once a source has grown again
 its old stale ids name live chunks. `deleteByIds` returns as `skipped` the ids it
-could not read in that namespace: already gone, or not served yet.
+could not read in that namespace: already gone, or not served yet. It does not reach a
+`textStore` or `lexicalStore`. After a `queued` delete that failed, the chunks are still
+in those too, so call their `remove(ids, { namespace })` with the same ids and namespace.
 
 It is explicit because nothing else can hold that set honestly: the shape above
 builds the source per request, from a per-request `docs(ctx)`, so a set

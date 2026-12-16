@@ -174,7 +174,7 @@ first. Nothing else is compared, so any other change needs `restart` (below).
 Adding `.shardBy()` to a table re-embeds it too, because its vectors move to ids
 that carry the shard. So does the first backfill after upgrading from a version
 that stored bare row ids. Until a row is written again or that backfill reaches
-it, searches on the index do not return it. The backfill deletes the old vector of
+it, searches on the index do not return it, and can return fewer than `topK` matches. The backfill deletes the old vector of
 every row it walks, as far as Vectorize can read it: after such an upgrade, start
 the backfill a minute after the deploy, so that the last old writes are readable. A vector your own code wrote with `ctx.vectors.upsert` is not
 known to the backfill: write it again. [RAG](/docs/packages/ai) chunks are not
@@ -277,8 +277,10 @@ The listing covers the whole index, every shard's namespace included, and return
 ids only; `get-vectors` shows the namespace each one belongs to. For a declared
 index the vector id is the row id, or `<shard hash>:<row id>` when the table is
 sharded, so an id with no row in the shard its namespace names is a leftover. On a
-sharded index a bare row id predates the hash and is a leftover as well. List first and check the rows afterwards, not the other way
-round, or a row inserted in between looks like a leftover.
+sharded index a bare row id predates the hash and is a leftover as well. [RAG](/docs/packages/ai)
+chunks (`…#<number>`) and vectors your own code wrote have no row either: leave them alone.
+List first and check the rows afterwards, not the other way round, or a row inserted in
+between looks like a leftover.
 
 ### Similarity search
 
