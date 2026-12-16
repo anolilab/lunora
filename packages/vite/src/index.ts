@@ -340,7 +340,11 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
                     {
                         // Right after the Cloudflare plugin, so it sees the root that plugin resolved, as that plugin does.
                         config(userConfig) {
-                            cloudflareRoot = userConfig.root === undefined || userConfig.root === "" ? process.cwd() : resolve(userConfig.root);
+                            // Vite gives `config.root` forward slashes on Windows, where `resolve` returns backslashes.
+                            cloudflareRoot = (userConfig.root === undefined || userConfig.root === "" ? process.cwd() : resolve(userConfig.root)).replaceAll(
+                                "\\",
+                                "/",
+                            );
                         },
                         name: "lunora:cloudflare-root",
                     },

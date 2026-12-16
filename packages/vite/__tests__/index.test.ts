@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import type { Plugin } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -139,7 +139,7 @@ describe("index", () => {
         });
 
         it("cannot tell the SQL bindings when a later plugin moved Vite's root after the Cloudflare plugin resolved its config", () => {
-            expect.assertions(2);
+            expect.assertions(3);
 
             const recordFor = (cloudflareRoot: string): Record<string, unknown> => {
                 rmSync(join(workdir, ".lunora"), { force: true, recursive: true });
@@ -166,6 +166,8 @@ describe("index", () => {
 
             expect(recordFor(workdir).externalSql).toStrictEqual([]);
             expect(recordFor(join(workdir, "site")).externalSql).toBeUndefined();
+            // A Windows root: `resolve` keeps its backslashes, while Vite's `config.root` has forward slashes.
+            expect(recordFor(`${dirname(workdir)}\\${basename(workdir)}`).externalSql).toStrictEqual([]);
         });
 
         it("rejects wranglerConfigPath unless the project brings its own Cloudflare plugin", () => {
