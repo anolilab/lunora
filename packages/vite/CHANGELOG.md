@@ -1,3 +1,11 @@
+## @lunora/vite [1.0.0-alpha.439](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.438...@lunora/vite@1.0.0-alpha.439) (2026-12-16)
+
+- fix(config): harden dev-vars scaffolding against pipes, links and stale state (#1914)
+- fix(vite): close the watch bench's servers so no regeneration outlives a row (#1912)
+- feat(vite): show a lunora error's docs link in the dev overlay (#1893)
+- fix(vite): prepare .dev.vars beside the worker's wrangler config (#1902)
+- feat(vite): name the BYO Cloudflare plugin's config (#1897)
+
 ## @lunora/vite [1.0.0-alpha.438](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.437...@lunora/vite@1.0.0-alpha.438) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)

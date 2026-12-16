@@ -1,3 +1,7 @@
+## @lunora/scheduler [1.0.0-alpha.180](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.179...@lunora/scheduler@1.0.0-alpha.180) (2026-12-16)
+
+- feat(runtime)!: follow declared jurisdiction in clients (#1890)
+
 ## @lunora/scheduler [1.0.0-alpha.179](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.178...@lunora/scheduler@1.0.0-alpha.179) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)

@@ -1,3 +1,9 @@
+## @lunora/server [1.0.0-alpha.300](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.299...@lunora/server@1.0.0-alpha.300) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+- feat: explain an RLS decision from Studio, MCP and the CLI (#1895)
+- feat(server): let lock work extend its lease (#1892)
+
 ## @lunora/server [1.0.0-alpha.299](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.298...@lunora/server@1.0.0-alpha.299) (2026-12-10)
 
 - feat!: add migrate and report-bug skills, default error docsUrl (#1869)

@@ -1,3 +1,11 @@
+## @lunora/cli [1.0.0-alpha.534](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.533...@lunora/cli@1.0.0-alpha.534) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+- feat(cli)!: app secrets in the gate, `doctor --strict` replaces `env doctor`, `alchemy init` (#1881)
+- feat: explain an RLS decision from Studio, MCP and the CLI (#1895)
+- feat(mail)!: add localized email templates (#1900)
+- fix(vite): prepare .dev.vars beside the worker's wrangler config (#1902)
+
 ## @lunora/cli [1.0.0-alpha.533](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.532...@lunora/cli@1.0.0-alpha.533) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)

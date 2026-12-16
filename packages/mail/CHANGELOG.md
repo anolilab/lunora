@@ -1,3 +1,7 @@
+## @lunora/mail [1.0.0-alpha.145](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.144...@lunora/mail@1.0.0-alpha.145) (2026-12-16)
+
+- feat(mail)!: add localized email templates (#1900)
+
 ## @lunora/mail [1.0.0-alpha.144](https://github.com/anolilab/lunora/compare/@lunora/mail@1.0.0-alpha.143...@lunora/mail@1.0.0-alpha.144) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)
