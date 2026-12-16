@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.537](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.536...@lunora/cli@1.0.0-alpha.537) (2026-12-16)
+
+- fix(cli): stop a first deploy failing after it has already published (#1920)
+
 ## @lunora/cli [1.0.0-alpha.536](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.535...@lunora/cli@1.0.0-alpha.536) (2026-12-16)
 
 - feat(studio)!: switch between named deployments and host the Studio safely (#1921)
