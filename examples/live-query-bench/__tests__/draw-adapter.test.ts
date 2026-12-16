@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { diffRows, evictIdle, flushPens, handle, ingest, prune } from "../bench/kyber-draw/adapter.mjs";
 
 type Pt = { t?: number; x: number; y: number };
-type Move = { client: string; down: boolean; points: Pt[] };
+type Move = { client: string; down: boolean; op: string; points: Pt[]; seq: number };
 type Penned = { dirty: boolean; down: boolean; points: (Pt & { down: boolean })[] };
 
 const drag = (type: string, x: number, y: number, t?: number) => {
@@ -111,15 +111,18 @@ describe("flushPens", () => {
         expect(pens.get("a")?.points).toEqual([]);
     });
 
-    it("keeps the points of a write that failed, and sends them again with the next one", async () => {
+    it("keeps the points of a write that failed, and sends the same move again", async () => {
         expect.hasAssertions();
 
         const pens = new Map<string, Penned>();
 
         ingest({ clientId: "a", events: [started(1, 1), drag("drag_moved", 2, 2)] }, pens);
 
+        const attempts: Move[][] = [];
+
         await expect(
-            flushPens(pens, async () => {
+            flushPens(pens, async (moves: Move[]) => {
+                attempts.push(moves);
                 throw new Error("worker down");
             }),
         ).rejects.toThrow("worker down");
@@ -131,7 +134,47 @@ describe("flushPens", () => {
             sent.push(moves);
         });
 
+        // The retry is the same write: same op and seq, so the server applies it once even if the first one committed.
+        expect(sent[0]?.[0]).toEqual(attempts[0]?.[0]);
         expect(sent[0]?.[0]?.points).toEqual([pt(1, 1), pt(2, 2)]);
+    });
+
+    it("sends points drawn during a failed write in the next write, under a new op", async () => {
+        expect.hasAssertions();
+
+        const pens = new Map<string, Penned>();
+
+        ingest({ clientId: "a", events: [started(1, 1), drag("drag_moved", 2, 2)] }, pens);
+
+        const attempts: Move[][] = [];
+
+        await expect(
+            flushPens(pens, async (moves: Move[]) => {
+                attempts.push(moves);
+                throw new Error("worker down");
+            }),
+        ).rejects.toThrow("worker down");
+
+        ingest({ clientId: "a", events: [drag("drag_moved", 3, 3)] }, pens);
+
+        const sent: Move[][] = [];
+
+        await flushPens(pens, async (moves: Move[]) => {
+            sent.push(moves);
+        });
+
+        // The retry carries the points of the failed write unchanged, and not the ones drawn since.
+        expect(sent[0]?.[0]?.points).toEqual([pt(1, 1), pt(2, 2)]);
+        expect(sent[0]?.[0]?.op).toBe(attempts[0]?.[0]?.op);
+
+        const later: Move[][] = [];
+
+        await flushPens(pens, async (moves: Move[]) => {
+            later.push(moves);
+        });
+
+        expect(later[0]?.[0]?.points).toEqual([pt(3, 3)]);
+        expect(later[0]?.[0]?.op).not.toBe(sent[0]?.[0]?.op);
     });
 
     it("keeps points drawn while a write was in flight, after the ones it carried", async () => {

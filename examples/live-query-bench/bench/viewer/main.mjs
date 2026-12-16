@@ -33,6 +33,8 @@ let latest = { x: 0, y: 0 };
 /** Points not yet committed: `{ x, y, down }`, `down` being the pen's state after the point. */
 const pending = [];
 let inFlight = false;
+/** The move the last write carried, kept until it commits: a failed write sends it again under the same op. */
+let inflight;
 let cursors = [];
 let finished = [];
 
@@ -125,7 +127,7 @@ const renderTable = () => {
 
 const client = new LunoraClient({ url: globalThis.location.origin });
 
-/** Sends what changed. Points leave `pending` only once the write has committed, so a failed write is sent again. */
+/** Sends what changed. A move leaves `pending` only once its write has committed; a failed write is sent again, unchanged. */
 const flush = async () => {
     if (!changed || inFlight) {
         return;
@@ -133,23 +135,31 @@ const flush = async () => {
 
     changed = false;
 
-    const { count, down } = takeMove(pending, drawing);
-    const move = {
-        client: me,
-        seq: ++moveSeq,
-        x: latest.x,
-        y: latest.y,
-        down,
-        color,
-        width,
-        points: pending.slice(0, count).map(({ x, y }) => ({ x, y })),
-    };
+    if (inflight === undefined) {
+        const { count, down } = takeMove(pending, drawing);
+
+        inflight = {
+            count,
+            move: {
+                client: me,
+                op: crypto.randomUUID(),
+                seq: ++moveSeq,
+                x: latest.x,
+                y: latest.y,
+                down,
+                color,
+                width,
+                points: pending.slice(0, count).map(({ x, y }) => ({ x, y })),
+            },
+        };
+    }
 
     inFlight = true;
 
     try {
-        await client.mutation(api.cursors.flush, { room, moves: [move] }, { shardKey: room });
-        pending.splice(0, count);
+        await client.mutation(api.cursors.flush, { room, moves: [inflight.move] }, { shardKey: room });
+        pending.splice(0, inflight.count);
+        inflight = undefined;
     } catch (error) {
         changed = true;
         status.textContent = `write failed: ${error.message ?? error}`;

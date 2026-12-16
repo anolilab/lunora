@@ -62,6 +62,8 @@ const strokeAfter = (
 
 const move = v.object({
     client: v.string().max(64),
+    // Stable for one write: a retry after a lost reply sends the same op, and the server applies it once.
+    op: v.string().max(64),
     seq: v.number(),
     x: v.number(),
     y: v.number(),
@@ -132,6 +134,11 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
             .withIndex("by_room_client", (q) => q.eq("room", args.room).eq("client", next.client))
             .first();
 
+        // This write was applied before its reply was lost: the retry is already in the room.
+        if (row?.op !== undefined && row.op === next.op) {
+            continue;
+        }
+
         const color = next.color ?? row?.color ?? "purple";
         const width = next.width ?? row?.width ?? 8;
         const { finished, stroke, strokeAt } = strokeAfter(row, next.down, points, ctx.now);
@@ -143,6 +150,7 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
 
         const time = next.t ?? row?.t;
         const fields = {
+            op: next.op,
             seq: next.seq,
             x: next.x,
             y: next.y,

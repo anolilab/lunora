@@ -104,6 +104,8 @@ if (typeof __e1 !== "object" || __e1 === null || Array.isArray(__e1)) return DEF
 if (Object.getPrototypeOf(__e1) !== Object.prototype && Object.getPrototypeOf(__e1) !== null) return DEFER;
 if (typeof __e1["client"] !== "string") return DEFER;
 if (__e1["client"].length > 64) return DEFER;
+if (typeof __e1["op"] !== "string") return DEFER;
+if (__e1["op"].length > 64) return DEFER;
 if (typeof __e1["seq"] !== "number" || !Number.isFinite(__e1["seq"])) return DEFER;
 if (typeof __e1["x"] !== "number" || !Number.isFinite(__e1["x"])) return DEFER;
 if (typeof __e1["y"] !== "number" || !Number.isFinite(__e1["y"])) return DEFER;
@@ -154,7 +156,7 @@ __arr5[__i5] = __obj7;
 __val8 = __arr5;
 __has8 = true;
 }
-const __obj9 = { "client": __e1["client"], "seq": __e1["seq"], "x": __e1["x"], "y": __e1["y"], "down": __e1["down"], ...(__has2 ? { "t": __val2 } : {}), ...(__has3 ? { "color": __val3 } : {}), ...(__has4 ? { "width": __val4 } : {}), ...(__has8 ? { "points": __val8 } : {}) };
+const __obj9 = { "client": __e1["client"], "op": __e1["op"], "seq": __e1["seq"], "x": __e1["x"], "y": __e1["y"], "down": __e1["down"], ...(__has2 ? { "t": __val2 } : {}), ...(__has3 ? { "color": __val3 } : {}), ...(__has4 ? { "width": __val4 } : {}), ...(__has8 ? { "points": __val8 } : {}) };
 __arr1[__i1] = __obj9;
 }
 return { "room": source["room"], "moves": __arr1 };
@@ -282,7 +284,7 @@ export type CallerCtx = ActionCtx | MutationCtx | QueryCtx;
 export interface Caller {
     cursors: {
         expire: (args: { room: string }) => Promise<number>;
-        flush: (args: { room: string; moves: Array<{ client: string; seq: number; x: number; y: number; down: boolean; t?: number; color?: string; width?: number; points?: Array<{ x: number; y: number; t?: number }> }> }) => Promise<number>;
+        flush: (args: { room: string; moves: Array<{ client: string; op: string; seq: number; x: number; y: number; down: boolean; t?: number; color?: string; width?: number; points?: Array<{ x: number; y: number; t?: number }> }> }) => Promise<number>;
         list: (args: { room: string }) => Promise<{ client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { x: number; y: number; t?: number; }[]; strokeAt: number; }[]>;
         strokes: (args: { room: string }) => Promise<{ client: string; color: string; width: number; points: { x: number; y: number; t?: number; }[]; }[]>;
     };

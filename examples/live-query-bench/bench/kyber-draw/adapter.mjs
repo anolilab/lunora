@@ -15,6 +15,7 @@
 //   pnpm draw:adapter        # this file, on :3415
 //   pnpm draw:page           # the page, on :5182, proxying /api to :3415
 
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 
@@ -212,35 +213,40 @@ export function ingest(body, penMap) {
 }
 
 /**
- * Sends each changed pen's next move in one write, at most MAX_VISITORS moves. A pen's points leave it only once the
- * write has committed: when it fails, every pen is dirty again and the same points go out on the next flush.
+ * Sends each changed pen's next move in one write, at most MAX_VISITORS moves. A move stays with its pen until the write
+ * that carries it has committed, and a failed write sends the same move again under the same op: `cursors.flush` applies
+ * an op once, so a write that committed before its reply was lost is not applied twice.
  */
 export async function flushPens(penMap, send) {
     const batch = [];
 
     for (const [clientId, pen] of penMap) {
-        if (!pen.dirty) {
-            continue;
+        if (pen.inflight === undefined) {
+            if (!pen.dirty) {
+                continue;
+            }
+
+            const { count, down } = takeMove(pen.points, pen.down);
+
+            pen.inflight = {
+                count,
+                move: {
+                    client: clientId,
+                    op: randomUUID(),
+                    seq: ++pen.seq,
+                    x: pen.x,
+                    y: pen.y,
+                    down,
+                    t: pen.t ?? undefined,
+                    color: pen.color,
+                    width: pen.width,
+                    points: pen.points.slice(0, count).map(({ x, y, t }) => ({ x, y, t })),
+                },
+            };
         }
 
-        const { count, down } = takeMove(pen.points, pen.down);
-
         pen.dirty = false;
-        batch.push({
-            pen,
-            count,
-            move: {
-                client: clientId,
-                seq: ++pen.seq,
-                x: pen.x,
-                y: pen.y,
-                down,
-                t: pen.t ?? undefined,
-                color: pen.color,
-                width: pen.width,
-                points: pen.points.slice(0, count).map(({ x, y, t }) => ({ x, y, t })),
-            },
-        });
+        batch.push({ pen, count: pen.inflight.count, move: pen.inflight.move });
 
         if (batch.length === MAX_VISITORS) {
             break;
@@ -263,6 +269,7 @@ export async function flushPens(penMap, send) {
 
     for (const { pen, count } of batch) {
         pen.points.splice(0, count);
+        pen.inflight = undefined;
 
         if (pen.points.length > 0) {
             pen.dirty = true;

@@ -6,6 +6,7 @@
 //   pnpm dev            # in one terminal: the worker on http://localhost:8787
 //   pnpm bench:cursors  # in another: rounds of one room each
 
+import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -198,6 +199,8 @@ async function runRound(writer, reader, round) {
                 lastFlushed[visitor] = newest;
                 moves.push({
                     client: clientId(visitor),
+                    // A fresh op per move: this harness never resends one, so each write is applied once.
+                    op: randomUUID(),
                     seq: newest,
                     ...positionOf(visitor, newest),
                     ...(values.draw ? { color: BOT_COLORS[visitor % BOT_COLORS.length], width: 2 + (visitor % 3) * 2, points } : {}),

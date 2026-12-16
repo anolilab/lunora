@@ -35,6 +35,9 @@ export default defineSchema({
         stroke: v.optional(v.array(point)),
         strokeAt: v.optional(v.number()),
         updated: v.optional(v.number()),
+        // The op of the last move applied for this visitor. A retry of a write that committed before its reply was lost
+        // carries the same op, so `cursors.flush` skips it rather than applying its points twice.
+        op: v.optional(v.string()),
     })
         .shardBy("room")
         .index("by_room_client", ["room", "client"], { unique: true }),

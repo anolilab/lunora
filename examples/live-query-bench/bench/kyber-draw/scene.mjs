@@ -6,6 +6,7 @@
 //   pnpm draw:scene                   # into the adapter's room (kyber-draw-r1), forever
 //   pnpm draw:scene --room kyber-draw-b --loops 1
 
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
@@ -67,7 +68,7 @@ function passFor(who) {
 const client = new LunoraClient({ url: values.url });
 const room = values.room;
 const passes = new Map(visitors.map((who) => [who, passFor(who)]));
-const state = new Map(visitors.map((who) => [who, { index: 0, seq: 0, pending: [], down: false }]));
+const state = new Map(visitors.map((who) => [who, { index: 0, seq: 0, pending: [], down: false, inflight: undefined }]));
 const longest = Math.max(...[...passes.values()].map((p) => p.length));
 let inFlight = false;
 let writing = Promise.resolve();
@@ -100,8 +101,8 @@ function record(who, sample) {
 }
 
 /**
- * Sends each visitor's pending points in one write. The points leave the pending list only once the write has
- * committed, so a failed write is sent again with the next one.
+ * Sends each visitor's pending points in one write. A move stays with its visitor until the write that carries it has
+ * committed; a failed write sends the same move again under the same op, which `cursors.flush` applies once.
  */
 async function sendPending() {
     const taken = [];
@@ -110,23 +111,31 @@ async function sendPending() {
     for (const who of visitors) {
         const st = state.get(who);
 
-        if (st.last === undefined) {
-            continue;
+        if (st.inflight === undefined) {
+            if (st.last === undefined) {
+                continue;
+            }
+
+            const { count, down } = takeMove(st.pending, st.down);
+
+            st.inflight = {
+                count,
+                move: {
+                    client: who,
+                    op: randomUUID(),
+                    seq: st.seq,
+                    x: st.last.x,
+                    y: st.last.y,
+                    down,
+                    color: st.last.color,
+                    width: st.last.width,
+                    points: st.pending.slice(0, count).map(({ x, y }) => ({ x, y })),
+                },
+            };
         }
 
-        const { count, down } = takeMove(st.pending, st.down);
-
-        taken.push({ st, count });
-        moves.push({
-            client: who,
-            seq: st.seq,
-            x: st.last.x,
-            y: st.last.y,
-            down,
-            color: st.last.color,
-            width: st.last.width,
-            points: st.pending.slice(0, count).map(({ x, y }) => ({ x, y })),
-        });
+        taken.push({ st, count: st.inflight.count });
+        moves.push(st.inflight.move);
     }
 
     if (moves.length === 0) {
@@ -138,6 +147,7 @@ async function sendPending() {
 
         for (const { st, count } of taken) {
             st.pending.splice(0, count);
+            st.inflight = undefined;
         }
     } catch (error) {
         console.error("flush failed:", error.message ?? error);

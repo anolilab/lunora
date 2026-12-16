@@ -15,11 +15,14 @@ let t: ReturnType<typeof lunoraTest>;
 
 type Pt = { x: number; y: number };
 
-/** One visitor's move in a flush, written `at` ms after the start. */
+let opCount = 0;
+
+/** One visitor's move in a flush, written `at` ms after the start. Each call is a new write, with its own op. */
 const move = (client: string, down: boolean, points: Pt[] = [], at = 0) => {
     vi.setSystemTime(T0 + at);
+    opCount += 1;
 
-    return { client, seq: at + 1, x: points.at(-1)?.x ?? 0, y: points.at(-1)?.y ?? 0, down, points };
+    return { client, op: `op-${String(opCount)}`, seq: at + 1, x: points.at(-1)?.x ?? 0, y: points.at(-1)?.y ?? 0, down, points };
 };
 
 const pts = (n: number, from = 0): Pt[] =>
@@ -56,6 +59,21 @@ describe("cursors", () => {
         expect.hasAssertions();
 
         await t.mutation(flush, { room: ROOM, moves: [move("a", false, pts(3), 0)] });
+
+        const stored = await t.query(strokes, { room: ROOM });
+
+        expect(stored).toHaveLength(1);
+        expect(stored[0]?.points).toHaveLength(3);
+    });
+
+    it("applies a write once when its reply was lost and the same write is sent again", async () => {
+        expect.hasAssertions();
+
+        // The first send committed; the caller never saw the reply and sends the same write again.
+        const write = move("a", false, pts(3), 0);
+
+        await t.mutation(flush, { room: ROOM, moves: [write] });
+        await t.mutation(flush, { room: ROOM, moves: [write] });
 
         const stored = await t.query(strokes, { room: ROOM });
 

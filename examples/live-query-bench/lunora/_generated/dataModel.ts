@@ -45,6 +45,7 @@ export interface Doc_cursors {
     stroke?: Array<{ x: number; y: number; t?: number }>;
     strokeAt?: number;
     updated?: number;
+    op?: string;
 }
 
 export interface Doc_strokes {
@@ -131,6 +132,7 @@ export interface Insert_cursors {
     stroke?: Array<{ x: number; y: number; t?: number }>;
     strokeAt?: number;
     updated?: number;
+    op?: string;
 }
 
 export interface Insert_strokes {

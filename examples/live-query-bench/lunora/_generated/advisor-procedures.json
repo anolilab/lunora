@@ -24,7 +24,7 @@
       "file": "cursors",
       "hasEmailArg": false,
       "kind": "query",
-      "line": 76,
+      "line": 78,
       "visibility": "public"
     },
     {
@@ -51,7 +51,7 @@
       "file": "cursors",
       "hasEmailArg": false,
       "kind": "query",
-      "line": 99,
+      "line": 101,
       "visibility": "public"
     },
     {
@@ -78,7 +78,7 @@
       "file": "cursors",
       "hasEmailArg": false,
       "kind": "mutation",
-      "line": 116,
+      "line": 118,
       "visibility": "public"
     },
     {
@@ -105,7 +105,7 @@
       "file": "cursors",
       "hasEmailArg": false,
       "kind": "mutation",
-      "line": 169,
+      "line": 177,
       "visibility": "public"
     },
     {

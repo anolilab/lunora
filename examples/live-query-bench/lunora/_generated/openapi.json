@@ -147,6 +147,9 @@
                             "client": {
                               "type": "string"
                             },
+                            "op": {
+                              "type": "string"
+                            },
                             "seq": {
                               "type": "number"
                             },
@@ -192,6 +195,7 @@
                           },
                           "required": [
                             "client",
+                            "op",
                             "seq",
                             "x",
                             "y",
