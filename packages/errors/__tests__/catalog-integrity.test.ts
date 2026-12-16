@@ -94,6 +94,19 @@ describe("error catalog integrity", () => {
         }
     });
 
+    it("sends a --remote-data session to restart without it before any lunora pull, which that session refuses", () => {
+        expect.assertions(2);
+
+        for (const code of ["REMOTE_DATA_READ_ONLY", "REMOTE_DATA_UNAVAILABLE"] as const) {
+            const pulls = [ERROR_HINTS[code] ?? []].flat().filter((line) => line.includes("lunora pull"));
+
+            expect(
+                pulls.every((line) => /without \W?--remote-data\W?[^.]*then[^.]*lunora pull/u.test(line)),
+                code,
+            ).toBe(true);
+        }
+    });
+
     it("keeps hint text out of the catalog, so browser bundles do not ship it", () => {
         // A hint left on a catalog entry is also invisible to resolveHint and the docs generator, which read ERROR_HINTS.
         expect.assertions(1);
