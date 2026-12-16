@@ -17,9 +17,10 @@ export default defineSchema({
         .index("by_league_score", ["league", "score"]),
 
     /**
-     * One row per visitor per room: the newest pointer sample, and the stroke the visitor is drawing. A room is one shard,
-     * as the Kyber draw keeps its cursors per room. Colour, width and stroke are optional so rooms written before they
-     * existed still read.
+     * One row per visitor per room: the newest pointer sample, and the stroke the visitor is drawing or has just finished.
+     * A room is one shard, as the Kyber draw keeps its cursors per room. `strokeAt` names the stroke the row holds, and
+     * `updated` is the last flush, which `cursors.expire` reads. Colour, width, stroke and both stamps are optional so rooms
+     * written before they existed still read.
      */
     cursors: defineTable({
         room: v.string(),
@@ -32,6 +33,8 @@ export default defineSchema({
         color: v.optional(v.string()),
         width: v.optional(v.number()),
         stroke: v.optional(v.array(point)),
+        strokeAt: v.optional(v.number()),
+        updated: v.optional(v.number()),
     })
         .shardBy("room")
         .index("by_room_client", ["room", "client"], { unique: true }),

@@ -8,27 +8,39 @@
 // them with `cursors.flush`, and builds the frames from a live `cursors.list` subscription.
 //
 // Not carried over from the Kyber server: blocks and address limits, the `events` log that `tail-prod.ts` reads, the
-// rate limits, and the static hosting (Vite serves the page). A stroke's end that arrives in the same commit as its last
-// points loses those points, so the page ends the stroke at the last point it saw.
+// rate limits, and the static hosting (Vite serves the page). A room holds 64 visitors at a time; a visitor idle for
+// ten seconds leaves it, and so does its row in Lunora.
 //
 //   pnpm dev                 # the Lunora worker, on :8787
 //   pnpm draw:adapter        # this file, on :3415
 //   pnpm draw:page           # the page, on :5182, proxying /api to :3415
 
 import { createServer } from "node:http";
+import { pathToFileURL } from "node:url";
 
 import { LunoraClient } from "lunorash/client";
 import { WebSocketServer } from "ws";
 
 import { api } from "../../lunora/_generated/api.ts";
+import { takeMove } from "../stroke-batch.mjs";
 import { COLOR_NAMES, EXTENT, isWidth, LIFETIME_MS } from "./src/world.ts";
 
 const PORT = Number(process.env.PORT ?? 3415);
 const ROOM = process.env.ROOM ?? "kyber-draw-r1";
 const LUNORA_URL = process.env.LUNORA_URL ?? "http://localhost:8787";
 const FLUSH_MS = 50;
+const UPKEEP_MS = 1000;
+/** Matches `CURSOR_TTL_MS` in lunora/cursors.ts: a visitor idle this long leaves the room. */
 const CURSOR_TTL_MS = 10_000;
-const MAX_FLUSH_VISITORS = 64;
+/** A pen with nothing to send is kept this long, so a visitor's colour and width survive a pause. */
+const PEN_IDLE_MS = LIFETIME_MS;
+/** Visitors one room holds at once. A new one is refused until a pen goes idle. */
+const MAX_VISITORS = 64;
+const MAX_CLIENT_ID = 64;
+/** Events one POST or WebSocket frame may carry. */
+const MAX_EVENTS = 256;
+/** Largest body the adapter keeps, for a POST or a WebSocket frame. A flush is a few hundred bytes. */
+const MAX_BODY_BYTES = 64 * 1024;
 const COLORS = new Set(COLOR_NAMES);
 
 const lunora = new LunoraClient({ url: LUNORA_URL });
@@ -89,12 +101,13 @@ function clean(type, data) {
     return { ...p, color: data.color, width: data.width };
 }
 
-function penOf(clientId) {
-    let pen = pens.get(clientId);
+/** The pen a visitor draws with, made on first use while the room has room for it. Undefined when it does not. */
+function penOf(penMap, clientId) {
+    let pen = penMap.get(clientId);
 
-    if (!pen) {
-        pen = { x: 0, y: 0, t: null, color: "purple", width: 8, down: false, points: [], seq: 0, dirty: true };
-        pens.set(clientId, pen);
+    if (!pen && penMap.size < MAX_VISITORS) {
+        pen = { x: 0, y: 0, t: null, color: "purple", width: 8, down: false, points: [], seq: 0, dirty: true, at: Date.now() };
+        penMap.set(clientId, pen);
     }
 
     return pen;
@@ -121,15 +134,29 @@ function emit(type, client, data, t) {
     broadcast({ kind: "batch", now: Date.now(), sent: {}, events: [row] });
 }
 
-/** Applies one event from a page to its visitor's pen. Drawing events wait in `points` for the next flush. */
-function apply(clientId, type, data) {
+/**
+ * Applies one event from a page to its visitor's pen. Drawing events wait in `points` for the next flush. Each point
+ * records whether the pen is down after it, so a flush can cut its points at a stroke's end.
+ */
+function apply(penMap, clientId, type, data) {
     const cleaned = clean(type, data);
 
     if (!cleaned) {
         return;
     }
 
-    const pen = penOf(clientId);
+    if (type === "clicked") {
+        emit("clicked", clientId, { x: cleaned.x, y: cleaned.y, color: cleaned.color, width: cleaned.width }, cleaned.t);
+        return;
+    }
+
+    const pen = penOf(penMap, clientId);
+
+    if (!pen) {
+        return;
+    }
+
+    pen.at = Date.now();
 
     if (type === "color_changed" || type === "width_changed") {
         const key = type === "color_changed" ? "color" : "width";
@@ -145,11 +172,6 @@ function apply(clientId, type, data) {
 
     const t = cleaned.t;
 
-    if (type === "clicked") {
-        emit("clicked", clientId, { x: cleaned.x, y: cleaned.y, color: cleaned.color, width: cleaned.width }, t);
-        return;
-    }
-
     pen.x = cleaned.x;
     pen.y = cleaned.y;
     pen.t = t ?? pen.t;
@@ -158,69 +180,105 @@ function apply(clientId, type, data) {
         pen.down = true;
         pen.color = cleaned.color;
         pen.width = cleaned.width;
-        pen.points.push({ x: cleaned.x, y: cleaned.y, t });
+        pen.points.push({ x: cleaned.x, y: cleaned.y, t, down: true });
     } else if (type === "drag_moved" && pen.down) {
-        pen.points.push({ x: cleaned.x, y: cleaned.y, t });
+        pen.points.push({ x: cleaned.x, y: cleaned.y, t, down: true });
     } else if (type === "drag_ended" && pen.down) {
         pen.down = false;
-        pen.points.push({ x: cleaned.x, y: cleaned.y, t });
+        pen.points.push({ x: cleaned.x, y: cleaned.y, t, down: false });
     }
 
     pen.dirty = true;
 }
 
-/** Applies one posted batch. Returns false when the body is not a batch this adapter takes. */
-function ingest(body) {
-    if (!body || typeof body !== "object" || typeof body.clientId !== "string" || body.clientId.length === 0 || body.clientId.length > 64) {
+/** Applies one posted batch to `penMap`. Returns false when the body is not a batch this adapter takes. */
+export function ingest(body, penMap) {
+    if (
+        !body ||
+        typeof body !== "object" ||
+        typeof body.clientId !== "string" ||
+        body.clientId.length === 0 ||
+        body.clientId.length > MAX_CLIENT_ID ||
+        !Array.isArray(body.events)
+    ) {
         return false;
     }
 
-    for (const ev of Array.isArray(body.events) ? body.events.slice(0, 256) : []) {
-        apply(body.clientId, String(ev?.type), ev?.data ?? {});
+    for (const ev of body.events.slice(0, MAX_EVENTS)) {
+        apply(penMap, body.clientId, String(ev?.type), ev?.data ?? {});
     }
 
     return true;
 }
 
-/** Writes every pen that changed since the last flush, in one commit per 64 visitors. */
-async function flush() {
-    if (inFlight) {
-        return;
-    }
+/**
+ * Sends each changed pen's next move in one write, at most MAX_VISITORS moves. A pen's points leave it only once the
+ * write has committed: when it fails, every pen is dirty again and the same points go out on the next flush.
+ */
+export async function flushPens(penMap, send) {
+    const batch = [];
 
-    const moves = [];
-
-    for (const [clientId, pen] of pens) {
+    for (const [clientId, pen] of penMap) {
         if (!pen.dirty) {
             continue;
         }
 
-        moves.push({
-            client: clientId,
-            seq: ++pen.seq,
-            x: pen.x,
-            y: pen.y,
-            down: pen.down,
-            t: pen.t ?? undefined,
-            color: pen.color,
-            width: pen.width,
-            points: pen.points.splice(0),
-        });
-        pen.dirty = false;
+        const { count, down } = takeMove(pen.points, pen.down);
 
-        if (moves.length === MAX_FLUSH_VISITORS) {
+        pen.dirty = false;
+        batch.push({
+            pen,
+            count,
+            move: {
+                client: clientId,
+                seq: ++pen.seq,
+                x: pen.x,
+                y: pen.y,
+                down,
+                t: pen.t ?? undefined,
+                color: pen.color,
+                width: pen.width,
+                points: pen.points.slice(0, count).map(({ x, y, t }) => ({ x, y, t })),
+            },
+        });
+
+        if (batch.length === MAX_VISITORS) {
             break;
         }
     }
 
-    if (moves.length === 0) {
+    if (batch.length === 0) {
+        return;
+    }
+
+    try {
+        await send(batch.map(({ move }) => move));
+    } catch (error) {
+        for (const { pen } of batch) {
+            pen.dirty = true;
+        }
+
+        throw error;
+    }
+
+    for (const { pen, count } of batch) {
+        pen.points.splice(0, count);
+
+        if (pen.points.length > 0) {
+            pen.dirty = true;
+        }
+    }
+}
+
+async function flush() {
+    if (inFlight) {
         return;
     }
 
     inFlight = true;
 
     try {
-        await lunora.mutation(api.cursors.flush, { room: ROOM, moves }, { shardKey: ROOM });
+        await flushPens(pens, (moves) => lunora.mutation(api.cursors.flush, { room: ROOM, moves }, { shardKey: ROOM }));
     } catch (error) {
         console.error("flush failed:", error.message ?? error);
     } finally {
@@ -228,52 +286,77 @@ async function flush() {
     }
 }
 
+const drawnEvent = (type, client, data, t) => ({ type, client, data, t });
+
 /**
- * Turns each live `cursors.list` result into the events the page draws, which is what the Kyber server does with its
- * commits: a stroke that grew gets `drag_started` and `drag_moved`, and one that ended gets `drag_ended`.
+ * Turns one live `cursors.list` result into the drawing events the page needs, and the cursors it shows. A stroke comes
+ * as `drag_started`, then `drag_moved` for each later point, then `drag_ended` at its last point. `seen` keeps what each
+ * visitor's stroke has already sent, and is updated here. Pure apart from `seen`, so the tests can drive it.
  */
-function onRows(rows) {
-    const now = Date.now();
+export function diffRows(rows, seenMap, now) {
     const drawn = [];
     const cursors = [];
+    const present = new Set();
 
     for (const row of rows) {
+        present.add(row.client);
+
         const stroke = row.stroke ?? [];
-        const before = seen.get(row.client) ?? { count: 0, last: undefined, changed: 0, seq: -1 };
+        const before = seenMap.get(row.client) ?? { strokeAt: undefined, count: 0, last: undefined, done: true, seq: undefined, changed: now };
 
         if (row.seq !== before.seq) {
             before.changed = now;
             before.seq = row.seq;
         }
 
-        let count = before.count;
+        // A new stroke: the one before it ended without its end being seen, so close it at the last point seen.
+        if (row.strokeAt !== before.strokeAt) {
+            if (!before.done && before.count > 0) {
+                drawn.push(drawnEvent("drag_ended", row.client, { x: before.last.x, y: before.last.y }, before.last.t));
+            }
 
-        if (count > 0 && stroke.length < count) {
-            drawn.push({ type: "drag_ended", client: row.client, data: { x: before.last.x, y: before.last.y }, t: before.last.t });
-            count = 0;
+            Object.assign(before, { strokeAt: row.strokeAt, count: 0, last: undefined, done: false });
         }
 
-        for (const p of stroke.slice(count)) {
-            const type = count === 0 ? "drag_started" : "drag_moved";
-            const data = count === 0 ? { x: p.x, y: p.y, color: row.color, width: row.width } : { x: p.x, y: p.y };
+        if (!before.done) {
+            for (const p of stroke.slice(before.count)) {
+                const started = before.count === 0;
+                const data = started ? { x: p.x, y: p.y, color: row.color, width: row.width } : { x: p.x, y: p.y };
 
-            drawn.push({ type, client: row.client, data, t: p.t });
-            count++;
+                drawn.push(drawnEvent(started ? "drag_started" : "drag_moved", row.client, data, p.t));
+                before.count++;
+                before.last = p;
+            }
+
+            // The row keeps a finished stroke until the next one starts, so its last point is the end the page needs.
+            if (!row.down) {
+                if (before.count > 0) {
+                    drawn.push(drawnEvent("drag_ended", row.client, { x: before.last.x, y: before.last.y }, before.last.t));
+                }
+
+                before.done = true;
+            }
         }
 
-        if (!row.down && count > 0 && stroke.length === count) {
-            drawn.push({ type: "drag_ended", client: row.client, data: { x: stroke.at(-1).x, y: stroke.at(-1).y }, t: stroke.at(-1).t });
-            count = 0;
-        }
-
-        before.count = count;
-        before.last = stroke.at(-1) ?? before.last;
-        seen.set(row.client, before);
+        seenMap.set(row.client, before);
 
         if (now - before.changed < CURSOR_TTL_MS) {
             cursors.push([row.client, row.x, row.y, row.color, row.width, row.down ? 1 : 0, now, row.t ?? null, []]);
         }
     }
+
+    for (const id of seenMap.keys()) {
+        if (!present.has(id)) {
+            seenMap.delete(id);
+        }
+    }
+
+    return { drawn, cursors };
+}
+
+function onRows(rows) {
+    const now = Date.now();
+    const { drawn, cursors } = diffRows(rows, seen, now);
 
     for (const d of drawn) {
         events.push({ id: ++lastId, type: d.type, data: d.data, client: d.client, at: now, ...(d.t === undefined ? {} : { t: d.t }) });
@@ -286,11 +369,12 @@ function onRows(rows) {
     broadcast({ kind: "cursors", now, cursors });
 }
 
-/** Largest POST body the adapter reads. A flush is a few hundred bytes; anything larger is refused unread. */
-const MAX_BODY_BYTES = 64 * 1024;
-
 class BodyTooLarge extends Error {}
 
+/**
+ * Reads a JSON body of at most MAX_BODY_BYTES. A larger one is read to its end and refused, not cut off, so the
+ * connection stays open for the 413 the caller sends back.
+ */
 function readBody(req) {
     return new Promise((resolve, reject) => {
         const chunks = [];
@@ -299,16 +383,16 @@ function readBody(req) {
         req.on("data", (chunk) => {
             size += chunk.length;
 
+            if (size <= MAX_BODY_BYTES) {
+                chunks.push(chunk);
+            }
+        });
+        req.on("end", () => {
             if (size > MAX_BODY_BYTES) {
-                req.destroy();
                 reject(new BodyTooLarge("body too large"));
-
                 return;
             }
 
-            chunks.push(chunk);
-        });
-        req.on("end", () => {
             try {
                 resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"));
             } catch (error) {
@@ -319,15 +403,26 @@ function readBody(req) {
     });
 }
 
-function prune() {
-    const cutoff = Date.now() - LIFETIME_MS;
+/** Drops events no page can still draw, so a stream catch-up does not scan the whole session. */
+export function prune(log, now) {
+    const cutoff = now - LIFETIME_MS;
 
-    while (events.length && events[0].at < cutoff) {
-        events.shift();
+    while (log.length && log[0].at < cutoff) {
+        log.shift();
     }
 }
 
-const server = createServer(async (req, res) => {
+/** Frees the pens of visitors who have been idle a while and have nothing left to send. */
+export function evictIdle(penMap, now) {
+    for (const [clientId, pen] of penMap) {
+        if (!pen.dirty && pen.points.length === 0 && now - pen.at > PEN_IDLE_MS) {
+            penMap.delete(clientId);
+        }
+    }
+}
+
+/** The adapter's HTTP routes. Exported so the tests drive the handler the server runs. */
+export async function handle(req, res) {
     const url = new URL(req.url ?? "/", "http://adapter");
 
     if (req.method === "GET" && url.pathname === "/api/demo/health") {
@@ -335,7 +430,7 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/api/demo/replay") {
-        prune();
+        prune(events, Date.now());
         const doc = { now: Date.now(), lastId, events: events.filter((e) => e.at >= Date.now() - LIFETIME_MS) };
 
         return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(doc));
@@ -356,51 +451,74 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && url.pathname === "/api/demo/events") {
-        let accepted = false;
+        let body;
 
         try {
-            accepted = ingest(await readBody(req));
+            body = await readBody(req);
         } catch (error) {
             return res.writeHead(error instanceof BodyTooLarge ? 413 : 400).end();
         }
 
-        return res.writeHead(accepted ? 204 : 400).end();
+        return res.writeHead(ingest(body, pens) ? 204 : 400).end();
     }
 
-    res.writeHead(404).end();
-});
+    return res.writeHead(404).end();
+}
 
-const sockets = new WebSocketServer({ noServer: true });
+/** Accepts the page's WebSocket on `/api/demo/events`. Frames above MAX_BODY_BYTES are closed by the socket layer. */
+export function attachSockets(server) {
+    const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_BODY_BYTES });
 
-server.on("upgrade", (req, socket, head) => {
-    if (new URL(req.url ?? "/", "http://adapter").pathname !== "/api/demo/events") {
-        return socket.destroy();
-    }
+    server.on("upgrade", (req, socket, head) => {
+        if (new URL(req.url ?? "/", "http://adapter").pathname !== "/api/demo/events") {
+            return socket.destroy();
+        }
 
-    sockets.handleUpgrade(req, socket, head, (ws) => {
-        ws.on("message", (data) => {
-            try {
-                ingest(JSON.parse(String(data)));
-            } catch {
-                // a frame that isn't JSON is dropped, as the Kyber server does
-            }
+        sockets.handleUpgrade(req, socket, head, (ws) => {
+            ws.on("message", (data) => {
+                try {
+                    ingest(JSON.parse(String(data)), pens);
+                } catch {
+                    // a frame that isn't JSON is dropped, as the Kyber server does
+                }
+            });
         });
     });
-});
+}
 
-lunora.subscribe(api.cursors.list, { room: ROOM }, onRows, {
-    shardKey: ROOM,
-    onError: (error) => console.error("subscription failed:", error.message ?? error),
-});
+function upkeep() {
+    const now = Date.now();
 
-setInterval(() => {
-    for (const res of streams) {
-        res.write(`data: ${JSON.stringify({ kind: "status", now: Date.now(), pg: "lunora", kyber: "", subscribers: streams.size })}\n\n`);
-    }
-}, 1000).unref();
+    evictIdle(pens, now);
+    prune(events, now);
+    lunora.mutation(api.cursors.expire, { room: ROOM }, { shardKey: ROOM }).catch((error) => {
+        console.error("expire failed:", error.message ?? error);
+    });
+}
 
-setInterval(flush, FLUSH_MS).unref();
+export function start() {
+    const server = createServer(handle);
 
-server.listen(PORT, "127.0.0.1", () => {
-    console.log(`draw adapter on http://127.0.0.1:${PORT}, room ${ROOM}`);
-});
+    attachSockets(server);
+    lunora.subscribe(api.cursors.list, { room: ROOM }, onRows, {
+        shardKey: ROOM,
+        onError: (error) => console.error("subscription failed:", error.message ?? error),
+    });
+
+    setInterval(() => {
+        for (const res of streams) {
+            res.write(`data: ${JSON.stringify({ kind: "status", now: Date.now(), pg: "lunora", kyber: "", subscribers: streams.size })}\n\n`);
+        }
+    }, 1000).unref();
+
+    setInterval(flush, FLUSH_MS).unref();
+    setInterval(upkeep, UPKEEP_MS).unref();
+
+    server.listen(PORT, "127.0.0.1", () => {
+        console.log(`draw adapter on http://127.0.0.1:${PORT}, room ${ROOM}`);
+    });
+}
+
+if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    start();
+}

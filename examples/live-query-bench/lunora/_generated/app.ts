@@ -2,7 +2,7 @@
 // Run `lunora codegen` to regenerate.
 
 import type { ExecutionContextLike, HttpRouterLike, LunoraWorker, Route, ScheduledControllerLike, SecurityOptions, ShardingInfo, ShardNamespaceLike, ShardRegistryRpc, WorkerOptions } from "lunorash/runtime";
-import { createDynamicShardRegistry, createQueryCoordinator, createWorker, resolveLogArchiveFromEnv } from "lunorash/runtime";
+import { createDynamicShardRegistry, createQueryCoordinator, createWorker, resolveLogArchiveFromEnv, loadStudioDocument } from "lunorash/runtime";
 
 import { LUNORA_CRONS } from "./crons.js";
 import { LUNORA_FUNCTIONS } from "./functions.js";
@@ -13,21 +13,6 @@ type Selector<Env, T> = (env: Env) => T | undefined;
 
 /** The generated `createShardDO` config — `.observability()`, `.maxRelationKeys()` and the long-tail `.ai()` / `.kv()` / … methods pass straight through to it. */
 type ShardConfig = NonNullable<Parameters<typeof createShardDO>[0]>;
-
-/** What the worker reads only once a request arrives: loaded then, not at isolate startup (Cloudflare caps startup at 1 s of CPU). */
-interface DeferredModules {
-    openApiSpec: unknown;
-}
-
-let deferredModules: Promise<DeferredModules> | undefined;
-
-/** Loads {@link DeferredModules} once per isolate; every entry that builds the worker awaits it first. */
-const loadDeferredModules = (): Promise<DeferredModules> =>
-    (deferredModules ??= (async (): Promise<DeferredModules> => {
-        return {
-            openApiSpec: (await import("./openapi.js")).openApiSpec,
-        };
-    })());
 
 /** The composed app: a Cloudflare module worker (`fetch` / `scheduled` / optional `email`) plus the `ShardDO` class binding. */
 interface ComposedApp extends LunoraWorker {
@@ -194,26 +179,23 @@ class AppBuilder<Env extends object> {
         // the same isolate reuses them.
         let worker: LunoraWorker | null = null;
 
-        const buildWorker = (env: Env, deferred: DeferredModules): LunoraWorker => createWorker(this.buildWorkerOptions(env, () => null, deferred));
+        const buildWorker = (env: Env): LunoraWorker => createWorker(this.buildWorkerOptions(env, () => null));
 
         const composed: ComposedApp = {
             ShardDO,
             fetch: async (request: Request, rawEnv: unknown, context: ExecutionContextLike): Promise<Response> => {
                 const env = rawEnv as Env;
-                const deferred = await loadDeferredModules();
-                worker ??= buildWorker(env, deferred);
+                worker ??= buildWorker(env);
 
                 return worker.fetch(request, rawEnv, context);
             },
             scheduled: async (controller: ScheduledControllerLike, rawEnv: unknown, context: ExecutionContextLike): Promise<void> => {
-                const deferred = await loadDeferredModules();
-                worker ??= buildWorker(rawEnv as Env, deferred);
+                worker ??= buildWorker(rawEnv as Env);
 
                 return worker.scheduled(controller, rawEnv, context);
             },
-            serverQuery: async (request, rawEnv, reference, args, options) => {
-                const deferred = await loadDeferredModules();
-                worker ??= buildWorker(rawEnv as Env, deferred);
+            serverQuery: (request, rawEnv, reference, args, options) => {
+                worker ??= buildWorker(rawEnv as Env);
 
                 return worker.serverQuery(request, rawEnv, reference, args, options);
             },
@@ -229,13 +211,14 @@ class AppBuilder<Env extends object> {
     }
 
     /** Fan the recorded declarations into the worker-side `createWorker` options. */
-    private buildWorkerOptions(env: Env, _getAuth: () => null, deferred: DeferredModules): WorkerOptions {
+    private buildWorkerOptions(env: Env, _getAuth: () => null): WorkerOptions {
         const options: WorkerOptions = {
             aiChatBinding: (env as Record<string, unknown>)["AI"] as WorkerOptions["aiChatBinding"],
             aiOptInLevel: (env as Record<string, unknown>)["LUNORA_AI_OPT_IN"] as WorkerOptions["aiOptInLevel"],
             cronJobs: LUNORA_CRONS,
             functions: LUNORA_FUNCTIONS,
-            openApiSpec: deferred.openApiSpec,
+            jurisdiction: false,
+            openApiSpec: () => loadStudioDocument((env as Record<string, unknown>)["ASSETS"], "openapi"),
             ...(this.httpRouterApp ? { httpRouter: this.httpRouterApp } : {}),
             routes: this.routeMap,
             shardDO: this.shardSelector?.(env) ?? (undefined as unknown as ShardNamespaceLike),
@@ -259,7 +242,7 @@ class AppBuilder<Env extends object> {
         const shardRegistry = this.shardRegistrySelector?.(env);
 
         if (shardRegistry) {
-            options.queryCoordinator = createQueryCoordinator({ registry: createDynamicShardRegistry({ env, namespace: shardRegistry }) });
+            options.queryCoordinator = createQueryCoordinator({ registry: createDynamicShardRegistry({ jurisdiction: false, env, namespace: shardRegistry }) });
         }
 
         const adminRevocations = this.adminRevocationsSelector?.(env);
@@ -293,14 +276,16 @@ class AppBuilder<Env extends object> {
  * bundled into the worker, and a runtime import in that file ships with it.
  */
 interface LunoraConfig<Env extends object = object> {
-    /** Codegen's static advisor. `minSeverity` is the lowest level it reports and writes into `_generated/shard.ts`; an `"error"` is never dropped, so the gate that fails codegen stays on. `accept` demotes a reviewed ERROR to INFO when its rule, file and export all match. A literal, for the same reason as `target`. */
-    advisor?: { accept?: ReadonlyArray<{ exportName: string; file: string; reason: string; rule: string }>; minSeverity?: "error" | "info" | "warn" };
+    /** Codegen's static advisor. `minSeverity` is the lowest level it reports and writes into `_generated/shard.ts`; an `"error"` is never dropped, so the gate that fails codegen stays on. `accept` demotes a reviewed finding to INFO when its rule, file, export and `level` (the level the reviewer saw, `error` when left out) all match, and `table` once a procedure has the finding for more than one table. A literal, for the same reason as `target`. */
+    advisor?: { accept?: ReadonlyArray<{ exportName: string; file: string; level?: "error" | "info" | "warn"; reason: string; rule: string; table?: string }>; minSeverity?: "error" | "info" | "warn" };
     /** Receives this project's `defineApp()` builder and returns it — where a Vite-first app makes the builder calls its generated entry cannot derive. */
     app?: (app: AppBuilder<Env>) => AppBuilder<Env>;
     /** Codegen settings. `exclude` adds globs (relative to `lunora/`, e.g. `"seed/**"`) to skip on top of the built-in test-file patterns. `lazyFunctions: true` emits the per-module lazy function registry for every command and bundler plugin that generates or checks `_generated/`. Literals, for the same reason as `target`. */
     codegen?: { exclude?: string[]; lazyFunctions?: boolean };
     /** Host the shard, scheduler and shard registry in ONE Durable Object class (`merge: true`, plan 462) — before the first deploy only. A literal, for the same reason as `target`. */
     durableObjects?: { merge?: boolean };
+    /** Secrets the app declares. `optional` names keys that are empty on purpose (a rotation key): `lunora doctor` and the deploy gate treat an empty value as set, not as an unfilled placeholder. A `# lunora:optional` comment above the key in `.dev.vars.example` says the same. Literals, for the same reason as `target`. */
+    env?: { optional?: string[] };
     /** Opt into remote-binding dev without `--remote` or `LUNORA_REMOTE` on every run. A literal, for the same reason as `target`. */
     remote?: boolean;
     /** Sibling Workers the app calls through service bindings — key → its folder and, for RPC, the exported `WorkerEntrypoint` class (`rpc: false` binds that class but calls it with plain `fetch`, without importing the service's sources). Becomes `ctx.services.<key>` in actions, a wrangler `services[]` entry, one `lunora dev` session and a services-first `lunora deploy`. Literals, for the same reason as `target`. */

@@ -8,6 +8,7 @@
 import { LunoraClient } from "lunorash/client";
 
 import { api } from "../../lunora/_generated/api.ts";
+import { takeMove } from "../stroke-batch.mjs";
 
 const room = new URLSearchParams(globalThis.location.search).get("room") ?? "demo-r1";
 const WORLD = { x: 400, y: 250 };
@@ -26,9 +27,10 @@ const me = `visitor-${Math.random().toString(36).slice(2, 8)}`;
 let color = COLORS[4];
 let width = WIDTHS[1];
 let drawing = false;
-let seq = 0;
-let flushedSeq = -1;
+let moveSeq = 0;
+let changed = false;
 let latest = { x: 0, y: 0 };
+/** Points not yet committed: `{ x, y, down }`, `down` being the pen's state after the point. */
 const pending = [];
 let inFlight = false;
 let cursors = [];
@@ -82,8 +84,11 @@ const render = () => {
         drawLine(stroke.points, stroke.color, stroke.width);
     }
 
+    // A finished row keeps its last stroke until the visitor draws again; the finished list already shows it.
     for (const row of cursors) {
-        drawLine(row.stroke, row.color, row.width);
+        if (row.down) {
+            drawLine(row.stroke, row.color, row.width);
+        }
     }
 
     for (const row of cursors) {
@@ -120,19 +125,33 @@ const renderTable = () => {
 
 const client = new LunoraClient({ url: globalThis.location.origin });
 
+/** Sends what changed. Points leave `pending` only once the write has committed, so a failed write is sent again. */
 const flush = async () => {
-    if (seq === flushedSeq || inFlight) {
+    if (!changed || inFlight) {
         return;
     }
 
-    const move = { client: me, seq, x: latest.x, y: latest.y, down: drawing, color, width, points: pending.splice(0) };
+    changed = false;
 
-    flushedSeq = seq;
+    const { count, down } = takeMove(pending, drawing);
+    const move = {
+        client: me,
+        seq: ++moveSeq,
+        x: latest.x,
+        y: latest.y,
+        down,
+        color,
+        width,
+        points: pending.slice(0, count).map(({ x, y }) => ({ x, y })),
+    };
+
     inFlight = true;
 
     try {
         await client.mutation(api.cursors.flush, { room, moves: [move] }, { shardKey: room });
+        pending.splice(0, count);
     } catch (error) {
+        changed = true;
         status.textContent = `write failed: ${error.message ?? error}`;
     } finally {
         inFlight = false;
@@ -174,23 +193,29 @@ client.subscribe(
 canvas.addEventListener("pointerdown", (event) => {
     drawing = true;
     latest = toWorld(event);
-    pending.push(latest);
-    seq++;
+    pending.push({ ...latest, down: true });
+    changed = true;
 });
 
 canvas.addEventListener("pointermove", (event) => {
     latest = toWorld(event);
 
     if (drawing) {
-        pending.push(latest);
+        pending.push({ ...latest, down: true });
     }
 
-    seq++;
+    changed = true;
 });
 
-const endStroke = () => {
+/** Lifting the pen adds its last point, marked up, so the flush that carries it ends the stroke there. */
+const endStroke = (event) => {
+    if (drawing) {
+        latest = toWorld(event);
+        pending.push({ ...latest, down: false });
+    }
+
     drawing = false;
-    seq++;
+    changed = true;
 };
 canvas.addEventListener("pointerup", endStroke);
 canvas.addEventListener("pointerleave", endStroke);
@@ -233,3 +258,9 @@ WIDTHS.forEach((w) => {
 
 setInterval(flush, FLUSH_MS);
 setInterval(render, RENDER_MS);
+// Visitors who stop flushing leave the room; this keeps an idle room's rows from piling up behind the live ones.
+setInterval(() => {
+    client.mutation(api.cursors.expire, { room }, { shardKey: room }).catch(() => {
+        // a failed expiry leaves its rows for the next one
+    });
+}, 1000);

@@ -5,8 +5,9 @@ import type { FunctionReference } from "lunorash/client";
 
 export interface ApiTypes {
     cursors: {
+        expire: FunctionReference<"mutation", { room: string }, number>;
         flush: FunctionReference<"mutation", { room: string; moves: Array<{ client: string; seq: number; x: number; y: number; down: boolean; t?: number; color?: string; width?: number; points?: Array<{ x: number; y: number; t?: number }> }> }, number>;
-        list: FunctionReference<"query", { room: string }, { client: string; seq: number; x: number; y: number; down: boolean; t: number | null; color: string; width: number; stroke: { x: number; y: number; t?: number; }[]; }[]>;
+        list: FunctionReference<"query", { room: string }, { client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { x: number; y: number; t?: number; }[]; strokeAt: number; }[]>;
         strokes: FunctionReference<"query", { room: string }, { client: string; color: string; width: number; points: { x: number; y: number; t?: number; }[]; }[]>;
     };
     diagnostics: {
@@ -22,6 +23,7 @@ export interface ApiTypes {
 
 export const api: ApiTypes = {
     cursors: {
+        expire: { __lunoraRef: "cursors:expire" },
         flush: { __lunoraRef: "cursors:flush" },
         list: { __lunoraRef: "cursors:list" },
         strokes: { __lunoraRef: "cursors:strokes" },

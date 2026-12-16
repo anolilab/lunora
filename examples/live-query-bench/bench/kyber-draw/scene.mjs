@@ -3,7 +3,7 @@
 // Each visitor walks its pen to the start of each stroke, draws it, and goes on to its next stroke. When the picture is
 // finished the visitors pause, and then draw it again.
 //
-//   pnpm draw:scene                   # into the adapter's room (kyber-draw-b-r1), forever
+//   pnpm draw:scene                   # into the adapter's room (kyber-draw-r1), forever
 //   pnpm draw:scene --room kyber-draw-b --loops 1
 
 import { setTimeout as sleep } from "node:timers/promises";
@@ -12,6 +12,7 @@ import { parseArgs } from "node:util";
 import { LunoraClient } from "lunorash/client";
 
 import { api } from "../../lunora/_generated/api.ts";
+import { takeMove } from "../stroke-batch.mjs";
 import { landscape } from "./landscape.mjs";
 
 const { values } = parseArgs({
@@ -26,6 +27,8 @@ const { values } = parseArgs({
 const SAMPLE_MS = 33;
 const FLUSH_MS = 50;
 const TRAVEL_SAMPLES = 8;
+/** Writes tried while the scene stops, before it gives up on points that keep failing. */
+const DRAIN_ROUNDS = 100;
 const loops = Number(values.loops);
 const pauseMs = Number(values.pause);
 
@@ -64,9 +67,10 @@ function passFor(who) {
 const client = new LunoraClient({ url: values.url });
 const room = values.room;
 const passes = new Map(visitors.map((who) => [who, passFor(who)]));
-const state = new Map(visitors.map((who) => [who, { index: 0, seq: 0, pending: [] }]));
+const state = new Map(visitors.map((who) => [who, { index: 0, seq: 0, pending: [], down: false }]));
 const longest = Math.max(...[...passes.values()].map((p) => p.length));
 let inFlight = false;
+let writing = Promise.resolve();
 
 function sampleOf(who) {
     const pass = passes.get(who);
@@ -78,11 +82,29 @@ function sampleOf(who) {
     return sample;
 }
 
-async function flush() {
-    if (inFlight) {
-        return;
-    }
+/** Records one sample: a down sample adds a point, and the first sample after down ends the stroke at its last point. */
+function record(who, sample) {
+    const st = state.get(who);
 
+    st.seq++;
+    st.last = sample;
+
+    if (sample.down) {
+        st.at = { x: sample.x, y: sample.y };
+        st.pending.push({ x: sample.x, y: sample.y, down: true });
+        st.down = true;
+    } else if (st.down) {
+        st.pending.push({ ...st.at, down: false });
+        st.down = false;
+    }
+}
+
+/**
+ * Sends each visitor's pending points in one write. The points leave the pending list only once the write has
+ * committed, so a failed write is sent again with the next one.
+ */
+async function sendPending() {
+    const taken = [];
     const moves = [];
 
     for (const who of visitors) {
@@ -92,15 +114,18 @@ async function flush() {
             continue;
         }
 
+        const { count, down } = takeMove(st.pending, st.down);
+
+        taken.push({ st, count });
         moves.push({
             client: who,
             seq: st.seq,
             x: st.last.x,
             y: st.last.y,
-            down: st.last.down,
+            down,
             color: st.last.color,
             width: st.last.width,
-            points: st.pending.splice(0),
+            points: st.pending.slice(0, count).map(({ x, y }) => ({ x, y })),
         });
     }
 
@@ -108,16 +133,31 @@ async function flush() {
         return;
     }
 
-    inFlight = true;
-
     try {
         await client.mutation(api.cursors.flush, { room, moves }, { shardKey: room });
+
+        for (const { st, count } of taken) {
+            st.pending.splice(0, count);
+        }
     } catch (error) {
         console.error("flush failed:", error.message ?? error);
-    } finally {
-        inFlight = false;
     }
 }
+
+function flush() {
+    if (inFlight) {
+        return writing;
+    }
+
+    inFlight = true;
+    writing = sendPending().finally(() => {
+        inFlight = false;
+    });
+
+    return writing;
+}
+
+const hasPending = () => visitors.some((who) => state.get(who).pending.length > 0);
 
 process.stdout.write(`drawing ${strokes.length} strokes into ${room} with ${visitors.join(", ")}\n`);
 
@@ -132,21 +172,13 @@ process.on("SIGINT", () => {
 for (let loop = 0; !stop && (loops === 0 || loop < loops); loop++) {
     for (let step = 0; !stop && step < longest; step++) {
         for (const who of visitors) {
-            const st = state.get(who);
             const pass = passes.get(who);
 
             if (step >= pass.length) {
                 continue;
             }
 
-            const sample = sampleOf(who);
-
-            st.seq++;
-            st.last = sample;
-
-            if (sample.down) {
-                st.pending.push({ x: sample.x, y: sample.y });
-            }
+            record(who, sampleOf(who));
         }
 
         await sleep(SAMPLE_MS);
@@ -156,7 +188,23 @@ for (let loop = 0; !stop && (loops === 0 || loop < loops); loop++) {
     await sleep(pauseMs);
 }
 
+// Stop the timer, lift every pen that is still down at its last point, and send what is pending. A write already in
+// flight is waited for first: it took its batch before the pens were lifted.
 clearInterval(timer);
-await flush();
+
+for (const who of visitors) {
+    const st = state.get(who);
+
+    if (st.down) {
+        record(who, { ...st.last, down: false });
+    }
+}
+
+await writing;
+
+for (let round = 0; round < DRAIN_ROUNDS && hasPending(); round++) {
+    await flush();
+}
+
 client.close();
 process.stdout.write(`picture drawn ${done} time(s)\n`);

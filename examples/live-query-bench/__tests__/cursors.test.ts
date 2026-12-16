@@ -1,0 +1,140 @@
+/**
+ * Runs the room's real `cursors` functions on the in-memory harness. The clock is the system clock, moved with
+ * `vi.setSystemTime`, so `ctx.now` is the time each flush is written at.
+ */
+import { lunoraTest } from "@lunora/testing";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { expire, flush, list, strokes } from "../lunora/cursors";
+import schema from "../lunora/schema";
+
+const ROOM = "room-1";
+const T0 = Date.UTC(2026, 0, 1);
+
+let t: ReturnType<typeof lunoraTest>;
+
+type Pt = { x: number; y: number };
+
+/** One visitor's move in a flush, written `at` ms after the start. */
+const move = (client: string, down: boolean, points: Pt[] = [], at = 0) => {
+    vi.setSystemTime(T0 + at);
+
+    return { client, seq: at + 1, x: points.at(-1)?.x ?? 0, y: points.at(-1)?.y ?? 0, down, points };
+};
+
+const pts = (n: number, from = 0): Pt[] =>
+    Array.from({ length: n }, (_, i) => {
+        return { x: from + i, y: from + i };
+    });
+
+describe("cursors", () => {
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(T0);
+        t = lunoraTest(schema);
+    });
+
+    afterEach(() => {
+        t.close();
+        vi.useRealTimers();
+    });
+
+    it("keeps an open stroke open while the pen stays down", async () => {
+        expect.hasAssertions();
+
+        await t.mutation(flush, { room: ROOM, moves: [move("a", true, pts(2), 0)] });
+        await t.mutation(flush, { room: ROOM, moves: [move("a", true, pts(2, 2), 50)] });
+
+        const [row] = await t.query(list, { room: ROOM });
+
+        expect(row).toMatchObject({ client: "a", down: true });
+        expect(row?.stroke).toHaveLength(4);
+        await expect(t.query(strokes, { room: ROOM })).resolves.toEqual([]);
+    });
+
+    it("stores a stroke that starts and ends inside one flush", async () => {
+        expect.hasAssertions();
+
+        await t.mutation(flush, { room: ROOM, moves: [move("a", false, pts(3), 0)] });
+
+        const stored = await t.query(strokes, { room: ROOM });
+
+        expect(stored).toHaveLength(1);
+        expect(stored[0]?.points).toHaveLength(3);
+    });
+
+    it("keeps the points of the flush that lifts the pen, so the row and the store both end at the last point", async () => {
+        expect.hasAssertions();
+
+        await t.mutation(flush, { room: ROOM, moves: [move("a", true, pts(2), 0)] });
+        await t.mutation(flush, { room: ROOM, moves: [move("a", false, pts(2, 2), 50)] });
+
+        const [row] = await t.query(list, { room: ROOM });
+        const [stored] = await t.query(strokes, { room: ROOM });
+
+        expect(row).toMatchObject({ down: false });
+        expect(row?.stroke.at(-1)).toEqual({ x: 3, y: 3 });
+        expect(stored?.points).toEqual(pts(4));
+    });
+
+    it("gives each stroke its own strokeAt, so a subscriber can tell one stroke from the next", async () => {
+        expect.hasAssertions();
+
+        await t.mutation(flush, { room: ROOM, moves: [move("a", true, pts(2), 0)] });
+        await t.mutation(flush, { room: ROOM, moves: [move("a", false, [], 50)] });
+        const [first] = await t.query(list, { room: ROOM });
+
+        await t.mutation(flush, { room: ROOM, moves: [move("a", true, pts(2, 9), 100)] });
+        const [second] = await t.query(list, { room: ROOM });
+
+        expect(first?.strokeAt).toBeGreaterThan(0);
+        expect(second?.strokeAt).not.toBe(first?.strokeAt);
+    });
+
+    it("finishes a stroke at the point limit and starts the pen's next points as a new one", async () => {
+        expect.hasAssertions();
+
+        for (let i = 0; i < 7; i += 1) {
+            // eslint-disable-next-line no-await-in-loop
+            await t.mutation(flush, { room: ROOM, moves: [move("a", true, pts(64, i * 64), i * 10)] });
+        }
+
+        const [stored] = await t.query(strokes, { room: ROOM });
+        const [row] = await t.query(list, { room: ROOM });
+
+        expect(stored?.points).toHaveLength(448);
+        expect(row).toMatchObject({ down: true });
+        expect(row?.stroke).toEqual([]);
+    });
+
+    it("expires a visitor that has not flushed for the TTL, and leaves the others", async () => {
+        expect.hasAssertions();
+
+        await t.mutation(flush, { room: ROOM, moves: [move("gone", true, pts(1), 0)] });
+        await t.mutation(flush, { room: ROOM, moves: [move("here", true, pts(1), 8000)] });
+
+        vi.setSystemTime(T0 + 11_000);
+
+        await expect(t.mutation(expire, { room: ROOM })).resolves.toBe(1);
+
+        const rows = await t.query(list, { room: ROOM });
+
+        expect(rows.map((row) => row.client)).toEqual(["here"]);
+    });
+
+    it("lists a visitor who arrives after 64 abandoned ones", async () => {
+        expect.hasAssertions();
+
+        const abandoned = Array.from({ length: 64 }, (_, i) => move(`0000-${String(i).padStart(2, "0")}`, false, [], 0));
+
+        await t.mutation(flush, { room: ROOM, moves: abandoned });
+
+        vi.setSystemTime(T0 + 20_000);
+        await t.mutation(expire, { room: ROOM });
+        await t.mutation(flush, { room: ROOM, moves: [move("zzzz", true, pts(1), 20_000)] });
+
+        const rows = await t.query(list, { room: ROOM });
+
+        expect(rows.map((row) => row.client)).toEqual(["zzzz"]);
+    });
+});

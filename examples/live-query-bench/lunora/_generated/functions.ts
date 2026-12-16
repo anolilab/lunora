@@ -56,10 +56,19 @@ export interface RegisteredLunoraFunction {
 }
 
 /**
+ * Drops the entry of a function whose export is missing. A dev server can
+ * evaluate this file against a module saved after codegen last ran, and one
+ * removed export must not fail every request until codegen catches up.
+ */
+const presentFunctions = (table: Record<string, RegisteredLunoraFunction>): Record<string, RegisteredLunoraFunction> =>
+    Object.fromEntries(Object.entries(table).filter(([, registered]) => registered !== undefined));
+
+/**
  * Static dispatch table. The key matches the `__lunoraRef` the client
  * emits (`api[namespace][fn].__lunoraRef === "namespace:fn"`).
  */
-export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
+export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = presentFunctions({
+    "cursors:expire": lunora_cursors_0.expire as unknown as RegisteredLunoraFunction,
     "cursors:flush": lunora_cursors_0.flush as unknown as RegisteredLunoraFunction,
     "cursors:list": lunora_cursors_0.list as unknown as RegisteredLunoraFunction,
     "cursors:strokes": lunora_cursors_0.strokes as unknown as RegisteredLunoraFunction,
@@ -68,14 +77,21 @@ export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
     "leaderboard:seed": lunora_leaderboard_2.seed as unknown as RegisteredLunoraFunction,
     "leaderboard:setScore": lunora_leaderboard_2.setScore as unknown as RegisteredLunoraFunction,
     "leaderboard:top": lunora_leaderboard_2.top as unknown as RegisteredLunoraFunction,
-};
+});
 
 /**
  * AOT-compiled argument validators (Worker-safe, no `eval`). Each is installed
  * onto its function's live `.args` object and consulted by the interpreted
  * parser as a zero-allocation fast path; anything it can't model is deferred.
  */
-installCompiledValidatorMap(lunora_cursors_0.flush.args, (source) => {
+if (lunora_cursors_0.expire !== undefined) installCompiledValidatorMap(lunora_cursors_0.expire.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["room"] !== "string") return DEFER;
+if (source["room"].length > 128) return DEFER;
+return { "room": source["room"] };
+});
+if (lunora_cursors_0.flush !== undefined) installCompiledValidatorMap(lunora_cursors_0.flush.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["room"] !== "string") return DEFER;
@@ -143,28 +159,28 @@ __arr1[__i1] = __obj9;
 }
 return { "room": source["room"], "moves": __arr1 };
 });
-installCompiledValidatorMap(lunora_cursors_0.list.args, (source) => {
+if (lunora_cursors_0.list !== undefined) installCompiledValidatorMap(lunora_cursors_0.list.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["room"] !== "string") return DEFER;
 if (source["room"].length > 128) return DEFER;
 return { "room": source["room"] };
 });
-installCompiledValidatorMap(lunora_cursors_0.strokes.args, (source) => {
+if (lunora_cursors_0.strokes !== undefined) installCompiledValidatorMap(lunora_cursors_0.strokes.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["room"] !== "string") return DEFER;
 if (source["room"].length > 128) return DEFER;
 return { "room": source["room"] };
 });
-installCompiledValidatorMap(lunora_diagnostics_1.noop.args, (source) => {
+if (lunora_diagnostics_1.noop !== undefined) installCompiledValidatorMap(lunora_diagnostics_1.noop.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["league"] !== "string") return DEFER;
 if (source["league"].length > 128) return DEFER;
 return { "league": source["league"] };
 });
-installCompiledValidatorMap(lunora_diagnostics_1.touchOne.args, (source) => {
+if (lunora_diagnostics_1.touchOne !== undefined) installCompiledValidatorMap(lunora_diagnostics_1.touchOne.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["league"] !== "string") return DEFER;
@@ -174,7 +190,7 @@ if (source["playerId"].length > 64) return DEFER;
 if (typeof source["score"] !== "number" || !Number.isFinite(source["score"])) return DEFER;
 return { "league": source["league"], "playerId": source["playerId"], "score": source["score"] };
 });
-installCompiledValidatorMap(lunora_leaderboard_2.seed.args, (source) => {
+if (lunora_leaderboard_2.seed !== undefined) installCompiledValidatorMap(lunora_leaderboard_2.seed.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["league"] !== "string") return DEFER;
@@ -193,7 +209,7 @@ __arr1[__i1] = __obj2;
 }
 return { "league": source["league"], "rows": __arr1 };
 });
-installCompiledValidatorMap(lunora_leaderboard_2.setScore.args, (source) => {
+if (lunora_leaderboard_2.setScore !== undefined) installCompiledValidatorMap(lunora_leaderboard_2.setScore.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["league"] !== "string") return DEFER;
@@ -203,7 +219,7 @@ if (source["playerId"].length > 64) return DEFER;
 if (typeof source["score"] !== "number" || !Number.isFinite(source["score"])) return DEFER;
 return { "league": source["league"], "playerId": source["playerId"], "score": source["score"] };
 });
-installCompiledValidatorMap(lunora_leaderboard_2.top.args, (source) => {
+if (lunora_leaderboard_2.top !== undefined) installCompiledValidatorMap(lunora_leaderboard_2.top.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["league"] !== "string") return DEFER;
@@ -265,8 +281,9 @@ export type CallerCtx = ActionCtx | MutationCtx | QueryCtx;
  */
 export interface Caller {
     cursors: {
+        expire: (args: { room: string }) => Promise<number>;
         flush: (args: { room: string; moves: Array<{ client: string; seq: number; x: number; y: number; down: boolean; t?: number; color?: string; width?: number; points?: Array<{ x: number; y: number; t?: number }> }> }) => Promise<number>;
-        list: (args: { room: string }) => Promise<{ client: string; seq: number; x: number; y: number; down: boolean; t: number | null; color: string; width: number; stroke: { x: number; y: number; t?: number; }[]; }[]>;
+        list: (args: { room: string }) => Promise<{ client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { x: number; y: number; t?: number; }[]; strokeAt: number; }[]>;
         strokes: (args: { room: string }) => Promise<{ client: string; color: string; width: number; points: { x: number; y: number; t?: number; }[]; }[]>;
     };
     diagnostics: {
@@ -318,6 +335,7 @@ const callRegistered = async <R>(context: CallerCtx, functionPath: string, args:
 /** Build a {@link Caller} bound to `context` (typically a handler's `ctx`). */
 export const createCaller = (context: CallerCtx): Caller => ({
     cursors: {
+        expire: (args) => callRegistered(context, "cursors:expire", args),
         flush: (args) => callRegistered(context, "cursors:flush", args),
         list: (args) => callRegistered(context, "cursors:list", args),
         strokes: (args) => callRegistered(context, "cursors:strokes", args),

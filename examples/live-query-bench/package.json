@@ -20,7 +20,8 @@
         "bench:cross-key": "node bench/cross-key-order.mjs",
         "draw:adapter": "node bench/kyber-draw/adapter.mjs",
         "draw:page": "vite --config bench/kyber-draw/vite.config.mjs",
-        "draw:scene": "node bench/kyber-draw/scene.mjs"
+        "draw:scene": "node bench/kyber-draw/scene.mjs",
+        "test": "vitest run"
     },
     "dependencies": {
         "lunorash": "workspace:*",
@@ -28,9 +29,11 @@
     },
     "devDependencies": {
         "@cloudflare/workers-types": "catalog:cloudflare",
+        "@lunora/testing": "workspace:*",
         "@types/node": "catalog:types",
         "typescript": "catalog:tsc",
         "vite": "catalog:vite",
+        "vitest": "catalog:test",
         "wrangler": "catalog:cloudflare"
     },
     "engines": {

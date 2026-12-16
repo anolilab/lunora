@@ -3,11 +3,17 @@ import { mutation, query, v } from "#lunora/_generated/server.js";
 /** Visitors one room can hold. The harness uses eight, as the draw screenshot does. */
 const MAX_VISITORS = 64;
 
+/** Rows `expire` reads from one room in a pass. The adapter's visitor cap keeps a room well below it. */
+const MAX_ROOM_ROWS = 256;
+
 /** Points a visitor's open stroke keeps before it is finished and stored, so one row stays small. */
 const MAX_STROKE_POINTS = 400;
 
 /** Points one move may carry. A flush sends the points sampled since the last one, so this is generous. */
 const MAX_MOVE_POINTS = 64;
+
+/** A visitor that has not flushed for this long is removed from its room. The adapter drops idle cursors at the same age. */
+const CURSOR_TTL_MS = 10_000;
 
 /** Finished strokes one room returns, newest first. */
 const STROKES_SHOWN = 150;
@@ -16,18 +22,42 @@ const point = v.object({ x: v.number(), y: v.number(), t: v.optional(v.number())
 
 type Point = { t?: number; x: number; y: number };
 
-/** The open stroke after one move, and whether that move ends it: the pen lifts, or the stroke is full. */
-const strokeAfter = (row: { down: boolean; stroke?: Point[] } | null, down: boolean, points: Point[]) => {
-    const wasDown = row?.down ?? false;
-    let stroke: Point[] = [];
+/**
+ * What one flush leaves a visitor's row with, and the stroke it finishes, if any. While the pen is down the row holds the
+ * open stroke. When the pen lifts, the row keeps the finished stroke until the next one starts, so a subscriber still sees
+ * the points of the flush that ended it. `strokeAt` tells one stroke from the next.
+ */
+const strokeAfter = (
+    row: { down: boolean; stroke?: Point[]; strokeAt?: number } | null,
+    down: boolean,
+    points: Point[],
+    now: number,
+): { finished?: Point[]; stroke: Point[]; strokeAt?: number } => {
+    if (row?.down) {
+        const stroke = [...(row.stroke ?? []), ...points];
 
-    if (wasDown) {
-        stroke = [...(row?.stroke ?? []), ...points];
-    } else if (down) {
-        stroke = [...points];
+        if (!down) {
+            return { finished: stroke, stroke, strokeAt: row.strokeAt };
+        }
+
+        // A full stroke is stored, and the pen's next points start a new one.
+        if (stroke.length >= MAX_STROKE_POINTS) {
+            return { finished: stroke, stroke: [], strokeAt: now };
+        }
+
+        return { stroke, strokeAt: row.strokeAt };
     }
 
-    return { stroke, ended: stroke.length >= MAX_STROKE_POINTS || (!down && wasDown) };
+    if (down) {
+        return { stroke: [...points], strokeAt: now };
+    }
+
+    // The pen was up. Points that arrive with a pen-up start and end a stroke inside this one flush.
+    if (points.length > 0) {
+        return { finished: [...points], stroke: [...points], strokeAt: now };
+    }
+
+    return { stroke: row?.stroke ?? [], strokeAt: row?.strokeAt };
 };
 
 const move = v.object({
@@ -49,7 +79,7 @@ export const list = query.input({ room: v.string().max(128) }).query(async ({ ar
         .withIndex("by_room_client", (q) => q.eq("room", args.room))
         .take(MAX_VISITORS);
 
-    return rows.map(({ client, seq, x, y, down, t, color, width, stroke }) => {
+    return rows.map(({ client, seq, x, y, down, t, color, width, stroke, strokeAt }) => {
         return {
             client,
             seq,
@@ -60,6 +90,7 @@ export const list = query.input({ room: v.string().max(128) }).query(async ({ ar
             color: color ?? "purple",
             width: width ?? 8,
             stroke: stroke ?? [],
+            strokeAt: strokeAt ?? 0,
         };
     });
 });
@@ -79,7 +110,8 @@ export const strokes = query.input({ room: v.string().max(128) }).query(async ({
 
 /**
  * Writes one flush: each visitor's newest sample and the points it drew since the last flush, in one commit. A stroke
- * ends when its pen lifts or it reaches `MAX_STROKE_POINTS`, and then it is stored as a row of `strokes`.
+ * is stored as a row of `strokes` when its pen lifts, when it reaches `MAX_STROKE_POINTS`, or when it starts and ends
+ * within this flush.
  */
 export const flush = mutation.input({ room: v.string().max(128), moves: v.array(move) }).mutation(async ({ args, ctx }) => {
     if (args.moves.length > MAX_VISITORS) {
@@ -102,11 +134,11 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
 
         const color = next.color ?? row?.color ?? "purple";
         const width = next.width ?? row?.width ?? 8;
-        const { stroke, ended } = strokeAfter(row, next.down, points);
+        const { finished, stroke, strokeAt } = strokeAfter(row, next.down, points, ctx.now);
 
-        if (ended && stroke.length >= 2) {
+        if (finished && finished.length >= 2) {
             // eslint-disable-next-line no-await-in-loop
-            await ctx.db.insert("strokes", { room: args.room, client: next.client, color, width, points: stroke, at: ctx.now });
+            await ctx.db.insert("strokes", { room: args.room, client: next.client, color, width, points: finished, at: ctx.now });
         }
 
         const time = next.t ?? row?.t;
@@ -118,7 +150,9 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
             ...(time === undefined ? {} : { t: time }),
             color,
             width,
-            stroke: ended ? [] : stroke,
+            stroke,
+            ...(strokeAt === undefined ? {} : { strokeAt }),
+            updated: ctx.now,
         };
 
         // eslint-disable-next-line no-await-in-loop
@@ -126,4 +160,21 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
     }
 
     return args.moves.length;
+});
+
+/**
+ * Removes the room's visitors that have not flushed for `CURSOR_TTL_MS`, so the rows a live `list` returns are the room's
+ * current visitors and new ones are not hidden behind abandoned rows. Returns how many rows it removed.
+ */
+export const expire = mutation.input({ room: v.string().max(128) }).mutation(async ({ args, ctx }) => {
+    const cutoff = ctx.now - CURSOR_TTL_MS;
+    const rows = await ctx.db
+        .query("cursors")
+        .withIndex("by_room_client", (q) => q.eq("room", args.room))
+        .take(MAX_ROOM_ROWS);
+    const stale = rows.filter((row) => (row.updated ?? 0) < cutoff);
+
+    await Promise.all(stale.map(async (row) => ctx.db.delete("cursors", row._id)));
+
+    return stale.length;
 });

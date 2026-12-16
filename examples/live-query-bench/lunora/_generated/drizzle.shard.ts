@@ -27,6 +27,8 @@ export const cursors = sqliteTable("cursors", {
     color: text("color"),
     width: real("width"),
     stroke: text("stroke", { mode: "json" }).$type<Array<{ x: number; y: number; t?: number }>>(),
+    strokeAt: real("strokeAt"),
+    updated: real("updated"),
 }, (t) => ({
     by_room_client: uniqueIndex("by_room_client").on(t.room, t.client),
 }));

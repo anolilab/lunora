@@ -3,13 +3,25 @@
         "target": "ES2024",
         "module": "ESNext",
         "moduleResolution": "bundler",
-        "lib": ["ES2024"],
+        "lib": [
+            "ES2024"
+        ],
         "strict": true,
         "esModuleInterop": true,
         "skipLibCheck": true,
         "isolatedModules": true,
         "noEmit": true,
-        "types": ["@cloudflare/workers-types"]
+        "types": [
+            "@cloudflare/workers-types",
+            "node"
+        ],
+        "allowJs": true
     },
-    "include": ["src/**/*", "lunora/**/*", "lunora.config.ts"]
+    "include": [
+        "src/**/*",
+        "lunora/**/*",
+        "bench/kyber-draw/adapter.mjs",
+        "__tests__/**/*",
+        "lunora.config.ts"
+    ]
 }
