@@ -1612,6 +1612,7 @@ interface StudioServerHandle {
 interface StudioServerOptions {
     apiSpec?: CodegenOptions["apiSpec"];
     cwd: string;
+    environment?: string;
     host?: string;
     lazyFunctions?: CodegenOptions["lazyFunctions"];
     logger?: {
