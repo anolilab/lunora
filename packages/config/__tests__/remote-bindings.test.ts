@@ -631,3 +631,61 @@ describe("materializeDevWranglerConfig with session vars", () => {
         result.cleanup();
     });
 });
+
+describe("materializeDevWranglerConfig for a named environment", () => {
+    let root: string;
+
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "lunora-env-test-"));
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({
+                d1_databases: [{ binding: "DB", database_id: "prod-db", database_name: "app" }],
+                env: { staging: { d1_databases: [{ binding: "DB", database_id: "staging-db", database_name: "app-staging" }], vars: { APP_MODE: "staging" } } },
+                name: "app",
+                vars: { APP_MODE: "prod" },
+            }),
+            "utf8",
+        );
+    });
+
+    afterEach(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    it("remotes and carries the vars on the environment's own bindings, and names it for wrangler --env", () => {
+        expect.assertions(4);
+
+        const result = materializeDevWranglerConfig({
+            environment: "staging",
+            hasCredentials: () => true,
+            projectRoot: root,
+            remote: true,
+            vars: { SESSION: "1" },
+        });
+        const written = readJsonc(readFileSync(result.configPath!, "utf8")) as {
+            d1_databases: unknown[];
+            env: { staging: { d1_databases: unknown[]; vars: unknown } };
+        };
+
+        expect(result.environment).toBe("staging");
+        expect(written.env.staging.d1_databases).toStrictEqual([{ binding: "DB", database_id: "staging-db", database_name: "app-staging", remote: true }]);
+        expect(written.env.staging.vars).toStrictEqual({ APP_MODE: "staging", SESSION: "1" });
+        expect(written.d1_databases).toStrictEqual([{ binding: "DB", database_id: "prod-db", database_name: "app" }]);
+
+        result.cleanup();
+    });
+
+    it("keeps the top level for an environment the config does not declare", () => {
+        expect.assertions(2);
+
+        const result = materializeDevWranglerConfig({ environment: "preview", hasCredentials: () => true, projectRoot: root, remote: true });
+
+        expect(result.environment).toBeUndefined();
+        expect((readJsonc(readFileSync(result.configPath!, "utf8")) as { d1_databases: unknown[] }).d1_databases).toStrictEqual([
+            { binding: "DB", database_id: "prod-db", database_name: "app", remote: true },
+        ]);
+
+        result.cleanup();
+    });
+});

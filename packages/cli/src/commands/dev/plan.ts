@@ -76,8 +76,15 @@ const resolveRemotePlan = (options: DevCommandOptions, cwd: string): { args: str
     // would be a view of the data that exists nowhere.
     const remote = options.remote === true || session !== undefined;
     const materialize = options.materializeDev ?? materializeDevWranglerConfig;
-    const plan = toRemotePlan(materialize({ projectRoot: cwd, remote, ...(session === undefined ? {} : { vars: session.vars }) }), remote);
-    const configArgs = plan.configPath === undefined ? [] : ["--config", plan.configPath];
+    const plan = toRemotePlan(
+        materialize({ projectRoot: cwd, remote, ...(session === undefined ? {} : { environment: session.environment, vars: session.vars }) }),
+        remote,
+    );
+    // The environment's own bindings, not the top level's, which may be another deployment's resources.
+    const configArgs = [
+        ...(plan.configPath === undefined ? [] : ["--config", plan.configPath]),
+        ...(plan.environment === undefined ? [] : ["--env", plan.environment]),
+    ];
 
     if (session === undefined) {
         return { args: configArgs, plan };

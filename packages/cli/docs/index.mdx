@@ -538,13 +538,16 @@ follows the deployed shard of the same name: on its first read it copies that
 shard's rows, and every later read first pulls the deployed changelog, so a read
 is never older than `LUNORA_REPLICA_MAX_STALENESS_MS` (1 second by default).
 Open live queries stay live: while a socket is open the shard pulls once per
-staleness window and re-runs the queries whose tables changed.
+staleness window and re-runs the queries whose tables changed. If a pull fails,
+each open live query gets `REMOTE_DATA_UNAVAILABLE` once and subscribes again.
 
 It is read-only. A mutation, a Studio write and the mutations an action runs are
 refused with [`REMOTE_DATA_READ_ONLY`](/docs/errors#remote_data_read_only), and so
 is a `defineWebSocket` route, whose frames run mutations. Queries and actions run.
 `--remote-data` implies `--remote`, so `.global()` tables and the other
-bindings are the deployed ones too, and **an action that writes one of those
+bindings are the deployed ones too: those of `env.<env>` when `wrangler.jsonc`
+declares it (the worker then runs as `wrangler dev --env <env>`), the top-level
+ones otherwise. And **an action that writes one of those
 directly is not refused**; the banner says so.
 
 The environment is resolved the way [`lunora pull --from`](#lunora-pull) resolves

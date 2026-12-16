@@ -205,6 +205,12 @@ const injectRemoteFlags = (text: string, plans: ReadonlyArray<RemoteBindingPlan>
 };
 
 interface MaterializeDevOptions {
+    /**
+     * The deployed environment the session reads (`lunora dev --remote-data <env>`). When the config declares
+     * `env.<environment>`, its bindings and vars are the ones edited, and the result names it for `wrangler dev --env`:
+     * the top-level ones may be another deployment's resources entirely.
+     */
+    environment?: string;
     /** Whether wrangler can authenticate; defaults to a probe of `projectRoot`. */
     hasCredentials?: () => boolean;
     projectRoot: string;
@@ -219,6 +225,8 @@ interface MaterializeDevResult {
     cleanup: () => void;
     /** The temp config to pass to `wrangler dev --config`, or `undefined` to run the user's file unchanged. */
     configPath?: string;
+    /** The wrangler environment whose bindings were used, to pass as `wrangler dev --env`; unset for the top level. */
+    environment?: string;
     /** Why remote mode produced no temp config, for the dev log. Only set when nothing was written. */
     reason?: string;
     /** The bindings flipped to remote, for the dev banner. */
@@ -237,6 +245,8 @@ interface RemotePlan {
     configPath?: string;
     /** Whether remote mode was requested. */
     enabled: boolean;
+    /** The wrangler environment the session runs (`wrangler dev --env`); unset for the top level. */
+    environment?: string;
     /** Why remote mode didn't take effect despite being requested, for logging. */
     reason?: string;
     /** Remote-only bindings (`ai`, `artifacts`) left out for lack of Cloudflare credentials, for the dev warning. */
@@ -254,9 +264,23 @@ const toRemotePlan = (result: MaterializeDevResult, enabled: boolean): RemotePla
         cleanup: result.cleanup,
         configPath: result.configPath,
         enabled,
+        ...(result.environment === undefined ? {} : { environment: result.environment }),
         reason: result.reason,
         withheld: result.withheld,
     };
+};
+
+/**
+ * The part of the config a session edits and runs: `env.<environment>` when the config declares it, else the top
+ * level. Bindings and vars do not inherit into a wrangler environment, so a declared one stands alone.
+ */
+const selectEnvironment = (
+    root: RemoteWranglerShape & { env?: Record<string, RemoteWranglerShape | null | undefined> },
+    name: string | undefined,
+): { environment?: string; parsed: RemoteWranglerShape; scope: string[] } => {
+    const block = name === undefined ? undefined : root.env?.[name];
+
+    return block && name !== undefined ? { environment: name, parsed: block, scope: ["env", name] } : { parsed: root, scope: [] };
 };
 
 /**
@@ -280,11 +304,13 @@ const materializeDevWranglerConfig = (options: MaterializeDevOptions): Materiali
         return unchanged("wrangler.jsonc not found");
     }
 
-    const { parsed, text } = readWranglerJsonc<RemoteWranglerShape>(wranglerPath);
+    const { parsed: root, text } = readWranglerJsonc<RemoteWranglerShape & { env?: Record<string, RemoteWranglerShape | null | undefined> }>(wranglerPath);
 
-    if (parsed === undefined) {
+    if (root === undefined) {
         return unchanged(`failed to parse ${wranglerPath} as JSONC`);
     }
+
+    const { environment, parsed, scope } = selectEnvironment(root, options.environment);
 
     // A Lunora-owned service binding (plan 457) runs locally beside the app in the
     // same dev session, so remoting it would call the deployed Worker instead.
@@ -296,24 +322,26 @@ const materializeDevWranglerConfig = (options: MaterializeDevOptions): Materiali
     const variables = Object.entries(options.vars ?? {});
 
     if (remoteBindings.length === 0 && withheld.length === 0 && variables.length === 0) {
-        return unchanged(options.remote ? "no remote-eligible bindings to proxy" : undefined);
+        return { ...unchanged(options.remote ? "no remote-eligible bindings to proxy" : undefined), ...(environment === undefined ? {} : { environment }) };
     }
 
-    let withoutWithheld = text;
+    let contents = text;
 
     for (const { kind } of withheld) {
-        withoutWithheld = applyModify(withoutWithheld, [kind], undefined);
+        contents = applyModify(contents, [...scope, kind], undefined);
     }
 
-    let contents = remoteBindings.length > 0 ? injectRemoteFlags(withoutWithheld, remoteBindings) : withoutWithheld;
+    for (const plan of remoteBindings) {
+        contents = applyModify(contents, [...scope, plan.section, ...plan.path, "remote"], true);
+    }
 
     for (const [key, value] of variables) {
-        contents = applyModify(contents, ["vars", key], value);
+        contents = applyModify(contents, [...scope, "vars", key], value);
     }
 
     const written = writeDevConfig(options.projectRoot, "dev", contents, options.projectRoot);
 
-    return { cleanup: written.cleanup, configPath: written.configPath, remoteBindings, withheld };
+    return { cleanup: written.cleanup, configPath: written.configPath, environment, remoteBindings, withheld };
 };
 
 /**

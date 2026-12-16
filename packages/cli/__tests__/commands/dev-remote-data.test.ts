@@ -323,7 +323,7 @@ describe("lunora dev --remote-data", () => {
             expect.assertions(5);
 
             const close = vi.fn<RemoteDataSession["close"]>(async () => {});
-            let materialized: { remote: boolean; vars?: Readonly<Record<string, string>> } | undefined;
+            let materialized: { environment?: string; remote: boolean; vars?: Readonly<Record<string, string>> } | undefined;
             const plan = planDevCommand({
                 cwd,
                 flavor: "wrangler",
@@ -337,7 +337,7 @@ describe("lunora dev --remote-data", () => {
             });
             const { args } = plan.wrangler;
 
-            expect(materialized).toMatchObject({ remote: true, vars: { [REMOTE_DATA_ENVIRONMENT_VAR]: "staging" } });
+            expect(materialized).toMatchObject({ environment: "staging", remote: true, vars: { [REMOTE_DATA_ENVIRONMENT_VAR]: "staging" } });
             expect(args.slice(args.indexOf("--persist-to"), args.indexOf("--persist-to") + 2)).toStrictEqual([
                 "--persist-to",
                 join(cwd, ".lunora", "remote-data", "staging"),
@@ -348,6 +348,23 @@ describe("lunora dev --remote-data", () => {
             plan.remote.cleanup();
 
             expect(close).toHaveBeenCalledTimes(1);
+        });
+
+        it("runs wrangler in the environment whose bindings the temp config edited", () => {
+            expect.assertions(1);
+
+            const plan = planDevCommand({
+                cwd,
+                flavor: "wrangler",
+                logger: capture().logger,
+                materializeDev: () => {
+                    return { cleanup: () => {}, configPath: join(cwd, "wrangler.dev-tmp.jsonc"), environment: "staging", remoteBindings: [], withheld: [] };
+                },
+                remoteDataSession: fakeSession(),
+            });
+            const { args } = plan.wrangler;
+
+            expect(args.slice(args.indexOf("--env"), args.indexOf("--env") + 2)).toStrictEqual(["--env", "staging"]);
         });
 
         it.each([
