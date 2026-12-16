@@ -749,15 +749,19 @@ const remoteDataWired = async (plan: DevCommandPlan, worker: WorkerProcess, logg
     return wired;
 };
 
-/** Run {@link superviseWorkers} once {@link remoteDataWired} holds; a worker on local rows is stopped and fails the run. */
+/** Run {@link superviseWorkers} while {@link remoteDataWired} waits; a worker on local rows is stopped and fails the run. */
 const superviseWiredWorkers = async (plan: DevCommandPlan, worker: WorkerProcess, sidecar: WorkerProcess | undefined, logger: Logger): Promise<number> => {
+    // Supervised from the spawn, not from the confirmation: its signal handlers are what stop the children on a SIGTERM
+    // during the wait, and let the caller's teardown close the session; without them Node exits on the signal.
+    const supervised = superviseWorkers(worker, sidecar, logger);
+
     if (await remoteDataWired(plan, worker, logger)) {
-        return superviseWorkers(worker, sidecar, logger);
+        return supervised;
     }
 
     worker.kill("SIGTERM");
     sidecar?.kill("SIGTERM");
-    await Promise.allSettled([worker.exited, sidecar?.exited]);
+    await supervised;
 
     return EXIT_CODE.FAILURE;
 };

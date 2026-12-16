@@ -581,6 +581,66 @@ describe("lunora dev --remote-data", () => {
             expect(lines.join("\n")).toMatch(/--remote-data staging: the dev server did not confirm .*lunora\(\)/u);
         });
 
+        it("stops the dev server on a SIGTERM that arrives while it waits for the confirmation", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+
+            const close = vi.fn<RemoteDataSession["close"]>(async () => {});
+            const kill = vi.fn<(signal: NodeJS.Signals) => void>();
+            let waiting: () => void = () => {};
+            const inWait = new Promise<void>((resolve) => {
+                waiting = resolve;
+            });
+            let answer: (wired: boolean) => void = () => {};
+            const run = runDevCommand({
+                codegen: false,
+                cwd,
+                flavor: "vite",
+                logger: capture().logger,
+                remoteData: "staging",
+                startRemoteData: async () => {
+                    return {
+                        ...fakeSession(close),
+                        waitForAck: async () => {
+                            waiting();
+
+                            return await new Promise<boolean>((resolve) => {
+                                answer = resolve;
+                            });
+                        },
+                    };
+                },
+                startWorker: () => {
+                    let exit: (code: number) => void = () => {};
+
+                    return {
+                        exited: new Promise<number>((resolve) => {
+                            exit = resolve;
+                        }),
+                        kill: (signal) => {
+                            kill(signal);
+                            exit(0);
+                        },
+                    };
+                },
+            });
+
+            await inWait;
+            process.emit("SIGTERM");
+
+            const killedBySignal = kill.mock.calls.length;
+
+            // Ends a run the signal did not reach, so a regression fails the assertions rather than hanging.
+            answer(false);
+
+            const result = await run;
+
+            expect(killedBySignal).toBe(1);
+            expect(result.code).toBe(0);
+            expect(close).toHaveBeenCalledTimes(1);
+        });
+
         it("runs a Vite session once its dev server confirms the wiring", async () => {
             expect.assertions(1);
 
