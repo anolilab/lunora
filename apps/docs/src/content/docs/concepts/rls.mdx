@@ -122,7 +122,10 @@ const documentPolicies = definePolicies([
   deleting a parent whose cascade would reach a forbidden child throws
   `FORBIDDEN`. Only forbids are taken there; the child table needs no delete
   grant of its own, since the parent's delete policy already let the cascade
-  run.
+  run. The refusal comes as the cascade reaches that child: inside a mutation
+  on a shard-local table it rolls back, but in an action, on a `.global()`
+  table or across backends the holders deleted before it stay deleted, as with
+  any cascade that fails partway.
 - A forbid **never allows**: the operation still needs an allowing policy, in
   the same `rls()` step. Steps AND together, and a step whose policies for a
   table are all forbids grants nothing, so a forbid-only step denies the table.
