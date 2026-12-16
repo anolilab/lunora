@@ -811,7 +811,8 @@ const evaluateClause = (
     const { documentValue, unreadable } = readField(document, key);
     const clause = matchesField(key, documentValue, value, sqlRead);
 
-    return reading !== "exact" && unreadable ? UNKNOWN : clause;
+    // The query() reader keeps a grant exact: it filters the decoded row, which shows the field.
+    return (reading === "proof" || reading === "store") && unreadable ? UNKNOWN : clause;
 };
 
 /**

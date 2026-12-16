@@ -10,7 +10,7 @@ import type { WhereInput } from "../src/index";
 import { definePermission, definePolicies, definePolicy, defineRole, explainAccess, forbid } from "../src/index";
 import { computeReadBaseWhere } from "../src/rls/middleware";
 import { expectPolicy } from "../src/rls/testing";
-import { matchesWhere } from "../src/rls/where-match";
+import { keepsWhere, matchesWhere } from "../src/rls/where-match";
 
 const ownerRead = definePolicy({
     on: "read",
@@ -146,6 +146,15 @@ describe("forbid", () => {
 
         // Stored as 0, the boolean equals "0" once the integer column converts the bound text.
         expect(expectPolicy([anyUpdate, refuse]).as({ userId: "ada" }).cannot("update", "docs", { enabled: false })).toBe(true);
+    });
+
+    it("keeps a grant on a path exact in the query() reader beside an unreadable sibling, and proves only under NOT", () => {
+        expect.assertions(2);
+
+        const row = { data: { count: 1n, tenant: "a" } };
+
+        expect(keepsWhere(row, { "data.tenant": { eq: "a" } })).toBe(true);
+        expect(keepsWhere(row, { NOT: { "data.tenant": { eq: "b" } } })).toBe(false);
     });
 
     it("refuses a write a byte range cannot prove outside when one side is a view the stores keep as text", () => {
