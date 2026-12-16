@@ -197,12 +197,17 @@ const removeOrphanedMirrors = (cwd: string, environment: string): void => {
 
 /** Count what a frame's answer carried, for the terminal line. The answer is wire-encoded, which leaves array lengths alone. */
 const describeAnswer = (frame: ProxyFrame, result: unknown): string | undefined => {
-    const body = result as { changes?: unknown[]; cursor?: unknown; rows?: unknown[]; truncated?: boolean } | undefined;
+    const body = result as { changes?: unknown[]; cursor?: unknown; replayed?: unknown; rows?: unknown[]; truncated?: boolean } | undefined;
 
     if (frame.type === "remote_write") {
         const writes = Array.isArray(frame.set["writes"]) ? frame.set["writes"].length : 0;
 
-        return `committed ${String(writes)} write(s) (changelog seq ${String(body?.cursor)})`;
+        // A retry of a committed mutation is answered from that commit; an empty set that found none (a probe) is silent.
+        if (body?.replayed === true) {
+            return `answered a retried mutation from its earlier commit (changelog seq ${String(body.cursor)})`;
+        }
+
+        return writes === 0 ? undefined : `committed ${String(writes)} write(s) (changelog seq ${String(body?.cursor)})`;
     }
 
     if (frame.type === "replica_bootstrap") {

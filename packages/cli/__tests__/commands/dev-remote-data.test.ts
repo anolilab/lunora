@@ -277,6 +277,28 @@ describe("lunora dev --remote-data", () => {
             expect(lines.join("\n")).toMatch(/remote-data\[staging\] shard tenant-7: committed 1 write\(s\) \(changelog seq 9\)/u);
         });
 
+        it("logs a retried mutation's probe only when it found an earlier commit", async () => {
+            expect.assertions(2);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const answers = [{ cursor: 9 }, { cursor: 9, replayed: true, result: "n1" }];
+            const worker = deployedWorker(() => Response.json({ result: answers.shift() }));
+            const { lines, logger } = capture();
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger, writes: true });
+
+            const probe = { baseSeq: 4, epoch: "e", replay: { mutationId: "m-1", namespace: "u" }, tables: [], writes: [] };
+
+            await post(session, { frame: { set: probe, type: "remote_write" }, shardKey: "tenant-7" });
+
+            expect(lines.join("\n")).not.toMatch(/committed 0 write/u);
+
+            await post(session, { frame: { set: probe, type: "remote_write" }, shardKey: "tenant-7" });
+
+            expect(lines.join("\n")).toMatch(/answered a retried mutation from its earlier commit \(changelog seq 9\)/u);
+        });
+
         it("passes a write conflict's data through, so the shard knows where to pull to", async () => {
             expect.assertions(2);
 
