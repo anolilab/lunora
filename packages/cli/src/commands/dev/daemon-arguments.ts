@@ -25,6 +25,12 @@ const dataSourceArguments = (options: DevOptions): string[] => {
         args.push("--remote-data", options.remoteData);
     }
 
+    // Confirmed in the foreground before the daemon starts: the daemon has no terminal to ask, so the confirmation
+    // travels as --yes.
+    if (options.allowRemoteWrites === true) {
+        args.push("--allow-remote-writes", "--yes");
+    }
+
     return args;
 };
 

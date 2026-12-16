@@ -5,14 +5,14 @@ import { join } from "node:path";
 import { REMOTE_DATA_SESSION_ENV, writeDevServerState } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR } from "../../../../shared/remote-data-env";
+import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR, REMOTE_DATA_WRITES_VAR } from "../../../../shared/remote-data-env";
 import daemonArguments from "../../src/commands/dev/daemon-arguments";
 import { devFlagConflict, execute, runDevCommand } from "../../src/commands/dev/handler";
 import type { DevOptions } from "../../src/commands/dev/index";
 import { runDevBackground, startBackground } from "../../src/commands/dev/lifecycle";
 import { planDevCommand, remoteDataRefusal } from "../../src/commands/dev/plan";
 import type { RemoteDataSession } from "../../src/commands/dev/remote-data";
-import { remoteDataPersistDirectory, startRemoteDataSession } from "../../src/commands/dev/remote-data";
+import { confirmRemoteWrites, remoteDataPersistDirectory, startRemoteDataSession } from "../../src/commands/dev/remote-data";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 import { runExecute } from "../helpers/execute";
@@ -240,6 +240,59 @@ describe("lunora dev --remote-data", () => {
             await expect(session.waitForAck(60_000)).resolves.toBe(true);
         });
 
+        it("refuses a write set in a read-only session, and gives the worker no writes var", async () => {
+            expect.assertions(3);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const worker = deployedWorker(() => Response.json({ result: { cursor: 9 } }));
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger: capture().logger });
+
+            const response = await post(session, { frame: { set: { writes: [] }, type: "remote_write" }, shardKey: "tenant-7" });
+
+            expect(response.status).toBe(400);
+            expect(worker.seen).toHaveLength(0);
+            expect(session.vars[REMOTE_DATA_WRITES_VAR]).toBeUndefined();
+        });
+
+        it("forwards a write set as commitRemoteWrites in a writes session, and logs the commit", async () => {
+            expect.assertions(4);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const worker = deployedWorker(() => Response.json({ result: { cursor: 9 } }));
+            const { lines, logger } = capture();
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger, writes: true });
+
+            const set = { baseSeq: 4, epoch: "e", tables: ["posts"], writes: [{ doc: { title: "hi" }, id: "p1", op: "insert", table: "posts" }] };
+            const response = await post(session, { frame: { set, type: "remote_write" }, shardKey: "tenant-7" });
+
+            await expect(response.json()).resolves.toStrictEqual({ cursor: 9 });
+            expect(worker.seen.map((seen) => seen.body)).toStrictEqual([
+                { args: set, functionPath: "__lunora_admin__:commitRemoteWrites", shardKey: "tenant-7" },
+            ]);
+            expect(session.vars[REMOTE_DATA_WRITES_VAR]).toBe("1");
+            expect(lines.join("\n")).toMatch(/remote-data\[staging\] shard tenant-7: committed 1 write\(s\) \(changelog seq 9\)/u);
+        });
+
+        it("passes a write conflict's data through, so the shard knows where to pull to", async () => {
+            expect.assertions(2);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const conflict = { code: "REMOTE_WRITE_CONFLICT", data: { conflict: "changed", cursor: 12 }, message: "changed since" };
+            const worker = deployedWorker(() => Response.json({ error: conflict }, { status: 409 }));
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger: capture().logger, writes: true });
+
+            const response = await post(session, { frame: { set: { writes: [] }, type: "remote_write" }, shardKey: "tenant-7" });
+
+            expect(response.status).toBe(409);
+            await expect(response.json()).resolves.toStrictEqual({ error: conflict });
+        });
+
         it("starts from an empty mirror and deletes it when the session ends", async () => {
             expect.assertions(3);
 
@@ -389,7 +442,7 @@ describe("lunora dev --remote-data", () => {
     });
 
     describe("the plan", () => {
-        const fakeSession = (close: RemoteDataSession["close"] = async () => {}, acknowledged = true): RemoteDataSession => {
+        const fakeSession = (close: RemoteDataSession["close"] = async () => {}, acknowledged = true, writes = false): RemoteDataSession => {
             return {
                 ackUrl: "http://127.0.0.1:1/ack",
                 close,
@@ -398,6 +451,7 @@ describe("lunora dev --remote-data", () => {
                 persistDirectory: join(cwd, ".lunora", "remote-data", "staging"),
                 vars: { [REMOTE_DATA_ENVIRONMENT_VAR]: "staging", [REMOTE_DATA_KEY_VAR]: "k", [REMOTE_DATA_PROXY_VAR]: "http://127.0.0.1:1/frame" },
                 waitForAck: async () => acknowledged,
+                writes,
             };
         };
 
@@ -987,6 +1041,24 @@ describe("lunora dev --remote-data", () => {
             expect(devFlagConflict({ ...base, remoteData: "" })).toMatch(/names the deployed environment/u);
         });
 
+        it("refuses --allow-remote-writes without --remote-data, and --yes without --allow-remote-writes", () => {
+            expect.assertions(3);
+
+            const base = { allowMail: undefined, local: undefined, remote: undefined, tunnel: undefined };
+
+            expect(devFlagConflict({ ...base, allowRemoteWrites: true })).toMatch(/add `--remote-data <env>`/u);
+            expect(devFlagConflict({ ...base, remoteData: "staging", yes: true })).toMatch(/--yes` confirms/u);
+            expect(devFlagConflict({ ...base, allowRemoteWrites: true, remoteData: "staging", yes: true })).toBeUndefined();
+        });
+
+        it("forwards a confirmed --allow-remote-writes to a background daemon as --yes", () => {
+            expect.assertions(1);
+
+            const args = daemonArguments({ allowRemoteWrites: true, remoteData: "staging" } as DevOptions);
+
+            expect(args.slice(args.indexOf("--remote-data"))).toStrictEqual(["--remote-data", "staging", "--allow-remote-writes", "--yes"]);
+        });
+
         it("forwards the environment to a background daemon", () => {
             expect.assertions(1);
 
@@ -1019,6 +1091,63 @@ describe("lunora dev --remote-data", () => {
 
             expect(result.code).toBe(0);
             expect(warnings.some((line) => line.includes("Data:") && line.includes(`LIVE from staging (${DEPLOYED}), read-only`))).toBe(true);
+        });
+
+        it("starts a writes proxy for --allow-remote-writes and says so in the banner", async () => {
+            expect.assertions(3);
+
+            const warnings: string[] = [];
+            const started = vi.fn<NonNullable<Parameters<typeof runDevCommand>[0]["startRemoteData"]>>(async (options) =>
+                fakeSession(undefined, true, options.writes === true),
+            );
+            const result = await runDevCommand({
+                codegen: false,
+                cwd,
+                findFreePort: async () => 8787,
+                flavor: "wrangler",
+                logger: { ...capture().logger, warn: (line) => warnings.push(line) },
+                materializeDev: () => {
+                    return { cleanup: () => {}, configPath: join(cwd, "wrangler.dev-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                },
+                remote: true,
+                remoteData: "staging",
+                remoteDataWrites: true,
+                startRemoteData: started,
+                studio: false,
+                startWorker: () => {
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            expect(result.code).toBe(0);
+            expect(started.mock.calls[0]?.[0]).toMatchObject({ environment: "staging", writes: true });
+            expect(warnings.some((line) => line.includes("Data:") && line.includes(`LIVE from staging (${DEPLOYED}), writes enabled`))).toBe(true);
+        });
+    });
+
+    describe("confirming --allow-remote-writes", () => {
+        const consent = (overrides: Partial<Parameters<typeof confirmRemoteWrites>[0]>): Parameters<typeof confirmRemoteWrites>[0] => {
+            return { environment: "production", interactive: true, logger: capture().logger, prompt: async () => undefined, yes: false, ...overrides };
+        };
+
+        it("asks for the environment's name and accepts only that", async () => {
+            expect.assertions(3);
+
+            const prompt = vi.fn<(message: string) => Promise<string | undefined>>(async () => "production");
+
+            await expect(confirmRemoteWrites(consent({ prompt }))).resolves.toBeUndefined();
+            expect(prompt.mock.calls[0]?.[0]).toMatch(/Type "production"/u);
+            await expect(confirmRemoteWrites(consent({ prompt: async () => "y" }))).resolves.toMatch(/not confirmed \(expected "production"\)/u);
+        });
+
+        it("refuses without a terminal unless --yes was given", async () => {
+            expect.assertions(3);
+
+            const prompt = vi.fn<(message: string) => Promise<string | undefined>>(async () => "production");
+
+            await expect(confirmRemoteWrites(consent({ interactive: false, prompt }))).resolves.toMatch(/pass --yes/u);
+            await expect(confirmRemoteWrites(consent({ interactive: false, prompt, yes: true }))).resolves.toBeUndefined();
+            expect(prompt).not.toHaveBeenCalled();
         });
     });
 });

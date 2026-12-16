@@ -177,6 +177,8 @@ interface DevCommandOptions {
     remoteData?: string;
     /** The running `--remote-data` proxy the planner wires into the worker; set by `buildDevPlan`, not by a caller. */
     remoteDataSession?: RemoteDataSession;
+    /** `--allow-remote-writes`, already confirmed: the `--remote-data` proxy forwards mutations' write sets. */
+    remoteDataWrites?: boolean;
     /** `remote` came from LUNORA_REMOTE or the project's `lunora.config` default rather than an explicit `--remote`. */
     remoteFromDefault?: boolean;
     /** Starts the celld dev session for the celld target; injected in tests. */

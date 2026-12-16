@@ -37,7 +37,8 @@ lunora mcp serve [--allow-writes]       # the stdio MCP server your editor spawn
             [--no-docs] [--url u] [--token t]
 lunora dev [--port n] [--worker-port n] # wrangler worker + studio + codegen watch
             [--inspector-port n]
-            [--remote | --local | --remote-data <env>]
+            [--remote | --local | --remote-data <env>
+              [--allow-remote-writes [--yes]]]
             [--no-studio] [--no-codegen] [--lazy-functions]
             [--tunnel [--allow-mail <email>…]]
 lunora codegen [--api-spec <spec>]      # one-shot codegen
@@ -518,6 +519,7 @@ lunora dev --no-worker           # codegen watch + studio only; an external task
 lunora dev --local               # no remote proxy session (CI without Cloudflare credentials)
 lunora dev --remote              # D1, KV, R2, Vectorize, queues, services and AI hit the deployed resources
 lunora dev --remote-data staging # shard reads come live from the deployed staging environment, read-only
+lunora dev --remote-data staging --allow-remote-writes # …and mutations commit to staging, after you type its name
 ```
 
 `--remote` (or `LUNORA_REMOTE=1`, or `remote: true` in `lunora.config`) runs your
@@ -541,9 +543,10 @@ Open live queries stay live: while a socket is open the shard pulls once per
 staleness window and re-runs the queries whose tables changed. If a pull fails,
 each open live query gets `REMOTE_DATA_UNAVAILABLE` once and subscribes again.
 
-It is read-only. A mutation, a Studio write and the mutations an action runs are
-refused with [`REMOTE_DATA_READ_ONLY`](/docs/errors#remote_data_read_only), and so
-is a `defineWebSocket` route, whose frames run mutations. Queries and actions run.
+It is read-only unless you add `--allow-remote-writes` (below). A mutation, a
+Studio write and the mutations an action runs are refused with
+[`REMOTE_DATA_READ_ONLY`](/docs/errors#remote_data_read_only), and so is a
+`defineWebSocket` route, whose frames run mutations. Queries and actions run.
 `--remote-data` implies `--remote`, so `.global()` tables and the other
 bindings are the deployed ones too: those of `env.<env>` when `wrangler.jsonc`
 declares it (the worker then runs as `wrangler dev --env <env>`, or under Vite
@@ -572,6 +575,40 @@ copy (`remoteDataBootstrap`) under the token's name. Studio shows a
 request log carries the environment and the changelog position the dispatch read
 at (`staging @41`); the same `dataSource` field rides the request event
 `LUNORA_REQUEST_LOG_EMIT` streams.
+
+#### Writing the deployed environment: `--allow-remote-writes`
+
+`--allow-remote-writes` lets the session's mutations commit to the environment it
+reads. Before anything starts, `lunora dev` asks you to type the environment's name;
+without a terminal (CI, an agent, `--background` started from a script) it refuses
+unless you pass `--yes`. The banner then reads `Data: LIVE from staging (…), writes
+ENABLED`.
+
+A mutation runs locally against the copy, inside a transaction that is always
+rolled back, while `ctx.db` records the writes it makes (`insert`, `patch`,
+`delete`…, not what triggers or cascades derive from them). The set goes to the
+deployed shard with the changelog position the copy stood at. The deployed shard
+replays it through its own writer, so its triggers, validators, changelog and live
+queries run there, and refuses it with
+[`REMOTE_WRITE_CONFLICT`](/docs/errors#remote_write_conflict) when a table the
+mutation read or wrote changed since that position, or the changelog was compacted
+past it. On a conflict the copy pulls and the mutation runs again, up to three
+times. Once a set commits, the reply waits until the copy has pulled the commit, so
+the caller reads its own write. Each commit prints a `remote-data[staging]` line
+with its changelog position, and the deployed audit log records every attempt
+(`remoteDevWrite`, `remoteDevWriteConflict`) with the token's name.
+
+Some writes are still refused, because they cannot be replayed or would run twice:
+a scheduled, cron or lifecycle-hook mutation (the deployed environment runs its
+own), `ctx.scheduler` inside a mutation, an action's direct `ctx.db` write, a write
+to a `.global()` table, `wipeShard`, Studio and other admin row edits, and
+`defineWebSocket` routes.
+
+The root `LUNORA_ADMIN_TOKEN` can commit. A named token needs the
+`remote-dev:write` scope (`lunora admin-token create dev-laptop --scope
+remote-dev:write`); without it each commit is refused with
+[`ADMIN_SCOPE_REQUIRED`](/docs/errors#admin_scope_required). Prefer a scoped named
+token: it can be revoked, and the audit log names it.
 
 The copy lives in `.lunora/remote-data/<env>`, apart from your local data, and is
 deleted when the session starts and when it ends. `lunora dev --local` and your
@@ -2392,10 +2429,13 @@ lunora admin-token list                                 # created / last used / 
 lunora admin-token revoke ci-deploy                     # refused everywhere within 30 seconds
 lunora admin-token rotate ci-deploy --output ~/ci.token # creates ci-deploy-2; ci-deploy stops in an hour
 lunora admin-token create ci-migrate --scope migrations # may run additive SQL migrations
+lunora admin-token create dev-laptop --scope remote-dev:write # may commit `lunora dev --allow-remote-writes` mutations
 ```
 
 `--scope` takes a comma-separated list; `migrations` lets the token run additive
-SQL migrations (`lunora migrate apply`).
+SQL migrations (`lunora migrate apply`), and `remote-dev:write` lets
+[`lunora dev --remote-data <env> --allow-remote-writes`](#writing-the-deployed-environment---allow-remote-writes)
+commit its mutations to the deployed shards.
 
 The secret is shown only at creation; the store keeps its SHA-256 digest.
 

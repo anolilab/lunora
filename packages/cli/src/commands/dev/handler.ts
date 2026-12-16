@@ -27,6 +27,7 @@ import {
     inferLunoraBindings,
     isInteractive,
     isRecordedProcessCurrent,
+    promptText,
     readDevServerState,
     readProjectRemotePreference,
     releaseBindingScan,
@@ -65,6 +66,7 @@ import { codegenRequested, detectDevFlavor, printCloudflareCliConfigWarning, run
 import { startNodeDevWorker } from "./node-dev-server";
 import { resolveTargetFlavor, startCelldWorker } from "./own-dev-server";
 import { buildDevPlan, remoteDataRefusal } from "./plan";
+import { confirmRemoteWrites } from "./remote-data";
 import type { Teardown } from "./supervise";
 import { defaultWorkerSpawner, SIGINT_GRACE_MS, startContainerLogStreaming, superviseWorkers, teardown, waitForInterrupt } from "./supervise";
 import { normalizeAllowMail, printPublicWarning, startTunnelForPlan } from "./tunnel";
@@ -1105,7 +1107,9 @@ const negatableDevFlags = (options: Pick<DevOptions, "codegen" | "studio" | "wor
  * without `--tunnel` there is nothing for it to protect, and an entry that is
  * not an email address (or `*@domain`) protects nothing either.
  */
-const devFlagConflict = (options: Pick<DevOptions, "allowMail" | "local" | "remote" | "tunnel"> & { remoteData?: string }): string | undefined => {
+const devFlagConflict = (
+    options: Partial<Pick<DevOptions, "allowRemoteWrites" | "yes">> & Pick<DevOptions, "allowMail" | "local" | "remote" | "tunnel"> & { remoteData?: string },
+): string | undefined => {
     if (options.local === true && options.remote === true) {
         return "`--local` and `--remote` are mutually exclusive — pass at most one.";
     }
@@ -1116,6 +1120,14 @@ const devFlagConflict = (options: Pick<DevOptions, "allowMail" | "local" | "remo
 
     if (options.remoteData === "") {
         return "`--remote-data` names the deployed environment to read, e.g. `--remote-data staging`.";
+    }
+
+    if (options.allowRemoteWrites === true && options.remoteData === undefined) {
+        return "`--allow-remote-writes` lets a `--remote-data` session write the environment it reads — add `--remote-data <env>`.";
+    }
+
+    if (options.yes === true && options.allowRemoteWrites !== true) {
+        return "`--yes` confirms `--allow-remote-writes`, and nothing else in `lunora dev` asks.";
     }
 
     const { entries, invalid } = normalizeAllowMail(options.allowMail);
@@ -1147,6 +1159,21 @@ const remoteDataUsageError = (cwd: string, options: DevOptions): string | undefi
               detectDevFlavor(cwd),
               cwd,
           );
+
+/**
+ * Why `--allow-remote-writes` was not confirmed, or `undefined` once it was (or was not asked for). Asked before the
+ * background branch: a daemon has no terminal, so it gets the answer as --yes.
+ */
+const remoteWritesRefusal = async (options: DevOptions, logger: Logger): Promise<string | undefined> =>
+    options.allowRemoteWrites === true && options.remoteData !== undefined
+        ? await confirmRemoteWrites({
+              environment: options.remoteData,
+              interactive: isInteractive(),
+              logger,
+              prompt: async (message) => await promptText(message),
+              yes: options.yes === true,
+          })
+        : undefined;
 
 /** `--remote-data` implies remote bindings: shard rows from the deployed shard beside local D1 rows would mix two worlds. */
 const resolveDevRemote = (cwd: string, options: DevOptions): boolean => {
@@ -1237,7 +1264,7 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
     // `resolveRemoteEnabled` in @lunora/config.
     // `--local` is the opposite request, so the two flags together are a usage
     // error; on its own it beats a remote default from the env or the config.
-    const usageError = devFlagConflict(options) ?? remoteDataUsageError(cwd, options);
+    const usageError = devFlagConflict(options) ?? remoteDataUsageError(cwd, options) ?? (await remoteWritesRefusal(options, logger));
 
     if (usageError !== undefined) {
         logger.error(`dev: ${usageError}`);
@@ -1282,6 +1309,7 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
             port: options.port,
             remote,
             remoteData: options.remoteData,
+            remoteDataWrites: options.allowRemoteWrites === true ? true : undefined,
             // Only a default: an explicit `--remote` (or `--remote-data`) is the flag's own request.
             remoteFromDefault: remote && options.remote !== true && options.remoteData === undefined ? true : undefined,
             target: options.target,
