@@ -104,6 +104,7 @@ import type {
     RelayRoomVerdict,
     RemoteDataLink,
     RemoteWrite,
+    RemoteWriteConflict,
     RemoteWriteOwnerView,
     RemoteWriteSet,
     ReplicaFollowerHost,
@@ -199,6 +200,7 @@ import {
     MAX_PAGE_SIZE,
     mergeChangedKeys,
     migrateClientWatermark,
+    migrateIdempotency,
     minCdcReplayableSeq,
     minCdcSeq,
     minShapePokeCursor,
@@ -232,6 +234,7 @@ import {
     recordQueueMessages,
     recordRemoteWrites,
     recordShapeProbePass,
+    refuseRemoteWrites,
     RELATION_FUNCTION_PREFIX,
     RELAY_SIGNATURE_HEADER,
     RelayMember,
@@ -2212,6 +2215,19 @@ const refuseMirrorWrites = <T extends object>(database: T, environment: string, 
  */
 const REMOTE_WRITE_ATTEMPTS = 3;
 
+/** One mutation run's `--allow-remote-writes` capture: what its `ctx.db` wrote and the tables it read. */
+interface RemoteWriteCapture {
+    /** The function whose `ctx.db` made the first write, named in the deployed audit entry. */
+    functionPath?: string;
+    tables: Set<string>;
+    writes: RemoteWrite[];
+}
+
+interface RemoteWriteRun<T> extends RemoteWriteCapture {
+    position: { appliedSeq: number; epoch: string };
+    result: T;
+}
+
 /** The local caller a remote write set replays as, or `undefined` for an anonymous one. */
 const remoteWriteCaller = (userId: string | undefined, identity: Record<string, unknown> | undefined): RemoteWriteSet["identity"] =>
     userId === undefined && identity === undefined
@@ -2220,13 +2236,16 @@ const remoteWriteCaller = (userId: string | undefined, identity: Record<string, 
 
 /** A captured run's write set; `tables` covers what it wrote as well as what it read, a blind write included. */
 const remoteWriteSetOf = (
-    run: { position: { appliedSeq: number; epoch: string }; tables: ReadonlySet<string>; writes: RemoteWrite[] },
+    run: RemoteWriteRun<unknown>,
     caller: RemoteWriteSet["identity"],
+    replay: Omit<NonNullable<RemoteWriteSet["replay"]>, "result"> | undefined,
 ): RemoteWriteSet => {
     return {
         baseSeq: run.position.appliedSeq,
         epoch: run.position.epoch,
+        ...(run.functionPath === undefined ? {} : { functionPath: run.functionPath }),
         ...(caller === undefined ? {} : { identity: caller }),
+        ...(replay === undefined ? {} : { replay: { ...replay, result: run.result } }),
         tables: [...new Set([...run.tables, ...run.writes.map((write) => write.table)])],
         writes: run.writes,
     };
@@ -3457,7 +3476,7 @@ abstract class ShardDO {
      * tables the mutation read. Set only inside the capture transaction, which holds the writer gate, so it belongs
      * to the one mutation running (see {@link ShardDO.captureRemoteWrites}).
      */
-    private remoteWriteCapture: { tables: Set<string>; writes: RemoteWrite[] } | undefined;
+    private remoteWriteCapture: RemoteWriteCapture | undefined;
 
     /**
      * The owner half of the replica seam — what answers `/_lunora/replica` for
@@ -4693,12 +4712,16 @@ abstract class ShardDO {
         }
     }
 
-    protected async runInTransaction<T>(handler: () => Promise<T> | T, options?: { independent: true }): Promise<T> {
+    /**
+     * `onRetry` runs before a `--remote-data` mirror runs `handler` again after a write conflict, so a caller that
+     * buffers per-run side effects (the generated mutation span's deferred object deletes) drops the abandoned run's.
+     */
+    protected async runInTransaction<T>(handler: () => Promise<T> | T, options?: { independent: true; onRetry?: () => void }): Promise<T> {
         // Every mutation opens its span here however it was reached: the RPC, an action's `ctx.runMutation`, a room
         // handler, a lifecycle hook. On a `--remote-data` mirror none of them may write the mirror; the follower's own
         // replay is the one writer, and it calls `runLocalTransaction` directly.
         if (this.remoteData !== undefined) {
-            return this.runRemoteDataTransaction(this.remoteData, handler);
+            return this.runRemoteDataTransaction(this.remoteData, handler, options?.onRetry);
         }
 
         return this.runLocalTransaction(handler, options);
@@ -5270,24 +5293,7 @@ abstract class ShardDO {
         return Promise.resolve({ conflicts: 0, deleted: 0, errors: [], inserted: {}, replaced: 0 });
     }
 
-    /**
-     * Apply a single-row insert/patch/replace/delete through the schema-aware
-     * writer. The base class can't build a writer without the user's `schema.ts`,
-     * so it reports the table as unknown; the codegen-generated subclass overrides
-     * this to run the op against a live `createShardCtxDb(...)` writer (which
-     * maintains the FTS/aggregate/rank shadow tables and runs validators).
-     *
-     * The single seam every writer-routed single-row write goes through — a studio
-     * row edit, a bulk row op, a TTL expiry. `headroom` is an optional BY-VALUE
-     * meter: an admin caller omits it and the override falls back to
-     * `this.transactionHeadroom()`, which mints a fresh per-call budget, while
-     * {@link ShardDO.pollTtlSweeps} (an alarm work item draining many rows under
-     * ONE ceiling) passes its own tracker explicitly.
-     *
-     * An override must reach the writer's row read without an `await`: the TTL
-     * sweep rechecks expiry synchronously just before calling this, and an
-     * interleaved write in between would let it delete a refreshed row.
-     */
+    /** The schema-aware writer admin ops write through; `auth` stamps `.serverDefault()` columns as that caller. */
     // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass overrides this and uses `this` to build a schema-aware writer
     protected adminWriter(
         _headroom?: TransactionHeadroomTracker,
@@ -5319,6 +5325,24 @@ abstract class ShardDO {
         };
     }
 
+    /**
+     * Apply a single-row insert/patch/replace/delete through the schema-aware
+     * writer. The base class can't build a writer without the user's `schema.ts`,
+     * so it reports the table as unknown; the codegen-generated subclass overrides
+     * this to run the op against a live `createShardCtxDb(...)` writer (which
+     * maintains the FTS/aggregate/rank shadow tables and runs validators).
+     *
+     * The single seam every writer-routed single-row write goes through — a studio
+     * row edit, a bulk row op, a TTL expiry. `headroom` is an optional BY-VALUE
+     * meter: an admin caller omits it and the override falls back to
+     * `this.transactionHeadroom()`, which mints a fresh per-call budget, while
+     * {@link ShardDO.pollTtlSweeps} (an alarm work item draining many rows under
+     * ONE ceiling) passes its own tracker explicitly.
+     *
+     * An override must reach the writer's row read without an `await`: the TTL
+     * sweep rechecks expiry synchronously just before calling this, and an
+     * interleaved write in between would let it delete a refreshed row.
+     */
     // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass overrides this and uses `this` to build a schema-aware writer
     protected runShardWrite(args: RunShardWriteArgs, _headroom?: TransactionHeadroomTracker): Promise<RunShardWriteResult> {
         return Promise.reject(new LunoraError("UNKNOWN_TABLE", `unknown table: ${args.table}`, { status: 404 }));
@@ -6983,9 +7007,7 @@ abstract class ShardDO {
         return {
             ...outbox,
             record: () => {
-                throw link.writes
-                    ? remoteWriteRefusedError(link.environment, "ctx.scheduler inside a mutation is not replayed to the deployed shard")
-                    : remoteDataReadOnlyError(link.environment);
+                throw this.remoteDataRefusedError(link, "ctx.scheduler inside a mutation is not replayed to the deployed shard");
             },
         };
     }
@@ -8084,9 +8106,27 @@ abstract class ShardDO {
         scope: SensitiveScope = NO_SENSITIVE_SCOPE,
     ): T {
         const deps = this.databaseTelemetryDeps("db", functionPath, anchor, sink, scope);
-        const instrumented = deps === undefined ? database : instrumentDatabase(database, deps);
 
-        return this.remoteData === undefined ? instrumented : this.recordRemoteDataWrites(this.remoteData, instrumented);
+        return deps === undefined ? database : instrumentDatabase(database, deps);
+    }
+
+    /**
+     * The handler-facing `ctx.db` for a function of `kind`. On a `--remote-data` mirror its writes join the open
+     * remote-write capture only when `kind` is `mutation`, so an action's direct write is refused even while a
+     * mutation's capture is open beside it; elsewhere it is `database` itself.
+     */
+    protected handlerDb<T extends object>(database: T, functionPath: string, kind: string | undefined): T {
+        return this.remoteData === undefined ? database : this.recordRemoteDataWrites(this.remoteData, database, functionPath, kind);
+    }
+
+    /**
+     * The `.global()` writer a handler's `ctx.db` routes to. On a `--remote-data` mirror it is the deployed D1, so
+     * every write on it is refused, a cascade's or a trigger's included; elsewhere it is `database` itself.
+     */
+    protected handlerGlobalDb<T extends object>(database: T): T {
+        const link = this.remoteData;
+
+        return link === undefined ? database : refuseRemoteWrites(database, (reason) => this.remoteDataRefusedError(link, reason));
     }
 
     /**
@@ -11704,17 +11744,14 @@ abstract class ShardDO {
      * `onConnect` hook) is refused, because the local scheduler and lifecycle would replay work the deployed
      * environment already does on its own.
      */
-    private async runRemoteDataTransaction<T>(link: RemoteDataLink, handler: () => Promise<T> | T): Promise<T> {
-        if (!link.writes) {
-            throw remoteDataReadOnlyError(link.environment);
-        }
+    private async runRemoteDataTransaction<T>(link: RemoteDataLink, handler: () => Promise<T> | T, onRetry: (() => void) | undefined): Promise<T> {
+        this.assertRemoteWritable(link);
 
-        if (this.isSystemDispatch()) {
-            throw remoteWriteRefusedError(link.environment, "a scheduled, cron or lifecycle-hook mutation");
-        }
-
-        // Read before the first await: the caller's identity is per-request state another dispatch may overwrite.
+        // Read before the first await: the caller's identity and replay key are per-request state another dispatch
+        // may overwrite.
         const caller = remoteWriteCaller(this.getCurrentUserId(), this.getCurrentIdentity());
+        const mutationId = this.getCurrentMutationId();
+        const namespace = this.idempotencyNamespace();
         let pullTo: number | undefined;
 
         for (let attempt = 1; ; attempt += 1) {
@@ -11731,13 +11768,14 @@ abstract class ShardDO {
             }
 
             // eslint-disable-next-line no-await-in-loop -- see above
-            const answer = await link.commit(remoteWriteSetOf(run, caller));
+            const answer = await link.commit(remoteWriteSetOf(run, caller, this.remoteWriteReplayKey(run.functionPath, mutationId, namespace)));
 
             if ("committed" in answer) {
                 // eslint-disable-next-line no-await-in-loop -- the reply waits for the mirror to hold the commit
                 await this.pullRemoteCommit(link, answer.committed, run.writes.length);
 
-                return run.result;
+                // A retry of a request whose first run committed answers what that run returned, not this re-run.
+                return answer.replayed === undefined ? run.result : (answer.replayed.result as T);
             }
 
             if ("error" in answer) {
@@ -11750,7 +11788,34 @@ abstract class ShardDO {
 
             // Past the deployed position the refusal reported, so the retry reads what the conflict was about.
             pullTo = answer.cursor ?? run.position.appliedSeq + 1;
+            onRetry?.();
         }
+    }
+
+    /** Throws unless this session may commit a mutation to the deployed shard. */
+    private assertRemoteWritable(link: RemoteDataLink): void {
+        if (!link.writes) {
+            throw remoteDataReadOnlyError(link.environment);
+        }
+
+        if (this.isSystemDispatch()) {
+            throw remoteWriteRefusedError(link.environment, "a scheduled, cron or lifecycle-hook mutation");
+        }
+    }
+
+    /**
+     * The request's replay key, when the set may carry it. The key belongs to the function the request called: a
+     * mutation an action composed shares the action's key with its siblings, so only a set written by a called
+     * mutation's own `ctx.db` carries it.
+     */
+    private remoteWriteReplayKey(
+        functionPath: string | undefined,
+        mutationId: string | undefined,
+        namespace: string | undefined,
+    ): { mutationId: string; namespace: string } | undefined {
+        return mutationId !== undefined && namespace !== undefined && functionPath !== undefined && this.isMutationFunction(functionPath)
+            ? { mutationId, namespace }
+            : undefined;
     }
 
     /**
@@ -11759,12 +11824,9 @@ abstract class ShardDO {
      * write does. The position is read inside the writer gate, where no replayed page can land between it and the
      * handler's reads.
      */
-    private async captureRemoteWrites<T>(
-        link: RemoteDataLink,
-        handler: () => Promise<T> | T,
-    ): Promise<{ position: { appliedSeq: number; epoch: string }; result: T; tables: Set<string>; writes: RemoteWrite[] }> {
+    private async captureRemoteWrites<T>(link: RemoteDataLink, handler: () => Promise<T> | T): Promise<RemoteWriteRun<T>> {
         const rollback = new Error("remote-write capture rollback");
-        let captured: { position: { appliedSeq: number; epoch: string }; result: T; tables: Set<string>; writes: RemoteWrite[] } | undefined;
+        let captured: RemoteWriteRun<T> | undefined;
 
         try {
             await this.runLocalTransaction(async () => {
@@ -11774,7 +11836,7 @@ abstract class ShardDO {
                     throw remoteDataUnavailableError(link);
                 }
 
-                const capture = { tables: new Set<string>(), writes: [] as RemoteWrite[] };
+                const capture: RemoteWriteCapture = { tables: new Set<string>(), writes: [] };
 
                 this.remoteWriteCapture = capture;
 
@@ -11946,12 +12008,27 @@ abstract class ShardDO {
      * a write with none open is refused before it reaches the mirror. That covers what `runInTransaction` cannot see:
      * an action's direct `ctx.db` write, which commits on its own outside any span.
      */
-    private recordRemoteDataWrites<T extends object>(link: RemoteDataLink, database: T): T {
+    private recordRemoteDataWrites<T extends object>(link: RemoteDataLink, database: T, functionPath: string, kind: string | undefined): T {
         return recordRemoteWrites(database, {
-            capture: () => this.remoteWriteCapture?.writes,
+            capture: () => {
+                const capture = this.remoteWriteCapture;
+
+                if (capture === undefined || kind !== "mutation") {
+                    return undefined;
+                }
+
+                capture.functionPath ??= functionPath;
+
+                return capture.writes;
+            },
             globalTables: this.globalTables(),
-            refuse: (reason) => (link.writes ? remoteWriteRefusedError(link.environment, reason) : remoteDataReadOnlyError(link.environment)),
+            refuse: (reason) => this.remoteDataRefusedError(link, reason),
         });
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- kept beside its two callers, which pick the session's refusal
+    private remoteDataRefusedError(link: RemoteDataLink, reason: string): LunoraError {
+        return link.writes ? remoteWriteRefusedError(link.environment, reason) : remoteDataReadOnlyError(link.environment);
     }
 
     /** The two ops a `lunora dev --remote-data` session calls on the deployed shard (plan 798). */
@@ -11985,32 +12062,73 @@ abstract class ShardDO {
         const set = parseRemoteWriteSet(args);
         // eslint-disable-next-line unicorn/no-null -- the writer's auth contract spells "no caller" as null
         const auth = { identity: set.identity?.identity ?? null, userId: set.identity?.userId ?? null };
-        let conflict: ReturnType<typeof validateRemoteWriteSet>;
+        const sql = this.sql as SqlExec;
+        // Its own namespace: the key is the dev client's, and must not answer a deployed client's mutation.
+        const replayIdentity = set.replay === undefined ? undefined : `remote-dev:${set.replay.namespace}`;
+        const audit = (op: string, extra: Record<string, unknown>): void => {
+            this.recordAudit(args, op, {
+                detail: {
+                    baseSeq: set.baseSeq,
+                    ops: set.writes.map((write) => `${write.op} ${write.table}`),
+                    token: this.adminCallTokens.get(args) ?? "root",
+                    ...(set.functionPath === undefined ? {} : { functionPath: set.functionPath }),
+                    ...(set.identity?.userId === undefined ? {} : { asUserId: set.identity.userId }),
+                    ...extra,
+                },
+            });
+        };
+        let outcome: { conflict: RemoteWriteConflict } | { replayed: unknown } | undefined;
 
-        await this.runInTransaction(async () => {
-            conflict = validateRemoteWriteSet(owner, set);
+        try {
+            outcome = await this.runInTransaction(async () => {
+                // Before validation: the first run's own commit changed its tables, so a retry would conflict, pull past
+                // it, and commit a second time.
+                if (set.replay !== undefined && replayIdentity !== undefined) {
+                    migrateIdempotency(sql);
 
-            if (conflict === undefined) {
+                    const previous = readIdempotent(sql, replayIdentity, set.replay.mutationId);
+
+                    if (previous !== undefined) {
+                        return { replayed: decodeWire(JSON.parse(previous.resultJson)) };
+                    }
+                }
+
+                const conflict = validateRemoteWriteSet(owner, set);
+
+                if (conflict !== undefined) {
+                    return { conflict };
+                }
+
                 await replayRemoteWrites(this.adminWriter(undefined, auth), set.writes);
-            }
-        });
+
+                if (set.replay !== undefined && replayIdentity !== undefined) {
+                    writeIdempotent(sql, replayIdentity, set.replay.mutationId, JSON.stringify(encodeWire(set.replay.result)), Date.now());
+                }
+
+                return undefined;
+            });
+        } catch (error) {
+            // A replay the deployed writer refused (a validator, a unique index) rolled back; the attempt is still audited.
+            audit("remoteDevWriteFailed", { error: error instanceof LunoraError ? error.code : "RPC_FAILED" });
+
+            throw error;
+        }
 
         const cursor = owner.cursor();
 
-        this.recordAudit(args, conflict === undefined ? "remoteDevWrite" : "remoteDevWriteConflict", {
-            detail: {
-                baseSeq: set.baseSeq,
-                cursor,
-                ops: set.writes.map((write) => `${write.op} ${write.table}`),
-                token: this.adminCallTokens.get(args) ?? "root",
-                ...(conflict === undefined ? {} : { conflict }),
-                ...(set.identity?.userId === undefined ? {} : { asUserId: set.identity.userId }),
-            },
-        });
+        if (outcome !== undefined && "conflict" in outcome) {
+            audit("remoteDevWriteConflict", { conflict: outcome.conflict, cursor });
 
-        if (conflict !== undefined) {
-            return this.errorToResponse(remoteWriteConflictError(conflict, cursor));
+            return this.errorToResponse(remoteWriteConflictError(outcome.conflict, cursor));
         }
+
+        if (outcome !== undefined) {
+            audit("remoteDevWriteReplayed", { cursor, mutationId: set.replay?.mutationId });
+
+            return adminResponse({ cursor, replayed: true, result: outcome.replayed });
+        }
+
+        audit("remoteDevWrite", { cursor });
 
         // The replay wrote through the writer, which recorded the touched tables; live subscribers re-run here.
         await this.flushChangedTables();

@@ -27,6 +27,7 @@ const message = (seq: number, id: string, table = "messages"): CdcChange => {
 
 class DeployedShard extends ShardDO {
     public changes: CdcChange[] = [];
+    public failInsert = false;
     public readonly replayed: { auth: ServerDefaultContextLike["auth"] | undefined; call: unknown[] }[] = [];
 
     // eslint-disable-next-line class-methods-use-this -- the deployed side serves admin ops only here
@@ -41,6 +42,10 @@ class DeployedShard extends ShardDO {
             document: Record<string, unknown>,
             options?: { allowExplicitId?: boolean; clientId?: string },
         ): Promise<string> => {
+            if (this.failInsert) {
+                throw new Error("the deployed validator refused the row");
+            }
+
             const id = options?.clientId ?? String(document["_id"]);
 
             this.replayed.push({ auth, call: ["insert", table, document, options] });
@@ -90,31 +95,59 @@ class DeployedShard extends ShardDO {
 class MirrorShard extends ShardDO {
     /** How many times the mutation handler ran: a conflict runs it again. */
     public handlerRuns = 0;
+    /** How many times the generated span's `onRetry` ran: once before each re-run. */
+    public retries = 0;
     public readonly rows = new Map<string, Record<string, unknown>>();
     public system = false;
     /** The writes the local run made against the mirror's own writer, which the rollback discards. */
     public readonly localWrites: unknown[][] = [];
 
     public override async handleRpc(functionPath: string): Promise<unknown> {
-        const database = this.instrumentDb(
-            {
-                insert: async (table: string, document: Record<string, unknown>) => {
-                    this.localWrites.push([table, document]);
-                    // A real local write, so the rollback has something to discard.
-                    (this.sql as { exec: (query: string) => unknown }).exec("INSERT INTO local_scratch (v) VALUES (1)");
+        const databaseFor = (kind: string) =>
+            this.handlerDb(
+                this.instrumentDb(
+                    {
+                        insert: async (table: string, document: Record<string, unknown>) => {
+                            this.localWrites.push([table, document]);
+                            // A real local write, so the rollback has something to discard.
+                            (this.sql as { exec: (query: string) => unknown }).exec("INSERT INTO local_scratch (v) VALUES (1)");
 
-                    return `n${String(this.handlerRuns)}`;
-                },
-            },
-            functionPath,
-            resolveTraceAnchor(undefined),
-        );
+                            return `n${String(this.handlerRuns)}`;
+                        },
+                    },
+                    functionPath,
+                    resolveTraceAnchor(undefined),
+                ),
+                functionPath,
+                kind,
+            );
+        const database = databaseFor(this.isMutationFunction(functionPath) ? "mutation" : "action");
 
         if (functionPath === "messages:send") {
-            return this.runInTransaction(async () => {
-                this.handlerRuns += 1;
+            return this.runInTransaction(
+                async () => {
+                    this.handlerRuns += 1;
 
-                return database.insert("messages", { text: "hi" });
+                    return database.insert("messages", { text: "hi" });
+                },
+                {
+                    independent: true,
+                    onRetry: () => {
+                        this.retries += 1;
+                    },
+                },
+            );
+        }
+
+        // An action's direct write landing while a mutation's capture is open, as a resumed action can on a host
+        // without an input gate.
+        if (functionPath === "messages:sendBesideAction") {
+            const actionDatabase = databaseFor("action");
+
+            return this.runInTransaction(async () => {
+                await database.insert("messages", { text: "hi" });
+
+                return actionDatabase.insert("messages", { text: "from an action" });
             });
         }
 
@@ -128,13 +161,23 @@ class MirrorShard extends ShardDO {
         return database.insert("messages", { text: "from an action" });
     }
 
+    /** The generated `buildCtx` hands its `.global()` writer through this. */
+    public globalWriter<T extends object>(database: T): T {
+        return this.handlerGlobalDb(database);
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- a signed-in caller, so a mutation id has a dedup namespace
+    protected override idempotencyNamespace(): string {
+        return "user-1";
+    }
+
     protected override isSystemDispatch(): boolean {
         return this.system;
     }
 
     // eslint-disable-next-line class-methods-use-this -- stands in for the generated LUNORA_FUNCTIONS lookup
     protected override isMutationFunction(functionPath: string): boolean {
-        return functionPath === "messages:send" || functionPath === "messages:schedule";
+        return ["messages:schedule", "messages:send", "messages:sendBesideAction"].includes(functionPath);
     }
 
     protected override async runShardApplyCdc(args: RunShardApplyCdcArgs): Promise<RunShardApplyCdcResult> {
@@ -373,6 +416,78 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         expect(commits).toBe(0);
     });
 
+    it("commits a retried request once and answers it with the first run's result", async () => {
+        expect.assertions(4);
+
+        const shard = mirror();
+        const send = async (): Promise<Response> => shard.fetch(new Request(rpc("messages:send"), { headers: { "x-lunora-mutation-id": "m-1" } }));
+
+        const first = await send();
+
+        await expect(first.json()).resolves.toStrictEqual({ result: "n1" });
+
+        // The reply was lost; the client sends the same mutation id again.
+        const retried = await send();
+
+        await expect(retried.json()).resolves.toStrictEqual({ result: "n1" });
+        expect(deployed.replayed).toHaveLength(1);
+        await expect(auditOf(deployed)).resolves.toContainEqual(
+            expect.objectContaining({ detail: expect.objectContaining({ mutationId: "m-1" }), op: "remoteDevWriteReplayed" }),
+        );
+    });
+
+    it("names the mutation in the deployed audit entry", async () => {
+        expect.assertions(1);
+
+        await mirror().fetch(rpc("messages:send"));
+
+        await expect(auditOf(deployed)).resolves.toContainEqual(
+            expect.objectContaining({ detail: expect.objectContaining({ functionPath: "messages:send" }), op: "remoteDevWrite" }),
+        );
+    });
+
+    it("drops the abandoned run's buffered side effects before running a conflicted mutation again", async () => {
+        expect.assertions(1);
+
+        concurrent = [message(0, "raced")];
+
+        const shard = mirror();
+
+        await shard.fetch(rpc("messages:send"));
+
+        expect([shard.handlerRuns, shard.retries]).toStrictEqual([2, 1]);
+    });
+
+    it("refuses an action's direct write even while a mutation's capture is open", async () => {
+        expect.assertions(3);
+
+        const shard = mirror();
+        const response = await shard.fetch(rpc("messages:sendBesideAction"));
+
+        await expect(errorOf(response)).resolves.toMatchObject({ code: "REMOTE_DATA_READ_ONLY", message: expect.stringMatching(/outside a mutation/u) });
+        expect(shard.localWrites).toHaveLength(1);
+        expect(commits).toBe(0);
+    });
+
+    it("refuses every .global() write, a derived one included, before it reaches the deployed D1", async () => {
+        expect.assertions(3);
+
+        const deleted: string[] = [];
+        const globalWriter = mirror().globalWriter({
+            delete: async (_table: string, id: string) => {
+                deleted.push(id);
+            },
+            get: async () => undefined,
+        });
+
+        await expect(globalWriter.delete("orgs", "o1")).rejects.toMatchObject({
+            code: "REMOTE_DATA_READ_ONLY",
+            message: expect.stringMatching(/\.global\(\) delete on "orgs"/u),
+        });
+        await expect(globalWriter.get()).resolves.toBeUndefined();
+        expect(deleted).toStrictEqual([]);
+    });
+
     it("refuses ctx.scheduler inside a mutation, which the deployed replay would drop", async () => {
         expect.assertions(2);
 
@@ -433,6 +548,19 @@ describe("shardDO __lunora_admin__:commitRemoteWrites (deployed side)", () => {
 
         expect(response.status).toBe(409);
         await expect(errorOf(response)).resolves.toMatchObject({ code: "REMOTE_WRITE_CONFLICT", data: { conflict: "below-floor", cursor: 6 } });
+    });
+
+    it("audits a set the deployed writer refused", async () => {
+        expect.assertions(2);
+
+        shard.failInsert = true;
+
+        const response = await shard.fetch(rpc(ADMIN_FUNCTIONS.commitRemoteWrites, { ...set, functionPath: "messages:send" }, asRoot));
+
+        expect(response.status).toBe(500);
+        await expect(auditOf(shard)).resolves.toContainEqual(
+            expect.objectContaining({ detail: expect.objectContaining({ functionPath: "messages:send" }), op: "remoteDevWriteFailed" }),
+        );
     });
 
     it("answers a malformed set as a bad request and writes nothing", async () => {

@@ -481,8 +481,9 @@ abstract class ShardDO {
     protected deferPastResponse(work: Promise<unknown>): Promise<void>;
     protected deferAfterCommit(work: () => Promise<void> | void): Promise<void>;
     protected runInTransaction<T>(handler: () => Promise<T> | T, options?: {
+        caller?: TransactionCaller;
         independent: true;
-        replay?: true;
+        onRetry?: () => void;
     }): Promise<T>;
     protected getInboundBookmark(): string | undefined;
     protected getCurrentUserId(): string | undefined;
@@ -532,7 +533,10 @@ abstract class ShardDO {
     protected runtimeAdvisories(): AdvisoryFinding[];
     protected runShardExport(_args: RunShardExportArgs): Promise<ExportRow[]>;
     protected runShardImport(_args: RunShardImportArgs): Promise<ImportShardResult>;
-    protected adminWriter(_headroom?: TransactionHeadroomTracker, _auth?: ServerDefaultContextLike["auth"]): DatabaseWriterLike;
+    protected adminWriter(_headroom?: TransactionHeadroomTracker, _auth?: ServerDefaultContextLike["auth"], _options?: {
+        replay?: boolean;
+        vectorSync?: false;
+    }): DatabaseWriterLike;
     protected remoteWriteOwnerView(): RemoteWriteOwnerView | undefined;
     protected runShardWrite(args: RunShardWriteArgs, _headroom?: TransactionHeadroomTracker): Promise<RunShardWriteResult>;
     protected runShardBulkRowOp(args: RunShardBulkRowArgs, apply: (id: string) => Promise<boolean>, after?: string): Promise<RunShardBulkRowResult>;
@@ -668,6 +672,9 @@ abstract class ShardDO {
     protected makeTracer(functionPath: string, sink?: TelemetrySink, anchor?: TraceAnchor, scope?: SensitiveScope): ContextTracer;
     protected resolveDispatchAnchor(identityScoped: boolean): TraceAnchor;
     protected instrumentDb<T extends object>(database: T, functionPath: string, anchor: TraceAnchor, sink?: TelemetrySink, scope?: SensitiveScope): T;
+    protected handlerDb<T extends object>(database: T, functionPath: string, kind: string | undefined): T;
+    protected guardRemoteSideEffects(context: Record<string, unknown>, kind: string | undefined): void;
+    protected handlerGlobalDb<T extends object>(database: T): T;
     protected instrumentSql<T extends SqlClientLike>(client: T, functionPath: string, anchor: TraceAnchor, sink?: TelemetrySink, scope?: SensitiveScope): T;
     protected watchActionWork(functionPath: string, context: unknown): () => void;
     protected makeFetch(functionPath: string, anchor: TraceAnchor, sink?: TelemetrySink, scope?: SensitiveScope): ContextFetch;
@@ -829,6 +836,20 @@ interface TelemetrySink {
 ```ts
 interface TraceRefLike {
     traceId: string;
+}
+```
+
+### `TransactionCaller` (interface)
+
+```ts
+interface TransactionCaller {
+    identity?: Record<string, unknown>;
+    replay?: {
+        mutationId: string;
+        namespace: string;
+    };
+    system: boolean;
+    userId?: string;
 }
 ```
 
