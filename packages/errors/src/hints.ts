@@ -65,7 +65,7 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
         "",
         "- *no changelog*: the deployed app needs `.cdc()` on `defineApp()` (and a deploy) before its shards can be followed.",
         "- *refused* with `ADMIN_FORBIDDEN`: `LUNORA_ADMIN_TOKEN` in the shell that ran `lunora dev` is not that environment's admin token.",
-        "- *restored or reset*: the deployed shard's timeline changed under the session; restart `lunora dev --remote-data <env>`.",
+        "- *restored or reset, or rows that do not fit the local schema*: the deployed shard's timeline changed under the session, or its rows fail the local schema's validation (a required field they lack); align the schema, then restart `lunora dev --remote-data <env>`.",
         "- A shard larger than the deployed worker's `LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS` (default 50,000) cannot be mirrored; use `lunora pull --from <env> --tables ...` instead.",
     ],
     RLS_REQUIRED: [

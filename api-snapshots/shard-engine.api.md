@@ -5440,7 +5440,7 @@ const remoteDataPollIntervalMs: (env: unknown) => number;
 ### `remoteDataReadOnlyError` (const)
 
 ```ts
-const remoteDataReadOnlyError: (environment: string, functionPath: string) => LunoraError;
+const remoteDataReadOnlyError: (environment: string, functionPath?: string) => LunoraError;
 ```
 
 ### `remoteDataUnavailableError` (const)

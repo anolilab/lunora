@@ -5,6 +5,7 @@ import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR
 import type { ExportRow } from "../src/admin-export-import";
 import type { SqlExec } from "../src/ctx-db";
 import type { CdcChange } from "../src/ctx-db-cdc";
+import { ADMIN_FUNCTIONS } from "../src/introspect";
 import {
     createRemoteDataLink,
     createRemoteDataTransport,
@@ -168,6 +169,71 @@ describe("remoteDataVerdict", () => {
         expect(remoteDataVerdict(functionPath, kind)).toBe(verdict);
     });
 
+    it("refuses exactly these admin ops, so a new one is classified on purpose", () => {
+        expect.assertions(1);
+
+        const refused = Object.entries(ADMIN_FUNCTIONS)
+            .filter(([, path]) => remoteDataVerdict(path, "action") === "refuse")
+            .map(([name]) => name)
+            .toSorted((left, right) => left.localeCompare(right));
+
+        expect(refused).toStrictEqual([
+            "aiAvailable",
+            "aiChartConfig",
+            "aiCronExpression",
+            "aiGenerateSql",
+            "aiNameQuery",
+            "aiTableFilter",
+            "applyCdc",
+            "assignIssue",
+            "backfillSearch",
+            "backfillVectors",
+            "cdcSync",
+            "clearTable",
+            "createAdminToken",
+            "createWorkflowInstance",
+            "deleteRows",
+            "dropOutboxEntry",
+            "explainAccess",
+            "explainIssue",
+            "getWorkflowInstanceStatus",
+            "ignoreIssue",
+            "importAbort",
+            "importCommit",
+            "importManifest",
+            "importShard",
+            "importStage",
+            "importStagedRows",
+            "listAdminTokens",
+            "patchRows",
+            "pitrRestore",
+            "rebuildCompanions",
+            "recordImportAudit",
+            "releaseShardRegistration",
+            "replayQueueMessage",
+            "replicaFrame",
+            "resolveIssue",
+            "retryOutboxEntry",
+            "revokeAdminToken",
+            "runAs",
+            "runMigration",
+            "runSql",
+            "sendQueueMessage",
+            "sendTestMail",
+            "sendWorkflowEvent",
+            "setIssueSeverity",
+            "writeRow",
+        ]);
+    });
+
+    it.each(["recordMail", "recordQueueMessage", "recordAuthEvent", "getCapturedMail", "getQueueMessages", "listReactors"] as const)(
+        "serves %s, which the dev catchers and Studio need on the root shard",
+        (name) => {
+            expect.assertions(1);
+            expect(remoteDataVerdict(ADMIN_FUNCTIONS[name], "action")).toBe("serve");
+        },
+    );
+
     it("names the environment in a write's refusal", () => {
         expect.assertions(2);
 
@@ -300,6 +366,27 @@ describe("remote-data follower", () => {
 
         expect(error.code).toBe("REMOTE_DATA_UNAVAILABLE");
         expect(error.message).toBe('the staging shard "tenant-7" refused to be followed: shard has no changelog to replicate');
+    });
+
+    it("names the local schema as a cause when the deployed rows do not import", async () => {
+        expect.assertions(2);
+
+        owner.snapshot = [{ doc: { _id: "a" }, table: "posts" }];
+
+        const host = follower("tenant-7");
+        const link = createRemoteDataLink(
+            {
+                ...host,
+                importRows: async () => {
+                    return { errors: [{ id: "a", message: "title is required" }] };
+                },
+            },
+            "tenant-7",
+            proxy,
+        );
+
+        await expect(link?.replica.ensureFresh()).resolves.toBe("unavailable");
+        expect(remoteDataUnavailableError(link!).message).toMatch(/local schema/u);
     });
 
     it("explains a proxy it cannot reach", async () => {

@@ -892,7 +892,7 @@ The local shard could not bring its copy of the deployed shard up to date, so it
 
 - _no changelog_: the deployed app needs `.cdc()` on `defineApp()` (and a deploy) before its shards can be followed.
 - _refused_ with `ADMIN_FORBIDDEN`: `LUNORA_ADMIN_TOKEN` in the shell that ran `lunora dev` is not that environment's admin token.
-- _restored or reset_: the deployed shard's timeline changed under the session; restart `lunora dev --remote-data <env>`.
+- _restored or reset, or rows that do not fit the local schema_: the deployed shard's timeline changed under the session, or its rows fail the local schema's validation (a required field they lack); align the schema, then restart `lunora dev --remote-data <env>`.
 - A shard larger than the deployed worker's `LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS` (default 50,000) cannot be mirrored; use `lunora pull --from <env> --tables ...` instead.
 
 ### `REPLICA_NOT_READY`

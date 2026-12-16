@@ -128,12 +128,15 @@ const createRemoteDataLink = (host: ReplicaFollowerHost, ownerKey: string, fetch
 };
 
 /**
- * Admin ops a remote-data shard still serves: reads of the mirror and of its own logs and metrics. Anything else
+ * Admin ops a remote-data shard still serves: reads of the mirror and of its own logs and metrics, and the dev
+ * catchers' telemetry. Anything else
  * (row edits, imports, CDC apply, migrations, `runAs`, `runSql`, AI helpers that call out) is refused, because a
  * write to the mirror would never reach the deployed shard and would make the copy disagree with it silently.
  */
 const REMOTE_DATA_ADMIN_READS: ReadonlySet<string> = new Set([
     ADMIN_FUNCTIONS.backRelationCounts,
+    ADMIN_FUNCTIONS.clearCapturedMail,
+    ADMIN_FUNCTIONS.clearQueueMessages,
     ADMIN_FUNCTIONS.describeTable,
     ADMIN_FUNCTIONS.describeTables,
     ADMIN_FUNCTIONS.exportShard,
@@ -141,27 +144,48 @@ const REMOTE_DATA_ADMIN_READS: ReadonlySet<string> = new Set([
     ADMIN_FUNCTIONS.findRelated,
     ADMIN_FUNCTIONS.getAdvisories,
     ADMIN_FUNCTIONS.getAuditLog,
+    ADMIN_FUNCTIONS.getAuthMetrics,
+    ADMIN_FUNCTIONS.getCapturedMail,
     ADMIN_FUNCTIONS.getFanoutMetrics,
     ADMIN_FUNCTIONS.getFunctionStats,
     ADMIN_FUNCTIONS.getIssues,
     ADMIN_FUNCTIONS.getLogs,
+    ADMIN_FUNCTIONS.getMetricHistory,
     ADMIN_FUNCTIONS.getMetrics,
+    ADMIN_FUNCTIONS.getMetricSeries,
+    ADMIN_FUNCTIONS.getPitrBookmark,
     ADMIN_FUNCTIONS.getQueryInsights,
+    ADMIN_FUNCTIONS.getQueueMessages,
     ADMIN_FUNCTIONS.getRequestLog,
+    ADMIN_FUNCTIONS.getScheduleOutbox,
+    ADMIN_FUNCTIONS.getSecurityAudit,
     ADMIN_FUNCTIONS.getSettings,
     ADMIN_FUNCTIONS.getTraces,
+    ADMIN_FUNCTIONS.lintSql,
+    ADMIN_FUNCTIONS.listFlags,
+    ADMIN_FUNCTIONS.listQueues,
+    ADMIN_FUNCTIONS.listReactors,
     ADMIN_FUNCTIONS.listSubscriptions,
     ADMIN_FUNCTIONS.listTableIndexes,
     ADMIN_FUNCTIONS.listTables,
     ADMIN_FUNCTIONS.listTablesIndexes,
+    ADMIN_FUNCTIONS.listWorkflows,
     ADMIN_FUNCTIONS.maskPolicies,
     ADMIN_FUNCTIONS.migrationStatus,
     ADMIN_FUNCTIONS.rankBefore,
     ADMIN_FUNCTIONS.rankPage,
     ADMIN_FUNCTIONS.readTablePage,
+    // The dev mail, queue, auth and container catchers: framework telemetry in the shard's own `__` tables, which
+    // the changelog never carries, so recording it cannot make the mirror disagree with the deployed shard.
+    ADMIN_FUNCTIONS.recordAuthEvent,
+    ADMIN_FUNCTIONS.recordContainerEvent,
+    ADMIN_FUNCTIONS.recordMail,
+    ADMIN_FUNCTIONS.recordQueueMessage,
     ADMIN_FUNCTIONS.rlsPolicies,
     ADMIN_FUNCTIONS.schemaHistory,
     ADMIN_FUNCTIONS.schemaVersion,
+    ADMIN_FUNCTIONS.storageOrphans,
+    ADMIN_FUNCTIONS.storageReferences,
     ADMIN_FUNCTIONS.storageRules,
     ADMIN_FUNCTIONS.studioFeatures,
     ADMIN_FUNCTIONS.verifyAdminToken,
@@ -177,6 +201,8 @@ const REMOTE_DATA_ADMIN_ROW_READS: ReadonlySet<string> = new Set([
     ADMIN_FUNCTIONS.rankBefore,
     ADMIN_FUNCTIONS.rankPage,
     ADMIN_FUNCTIONS.readTablePage,
+    ADMIN_FUNCTIONS.storageOrphans,
+    ADMIN_FUNCTIONS.storageReferences,
 ]);
 
 /** How a remote-data shard treats one dispatch. */
@@ -203,10 +229,10 @@ const remoteDataVerdict = (functionPath: string, kind: "action" | "mutation" | "
 };
 
 /** The refusal a write gets, naming the environment so nobody reads it as a local bug. */
-const remoteDataReadOnlyError = (environment: string, functionPath: string): LunoraError =>
+const remoteDataReadOnlyError = (environment: string, functionPath?: string): LunoraError =>
     new LunoraError(
         "REMOTE_DATA_READ_ONLY",
-        `"${functionPath}" writes, and this dev session reads live data from ${environment} read-only; restart \`lunora dev\` without --remote-data to write local data`,
+        `${functionPath === undefined ? "a mutation" : `"${functionPath}"`} writes, and this dev session reads live data from ${environment} read-only; restart \`lunora dev\` without --remote-data to write local data`,
     );
 
 /** The refusal a read gets when the mirror cannot be brought up to date. */
@@ -214,7 +240,7 @@ const remoteDataUnavailableError = (link: RemoteDataLink): LunoraError =>
     new LunoraError(
         "REMOTE_DATA_UNAVAILABLE",
         link.replica.isDivergent()
-            ? `the ${link.environment} shard was restored or reset under this session, so its rows can no longer be followed; restart \`lunora dev --remote-data ${link.environment}\``
+            ? `the ${link.environment} shard can no longer be followed in this session: it was restored or reset, or its rows do not fit the local schema (a required field the deployed rows lack, say); align the schema with the deployed one, then restart \`lunora dev --remote-data ${link.environment}\``
             : (link.failure() ?? `the ${link.environment} shard could not be followed`),
     );
 
