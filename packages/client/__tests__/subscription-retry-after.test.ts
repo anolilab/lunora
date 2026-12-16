@@ -362,3 +362,60 @@ describe("lunoraClient — retry hint on a failing subscription", () => {
         expect(subscribeFramesFor(socket, id)).toHaveLength(1);
     });
 });
+
+describe("lunoraClient — retry hint on a refused shape", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        sockets.length = 0;
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    const openShape = () => {
+        const client = new LunoraClient({
+            fetch: async () => jsonResponse({ result: null }),
+            reconnect: { initialDelayMs: 60_000, jitter: false, maxDelayMs: 60_000 },
+            url: "https://app.example",
+            WebSocket: createMockWebSocket(),
+        });
+        const unsubscribe = client.subscribeShape({ name: "items" }, () => undefined, { onError: () => undefined });
+        const socket = latestSocket();
+
+        socket.open();
+
+        const id = wireFrames(socket).find((frame: { type: string }) => frame.type === "shape_subscribe").id as string;
+        const shapeSubscribes = () => wireFrames(socket).filter((frame: { id?: string; type: string }) => frame.type === "shape_subscribe" && frame.id === id);
+
+        return { id, shapeSubscribes, socket, unsubscribe };
+    };
+
+    it("re-sends the shape subscribe once at the hint", () => {
+        expect.assertions(2);
+
+        const { id, shapeSubscribes, socket } = openShape();
+
+        socket.receive({ error: { code: "REMOTE_DATA_UNAVAILABLE", message: "x", retryAfterMs: 1000 }, id, type: "error" });
+
+        vi.advanceTimersByTime(999);
+
+        expect(shapeSubscribes()).toHaveLength(1);
+
+        vi.advanceTimersByTime(1);
+
+        expect(shapeSubscribes()).toHaveLength(2);
+    });
+
+    it("does not re-send a shape unsubscribed before the hint elapsed", () => {
+        expect.assertions(1);
+
+        const { id, shapeSubscribes, socket, unsubscribe } = openShape();
+
+        socket.receive({ error: { code: "REMOTE_DATA_UNAVAILABLE", message: "x", retryAfterMs: 1000 }, id, type: "error" });
+        unsubscribe();
+        vi.advanceTimersByTime(1000);
+
+        expect(shapeSubscribes()).toHaveLength(1);
+    });
+});
