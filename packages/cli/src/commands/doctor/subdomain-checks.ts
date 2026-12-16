@@ -18,11 +18,11 @@ const SUBDOMAIN_FINDINGS = {
     unchecked: { code: "workers-subdomain-unchecked", level: "info" },
 } as const satisfies Record<WorkersSubdomainCheck["verdict"], { code: DoctorCode; level: FindingLevel }>;
 
-/** Every account a config deploys to, `undefined` standing for the one the credentials resolve to when it names none. */
-const deployAccountIds = (parsed: WranglerConfig | undefined): (string | undefined)[] => {
+/** Every account a config deploys to: `fallback`, from `CLOUDFLARE_ACCOUNT_ID`, only when it names none, as in wrangler. */
+const deployAccountIds = (parsed: WranglerConfig | undefined, fallback: string | undefined): (string | undefined)[] => {
     const configured = configuredAccountIds(parsed);
 
-    return configured.length === 0 ? [undefined] : configured;
+    return configured.length === 0 ? [fallback] : configured;
 };
 
 const checkSubdomains = async (
@@ -32,15 +32,9 @@ const checkSubdomains = async (
     findings: Finding[],
 ): Promise<void> => {
     const environment = options.environment ?? process.env;
-    // `CLOUDFLARE_ACCOUNT_ID` overrides every block's account, so it is then the only one checked.
-    const accountIds =
-        nonEmpty(environment.CLOUDFLARE_ACCOUNT_ID) === undefined
-            ? [
-                  ...new Set(
-                      [parsed, ...servicePaths.map((path) => readWranglerJsonc<WranglerConfig>(path).parsed)].flatMap((config) => deployAccountIds(config)),
-                  ),
-              ]
-            : [undefined];
+    const fallback = nonEmpty(environment.CLOUDFLARE_ACCOUNT_ID);
+    const configs = [parsed, ...servicePaths.map((path) => readWranglerJsonc<WranglerConfig>(path).parsed)];
+    const accountIds = [...new Set(configs.flatMap((config) => deployAccountIds(config, fallback)))];
     const results = await Promise.all(
         accountIds.map(async (accountId) => {
             return { accountId, check: await checkWorkersSubdomain({ accountId, environment, fetch: options.fetch }) };

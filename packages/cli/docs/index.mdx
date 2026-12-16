@@ -820,6 +820,7 @@ Before it builds anything, a Cloudflare deploy (and a dry run) asks the API whet
 account has a workers.dev subdomain, and stops with the fix when it has none: Cloudflare
 refuses the upload otherwise, even with `workers_dev` off. Services deployed with the app
 are covered too: each distinct `account_id` is asked once, unless `--skip-services`.
+Like Wrangler, it uses `CLOUDFLARE_ACCOUNT_ID` only for a config without an `account_id`.
 Without `CLOUDFLARE_API_TOKEN` and an account id, or when the API refuses or does not
 answer, it says the subdomain was not checked and goes on. A dry run also names what it
 did not check and a first deploy needs: the token's permissions, plus R2, the custom

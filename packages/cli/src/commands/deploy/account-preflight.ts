@@ -1,14 +1,11 @@
 /** What a Cloudflare account must have before a Worker can be uploaded to it, asked before the deploy builds anything. */
-import { existsSync } from "node:fs";
-import { dirname } from "node:path";
-
 import type { WranglerConfig } from "@lunora/config/cloudflare";
 import { findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import { nonEmpty } from "../../util/cloudflare-credentials";
 import { resolveDeployedOrigin } from "../../util/deployed-origin";
 import { checkWorkersSubdomain } from "../../util/workers-subdomain";
-import { generatedConfigPath } from "./hyperdrive";
+import { deployedConfig } from "./hyperdrive";
 import type { DeployCommandOptions } from "./types";
 
 /**
@@ -16,15 +13,13 @@ import type { DeployCommandOptions } from "./types";
  * uploads the config an earlier build generated, which is already resolved for one environment.
  */
 const configuredAccountId = (wranglerPath: string | undefined, options: DeployCommandOptions): string | undefined => {
-    const prebuilt = options.skipCodegen === true || options.frameworkBuild === false;
-    const generated = prebuilt && wranglerPath !== undefined ? generatedConfigPath(wranglerPath) : undefined;
-
-    if (generated !== undefined && existsSync(generated)) {
-        return nonEmpty(readWranglerJsonc<WranglerConfig>(generated).parsed?.account_id);
+    if (wranglerPath === undefined) {
+        return undefined;
     }
 
-    const { env: environment } = options;
-    const parsed = wranglerPath === undefined ? undefined : readWranglerJsonc<WranglerConfig>(wranglerPath).parsed;
+    const prebuilt = options.skipCodegen === true || options.frameworkBuild === false;
+    const { environment, path } = prebuilt ? deployedConfig(wranglerPath, options.env) : { environment: options.env, path: wranglerPath };
+    const { parsed } = readWranglerJsonc<WranglerConfig>(path);
 
     return (environment === undefined ? undefined : nonEmpty(parsed?.env?.[environment]?.account_id)) ?? nonEmpty(parsed?.account_id);
 };
@@ -53,11 +48,9 @@ const accountPreflightError = async (
         return undefined;
     }
 
-    // `CLOUDFLARE_ACCOUNT_ID` overrides every config's account, so it is then the only one.
-    const accountIds =
-        nonEmpty(process.env.CLOUDFLARE_ACCOUNT_ID) === undefined
-            ? [...new Set([findWranglerFile(cwd), ...servicePaths].map((path) => configuredAccountId(path, options)))]
-            : [undefined];
+    // Wrangler takes the config's account first, and `CLOUDFLARE_ACCOUNT_ID` only for a config that names none.
+    const fallback = nonEmpty(process.env.CLOUDFLARE_ACCOUNT_ID);
+    const accountIds = [...new Set([findWranglerFile(cwd), ...servicePaths].map((path) => configuredAccountId(path, options) ?? fallback))];
     const checks = await Promise.all(
         accountIds.map(async (accountId) => {
             const { fix, message, verdict } = await checkWorkersSubdomain({ accountId });
@@ -88,15 +81,15 @@ const logUncheckedPrerequisites = (options: DeployCommandOptions, cwd: string, t
         return;
     }
 
-    const paths = [findWranglerFile(cwd), ...servicePaths].filter((path) => path !== undefined);
-    const scopes = paths.map((path) => {
+    const configs = [findWranglerFile(cwd), ...servicePaths].filter((path) => path !== undefined).map((path) => deployedConfig(path, options.env));
+    const scopes = configs.map(({ environment, path }) => {
         const { parsed } = readWranglerJsonc<WranglerConfig>(path);
 
         // Wrangler inherits neither binding key into an environment.
-        return options.env === undefined ? parsed : parsed?.env?.[options.env];
+        return environment === undefined ? parsed : parsed?.env?.[environment];
     });
     const declares = (key: "r2_buckets" | "send_email"): boolean => scopes.some((scope) => Array.isArray(scope?.[key]) && scope[key].length > 0);
-    const customDomain = paths.some((path) => resolveDeployedOrigin({ cwd: dirname(path), env: options.env, stdout: undefined })?.customDomain === true);
+    const customDomain = configs.some((config) => resolveDeployedOrigin({ ...config, stdout: undefined })?.customDomain === true);
     const unchecked = [
         "the API token's permissions",
         ...(declares("r2_buckets") ? ["R2 being enabled"] : []),

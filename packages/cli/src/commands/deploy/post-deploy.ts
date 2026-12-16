@@ -5,6 +5,7 @@
  */
 import { discoverMigrations } from "@lunora/codegen";
 import { discoverSchemaInfo } from "@lunora/config";
+import { findWranglerFile } from "@lunora/config/cloudflare";
 import { join } from "@visulima/path";
 import { Project } from "ts-morph";
 
@@ -23,6 +24,7 @@ import { runMigrateDataCommand } from "../migrate/handler";
 import { runMigrateSqlCommand } from "../migrate/sql";
 import { logUncheckedPrerequisites } from "./account-preflight";
 import { runHealthCheck } from "./health-check";
+import { deployedConfig } from "./hyperdrive";
 import type { DeployCommandOptions, DeployCommandResult, DeployedIdentity } from "./types";
 
 /**
@@ -184,7 +186,9 @@ const provisionVectorMetadataIndexes = async (options: DeployCommandOptions, cwd
 /** Where the deploy published to. Only a Cloudflare deploy to the configured account is described by the config's routes. */
 const publishedOrigin = (options: DeployCommandOptions, cwd: string, target: string, stdout: string | undefined): DeployedOrigin | undefined => {
     if (target === "cloudflare" && options.temporary !== true) {
-        return resolveDeployedOrigin({ cwd, env: options.env, stdout });
+        const source = findWranglerFile(cwd);
+
+        return resolveDeployedOrigin({ ...(source === undefined ? { environment: undefined, path: undefined } : deployedConfig(source, options.env)), stdout });
     }
 
     // A `--temporary` account has none of the config's domains: there the configured one is production.

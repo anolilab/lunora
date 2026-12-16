@@ -17,6 +17,16 @@ describe("checkWorkersSubdomain", () => {
         expect(fetchImpl.mock.calls[0]?.[0]).toBe("https://api.cloudflare.com/client/v4/accounts/acc/workers/subdomain");
     });
 
+    it("asks the config's account before CLOUDFLARE_ACCOUNT_ID, as wrangler does", async () => {
+        expect.assertions(1);
+
+        const fetchImpl = answering({ result: { subdomain: "acme" }, success: true });
+
+        await checkWorkersSubdomain({ accountId: "config-acc", environment, fetch: fetchImpl });
+
+        expect(fetchImpl.mock.calls[0]?.[0]).toBe("https://api.cloudflare.com/client/v4/accounts/config-acc/workers/subdomain");
+    });
+
     it("reports code 10007 as missing, with the PUT that fixes it and what becomes public", async () => {
         expect.assertions(5);
 

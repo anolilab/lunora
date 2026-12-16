@@ -1980,6 +1980,24 @@ describe("runDoctor", () => {
             ]);
         });
 
+        it("asks CLOUDFLARE_ACCOUNT_ID only for a config that names no account, as wrangler does", async () => {
+            expect.assertions(2);
+
+            const credentials = { CLOUDFLARE_ACCOUNT_ID: "env-acc", CLOUDFLARE_API_TOKEN: "token" };
+            const askedWith = async (wrangler: Record<string, unknown>): Promise<string[]> => {
+                const fetchImpl = vi.fn<typeof globalThis.fetch>(async () => Response.json({ result: { subdomain: "acme" }, success: true }));
+
+                await subdomainFindings(wrangler, credentials, fetchImpl);
+
+                return fetchImpl.mock.calls.map(([url]) => url as string).filter((url) => url.endsWith("/workers/subdomain"));
+            };
+
+            await expect(askedWith({ account_id: "app-acc" })).resolves.toStrictEqual([
+                "https://api.cloudflare.com/client/v4/accounts/app-acc/workers/subdomain",
+            ]);
+            await expect(askedWith({})).resolves.toStrictEqual(["https://api.cloudflare.com/client/v4/accounts/env-acc/workers/subdomain"]);
+        });
+
         it("says it did not check without credentials, and does not fail", async () => {
             expect.assertions(2);
 

@@ -8,7 +8,7 @@
 import type { CloudflareRestOutcome } from "../../../../shared/cloudflare-rest";
 import { cloudflareRestRequest } from "../../../../shared/cloudflare-rest";
 import type { CloudflareEnvironment } from "./cloudflare-credentials";
-import { resolveCloudflareCredentials } from "./cloudflare-credentials";
+import { nonEmpty, resolveCloudflareCredentials } from "./cloudflare-credentials";
 
 /** How long the lookup may take before it counts as unchecked: it must never stall a deploy. */
 const REQUEST_TIMEOUT_MS = 5000;
@@ -27,7 +27,7 @@ interface WorkersSubdomainCheck {
 }
 
 interface WorkersSubdomainOptions {
-    /** wrangler's `account_id`, used when `CLOUDFLARE_ACCOUNT_ID` is unset. */
+    /** The config's `account_id`. Wrangler deploys to it even when `CLOUDFLARE_ACCOUNT_ID` names another account. */
     accountId?: unknown;
     environment?: CloudflareEnvironment;
     fetch?: typeof globalThis.fetch;
@@ -69,7 +69,9 @@ const unchecked = (reason: string, fix?: string): WorkersSubdomainCheck => {
 
 /** Look the account's subdomain up. Never throws. */
 const checkWorkersSubdomain = async (options: WorkersSubdomainOptions = {}): Promise<WorkersSubdomainCheck> => {
-    const { accountId, token } = resolveCloudflareCredentials(options.environment ?? process.env, options.accountId);
+    const credentials = resolveCloudflareCredentials(options.environment ?? process.env, undefined);
+    const { token } = credentials;
+    const accountId = nonEmpty(options.accountId) ?? credentials.accountId;
 
     if (token === undefined || accountId === undefined) {
         return unchecked(

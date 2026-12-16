@@ -3050,6 +3050,22 @@ export const backfillNames = defineMigration({
                 return { ...recorded, calls, delays, result };
             };
 
+            it("probes the host of the generated config a prebuilt deploy uploads, not the source config's", async () => {
+                expect.assertions(3);
+
+                mkdirSync(join(workdir, ".wrangler", "deploy"), { recursive: true });
+                mkdirSync(join(workdir, "dist"), { recursive: true });
+                writeFileSync(join(workdir, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+                writeFileSync(join(workdir, "dist", "wrangler.json"), CUSTOM_DOMAIN_WRANGLER.replace("app.example.com", "built.example.com"), "utf8");
+
+                const healthFetch = answering(true);
+                const { result } = await deployCustomDomain(healthFetch, { skipCodegen: true });
+
+                expect(result.code).toBe(0);
+                expect(result.deployment?.url).toBe("https://built.example.com");
+                expect(String(healthFetch.mock.calls[0]?.[0])).toContain("https://built.example.com/");
+            });
+
             /** Deploy once for a baseline (codegen writes the first one itself), then add a column only a re-bless records. */
             const driftSchema = async (): Promise<void> => {
                 await deployCustomDomain(answering(true));
@@ -3265,18 +3281,30 @@ export const backfillNames = defineMigration({
                 expect(calls).toHaveLength(0);
             });
 
-            it.each([
-                ["--skip-services", "", { skipServices: true }, "app-acc"],
-                ["CLOUDFLARE_ACCOUNT_ID, which overrides every config", "env-acc", {}, "env-acc"],
-            ])("asks one account with %s", async (_label, environmentAccount, options, accountId) => {
+            it("asks only the app's account with --skip-services", async () => {
                 expect.assertions(1);
 
-                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", environmentAccount);
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
                 declareServices();
 
-                const { asked } = await deployTo(missing, options, APP_WITH_ACCOUNT);
+                const { asked } = await deployTo(missing, { skipServices: true }, APP_WITH_ACCOUNT);
 
-                expect(asked).toStrictEqual([asksAbout(accountId)]);
+                expect(asked).toStrictEqual([asksAbout("app-acc")]);
+            });
+
+            it("asks CLOUDFLARE_ACCOUNT_ID only for a config that names no account, as wrangler does", async () => {
+                expect.assertions(2);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "env-acc");
+                declareServices();
+
+                const named = await deployTo(missing, { skipServices: true }, APP_WITH_ACCOUNT);
+                const unnamed = await deployTo(missing);
+
+                expect(named.asked).toStrictEqual([asksAbout("app-acc")]);
+                expect(unnamed.asked.toSorted((a, b) => a.localeCompare(b))).toStrictEqual(
+                    ["app-acc", "env-acc", "mailer-acc", "parser-acc"].map((accountId) => asksAbout(accountId)),
+                );
             });
 
             it("asks the account a prebuilt service's generated config names, not its source config's", async () => {
@@ -3339,6 +3367,23 @@ export const backfillNames = defineMigration({
                     line("the API token's permissions, R2 being enabled, the custom domain's DNS and certificate, the email sending domain"),
                 ]);
                 await expect(prerequisitesOf(VALID_WRANGLER)).resolves.toStrictEqual([line("the API token's permissions")]);
+            });
+
+            it("reads them from the generated config a prebuilt deploy uploads", async () => {
+                expect.assertions(1);
+
+                mkdirSync(join(workdir, ".wrangler", "deploy"), { recursive: true });
+                mkdirSync(join(workdir, "dist"), { recursive: true });
+                writeFileSync(join(workdir, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+                writeFileSync(
+                    join(workdir, "dist", "wrangler.json"),
+                    VALID_WRANGLER.replace(`"name": "lunora-app",`, `"name": "lunora-app",\n    "send_email": [{ "name": "EMAIL" }],`),
+                    "utf8",
+                );
+
+                await expect(prerequisitesOf(VALID_WRANGLER, { skipCodegen: true })).resolves.toStrictEqual([
+                    line("the API token's permissions, the email sending domain"),
+                ]);
             });
 
             it("names the ones only a service deployed with the app makes relevant", async () => {

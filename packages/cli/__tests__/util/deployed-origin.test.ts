@@ -22,9 +22,11 @@ describe("resolveDeployedOrigin", () => {
     });
 
     const resolve = (config: Record<string, unknown>, stdout: string | undefined = WORKERS_DEV_OUTPUT, env?: string) => {
-        writeFileSync(join(workdir, "wrangler.jsonc"), JSON.stringify({ name: "app", ...config }), "utf8");
+        const path = join(workdir, "wrangler.jsonc");
 
-        return resolveDeployedOrigin({ cwd: workdir, env, stdout });
+        writeFileSync(path, JSON.stringify({ name: "app", ...config }), "utf8");
+
+        return resolveDeployedOrigin({ environment: env, path, stdout });
     };
 
     it("reads the workers.dev URL from the output when the config has no route", () => {

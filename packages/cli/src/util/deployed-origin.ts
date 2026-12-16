@@ -7,7 +7,7 @@
  * read for a `*.workers.dev` URL only: any other URL in it can be a docs link from
  * a warning, which must never be probed or recorded as the deployment.
  */
-import { findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
+import { readWranglerJsonc } from "@lunora/config/cloudflare";
 
 const WORKERS_DEV_URL = /https?:\/\/[^\s"'<>]+\.workers\.dev[^\s"'<>]*/u;
 const HTTPS_URL = /https:\/\/[^\s"'<>]+/u;
@@ -29,9 +29,10 @@ interface DeployedOrigin {
 }
 
 interface DeployedOriginInputs {
-    cwd: string;
-    /** The `--env` deployed. */
-    env?: string;
+    /** The environment to read in the config: the `--env` deployed, or none for a config already resolved for it. */
+    environment: string | undefined;
+    /** The config wrangler deployed, if there is one. */
+    path: string | undefined;
     /** Wrangler's captured stdout. */
     stdout: string | undefined;
 }
@@ -74,11 +75,9 @@ const plainRouteOrigin = (route: unknown): string | undefined => {
  * The routes and `workers_dev` of the scope deployed. Each key is inheritable on its own, and `routes` beats `route`
  * wherever either came from, as in wrangler: a top-level `routes` outranks an environment's `route`.
  */
-const readRouting = (cwd: string, env: string | undefined): { routes: ReadonlyArray<unknown>; workersDev: boolean } => {
-    const wranglerPath = findWranglerFile(cwd);
-    const parsed =
-        wranglerPath === undefined ? undefined : readWranglerJsonc<RoutingScope & { env?: Record<string, RoutingScope | null> }>(wranglerPath).parsed;
-    const scope = env === undefined ? undefined : parsed?.env?.[env];
+const readRouting = (path: string | undefined, environment: string | undefined): { routes: ReadonlyArray<unknown>; workersDev: boolean } => {
+    const parsed = path === undefined ? undefined : readWranglerJsonc<RoutingScope & { env?: Record<string, RoutingScope | null> }>(path).parsed;
+    const scope = environment === undefined ? undefined : parsed?.env?.[environment];
     const declared = scope?.routes ?? parsed?.routes;
     // Wrangler reads an empty `route` as none.
     const single = [scope?.route, parsed?.route].find((route) => route !== undefined && route !== "");
@@ -110,8 +109,8 @@ const parseHostUrl = (output: string | undefined): string | undefined =>
     parseWorkersDevelopmentUrl(output) ?? (output === undefined ? undefined : HTTPS_URL.exec(output)?.[0]);
 
 /** The origin this deploy published to: a custom domain, else a whole-host route, else the workers.dev URL wrangler printed. */
-const resolveDeployedOrigin = ({ cwd, env, stdout }: DeployedOriginInputs): DeployedOrigin | undefined => {
-    const { routes, workersDev } = readRouting(cwd, env);
+const resolveDeployedOrigin = ({ environment, path, stdout }: DeployedOriginInputs): DeployedOrigin | undefined => {
+    const { routes, workersDev } = readRouting(path, environment);
     const custom = firstOrigin(routes, customDomainOrigin);
 
     if (custom !== undefined) {
