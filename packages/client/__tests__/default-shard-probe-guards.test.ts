@@ -148,4 +148,56 @@ describe("default shard probe guards", () => {
 
         client.close();
     });
+
+    it("after a probe that got no response, the next named mutation probes again and the one after waits for it", async () => {
+        expect.hasAssertions();
+
+        const requests: Headers[] = [];
+        const answers: ((response: Response) => void)[] = [];
+        let calls = 0;
+        const fetchImpl = vi.fn<typeof fetch>((_url, init) => {
+            requests.push(new Headers(init?.headers));
+            calls += 1;
+
+            if (calls === 1) {
+                return Promise.reject(new TypeError("network down"));
+            }
+
+            return new Promise<Response>((resolve) => {
+                answers.push(resolve);
+            });
+        });
+        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
+
+        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" }).catch(() => undefined);
+        const first = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "__root__" });
+        const second = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "__root__" });
+
+        await probe;
+
+        // The failed probe taught nothing, so the first waiting call goes out as the new probe, alone.
+        await vi.waitFor(() => {
+            expect(requests).toHaveLength(2);
+        });
+
+        expect(requests[1]?.get("x-lunora-client-order")).toBeNull();
+
+        await drain();
+
+        expect(requests).toHaveLength(2);
+
+        answers[0]?.(answerWith("__root__"));
+        await first;
+
+        await vi.waitFor(() => {
+            expect(requests).toHaveLength(3);
+        });
+
+        expect(requests[2]?.get("x-lunora-client-order")).toBe("1");
+
+        answers[1]?.(answerWith("__root__"));
+        await second;
+
+        client.close();
+    });
 });

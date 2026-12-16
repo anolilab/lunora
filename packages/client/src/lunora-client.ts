@@ -4916,6 +4916,7 @@ class LunoraClient {
         try {
             const result = (await this.sendAfterDefaultShardProbe(options.shardKey, this.authToken, (answerProbe) => {
                 const order = this.takeOrder(options);
+                let responded = false;
 
                 return this.rpc(function_.__lunoraRef, argsRecord, options.shardKey, {
                     baselineSeq: composedBaselineSeq,
@@ -4927,8 +4928,11 @@ class LunoraClient {
                     onCommitCursor: (cursor) => {
                         commitCursor = cursor;
                     },
+                    onResponse: () => {
+                        responded = true;
+                    },
                 }).finally(() => {
-                    answerProbe();
+                    answerProbe(responded);
                     order.settle();
                 });
             })) as ReturnOf<F>;
@@ -6586,7 +6590,11 @@ class LunoraClient {
      * Runs `send` at once when no probe is out, in this turn; otherwise once the probe has answered. `send` is given the
      * call that answers a probe, if this one is the probe.
      */
-    private sendAfterDefaultShardProbe<T>(shardKey: string | undefined, issuedUnder: null | string, send: (answerProbe: () => void) => Promise<T>): Promise<T> {
+    private sendAfterDefaultShardProbe<T>(
+        shardKey: string | undefined,
+        issuedUnder: null | string,
+        send: (answerProbe: (responded: boolean) => void) => Promise<T>,
+    ): Promise<T> {
         const probeOut = this.defaultShardProbe;
 
         if (probeOut !== undefined) {
@@ -6594,7 +6602,7 @@ class LunoraClient {
         }
 
         const answerProbe = this.claimDefaultShardProbe(shardKey);
-        const dispatch = (answer: () => void): Promise<T> => {
+        const dispatch = (answer: (responded: boolean) => void): Promise<T> => {
             // A send that waited may have been overtaken by `close()` or a credential change. It is not sent: the caller
             // unwinds its optimistic layers through its error path.
             this.assertOpen();
@@ -6613,13 +6621,13 @@ class LunoraClient {
         };
 
         if (answerProbe === undefined) {
-            return dispatch(() => {});
+            return dispatch(() => undefined);
         }
 
         return this.omittedSendsSettled()
             .then(() => dispatch(answerProbe))
             .catch((error: unknown) => {
-                answerProbe();
+                answerProbe(false);
                 throw error;
             });
     }
@@ -6644,7 +6652,7 @@ class LunoraClient {
      * first such call is sent alone as a probe, and its answer teaches the name; direct mutations issued while it is out
      * wait for it, so their send order holds. Returns the call that marks the probe answered.
      */
-    private claimDefaultShardProbe(shardKey: string | undefined): (() => void) | undefined {
+    private claimDefaultShardProbe(shardKey: string | undefined): ((responded: boolean) => void) | undefined {
         if (shardKey === undefined || this.defaultShardKey !== undefined || this.defaultShardProbed) {
             return undefined;
         }
@@ -6659,8 +6667,23 @@ class LunoraClient {
             };
         });
 
-        return () => {
+        let answered = false;
+
+        // The first call settles the probe; a later one, from the probe's own error path, is ignored.
+        return (responded: boolean) => {
+            if (answered) {
+                return;
+            }
+
+            answered = true;
             this.defaultShardProbe = undefined;
+
+            // A probe that got no response teaches nothing, so the next named call may probe again. One that got a response
+            // is the single probe: if it named no default, the name stays unknown and no further probe is sent.
+            if (!responded) {
+                this.defaultShardProbed = false;
+            }
+
             release();
         };
     }
@@ -6801,6 +6824,8 @@ class LunoraClient {
             onCommitCursor?: (commitCursor: number | undefined) => void;
             /** Invoked on a successful response with the server's echoed custom-mutator watermark (if any). */
             onMutationAck?: (lastMutationId: number | undefined) => void;
+            /** Invoked as soon as the server has answered, whatever the answer; a probe uses it to tell "no answer" from "no name". */
+            onResponse?: () => void;
             /** Cancels the request when it aborts; see `ActionCallOptions.signal`. */
             signal?: AbortSignal;
             /** Exempts the call from {@link LunoraClientOptions.rpcTimeoutMs} (an action may legitimately run long). */
@@ -6835,6 +6860,8 @@ class LunoraClient {
                 }
             },
         );
+
+        flags.onResponse?.();
 
         // Read before any error is raised: a probe that fails with a coded error still teaches the default's name.
         this.learnDefaultShardKey(response, shardKey);
