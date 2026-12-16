@@ -3,6 +3,7 @@
  * `apps/docs/src/content/docs/concepts/occ.mdx`: a mutation holds the shard's
  * gate across its own I/O, so a mutation that closes a fence on the shard runs
  * either after a concurrent write has finished or before it reads the fence.
+ * Only that ordering is covered: a timer stands in for the `.global()` calls.
  *
  * It needs real `workerd`: a timer opens the input gate, and only
  * `blockConcurrencyWhile` keeps the second dispatch out while the first waits.
@@ -27,6 +28,7 @@ describe("a shard-local fence under real workerd", () => {
     it("runs a concurrent close only after the write that passed the fence has finished, and refuses the next write", async () => {
         expect.assertions(2);
 
+        // Calls on one stub are delivered in the order they were made, so the send enters first.
         const stub = env.COUNTER.get(env.COUNTER.idFromName("shard-fence"));
         const [, closed] = await Promise.all([dispatch(stub, "fence:send"), dispatch(stub, "fence:close")]);
 
