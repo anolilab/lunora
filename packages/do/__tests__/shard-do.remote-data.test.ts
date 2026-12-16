@@ -429,7 +429,7 @@ describe("shardDO --remote-data", () => {
         expect(shard.ran).toStrictEqual([]);
     });
 
-    it("catches the mirror up before a subscription's first run, and refuses it with the reason when it cannot", async () => {
+    it("catches the mirror up before a subscription's first run, and refuses it with the reason and a retry hint when it cannot", async () => {
         expect.assertions(3);
 
         const socket = liveSocket();
@@ -446,7 +446,7 @@ describe("shardDO --remote-data", () => {
         const refusal = socket.sent.map((raw) => JSON.parse(raw) as { code?: string; id?: string; type: string }).find((frame) => frame.type === "error");
 
         expect(frames).toStrictEqual([{ shardKey: "tenant-7", type: "replica_bootstrap" }]);
-        expect(refusal).toMatchObject({ code: "REMOTE_DATA_UNAVAILABLE", id: "s1" });
+        expect(refusal).toMatchObject({ code: "REMOTE_DATA_UNAVAILABLE", error: { retryAfterMs: 1000 }, id: "s1" });
         expect(shard.ran).toStrictEqual([]);
     });
 

@@ -8494,8 +8494,12 @@ abstract class ShardDO {
         if (this.remoteData !== undefined && (envelope.type === "subscribe" || envelope.type === "shape_subscribe" || envelope.type === "stream")) {
             const unavailable = await followRemoteData(this.remoteData);
 
+            // With a retry hint, as `refuseLiveQueriesOnce` gives: the query is not registered, so no follow tick
+            // could bring it back once the deployed shard answers again.
             if (unavailable !== undefined) {
-                this.sendSubscriptionError(ws, envelope.id, unavailable.code, unavailable.message);
+                const retryAfterMs = this.remoteData.replica.isDivergent() ? undefined : remoteDataPollIntervalMs(this.env);
+
+                this.sendSubscriptionError(ws, envelope.id, unavailable.code, unavailable.message, undefined, retryAfterMs);
 
                 return;
             }
