@@ -1335,6 +1335,36 @@ export const mailer = () => ${expression};
             await expect(needsResend()).resolves.toBe(expected);
         });
 
+        it.each([
+            ["is not", { dependencies: { "acme-emails": "^1.0.0" } }, "acme-emails/send", false],
+            ["is not", { devDependencies: { "@acme/emails": "catalog:web" } }, "@acme/emails", false],
+            ["is", { dependencies: { "acme-other": "^1.0.0" } }, "acme-emails", true],
+            ["is", { dependencies: { "acme-emails": "workspace:*" } }, "acme-emails", true],
+            ["is", { dependencies: { "acme-emails": "npm:@lunora/mail@*" } }, "acme-emails", true],
+            ["is", { dependencies: { "acme-emails": "github:acme/emails" } }, "acme-emails", true],
+            ["is", { dependencies: { "acme-emails": "acme/emails" } }, "acme-emails", true],
+        ])("%s needed with %j when a module imports %s, which is not installed", async (_label, manifest, specifier, expected) => {
+            expect.assertions(1);
+
+            write("package.json", JSON.stringify(manifest));
+            write("lunora/mail.ts", `import "${specifier}";\n${GUARDED}`);
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it.each([
+            ["is", { "@lunora/mail": "*" }, true],
+            ["is not", {}, false],
+        ])("%s needed when a module imports a path its package does not have, and the package depends on %j", async (_label, dependencies, expected) => {
+            expect.assertions(1);
+
+            write("package.json", JSON.stringify({ dependencies: { "acme-emails": "^1.0.0" } }));
+            write("node_modules/acme-emails/package.json", JSON.stringify({ dependencies, name: "acme-emails" }));
+            write("lunora/mail.ts", `import "acme-emails/generated";\n${GUARDED}`);
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
         it("is needed when an installed package depends on the mail package under an npm alias", async () => {
             expect.assertions(1);
 

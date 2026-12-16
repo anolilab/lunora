@@ -203,23 +203,34 @@ const SECRET_PACKAGE = /^(?:@lunora\/(?:mail|payment)|lunorash)$/u;
 
 const PACKAGE_ROOT = /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/u;
 
+/** The package a bare specifier names: `next` for `next/headers`. */
+const PACKAGE_NAME = /^(?:@[^/]+\/)?[^/]+/u;
+
+/** A version range, tag or catalog entry. Any other form, such as `workspace:*`, `file:`, `npm:` or a git URL, may name the app's own code or rename a package. */
+const REGISTRY_VERSION = /^(?:catalog:.*|[^/:]*)$/u;
+
 interface PackageManifest {
     dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
     name?: string;
     optionalDependencies?: Record<string, string>;
     peerDependencies?: Record<string, string>;
 }
 
-/** A package's own name and its runtime dependencies, or `undefined` when its manifest cannot be read. */
-const readManifest = (packageRoot: string): { dependencies: string[]; name: string } | undefined => {
+const parseManifest = (packageRoot: string): PackageManifest | undefined => {
     try {
-        const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as PackageManifest;
-        const groups = [manifest.dependencies, manifest.optionalDependencies, manifest.peerDependencies];
-
-        return { dependencies: groups.flatMap((group) => Object.keys(group ?? {})), name: manifest.name ?? "" };
+        return JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as PackageManifest;
     } catch {
         return undefined;
     }
+};
+
+/** A package's own name and its runtime dependencies, or `undefined` when its manifest cannot be read. */
+const readManifest = (packageRoot: string): { dependencies: string[]; name: string } | undefined => {
+    const manifest = parseManifest(packageRoot);
+    const groups = [manifest?.dependencies, manifest?.optionalDependencies, manifest?.peerDependencies];
+
+    return manifest && { dependencies: groups.flatMap((group) => Object.keys(group ?? {})), name: manifest.name ?? "" };
 };
 
 /** Where `name` is installed for the package at `packageRoot`. The real path, because pnpm puts a package's dependencies beside it there. */
@@ -272,6 +283,35 @@ const reachesSecretPackage = (installedFile: string, inspected: Set<string>): bo
     return false;
 };
 
+/** The version the nearest `package.json` above `fromFile` that lists `name` asks for. Bundlers take a `devDependencies` entry too. */
+const declaredVersion = (fromFile: string, name: string): string | undefined => {
+    for (let directory = dirname(fromFile); ; directory = dirname(directory)) {
+        const manifest = parseManifest(directory);
+        const version = { ...manifest?.peerDependencies, ...manifest?.optionalDependencies, ...manifest?.devDependencies, ...manifest?.dependencies }[name];
+
+        if (version !== undefined || dirname(directory) === directory) {
+            return version;
+        }
+    }
+};
+
+/**
+ * Whether a bare specifier TypeScript cannot resolve may still lead to a mailer or an adapter. `package.json` tells an alias only the
+ * bundler maps from a package that is not installed: that one cannot be bundled, so it counts for nothing.
+ */
+const isUnresolvedSource = (fromFile: string, specifier: string, inspected: Set<string>): boolean => {
+    const name = PACKAGE_NAME.exec(specifier)?.[0] ?? specifier;
+    const version = declaredVersion(fromFile, name);
+
+    if (version === undefined || !REGISTRY_VERSION.test(version)) {
+        return true;
+    }
+
+    const installed = installedDependency(dirname(fromFile), name);
+
+    return installed !== undefined && (!installed.includes("/node_modules/") || reachesSecretPackage(installed, inspected));
+};
+
 /**
  * Whether a specifier names code {@link resolveBarrel} does not follow and that may build a mailer or a payment adapter: another package of
  * the workspace, an installed package that reaches Lunora's, or a name or path that resolves to nothing, such as an alias only the bundler maps.
@@ -291,7 +331,7 @@ const isUnfollowedSource = (fromFile: string, specifier: string, inspected: Set<
     const resolved = resolveBareSpecifier(specifier, fromFile);
 
     if (resolved === undefined) {
-        return !isBuiltin(specifier) && !PROVIDED_MODULE.test(specifier);
+        return !isBuiltin(specifier) && !PROVIDED_MODULE.test(specifier) && isUnresolvedSource(fromFile, specifier, inspected);
     }
 
     return (

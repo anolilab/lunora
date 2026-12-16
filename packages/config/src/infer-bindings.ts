@@ -947,7 +947,7 @@ const frameworkFiles = (projectRoot: string): string[] => {
 /** The flags an import alone sets too widely, narrowed to what the code and the wrangler config of this run select. */
 const configuredSecretFlags = (
     scanned: Omit<CapabilityScan, "scannedFiles">,
-    roots: ReadonlyArray<string>,
+    roots: Iterable<string>,
     generatedRoot: string,
     options: InferOptions,
 ): Pick<Capabilities, "usesResend" | (typeof PAYMENT_ADAPTERS)[number][0]> => {

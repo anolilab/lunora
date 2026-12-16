@@ -273,7 +273,8 @@ kind of fact:
     `instrumentation` file. A module can lead to code Lunora does not
     read: another package of your workspace, an installed package that depends on `@lunora/mail` or
     `@lunora/payment`, or an import that does not resolve, such as a path alias missing from your
-    `tsconfig.json`. Every such key then stays required.
+    `tsconfig.json`. Every such key then stays required. A registry package your `package.json` lists but that
+    is not installed does not count, so the check also works before an install.
 
     The marker is the whole comment line, names and commas only
     (`# lunora:optional, generate`). Put an explanation on its own comment line: a
