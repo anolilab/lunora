@@ -1989,7 +1989,7 @@ describe("lunora dev", () => {
          * tells a task runner the same thing plus where the running server is,
          * so a multi-worker repo stops restating both in a config that drifts.
          */
-        const runWithManifest = async (destination: string | undefined): Promise<number | undefined> => {
+        const runWithManifest = async (destination: string | undefined, target?: string): Promise<number | undefined> => {
             const result = await runDevCommand({
                 cwd: workdir,
                 ...(destination === undefined ? {} : { emitBindings: destination }),
@@ -2003,6 +2003,7 @@ describe("lunora dev", () => {
                     return { exited: Promise.resolve(0), kill: () => {} };
                 },
                 studio: false,
+                target,
             });
 
             return result.code;
@@ -2080,6 +2081,29 @@ describe("lunora dev", () => {
 
             expect(afterRelease).toStrictEqual(["release binding scan", "start codegen watcher"]);
             expect(JSON.parse(readFileSync(destination, "utf8"))).toHaveProperty("secrets", ["LUNORA_ADMIN_TOKEN", "WEBHOOK_SIGNING_KEY"]);
+        });
+
+        it("lists the secrets of the --target it serves, and not the project's own", async () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                JSON.stringify({ compatibility_date: "2026-01-01", main: "src/index.ts", name: "app", send_email: [{ name: "SEND_EMAIL" }] }),
+                "utf8",
+            );
+            writeFileSync(join(workdir, "lunora.config.ts"), `export default { target: "node" };\n`, "utf8");
+            mkdirSync(join(workdir, "lunora"), { recursive: true });
+            writeFileSync(
+                join(workdir, "lunora", "mail.ts"),
+                'import { createMailerFromEnv } from "@lunora/mail";\nexport const mailer = (env) => createMailerFromEnv(env, { cloudflareSend: () => {} });\n',
+                "utf8",
+            );
+
+            const destination = join(workdir, "dev-manifest.json");
+
+            await runWithManifest(destination, "cloudflare");
+
+            expect((JSON.parse(readFileSync(destination, "utf8")) as { secrets: string[] }).secrets).not.toContain("RESEND_API_KEY");
         });
 
         it("omits the origin on the vite flavor rather than publishing a guess", async () => {

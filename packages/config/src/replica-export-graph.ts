@@ -34,7 +34,7 @@ const parseModule = (modulePath: string): ts.SourceFile => {
         return cached.source;
     }
 
-    const source = ts.createSourceFile(modulePath, readFileSync(modulePath, "utf8"), ts.ScriptTarget.Latest);
+    const source = ts.createSourceFile(modulePath, readFileSync(modulePath, "utf8"), ts.ScriptTarget.Latest, true);
     parsedModules.set(modulePath, { mtimeMs, source });
 
     return source;
@@ -165,6 +165,53 @@ const resolveBarrel = (fromFile: string, specifier: string): string | undefined 
     const indexes = BARREL_SOURCE_EXTENSIONS.map((extension) => join(stem, `index${extension}`));
 
     return [...files, ...indexes].find((candidate) => existsSync(candidate));
+};
+
+/** A path alias, which no package name can be. Not `$`: Svelte's own modules start with it, and its generated tsconfig maps `$lib`. */
+const PATH_ALIAS = /^(?:@\/|[#/~])/u;
+
+/** Files a bundler loads as assets, which import nothing. */
+const ASSET_EXTENSIONS = new Set([
+    "avif",
+    "css",
+    "gif",
+    "html",
+    "ico",
+    "jpeg",
+    "jpg",
+    "json",
+    "less",
+    "md",
+    "png",
+    "sass",
+    "scss",
+    "sql",
+    "svg",
+    "txt",
+    "wasm",
+    "webp",
+    "woff",
+    "woff2",
+]);
+
+/** Lunora's own packages, whose mailers and adapters are known. */
+const LUNORA_PACKAGE = /^(?:@lunora|lunorash)(?:\/|$)/u;
+
+/**
+ * Whether a specifier names app code {@link resolveBarrel} does not follow: another package of the workspace, or a path alias only the
+ * bundler's own config maps. What such a module builds is unknown.
+ */
+const isUnfollowedSource = (fromFile: string, specifier: string): boolean => {
+    // Lunora's own packages and what codegen writes are known, also before either is on disk.
+    if (specifier.startsWith("./") || specifier.startsWith("../") || specifier.includes("/_generated/") || LUNORA_PACKAGE.test(specifier)) {
+        return false;
+    }
+
+    const resolved = resolveBareSpecifier(specifier, fromFile);
+
+    return resolved === undefined
+        ? PATH_ALIAS.test(specifier) && !ASSET_EXTENSIONS.has(specifier.split("?", 1)[0]?.split(".").pop() ?? "")
+        : resolved.isExternalLibraryImport === true && !resolved.resolvedFileName.includes("/node_modules/");
 };
 
 /** Where a binding reads a name from: the module it is imported or re-exported from, and the name it has there. */
@@ -617,7 +664,7 @@ const constructsEventLogClient = (sourceFile: SourceFile): boolean => {
 };
 
 /**
- * The module specifiers a file loads at run time: static imports and re-exports, and an `import()` of a string literal. A type-only
+ * The module specifiers a file loads at run time: static imports and re-exports, and an `import()` or `require()` of a string literal. A type-only
  * declaration compiles away, so it loads nothing.
  */
 const runtimeSpecifiersOf = (source: ts.SourceFile): string[] => {
@@ -628,7 +675,10 @@ const runtimeSpecifiersOf = (source: ts.SourceFile): string[] => {
             specifiers.push(node.moduleSpecifier.text);
         } else if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
             specifiers.push(node.moduleSpecifier.text);
-        } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        } else if (
+            ts.isCallExpression(node) &&
+            (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))
+        ) {
             const [argument] = node.arguments;
 
             if (argument !== undefined && (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument))) {
@@ -649,6 +699,7 @@ export {
     EVENT_LOG_CLIENT,
     EVENT_LOG_PACKAGE,
     forwardsReplicaExport,
+    isUnfollowedSource,
     parseModule,
     resolveBarrel,
     runtimeSpecifiersOf,

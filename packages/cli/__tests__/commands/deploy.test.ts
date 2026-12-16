@@ -266,6 +266,35 @@ describe("lunora deploy", () => {
                 expect(result.code).toBe(0);
             });
 
+            // `send_email` bindings exist only on Cloudflare, so the project's own target would ask for a Resend key here.
+            it("writes the binding manifest for the --target it deploys to", async () => {
+                expect.assertions(2);
+
+                writeFileSync(join(workdir, "wrangler.jsonc"), JSON.stringify({ ...JSON.parse(VALID_WRANGLER), send_email: [{ name: "SEND_EMAIL" }] }), "utf8");
+                writeFileSync(join(workdir, "lunora.config.ts"), `export default { target: "node" };\n`, "utf8");
+                writeFileSync(
+                    join(workdir, "lunora", "mail.ts"),
+                    'import { createMailerFromEnv } from "@lunora/mail";\nconst mailer = (env) => createMailerFromEnv(env, { cloudflareSend: () => {} });\n',
+                    "utf8",
+                );
+
+                const { spawner } = createRecordingSpawner();
+                const { logger } = silentLogger();
+
+                const result = await runDeployCommand({
+                    cwd: workdir,
+                    dryRun: true,
+                    emitBindings: "bindings.json",
+                    logger,
+                    secretLister: noRemoteSecrets,
+                    spawner,
+                    target: "cloudflare",
+                });
+
+                expect(result.code).toBe(0);
+                expect((JSON.parse(readFileSync(join(workdir, "bindings.json"), "utf8")) as { secrets: string[] }).secrets).not.toContain("RESEND_API_KEY");
+            });
+
             // celld refuses the Cloudflare-only keys the reconciler writes (it
             // always adds `observability`), so the deploy must hand celld the
             // projection — and run the `celld` binary itself, never through

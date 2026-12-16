@@ -41,6 +41,13 @@
 import { isDevEnvironment } from "@lunora/auth";
 import { magicLink } from "@lunora/auth/plugins";
 import { createAuthEmails, createMailerFromEnv, negotiateLocale } from "@lunora/mail";
+import { env as workerEnv } from "cloudflare:workers";
+
+/**
+ * The Worker's own bindings. `SEND_EMAIL` is read here rather than off a passed `env`, so `lunora deploy` can tell that
+ * mail goes through the binding and does not ask for `RESEND_API_KEY`.
+ */
+const bindings = workerEnv as unknown as Record<string, unknown>;
 
 /** The env bindings this plugin reads. `MAIL_FROM` is the sender; the rest selects the transport. */
 export interface MagicLinkEnv {
@@ -82,7 +89,7 @@ const sendPluginEmail = async (env: MagicLinkEnv, message: { html?: string; subj
 
     const cloudflareSend = async (from: string, to: string, raw: string): Promise<void> => {
         const { EmailMessage } = await import("cloudflare:email");
-        const binding = fullEnv["SEND_EMAIL"] as { send: (m: InstanceType<typeof EmailMessage>) => Promise<void> };
+        const binding = bindings["SEND_EMAIL"] as { send: (m: InstanceType<typeof EmailMessage>) => Promise<void> };
 
         await binding.send(new EmailMessage(from, to, raw));
     };
@@ -91,7 +98,7 @@ const sendPluginEmail = async (env: MagicLinkEnv, message: { html?: string; subj
     // prefers it over `RESEND_API_KEY` whenever it is supplied, so passing it
     // unconditionally would make a Resend-only deployment (no `SEND_EMAIL`
     // binding) throw inside `cloudflareSend` instead of falling back to Resend.
-    await createMailerFromEnv(fullEnv, fullEnv["SEND_EMAIL"] === undefined ? {} : { cloudflareSend }).send(message);
+    await createMailerFromEnv(fullEnv, bindings["SEND_EMAIL"] === undefined ? {} : { cloudflareSend }).send(message);
 };
 
 /**

@@ -259,11 +259,18 @@ kind of fact:
     - `RESEND_API_KEY` is not asked for when mail goes through a `send_email` binding. That holds when the
       wrangler environment has the binding and every mailer comes from a direct
       `createMailerFromEnv(env, options)` call that passes a `cloudflareSend` function, outright or when
-      `env.SEND_EMAIL` exists, as the `mail` and `auth` registry items write it. `createMailer`,
-      `createResendTransport`, options built elsewhere, or `RESEND_API_KEY` named in code or a string keep it.
+      `env.SEND_EMAIL` exists, as the `mail` and `auth` registry items write it. That condition counts only on the
+      `env` imported from `cloudflare:workers`: a helper's `env` parameter may hold anything, so the key stays
+      required. `createMailer`, `createResendTransport`, options built elsewhere, or `RESEND_API_KEY` named in code
+      or a string keep it too. If your app never uses Resend, as with an `auth` item copied before it read
+      `SEND_EMAIL` from the imported `env`, mark the key `lunora:optional`.
     - A payment provider's keys are not asked for when its adapter (`@lunora/payment/stripe`, …) is imported but
       never used. An adapter built only on a runtime condition may still be needed, so its keys stay required:
       mark them `lunora:optional` while billing is off.
+
+    Both follow the app's imports out of `lunora/` and `src/`. A module that imports another package of your
+    workspace, or a path alias your `tsconfig.json` does not map, leads to code Lunora does not read, so every
+    such key stays required.
 
     The marker is the whole comment line, names and commas only
     (`# lunora:optional, generate`). Put an explanation on its own comment line: a

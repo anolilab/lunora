@@ -58,12 +58,18 @@ interface EmittedBindingManifest extends BindingManifest {
     secrets: ReadonlyArray<string>;
 }
 
+/** What the Worker deploys as: its wrangler environment (the top level when absent) and its target (the project's own when absent). */
+interface ManifestScope {
+    environment?: string;
+    target?: string;
+}
+
 /**
- * The declared names the deploy gate requires for `environment` (not the ones only a local `.dev.vars` adds), so the manifest and the
+ * The declared names the deploy gate requires for `scope` (not the ones only a local `.dev.vars` adds), so the manifest and the
  * gate agree on what a Worker needs. The environment is the one wrangler deploys: its `secrets.required` and `vars` are the ones read.
  */
-const requiredSecretNames = async (projectRoot: string, environment: string | undefined): Promise<string[]> => {
-    const { fromApp, fromPackages, suppliedByVars } = await resolveRequiredSecretKeys(projectRoot, { environment, strict: true });
+const requiredSecretNames = async (projectRoot: string, scope: ManifestScope): Promise<string[]> => {
+    const { fromApp, fromPackages, suppliedByVars } = await resolveRequiredSecretKeys(projectRoot, { ...scope, strict: true });
 
     return [...new Set([...fromPackages, ...fromApp])].filter((key) => !suppliedByVars.has(key)).toSorted((a, b) => a.localeCompare(b));
 };
@@ -75,9 +81,9 @@ type ManifestSecrets = { error: string } | { secrets: string[] };
  * Worked out apart from writing the file for a caller that has to scan before it releases the scan, and writes later.
  * The default write `lunora dev` makes unasked skips on an error, so a project it cannot scan never stops the dev server.
  */
-const resolveManifestSecrets = async (projectRoot: string, environment?: string): Promise<ManifestSecrets> => {
+const resolveManifestSecrets = async (projectRoot: string, scope: ManifestScope = {}): Promise<ManifestSecrets> => {
     try {
-        return { secrets: await requiredSecretNames(projectRoot, environment) };
+        return { secrets: await requiredSecretNames(projectRoot, scope) };
     } catch (error) {
         return { error: `could not work out which secrets the app needs: ${error instanceof Error ? error.message : String(error)}` };
     }
@@ -109,7 +115,7 @@ const deriveWranglerManifest = (projectRoot: string): { error?: string; manifest
 const deriveBindingManifest = async (
     projectRoot: string,
     known?: ManifestSecrets,
-    environment?: string,
+    scope: ManifestScope = {},
 ): Promise<{ error?: string; manifest?: EmittedBindingManifest }> => {
     const { error, manifest } = deriveWranglerManifest(projectRoot);
 
@@ -117,7 +123,7 @@ const deriveBindingManifest = async (
         return { error };
     }
 
-    const resolved = known ?? (await resolveManifestSecrets(projectRoot, environment));
+    const resolved = known ?? (await resolveManifestSecrets(projectRoot, scope));
 
     return "error" in resolved ? { error: resolved.error } : { manifest: { ...manifest, secrets: resolved.secrets } };
 };
@@ -145,19 +151,22 @@ const writeBindingManifestFile = async (options: {
 
     /** The secret names, when the caller worked them out ahead of the write. Otherwise they are worked out here. */
     secrets?: ManifestSecrets;
+
+    /** The deploy target of the run, when a `--target` flag overrides the project's own. */
+    target?: string;
 }): Promise<{ error?: string }> => {
-    const { destination, dev, environment, logger, projectRoot, quiet = false, secrets } = options;
-    const derived = await deriveBindingManifest(projectRoot, secrets, environment);
+    const { destination, dev, environment, logger, projectRoot, quiet = false, secrets, target } = options;
+    const derived = await deriveBindingManifest(projectRoot, secrets, { environment, target });
 
     if (derived.manifest === undefined) {
         return { error: derived.error };
     }
 
     const manifest: EmittedBindingManifest = { ...derived.manifest, ...(dev === undefined ? {} : { dev }) };
-    const target = isAbsolute(destination) ? destination : resolve(projectRoot, destination);
+    const path = isAbsolute(destination) ? destination : resolve(projectRoot, destination);
 
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, `${JSON.stringify(manifest, undefined, 2)}\n`, "utf8");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `${JSON.stringify(manifest, undefined, 2)}\n`, "utf8");
 
     if (manifest.malformed.length > 0) {
         logger.warn(
@@ -170,7 +179,7 @@ const writeBindingManifestFile = async (options: {
         return {};
     }
 
-    logger.success(`binding manifest written to ${target} (${manifest.bindings.length.toString()} bindings, ${manifest.crons.length.toString()} crons)`);
+    logger.success(`binding manifest written to ${path} (${manifest.bindings.length.toString()} bindings, ${manifest.crons.length.toString()} crons)`);
 
     // Not an error: the manifest is still usable. But a consumer acting on it
     // would silently under-provision, so say which section was not carried

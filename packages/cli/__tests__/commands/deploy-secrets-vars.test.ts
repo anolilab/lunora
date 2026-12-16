@@ -457,7 +457,7 @@ describe("secrets gate and the app's own declarations", () => {
         mkdirSync(join(root, "lunora"), { recursive: true });
         writeFileSync(
             join(root, "lunora", "mail.ts"),
-            'import { createMailerFromEnv } from "@lunora/mail";\nexport const mailer = (env) => createMailerFromEnv(env, env.SEND_EMAIL ? { cloudflareSend: () => {} } : {});\n',
+            'import { env } from "cloudflare:workers";\nimport { createMailerFromEnv } from "@lunora/mail";\nexport const mailer = () => createMailerFromEnv(env, env.SEND_EMAIL ? { cloudflareSend: () => {} } : {});\n',
             "utf8",
         );
         writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ env: { production: { send_email: [{ name: "SEND_EMAIL" }] } }, name: "app" }), "utf8");

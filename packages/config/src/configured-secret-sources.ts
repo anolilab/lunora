@@ -5,11 +5,9 @@
  * but never used selects no provider. A wrong answer here drops a key the app needs, so each function names what it could establish from
  * the syntax tree and treats every other shape as needing the key.
  */
-import { readFileSync } from "node:fs";
-
 import { ts } from "ts-morph";
 
-import { checkerOf, constInitializer, declarationOf, envReadName, ESCAPED_CHARACTER, isEnvRoot, memberKey, mentions, unwrap, wrapped } from "./auth-env-keys";
+import { checkerOf, constInitializer, declarationOf, ESCAPED_CHARACTER, isEnvRoot, MAX_DEPTH, memberKey, mentions, unwrap, wrapped } from "./auth-env-keys";
 
 const MAIL_PACKAGE = "@lunora/mail";
 const RESEND_KEY_MENTION = /\bRESEND_API_KEY\b/u;
@@ -56,16 +54,23 @@ const packageUse = (file: ts.SourceFile, specifier: string): PackageUse => {
     return use;
 };
 
-/** Every use of an imported name as a value. By spelling, not scope: a shadowed name only adds a use, which can keep a key and never drop one. */
-const valueUses = (file: ts.SourceFile, binding: ts.ImportSpecifier): ts.Identifier[] => {
+/** Every use of an imported name as a value. One whose declaration is not certain counts: that can keep a key and never drop one. */
+const valueUses = (checker: ts.TypeChecker, file: ts.SourceFile, binding: ts.ImportSpecifier): ts.Identifier[] => {
     const uses: ts.Identifier[] = [];
+
+    const refersToBinding = (name: ts.Identifier): boolean => {
+        const declaration = declarationOf(checker, name);
+
+        return declaration === undefined ? !(ts.isPropertyAccessExpression(name.parent) && name.parent.name === name) : declaration === binding;
+    };
 
     const visit = (node: ts.Node): void => {
         if (
             ts.isIdentifier(node) &&
             node.text === binding.name.text &&
             !ts.isImportSpecifier(node.parent) &&
-            ts.findAncestor(node, ts.isTypeNode) === undefined
+            ts.findAncestor(node, ts.isTypeNode) === undefined &&
+            refersToBinding(node)
         ) {
             uses.push(node);
         }
@@ -78,20 +83,15 @@ const valueUses = (file: ts.SourceFile, binding: ts.ImportSpecifier): ts.Identif
     return uses;
 };
 
-const parse = (path: string, code: string): ts.SourceFile => ts.createSourceFile(path, code, ts.ScriptTarget.Latest, true);
-
 /** Whether the app may build a provider with the adapter it imports. Only an import that every file leaves unused says no. */
-const usesAdapter = (files: Iterable<string>, specifier: string): boolean => {
+const usesAdapter = (files: Iterable<ts.SourceFile>, specifier: string): boolean => {
     let importedUnused = false;
 
-    for (const path of files) {
-        const code = readFileSync(path, "utf8");
-
-        if (code.includes(specifier) || ESCAPED_CHARACTER.test(code)) {
-            const file = parse(path, code);
+    for (const file of files) {
+        if (file.text.includes(specifier) || ESCAPED_CHARACTER.test(file.text)) {
             const { named, opaque } = packageUse(file, specifier);
 
-            if (opaque || named.some((binding) => valueUses(file, binding).length > 0)) {
+            if (opaque || named.some((binding) => valueUses(checkerOf(file), file, binding).length > 0)) {
                 return true;
             }
 
@@ -108,21 +108,37 @@ interface BindingGuard {
     whenBound: boolean;
 }
 
-const isUndefined = (expression: ts.Expression): boolean => ts.isIdentifier(expression) && expression.text === "undefined";
+/** Whether an expression is the built-in `undefined`, not a parameter or variable under that name. */
+const isUndefined = (checker: ts.TypeChecker, expression: ts.Expression): boolean =>
+    ts.isIdentifier(expression) && expression.text === "undefined" && (checker.getSymbolAtLocation(expression)?.declarations ?? []).length === 0;
 
-/** The `env` name an expression reads, also through a `const` under another name: the auth scaffold casts `env` to `fullEnv` to index it. */
-const bindingName = (checker: ts.TypeChecker, expression: ts.Expression): string | undefined => {
-    const direct = envReadName(checker, expression);
-    const read = unwrap(expression);
+/**
+ * Whether an expression is the `env` imported from `cloudflare:workers`, also through a `const` under another name. Only that object is sure to
+ * carry the configured bindings: a parameter named `env` holds whatever its caller passed, and `process.env` holds no binding objects.
+ */
+const isImportedEnv = (checker: ts.TypeChecker, expression: ts.Expression, depth = 0): boolean => {
+    const name = unwrap(expression);
 
-    if (direct !== undefined || !(ts.isPropertyAccessExpression(read) || ts.isElementAccessExpression(read))) {
-        return direct;
+    if (!ts.isIdentifier(name) || depth >= MAX_DEPTH) {
+        return false;
     }
 
-    const base = unwrap(read.expression);
-    const initializer = ts.isIdentifier(base) ? constInitializer(checker, base) : undefined;
+    const declaration = declarationOf(checker, name);
 
-    if (initializer === undefined || !isEnvRoot(checker, initializer)) {
+    if (declaration !== undefined && ts.isImportSpecifier(declaration)) {
+        return isEnvRoot(checker, name);
+    }
+
+    const initializer = constInitializer(checker, name);
+
+    return initializer !== undefined && isImportedEnv(checker, initializer, depth + 1);
+};
+
+/** The binding an expression reads off the imported `env`. */
+const bindingName = (checker: ts.TypeChecker, expression: ts.Expression): string | undefined => {
+    const read = unwrap(expression);
+
+    if (!(ts.isPropertyAccessExpression(read) || ts.isElementAccessExpression(read)) || !isImportedEnv(checker, read.expression)) {
         return undefined;
     }
 
@@ -151,7 +167,7 @@ const bindingGuard = (checker: ts.TypeChecker, condition: ts.Expression): Bindin
     const { kind } = test.operatorToken;
     const equal = kind === ts.SyntaxKind.EqualsEqualsEqualsToken || kind === ts.SyntaxKind.EqualsEqualsToken;
     const unequal = kind === ts.SyntaxKind.ExclamationEqualsEqualsToken || kind === ts.SyntaxKind.ExclamationEqualsToken;
-    const name = (equal || unequal) && isUndefined(unwrap(test.right)) ? bindingName(checker, test.left) : undefined;
+    const name = (equal || unequal) && isUndefined(checker, unwrap(test.right)) ? bindingName(checker, test.left) : undefined;
 
     return name === undefined ? undefined : { name, whenBound: unequal };
 };
@@ -255,14 +271,13 @@ const mailerBindings = (checker: ts.TypeChecker, use: ts.Identifier): string[] |
 };
 
 /** The bindings one file's mailers need to never reach for Resend, and whether it builds a mailer; `undefined` when any of it cannot be read. */
-const fileMailBindings = (path: string): { bindings: string[]; builds: boolean } | undefined => {
-    const code = readFileSync(path, "utf8");
+const fileMailBindings = (file: ts.SourceFile): { bindings: string[]; builds: boolean } | undefined => {
+    const { text } = file;
 
-    if (!code.includes(MAIL_PACKAGE) && !RESEND_KEY_MENTION.test(code) && !ESCAPED_CHARACTER.test(code)) {
+    if (!text.includes(MAIL_PACKAGE) && !RESEND_KEY_MENTION.test(text) && !ESCAPED_CHARACTER.test(text)) {
         return { bindings: [], builds: false };
     }
 
-    const file = parse(path, code);
     const { named, opaque } = packageUse(file, MAIL_PACKAGE);
 
     if (opaque || mentions(file, RESEND_KEY_MENTION)) {
@@ -279,7 +294,7 @@ const fileMailBindings = (path: string): { bindings: string[]; builds: boolean }
     const checker = checkerOf(file);
     const mailers = named
         .filter((binding) => exportedName(binding) === "createMailerFromEnv")
-        .flatMap((binding) => valueUses(file, binding))
+        .flatMap((binding) => valueUses(checker, file, binding))
         .map((use) => mailerBindings(checker, use));
 
     return mailers.includes(undefined) ? undefined : { bindings: mailers.flatMap((bindings) => bindings ?? []), builds: mailers.length > 0 };
@@ -291,12 +306,12 @@ const fileMailBindings = (path: string): { bindings: string[]; builds: boolean }
  * `cloudflareSend` function, outright or on the condition that a binding exists (the scaffolds' form). No mailer at all is not
  * evidence either: the app imports the package, so one is built somewhere this does not see.
  */
-const mailDeliveryBindings = (files: Iterable<string>): ReadonlySet<string> | undefined => {
+const mailDeliveryBindings = (files: Iterable<ts.SourceFile>): ReadonlySet<string> | undefined => {
     const bindings = new Set<string>();
     let builds = false;
 
-    for (const path of files) {
-        const use = fileMailBindings(path);
+    for (const file of files) {
+        const use = fileMailBindings(file);
 
         if (use === undefined) {
             return undefined;

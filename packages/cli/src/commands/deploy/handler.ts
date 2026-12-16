@@ -1976,6 +1976,7 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
                 environment: options.env,
                 logger,
                 projectRoot: options.cwd ?? process.cwd(),
+                target: options.target,
             });
 
             if (error !== undefined) {

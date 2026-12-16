@@ -42,7 +42,7 @@ import {
 } from "@lunora/codegen";
 // `worker-entry.ts` lexes the entry's exports; the lexer's wasm must be initialised first.
 import { init as initLexer } from "es-module-lexer";
-import type { SourceFile } from "ts-morph";
+import type { SourceFile, ts } from "ts-morph";
 import { Project } from "ts-morph";
 
 import { AUTHORIZATION_SERVER_PREFIX, DEFAULT_AUTH_BASE_PATH, PROTECTED_RESOURCE_PREFIX } from "../../../shared/auth-base-path";
@@ -69,6 +69,7 @@ import {
     EVENT_LOG_CLIENT,
     EVENT_LOG_PACKAGE,
     forwardsReplicaExport,
+    isUnfollowedSource,
     parseModule,
     resolveBarrel,
     runtimeSpecifiersOf,
@@ -859,14 +860,13 @@ const hostsShardRegistry = (durableObjects: ReadonlyArray<DurableObjectSpec>, ge
     (isMergedProject(generatedDirectory) && existsSync(join(generatedDirectory, "shardRegistry.ts")));
 
 /**
- * The worker entry and the modules it reaches through local imports that {@link scanCapabilities} did not read. The entry can sit outside
- * the scanned directories (a root-level `worker.ts`), and so can the modules it imports, and code there needs its secrets all the same. A
- * scanned module is a leaf. Generated modules are leaves too, since codegen writes neither a client construction nor a mailer. Imports are
- * read from the TypeScript parse of each module. Lazy, so a caller that has its answer reads no further.
+ * The modules `roots` reach through local imports, themselves included. A module in `leaves` is not entered, and neither is a generated
+ * one, since codegen writes neither a client construction nor a mailer. Imports are read from the TypeScript parse of each module. Lazy, so a
+ * caller that has its answer reads no further.
  */
 // eslint-disable-next-line func-style -- a generator has no arrow form
-function* entryModules(entryPath: string, scannedFiles: ReadonlySet<string>, generatedRoot: string): Generator<{ code: string; file: string }> {
-    const pending = [entryPath];
+function* reachableModules(roots: Iterable<string>, leaves: ReadonlySet<string>, generatedRoot: string): Generator<ts.SourceFile> {
+    const pending = [...roots];
     const visited = new Set<string>();
 
     for (let file = pending.pop(); file !== undefined; file = pending.pop()) {
@@ -878,12 +878,12 @@ function* entryModules(entryPath: string, scannedFiles: ReadonlySet<string>, gen
 
         const source = parseModule(file);
 
-        yield { code: source.text, file };
+        yield source;
 
         for (const specifier of runtimeSpecifiersOf(source)) {
             const target = resolveBarrel(file, specifier);
 
-            if (target !== undefined && !scannedFiles.has(target) && !isWithinDirectory(target, generatedRoot)) {
+            if (target !== undefined && !leaves.has(target) && !isWithinDirectory(target, generatedRoot)) {
                 pending.push(target);
             }
         }
@@ -891,16 +891,16 @@ function* entryModules(entryPath: string, scannedFiles: ReadonlySet<string>, gen
 }
 
 /**
- * Whether the worker entry constructs `EventLogDOClient`, in its own file or in a module {@link entryModules} reaches: construction needs
- * the secret wherever it is. A file only reaches the ts-morph parse when its text names the client or a capability package.
+ * Whether the worker entry constructs `EventLogDOClient`, in its own file or in a module it reaches that {@link scanCapabilities} did not read:
+ * construction needs the secret wherever it is. A file only reaches the ts-morph parse when its text names the client or a capability package.
  */
-const entryConstructsEventLogClient = (modules: Iterable<{ code: string; file: string }>): boolean => {
+const entryConstructsEventLogClient = (modules: Iterable<ts.SourceFile>): boolean => {
     const project = new Project({ compilerOptions: { allowJs: true }, skipAddingFilesFromTsConfig: true });
 
-    for (const { code, file } of modules) {
+    for (const { fileName, text } of modules) {
         if (
-            (CAPABILITY_PACKAGE_PATTERN.test(code) || code.includes(EVENT_LOG_CLIENT)) &&
-            constructsEventLogClient(project.createSourceFile(file, code, { overwrite: true }))
+            (CAPABILITY_PACKAGE_PATTERN.test(text) || text.includes(EVENT_LOG_CLIENT)) &&
+            constructsEventLogClient(project.createSourceFile(fileName, text, { overwrite: true }))
         ) {
             return true;
         }
@@ -909,22 +909,31 @@ const entryConstructsEventLogClient = (modules: Iterable<{ code: string; file: s
     return false;
 };
 
+/** Every module of the app the Worker may load, or `undefined` when one of them imports app code this cannot follow. */
+const workerModules = (roots: Iterable<string>, generatedRoot: string): ts.SourceFile[] | undefined => {
+    const modules = [...reachableModules(roots, new Set(), generatedRoot)];
+
+    return modules.some((source) => runtimeSpecifiersOf(source).some((specifier) => isUnfollowedSource(source.fileName, specifier))) ? undefined : modules;
+};
+
 /** The flags an import alone sets too widely, narrowed to what the code and the wrangler config of this run select. */
 const configuredSecretFlags = (
     scanned: Omit<CapabilityScan, "scannedFiles">,
-    files: ReadonlySet<string>,
+    roots: Iterable<string>,
+    generatedRoot: string,
     options: InferOptions,
 ): Pick<Capabilities, "usesResend" | (typeof PAYMENT_ADAPTERS)[number][0]> => {
     // Only Cloudflare has `send_email` bindings: on any other host a mailer falls back to Resend whatever the config lists.
     const onCloudflare = (options.target ?? readProjectTarget(options.projectRoot) ?? DEFAULT_TARGET) === "cloudflare";
     const configured = scanned.usesMail && onCloudflare ? readSendEmailBindings(options.projectRoot, options.environment) : new Set<string>();
-    const needed = configured.size > 0 ? mailDeliveryBindings(files) : undefined;
+    // Walked only for an app with a key to drop.
+    const modules = configured.size > 0 || PAYMENT_ADAPTERS.some(([flag]) => scanned[flag]) ? workerModules(roots, generatedRoot) : undefined;
+    const needed = configured.size > 0 && modules !== undefined ? mailDeliveryBindings(modules) : undefined;
 
     return {
-        ...(Object.fromEntries(PAYMENT_ADAPTERS.map(([flag, source]) => [flag, scanned[flag] && usesAdapter(files, source)])) as Pick<
-            Capabilities,
-            (typeof PAYMENT_ADAPTERS)[number][0]
-        >),
+        ...(Object.fromEntries(
+            PAYMENT_ADAPTERS.map(([flag, source]) => [flag, scanned[flag] && (modules === undefined || usesAdapter(modules, source))]),
+        ) as Pick<Capabilities, (typeof PAYMENT_ADAPTERS)[number][0]>),
         usesResend: scanned.usesMail && !(needed !== undefined && [...needed].every((name) => configured.has(name))),
     };
 };
@@ -1008,13 +1017,10 @@ const inferBindings = (options: InferOptions): InferredBindings => {
     const schema: SchemaFacts = { ...discoveredSchema, needsD1: scannedCapabilities.needsD1 || discoveredSchema.needsD1 };
     const { agents, containers, workflows } = detectGeneratedClassExports(options.projectRoot, schemaDirectory, entry, options.cache);
     const generatedRoot = join(options.projectRoot, schemaDirectory, GENERATED_DIRECTORY);
-    const outsideScan = (): Iterable<{ code: string; file: string }> =>
-        entry.composed || entry.path === undefined ? [] : entryModules(entry.path, scannedFiles, generatedRoot);
-    const namesSecretSource = scannedCapabilities.usesMail || PAYMENT_ADAPTERS.some(([flag]) => scannedCapabilities[flag]);
-    const secretFiles = namesSecretSource ? new Set([...scannedFiles, ...Array.from(outsideScan(), ({ file }) => file)]) : scannedFiles;
+    const entryRoots = entry.composed || entry.path === undefined ? [] : [entry.path];
     const capabilities = {
         ...scannedCapabilities,
-        ...configuredSecretFlags(scannedCapabilities, secretFiles, options),
+        ...configuredSecretFlags(scannedCapabilities, [...scannedFiles, ...entryRoots], generatedRoot, options),
         // An agent calls Workers AI through `env.AI` (a `@cf/...` model, voice, memory
         // extraction) without the app importing `@lunora/ai` or reading `ctx.ai`, so a
         // declared agent needs the binding on its own.
@@ -1032,7 +1038,7 @@ const inferBindings = (options: InferOptions): InferredBindings => {
 
     const hostsRegistry = hostsShardRegistry(durableObjects, generatedRoot);
     const hostsLog = hostsEventLog(entry);
-    const entryUsesClient = entryConstructsEventLogClient(outsideScan());
+    const entryUsesClient = entryConstructsEventLogClient(reachableModules(entryRoots, scannedFiles, generatedRoot));
 
     const signals = describeSignals(durableObjects, schema, capabilities, containers, workflows, agents);
 

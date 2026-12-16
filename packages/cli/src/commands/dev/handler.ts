@@ -810,7 +810,7 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
 
         // The manifest's list of secrets is one more scan, and one made after the release below would keep its parse in this process
         // beside the watcher's. The manifest itself is written later, since the watcher's first pass is what finishes the config it describes.
-        const secrets = await resolveManifestSecrets(cwd);
+        const secrets = await resolveManifestSecrets(cwd, { target });
 
         // Binding inference is done for this session (provisioning and the scaffold above), and its parse is gigabytes on a
         // large backend: kept, it shares this process with the watcher's codegen program and the two exceed the default heap.
