@@ -391,6 +391,30 @@ describe("studio connections", () => {
         await expect(activeName()).resolves.toBe("alpha.example");
     });
 
+    it("takes the choice of the path it is moved to, and leaves the old path's choice alone", async () => {
+        expect.assertions(3);
+
+        deployments({});
+
+        const { rerender } = render(<StudioApp adminToken="injected" basePath="/one" baseUrl={ALPHA} />);
+
+        await addFromHeader({ name: "beta", token: "token-b", url: BETA });
+
+        await expect(activeName()).resolves.toBe("beta");
+
+        rerender(<StudioApp adminToken="injected" basePath="/two" baseUrl={ALPHA} />);
+
+        await waitFor(() => {
+            expect(screen.getByTestId("dash-connection").textContent).toBe("alpha.example");
+        });
+
+        rerender(<StudioApp adminToken="injected" basePath="/one" baseUrl={ALPHA} />);
+
+        await waitFor(() => {
+            expect(screen.getByTestId("dash-connection").textContent).toBe("beta");
+        });
+    });
+
     it("never writes a token the page injected to storage, and offers no way to forget it", async () => {
         expect.assertions(3);
 

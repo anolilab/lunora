@@ -68,6 +68,28 @@ describe("studioApp", () => {
     });
 });
 
+describe("studioApp — injected client", () => {
+    it("starts over when the host injects another client, whose call log is its own", async () => {
+        expect.assertions(2);
+
+        const query = (): unknown => {
+            return { columns: [], rows: [], total: 0 };
+        };
+        const first = createMockClient({ query }).asClient;
+        const second = createMockClient({ query }).asClient;
+        const { rerender } = render(<StudioApp client={first} />);
+        const shell = await screen.findByTestId("lunora-studio-app");
+
+        rerender(<StudioApp client={first} rulesInstalled />);
+
+        expect(screen.getByTestId("lunora-studio-app")).toBe(shell);
+
+        rerender(<StudioApp client={second} />);
+
+        expect(screen.getByTestId("lunora-studio-app")).not.toBe(shell);
+    });
+});
+
 describe("studioApp — studio prop forwarding", () => {
     afterEach(() => {
         sessionStorage.clear();

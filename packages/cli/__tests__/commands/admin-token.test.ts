@@ -124,6 +124,24 @@ describe("lunora admin-token", () => {
         expect(lines).not.toContain("info undefined");
     });
 
+    it("revokes nothing when the create answer does not say which token it made", async () => {
+        expect.assertions(3);
+
+        const calls: Call[] = [];
+        const { logger } = capturingLogger();
+        const result = await runAdminTokenCommand({
+            ...BASE,
+            fetchImpl: answering({ name: "ci" }, 201, calls),
+            logger,
+            name: "ci",
+            subcommand: "create",
+        });
+
+        expect(result.code).toBe(EXIT_CODE.FAILURE);
+        expect(calls.map((call) => call.method)).toStrictEqual(["POST"]);
+        expect(result.error).toContain("lunora admin-token revoke ci");
+    });
+
     it("marks a listed token whose row outlived its revocation", async () => {
         expect.assertions(2);
 

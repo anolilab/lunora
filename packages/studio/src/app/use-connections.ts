@@ -1,7 +1,7 @@
 import { LunoraError } from "@lunora/errors";
 import { useState } from "react";
 
-import type { Connection, ConnectionChoice, StudioConnection } from "../lib/connections";
+import type { Connection, StudioConnection } from "../lib/connections";
 import {
     forgetConnection,
     hostUrl,
@@ -88,12 +88,17 @@ const leaveDeployment = (left: Connection | undefined): void => {
 };
 
 const useConnections = (options: UseConnectionsOptions): ConnectionControls => {
+    const { basePath } = options;
     const fixed = options.connections !== undefined;
     const defaultUrl = parseWorkerUrl(hostUrl(options.baseUrl));
     const [own, setOwn] = useState<Connection[]>(() => (fixed ? [] : loadSavedConnections()));
     // `undefined` until the operator picks: then the page's default applies. An empty `id` is the state after
     // forgetting the active connection, which must ask rather than fall back to another deployment.
-    const [choice, setChoice] = useState<ConnectionChoice | undefined>(() => loadChoice(options.basePath));
+    const [chosen, setChosen] = useState(() => {
+        return { basePath, choice: loadChoice(basePath) };
+    });
+    // A studio moved to another path takes that path's choice, not the one made at the old path.
+    const { choice } = chosen.basePath === basePath ? chosen : { choice: loadChoice(basePath) };
 
     const hosts = hostConnections(options);
     const list = [...hosts, ...own];
@@ -103,8 +108,8 @@ const useConnections = (options: UseConnectionsOptions): ConnectionControls => {
 
     const choose = (id: string | undefined): void => {
         leaveDeployment(active);
-        saveChoice({ id }, options.basePath);
-        setChoice({ id });
+        saveChoice({ id }, basePath);
+        setChosen({ basePath, choice: { id } });
     };
 
     const add = (draft: ConnectionDraft): ConnectionProblem | undefined => {

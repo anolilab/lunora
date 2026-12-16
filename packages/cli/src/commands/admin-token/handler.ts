@@ -188,6 +188,11 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 const withdraw = async (send: Send, name: string, createdAt: unknown): Promise<string> => {
     const byHand = `it may still be live; revoke it with \`lunora admin-token revoke ${name}\``;
 
+    // Without it the revoke would go by name alone, and the name may belong to someone else's token by now.
+    if (typeof createdAt !== "number") {
+        return `the worker did not identify the new token, so nothing was revoked. If \`lunora admin-token list\` shows "${name}" from this run, ${byHand}`;
+    }
+
     try {
         const answer = await send("DELETE", revokeQuery(name, createdAt));
 

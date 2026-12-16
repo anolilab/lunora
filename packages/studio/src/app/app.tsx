@@ -151,6 +151,22 @@ interface ConnectedStudioProps extends Omit<StudioShellProps, "client" | "connec
     readonly connections: ConnectionControls;
 }
 
+const clientKeys = new WeakMap<object, number>();
+let lastClientKey = 0;
+
+/** A React key per injected client: another client is another call log, and an error kept from the old one would point into the new. */
+const clientKeyOf = (client: object): number => {
+    let key = clientKeys.get(client);
+
+    if (key === undefined) {
+        lastClientKey += 1;
+        key = lastClientKey;
+        clientKeys.set(client, key);
+    }
+
+    return key;
+};
+
 /**
  * The studio against one connection. Mounted with the connection as its `key`, so a switch
  * unmounts everything that belongs to the deployment being left: panels and their state, the
@@ -263,7 +279,16 @@ const StudioApp = ({
     if (suppliedClient !== undefined) {
         // The caller owns this client, its credentials and its lifetime (the documented contract), so there
         // is nothing to gate on, switch or close here.
-        page = <StudioShell basePath={basePath} client={suppliedClient} i18n={i18n} rulesInstalled={rulesInstalled} studio={studio} />;
+        page = (
+            <StudioShell
+                basePath={basePath}
+                client={suppliedClient}
+                i18n={i18n}
+                key={clientKeyOf(suppliedClient)}
+                rulesInstalled={rulesInstalled}
+                studio={studio}
+            />
+        );
     } else if (connections.active === undefined) {
         // Every studio page sits behind a connection; without one there is only the gate.
         page = (
