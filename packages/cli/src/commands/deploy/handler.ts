@@ -67,7 +67,7 @@ import snapshotWranglerConfig from "../../util/wrangler-snapshot";
 import { validateWrangler } from "../../util/wrangler-validator";
 import { clientBuildRefusal, clientBuildRuns, pluginBuildRuns, runClientBuild } from "../build/framework-build";
 import type { ExportTarget } from "../data-transfer/export-rows";
-import accountPreflightError from "./account-preflight";
+import { accountPreflightError } from "./account-preflight";
 import type { PreDeployCommand } from "./checks";
 import { checkD1Placeholder, resolveComposedWorkerEntry, runOpenShardGate, runPreDeployChecks, validateMigrateDeployPreflight } from "./checks";
 import applySuppliedD1Ids from "./d1-ids";
@@ -569,8 +569,8 @@ const serviceDeploySkipReason = (options: DeployCommandOptions): string | undefi
 };
 
 /**
- * The Wrangler entrypoints of the app's own services this run publishes, for the open-shard gate to read; none when it publishes no services.
- * The companion is left out: it is generated, has no app code for the gate to read, and is written by codegen, which runs after this gate.
+ * The wrangler configs of the app's own services this run publishes, for the checks that run before any build; none when it publishes no
+ * services. The companion is left out: it is generated, has no app code to read, and is written by codegen, which runs after these checks.
  */
 const gateServicePaths = (cwd: string, options: DeployCommandOptions): string[] =>
     serviceDeploySkipReason(options) === undefined ? readServiceBindings(cwd).services.map((service) => service.wranglerPath) : [];
@@ -1961,7 +1961,7 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
         return { code: preflight.code ?? EXIT_CODE.USAGE, descriptor: undefined, error: preflight.error, validation: preflight.validation };
     }
 
-    const accountError = await accountPreflightError(options, projectRoot, preflight.target);
+    const accountError = await accountPreflightError(options, projectRoot, preflight.target, gateServicePaths(projectRoot, options));
 
     if (accountError !== undefined) {
         return { code: EXIT_CODE.FAILURE, descriptor: undefined, error: accountError, validation: NO_VALIDATION };

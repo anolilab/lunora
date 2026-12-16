@@ -398,7 +398,8 @@ A Cloudflare account that has never run a Worker needs a few things before the f
   (`code: 10063`), even when the app sets `workers_dev: false` and uses a custom
   domain. `lunora deploy` (also with `--dry-run`) and `lunora doctor` check for it when
   `CLOUDFLARE_API_TOKEN` and an account id are set, and say so when they could not
-  check. Register one under a name you choose:
+  check. It is the only item on this list a dry run checks; the dry run names the others
+  that apply to your config. Register one under a name you choose:
 
     ```bash
     curl -X PUT "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \

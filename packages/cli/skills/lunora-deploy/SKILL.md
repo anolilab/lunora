@@ -17,8 +17,10 @@ First deploy to a new Cloudflare account: check the prerequisites first
 (workers.dev subdomain, R2 enabled, token rights, sending domain) at
 https://lunora.sh/docs/deployment#first-deploy-to-a-new-account. A missing
 workers.dev subdomain stops `lunora deploy` (dry runs too) and fails `lunora doctor`,
-even with `workers_dev` off. The registered name is public: ask the user for it, never
-derive it from the account name or an email address.
+even with `workers_dev` off; the accounts of deployed services are checked too. A dry run
+checks none of the other prerequisites and logs which ones it skipped. The registered
+name is public: ask the user for it, never derive it from the account name or an email
+address.
 
 ## What `lunora deploy` does
 
@@ -60,9 +62,10 @@ In order, stopping at the first failure:
    `lunora.config` deploy first (`--skip-services` to skip), then the app.
 9. **After a successful deploy** — records the URL as the project link
    (`lunora link`) and re-blesses the schema baseline, then runs `--health-check`,
-   then `--migrate`. With `--migrate` the baseline waits for the migrations. A failed
-   health check exits 8 with the new version live: probe again with
-   `lunora verify --health-url <url>` instead of redeploying.
+   then `--migrate`. A failed health check exits 8 with the new version live: probe
+   again with `lunora verify --health-url <url>` instead of redeploying. With
+   `--migrate` the baseline waits for the migrations, so a failed health check leaves
+   both undone: once the worker answers, run `lunora deploy --migrate` again.
 
 `lunora prepare` runs steps 1–6 without deploying (useful in CI), but it takes
 no `--env`, so it validates the top-level config only. `lunora verify` runs

@@ -10,7 +10,7 @@ import { Project } from "ts-morph";
 
 import autoLinkFromDeploy from "../../util/auto-link";
 import type { DeployedOrigin } from "../../util/deployed-origin";
-import { parseWorkersDevelopmentUrl, resolveDeployedOrigin } from "../../util/deployed-origin";
+import { parseHostUrl, parseWorkersDevelopmentUrl, resolveDeployedOrigin } from "../../util/deployed-origin";
 import { detectPackageManager, execArgsFor } from "../../util/detect-package-manager";
 import { EXIT_CODE, exitCodeForError } from "../../util/exit-code";
 import type { SpawnDescriptor } from "../../util/spawn";
@@ -21,6 +21,7 @@ import readWranglerName from "../../util/wrangler-name";
 import type { MigrateDataCommandOptions } from "../migrate/handler";
 import { runMigrateDataCommand } from "../migrate/handler";
 import { runMigrateSqlCommand } from "../migrate/sql";
+import { logUncheckedPrerequisites } from "./account-preflight";
 import { runHealthCheck } from "./health-check";
 import type { DeployCommandOptions, DeployCommandResult, DeployedIdentity } from "./types";
 
@@ -180,9 +181,14 @@ const provisionVectorMetadataIndexes = async (options: DeployCommandOptions, cwd
     }
 };
 
-/** The workers.dev URL wrangler printed, for a deploy the config's routes do not describe. */
-const workersDevelopmentOrigin = (stdout: string | undefined): DeployedOrigin | undefined => {
-    const url = parseWorkersDevelopmentUrl(stdout);
+/** Where the deploy published to. Only a Cloudflare deploy to the configured account is described by the config's routes. */
+const publishedOrigin = (options: DeployCommandOptions, cwd: string, target: string, stdout: string | undefined): DeployedOrigin | undefined => {
+    if (target === "cloudflare" && options.temporary !== true) {
+        return resolveDeployedOrigin({ cwd, env: options.env, stdout });
+    }
+
+    // A `--temporary` account has none of the config's domains: there the configured one is production.
+    const url = target === "cloudflare" ? parseWorkersDevelopmentUrl(stdout) : parseHostUrl(stdout);
 
     return url === undefined ? undefined : { customDomain: false, url };
 };
@@ -218,10 +224,8 @@ const completeDeploy = async ({
     validation,
 }: CompleteDeployInputs): Promise<DeployCommandResult> => {
     const dryRun = options.dryRun === true;
-    // A dry run published nothing, so it has no origin. Wrangler routes are Cloudflare's alone, and a `--temporary`
-    // account has none of the config's domains: there the configured one is production.
-    const readsRoutes = target === "cloudflare" && options.temporary !== true;
-    const published = readsRoutes ? resolveDeployedOrigin({ cwd, env: options.env, stdout }) : workersDevelopmentOrigin(stdout);
+    const published = publishedOrigin(options, cwd, target, stdout);
+    // A dry run published nothing, so it has no origin.
     const origin = dryRun ? undefined : published;
     const deployment: DeployedIdentity = {
         deployedAt: new Date().toISOString(),
@@ -235,6 +239,8 @@ const completeDeploy = async ({
         if (options.healthCheck === true) {
             options.logger.warn("--health-check skipped: a dry run publishes nothing");
         }
+
+        logUncheckedPrerequisites(options, cwd, target, published?.customDomain === true);
 
         return { code: 0, deployment, descriptor, mintedSecretsFile, validation };
     }
@@ -250,9 +256,10 @@ const completeDeploy = async ({
         autoLinkFromDeploy({ cwd, env: options.env, logger: options.logger, url: deployment.url });
     }
 
-    // The indexes are named in the schema, not per Worker, so a preview would change production's.
+    // The indexes are named in the schema, not per Worker, so a preview would change production's, and a
+    // `--temporary` deploy would change the configured account's, which its Worker is not in.
     // Before migrations: a data migration may write rows whose vectors are filtered on immediately afterwards.
-    if (options.isolatedPreview !== true) {
+    if (options.temporary !== true && options.isolatedPreview !== true) {
         await provisionVectorMetadataIndexes(options, cwd);
     }
 
@@ -260,8 +267,9 @@ const completeDeploy = async ({
     // branch's schema must not advance it.
     const rebless = options.isolatedPreview === true ? undefined : reblessSchemaBaseline;
 
-    // With `--migrate` the baseline waits for the migrations: one that failed, or never ran
-    // because the probe did, leaves the gate measuring the retry against the pre-deploy baseline.
+    // With `--migrate` the baseline waits for the migrations, also when a failed probe kept them from running.
+    // The baseline records the migration ids and the gate treats an id in it as done, so advancing it here
+    // would hide a data migration that never ran.
     if (options.migrate !== true) {
         rebless?.();
     }

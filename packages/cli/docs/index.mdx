@@ -484,9 +484,9 @@ prose is not. New codes are added over time; treat an unknown one as advisory.
 | `version-counter-spread`           | info  | Same-channel `@lunora/*` pre-release counters differ (normal, worth noting).                                                 |
 | `version-skew-channels`            | warn  | `@lunora/*` packages mix release channels (stable + alpha).                                                                  |
 | `version-skew-cores`               | warn  | `@lunora/*` packages span different `major.minor.patch` versions.                                                            |
-| `workers-subdomain-missing`        | fail  | The Cloudflare account has no workers.dev subdomain, so every Worker upload to it fails.                                  |
-| `workers-subdomain-ok`             | pass  | The Cloudflare account has a workers.dev subdomain.                                                                       |
-| `workers-subdomain-unchecked`      | info  | No token / account id, or the API refused or did not answer, so the subdomain was not looked up.                          |
+| `workers-subdomain-missing`        | fail  | The Cloudflare account has no workers.dev subdomain, so every Worker upload to it fails.                                     |
+| `workers-subdomain-ok`             | pass  | The Cloudflare account has a workers.dev subdomain.                                                                          |
+| `workers-subdomain-unchecked`      | info  | No token / account id, or the API refused or did not answer, so the subdomain was not looked up.                             |
 | `wrangler-advisory`                | warn  | A wrangler.jsonc warning no more specific check claimed.                                                                     |
 | `wrangler-class-unexported`        | fail  | A `durable_objects` / `workflows` `class_name` is not exported by the worker entry.                                          |
 | `wrangler-invalid`                 | fail  | A wrangler.jsonc validation error no more specific check claimed.                                                            |
@@ -818,10 +818,13 @@ authenticated, so drop `--temporary` once you've signed in.)
 
 Before it builds anything, a Cloudflare deploy (and a dry run) asks the API whether the
 account has a workers.dev subdomain, and stops with the fix when it has none: Cloudflare
-refuses the upload otherwise, even with `workers_dev` off. Without `CLOUDFLARE_API_TOKEN`
-and an account id, or when the API refuses or does not answer, it says the subdomain was
-not checked and goes on. See [First deploy to a new
-account](/docs/deployment#first-deploy-to-a-new-account).
+refuses the upload otherwise, even with `workers_dev` off. Services deployed with the app
+are covered too: each distinct `account_id` is asked once, unless `--skip-services`.
+Without `CLOUDFLARE_API_TOKEN` and an account id, or when the API refuses or does not
+answer, it says the subdomain was not checked and goes on. A dry run also names what it
+did not check and a first deploy needs: the token's permissions, plus R2, the custom
+domain's DNS and certificate, and the email sending domain when the config uses them. See
+[First deploy to a new account](/docs/deployment#first-deploy-to-a-new-account).
 
 A `lunora.config` that declares services deploys them first, then the app; pass
 `--skip-services` to deploy only the app. `--root <dir>` deploys a project other
@@ -878,8 +881,12 @@ step would turn a good deploy into a red build for an unrelated reason.
 A red probe exits `8` and says which half failed: the deploy succeeded, the probe
 did not. The link, the architecture record and the schema baseline are written
 **before** the probe, since the new version is live either way. The probe runs
-**before** `--migrate`, so a worker that can't serve is never migrated; with
-`--migrate` the schema baseline advances only once the migrations have succeeded.
+**before** `--migrate`, so a worker that can't serve is never migrated.
+
+With `--migrate` the schema baseline advances only once the migrations have succeeded,
+so a red probe leaves it at the old schema. That is deliberate: the baseline records which
+migrations are accounted for, and advancing it would hide one that never ran. Fix the
+cause and run `lunora deploy --migrate` again.
 
 For a host behind Cloudflare Access, set `CF_ACCESS_CLIENT_ID` and
 `CF_ACCESS_CLIENT_SECRET` to a service token that a Service Auth policy on the

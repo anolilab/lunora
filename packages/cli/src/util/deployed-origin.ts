@@ -10,6 +10,7 @@
 import { findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 const WORKERS_DEV_URL = /https?:\/\/[^\s"'<>]+\.workers\.dev[^\s"'<>]*/u;
+const HTTPS_URL = /https:\/\/[^\s"'<>]+/u;
 
 /** A route that sends every path of one host to the Worker: `app.example.com/*`, with no wildcard in the host. */
 const WHOLE_HOST_ROUTE = /^(?:https:\/\/)?([^\s*/]+)\/\*$/u;
@@ -104,6 +105,10 @@ const firstOrigin = (routes: ReadonlyArray<unknown>, read: (route: unknown) => s
 /** The `*.workers.dev` URL in `wrangler deploy` output, if any. */
 const parseWorkersDevelopmentUrl = (output: string | undefined): string | undefined => (output === undefined ? undefined : WORKERS_DEV_URL.exec(output)?.[0]);
 
+/** The URL another host's CLI printed. Its config has no routes to read, and its domain is not known, so the first https URL counts. */
+const parseHostUrl = (output: string | undefined): string | undefined =>
+    parseWorkersDevelopmentUrl(output) ?? (output === undefined ? undefined : HTTPS_URL.exec(output)?.[0]);
+
 /** The origin this deploy published to: a custom domain, else a whole-host route, else the workers.dev URL wrangler printed. */
 const resolveDeployedOrigin = ({ cwd, env, stdout }: DeployedOriginInputs): DeployedOrigin | undefined => {
     const { routes, workersDev } = readRouting(cwd, env);
@@ -120,4 +125,4 @@ const resolveDeployedOrigin = ({ cwd, env, stdout }: DeployedOriginInputs): Depl
 };
 
 export type { DeployedOrigin };
-export { parseWorkersDevelopmentUrl, resolveDeployedOrigin };
+export { parseHostUrl, parseWorkersDevelopmentUrl, resolveDeployedOrigin };
