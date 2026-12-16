@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ADMIN_SIGNAL_HEADER, mintAdminSignal } from "../../../shared/admin-token";
 import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR, REMOTE_DATA_WRITES_VAR } from "../../../shared/remote-data-env";
 import type { RunShardApplyCdcArgs, RunShardApplyCdcResult, RunShardCdcSyncArgs, RunShardExportArgs } from "../src/admin-rpc-args";
-import type { ShardDOState } from "../src/shard-do";
+import type { ShardDOState, TransactionCaller } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
 
@@ -102,17 +102,27 @@ class MirrorShard extends ShardDO {
     /** The writes the local run made against the mirror's own writer, which the rollback discards. */
     public readonly localWrites: unknown[][] = [];
 
+    /** The caller an action's `ctx.runMutation` resolved when its ctx was built, for `messages:composed`. */
+    public composedCaller: TransactionCaller | undefined;
+
     public override async handleRpc(functionPath: string): Promise<unknown> {
         const databaseFor = (kind: string) =>
             this.handlerDb(
                 this.instrumentDb(
                     {
+                        get: async () => null,
                         insert: async (table: string, document: Record<string, unknown>) => {
                             this.localWrites.push([table, document]);
                             // A real local write, so the rollback has something to discard.
                             (this.sql as { exec: (query: string) => unknown }).exec("INSERT INTO local_scratch (v) VALUES (1)");
 
                             return `n${String(this.handlerRuns)}`;
+                        },
+                        // `.dropStalePatches()` drops the patch of a row named "stale", reporting it as the writer does.
+                        patch: async (table: string, id: string, _patch: Record<string, unknown>) => {
+                            if (id === "stale") {
+                                this.recordStalePatchDropped({ fields: ["text"], id, table });
+                            }
                         },
                     },
                     functionPath,
@@ -151,6 +161,51 @@ class MirrorShard extends ShardDO {
             });
         }
 
+        // Refuses once the mirror holds the row a first run committed, as an insert-if-missing handler would.
+        if (functionPath === "messages:sendOnce") {
+            return this.runInTransaction(async () => {
+                this.handlerRuns += 1;
+
+                if (this.rows.has("n1")) {
+                    throw new Error("already sent");
+                }
+
+                return database.insert("messages", { text: "hi" });
+            });
+        }
+
+        // Writes nothing once the mirror holds the row a first run committed.
+        if (functionPath === "messages:sendIfMissing") {
+            return this.runInTransaction(async () => {
+                this.handlerRuns += 1;
+
+                return this.rows.has("n1") ? "already there" : database.insert("messages", { text: "hi" });
+            });
+        }
+
+        if (functionPath === "messages:patchStale") {
+            return this.runInTransaction(async () => {
+                this.handlerRuns += 1;
+                await database.patch("messages", "stale", { text: "old" });
+
+                return database.insert("messages", { text: "hi" });
+            });
+        }
+
+        // An action's `ctx.runMutation`: the span runs for the caller its ctx resolved, not the request fields.
+        if (functionPath === "messages:composed") {
+            const mutationDatabase = databaseFor("mutation");
+
+            return this.runInTransaction(
+                async () => {
+                    this.handlerRuns += 1;
+
+                    return mutationDatabase.insert("messages", { text: "composed" });
+                },
+                { caller: this.composedCaller, independent: true },
+            );
+        }
+
         if (functionPath === "messages:schedule") {
             return this.runInTransaction(() => {
                 this.scheduleOutbox().record({} as never, {} as never);
@@ -159,6 +214,13 @@ class MirrorShard extends ShardDO {
 
         // An action writing `ctx.db` directly: no mutation span, so nothing to ship the write in.
         return database.insert("messages", { text: "from an action" });
+    }
+
+    /** The generated `buildCtx` guards each handler ctx through this. */
+    public guard(ctx: Record<string, unknown>, kind: string): Record<string, unknown> {
+        this.guardRemoteSideEffects(ctx, kind);
+
+        return ctx;
     }
 
     /** The generated `buildCtx` hands its `.global()` writer through this. */
@@ -177,7 +239,14 @@ class MirrorShard extends ShardDO {
 
     // eslint-disable-next-line class-methods-use-this -- stands in for the generated LUNORA_FUNCTIONS lookup
     protected override isMutationFunction(functionPath: string): boolean {
-        return ["messages:schedule", "messages:send", "messages:sendBesideAction"].includes(functionPath);
+        return [
+            "messages:patchStale",
+            "messages:schedule",
+            "messages:send",
+            "messages:sendBesideAction",
+            "messages:sendIfMissing",
+            "messages:sendOnce",
+        ].includes(functionPath);
     }
 
     protected override async runShardApplyCdc(args: RunShardApplyCdcArgs): Promise<RunShardApplyCdcResult> {
@@ -226,6 +295,8 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
     /** A deployed write that lands between the mirror's reads and each commit, once per entry. */
     let concurrent: CdcChange[];
     let commits: number;
+    /** The next commit lands deployed-side, and its reply is lost on the way back. */
+    let loseNextCommitReply: boolean;
 
     const state = (database: ReturnType<typeof createSqliteExec>, name: string): ShardDOState => {
         // `transaction` rolls back on throw, as the platform's does: the capture's rollback is what is under test.
@@ -284,15 +355,22 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         const response = await deployed.fetch(request);
         const body = await response.json<{ result: unknown }>();
 
+        if (frame.type === "remote_write" && loseNextCommitReply) {
+            loseNextCommitReply = false;
+
+            return Response.json({ error: { message: "connection reset" } }, { status: 502 });
+        }
+
         return response.ok ? Response.json(body.result) : Response.json(body, { status: response.status });
     });
 
-    const mirror = (writes = true): MirrorShard =>
+    const mirror = (writes = true, env: Record<string, string> = {}): MirrorShard =>
         new MirrorShard(state(mirrorDatabase, "tenant-7"), {
             [REMOTE_DATA_ENVIRONMENT_VAR]: "staging",
             [REMOTE_DATA_KEY_VAR]: SESSION_KEY,
             [REMOTE_DATA_PROXY_VAR]: PROXY,
             ...(writes ? { [REMOTE_DATA_WRITES_VAR]: "1" } : {}),
+            ...env,
         });
 
     beforeEach(() => {
@@ -301,6 +379,7 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         mirrorDatabase.sql.exec("CREATE TABLE local_scratch (v INTEGER)");
         concurrent = [];
         commits = 0;
+        loseNextCommitReply = false;
         proxy.mockClear();
         vi.stubGlobal("fetch", proxy);
         deployed = new DeployedShard(state(deployedDatabase, "tenant-7"), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
@@ -351,17 +430,29 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         expect(audit.map((entry) => entry.op)).toStrictEqual(expect.arrayContaining(["remoteDevWriteConflict", "remoteDevWrite"]));
     });
 
-    it("gives up after three conflicts with a retryable 409", async () => {
+    it("gives up with a retryable 409 once the three default retries conflicted too", async () => {
         expect.assertions(3);
 
-        concurrent = [message(0, "r1"), message(0, "r2"), message(0, "r3")];
+        concurrent = [message(0, "r1"), message(0, "r2"), message(0, "r3"), message(0, "r4")];
 
         const shard = mirror();
         const response = await shard.fetch(rpc("messages:send"));
 
         expect(response.status).toBe(409);
-        await expect(errorOf(response)).resolves.toMatchObject({ code: "REMOTE_WRITE_CONFLICT", message: expect.stringMatching(/after 3 attempts/u) });
+        await expect(errorOf(response)).resolves.toMatchObject({ code: "REMOTE_WRITE_CONFLICT", message: expect.stringMatching(/after 4 attempts/u) });
         expect(deployed.replayed).toStrictEqual([]);
+    });
+
+    it("retries as many times as LUNORA_REMOTE_WRITE_RETRIES says", async () => {
+        expect.assertions(2);
+
+        concurrent = [message(0, "r1"), message(0, "r2")];
+
+        const shard = mirror(true, { LUNORA_REMOTE_WRITE_RETRIES: "1" });
+        const response = await shard.fetch(rpc("messages:send"));
+
+        await expect(errorOf(response)).resolves.toMatchObject({ code: "REMOTE_WRITE_CONFLICT", message: expect.stringMatching(/after 2 attempts/u) });
+        expect(shard.handlerRuns).toBe(2);
     });
 
     it("rolls the local run back, so the mirror moves only by what it pulls", async () => {
@@ -434,6 +525,131 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         await expect(auditOf(deployed)).resolves.toContainEqual(
             expect.objectContaining({ detail: expect.objectContaining({ mutationId: "m-1" }), op: "remoteDevWriteReplayed" }),
         );
+    });
+
+    it("answers a retry whose re-run refuses with the result the first run committed", async () => {
+        expect.assertions(3);
+
+        const shard = mirror();
+        const send = async (): Promise<Response> => shard.fetch(new Request(rpc("messages:sendOnce"), { headers: { "x-lunora-mutation-id": "m-1" } }));
+
+        loseNextCommitReply = true;
+
+        const first = await send();
+
+        expect(first.ok).toBe(false);
+
+        // The commit stood, and the mirror has pulled it by the time the client retries: the handler now refuses.
+        shard.rows.set("n1", { _id: "n1", text: "hi" });
+
+        const retried = await send();
+
+        await expect(retried.json()).resolves.toStrictEqual({ result: "n1" });
+        expect(deployed.replayed).toHaveLength(1);
+    });
+
+    it("answers a retry whose re-run writes nothing with the result the first run committed", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+        const send = async (): Promise<Response> => shard.fetch(new Request(rpc("messages:sendIfMissing"), { headers: { "x-lunora-mutation-id": "m-1" } }));
+
+        loseNextCommitReply = true;
+        await send();
+        // The mirror has pulled the commit by the time the client retries: the re-run writes nothing.
+        shard.rows.set("n1", { _id: "n1", text: "hi" });
+
+        const retried = await send();
+
+        await expect(retried.json()).resolves.toStrictEqual({ result: "n1" });
+        expect(deployed.replayed).toHaveLength(1);
+    });
+
+    it("answers a first run that writes nothing with its own result after asking once", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+
+        shard.rows.set("n1", { _id: "n1" });
+
+        const response = await shard.fetch(new Request(rpc("messages:sendIfMissing"), { headers: { "x-lunora-mutation-id": "m-2" } }));
+
+        await expect(response.json()).resolves.toStrictEqual({ result: "already there" });
+        expect(commits).toBe(1);
+    });
+
+    it("ships only the patches .dropStalePatches() applied on the mirror", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+        const response = await shard.fetch(rpc("messages:patchStale"));
+
+        // The deployed writer double has no `patch`: a shipped stale patch would fail the replay.
+        expect(response.status).toBe(200);
+        expect(deployed.replayed.map((entry) => entry.call[0])).toStrictEqual(["insert"]);
+    });
+
+    it("runs an action's composed mutation for the caller its ctx resolved, not the request fields", async () => {
+        expect.assertions(4);
+
+        const shard = mirror();
+
+        // The request fields belong to a scheduled sibling by the time the composed mutation runs.
+        shard.system = true;
+        shard.composedCaller = { identity: { sub: "u-9" }, replay: { mutationId: "a-1/runMutation/0", namespace: "user-1" }, system: false, userId: "u-9" };
+
+        const first = await shard.fetch(rpc("messages:composed"));
+
+        await expect(first.json()).resolves.toStrictEqual({ result: "n1" });
+        expect(deployed.replayed[0]?.auth).toStrictEqual({ identity: { sub: "u-9" }, userId: "u-9" });
+
+        // The derived replay key rides the set even though the request named no mutation: a retried action that
+        // composes the same call again answers it from the deployed dedup row instead of committing twice.
+        await shard.fetch(rpc("messages:composed"));
+
+        expect(deployed.replayed).toHaveLength(1);
+
+        shard.composedCaller = { system: true };
+
+        const scheduled = await shard.fetch(rpc("messages:composed"));
+
+        await expect(errorOf(scheduled)).resolves.toMatchObject({ message: expect.stringMatching(/scheduled, cron or lifecycle/u) });
+    });
+
+    it("refuses unbuffered I/O in a mutation's ctx and ctx.vectors writes on every ctx", () => {
+        expect.assertions(5);
+
+        const shard = mirror();
+        const ctxOf = (kind: string) =>
+            shard.guard(
+                {
+                    storage: { getUrl: () => "url", store: async () => "stored" },
+                    vectors: { query: () => [], upsert: async () => "upserted" },
+                },
+                kind,
+            ) as { storage: { getUrl: () => string; store: () => Promise<string> }; vectors: { query: () => unknown[]; upsert: () => Promise<string> } };
+        const mutationCtx = ctxOf("mutation");
+        const actionCtx = ctxOf("action");
+
+        expect(() => mutationCtx.storage.store()).toThrow(
+            expect.objectContaining({ code: "REMOTE_DATA_SIDE_EFFECT", message: expect.stringMatching(/ctx\.storage\.store/u) }),
+        );
+        expect(mutationCtx.storage.getUrl()).toBe("url");
+        // An action is not run again on a conflict: its own I/O is the `--remote` hazard the docs state.
+        expect(actionCtx.storage.store()).toBeInstanceOf(Promise);
+        expect(() => actionCtx.vectors.upsert()).toThrow(
+            expect.objectContaining({ code: "REMOTE_DATA_SIDE_EFFECT", message: expect.stringMatching(/Vectorize/u) }),
+        );
+        expect(actionCtx.vectors.query()).toStrictEqual([]);
+    });
+
+    it("leaves a handler ctx alone off a mirror", () => {
+        expect.assertions(1);
+
+        const plain = new MirrorShard(state(mirrorDatabase, "tenant-7"), {});
+        const vectors = { upsert: async () => "upserted" };
+
+        expect(plain.guard({ vectors }, "mutation")["vectors"]).toBe(vectors);
     });
 
     it("names the mutation in the deployed audit entry", async () => {
@@ -563,12 +779,49 @@ describe("shardDO __lunora_admin__:commitRemoteWrites (deployed side)", () => {
         );
     });
 
-    it("answers a malformed set as a bad request and writes nothing", async () => {
-        expect.assertions(2);
+    it("answers a malformed set as a bad request, writes nothing and audits the attempt", async () => {
+        expect.assertions(3);
 
-        const response = await shard.fetch(rpc(ADMIN_FUNCTIONS.commitRemoteWrites, { ...set, writes: [{ op: "wipeShard", table: "messages" }] }, asRoot));
+        const response = await shard.fetch(
+            rpc(ADMIN_FUNCTIONS.commitRemoteWrites, { ...set, functionPath: "messages:send", writes: [{ op: "wipeShard", table: "messages" }] }, asRoot),
+        );
 
         expect(response.status).toBe(400);
         expect(shard.replayed).toStrictEqual([]);
+        await expect(auditOf(shard)).resolves.toContainEqual(
+            expect.objectContaining({
+                detail: expect.objectContaining({ baseSeq: 1, error: "BAD_REQUEST", functionPath: "messages:send", token: "root" }),
+                op: "remoteDevWriteFailed",
+            }),
+        );
+    });
+
+    it("validates against the epoch current under the writer gate, not the one the call arrived at", () => {
+        expect.assertions(1);
+
+        let epoch = "epoch-1";
+        const view = new (class extends ShardDO {
+            // eslint-disable-next-line class-methods-use-this -- the deployed side serves admin ops only here
+            public override async handleRpc(): Promise<unknown> {
+                throw new Error("unused");
+            }
+
+            public ownerView(): RemoteWriteOwnerView | undefined {
+                return this.remoteWriteOwnerView();
+            }
+
+            // eslint-disable-next-line class-methods-use-this -- a scripted epoch that a restore moves
+            protected override currentCdcEpoch(): string {
+                return epoch;
+            }
+        })(
+            { acceptWebSocket() {}, getWebSockets: () => [], id: { name: "tenant-7" }, storage: { sql: database.sql } } as unknown as ShardDOState,
+            {},
+        ).ownerView();
+
+        // A restore while the set waited for the gate.
+        epoch = "epoch-2";
+
+        expect(view?.epoch()).toBe("epoch-2");
     });
 });
