@@ -89,7 +89,7 @@ import {
 import { abortReason, raceAbort, withinRpcDeadline } from "./rpc-deadline";
 import type { PokeBuffer, ShapeCallback, ShapeSubscriptionState } from "./shape-state";
 import { commitPokeSlice, emitShapeRows, failUndecodableShapes, PokeAssembler } from "./shape-state";
-import { ShardOrderStreams } from "./shard-order-streams";
+import { isOrdered, ShardOrderStreams } from "./shard-order-streams";
 import createSnapshotPrecondition from "./snapshot-precondition";
 import { registerSnapshotSource, snapshotSourceOf } from "./snapshot-precondition-source";
 import type { StreamHandle, StreamIterable } from "./stream";
@@ -4904,20 +4904,14 @@ class LunoraClient {
         }
 
         let commitCursor: number | undefined;
-        const order = this.shardOrder.take({
-            clientId: options.replayClientId ?? this.clientId,
-            defaultShard: this.defaultShardKey,
-            epoch: this.orderEpoch,
-            incarnation: this.orderIncarnation,
-            shardKey: options.shardKey,
-        });
+        const order = this.takeOrder(options);
 
         try {
             const result = (await this.rpc(function_.__lunoraRef, argsRecord, options.shardKey, {
                 baselineSeq: composedBaselineSeq,
                 captureBookmark: true,
                 clientId: options.replayClientId,
-                clientOrder: { base: order.base, seq: order.seq },
+                clientOrder: order.clientOrder,
                 ...replay?.flags,
                 mutationId,
                 onCommitCursor: (cursor) => {
@@ -6573,6 +6567,31 @@ class LunoraClient {
      * so a mutation the server already committed returns its cached result
      * instead of running twice.
      */
+
+    /**
+     * The position a direct mutation is sent under, and the call that releases it. A call that names a shard before the
+     * default's name is known takes no position; see `isOrdered`.
+     */
+    private takeOrder(options: { replayClientId?: string; shardKey?: string }): {
+        clientOrder: { base: number; seq: number } | undefined;
+        settle: () => void;
+    } {
+        const request = {
+            clientId: options.replayClientId ?? this.clientId,
+            defaultShard: this.defaultShardKey,
+            epoch: this.orderEpoch,
+            incarnation: this.orderIncarnation,
+            shardKey: options.shardKey,
+        };
+
+        if (!isOrdered(request)) {
+            return { clientOrder: undefined, settle: () => {} };
+        }
+
+        const position = this.shardOrder.take(request);
+
+        return { clientOrder: { base: position.base, seq: position.seq }, settle: position.settle };
+    }
 
     private rpcRequestHeaders(
         flags: {
