@@ -1,4 +1,4 @@
-import type { CallExpression, VariableDeclaration } from "ts-morph";
+import type { CallExpression, ObjectLiteralExpression, VariableDeclaration } from "ts-morph";
 import { Node, SyntaxKind } from "ts-morph";
 
 import { bindingKeyName } from "../../ast";
@@ -148,15 +148,43 @@ const exportCallsOfDeclaration = (declaration: VariableDeclaration, isExported: 
     return call ? [[declaration.getName(), call]] : [];
 };
 
-/** The expression `node`'s value is read from: past a wrapper, to a property's object, or to a `const`'s initializer. */
+/** The object literal `node` holds, past wrappers and the variables it is read through; undefined when it holds another value. */
+const objectLiteralOf = (node: Node): ObjectLiteralExpression | undefined => {
+    let current: Node | undefined = node;
+
+    for (let depth = 0; current !== undefined && depth <= RE_EXPORT_RESOLVE_LIMIT; depth += 1) {
+        if (Node.isObjectLiteralExpression(current)) {
+            return current;
+        }
+
+        if (Node.isPropertyAccessExpression(current) || Node.isCallExpression(current)) {
+            return undefined;
+        }
+
+        // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: a variable's value is read by the same walk
+        current = valueSourceOf(current);
+    }
+
+    return undefined;
+};
+
+/**
+ * The expression `node`'s value is read from: past a wrapper, to a `const`'s initializer, to the
+ * member an object literal writes for a property, or else to the property's object. Following the
+ * member keeps `{ on: a.on }.on` on `a`'s factory call, so it is taken as an alias of `a.on`.
+ */
 const valueSourceOf = (node: Node): Node | undefined => {
-    if (
-        Node.isParenthesizedExpression(node) ||
-        Node.isAsExpression(node) ||
-        Node.isSatisfiesExpression(node) ||
-        Node.isNonNullExpression(node) ||
-        Node.isPropertyAccessExpression(node)
-    ) {
+    if (Node.isPropertyAccessExpression(node)) {
+        const member = objectLiteralOf(node.getExpression())?.getProperty(node.getName());
+
+        if (Node.isPropertyAssignment(member)) {
+            return member.getInitializer();
+        }
+
+        return Node.isShorthandPropertyAssignment(member) ? member.getNameNode() : node.getExpression();
+    }
+
+    if (Node.isParenthesizedExpression(node) || Node.isAsExpression(node) || Node.isSatisfiesExpression(node) || Node.isNonNullExpression(node)) {
         return node.getExpression();
     }
 

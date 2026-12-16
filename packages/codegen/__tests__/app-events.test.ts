@@ -411,6 +411,27 @@ describe("app-events fixture", () => {
         expect(generate(workdir).shard).toMatch(/\{"userSignedUp":\["kit:firstGreet","kit:secondGreet","welcome:auditSignUp","welcome:sendWelcome"\]\}/u);
     }, 300_000);
 
+    it("schedules a factory's listener once when an object literal re-exports it", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "kit.ts"),
+            listenerModule(
+                "const listeners = () => ({ greet: defineListener(events.userSignedUp, { handler: () => undefined }) });",
+                "",
+                "const first = listeners();",
+                "const wrapped = { greet: first.greet };",
+                "",
+                "export const firstGreet = first.greet;",
+                "export const viaWrapper = wrapped.greet;",
+            ),
+        );
+
+        expect(generate(workdir).shard).toMatch(/\{"userSignedUp":\["kit:(?:firstGreet|viaWrapper)","welcome:auditSignUp","welcome:sendWelcome"\]\}/u);
+    }, 300_000);
+
     it("schedules a listener re-exported from another module once", () => {
         expect.assertions(1);
 
