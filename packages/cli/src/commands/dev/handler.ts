@@ -709,6 +709,47 @@ const startEmbeddedHyperdrive = async (options: DevCommandOptions, cwd: string, 
     return hyperdrive;
 };
 
+/** How long a `--remote-data` session waits for `@lunora/vite` to confirm it wired the worker: a cold Vite config load. */
+const REMOTE_DATA_ACK_DEADLINE_MS = 60_000;
+
+/**
+ * Whether the dev server confirmed it runs the shard worker on the session's vars and mirror, where it is the one
+ * that wires them. A project can depend on `@lunora/vite` without its `vite.config` calling `lunora()`, and its worker
+ * would then serve local rows while the session names a deployed environment.
+ */
+const remoteDataWired = async (plan: DevCommandPlan, worker: WorkerProcess, logger: Logger): Promise<boolean> => {
+    if (plan.awaitRemoteDataAck === undefined || plan.remoteData === undefined) {
+        return true;
+    }
+
+    // A dev server that exits first is the supervisor's to report, under its own exit code.
+    const wired = await Promise.race([plan.awaitRemoteDataAck(REMOTE_DATA_ACK_DEADLINE_MS), worker.exited.then(() => true)]);
+
+    if (!wired) {
+        const { environment } = plan.remoteData;
+
+        logger.error(
+            `--remote-data ${environment}: the dev server did not confirm within ${String(REMOTE_DATA_ACK_DEADLINE_MS / 1000)}s that its worker follows ${environment}, ` +
+                "so it was stopped rather than serve local rows under that name. Check that vite.config registers `lunora()` from @lunora/vite.",
+        );
+    }
+
+    return wired;
+};
+
+/** Run {@link superviseWorkers} once {@link remoteDataWired} holds; a worker on local rows is stopped and fails the run. */
+const superviseWiredWorkers = async (plan: DevCommandPlan, worker: WorkerProcess, sidecar: WorkerProcess | undefined, logger: Logger): Promise<number> => {
+    if (await remoteDataWired(plan, worker, logger)) {
+        return superviseWorkers(worker, sidecar, logger);
+    }
+
+    worker.kill("SIGTERM");
+    sidecar?.kill("SIGTERM");
+    await Promise.allSettled([worker.exited, sidecar?.exited]);
+
+    return EXIT_CODE.FAILURE;
+};
+
 /**
  * Start codegen watch + the studio server, spawn `wrangler dev`, print the
  * banner, and resolve when the worker exits or the user interrupts — tearing
@@ -975,7 +1016,7 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
 
         printAgentRulesHint(logger, cwd);
 
-        const code = await superviseWorkers(worker, sidecar, logger);
+        const code = await superviseWiredWorkers(plan, worker, sidecar, logger);
 
         return { code, plan };
     } finally {

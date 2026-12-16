@@ -380,10 +380,28 @@ const remoteDataChildEnv = (session: RemoteDataSession | undefined, runsWorker: 
         environment: session.environment,
         origin: session.origin,
         writable: false,
-        ...(runsWorker ? { worker: { persistDirectory: session.persistDirectory, vars: session.vars } } : {}),
+        ...(runsWorker ? { worker: { ackUrl: session.ackUrl, persistDirectory: session.persistDirectory, vars: session.vars } } : {}),
     };
 
     return { [REMOTE_DATA_SESSION_ENV]: JSON.stringify(facts) };
+};
+
+/**
+ * The plan's `--remote-data` half on the Vite flavors. Only where the dev server wires the shard worker itself does the
+ * session wait for its confirmation: a dependency on `@lunora/vite` does not prove that `lunora()` runs.
+ */
+const remoteDataPlan = (
+    session: RemoteDataSession | undefined,
+    flavor: "framework-worker" | "vite",
+): Pick<DevCommandPlan, "awaitRemoteDataAck" | "remoteData"> => {
+    if (session === undefined) {
+        return {};
+    }
+
+    return {
+        ...(flavor === "vite" ? { awaitRemoteDataAck: session.waitForAck } : {}),
+        remoteData: { environment: session.environment, origin: session.origin, writable: false },
+    };
 };
 
 /**
@@ -508,7 +526,7 @@ const planDevCommand = (options: DevCommandOptions): DevCommandPlan => {
                 enabled: options.remote === true || session !== undefined,
                 withheld: worker?.withheld ?? [],
             },
-            ...(session === undefined ? {} : { remoteData: { environment: session.environment, origin: session.origin, writable: false } }),
+            ...remoteDataPlan(session, flavor),
             ...(worker ? { serviceConfigCleanup: worker.cleanup } : {}),
             ...(sidecar ? { sidecar } : {}),
             studioEnabled: false,

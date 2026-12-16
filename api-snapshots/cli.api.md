@@ -255,6 +255,7 @@ interface DevCommandOptions {
 
 ```ts
 interface DevCommandPlan {
+    awaitRemoteDataAck?: (deadlineMs: number) => Promise<boolean>;
     celldSession?: true;
     flavor: DevFlavor;
     frameworkHint?: string;
@@ -1543,11 +1544,13 @@ interface RegistryPlanItem {
 
 ```ts
 interface RemoteDataSession {
+    ackUrl: string;
     close: () => Promise<void>;
     environment: string;
     origin: string;
     persistDirectory: string;
     vars: Record<string, string>;
+    waitForAck: (deadlineMs: number) => Promise<boolean>;
 }
 ```
 

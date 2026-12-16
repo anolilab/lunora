@@ -110,6 +110,7 @@ type OverlayPluginOptions = NonNullable<Parameters<typeof errorOverlayPlugin>[0]
 
 ```ts
 interface PlanViteRemoteOptions {
+    acknowledge?: typeof acknowledgeRemoteDataSession;
     materialize?: typeof materializeDevWranglerConfig;
     projectRoot: string;
     readPreference?: typeof readProjectRemotePreference;

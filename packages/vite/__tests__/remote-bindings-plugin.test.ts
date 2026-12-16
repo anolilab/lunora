@@ -417,15 +417,24 @@ describe("remoteBindingsPlugin under lunora dev --remote-data", () => {
             environment: "staging",
             origin: "https://app-staging.example.workers.dev",
             writable: false,
-            ...(worker ? { worker: { persistDirectory: PERSIST, vars: VARS } } : {}),
+            ...(worker ? { worker: { ackUrl: "http://127.0.0.1:4100/ack", persistDirectory: PERSIST, vars: VARS } } : {}),
         });
 
     /** Session options: remote bindings left off by env and config, so only the session can turn them on. */
     const sessionOptions = (
         value: string,
         materialize: PlanViteRemoteOptions["materialize"] = materializeWith("/work/wrangler.remote.jsonc"),
+        acknowledge: PlanViteRemoteOptions["acknowledge"] = async () => {},
     ): PlanViteRemoteOptions => {
-        return { materialize, projectRoot: "/proj", readPreference: () => false, remoteDataSession: value, remoteEnv: undefined };
+        return { acknowledge, materialize, projectRoot: "/proj", readPreference: () => false, remoteDataSession: value, remoteEnv: undefined };
+    };
+
+    /** Run the `configureServer` hook, where the plugin confirms the wiring to `lunora dev`. */
+    const configureServer = async (plugin: Plugin): Promise<void> => {
+        const hook = plugin.configureServer;
+        const run = typeof hook === "function" ? hook : hook?.handler;
+
+        await run?.call({} as never, {} as never);
     };
 
     afterEach(() => {
@@ -452,6 +461,52 @@ describe("remoteBindingsPlugin under lunora dev --remote-data", () => {
         expect(materialized).toMatchObject({ remote: true, vars: VARS });
         expect(options.configPath).toBe("/work/wrangler.remote.jsonc");
         expect(options.persistState).toStrictEqual({ path: PERSIST });
+    });
+
+    it("confirms to lunora dev, once the worker is wired, that it follows the session", async () => {
+        expect.assertions(2);
+
+        const acknowledge = vi.fn<NonNullable<PlanViteRemoteOptions["acknowledge"]>>(async () => {});
+        const plugin = remoteBindingsPlugin({}, sessionOptions(session(true), undefined, acknowledge));
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        callConfig(plugin, "serve");
+        await configureServer(plugin);
+
+        expect(acknowledge).toHaveBeenCalledTimes(1);
+        expect(acknowledge.mock.calls[0]?.[0]).toMatchObject({ environment: "staging", worker: { persistDirectory: PERSIST } });
+    });
+
+    it("fails the dev server when lunora dev does not take the confirmation", async () => {
+        expect.assertions(1);
+
+        const plugin = remoteBindingsPlugin(
+            {},
+            sessionOptions(session(true), undefined, async () => {
+                throw new Error("session ended");
+            }),
+        );
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        callConfig(plugin, "serve");
+
+        await expect(configureServer(plugin)).rejects.toThrow(/session ended/u);
+    });
+
+    it("confirms nothing when another process runs the shards, or no session runs", async () => {
+        expect.assertions(1);
+
+        const acknowledge = vi.fn<NonNullable<PlanViteRemoteOptions["acknowledge"]>>(async () => {});
+        const sidecar = remoteBindingsPlugin({}, sessionOptions(session(false), undefined, acknowledge));
+        const none = remoteBindingsPlugin({}, { acknowledge, projectRoot: "/proj", readPreference: () => false, remoteDataSession: "", remoteEnv: undefined });
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        callConfig(sidecar, "serve");
+        callConfig(none, "serve");
+        await configureServer(sidecar);
+        await configureServer(none);
+
+        expect(acknowledge).not.toHaveBeenCalled();
     });
 
     it("says in the dev terminal where the shard rows come from", () => {

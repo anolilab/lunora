@@ -16,7 +16,14 @@
  * `buildEnd`/`closeBundle` hooks), so it never leaks past the dev session.
  */
 import type { RemoteDataSessionFacts } from "@lunora/config";
-import { describeRemoteDataSession, lunoraLine, readProjectRemotePreference, readRemoteDataSession, REMOTE_DATA_SESSION_ENV } from "@lunora/config";
+import {
+    acknowledgeRemoteDataSession,
+    describeRemoteDataSession,
+    lunoraLine,
+    readProjectRemotePreference,
+    readRemoteDataSession,
+    REMOTE_DATA_SESSION_ENV,
+} from "@lunora/config";
 import type { RemotePlan } from "@lunora/config/cloudflare";
 import { describeWithheld, materializeDevWranglerConfig, resolveRemoteEnabled, toRemotePlan } from "@lunora/config/cloudflare";
 import type { Plugin } from "vite";
@@ -31,6 +38,8 @@ interface RemoteCloudflareOptions {
 
 /** Inputs to the Vite remote-binding decision — injectable so tests don't touch the env/fs. */
 interface PlanViteRemoteOptions {
+    /** Injection seam — defaults to the real confirmation sent to `lunora dev`. */
+    acknowledge?: typeof acknowledgeRemoteDataSession;
     /** Injection seam — defaults to the real materializer. */
     materialize?: typeof materializeDevWranglerConfig;
     /** Project root containing `wrangler.jsonc` + the optional `lunora.config.*`. */
@@ -231,6 +240,8 @@ const remoteBindingsPlugin = (
     let plan: RemotePlan = { bindings: [], cleanup: noopCleanup, enabled: false, withheld: [] };
     /** The path THIS plugin injected, so a re-entrant `config` can tell it from a user-supplied one. */
     let injected: string | undefined;
+    /** The `--remote-data` session whose vars and mirror the last `config` pass wired into the worker. */
+    let wired: RemoteDataSessionFacts | undefined;
 
     const dispose = (): void => {
         plan.cleanup();
@@ -248,6 +259,7 @@ const remoteBindingsPlugin = (
             // re-runs `config` on the same plugin instance, where replacing the
             // plan without disposing would orphan the previous temp file.
             plan.cleanup();
+            wired = undefined;
 
             const supplied = options as RemoteCloudflareOptions | undefined;
             const session = sessionOf(planOptions);
@@ -297,6 +309,7 @@ const remoteBindingsPlugin = (
             report(injecting);
 
             persistSessionMirror(session, target, injecting ? undefined : (plan.reason ?? "no temp wrangler config was written"));
+            wired = session?.worker === undefined ? undefined : session;
 
             if (injecting) {
                 target.configPath = merged.configPath;
@@ -310,6 +323,13 @@ const remoteBindingsPlugin = (
             } else if (plan.enabled && plan.configPath === undefined && plan.reason !== undefined) {
                 // eslint-disable-next-line no-console -- surface the silent degradation; the dev server's logger isn't available in the `config` hook.
                 console.info(lunoraLine(`remote bindings requested but not applied: ${plan.reason}`));
+            }
+        },
+        // Once every `config` hook has run, so the Cloudflare plugin has read the options this one set. Throwing here
+        // stops the dev server, which is what `lunora dev` would otherwise do when the confirmation never comes.
+        async configureServer() {
+            if (wired !== undefined) {
+                await (planOptions.acknowledge ?? acknowledgeRemoteDataSession)(wired);
             }
         },
         enforce: "pre",

@@ -32,6 +32,8 @@ const REPLICA_FRAME_OP = "__lunora_admin__:replicaFrame";
 const UPSTREAM_TIMEOUT_MS = 25_000;
 
 interface RemoteDataSession {
+    /** Where a dev server that runs the shard worker confirms it wired the vars and the mirror (same key as frames). */
+    ackUrl: string;
     /** Stop the proxy and delete the mirror. Idempotent. */
     close: () => Promise<void>;
     environment: string;
@@ -41,6 +43,8 @@ interface RemoteDataSession {
     persistDirectory: string;
     /** The worker vars the shards read (see `shared/remote-data-env.ts`). */
     vars: Record<string, string>;
+    /** Resolves `true` once a dev server confirmed the wiring at `ackUrl`, `false` when `deadlineMs` passes first. */
+    waitForAck: (deadlineMs: number) => Promise<boolean>;
 }
 
 interface RemoteDataSessionOptions {
@@ -149,6 +153,8 @@ const describeAnswer = (frame: ProxyFrame, result: unknown): string | undefined 
     return changes === 0 ? undefined : `+${String(changes)} changes`;
 };
 
+const FOREIGN_CALLER = "this proxy serves only the lunora dev session that started it";
+
 /** The frame a request asks to forward, or the refusal to answer it with. */
 const acceptFrame = async (request: IncomingMessage, key: string): Promise<{ frame: ProxyFrame; shardKey: string } | { message: string; status: number }> => {
     if (request.method !== "POST" || request.url !== "/frame") {
@@ -156,7 +162,7 @@ const acceptFrame = async (request: IncomingMessage, key: string): Promise<{ fra
     }
 
     if (!keyMatches(request.headers.authorization, key)) {
-        return { message: "this proxy serves only the lunora dev session that started it", status: 403 };
+        return { message: FOREIGN_CALLER, status: 403 };
     }
 
     const text = await readBody(request);
@@ -176,6 +182,23 @@ const acceptFrame = async (request: IncomingMessage, key: string): Promise<{ fra
     }
 
     return { frame, shardKey };
+};
+
+/** Answer the dev server's confirmation that it wired the session into the worker; `false` for any other request. */
+const answeredAck = (request: IncomingMessage, response: ServerResponse, context: { acknowledge: () => void; key: string }): boolean => {
+    if (request.method !== "POST" || request.url !== "/ack") {
+        return false;
+    }
+
+    if (keyMatches(request.headers.authorization, context.key)) {
+        context.acknowledge();
+        response.writeHead(204);
+        response.end();
+    } else {
+        refuse(response, 403, FOREIGN_CALLER);
+    }
+
+    return true;
 };
 
 type UpstreamBody = { error?: { code?: unknown; message?: unknown }; result?: unknown };
@@ -221,9 +244,14 @@ const forwardFrame = async (
 };
 
 const createProxyHandler =
-    (context: { environment: string; fetchImpl: typeof fetch; key: string; logger: Logger; source: DeployedSource }) =>
+    (context: { acknowledge: () => void; environment: string; fetchImpl: typeof fetch; key: string; logger: Logger; source: DeployedSource }) =>
     async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
         const { environment, fetchImpl, key, logger, source } = context;
+
+        if (answeredAck(request, response, context)) {
+            return;
+        }
+
         const accepted = await acceptFrame(request, key);
 
         if ("status" in accepted) {
@@ -283,7 +311,13 @@ const startRemoteDataSession = async (options: RemoteDataSessionOptions): Promis
     rmSync(persistDirectory, { force: true, recursive: true });
 
     const key = randomBytes(32).toString("base64url");
-    const handler = createProxyHandler({ environment, fetchImpl: options.fetchImpl ?? fetch, key, logger, source });
+    let acknowledge: () => void = () => {};
+    const acknowledged = new Promise<true>((resolve) => {
+        acknowledge = () => {
+            resolve(true);
+        };
+    });
+    const handler = createProxyHandler({ acknowledge, environment, fetchImpl: options.fetchImpl ?? fetch, key, logger, source });
     const server = createServer((request, response) => {
         handler(request, response).catch((error: unknown) => {
             sendJson(response, 500, { error: { code: "REMOTE_DATA_UNAVAILABLE", message: error instanceof Error ? error.message : String(error) } });
@@ -301,7 +335,10 @@ const startRemoteDataSession = async (options: RemoteDataSessionOptions): Promis
     const { port } = server.address() as { port: number };
     let closed = false;
 
+    const origin = `http://127.0.0.1:${String(port)}`;
+
     return {
+        ackUrl: `${origin}/ack`,
         close: async () => {
             if (closed) {
                 return;
@@ -323,7 +360,23 @@ const startRemoteDataSession = async (options: RemoteDataSessionOptions): Promis
         vars: {
             [REMOTE_DATA_ENVIRONMENT_VAR]: environment,
             [REMOTE_DATA_KEY_VAR]: key,
-            [REMOTE_DATA_PROXY_VAR]: `http://127.0.0.1:${String(port)}/frame`,
+            [REMOTE_DATA_PROXY_VAR]: `${origin}/frame`,
+        },
+        waitForAck: async (deadlineMs) => {
+            let timer: NodeJS.Timeout | undefined;
+            const expired = new Promise<false>((resolve) => {
+                timer = setTimeout(() => {
+                    resolve(false);
+                }, deadlineMs);
+                // A dev server that exited first must not hold the process open until the deadline.
+                timer.unref();
+            });
+
+            try {
+                return await Promise.race([acknowledged, expired]);
+            } finally {
+                clearTimeout(timer);
+            }
         },
     };
 };

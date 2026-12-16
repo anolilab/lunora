@@ -1238,6 +1238,7 @@ interface RemoteDataSessionFacts {
     environment: string;
     origin: string;
     worker?: {
+        ackUrl: string;
         persistDirectory: string;
         vars: Record<string, string>;
     };
@@ -1454,6 +1455,12 @@ Re-exported from `@lunora/codegen` — signature tracked at its source.
 
 ```ts
 const acceptsConnection: (port: number) => Promise<boolean>;
+```
+
+### `acknowledgeRemoteDataSession` (const)
+
+```ts
+const acknowledgeRemoteDataSession: (session: RemoteDataSessionFacts, fetchImpl?: typeof fetch) => Promise<void>;
 ```
 
 ### `activeWranglerEnvironment` (const)

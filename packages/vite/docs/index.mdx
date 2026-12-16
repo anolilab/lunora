@@ -168,7 +168,9 @@ deployed worker, the admin token, the mirror's lifetime) and starts your Vite de
   "LIVE from <env>, read-only" banner.
 
 The session refuses to start when the plugin cannot inject the worker config: a user-supplied
-`cloudflare.configPath`, or `cloudflare: false` with your own `@cloudflare/vite-plugin`. A plain
+`cloudflare.configPath`, or `cloudflare: false` with your own `@cloudflare/vite-plugin`. Once it has,
+the plugin confirms the wiring to `lunora dev`, which stops the dev server when no confirmation arrives
+within 60 seconds, for instance when `@lunora/vite` is installed but `vite.config` never calls `lunora()`. A plain
 `vite dev` never follows deployed data; only `lunora dev --remote-data` sets the variable.
 
 ## API

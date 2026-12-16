@@ -157,7 +157,7 @@ export type { MultiSelectOption, SelectOption } from "./prompt";
 export { createConfirm, isInteractive, promptMultiSelect, promptSelect, promptText, promptYesNo } from "./prompt";
 export { default as readSchemaDirectory } from "./read-schema-directory";
 export type { RemoteDataSessionFacts } from "./remote-data-session";
-export { describeRemoteDataSession, readRemoteDataSession, REMOTE_DATA_SESSION_ENV } from "./remote-data-session";
+export { acknowledgeRemoteDataSession, describeRemoteDataSession, readRemoteDataSession, REMOTE_DATA_SESSION_ENV } from "./remote-data-session";
 export { default as resolveSchemaDirectory } from "./resolve-schema-directory";
 export type {
     AugmentPlan,

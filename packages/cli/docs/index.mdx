@@ -582,7 +582,10 @@ plain wrangler project that is `wrangler dev` itself. In a Vite project
 the `LUNORA_REMOTE_DATA_SESSION` variable, and the plugin runs the worker on a
 temp config carrying it, with `persistState` pointed at the copy; a
 `vite.config` that sets `cloudflare.configPath` or `cloudflare: false` stops the
-dev server with the reason instead of serving local rows. In SvelteKit and Nuxt
+dev server with the reason instead of serving local rows. The plugin then
+confirms the wiring to `lunora dev`, which stops the session when that
+confirmation does not arrive within 60 seconds (a `vite.config` that never
+calls `lunora()`, say). In SvelteKit and Nuxt
 the `wrangler dev` sidecar that owns the shards runs on a temp copy of
 `wrangler.dev.jsonc`. With `--background` the session runs in the `lunora dev`
 daemon, which keeps the proxy alive. Plain `vite dev` without `lunora dev`

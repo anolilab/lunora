@@ -221,6 +221,12 @@ interface DevCommandOptions {
 
 interface DevCommandPlan {
     /**
+     * Set under `--remote-data` where the spawned dev server wires the shard worker (the vite flavor): resolves `true`
+     * once `@lunora/vite` confirms the session's vars and mirror reached the worker, `false` when `deadlineMs` passes.
+     */
+    awaitRemoteDataAck?: (deadlineMs: number) => Promise<boolean>;
+
+    /**
      * `true` when the worker is a celld dev session (a target running its own
      * dev server) rather than {@link DevCommandPlan.wrangler}'s process: services
      * registered first, a service edit re-registering it and restarting the app.
