@@ -274,19 +274,24 @@ const reachesSecretPackage = (installedFile: string, inspected: Set<string>): bo
 
 /**
  * Whether a specifier names code {@link resolveBarrel} does not follow and that may build a mailer or a payment adapter: another package of
- * the workspace, an installed package that reaches Lunora's, or a name that resolves to nothing, such as an alias only the bundler maps.
+ * the workspace, an installed package that reaches Lunora's, or a name or path that resolves to nothing, such as an alias only the bundler maps.
  * Pass one `inspected` set to every call of a walk that stops at the first `true`.
  */
 const isUnfollowedSource = (fromFile: string, specifier: string, inspected: Set<string>): boolean => {
-    // Lunora's own packages and what codegen writes are known, also before either is on disk.
-    if (specifier.startsWith("./") || specifier.startsWith("../") || specifier.includes("/_generated/") || LUNORA_PACKAGE.test(specifier)) {
+    // Lunora's own packages and what codegen writes are known, also before either is on disk. An asset imports nothing.
+    if (specifier.includes("/_generated/") || LUNORA_PACKAGE.test(specifier) || ASSET_EXTENSIONS.has(specifier.split("?", 1)[0]?.split(".").pop() ?? "")) {
         return false;
+    }
+
+    // A relative module only a bundler reads, such as a `.svelte` file, or one that is not there.
+    if (specifier.startsWith("./") || specifier.startsWith("../")) {
+        return resolveBarrel(fromFile, specifier) === undefined;
     }
 
     const resolved = resolveBareSpecifier(specifier, fromFile);
 
     if (resolved === undefined) {
-        return !isBuiltin(specifier) && !PROVIDED_MODULE.test(specifier) && !ASSET_EXTENSIONS.has(specifier.split("?", 1)[0]?.split(".").pop() ?? "");
+        return !isBuiltin(specifier) && !PROVIDED_MODULE.test(specifier);
     }
 
     return (

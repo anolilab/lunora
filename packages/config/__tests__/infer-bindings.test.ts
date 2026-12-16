@@ -1193,6 +1193,8 @@ export const mailer = () => createMailerFromEnv(env, env["SEND_EMAIL"] === undef
 
             write("node_modules/better-auth/package.json", JSON.stringify({ exports: { "./api": "./api.js" }, name: "better-auth" }));
             write("node_modules/better-auth/api.js", "");
+            // What the saas template imports from beside its `auth` folder.
+            write("seats.ts", "export const INVITATION_EXPIRES_SECONDS = 1;");
             write("lunora/mail.ts", readFileSync(join(__dirname, "../../..", scaffold), "utf8"));
 
             await expect(needsResend()).resolves.toBe(false);
@@ -1354,6 +1356,21 @@ export const mailer = () => ${expression};
                 await expect(needsResend()).resolves.toBe(true);
             },
         );
+
+        it.each([
+            ["is", "../app/Form.svelte", true],
+            ["is", "../app/missing", true],
+            ["is not", "../app/welcome.html?raw", false],
+            ["is not", "./_generated/server", false],
+        ])("%s needed when a module imports %s, which no file it can read resolves", async (_label, specifier, expected) => {
+            expect.assertions(1);
+
+            write("app/Form.svelte", `<script>import { createMailer } from "@lunora/mail";</script>`);
+            write("app/welcome.html", "<p>hi</p>");
+            write("lunora/mail.ts", `import "${specifier}";\n${GUARDED}`);
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
 
         it("is not needed when the factory that takes the key is imported only for its type", async () => {
             expect.assertions(1);
