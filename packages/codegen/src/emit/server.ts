@@ -83,6 +83,8 @@ interface EmitServerOptions {
      */
     env?: EnvIR;
 
+    /** The project declares `lunora/events.ts` (and the target supports events) — types `ctx.events` and exports a typed `defineListener`. */
+    hasEvents?: boolean;
     /** The project declares `lunora/flags.ts` — wires `ctx.flags` (OpenFeature) onto every ctx. */
     hasFlags?: boolean;
     /** The project declares `lunora/notify.ts` — wires `ctx.notify` + its `ctx.push` alias (`@lunora/notify`) onto every ctx. */
@@ -119,6 +121,7 @@ const emitServer = ({
     containers = [],
     env,
     hasVectors = true,
+    hasEvents = false,
     hasFlags = false,
     hasNotify = false,
     identity,
@@ -464,6 +467,24 @@ export type LunoraEnv = ReturnType<typeof lunoraEnvContract.${env.exportName}>;`
     // `env` replaces the base's optional binding record; empty ⇒ the base `env?`
     // is inherited untouched (byte-identical).
     const envOmit = env ? ` | "env"` : "";
+    // `ctx.events` rides MutationCtx and ActionCtx, like `ctx.scheduler` that delivers
+    // it: an emit schedules work, which a re-run query must never do.
+    const eventsTypeImport = hasEvents
+        ? `import { defineListener as defineListenerBase } from "${base.server}";\nimport type { DefineListener, EventEmitter } from "${base.server}";\nimport type eventCatalog from "../events.js";\n`
+        : "";
+    const eventsContextField = hasEvents
+        ? `\n    /** Emit an event declared in \`lunora/events.ts\` to its listeners. Inside a mutation they are scheduled only once it commits. */\n    readonly events: EventEmitter<typeof eventCatalog>;`
+        : "";
+    const defineListenerExport = hasEvents
+        ? `
+
+/**
+ * \`defineListener\` bound to this project's typed {@link ActionCtx}: register a listener
+ * for an event from \`lunora/events.ts\` (\`defineListener(events.userSignedUp, { handler })\`).
+ * Each listener runs as its own scheduled internal action, with the scheduler's retries.
+ */
+export const defineListener = defineListenerBase as unknown as DefineListener<ActionCtx>;`
+        : "";
     const envContextField = env
         ? `\n    /** Validated, typed environment declared by \`defineEnv\` in \`lunora/env.ts\` — parsed & coercion-aware config values (\`ctx.env.STRIPE_KEY\`); a missing or invalid value throws at read time. */\n    readonly env: LunoraEnv;`
         : "";
@@ -525,7 +546,7 @@ export type {
 } from "${base.serverDataModel}";
 
 import type { DataModel, Doc, GeoIndexNamesByTable, Id as IdOfTable, IndexNamesByTable, Insert, InsertModel, RankIndexNamesByTable, Relations, SearchIndexNamesByTable, TableName } from "./dataModel.js";
-${vectorsTypeImport}${containersTypeImport}${workflowsTypeImport}${queuesTypeImport}${servicesTypeImport}${agentsTypeImport}${identityTypeImport}${envTypeImport}
+${eventsTypeImport}${vectorsTypeImport}${containersTypeImport}${workflowsTypeImport}${queuesTypeImport}${servicesTypeImport}${agentsTypeImport}${identityTypeImport}${envTypeImport}
 export type { AppTableName, DataModel, Doc, Id, TableName } from "./dataModel.js";
 
 /**
@@ -657,13 +678,13 @@ export interface QueryCtx extends Omit<QueryCtxBase, "db" | "storage"${vectorsOm
 export interface MutationCtx extends Omit<MutationCtxBase, "db" | "storage"${vectorsOmit}${workflowsOmit}${authOmit}${envOmit}> {
     readonly db: Omit<DatabaseWriter, "asId" | "query" | "get"> & DatabaseWriterFacade & { asId: TypedAsId; query: TypedTableQuery; get: TypedTableGet };
     readonly orm: OrmWriter;
-    readonly storage: MutationStorage<StorageBucketName>;${vectorsWriterContextField}${everyCapabilityFields}${flagsContextField}${notifyContextField}${envContextField}${workflowsContextField}${queuesContextField}${topicsContextField}${agentsContextField}${authContextField}
+    readonly storage: MutationStorage<StorageBucketName>;${vectorsWriterContextField}${everyCapabilityFields}${flagsContextField}${notifyContextField}${envContextField}${eventsContextField}${workflowsContextField}${queuesContextField}${topicsContextField}${agentsContextField}${authContextField}
 }
 
 export interface ActionCtx extends Omit<ActionCtxBase, "db" | "storage"${vectorsOmit}${workflowsOmit}${authOmit}${envOmit}> {
     readonly db: Omit<DatabaseWriter, "asId" | "query" | "get"> & DatabaseWriterFacade & { asId: TypedAsId; query: TypedTableQuery; get: TypedTableGet };
     readonly orm: OrmWriter;
-    readonly storage: StorageBase<StorageBucketName>;${vectorsWriterContextField}${actionCapabilityFields}${containersActionField}${flagsContextField}${notifyContextField}${servicesActionField}${envContextField}${workflowsContextField}${queuesContextField}${topicsContextField}${agentsContextField}${authContextField}
+    readonly storage: StorageBase<StorageBucketName>;${vectorsWriterContextField}${actionCapabilityFields}${containersActionField}${flagsContextField}${notifyContextField}${servicesActionField}${envContextField}${eventsContextField}${workflowsContextField}${queuesContextField}${topicsContextField}${agentsContextField}${authContextField}
 }
 
 /**
@@ -709,7 +730,7 @@ export const internalAction = lunoraBuilders.internalAction as unknown as Intern
  */
 export const defineMutator = defineMutatorBase as unknown as <Args extends Record<string, Validator> = Record<string, Validator>, ClientTx = unknown, R = unknown>(
     definition: MutatorDefinition<Args, MutationCtx, ClientTx, R>,
-) => RegisteredMutator<Args, MutationCtx, ClientTx, R>;
+) => RegisteredMutator<Args, MutationCtx, ClientTx, R>;${defineListenerExport}
 
 /**
  * \`definePolicy\` bound to THIS schema's {@link DataModel} + {@link Relations}.

@@ -431,6 +431,10 @@ interface FunctionIR {
     filePath: string;
     kind: "action" | "mutation" | "query" | "stream";
     lifecycle?: "connect" | "disconnect" | "init" | "reactor" | "socket" | "whisper";
+    listener?: {
+        alias?: true;
+        event: string;
+    };
     meta?: Record<string, unknown> | "unloaded";
     output?: ValidatorIR;
     readsIp?: true;
@@ -1604,13 +1608,13 @@ const emitScheduler: (hasScheduler: boolean) => string;
 ### `emitServer` (const)
 
 ```ts
-const emitServer: ({ agents, authClaims, capabilities, containers, env, hasVectors, hasFlags, hasNotify, identity, queues, schema, services, storageRuleBuckets, topics, useUmbrella, workflows }?: EmitServerOptions) => string;
+const emitServer: ({ agents, authClaims, capabilities, containers, env, hasVectors, hasEvents, hasFlags, hasNotify, identity, queues, schema, services, storageRuleBuckets, topics, useUmbrella, workflows }?: EmitServerOptions) => string;
 ```
 
 ### `emitShard` (const)
 
 ```ts
-const emitShard: ({ advisories, agents, capabilities, containers, env, flagKeys, hasFlags, hasNotify, hasRooms, hasSecretValues, hasSensitiveArgs, hasSockets, lazyFunctions, hasVectors, liveStreamDeclarations, liveStreams, maskMetadata, mutators, queues, rlsMetadata, schema, schemaSnapshot, shapes, storageRules, studioFeatures, hasIpReaders, services, topics, useUmbrella, workflowEvents, workflows }: EmitShardOptions) => string;
+const emitShard: ({ advisories, agents, capabilities, containers, env, flagKeys, eventListeners, hasFlags, hasNotify, hasRooms, hasSecretValues, hasSensitiveArgs, hasSockets, lazyFunctions, hasVectors, liveStreamDeclarations, liveStreams, maskMetadata, mutators, queues, rlsMetadata, schema, schemaSnapshot, shapes, storageRules, studioFeatures, hasIpReaders, services, topics, useUmbrella, workflowEvents, workflows }: EmitShardOptions) => string;
 ```
 
 ### `emitVectors` (const)
@@ -2801,6 +2805,7 @@ interface EmitServerOptions {
     capabilities?: ReadonlySet<CapabilityKey>;
     containers?: ReadonlyArray<ContainerIR>;
     env?: EnvIR;
+    hasEvents?: boolean;
     hasFlags?: boolean;
     hasNotify?: boolean;
     hasVectors?: boolean;
@@ -2824,6 +2829,7 @@ interface EmitShardOptions {
     capabilities?: ReadonlySet<CapabilityKey>;
     containers?: ReadonlyArray<ContainerIR>;
     env?: EnvIR;
+    eventListeners?: Readonly<Record<string, ReadonlyArray<string>>>;
     flagKeys?: ReadonlyArray<{
         key: string;
         type: "boolean" | "number" | "object" | "string";

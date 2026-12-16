@@ -291,6 +291,15 @@ const publishedFunctionIr = (at: Node, exportName: string, relativePath: string,
         );
     }
 
+    // A listener is wired to an event of the app's own `lunora/events.ts`, which a published package cannot import, so
+    // registering it as a plain internal action would leave it a listener that no emit reaches.
+    if (type.getProperty("listener") !== undefined) {
+        throw new LunoraError(
+            "PUBLISHED_FUNCTION_UNSUPPORTED",
+            `${relativePath}:${exportName} re-exports an event listener from a published package; a listener must listen to an event of this app's lunora/events.ts, which the package cannot import. Register it with \`defineListener\` in this app instead.`,
+        );
+    }
+
     const lifecycle = literalProperty(type, "lifecycle", at);
     // Every registration has an optional `lifecycle?`; only a hook's is required. One whose moment is not a
     // single literal cannot be routed, and the visibility advice below would not help it.

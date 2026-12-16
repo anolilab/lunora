@@ -38,9 +38,9 @@ interface RequiredPackageSignals {
     hasVectors?: boolean;
 
     /**
-     * A declared cron or `ctx.scheduler` usage — the same OR the app emitter's
-     * `hasScheduler` is built from. A cron is declared with `cronJobs` out of
-     * `@lunora/server`, so nothing about it implies the scheduler dependency.
+     * A declared cron, `lunora/events.ts` or `ctx.scheduler` usage — the same OR the app
+     * emitter's `hasScheduler` is built from. Crons and events are declared out of
+     * `@lunora/server`, so nothing about them implies the scheduler dependency.
      */
     scheduler?: boolean;
 
@@ -112,7 +112,7 @@ const requiredPackagesFor = (schema: SchemaIR, signals: RequiredPackageSignals =
     if (scheduler) {
         required.push({
             name: "@lunora/scheduler",
-            reason: "a declared cron (or `ctx.scheduler` use) makes `_generated/app.ts` import `createScheduler`",
+            reason: "a declared cron, `lunora/events.ts` (or `ctx.scheduler` use) makes `_generated/app.ts` import `createScheduler`",
         });
     }
 

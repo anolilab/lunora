@@ -354,6 +354,8 @@ interface PlatformSignals {
     deliveryAuthorization?: boolean;
     /** A `.stream(handler, { durable: … })` registration. */
     durableStreams?: boolean;
+    /** A `lunora/events.ts` declaration: `ctx.events` and its `defineListener` listeners. */
+    events?: boolean;
     /** A `.global()` table. */
     globalTables?: boolean;
     /** A `ctx.live` read in a handler. Judged against {@link PlatformGateResult.liveStreamsWithheld}, not a feature key of its own. */
@@ -400,6 +402,7 @@ const PLATFORM_SIGNAL_KEYS = [
     "crossShardFanout",
     "deliveryAuthorization",
     "durableStreams",
+    "events",
     "globalTables",
     "liveStreams",
     "queues",
@@ -427,6 +430,7 @@ const PLATFORM_SIGNAL_LABELS: Readonly<Record<keyof PlatformSignals, string>> = 
     cronWorkflowTriggers: "declared cron jobs that start a workflow (`cronJobs()` with a workflow target)",
     crossShardFanout: "cross-shard fan-out queries (a `.shardBy(...)` schema)",
     durableStreams: "durable streams (`.stream(handler, { durable: true })`)",
+    events: "application events (`lunora/events.ts` / `defineListener`)",
     globalTables: "global tables (`.global()`)",
     liveContext: "the live publisher (`ctx.live`)",
     cloudflareModuleImports: "imports of the Workers runtime's `cloudflare:*` built-in modules",

@@ -56,6 +56,12 @@ const CHANNEL_FACTORIES: Record<string, ChannelKind> = {
 };
 
 /**
+ * `defineListener` registers an internal action the scheduler dispatches when its
+ * event is emitted. The event name is read from the call by function discovery.
+ */
+const LISTENER_FACTORY = "defineListener";
+
+/**
  * The registration kind a lifecycle moment dispatches as. All of them are
  * mutations except the whisper authorizer, which is a QUERY — it reports a
  * verdict the shard acts on and must not be able to write while deciding.
@@ -226,6 +232,9 @@ interface ProcedureClassification {
      */
     lifecycle?: LifecycleMoment;
 
+    /** Set when the call is a `defineListener` registration. The event name is read by discovery. */
+    listener?: true;
+
     /**
      * Builder-terminal chain root — the expression to the left of the terminal
      * `.query(...)` (`c.use(...)`) — so callers can walk it further (e.g. to find
@@ -319,7 +328,8 @@ const isLunoraNamespace = (identifier: Identifier): boolean =>
     );
 
 /** Whether a bare name is a channel or lifecycle factory, the two registrations that are not builder terminals. */
-const isRegistrationFactory = (name: string): boolean => Object.hasOwn(CHANNEL_FACTORIES, name) || Object.hasOwn(LIFECYCLE_FACTORIES, name);
+const isRegistrationFactory = (name: string): boolean =>
+    name === LISTENER_FACTORY || Object.hasOwn(CHANNEL_FACTORIES, name) || Object.hasOwn(LIFECYCLE_FACTORIES, name);
 
 /**
  * The registration a channel or lifecycle factory makes, however the factory was reached (bare identifier
@@ -328,6 +338,10 @@ const isRegistrationFactory = (name: string): boolean => Object.hasOwn(CHANNEL_F
 const registrationOfFactory = (name: string): ProcedureClassification | undefined => {
     if (Object.hasOwn(CHANNEL_FACTORIES, name)) {
         return { channel: CHANNEL_FACTORIES[name], kind: "mutation", visibility: "internal" };
+    }
+
+    if (name === LISTENER_FACTORY) {
+        return { kind: "action", listener: true, visibility: "internal" };
     }
 
     const lifecycle = Object.hasOwn(LIFECYCLE_FACTORIES, name) ? LIFECYCLE_FACTORIES[name] : undefined;

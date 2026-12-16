@@ -3616,6 +3616,7 @@ interface SchedulerRunOptions {
         maxAttempts?: number;
         maxMs?: number;
     };
+    sensitive?: boolean;
     shardKey?: string;
 }
 ```

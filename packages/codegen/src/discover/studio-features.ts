@@ -18,6 +18,8 @@ interface StudioFeatureSignals {
     cronCount: number;
     /** The `@lunora/*` packages this app depends on (from its `package.json`). */
     dependencies: ReadonlySet<string>;
+    /** The app declares `lunora/events.ts`, whose listeners are scheduler jobs, so it needs the scheduler like a cron does. */
+    hasEvents: boolean;
 
     /**
      * The app merges the `@lunora/payment` store's `payment_subscriptions` **and** `payment_events`
@@ -114,7 +116,7 @@ const buildStudioFeatures = (usage: FeatureUsage, signals: StudioFeatureSignals)
         payments: usage.payments || signals.hasPaymentTables,
         privacy: signals.dependencies.has("@lunora/privacy"),
         queues: signals.queueCount > 0 || signals.dependencies.has("@lunora/queue"),
-        scheduler: usage.scheduler || signals.cronCount > 0 || signals.dependencies.has("@lunora/scheduler"),
+        scheduler: usage.scheduler || signals.cronCount > 0 || signals.hasEvents || signals.dependencies.has("@lunora/scheduler"),
         storage: usage.storage || signals.storageRuleCount > 0 || signals.storageColumnCount > 0 || signals.dependencies.has("@lunora/storage"),
         vectors: signals.vectorStoreSupported && signals.vectorIndexCount > 0,
         workflows: usage.workflows || signals.workflowCount > 0 || signals.dependencies.has("@lunora/workflow"),

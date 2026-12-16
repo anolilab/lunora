@@ -120,6 +120,19 @@ describe("createScheduler", () => {
         expect(calls[0]?.body).not.toHaveProperty("dedupScope");
     });
 
+    it("posts sensitive only for a job scheduled sensitive", async () => {
+        expect.assertions(2);
+
+        const { calls, namespace } = fakeNamespace();
+        const scheduler = createScheduler({ namespace });
+
+        await scheduler.runAfter(1000, fnRef, { password: "hunter2" }, { sensitive: true });
+        await scheduler.runAfter(1000, fnRef, {}, { sensitive: false });
+
+        expect(calls[0]?.body["sensitive"]).toBe(true);
+        expect(calls[1]?.body).not.toHaveProperty("sensitive");
+    });
+
     // Regression (contract drift): `runAfter`/`runAt` used to resolve the DO's
     // `{ id, scheduledFor }` record, while every gate that describes this object
     // — `SchedulerLike` (@lunora/shard-engine), `Scheduler` (@lunora/server),

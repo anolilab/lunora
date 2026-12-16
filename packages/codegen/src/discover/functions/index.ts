@@ -1,22 +1,39 @@
+import { join } from "node:path";
+
 import { LunoraError } from "@lunora/errors";
-import type { CallExpression, Project, SourceFile, VariableStatement } from "ts-morph";
-import { Node } from "ts-morph";
+import type {
+    BindingElement,
+    CallExpression,
+    ElementAccessExpression,
+    Expression,
+    ObjectLiteralElementLike,
+    ObjectLiteralExpression,
+    Project,
+    PropertyAccessExpression,
+    SourceFile,
+    VariableDeclaration,
+    VariableStatement,
+} from "ts-morph";
+import { Node, VariableDeclarationKind } from "ts-morph";
 
 import declaredOutputWins from "../../declared-output";
 import type { ExposeCacheIR, FunctionIR, ValidatorIR } from "../../ir";
+import { parseFrom, parseValidatorReadingShapes, resolveObjectLiteral } from "../../parse-validator";
 import { sanitizeNamespace } from "../../paths";
-import { listLunoraSourceFiles, lunoraRelativePath } from "../ast";
+import { defaultExportDeclaration, listLunoraSourceFiles, lunoraRelativePath } from "../ast";
 import { exportNamesByLocalOf, isAddressableExportName } from "../attribution";
 import { collectErasures, reportErasures } from "../erased-returns";
 import mayReadIp from "../ip-reads";
+import { staticPropertyName } from "../property-name";
 import type { LifecycleMoment, ProcedureClassification } from "./classify-procedure-call";
 import { classifyProcedureCall } from "./classify-procedure-call";
 import { procedureHandler } from "./handler";
 import { argsFromBuilderChain, outputFromBuilderChain, returnTypeFromBuilderCall, returnTypeFromCall } from "./internal/builder-chain";
+import { catalogCallOf, isDefineEventsCall } from "./internal/event-catalog";
 import { argsFromCall, exposeFromBuilderChain, x402FromBuilderChain } from "./internal/expose";
 import lazyMetadataFromBuilderChain from "./internal/lazy-metadata";
 import publishedFunctionIr from "./internal/published-function";
-import { exportCallsOfDeclaration, exportPublishedBindingsOfDeclaration, resolveExpressionToCall } from "./internal/resolve-call";
+import { exportCallsOfDeclaration, exportPublishedBindingsOfDeclaration, factoryCallOf, resolveExpressionToCall } from "./internal/resolve-call";
 
 interface DiscoveredFunction {
     /** Set when the builder chain carries `.use(platformAdmin(...))` — see `classifyProcedureCall`. */
@@ -28,6 +45,8 @@ interface DiscoveredFunction {
     expose?: { cache?: ExposeCacheIR; rest?: boolean };
     kind: string;
     lifecycle?: LifecycleMoment;
+    /** A `defineListener` registration: the event it listens to. */
+    listener?: { event: string };
     /** The chain's literal `.meta(...)`, lazy builds only — see `FunctionIR.meta`. */
     meta?: FunctionIR["meta"];
     /** The `.output(validator)` declaration, when the chain has one. */
@@ -64,6 +83,361 @@ const roomNameOf = (call: CallExpression): string => {
     }
 
     return initializer.getLiteralValue();
+};
+
+const isConstVariable = (node: Node | undefined): node is VariableDeclaration =>
+    Node.isVariableDeclaration(node) && node.getVariableStatement()?.getDeclarationKind() === VariableDeclarationKind.Const;
+
+/** A `v.<builder>(…)` call, matched by the namespace's conventional name as the validator parser matches it. */
+const isValidatorBuilderCall = (call: CallExpression): boolean => {
+    const callee = call.getExpression();
+
+    return Node.isPropertyAccessExpression(callee) && Node.isIdentifier(callee.getExpression()) && callee.getExpression().getText() === "v";
+};
+
+/** `node` without the parentheses, `!` and type assertions that leave its value as it is. */
+const unwrapExpression = (node: Node | undefined): Node | undefined => {
+    let current = node;
+
+    while (
+        Node.isParenthesizedExpression(current) ||
+        Node.isNonNullExpression(current) ||
+        Node.isAsExpression(current) ||
+        Node.isSatisfiesExpression(current) ||
+        Node.isTypeAssertion(current)
+    ) {
+        current = current.getExpression();
+    }
+
+    return current;
+};
+
+/**
+ * Where a listener's event argument comes from: the `events.<name>` access it holds, or the
+ * `const { userSignedUp } = events` binding it destructures, following an identifier through the
+ * `const` it is bound to, since a `const` holds the value it was initialised with. A `let` may be
+ * reassigned and is not followed.
+ */
+const listenerEventSourceOf = (argument: Node | undefined): BindingElement | ElementAccessExpression | PropertyAccessExpression | undefined => {
+    let node = unwrapExpression(argument);
+
+    for (let hop = 0; node !== undefined && Node.isIdentifier(node) && hop < 8; hop += 1) {
+        const declaration = node.getSymbol()?.getValueDeclaration();
+
+        if (Node.isBindingElement(declaration)) {
+            const pattern = declaration.getParent();
+
+            return Node.isObjectBindingPattern(pattern) && isConstVariable(pattern.getParent()) ? declaration : undefined;
+        }
+
+        node = unwrapExpression(isConstVariable(declaration) ? declaration.getInitializer() : undefined);
+    }
+
+    return Node.isPropertyAccessExpression(node) || Node.isElementAccessExpression(node) ? node : undefined;
+};
+
+/** The event name the written `events.<name>` access or destructured binding spells; undefined when it is computed. */
+const writtenEventName = (event: ReturnType<typeof listenerEventSourceOf>): string | undefined => {
+    if (Node.isBindingElement(event)) {
+        return event.getDotDotDotToken() === undefined ? staticPropertyName(event.getPropertyNameNode() ?? event.getNameNode()) : undefined;
+    }
+
+    if (Node.isPropertyAccessExpression(event)) {
+        return event.getName();
+    }
+
+    const key = event?.getArgumentExpression();
+
+    if (key && (Node.isStringLiteral(key) || Node.isNoSubstitutionTemplateLiteral(key))) {
+        return key.getLiteralValue();
+    }
+
+    // `defineEvents` registers a numeric key under its string form. The scanner's literal text is that
+    // form (`0x10` is "16", `1e21` is "1e+21"); ts-morph's getLiteralValue() reads `1e21` as 1.
+    return key && Node.isNumericLiteral(key) ? key.getLiteralText() : undefined;
+};
+
+/**
+ * The event a `defineListener(events.userSignedUp, …)` call listens to. Read at build
+ * time because the emitted event → listener map must not evaluate the listener's
+ * module. The registration's type carries the event's name as a literal, whatever
+ * expression reached it. The written `events.<name>`, or the `const` alias or
+ * destructured binding holding it, is the fallback for a checker that cannot type
+ * `defineListener` (no `@lunora/server` it can resolve); it holds because
+ * `defineEvents` names each event after its key.
+ */
+const listenerEventOf = (call: CallExpression): string => {
+    const typed = call.getType().getProperty("listener")?.getTypeAtLocation(call).getProperty("event")?.getTypeAtLocation(call);
+
+    if (typed?.isStringLiteral()) {
+        return typed.getLiteralValue() as string;
+    }
+
+    // A type that names no single event (a union, or a widened `string`) is refused: the
+    // written property would be a guess, and a wrong guess wires the listener to no event.
+    if (typed !== undefined && !typed.isAny() && !typed.isNever()) {
+        throw new LunoraError(
+            "LISTENER_EVENT_UNRESOLVED",
+            `defineListener's event has the type ${typed.getText(call)}, which names no single event. Pass one \`events.<name>\` so codegen can wire it to that event.`,
+        );
+    }
+
+    const written = writtenEventName(listenerEventSourceOf(call.getArguments()[0]));
+
+    if (written !== undefined) {
+        return written;
+    }
+
+    throw new LunoraError(
+        "LISTENER_EVENT_UNRESOLVED",
+        "defineListener needs its event written as `events.<name>` (the default export of lunora/events.ts) so codegen can wire it to that event.",
+    );
+};
+
+/**
+ * What a `defineEvents` shape says about one event: its validator, or `known: false` when codegen
+ * cannot tell. `sealed: false` when code may replace the member after the shape is written.
+ */
+interface CatalogEntry {
+    known: boolean;
+    sealed?: boolean;
+    value?: Expression;
+}
+
+const UNREAD_ENTRY: CatalogEntry = { known: false };
+
+/** One lookup's walk: the shapes on the current path, for cycles, and each finished shape's entry. */
+interface CatalogWalk {
+    done: Map<ObjectLiteralExpression, CatalogEntry | undefined>;
+    visiting: Set<ObjectLiteralExpression>;
+}
+
+/** What one shape member says about `event`; undefined when it names another event. */
+const entryOfMember = (member: ObjectLiteralElementLike, event: string, walk: CatalogWalk): CatalogEntry | undefined => {
+    if (Node.isSpreadAssignment(member)) {
+        const spread = resolveObjectLiteral(member.getExpression());
+
+        // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: a spread's members are read by the same walk
+        return spread === undefined ? UNREAD_ENTRY : catalogEntryOf(spread, event, walk);
+    }
+
+    if (!Node.isPropertyAssignment(member) && !Node.isShorthandPropertyAssignment(member)) {
+        return UNREAD_ENTRY;
+    }
+
+    const name = staticPropertyName(member.getNameNode());
+
+    if (name === undefined) {
+        return UNREAD_ENTRY;
+    }
+
+    if (name !== event) {
+        return undefined;
+    }
+
+    return { known: true, value: Node.isShorthandPropertyAssignment(member) ? member.getNameNode() : member.getInitializer() };
+};
+
+/** The node `expression` is read as, past the parentheses and type assertions around it. */
+const outermostWrapper = (expression: Node): Node => {
+    let current = expression;
+
+    for (
+        let parent = current.getParent();
+        (Node.isParenthesizedExpression(parent) ||
+            Node.isNonNullExpression(parent) ||
+            Node.isAsExpression(parent) ||
+            Node.isSatisfiesExpression(parent) ||
+            Node.isTypeAssertion(parent)) &&
+        parent.getExpression() === current;
+        parent = current.getParent()
+    ) {
+        current = parent;
+    }
+
+    return current;
+};
+
+/**
+ * Whether no code but the catalog itself reads `shape`: it is written in a `defineEvents` call, a
+ * `v.*` builder call or a spread, or a `const` holds it that only such calls and spreads read. Any
+ * other read (`shape.hit = …`, a helper it is passed to) may replace a member, and a parser compiled
+ * from the written member would then stand in for the live validator on an internal call.
+ */
+const isSealedShape = (shape: ObjectLiteralExpression): boolean => {
+    const isCatalogRead = (node: Node): boolean => {
+        const outer = outermostWrapper(node);
+        const parent = outer.getParent();
+
+        return (
+            Node.isSpreadAssignment(parent) ||
+            // Where another module imports it, the reads checked are that module's.
+            Node.isImportSpecifier(parent) ||
+            Node.isExportSpecifier(parent) ||
+            (Node.isCallExpression(parent) && parent.getArguments().includes(outer) && (isDefineEventsCall(parent) || isValidatorBuilderCall(parent)))
+        );
+    };
+
+    if (isCatalogRead(shape)) {
+        return true;
+    }
+
+    const holder = outermostWrapper(shape).getParent();
+
+    if (!isConstVariable(holder)) {
+        return false;
+    }
+
+    const name = holder.getNameNode();
+
+    return Node.isIdentifier(name) && name.findReferencesAsNodes().every((reference) => reference === name || isCatalogRead(reference));
+};
+
+/**
+ * The entry `event` has in a `defineEvents({ … })` shape: the last member that sets it,
+ * in source order, as the object literal resolves it. Not known when a spread or a
+ * computed key codegen cannot read may set it, since a stale entry would hand the
+ * listener a compiled parser for a validator the catalog no longer uses.
+ *
+ * A finished shape's entry is reused: shapes that spread one shape twice, level after level, would
+ * otherwise be walked once per path, which doubles with every level.
+ */
+const catalogEntryOf = (shape: ObjectLiteralExpression, event: string, walk: CatalogWalk): CatalogEntry | undefined => {
+    if (walk.done.has(shape)) {
+        return walk.done.get(shape);
+    }
+
+    if (walk.visiting.has(shape)) {
+        return UNREAD_ENTRY;
+    }
+
+    walk.visiting.add(shape);
+
+    let entry: CatalogEntry | undefined;
+
+    for (const member of shape.getProperties()) {
+        entry = entryOfMember(member, event, walk) ?? entry;
+    }
+
+    if (entry === undefined) {
+        // Code that reads the shape may add the event to it, so a shape that does not write the
+        // event proves it absent only while sealed; an earlier member must not stand for the added one.
+        if (!isSealedShape(shape)) {
+            entry = UNREAD_ENTRY;
+        }
+    } else if (entry.known && entry.sealed !== false && !isSealedShape(shape)) {
+        entry = { ...entry, sealed: false };
+    }
+
+    walk.visiting.delete(shape);
+    walk.done.set(shape, entry);
+
+    return entry;
+};
+
+/** The catalog a listener's event argument is read from; a destructured binding's catalog is checked like any other. */
+const listenerCatalogOf = (argument: Node | undefined): Node | undefined => {
+    const source = listenerEventSourceOf(argument);
+
+    if (Node.isBindingElement(source)) {
+        const declaration = source.getParent().getParent();
+
+        return Node.isVariableDeclaration(declaration) ? declaration.getInitializer() : undefined;
+    }
+
+    return source?.getExpression();
+};
+
+/** Whether any node of `validator` stands for source codegen could not model. */
+const holdsOpaqueValidator = (validator: ValidatorIR): boolean => {
+    if (validator.sourceText !== undefined || validator.unresolvedShape === true) {
+        return true;
+    }
+
+    const children = [validator.inner, validator.keyType, validator.valueType, ...(validator.members ?? []), ...Object.values(validator.shape ?? {})];
+
+    return children.some((child) => child !== undefined && holdsOpaqueValidator(child));
+};
+
+/**
+ * The payload validator a listener's event declares, read from the `defineEvents` call
+ * its `events.<name>` argument comes from, so the generated internal reference, lazy
+ * stub and redaction metadata describe the `payload` argument the listener parses.
+ *
+ * When that entry cannot be read statically the payload is recorded as an unread
+ * value marked sensitive: the listener still parses it at run time, the request log
+ * masks it rather than guessing it holds no secret, and `sourceText` keeps the AOT
+ * compiler from installing a pass-through parser over the real validator.
+ *
+ * A catalog other than the default export of `lunora/events.ts` is refused: the shard
+ * schedules listeners off that catalog alone, so an emit would never reach this one.
+ */
+const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: string): ValidatorIR => {
+    const argument = call.getArguments()[0];
+    // The event's type names the validator the catalog holds when the listener runs, which the
+    // written member need not be. An unread payload is typed from it where the checker has it, so a
+    // typed call cannot leave out a field the listener refuses; it stays masked and uncompiled.
+    const payloadType = argument?.getType().getProperty("payload")?.getTypeAtLocation(argument);
+    const sourceText = argument?.getText() ?? "payload";
+    const unread = (): ValidatorIR =>
+        argument === undefined || payloadType === undefined
+            ? { kind: "any", sensitive: true, sourceText }
+            : { ...parseFrom(argument, payloadType), sensitive: true, sourceText };
+    const catalog = listenerCatalogOf(argument);
+    const symbol = catalog?.getSymbol();
+    const catalogCall = catalogCallOf((symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol)?.getDeclarations()[0]);
+
+    if (catalogCall === undefined) {
+        return unread();
+    }
+
+    const wiredSource = call.getProject().getSourceFile(eventsFile);
+    const isDefineEvents = isDefineEventsCall(catalogCall);
+
+    // Compared by the call each resolves to, so a `const` copy of the wired catalog is that catalog.
+    // A factory's call is checked too: another call can build a catalog with the same event names.
+    // With no lunora/events.ts, a factory's listener is left for the collector to refuse.
+    if ((isDefineEvents || wiredSource !== undefined) && (wiredSource === undefined || catalogCall !== catalogCallOf(defaultExportDeclaration(wiredSource)))) {
+        throw new LunoraError(
+            "LISTENER_EVENT_UNRESOLVED",
+            `defineListener listens to "${event}" from the event catalog in ${catalogCall.getSourceFile().getBaseName()}, but only the default export of lunora/events.ts is wired. Declare the event there.`,
+        );
+    }
+
+    // A factory's shape is out of reach.
+    if (!isDefineEvents) {
+        return unread();
+    }
+
+    const shapeArgument = catalogCall.getArguments()[0];
+    const shape = shapeArgument !== undefined && Node.isExpression(shapeArgument) ? resolveObjectLiteral(shapeArgument) : undefined;
+    const entry = shape === undefined ? UNREAD_ENTRY : catalogEntryOf(shape, event, { done: new Map(), visiting: new Set() });
+
+    if (entry === undefined) {
+        throw new LunoraError("LISTENER_EVENT_UNRESOLVED", `defineListener listens to "${event}", which lunora/events.ts does not declare.`);
+    }
+
+    if (!entry.known || entry.value === undefined) {
+        return unread();
+    }
+
+    // A payload's own object shapes are checked like the catalog's: `fields.secret = v.sensitive(…)`
+    // after `v.object(fields)` is written changes what the listener parses.
+    const { shapes, validator: payload } = parseValidatorReadingShapes(entry.value);
+
+    if (entry.sealed !== false && [...shapes].every((read) => isSealedShape(read)) && !holdsOpaqueValidator(payload)) {
+        return payload;
+    }
+
+    // A member code may replace after its shape is written, or a validator codegen reads only in
+    // part (a helper's return, an unreadable shape), may carry a `v.sensitive` marker the IR cannot
+    // see, so the payload is masked as a whole. Its type comes from the event's Standard Schema
+    // types, since one rendered from the partial IR would let a typed call leave out a field the
+    // listener refuses, and the written member's may not be the one a replaced member accepts;
+    // `sourceText` keeps the compiler off it.
+    const typed = argument === undefined || payloadType === undefined ? parseFrom(entry.value) : parseFrom(argument, payloadType);
+
+    return { ...typed, sensitive: true, sourceText: entry.value.getText() };
 };
 
 /** Whether `path` is its own URL pathname and outside the reserved `/_lunora` prefix (the `defineWebSocket` rule). */
@@ -162,7 +536,7 @@ const discoverBuilderTerminal = (call: CallExpression, receiver: Node, classifie
     };
 };
 
-const discoverFromCall = (call: CallExpression, lazyFunctions: boolean): DiscoveredFunction | undefined => {
+const discoverFromCall = (call: CallExpression, lazyFunctions: boolean, eventsFile: string): DiscoveredFunction | undefined => {
     const classified = classifyProcedureCall(call, lazyFunctions);
 
     if (!classified) {
@@ -174,6 +548,17 @@ const discoverFromCall = (call: CallExpression, lazyFunctions: boolean): Discove
             args: {},
             channel: { kind: classified.channel, name: roomNameOf(call) },
             kind: classified.kind,
+            returnType: "void",
+            visibility: classified.visibility,
+        };
+    }
+
+    if (classified.listener) {
+        const event = listenerEventOf(call);
+        return {
+            args: { payload: listenerPayloadOf(call, event, eventsFile) },
+            kind: classified.kind,
+            listener: { event },
             returnType: "void",
             visibility: classified.visibility,
         };
@@ -255,9 +640,10 @@ const functionIrFromCall = (
     exportName: string,
     relativePath: string,
     lazyFunctions: boolean,
+    eventsFile: string,
     exportedDescription?: string,
 ): FunctionIR | undefined => {
-    const discovered = discoverFromCall(call, lazyFunctions);
+    const discovered = discoverFromCall(call, lazyFunctions, eventsFile);
 
     if (!discovered) {
         return undefined;
@@ -281,6 +667,7 @@ const functionIrFromCall = (
         ...(discovered.expose ? { expose: discovered.expose } : {}),
         ...(discovered.x402 ? { x402: discovered.x402 } : {}),
         ...(discovered.lifecycle ? { lifecycle: discovered.lifecycle } : {}),
+        ...(discovered.listener ? { listener: discovered.listener } : {}),
         ...(discovered.channel ? { channel: discovered.channel } : {}),
         ...(discovered.socket ? { socket: discovered.socket } : {}),
     };
@@ -299,7 +686,12 @@ const functionIrFromCall = (
  * (`export default cronJobs()`, a workflow registry) classify to `undefined`
  * and are skipped like any other non-registration call.
  */
-const defaultExportFunctions = (source: SourceFile, relativePath: string, lazyFunctions: boolean): { call: CallExpression; entry: FunctionIR }[] => {
+const defaultExportFunctions = (
+    source: SourceFile,
+    relativePath: string,
+    lazyFunctions: boolean,
+    eventsFile: string,
+): { call: CallExpression; entry: FunctionIR }[] => {
     const found: { call: CallExpression; entry: FunctionIR }[] = [];
 
     for (const assignment of source.getExportAssignments()) {
@@ -308,7 +700,7 @@ const defaultExportFunctions = (source: SourceFile, relativePath: string, lazyFu
         }
 
         const call = resolveExpressionToCall(assignment.getExpression());
-        const entry = call ? functionIrFromCall(call, "default", relativePath, lazyFunctions) : undefined;
+        const entry = call ? functionIrFromCall(call, "default", relativePath, lazyFunctions, eventsFile) : undefined;
 
         if (call && entry) {
             found.push({ call, entry });
@@ -327,8 +719,21 @@ const defaultExportFunctions = (source: SourceFile, relativePath: string, lazyFu
  * names the emitted `api.ts` and dispatch table read off the module namespace.
  * A name that is not an identifier (`export { run as "kebab-name" }`) cannot be
  * emitted that way and is left to `procedure_not_registered`.
+ *
+ * `listenerCalls` holds the `defineListener` calls this discovery pass already registered, each
+ * with the factory calls ({@link factoryCallOf}) it was reached through. Two export names of one
+ * call through the same factory call, or none, in one module or re-exported from another, are
+ * one listener: only the first is wired to the event, so an emit schedules it once; the alias is
+ * marked so it keeps the payload masking a listener's eager registry entry carries. Each call of
+ * a factory builds a listener of its own, so each is wired.
  */
-const discoverFileFunctions = (source: SourceFile, relativePath: string, lazyFunctions: boolean): FunctionIR[] => {
+const discoverFileFunctions = (
+    source: SourceFile,
+    relativePath: string,
+    lazyFunctions: boolean,
+    eventsFile: string,
+    listenerCalls: Map<CallExpression, Set<Node | undefined>>,
+): FunctionIR[] => {
     const exportNames = exportNamesByLocalOf(source);
     const exportedDescriptionOf = exportedDescriptionsOf(source);
     // The call each room name was first registered by. Two export names of one call are aliases of
@@ -350,15 +755,39 @@ const discoverFileFunctions = (source: SourceFile, relativePath: string, lazyFun
 
         roomCalls.set(entry.channel.name, call);
     };
+    const oneListenerPerCall = (entry: FunctionIR | undefined, call: CallExpression, factoryCall: Node | undefined): FunctionIR | undefined => {
+        if (entry?.listener === undefined) {
+            return entry;
+        }
+
+        const instances = listenerCalls.get(call) ?? new Set<Node | undefined>();
+
+        if (instances.has(factoryCall)) {
+            return { ...entry, listener: { ...entry.listener, alias: true } };
+        }
+
+        instances.add(factoryCall);
+        listenerCalls.set(call, instances);
+
+        return entry;
+    };
     const found = source
         .getVariableStatements()
         .flatMap((statement) => statement.getDeclarations())
-        .flatMap((declaration) => exportCallsOfDeclaration(declaration, (localName) => exportNames.has(localName)))
-        .flatMap(([localName, call]) =>
+        .flatMap((declaration) =>
+            exportCallsOfDeclaration(declaration, (localName) => exportNames.has(localName)).map(
+                ([localName, call]) => [localName, call, factoryCallOf(declaration, localName, call)] as const,
+            ),
+        )
+        .flatMap(([localName, call, factoryCall]) =>
             (exportNames.get(localName) ?? [])
                 .filter((name) => isAddressableExportName(name))
                 .flatMap((name) => {
-                    const entry = functionIrFromCall(call, name, relativePath, lazyFunctions, exportedDescriptionOf(name));
+                    const entry = oneListenerPerCall(
+                        functionIrFromCall(call, name, relativePath, lazyFunctions, eventsFile, exportedDescriptionOf(name)),
+                        call,
+                        factoryCall,
+                    );
                     rememberRoomCall(entry, call);
 
                     return entry ? [entry] : [];
@@ -381,13 +810,17 @@ const discoverFileFunctions = (source: SourceFile, relativePath: string, lazyFun
     }
 
     // `export default <expression>`, including a local registration alias.
-    for (const { call, entry } of defaultExportFunctions(source, relativePath, lazyFunctions)) {
+    for (const { call, entry } of defaultExportFunctions(source, relativePath, lazyFunctions, eventsFile)) {
         if (named.has(entry.exportName)) {
             continue;
         }
 
         rememberRoomCall(entry, call);
-        found.push(entry);
+
+        // A default export's factory call is not traced, so any registration of its call is one it may alias.
+        const known = listenerCalls.get(call);
+
+        found.push(oneListenerPerCall(entry, call, known === undefined ? undefined : [...known][0]) ?? entry);
     }
 
     return found;
@@ -465,12 +898,14 @@ const assertNoNamespaceCollision = (functions: ReadonlyArray<FunctionIR>): void 
 const discoverFunctions = (project: Project, lunoraDirectory: string, options: { lazyFunctions?: boolean } = {}): FunctionIR[] => {
     const filePaths = listLunoraSourceFiles(lunoraDirectory);
     const functions: FunctionIR[] = [];
+    const listenerCalls = new Map<CallExpression, Set<Node | undefined>>();
 
-    for (const filePath of filePaths) {
+    // Sorted, so which module keeps a re-exported listener's event does not depend on the walk order.
+    for (const filePath of filePaths.toSorted((a, b) => a.localeCompare(b))) {
         const source: SourceFile = project.getSourceFile(filePath) ?? project.addSourceFileAtPath(filePath);
         const relativePath = lunoraRelativePath(lunoraDirectory, filePath);
 
-        functions.push(...discoverFileFunctions(source, relativePath, options.lazyFunctions === true));
+        functions.push(...discoverFileFunctions(source, relativePath, options.lazyFunctions === true, join(lunoraDirectory, "events.ts"), listenerCalls));
     }
 
     functions.sort((a, b) => `${a.filePath}:${a.exportName}`.localeCompare(`${b.filePath}:${b.exportName}`));

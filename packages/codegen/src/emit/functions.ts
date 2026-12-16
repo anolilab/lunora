@@ -273,7 +273,17 @@ const renderFunctionRegistry = (
     const dispatchEntries = functions
         .map((definition) => {
             if (!lazyFunctions || eagerPaths.has(definition.filePath)) {
-                return `    "${sanitizeNamespace(definition.filePath)}:${definition.exportName}": ${aliasByPath.get(definition.filePath) ?? ""}.${definition.exportName} as unknown as RegisteredLunoraFunction,`;
+                const reference = `${aliasByPath.get(definition.filePath) ?? ""}.${definition.exportName}`;
+                // A listener's payload can be marked sensitive here when its runtime validator is not (one
+                // codegen could not read), so its entry carries the names the shard masks, as a lazy stub does.
+                // A missing export stays undefined, so `presentFunctions` still drops it.
+                const listenerSensitiveArgs = definition.listener === undefined ? [] : sensitiveArgumentNamesOf(definition.args);
+                const entry =
+                    listenerSensitiveArgs.length === 0
+                        ? reference
+                        : `(${reference} === undefined ? undefined : { ...${reference}, sensitiveArgs: ${JSON.stringify(listenerSensitiveArgs)} })`;
+
+                return `    "${sanitizeNamespace(definition.filePath)}:${definition.exportName}": ${entry} as unknown as RegisteredLunoraFunction,`;
             }
 
             // The lazy stub has no validators until its module loads, so the names of the
