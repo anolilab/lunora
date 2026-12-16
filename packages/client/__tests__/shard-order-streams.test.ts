@@ -65,6 +65,16 @@ describe("shard order streams", () => {
         expect([omitted.seq, named.seq]).toEqual([1, 2]);
     });
 
+    it("keeps an empty shard name on its own counter when the default is named", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+        const named = streams.take(request({ defaultShard: "__root__", shardKey: "" }));
+        const omitted = streams.take(request({ defaultShard: "__root__", shardKey: undefined }));
+
+        expect([named.seq, omitted.seq]).toEqual([1, 1]);
+    });
+
     it("sends a call that names the default before its name is known without a position", () => {
         expect.hasAssertions();
 

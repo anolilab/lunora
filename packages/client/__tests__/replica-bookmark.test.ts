@@ -79,11 +79,13 @@ describe("replica read-your-writes bookmark", () => {
         expect.assertions(2);
 
         // Only the server knows that omitting `shardKey` and naming its
-        // configured default are the same shard, so it says which key it
-        // resolved. Without that, one shard's cursor splits across two client
+        // configured default are the same shard, so it names the default in
+        // every answer. Without that, one shard's cursor splits across two client
         // entries and a write under one spelling stops constraining a read under
         // the other.
-        const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ commitCursor: 21, result: null }, { headers: { "x-lunora-shard-key": "__root__" } }));
+        const fetchMock = vi.fn<typeof fetch>(async () =>
+            Response.json({ commitCursor: 21, result: null }, { headers: { "x-lunora-default-shard": "__root__", "x-lunora-shard-key": "__root__" } }),
+        );
         const instance = client(fetchMock);
 
         // Write with no shard key at all; the response names the shard.

@@ -3342,6 +3342,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     const isTrustedUpstream = resolveTraceTrust(options.trustInboundTraceContext);
     const noticeDroppedTrace = createDroppedTraceNotice(options.trustInboundTraceContext);
     const defaultShard = options.defaultShardKey ?? "__root__";
+    // A shard name is any string, but a header value is ASCII: the client decodes this back to the name.
+    const defaultShardHeader = encodeURIComponent(defaultShard);
 
     // The worker knows `defaultShardKey`; the shard DO does not (see shared/scheduler-dispatch).
     const assertAgentRunOnDefaultShard = (functionPath: string, shardKey: string | undefined): void => {
@@ -6011,7 +6013,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             stamped.headers.set("x-lunora-shard-key", shardKey);
             // The name the worker treats as the default shard, on every response. A client learns it from the first answer
             // it gets, including one to a call that named a shard, so it can order named calls from then on.
-            stamped.headers.set("x-lunora-default-shard", defaultShard);
+            stamped.headers.set("x-lunora-default-shard", defaultShardHeader);
             // The unredacted error is for the sinks above, never the client.
             stamped.headers.delete(ERROR_DETAIL_HEADER);
 

@@ -37,11 +37,14 @@ export interface ShardOrderRequest {
  */
 export const isOrdered = (request: ShardOrderRequest): boolean => request.shardKey === undefined || request.defaultShard !== undefined;
 
-/** The stream key. Omitted and explicitly named default-shard calls share one stream once the default's name is known. */
+/**
+ * The stream key. Omitted and explicitly named default-shard calls share one stream once the default's name is known.
+ * The default is keyed apart from a named shard, so an empty name is not mistaken for the default.
+ */
 export const shardOrderKey = (request: ShardOrderRequest): string => {
-    const shard = request.shardKey === undefined || request.shardKey === request.defaultShard ? "" : request.shardKey;
+    const target = request.shardKey === undefined || request.shardKey === request.defaultShard ? "default" : `named\u0000${request.shardKey}`;
 
-    return `${request.clientId}\u0000${request.incarnation}\u0000${shard}`;
+    return `${request.clientId}\u0000${request.incarnation}\u0000${target}`;
 };
 
 export class ShardOrderStreams {
