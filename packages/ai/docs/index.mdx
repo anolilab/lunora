@@ -352,7 +352,7 @@ export const reindex = internalAction
 `remove` learn how many chunks a source has from its first chunk, and Vectorize
 serves a write only some seconds after accepting it. `remove` returns
 `{ found, undeleted }`: `found: false` means that record was not readable, so the
-source was either never indexed or indexed moments ago and is still there.
+source was either never indexed or indexed moments ago, and nothing was deleted.
 `undeleted` lists chunk ids the store left alone. It always includes the first
 chunk, which is kept until the others are gone because it holds their count. Call
 `remove` again later in both cases, with a cap on retries. A re-index that shrinks a source seconds after
@@ -833,11 +833,15 @@ const ingest = defineRagSource(docs(ctx), {
     onObject: ({ queued = [], undeleted = [] }) => stale.push(...queued, ...undeleted),
 });
 
-// Later, with the stale ids you stored. The index name is the one given to `defineRag`.
-const { skipped } = await ctx.vectors.deleteByIds("docs", stale, `bge-large-v1.5::${ctx.shardKey}`);
+// Later, with the stale ids you stored, at most 1000 per call. The index name is the one given to `defineRag`.
+for (let start = 0; start < stale.length; start += 1000) {
+    await ctx.vectors.deleteByIds("docs", stale.slice(start, start + 1000), `bge-large-v1.5::${ctx.shardKey}`);
+}
 ```
 
-Ids in `skipped` were not readable in that namespace: already gone, or not served yet.
+Do this before the next sync. Chunk ids are reused, so once a source has grown again
+its old stale ids name live chunks. `deleteByIds` returns as `skipped` the ids it
+could not read in that namespace: already gone, or not served yet.
 
 It is explicit because nothing else can hold that set honestly: the shape above
 builds the source per request, from a per-request `docs(ctx)`, so a set

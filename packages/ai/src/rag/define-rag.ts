@@ -769,7 +769,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
          * `index()` treats an invisible head as "changed" and re-indexes, which is
          * idempotent — a wasted embed, nothing worse. `remove()` and the
          * shrink-on-reindex path instead use `chunks` to decide HOW MANY chunks to
-         * delete, so an invisible head means `remove()` deletes only chunk #0 and a
+         * delete, so an invisible head means `remove()` deletes nothing and a
          * shrinking reindex leaves its trailing chunks searchable. `remove()` says
          * so with `found: false`. The reindex cannot: an invisible head looks the
          * same as a source that was never indexed.
@@ -973,24 +973,30 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
 
             const effectiveNamespace = withModelTag(input.namespace);
             const previous = await readHead(input.id, effectiveNamespace);
+
+            // A source indexed moments ago looks like this too. Deleting chunk #0 unseen would
+            // lose the count, and a repeated `remove()` could not find the other chunks.
+            if (!previous.found) {
+                return { found: false, undeleted: [] };
+            }
+
             const totalChunks = previous.chunks ?? 1;
 
             // Delete every chunk across the vector, text, and lexical stores.
             // `deleteChunkRange` fans out to `textStore.remove` + `lexicalStore.remove`.
-            // Without a head record there is nothing reliable to delete; a head
-            // without a count (never written by this helper) still has chunk #0
-            // itself to clean up.
+            // A head without a count (never written by this helper) still has
+            // chunk #0 itself to clean up.
             // Chunk #0 goes last, and only once the others are gone: it holds the
             // count a repeated `remove()` needs to find them.
             const { undeleted: trailing } = await deleteChunkRange(input.id, 1, totalChunks, effectiveNamespace);
 
             if (trailing.length > 0) {
-                return { found: previous.found, undeleted: [chunkVectorId(effectiveNamespace, input.id, 0), ...trailing] };
+                return { found: true, undeleted: [chunkVectorId(effectiveNamespace, input.id, 0), ...trailing] };
             }
 
             const { undeleted } = await deleteChunkRange(input.id, 0, 1, effectiveNamespace);
 
-            return { found: previous.found, undeleted };
+            return { found: true, undeleted };
         };
 
         /** Fetch chunk texts by vector id — from the text store or from vector metadata. */

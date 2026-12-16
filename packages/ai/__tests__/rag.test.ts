@@ -561,6 +561,25 @@ describe(defineRag, () => {
         await expect(rag.remove({ id: "doc-1", namespace: "tenant-a" })).resolves.toStrictEqual({ found: true, undeleted: [] });
     });
 
+    it("remove() deletes nothing while the source's record is not readable, so a repeat finds every chunk", async () => {
+        expect.assertions(4);
+
+        const { store, vectors } = memoryVectors();
+        let settled = false;
+        const lagging: RagVectors = { ...vectors, getByIds: async (...request) => (settled ? vectors.getByIds(...request) : []) };
+        const rag = defineRag({ allowSharedNamespace: true, chunk: pipeChunker, index: "docs" })(fakeCtx(lagging));
+
+        await rag.index({ id: "doc-1", text: "one | two" });
+
+        await expect(rag.remove({ id: "doc-1" })).resolves.toStrictEqual({ found: false, undeleted: [] });
+        expect(store.size).toBe(2);
+
+        settled = true;
+
+        await expect(rag.remove({ id: "doc-1" })).resolves.toStrictEqual({ found: true, undeleted: [] });
+        expect(store.size).toBe(0);
+    });
+
     it("surfaces the ids the store skipped, from remove() and from a shrinking re-index", async () => {
         expect.assertions(2);
 
