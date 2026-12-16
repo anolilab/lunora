@@ -1420,6 +1420,46 @@ export default catalog;
         expect(generate(workdir).shard).toContain('{"userSignedUp":["aliased:viaAlias","aliased:viaDestructure","welcome:auditSignUp","welcome:sendWelcome"]}');
     }, 300_000);
 
+    it("refuses a listener read through an untraced object when the checker cannot type defineListener", () => {
+        expect.assertions(2);
+
+        // Outside the workspace defineListener types as `any`, so the written member is all codegen
+        // has, and `getter.event` names the wrapper's key, not an event.
+        const outsideWorkdir = (file: string, ...lines: string[]): string => {
+            const workdir = mkdtempSync(join(tmpdir(), "lunora-app-events-"));
+
+            workdirs.push(workdir);
+            cpSync(join(fixtureRoot, "lunora"), join(workdir, "lunora"), { filter: (source) => !source.includes("_generated"), recursive: true });
+            writeFileSync(join(workdir, "lunora", file), listenerModule(...lines));
+
+            return workdir;
+        };
+        const unresolved = /defineListener needs its event written as `events.<name>`/u;
+
+        expect(() =>
+            generate(
+                outsideWorkdir(
+                    "getter.ts",
+                    "const getter = { event: events.userSignedUp, get trigger() { return events.userSignedUp; } };",
+                    "",
+                    "export const viaGetter = defineListener(getter.event, { handler: () => undefined });",
+                ),
+            ),
+        ).toThrow(unresolved);
+        expect(() =>
+            generate(
+                outsideWorkdir(
+                    "routed.ts",
+                    "let route = { event: events.userSignedUp };",
+                    "",
+                    "route = { event: events.userSignedUp };",
+                    "",
+                    "export const viaLet = defineListener(route.event, { handler: () => undefined });",
+                ),
+            ),
+        ).toThrow(unresolved);
+    }, 300_000);
+
     it("refuses a listener whose event lunora/events.ts does not declare", () => {
         expect.assertions(1);
 
