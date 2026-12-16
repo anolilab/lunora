@@ -1,0 +1,446 @@
+import { resolveTraceAnchor } from "@lunora/observability";
+import type { CdcChange, ExportRow, RemoteWriteOwnerView, ServerDefaultContextLike } from "@lunora/shard-engine";
+import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ADMIN_SIGNAL_HEADER, mintAdminSignal } from "../../../shared/admin-token";
+import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR, REMOTE_DATA_WRITES_VAR } from "../../../shared/remote-data-env";
+import type { RunShardApplyCdcArgs, RunShardApplyCdcResult, RunShardCdcSyncArgs, RunShardExportArgs } from "../src/admin-rpc-args";
+import type { ShardDOState } from "../src/shard-do";
+import { ShardDO } from "../src/shard-do";
+import createSqliteExec from "./_helpers/node-sqlite";
+
+/**
+ * `lunora dev --remote-data <env> --allow-remote-writes` (plan 798 phase 2), both shard halves wired together: a
+ * mirror runs a mutation against its copy, rolls it back, ships the logical writes through a fetch double that plays
+ * the `lunora dev` proxy, and the "deployed" shard validates them against its changelog and replays them through
+ * its writer. The deployed changelog and writer are scripted through the seams the generated subclass overrides.
+ */
+
+const ADMIN_TOKEN = "deployed-admin";
+const SESSION_KEY = "session-key";
+const PROXY = "http://127.0.0.1:4100/frame";
+
+const message = (seq: number, id: string, table = "messages"): CdcChange => {
+    return { doc: { _id: id, text: `m${String(seq)}` }, id, op: "insert", seq, table, ts: seq };
+};
+
+class DeployedShard extends ShardDO {
+    public changes: CdcChange[] = [];
+    public readonly replayed: { auth: ServerDefaultContextLike["auth"] | undefined; call: unknown[] }[] = [];
+
+    // eslint-disable-next-line class-methods-use-this -- the deployed side serves admin ops only here
+    public override async handleRpc(): Promise<unknown> {
+        throw new Error("the deployed shard runs no function in these tests");
+    }
+
+    /** The deployed writer: every insert lands in the scripted changelog, as a real one would. */
+    protected override adminWriter(_headroom?: unknown, auth?: ServerDefaultContextLike["auth"]): never {
+        const insert = async (
+            table: string,
+            document: Record<string, unknown>,
+            options?: { allowExplicitId?: boolean; clientId?: string },
+        ): Promise<string> => {
+            const id = options?.clientId ?? String(document["_id"]);
+
+            this.replayed.push({ auth, call: ["insert", table, document, options] });
+            this.changes.push({ ...message(this.cursor() + 1, id, table), doc: { ...document, _id: id } });
+
+            return id;
+        };
+
+        return { insert } as never;
+    }
+
+    protected override currentCdcCursor(): number {
+        return this.cursor();
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- a fixed epoch: these tests never reset the deployed shard
+    protected override currentCdcEpoch(): string {
+        return "epoch-1";
+    }
+
+    protected override remoteWriteOwnerView(): RemoteWriteOwnerView {
+        return {
+            cursor: () => this.cursor(),
+            epoch: () => "epoch-1",
+            keyFloor: () => this.changes[0]?.seq,
+            touches: (sinceSeq, tables) => this.changes.some((entry) => entry.seq > sinceSeq && tables.has(entry.table)),
+        };
+    }
+
+    protected override runShardCdcSync(args: RunShardCdcSyncArgs): { changes: CdcChange[]; cursor: number; epoch?: string } {
+        const page = this.changes.filter((entry) => entry.seq > (args.sinceSeq ?? 0)).slice(0, args.limit ?? this.changes.length);
+
+        return { changes: page, cursor: page.at(-1)?.seq ?? args.sinceSeq ?? 0, epoch: "epoch-1" };
+    }
+
+    protected override async runShardExport(_args: RunShardExportArgs): Promise<ExportRow[]> {
+        return this.changes.map((entry) => {
+            return { doc: entry.doc ?? {}, table: entry.table };
+        });
+    }
+
+    private cursor(): number {
+        return this.changes.at(-1)?.seq ?? 0;
+    }
+}
+
+class MirrorShard extends ShardDO {
+    /** How many times the mutation handler ran: a conflict runs it again. */
+    public handlerRuns = 0;
+    public readonly rows = new Map<string, Record<string, unknown>>();
+    public system = false;
+    /** The writes the local run made against the mirror's own writer, which the rollback discards. */
+    public readonly localWrites: unknown[][] = [];
+
+    public override async handleRpc(functionPath: string): Promise<unknown> {
+        const database = this.instrumentDb(
+            {
+                insert: async (table: string, document: Record<string, unknown>) => {
+                    this.localWrites.push([table, document]);
+                    // A real local write, so the rollback has something to discard.
+                    (this.sql as { exec: (query: string) => unknown }).exec("INSERT INTO local_scratch (v) VALUES (1)");
+
+                    return `n${String(this.handlerRuns)}`;
+                },
+            },
+            functionPath,
+            resolveTraceAnchor(undefined),
+        );
+
+        if (functionPath === "messages:send") {
+            return this.runInTransaction(async () => {
+                this.handlerRuns += 1;
+
+                return database.insert("messages", { text: "hi" });
+            });
+        }
+
+        if (functionPath === "messages:schedule") {
+            return this.runInTransaction(() => {
+                this.scheduleOutbox().record({} as never, {} as never);
+            });
+        }
+
+        // An action writing `ctx.db` directly: no mutation span, so nothing to ship the write in.
+        return database.insert("messages", { text: "from an action" });
+    }
+
+    protected override isSystemDispatch(): boolean {
+        return this.system;
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- stands in for the generated LUNORA_FUNCTIONS lookup
+    protected override isMutationFunction(functionPath: string): boolean {
+        return functionPath === "messages:send" || functionPath === "messages:schedule";
+    }
+
+    protected override async runShardApplyCdc(args: RunShardApplyCdcArgs): Promise<RunShardApplyCdcResult> {
+        for (const entry of args.changes as CdcChange[]) {
+            this.rows.set(entry.id, entry.doc ?? {});
+        }
+
+        return { applied: args.changes.length };
+    }
+
+    protected override async runShardImport(args: { rows: ExportRow[] }): Promise<never> {
+        for (const row of args.rows) {
+            this.rows.set(String(row.doc["_id"]), row.doc);
+        }
+
+        return { conflicts: 0, deleted: 0, errors: [], inserted: { messages: args.rows.length }, replaced: 0 } as never;
+    }
+}
+
+const rpc = (functionPath: string, args: Record<string, unknown> = {}, headers: Record<string, string> = {}): Request =>
+    new Request("https://shard.internal/rpc", {
+        body: JSON.stringify({ args, functionPath }),
+        headers: { "content-type": "application/json", ...headers },
+        method: "POST",
+    });
+
+const asRoot = { authorization: `Bearer ${ADMIN_TOKEN}` };
+
+const errorOf = async (response: Response): Promise<{ code?: string; data?: unknown; message?: string }> => {
+    const body = await response.json<{ error: { code?: string; data?: unknown; message?: string } }>();
+
+    return body.error;
+};
+
+const auditOf = async (shard: ShardDO): Promise<{ detail?: Record<string, unknown>; op: string }[]> => {
+    const response = await shard.fetch(rpc(ADMIN_FUNCTIONS.getAuditLog, {}, asRoot));
+    const body = await response.json<{ result: { entries: { detail?: Record<string, unknown>; op: string }[] } }>();
+
+    return body.result.entries;
+};
+
+describe("shardDO --remote-data --allow-remote-writes", () => {
+    let deployedDatabase: ReturnType<typeof createSqliteExec>;
+    let mirrorDatabase: ReturnType<typeof createSqliteExec>;
+    let deployed: DeployedShard;
+    /** A deployed write that lands between the mirror's reads and each commit, once per entry. */
+    let concurrent: CdcChange[];
+    let commits: number;
+
+    const state = (database: ReturnType<typeof createSqliteExec>, name: string): ShardDOState => {
+        // `transaction` rolls back on throw, as the platform's does: the capture's rollback is what is under test.
+        const transaction = async <R>(closure: () => Promise<R>): Promise<R> => {
+            database.raw("SAVEPOINT tx");
+
+            try {
+                const result = await closure();
+
+                database.raw("RELEASE tx");
+
+                return result;
+            } catch (error) {
+                database.raw("ROLLBACK TO tx");
+                database.raw("RELEASE tx");
+
+                throw error;
+            }
+        };
+
+        return {
+            acceptWebSocket() {},
+            getWebSockets: () => [],
+            id: { name },
+            storage: {
+                setAlarm: async () => {},
+                sql: database.sql as unknown as ShardDOState["storage"]["sql"],
+                transaction,
+            } as unknown as ShardDOState["storage"],
+        };
+    };
+
+    // The `lunora dev` proxy: key check, then the deployed admin op with the deployed bearer, then the bare result.
+    const proxy = vi.fn<typeof fetch>(async (_url, init) => {
+        if (new Headers(init?.headers).get("authorization") !== `Bearer ${SESSION_KEY}`) {
+            return Response.json({ error: { message: "wrong key" } }, { status: 403 });
+        }
+
+        const { frame } = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { frame: { set?: Record<string, unknown>; type: string } };
+        let request: Request;
+
+        if (frame.type === "remote_write") {
+            commits += 1;
+
+            const raced = concurrent.shift();
+
+            if (raced !== undefined) {
+                deployed.changes.push({ ...raced, seq: (deployed.changes.at(-1)?.seq ?? 0) + 1 });
+            }
+
+            request = rpc(ADMIN_FUNCTIONS.commitRemoteWrites, frame.set ?? {}, asRoot);
+        } else {
+            request = rpc(ADMIN_FUNCTIONS.replicaFrame, { frame }, asRoot);
+        }
+
+        const response = await deployed.fetch(request);
+        const body = await response.json<{ result: unknown }>();
+
+        return response.ok ? Response.json(body.result) : Response.json(body, { status: response.status });
+    });
+
+    const mirror = (writes = true): MirrorShard =>
+        new MirrorShard(state(mirrorDatabase, "tenant-7"), {
+            [REMOTE_DATA_ENVIRONMENT_VAR]: "staging",
+            [REMOTE_DATA_KEY_VAR]: SESSION_KEY,
+            [REMOTE_DATA_PROXY_VAR]: PROXY,
+            ...(writes ? { [REMOTE_DATA_WRITES_VAR]: "1" } : {}),
+        });
+
+    beforeEach(() => {
+        deployedDatabase = createSqliteExec();
+        mirrorDatabase = createSqliteExec();
+        mirrorDatabase.sql.exec("CREATE TABLE local_scratch (v INTEGER)");
+        concurrent = [];
+        commits = 0;
+        proxy.mockClear();
+        vi.stubGlobal("fetch", proxy);
+        deployed = new DeployedShard(state(deployedDatabase, "tenant-7"), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
+        deployed.changes = [message(1, "a")];
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        deployedDatabase.close();
+        mirrorDatabase.close();
+    });
+
+    it("commits a mutation's writes to the deployed shard and answers once the mirror holds them", async () => {
+        expect.assertions(4);
+
+        const shard = mirror();
+        const response = await shard.fetch(rpc("messages:send"));
+
+        await expect(response.json()).resolves.toStrictEqual({ result: "n1" });
+        // Replayed deployed-side with the id the handler saw, as the (anonymous) caller.
+        expect(deployed.replayed).toStrictEqual([
+            { auth: { identity: null, userId: null }, call: ["insert", "messages", { _id: "n1", text: "hi" }, { allowExplicitId: true }] },
+        ]);
+        // Read-your-writes: the reply waited for the pull that brought the commit back.
+        expect(shard.rows.get("n1")).toStrictEqual({ _id: "n1", text: "hi" });
+        await expect(auditOf(deployed)).resolves.toContainEqual(
+            expect.objectContaining({
+                detail: expect.objectContaining({ baseSeq: 1, cursor: 2, ops: ["insert messages"], token: "root" }),
+                op: "remoteDevWrite",
+            }),
+        );
+    });
+
+    it("pulls and runs the mutation again when the deployed shard changed under it", async () => {
+        expect.assertions(4);
+
+        concurrent = [message(0, "raced")];
+
+        const shard = mirror();
+        const response = await shard.fetch(rpc("messages:send"));
+
+        expect(response.status).toBe(200);
+        expect([shard.handlerRuns, commits]).toStrictEqual([2, 2]);
+        expect(shard.rows.has("raced")).toBe(true);
+
+        const audit = await auditOf(deployed);
+
+        expect(audit.map((entry) => entry.op)).toStrictEqual(expect.arrayContaining(["remoteDevWriteConflict", "remoteDevWrite"]));
+    });
+
+    it("gives up after three conflicts with a retryable 409", async () => {
+        expect.assertions(3);
+
+        concurrent = [message(0, "r1"), message(0, "r2"), message(0, "r3")];
+
+        const shard = mirror();
+        const response = await shard.fetch(rpc("messages:send"));
+
+        expect(response.status).toBe(409);
+        await expect(errorOf(response)).resolves.toMatchObject({ code: "REMOTE_WRITE_CONFLICT", message: expect.stringMatching(/after 3 attempts/u) });
+        expect(deployed.replayed).toStrictEqual([]);
+    });
+
+    it("rolls the local run back, so the mirror moves only by what it pulls", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+
+        await shard.fetch(rpc("messages:send"));
+
+        expect(shard.localWrites).toHaveLength(1);
+        expect(mirrorDatabase.sql.exec("SELECT count(*) AS n FROM local_scratch").one()["n"]).toBe(0);
+    });
+
+    it("still refuses every mutation in a read-only session", async () => {
+        expect.assertions(3);
+
+        const shard = mirror(false);
+        const response = await shard.fetch(rpc("messages:send"));
+
+        expect(response.status).toBe(403);
+        await expect(errorOf(response)).resolves.toMatchObject({ code: "REMOTE_DATA_READ_ONLY", message: expect.stringMatching(/--allow-remote-writes/u) });
+        expect(commits).toBe(0);
+    });
+
+    it("refuses a scheduled or lifecycle mutation even with writes on", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+
+        shard.system = true;
+
+        const response = await shard.fetch(rpc("messages:send"));
+
+        await expect(errorOf(response)).resolves.toMatchObject({
+            code: "REMOTE_DATA_READ_ONLY",
+            message: expect.stringMatching(/scheduled, cron or lifecycle/u),
+        });
+        expect(commits).toBe(0);
+    });
+
+    it("refuses an action's direct ctx.db write before it reaches the mirror", async () => {
+        expect.assertions(3);
+
+        const shard = mirror();
+        const response = await shard.fetch(rpc("messages:directWrite"));
+
+        await expect(errorOf(response)).resolves.toMatchObject({
+            code: "REMOTE_DATA_READ_ONLY",
+            message: expect.stringMatching(/ctx\.db insert outside a mutation/u),
+        });
+        expect(shard.localWrites).toStrictEqual([]);
+        expect(commits).toBe(0);
+    });
+
+    it("refuses ctx.scheduler inside a mutation, which the deployed replay would drop", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+        const response = await shard.fetch(rpc("messages:schedule"));
+
+        await expect(errorOf(response)).resolves.toMatchObject({ code: "REMOTE_DATA_READ_ONLY", message: expect.stringMatching(/ctx\.scheduler/u) });
+        expect(commits).toBe(0);
+    });
+});
+
+describe("shardDO __lunora_admin__:commitRemoteWrites (deployed side)", () => {
+    let database: ReturnType<typeof createSqliteExec>;
+    let shard: DeployedShard;
+
+    const set = { baseSeq: 1, epoch: "epoch-1", tables: ["messages"], writes: [{ doc: { text: "hi" }, id: "n1", op: "insert", table: "messages" }] };
+
+    beforeEach(() => {
+        database = createSqliteExec();
+        shard = new DeployedShard(
+            { acceptWebSocket() {}, getWebSockets: () => [], id: { name: "tenant-7" }, storage: { sql: database.sql } } as unknown as ShardDOState,
+            { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN },
+        );
+        shard.changes = [message(1, "a")];
+    });
+
+    afterEach(() => {
+        database.close();
+    });
+
+    it("refuses a named token without the remote-dev:write scope, and audits the one with it", async () => {
+        expect.assertions(4);
+
+        const unscoped = await shard.fetch(rpc(ADMIN_FUNCTIONS.commitRemoteWrites, set, { [ADMIN_SIGNAL_HEADER]: await mintAdminSignal(ADMIN_TOKEN, "ci") }));
+
+        expect(unscoped.status).toBe(403);
+        await expect(errorOf(unscoped)).resolves.toMatchObject({ code: "ADMIN_SCOPE_REQUIRED", message: expect.stringMatching(/--scope remote-dev:write/u) });
+
+        const scoped = await shard.fetch(
+            rpc(ADMIN_FUNCTIONS.commitRemoteWrites, set, {
+                [ADMIN_SIGNAL_HEADER]: await mintAdminSignal(ADMIN_TOKEN, "dev-laptop", Date.now(), Number.POSITIVE_INFINITY, ["remote-dev:write"]),
+            }),
+        );
+
+        expect(scoped.status).toBe(200);
+
+        const audit = await auditOf(shard);
+
+        expect(audit.find((entry) => entry.op === "remoteDevWrite")?.detail).toMatchObject({ adminToken: "dev-laptop", token: "dev-laptop" });
+    });
+
+    it("refuses a set below the changelog floor, naming the deployed cursor", async () => {
+        expect.assertions(2);
+
+        shard.changes = [message(5, "e"), message(6, "f")];
+
+        const response = await shard.fetch(rpc(ADMIN_FUNCTIONS.commitRemoteWrites, set, asRoot));
+
+        expect(response.status).toBe(409);
+        await expect(errorOf(response)).resolves.toMatchObject({ code: "REMOTE_WRITE_CONFLICT", data: { conflict: "below-floor", cursor: 6 } });
+    });
+
+    it("answers a malformed set as a bad request and writes nothing", async () => {
+        expect.assertions(2);
+
+        const response = await shard.fetch(rpc(ADMIN_FUNCTIONS.commitRemoteWrites, { ...set, writes: [{ op: "wipeShard", table: "messages" }] }, asRoot));
+
+        expect(response.status).toBe(400);
+        expect(shard.replayed).toStrictEqual([]);
+    });
+});

@@ -75,6 +75,7 @@ import type {
     CdcChangeKey,
     ColumnMeta,
     CreateWorkflowInstanceResult,
+    DatabaseWriterLike,
     DependencyTracker,
     DurableStreamSink,
     ExportRow,
@@ -102,6 +103,9 @@ import type {
     RelayRoomEvent,
     RelayRoomVerdict,
     RemoteDataLink,
+    RemoteWrite,
+    RemoteWriteOwnerView,
+    RemoteWriteSet,
     ReplicaFollowerHost,
     ReplicaOwnerHost,
     ResolvedShape,
@@ -110,6 +114,7 @@ import type {
     ScheduleOutbox,
     SchedulerLike,
     SearchBackfillProgress,
+    ServerDefaultContextLike,
     ShapeDiffCache,
     ShapePokeCursorRow,
     ShapePokePart,
@@ -201,6 +206,7 @@ import {
     OwnerRelay,
     parseExportShardArgs,
     parseImportShardArgs,
+    parseRemoteWriteSet,
     projectColumns,
     quoteIdentifier,
     ReactiveCache,
@@ -224,6 +230,7 @@ import {
     recordFanoutPass,
     recordGlobalPollPass,
     recordQueueMessages,
+    recordRemoteWrites,
     recordShapeProbePass,
     RELATION_FUNCTION_PREFIX,
     RELAY_SIGNATURE_HEADER,
@@ -232,6 +239,9 @@ import {
     remoteDataReadOnlyError,
     remoteDataUnavailableError,
     remoteDataVerdict,
+    remoteWriteConflictError,
+    remoteWriteRefusedError,
+    replayRemoteWrites,
     revokeAdminTokenRecord,
     runSocketPool,
     SCAN_DEP,
@@ -250,6 +260,7 @@ import {
     trimIdempotent,
     trySendFrame,
     UNVOUCHABLE_DEP,
+    validateRemoteWriteSet,
     VECTOR_BACKFILL_MAX_PAGES,
     verifyAdminTokenDigest,
     verifySiblingBody,
@@ -262,7 +273,8 @@ import {
 } from "@lunora/shard-engine";
 import { decodeWire, encodeWire, isPlainObject, needsWireEncoding } from "@lunora/wire";
 
-import { ADMIN_SIGNAL_HEADER, isValidAdminTokenName, verifyAdminSignal } from "../../../shared/admin-token";
+import { ADMIN_SIGNAL_HEADER, isValidAdminTokenName, verifyAdminSignalGrant } from "../../../shared/admin-token";
+import type { AdminTokenScope } from "../../../shared/admin-token-scope";
 import { ADMIN_TOKEN_SCOPES, isAdminTokenScope } from "../../../shared/admin-token-scope";
 import { toBase64Url } from "../../../shared/base64";
 import type { BatchEntry } from "../../../shared/batch-wire";
@@ -2193,6 +2205,33 @@ const refuseMirrorWrites = <T extends object>(database: T, environment: string, 
         },
     });
 
+/**
+ * How many times a `--allow-remote-writes` mutation runs before a conflict reaches its caller: each conflict pulls
+ * the deployed change it collided with, so a second run usually succeeds, and a third failing means the table is
+ * written faster than a round trip from the developer's machine.
+ */
+const REMOTE_WRITE_ATTEMPTS = 3;
+
+/** The local caller a remote write set replays as, or `undefined` for an anonymous one. */
+const remoteWriteCaller = (userId: string | undefined, identity: Record<string, unknown> | undefined): RemoteWriteSet["identity"] =>
+    userId === undefined && identity === undefined
+        ? undefined
+        : { ...(identity === undefined ? {} : { identity }), ...(userId === undefined ? {} : { userId }) };
+
+/** A captured run's write set; `tables` covers what it wrote as well as what it read, a blind write included. */
+const remoteWriteSetOf = (
+    run: { position: { appliedSeq: number; epoch: string }; tables: ReadonlySet<string>; writes: RemoteWrite[] },
+    caller: RemoteWriteSet["identity"],
+): RemoteWriteSet => {
+    return {
+        baseSeq: run.position.appliedSeq,
+        epoch: run.position.epoch,
+        ...(caller === undefined ? {} : { identity: caller }),
+        tables: [...new Set([...run.tables, ...run.writes.map((write) => write.table)])],
+        writes: run.writes,
+    };
+};
+
 /** Bring a `--remote-data` mirror up to the deployed shard, or say why it cannot be. */
 const followRemoteData = async (link: RemoteDataLink): Promise<LunoraError | undefined> =>
     (await link.replica.ensureFresh()) === "fresh" ? undefined : remoteDataUnavailableError(link);
@@ -3414,6 +3453,13 @@ abstract class ShardDO {
     private remoteDataFollowFailing = false;
 
     /**
+     * The `--allow-remote-writes` capture in flight: the logical writes the handler-facing `ctx.db` recorded and the
+     * tables the mutation read. Set only inside the capture transaction, which holds the writer gate, so it belongs
+     * to the one mutation running (see {@link ShardDO.captureRemoteWrites}).
+     */
+    private remoteWriteCapture: { tables: Set<string>; writes: RemoteWrite[] } | undefined;
+
+    /**
      * The owner half of the replica seam — what answers `/_lunora/replica` for
      * the replicas following this shard. Present on every DO, because a DO
      * cannot know whether anything follows it until something asks.
@@ -3707,10 +3753,7 @@ abstract class ShardDO {
                 // before it applied behind a cursor that says they were not.
                 // Independent: waits for the writer gate rather than failing the page when another
                 // transaction happens to be open on this DO.
-                const { applied } = await this.runInTransaction(() => this.runShardApplyCdc({ changes, replay: true }), {
-                    independent: true,
-                    replay: true,
-                });
+                const { applied } = await this.runLocalTransaction(() => this.runShardApplyCdc({ changes, replay: true }), { independent: true });
 
                 // Same post-replay step the `applyCdc` admin RPC takes: replayed
                 // rows are real writes, so any live subscriber on this DO has to
@@ -4650,135 +4693,15 @@ abstract class ShardDO {
         }
     }
 
-    protected async runInTransaction<T>(handler: () => Promise<T> | T, options?: { independent: true; replay?: true }): Promise<T> {
-        // A `--remote-data` mirror is read-only, and every mutation opens its span here however it was reached: the
-        // RPC, an action's `ctx.runMutation`, a room handler, a reactor. Only the follower's own replay may write.
-        // `independent` cannot stand for it: generated mutation dispatch passes it for every span it opens.
-        if (this.remoteData !== undefined && options?.replay !== true) {
-            throw remoteDataReadOnlyError(this.remoteData.environment);
+    protected async runInTransaction<T>(handler: () => Promise<T> | T, options?: { independent: true }): Promise<T> {
+        // Every mutation opens its span here however it was reached: the RPC, an action's `ctx.runMutation`, a room
+        // handler, a lifecycle hook. On a `--remote-data` mirror none of them may write the mirror; the follower's own
+        // replay is the one writer, and it calls `runLocalTransaction` directly.
+        if (this.remoteData !== undefined) {
+            return this.runRemoteDataTransaction(this.remoteData, handler);
         }
 
-        // Generated dispatch tracks nesting by caller context. An independent
-        // caller must wait on the writer gate even if another transaction is open.
-        if (this.transactionDepth > 0 && !options?.independent) {
-            throw new LunoraError("NESTED_TRANSACTION", "nested transactions are not supported in SQLite-in-DO", { status: 500 });
-        }
-
-        const sqlHandle = this.shardHost.sql as TransactionSqlLike | undefined;
-
-        if (!sqlHandle || typeof sqlHandle.exec !== "function") {
-            throw new LunoraError("SQL_UNAVAILABLE", "storage.sql is not available on this ShardDO state", { status: 500 });
-        }
-
-        // workerd FORBIDS raw `BEGIN`/`COMMIT`/`SAVEPOINT` SQL inside a Durable
-        // Object ("please use the state.storage.transaction() ... APIs instead")
-        // — issuing them throws and fails every transactional mutation. Both
-        // guarantees the handler needs are contract primitives:
-        // `ShardHost.runSerialized` is the single-writer gate and
-        // `ShardHost.transaction` the atomic, auto-rolling-back boundary, and
-        // `ShardRunner.runInTransaction` composes them in that order. The
-        // `storage.sql` guard above still ensures the handler's SQL has a
-        // connection.
-        //
-        // Only the depth bookkeeping stays here: it is `ShardDO` state, and the
-        // nested-transaction error above reads it.
-        // Opened INSIDE the gate, next to `transactionDepth`, so a dispatch still
-        // waiting on `runSerialized` cannot install its queue over the one the
-        // running transaction is filling. `queued` escapes to the flush below;
-        // when the transaction throws we never reach it and the work is dropped.
-        const requestScope = this.captureRequestScope();
-        let queued: (() => Promise<void> | void)[] = [];
-        // This transaction's link in the shard-wide hook chain. Assigned by
-        // `onCommitted` below, which the runner calls before it releases the gate.
-        let flushed: Promise<void> = Promise.resolve();
-
-        let result: T;
-
-        try {
-            result = await this.runner.runInTransaction(
-                async () => {
-                    // Reached only once the gate admits this call, so a queued independent caller sees
-                    // 0 here. A call that re-entered the gate from inside an open transaction sees 1
-                    // and must fail before touching the outer transaction's bookkeeping, which its
-                    // `finally` below would otherwise clear while that transaction is still running.
-                    // The Node host never reaches this for a re-entrant call: its lock is re-entrant, so the
-                    // nested `BEGIN` fails in SQLite first, which is just as loud.
-                    if (this.transactionDepth > 0) {
-                        throw new LunoraError("NESTED_TRANSACTION", "nested transactions are not supported in SQLite-in-DO", { status: 500 });
-                    }
-
-                    // Another dispatch may have run while this caller waited on the gate, leaving its
-                    // identity in the shared per-request fields; pin this caller's back before its handler.
-                    this.restoreRequestScope(requestScope);
-                    this.transactionDepth = 1;
-                    this.transactionRequestScope = requestScope;
-                    queued = [];
-                    this.afterCommitQueue = queued;
-
-                    try {
-                        return await handler();
-                    } finally {
-                        this.transactionDepth = 0;
-                        this.transactionRequestScope = undefined;
-                        this.afterCommitQueue = undefined;
-                    }
-                },
-                () => {
-                    // The hooks themselves must NOT run under the gate — one is a
-                    // remote embed plus a Vectorize upsert, and holding the gate for
-                    // that stalls every dispatch on the shard. But run loose, two of
-                    // them race: the gate admits the next mutation the moment this
-                    // one commits, so a slow hook for `body: "v1"` can land AFTER the
-                    // fast hook for the `"v2"` that overwrote it — and the row then
-                    // says "v2" while its vector says "v1", permanently, until the
-                    // next write to that row. Insert-then-delete is the worse shape:
-                    // the delete's hook lands first, the insert's upsert after it,
-                    // and the vector outlives the row it points at.
-                    //
-                    // So only the LINKING happens here, inside the gate, where commit
-                    // order is the one thing that is knowable; the work itself runs
-                    // on the chain, outside it. Ordered, not serialized: the next
-                    // transaction still commits while this hook is in flight.
-                    // A transaction that queued nothing has no hooks to order, so it
-                    // takes no link: an empty one would grow the chain on every
-                    // mutation of a shard that has no hooks at all, and — the reason
-                    // it matters here — would make such a mutation inherit the wait
-                    // of a stalled hook it has nothing to do with.
-                    if (queued.length === 0) {
-                        return;
-                    }
-
-                    // Stall recovery rides on the link itself — see `linkAfterCommit`.
-                    flushed = this.linkAfterCommit(async () => flushAfterCommit(queued));
-                },
-            );
-        } catch (error) {
-            // The rollback undid any companion marker this transaction verified; a memo
-            // that still held it would skip the re-check on the next write. Here rather
-            // than in the RPC catch, so every caller (reactors included) is covered.
-            this.invalidateCompanionMemo();
-            // Same for an epoch minted or bumped, or a `__cdc_log` migrated, inside it.
-            this.cdcMeta.invalidateCdcMetaCache();
-
-            throw error;
-        }
-
-        // Wait for THIS transaction's link (and, transitively, every earlier one)
-        // rather than for `afterCommitTail`, which a later transaction may have
-        // already extended. The dispatch's response still implies its own hooks
-        // were attempted, as it did before the chain.
-        //
-        // Bounded, and bounded on the WAIT rather than on the chain — see
-        // {@link waitForAfterCommit} for why the distinction is the whole fix.
-        // A transaction that queued no hooks has no link and skips this outright;
-        // one arriving at an already-stalled chain links and skips it too.
-        if (queued.length === 0 || this.afterCommitStalled) {
-            return result;
-        }
-
-        this.afterCommitStalled = !(await waitForAfterCommit(flushed));
-
-        return result;
+        return this.runLocalTransaction(handler, options);
     }
 
     /**
@@ -5365,6 +5288,33 @@ abstract class ShardDO {
      * sweep rechecks expiry synchronously just before calling this, and an
      * interleaved write in between would let it delete a refreshed row.
      */
+    // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass overrides this and uses `this` to build a schema-aware writer
+    protected adminWriter(_headroom?: TransactionHeadroomTracker, _auth?: ServerDefaultContextLike["auth"]): DatabaseWriterLike {
+        throw new LunoraError("NOT_IMPLEMENTED", "this shard has no schema bound, so it has no writer", { status: 500 });
+    }
+
+    /**
+     * The deployed changelog a remote write set is validated against, or `undefined` when this shard keeps none.
+     * A seam so a test can script the changelog the way the follow tests do.
+     */
+    protected remoteWriteOwnerView(): RemoteWriteOwnerView | undefined {
+        const epoch = this.currentCdcEpoch();
+
+        if (epoch === undefined) {
+            return undefined;
+        }
+
+        const sql = this.sql as SqlExec;
+
+        return {
+            cursor: () => this.currentCdcCursor() ?? 0,
+            epoch: () => epoch,
+            // The KEY floor: validation asks whether any entry touched a table, which compacted payloads still answer.
+            keyFloor: () => minCdcSeq(sql),
+            touches: (sinceSeq, tables) => cdcTouchesTables(sql, sinceSeq, tables),
+        };
+    }
+
     // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass overrides this and uses `this` to build a schema-aware writer
     protected runShardWrite(args: RunShardWriteArgs, _headroom?: TransactionHeadroomTracker): Promise<RunShardWriteResult> {
         return Promise.reject(new LunoraError("UNKNOWN_TABLE", `unknown table: ${args.table}`, { status: 404 }));
@@ -7016,7 +6966,24 @@ abstract class ShardDO {
      * `forget` land on opposite sides of the COMMIT.
      */
     protected scheduleOutbox(): ScheduleOutbox {
-        return this.scheduleOutboxRunner.scheduleOutbox();
+        const outbox = this.scheduleOutboxRunner.scheduleOutbox();
+        const link = this.remoteData;
+
+        if (link === undefined) {
+            return outbox;
+        }
+
+        // A mutation's schedules are taken into custody inside its transaction. On a mirror that transaction is
+        // rolled back and committed deployed-side without them, and the job would run on the local scheduler, so the
+        // custody step refuses and the throw rolls the mutation back with it.
+        return {
+            ...outbox,
+            record: () => {
+                throw link.writes
+                    ? remoteWriteRefusedError(link.environment, "ctx.scheduler inside a mutation is not replayed to the deployed shard")
+                    : remoteDataReadOnlyError(link.environment);
+            },
+        };
     }
 
     /**
@@ -7556,6 +7523,8 @@ abstract class ShardDO {
         return (table, idOrScan, exact) => {
             scope?.tracker.recordRead(table, idOrScan ?? SCAN_DEP);
             scope?.footprint.onRead(table, idOrScan ?? SCAN_DEP, exact);
+            // A remote write set is validated against every table its mutation read.
+            this.remoteWriteCapture?.tables.add(table);
 
             // Attribute a scan ONLY on the explicit `SCAN_DEP` sentinel. A
             // predicated (indexed) `findMany` calls `onRead(table)` with no id
@@ -8113,9 +8082,7 @@ abstract class ShardDO {
         const deps = this.databaseTelemetryDeps("db", functionPath, anchor, sink, scope);
         const instrumented = deps === undefined ? database : instrumentDatabase(database, deps);
 
-        // An action writes through `ctx.db` with no transaction, past the `runInTransaction` refusal. The follower's
-        // replay writes through its own writer, never one built here, so it is unaffected.
-        return this.remoteData === undefined ? instrumented : refuseMirrorWrites(instrumented, this.remoteData.environment, functionPath);
+        return this.remoteData === undefined ? instrumented : this.recordRemoteDataWrites(this.remoteData, instrumented);
     }
 
     /**
@@ -11262,7 +11229,7 @@ abstract class ShardDO {
      * @returns the refusal, or the data source the request log files the dispatch under
      */
     private async remoteDataGate(link: RemoteDataLink, functionPath: string): Promise<RequestLogDataSource | Response> {
-        const verdict = remoteDataVerdict(functionPath, this.functionKind(functionPath));
+        const verdict = remoteDataVerdict(functionPath, this.functionKind(functionPath), link.writes);
 
         if (verdict === "refuse") {
             return this.errorToResponse(remoteDataReadOnlyError(link.environment, functionPath));
@@ -11724,8 +11691,327 @@ abstract class ShardDO {
         return adminResponse(result);
     }
 
-    private replicaFrameAdminRpc(functionPath: string, args: Record<string, unknown>): Promise<Response> | undefined {
-        return functionPath === ADMIN_FUNCTIONS.replicaFrame ? this.serveRemoteDataFrame(args) : undefined;
+    /**
+     * A mutation on a `--remote-data` mirror: refused in a read-only session; with `--allow-remote-writes`, run
+     * against the mirror, rolled back, committed to the deployed shard, and answered only once the mirror has pulled
+     * the commit back (plan 798 phase 2). A conflict pulls and runs the handler again, a bounded number of times.
+     *
+     * Only a mutation a caller asked for writes: a system dispatch (a scheduled or cron job, an `onShardInit` /
+     * `onConnect` hook) is refused, because the local scheduler and lifecycle would replay work the deployed
+     * environment already does on its own.
+     */
+    private async runRemoteDataTransaction<T>(link: RemoteDataLink, handler: () => Promise<T> | T): Promise<T> {
+        if (!link.writes) {
+            throw remoteDataReadOnlyError(link.environment);
+        }
+
+        if (this.isSystemDispatch()) {
+            throw remoteWriteRefusedError(link.environment, "a scheduled, cron or lifecycle-hook mutation");
+        }
+
+        // Read before the first await: the caller's identity is per-request state another dispatch may overwrite.
+        const caller = remoteWriteCaller(this.getCurrentUserId(), this.getCurrentIdentity());
+        let pullTo: number | undefined;
+
+        for (let attempt = 1; ; attempt += 1) {
+            // eslint-disable-next-line no-await-in-loop -- each attempt must see the pull the previous conflict asked for
+            if ((await link.replica.ensureFresh(pullTo)) !== "fresh") {
+                throw remoteDataUnavailableError(link);
+            }
+
+            // eslint-disable-next-line no-await-in-loop -- see above
+            const run = await this.captureRemoteWrites(link, handler);
+
+            if (run.writes.length === 0) {
+                return run.result;
+            }
+
+            // eslint-disable-next-line no-await-in-loop -- see above
+            const answer = await link.commit(remoteWriteSetOf(run, caller));
+
+            if ("committed" in answer) {
+                // eslint-disable-next-line no-await-in-loop -- the reply waits for the mirror to hold the commit
+                await this.pullRemoteCommit(link, answer.committed, run.writes.length);
+
+                return run.result;
+            }
+
+            if ("error" in answer) {
+                throw answer.error;
+            }
+
+            if (attempt >= REMOTE_WRITE_ATTEMPTS) {
+                throw new LunoraError("REMOTE_WRITE_CONFLICT", `${answer.conflict} (gave up after ${String(attempt)} attempts)`, { status: 409 });
+            }
+
+            // Past the deployed position the refusal reported, so the retry reads what the conflict was about.
+            pullTo = answer.cursor ?? run.position.appliedSeq + 1;
+        }
+    }
+
+    /**
+     * Run `handler` against the mirror with the handler-facing `ctx.db` recording, then roll the transaction back:
+     * the mirror moves only by the follower's replay, so the commit reaches it the same way every other deployed
+     * write does. The position is read inside the writer gate, where no replayed page can land between it and the
+     * handler's reads.
+     */
+    private async captureRemoteWrites<T>(
+        link: RemoteDataLink,
+        handler: () => Promise<T> | T,
+    ): Promise<{ position: { appliedSeq: number; epoch: string }; result: T; tables: Set<string>; writes: RemoteWrite[] }> {
+        const rollback = new Error("remote-write capture rollback");
+        let captured: { position: { appliedSeq: number; epoch: string }; result: T; tables: Set<string>; writes: RemoteWrite[] } | undefined;
+
+        try {
+            await this.runLocalTransaction(async () => {
+                const position = link.replica.position();
+
+                if (position === undefined) {
+                    throw remoteDataUnavailableError(link);
+                }
+
+                const capture = { tables: new Set<string>(), writes: [] as RemoteWrite[] };
+
+                this.remoteWriteCapture = capture;
+
+                try {
+                    captured = { position, result: await handler(), ...capture };
+                } finally {
+                    this.remoteWriteCapture = undefined;
+                }
+
+                throw rollback;
+            });
+        } catch (error) {
+            if (error !== rollback) {
+                throw error;
+            }
+        }
+
+        // `captured` is set on every path that reaches here: the rollback is thrown only after it is assigned.
+        return captured as NonNullable<typeof captured>;
+    }
+
+    /**
+     * Pull until the mirror holds the deployed commit, so the mutation's caller reads its own write. The write has
+     * committed either way, so a mirror that cannot catch up is reported, not thrown: a client told "failed" would
+     * retry a write that stands.
+     */
+    private async pullRemoteCommit(link: RemoteDataLink, cursor: number, writes: number): Promise<void> {
+        // The dev terminal's record of the commit is the session proxy's log line, which every write passes through.
+        if ((await link.replica.ensureFresh(cursor)) === "fresh") {
+            return;
+        }
+
+        this.recordShapeError(
+            "remote-data.write",
+            new LunoraError(
+                "REMOTE_DATA_UNAVAILABLE",
+                `committed ${String(writes)} write(s) to ${link.environment} at changelog seq ${String(cursor)}, but the local copy could not pull them yet: ${remoteDataUnavailableError(link).message}`,
+            ),
+        );
+    }
+
+    /** The span every local write opens; see {@link ShardDO.runInTransaction}. */
+    private async runLocalTransaction<T>(handler: () => Promise<T> | T, options?: { independent: true }): Promise<T> {
+        // Generated dispatch tracks nesting by caller context. An independent
+        // caller must wait on the writer gate even if another transaction is open.
+        if (this.transactionDepth > 0 && !options?.independent) {
+            throw new LunoraError("NESTED_TRANSACTION", "nested transactions are not supported in SQLite-in-DO", { status: 500 });
+        }
+
+        const sqlHandle = this.shardHost.sql as TransactionSqlLike | undefined;
+
+        if (!sqlHandle || typeof sqlHandle.exec !== "function") {
+            throw new LunoraError("SQL_UNAVAILABLE", "storage.sql is not available on this ShardDO state", { status: 500 });
+        }
+
+        // workerd FORBIDS raw `BEGIN`/`COMMIT`/`SAVEPOINT` SQL inside a Durable
+        // Object ("please use the state.storage.transaction() ... APIs instead")
+        // — issuing them throws and fails every transactional mutation. Both
+        // guarantees the handler needs are contract primitives:
+        // `ShardHost.runSerialized` is the single-writer gate and
+        // `ShardHost.transaction` the atomic, auto-rolling-back boundary, and
+        // `ShardRunner.runInTransaction` composes them in that order. The
+        // `storage.sql` guard above still ensures the handler's SQL has a
+        // connection.
+        //
+        // Only the depth bookkeeping stays here: it is `ShardDO` state, and the
+        // nested-transaction error above reads it.
+        // Opened INSIDE the gate, next to `transactionDepth`, so a dispatch still
+        // waiting on `runSerialized` cannot install its queue over the one the
+        // running transaction is filling. `queued` escapes to the flush below;
+        // when the transaction throws we never reach it and the work is dropped.
+        const requestScope = this.captureRequestScope();
+        let queued: (() => Promise<void> | void)[] = [];
+        // This transaction's link in the shard-wide hook chain. Assigned by
+        // `onCommitted` below, which the runner calls before it releases the gate.
+        let flushed: Promise<void> = Promise.resolve();
+
+        let result: T;
+
+        try {
+            result = await this.runner.runInTransaction(
+                async () => {
+                    // Reached only once the gate admits this call, so a queued independent caller sees
+                    // 0 here. A call that re-entered the gate from inside an open transaction sees 1
+                    // and must fail before touching the outer transaction's bookkeeping, which its
+                    // `finally` below would otherwise clear while that transaction is still running.
+                    // The Node host never reaches this for a re-entrant call: its lock is re-entrant, so the
+                    // nested `BEGIN` fails in SQLite first, which is just as loud.
+                    if (this.transactionDepth > 0) {
+                        throw new LunoraError("NESTED_TRANSACTION", "nested transactions are not supported in SQLite-in-DO", { status: 500 });
+                    }
+
+                    // Another dispatch may have run while this caller waited on the gate, leaving its
+                    // identity in the shared per-request fields; pin this caller's back before its handler.
+                    this.restoreRequestScope(requestScope);
+                    this.transactionDepth = 1;
+                    this.transactionRequestScope = requestScope;
+                    queued = [];
+                    this.afterCommitQueue = queued;
+
+                    try {
+                        return await handler();
+                    } finally {
+                        this.transactionDepth = 0;
+                        this.transactionRequestScope = undefined;
+                        this.afterCommitQueue = undefined;
+                    }
+                },
+                () => {
+                    // The hooks themselves must NOT run under the gate — one is a
+                    // remote embed plus a Vectorize upsert, and holding the gate for
+                    // that stalls every dispatch on the shard. But run loose, two of
+                    // them race: the gate admits the next mutation the moment this
+                    // one commits, so a slow hook for `body: "v1"` can land AFTER the
+                    // fast hook for the `"v2"` that overwrote it — and the row then
+                    // says "v2" while its vector says "v1", permanently, until the
+                    // next write to that row. Insert-then-delete is the worse shape:
+                    // the delete's hook lands first, the insert's upsert after it,
+                    // and the vector outlives the row it points at.
+                    //
+                    // So only the LINKING happens here, inside the gate, where commit
+                    // order is the one thing that is knowable; the work itself runs
+                    // on the chain, outside it. Ordered, not serialized: the next
+                    // transaction still commits while this hook is in flight.
+                    // A transaction that queued nothing has no hooks to order, so it
+                    // takes no link: an empty one would grow the chain on every
+                    // mutation of a shard that has no hooks at all, and — the reason
+                    // it matters here — would make such a mutation inherit the wait
+                    // of a stalled hook it has nothing to do with.
+                    if (queued.length === 0) {
+                        return;
+                    }
+
+                    // Stall recovery rides on the link itself — see `linkAfterCommit`.
+                    flushed = this.linkAfterCommit(async () => flushAfterCommit(queued));
+                },
+            );
+        } catch (error) {
+            // The rollback undid any companion marker this transaction verified; a memo
+            // that still held it would skip the re-check on the next write. Here rather
+            // than in the RPC catch, so every caller (reactors included) is covered.
+            this.invalidateCompanionMemo();
+            // Same for an epoch minted or bumped, or a `__cdc_log` migrated, inside it.
+            this.cdcMeta.invalidateCdcMetaCache();
+
+            throw error;
+        }
+
+        // Wait for THIS transaction's link (and, transitively, every earlier one)
+        // rather than for `afterCommitTail`, which a later transaction may have
+        // already extended. The dispatch's response still implies its own hooks
+        // were attempted, as it did before the chain.
+        //
+        // Bounded, and bounded on the WAIT rather than on the chain — see
+        // {@link waitForAfterCommit} for why the distinction is the whole fix.
+        // A transaction that queued no hooks has no link and skips this outright;
+        // one arriving at an already-stalled chain links and skips it too.
+        if (queued.length === 0 || this.afterCommitStalled) {
+            return result;
+        }
+
+        this.afterCommitStalled = !(await waitForAfterCommit(flushed));
+
+        return result;
+    }
+
+    /**
+     * Every handler-facing `ctx.db` on a `--remote-data` mirror: its writes join the open remote-write capture, and
+     * a write with none open is refused before it reaches the mirror. That covers what `runInTransaction` cannot see:
+     * an action's direct `ctx.db` write, which commits on its own outside any span.
+     */
+    private recordRemoteDataWrites<T extends object>(link: RemoteDataLink, database: T): T {
+        return recordRemoteWrites(database, {
+            capture: () => this.remoteWriteCapture?.writes,
+            globalTables: this.globalTables(),
+            refuse: (reason) => (link.writes ? remoteWriteRefusedError(link.environment, reason) : remoteDataReadOnlyError(link.environment)),
+        });
+    }
+
+    /** The two ops a `lunora dev --remote-data` session calls on the deployed shard (plan 798). */
+    private remoteDataAdminRpc(functionPath: string, args: Record<string, unknown>): Promise<Response> | undefined {
+        if (functionPath === ADMIN_FUNCTIONS.replicaFrame) {
+            return this.serveRemoteDataFrame(args);
+        }
+
+        return functionPath === ADMIN_FUNCTIONS.commitRemoteWrites ? this.serveRemoteWrites(args) : undefined;
+    }
+
+    /**
+     * Serve `__lunora_admin__:commitRemoteWrites`: validate a `lunora dev --allow-remote-writes` mutation's write set
+     * against this shard's changelog and, if nothing it read or wrote changed since, replay its logical writes
+     * through this shard's own writer, so the triggers, validators, changelog and live queries are this deployment's.
+     * Validation and replay share one transaction under the writer gate. Every attempt is audited with the token that
+     * made it, a conflict included.
+     */
+    private async serveRemoteWrites(args: Record<string, unknown>): Promise<Response> {
+        const owner = this.remoteWriteOwnerView();
+
+        if (owner === undefined) {
+            return this.errorToResponse(
+                new LunoraError(
+                    "REMOTE_DATA_UNAVAILABLE",
+                    "this deployment has no changelog to validate a remote write against; add .cdc() to defineApp() and deploy",
+                ),
+            );
+        }
+
+        const set = parseRemoteWriteSet(args);
+        // eslint-disable-next-line unicorn/no-null -- the writer's auth contract spells "no caller" as null
+        const auth = { identity: set.identity?.identity ?? null, userId: set.identity?.userId ?? null };
+        let conflict: ReturnType<typeof validateRemoteWriteSet>;
+
+        await this.runInTransaction(async () => {
+            conflict = validateRemoteWriteSet(owner, set);
+
+            if (conflict === undefined) {
+                await replayRemoteWrites(this.adminWriter(undefined, auth), set.writes);
+            }
+        });
+
+        const cursor = owner.cursor();
+
+        this.recordAudit(args, conflict === undefined ? "remoteDevWrite" : "remoteDevWriteConflict", {
+            detail: {
+                baseSeq: set.baseSeq,
+                cursor,
+                ops: set.writes.map((write) => `${write.op} ${write.table}`),
+                token: this.adminCallTokens.get(args) ?? "root",
+                ...(conflict === undefined ? {} : { conflict }),
+                ...(set.identity?.userId === undefined ? {} : { asUserId: set.identity.userId }),
+            },
+        });
+
+        if (conflict !== undefined) {
+            return this.errorToResponse(remoteWriteConflictError(conflict, cursor));
+        }
+
+        // The replay wrote through the writer, which recorded the touched tables; live subscribers re-run here.
+        await this.flushChangedTables();
+
+        return adminResponse({ cursor });
     }
 
     /**
@@ -11788,6 +12074,20 @@ abstract class ShardDO {
 
         if (caller.tokenName !== undefined && ROOT_ONLY_ADMIN_OPS.has(functionPath)) {
             return jsonResponse({ error: { code: "ADMIN_ROOT_REQUIRED", message: `${functionPath} requires the root admin token` } }, 403);
+        }
+
+        // Writing a deployed shard from a laptop's mutation code is granted to a named token only by name. The root
+        // token keeps its full power, as for every other admin op.
+        if (caller.tokenName !== undefined && functionPath === ADMIN_FUNCTIONS.commitRemoteWrites && !(caller.scopes ?? []).includes("remote-dev:write")) {
+            return jsonResponse(
+                {
+                    error: {
+                        code: "ADMIN_SCOPE_REQUIRED",
+                        message: `this named admin token has no \`remote-dev:write\` scope, so it cannot commit lunora dev writes. Mint one with \`lunora admin-token create <name> --scope remote-dev:write\`.`,
+                    },
+                },
+                403,
+            );
         }
 
         return caller;
@@ -11855,7 +12155,7 @@ abstract class ShardDO {
                 return adminResponse({ rows });
             }
 
-            const importing = this.importAdminRpc(functionPath, args) ?? this.replicaFrameAdminRpc(functionPath, args);
+            const importing = this.importAdminRpc(functionPath, args) ?? this.remoteDataAdminRpc(functionPath, args);
 
             if (importing !== undefined) {
                 // Awaited so a rejected import reaches the catch below and answers with the structured error envelope.
@@ -14456,7 +14756,7 @@ abstract class ShardDO {
      * by default — and the root token is also the signal's key, so named tokens
      * go dark with it.
      */
-    private async adminCaller(request: Request): Promise<undefined | { tokenName?: string }> {
+    private async adminCaller(request: Request): Promise<undefined | { scopes?: AdminTokenScope[]; tokenName?: string }> {
         const token = ((this.env ?? {}) as { LUNORA_ADMIN_TOKEN?: string }).LUNORA_ADMIN_TOKEN;
 
         if (!token || token.length === 0) {
@@ -14470,9 +14770,9 @@ abstract class ShardDO {
         }
 
         const signal = request.headers.get(ADMIN_SIGNAL_HEADER);
-        const tokenName = signal === null ? undefined : await verifyAdminSignal(token, signal);
+        const grant = signal === null ? undefined : await verifyAdminSignalGrant(token, signal);
 
-        return tokenName === undefined ? undefined : { tokenName };
+        return grant === undefined ? undefined : { scopes: grant.scopes, tokenName: grant.name };
     }
 
     /**

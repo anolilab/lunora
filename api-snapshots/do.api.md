@@ -532,6 +532,8 @@ abstract class ShardDO {
     protected runtimeAdvisories(): AdvisoryFinding[];
     protected runShardExport(_args: RunShardExportArgs): Promise<ExportRow[]>;
     protected runShardImport(_args: RunShardImportArgs): Promise<ImportShardResult>;
+    protected adminWriter(_headroom?: TransactionHeadroomTracker, _auth?: ServerDefaultContextLike["auth"]): DatabaseWriterLike;
+    protected remoteWriteOwnerView(): RemoteWriteOwnerView | undefined;
     protected runShardWrite(args: RunShardWriteArgs, _headroom?: TransactionHeadroomTracker): Promise<RunShardWriteResult>;
     protected runShardBulkRowOp(args: RunShardBulkRowArgs, apply: (id: string) => Promise<boolean>, after?: string): Promise<RunShardBulkRowResult>;
     protected runShardRankBefore(_args: RunShardRankBeforeArgs): Promise<{
