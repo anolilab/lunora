@@ -635,6 +635,41 @@ describe(defineRag, () => {
         expect(store.size).toBe(0);
     });
 
+    it("remove() finishes when an earlier one deleted the other chunks but not chunk #0", async () => {
+        expect.assertions(4);
+
+        const { store, vectors } = namespaceStrictVectors();
+        let headFails = true;
+        const failing: RagVectors = {
+            ...vectors,
+            deleteByIds: async (indexName, ids, namespace) => {
+                if (headFails && ids.includes("tenant-a#doc-1#0")) {
+                    throw new Error("vectorize unavailable");
+                }
+
+                const skipped = ids.filter((id) => !store.has(id));
+
+                await vectors.deleteByIds(indexName, ids, namespace);
+
+                return { skipped };
+            },
+        };
+        const rag = defineRag({ chunk: pipeChunker, index: "docs" })(fakeCtx(failing));
+
+        await rag.index({ id: "doc-1", namespace: "tenant-a", text: "one | two | three" });
+
+        await expect(rag.remove({ id: "doc-1", namespace: "tenant-a" })).rejects.toThrow("vectorize unavailable");
+        expect([...store.keys()]).toStrictEqual(["tenant-a#doc-1#0"]);
+
+        headFails = false;
+
+        await expect(rag.remove({ id: "doc-1", namespace: "tenant-a" })).resolves.toStrictEqual({
+            found: true,
+            undeleted: ["tenant-a#doc-1#1", "tenant-a#doc-1#2"],
+        });
+        expect(store.size).toBe(0);
+    });
+
     it("short-circuits re-indexing unchanged content via the stored hash", async () => {
         expect.assertions(2);
 
@@ -1288,6 +1323,21 @@ describe(defineRag, () => {
             expect(result.chunks[0]?.sourceId).toBe("doc-1");
             expect(result.chunks[0]?.text).toBe("rain rain storm cloud");
             expect(result.sources.map((source) => source.id)).toContain("doc-1");
+        });
+
+        it("remove() takes the first chunk out of keyword search when its vector never became readable", async () => {
+            expect.assertions(3);
+
+            const { vectors } = memoryVectors();
+            const unreadable: RagVectors = { ...vectors, getByIds: async () => [] };
+            const lexical = recordingLexicalStore();
+            const rag = defineRag({ allowSharedNamespace: true, chunk: pipeChunker, index: "docs", lexicalStore: lexical.store })(fakeCtx(unreadable));
+
+            await rag.index({ id: "doc-1", text: "sunny warm bright" });
+
+            await expect(rag.remove({ id: "doc-1" })).resolves.toStrictEqual({ found: false, undeleted: [] });
+            expect(lexical.removed).toStrictEqual([["doc-1#0"]]);
+            await expect(lexical.store.search("sunny", { topK: 5 })).resolves.toStrictEqual([]);
         });
 
         it("recovers an exact-term chunk the vector leg ranks below topK", async () => {

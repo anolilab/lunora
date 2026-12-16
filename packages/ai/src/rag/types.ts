@@ -688,10 +688,17 @@ export interface RemoveResult {
      * False when the source's chunk #0, which records how many chunks there are,
      * could not be read. Either the source was never indexed, or it was indexed
      * moments ago and the store does not serve it yet; in that case its chunks are
-     * still there, so call `remove()` again once the write has settled.
+     * still there, so call `remove()` again once the write has settled, also before
+     * indexing the source anew. Only chunk #0 has left the text and lexical stores.
      */
     found: boolean;
-    /** Chunk ids the store left alone because it could not read them back in this namespace. */
+
+    /**
+     * Chunk ids the store left alone because it could not read them back in this
+     * namespace. With chunk #0 among them the source is still indexed, so call
+     * `remove()` again. Without it the source's record is gone, and the ids are
+     * most likely ones an earlier `remove()` had deleted.
+     */
     undeleted: ReadonlyArray<string>;
 }
 

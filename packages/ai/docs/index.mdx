@@ -352,10 +352,11 @@ export const reindex = internalAction
 `remove` learn how many chunks a source has from its first chunk, and Vectorize
 serves a write only some seconds after accepting it. `remove` returns
 `{ found, undeleted }`: `found: false` means that record was not readable, so the
-source was either never indexed or indexed moments ago, and nothing was deleted.
-`undeleted` lists chunk ids the store left alone. It always includes the first
-chunk, which is kept until the others are gone because it holds their count. Call
-`remove` again later in both cases, with a cap on retries. A re-index that shrinks a source seconds after
+source was either never indexed or indexed moments ago. No vector was deleted, and
+only the first chunk's text left the text and lexical stores. `undeleted` lists chunk
+ids the store left alone. While some of the other chunks remain it includes the first
+one, which is kept because it holds their count. Call `remove` again later in both
+cases, with a cap on retries, and before you index the same source anew. A re-index that shrinks a source seconds after
 the previous one has the same window and cannot detect it, so leave time between
 the two. `sqliteVectorStore` reads its own writes and has no such window.
 
@@ -816,8 +817,8 @@ so a tenant move never leaves the old scope on the vectors.
 this pass's `list()` is removed, because a document deleted upstream but left
 indexed keeps being retrieved and cited. Omit it and nothing is pruned.
 A key whose removal could not be confirmed (see `remove` above) is in
-`unconfirmed` instead of `pruned`: keep it in `knownKeys` so the next pass tries
-again, and drop it if it is still there once recent writes have settled.
+`unconfirmed` instead of `pruned`: keep it in `knownKeys` so the next passes try
+again, and drop it if it is still there after three passes over settled writes.
 
 A key in both `indexed` and `unconfirmed` shrank, and its stale chunks may still be
 there. The next pass finds it unchanged and does not retry, so delete them yourself,

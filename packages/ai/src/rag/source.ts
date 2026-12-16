@@ -128,9 +128,10 @@ interface RagSyncReport {
     /**
      * Keys that should have been pruned, but whose removal could not be confirmed:
      * the index has no readable record of them, or left some of their chunks in
-     * place. Keep them in `knownKeys` so the next pass tries again. A key still
-     * here once recent writes have settled (minutes, on Vectorize) is not in the
-     * index and can be dropped.
+     * place. Keep them in `knownKeys` so the next passes try again. Once recent
+     * writes have settled (minutes, on Vectorize), the first pass can delete
+     * chunks, the second the record, and the third finds nothing: a key still here
+     * after three such passes is not in the index and can be dropped.
      *
      * A key that is also in `indexed` shrank, and its stale chunks may still be
      * there. A later pass does not retry those, so delete the ids `onObject` got

@@ -792,6 +792,11 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             };
         };
 
+        const removeText = async (ids: ReadonlyArray<string>, namespace: string | undefined): Promise<void> => {
+            await textStore?.remove?.(ids, { namespace });
+            await config.lexicalStore?.remove?.(ids, { namespace });
+        };
+
         const deleteChunkRange = async (
             sourceId: string,
             from: number,
@@ -805,11 +810,6 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
                 return { undeleted: [] };
             }
 
-            const removeText = async (): Promise<void> => {
-                await textStore?.remove?.(ids, { namespace });
-                await config.lexicalStore?.remove?.(ids, { namespace });
-            };
-
             // With a token, on a store that declares `deferredDelete`, the text
             // removals ride the (possibly deferred) vector delete, so a skipped delete
             // never strands vectors without their text. Otherwise the order is delete
@@ -817,12 +817,12 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             if (operation === undefined || !store.capabilities.deferredDelete) {
                 const result = await store.deleteByIds(ids, namespace);
 
-                await removeText();
+                await removeText(ids, namespace);
 
                 return deleteOutcome(ids, result);
             }
 
-            return deleteOutcome(ids, await store.deleteByIds(ids, namespace, operation, removeText));
+            return deleteOutcome(ids, await store.deleteByIds(ids, namespace, operation, async () => removeText(ids, namespace)));
         };
 
         const index = async (input: IndexInput): Promise<IndexResult> => {
@@ -975,8 +975,11 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             const previous = await readHead(input.id, effectiveNamespace);
 
             // A source indexed moments ago looks like this too. Deleting chunk #0 unseen would
-            // lose the count, and a repeated `remove()` could not find the other chunks.
+            // lose the count, and a repeated `remove()` could not find the other chunks. Its text
+            // goes now: a vector write that failed leaves no record to ever find it by.
             if (!previous.found) {
+                await removeText([chunkVectorId(effectiveNamespace, input.id, 0)], effectiveNamespace);
+
                 return { found: false, undeleted: [] };
             }
 
@@ -990,13 +993,15 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             // count a repeated `remove()` needs to find them.
             const { undeleted: trailing } = await deleteChunkRange(input.id, 1, totalChunks, effectiveNamespace);
 
-            if (trailing.length > 0) {
+            // All of them unreadable is different. Chunk #0 is written last, so they were there to
+            // read when it was, and an earlier `remove()` took them: keeping it would never end.
+            if (trailing.length > 0 && trailing.length < totalChunks - 1) {
                 return { found: true, undeleted: [chunkVectorId(effectiveNamespace, input.id, 0), ...trailing] };
             }
 
             const { undeleted } = await deleteChunkRange(input.id, 0, 1, effectiveNamespace);
 
-            return { found: true, undeleted };
+            return { found: true, undeleted: [...undeleted, ...trailing] };
         };
 
         /** Fetch chunk texts by vector id — from the text store or from vector metadata. */
