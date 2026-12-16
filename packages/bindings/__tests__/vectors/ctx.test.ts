@@ -3,7 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import type { RowVectorsLike, SchemaLike, VectorSearchLike } from "../../src/vectors/context";
 import { createContextVectors, createRowVectors, createVectorBackfillSync, createVectorSyncHook } from "../../src/vectors/context";
 import createVectors from "../../src/vectors/create-vectors";
+import { createStoredIds } from "../../src/vectors/stored-ids";
 import type { VectorizeDeleteMutation, VectorizeIndexLike, VectorizeMatches, VectorizeUpsertMutation, VectorizeVector } from "../../src/vectors/types";
+
+const storedIdsFor = createStoredIds(["docs"]);
+const tenantA = await storedIdsFor("docs", "tenant-a");
+const tenantB = await storedIdsFor("docs", "tenant-b");
+const inA = (id: string): string => tenantA.toStored(id) as string;
+const inB = (id: string): string => tenantB.toStored(id) as string;
 
 const fakeIndex = (overrides: Partial<VectorizeIndexLike> = {}): VectorizeIndexLike => {
     return {
@@ -32,15 +39,17 @@ const fakeIndex = (overrides: Partial<VectorizeIndexLike> = {}): VectorizeIndexL
 };
 
 /**
- * A sharded index as tenant-a sees it. `own` reads back as its own, `foreign`
- * as tenant-b's, `unscoped` with no namespace. Any other id does not read back:
+ * A sharded index as tenant-a sees it. `own` reads back as its own. `bare`, `foreign`
+ * and `unscoped` are stored under the bare row id, from before ids carried the shard:
+ * by tenant-a, by tenant-b, and with no namespace. Any other id does not read back:
  * the state of a vector Vectorize has accepted and not applied yet.
  */
 const pendingIndex = (
     deferAfterCommit?: (work: () => Promise<void>) => Promise<void>,
 ): { context: VectorSearchLike; index: VectorizeIndexLike; lunora: ReturnType<typeof createVectors>; rows: RowVectorsLike } => {
     const stored: VectorizeVector[] = [
-        { id: "own", namespace: "tenant-a", values: [1] },
+        { id: inA("own"), namespace: "tenant-a", values: [1] },
+        { id: "bare", namespace: "tenant-a", values: [1] },
         { id: "foreign", namespace: "tenant-b", values: [1] },
         { id: "unscoped", values: [1] },
     ];
@@ -417,8 +426,8 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
         await context.upsert("docs", { embed, id: "a", input: "hello" });
         await context.upsertNow("docs", { embed, id: "b", input: "yo" });
 
-        expect(index.upsert).toHaveBeenNthCalledWith(1, [{ id: "a", metadata: undefined, namespace: "tenant-a", values: [5] }]);
-        expect(index.upsert).toHaveBeenNthCalledWith(2, [{ id: "b", metadata: undefined, namespace: "tenant-a", values: [2] }]);
+        expect(index.upsert).toHaveBeenNthCalledWith(1, [{ id: inA("a"), metadata: undefined, namespace: "tenant-a", values: [5] }]);
+        expect(index.upsert).toHaveBeenNthCalledWith(2, [{ id: inA("b"), metadata: undefined, namespace: "tenant-a", values: [2] }]);
     });
 
     it("upsert honors an explicit input.namespace over the constructor default", async () => {
@@ -431,7 +440,7 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
 
         await context.upsert("docs", { embed, id: "a", input: "hello", namespace: "tenant-b" });
 
-        expect(index.upsert).toHaveBeenCalledWith([{ id: "a", metadata: undefined, namespace: "tenant-b", values: [5] }]);
+        expect(index.upsert).toHaveBeenCalledWith([{ id: inB("a"), metadata: undefined, namespace: "tenant-b", values: [5] }]);
     });
 
     it("upsert throws from the root instance against a sharded index with no explicit namespace", async () => {
@@ -451,7 +460,7 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
         const index = fakeIndex({
             getByIds: vi.fn<VectorizeIndexLike["getByIds"]>(async (ids: ReadonlyArray<string>): Promise<ReadonlyArray<VectorizeVector>> =>
                 ids.map((id) => {
-                    return { id, namespace: id === "a" ? "tenant-a" : "tenant-b", values: [1, 2] };
+                    return { id, namespace: id.endsWith("a") ? "tenant-a" : "tenant-b", values: [1, 2] };
                 }),
             ),
         });
@@ -487,7 +496,7 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
         const index = fakeIndex({
             getByIds: vi.fn<VectorizeIndexLike["getByIds"]>(async (ids: ReadonlyArray<string>): Promise<ReadonlyArray<VectorizeVector>> =>
                 ids.map((id) => {
-                    return { id, namespace: id === "a" ? "tenant-a" : "tenant-b", values: [1, 2] };
+                    return { id, namespace: id.endsWith("a") ? "tenant-a" : "tenant-b", values: [1, 2] };
                 }),
             ),
         });
@@ -540,7 +549,7 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
         const index = fakeIndex({
             getByIds: vi.fn<VectorizeIndexLike["getByIds"]>(async (ids: ReadonlyArray<string>): Promise<ReadonlyArray<VectorizeVector>> =>
                 ids.map((id) => {
-                    return { id, namespace: id === "a" ? "tenant-a" : "tenant-b", values: [1, 2] };
+                    return { id, namespace: id.endsWith("a") ? "tenant-a" : "tenant-b", values: [1, 2] };
                 }),
             ),
         });
@@ -549,8 +558,8 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
 
         await expect(context.deleteByIds("docs", ["a", "b"])).resolves.toStrictEqual({ skipped: ["b"] });
 
-        expect(index.getByIds).toHaveBeenCalledWith(["a", "b"]);
-        expect(index.deleteByIds).toHaveBeenCalledWith(["a"]);
+        expect(index.getByIds).toHaveBeenCalledWith([inA("a"), inA("b")]);
+        expect(index.deleteByIds).toHaveBeenCalledWith([inA("a")]);
     });
 
     it("deleteByIds under a default namespace is a no-op (skips the underlying delete) when nothing matches", async () => {
@@ -599,7 +608,7 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
 
         await context.deleteByIds("docs", ["a"], "tenant-b");
 
-        expect(index.deleteByIds).toHaveBeenCalledWith(["a"]);
+        expect(index.deleteByIds).toHaveBeenCalledWith([inB("a")]);
     });
 
     it("deleteByIds throws from the root instance against a sharded index with no explicit namespace", async () => {
@@ -620,7 +629,7 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
 
         // The id may be untrusted, and "not readable yet" looks the same as "another tenant's, not readable yet".
         await expect(context.deleteByIds("docs", ["own", "pending"])).resolves.toStrictEqual({ skipped: ["pending"] });
-        expect(index.deleteByIds).toHaveBeenCalledExactlyOnceWith(["own"]);
+        expect(index.deleteByIds).toHaveBeenCalledExactlyOnceWith([inA("own")]);
     });
 
     it("a tokened delete returns its skipped ids when the host runs it at once", async () => {
@@ -677,6 +686,9 @@ const fakeVectorSearch = (): RowVectorsLike & VectorSearchLike & { deletes: [str
         upsertNow: vi.fn<VectorSearchLike["upsertNow"]>(async (indexName, input) => {
             upserts.push([indexName, input]);
         }),
+        upsertMany: vi.fn<RowVectorsLike["upsertMany"]>(async (indexName, inputs) => {
+            upserts.push(...inputs.map((input): [string, unknown] => [indexName, input]));
+        }),
         upserts,
     };
 };
@@ -701,31 +713,56 @@ describe("row-driven deletes on a sharded index", () => {
 
         await createVectorSyncHook({ namespace: "tenant-a", schema, vectors: rows })({ ...event, id: "pending", table: "docs" });
 
-        expect(index.deleteByIds).toHaveBeenCalledExactlyOnceWith(["pending"]);
+        expect(index.deleteByIds).toHaveBeenCalledExactlyOnceWith([inA("pending")]);
     });
 
-    it("leaves a vector read back under another namespace alone", async () => {
-        expect.assertions(2);
+    it("leaves another shard's vector for the same row id alone, readable or not", async () => {
+        expect.assertions(1);
 
         const { index, rows } = pendingIndex();
 
         await createVectorSyncHook({ namespace: "tenant-a", schema, vectors: rows })({ id: "foreign", op: "delete", table: "docs" });
 
-        expect(index.getByIds).toHaveBeenCalledWith(["foreign"]);
-        expect(index.deleteByIds).not.toHaveBeenCalled();
+        // Neither tenant-b's stored id nor the bare id it was stored under before.
+        expect(index.deleteByIds).toHaveBeenCalledExactlyOnceWith([inA("foreign")]);
     });
 
-    it("backfill deletes unreadable and unscoped vectors, and only skips another namespace's", async () => {
-        expect.assertions(2);
+    it("backfill deletes what a row stored under its bare id, and only when it is this shard's", async () => {
+        expect.assertions(5);
 
-        const { index, lunora, rows: rowVectors } = pendingIndex();
-        const backfill = createVectorBackfillSync({ namespace: "tenant-a", schema, upsertMany: lunora.upsertMany, vectors: rowVectors });
-        const rows = ["own", "pending", "foreign", "unscoped"].map((id) => {
-            return { doc: { body: "" }, id };
-        });
+        const { index, rows: rowVectors } = pendingIndex();
+        const backfill = createVectorBackfillSync({ namespace: "tenant-a", schema, vectors: rowVectors });
+        const ids = ["bare", "pending", "foreign", "unscoped"];
+        const page = (body: string) =>
+            ids.map((id) => {
+                return { doc: { body }, id };
+            });
 
-        await expect(backfill("docs", rows)).resolves.toStrictEqual([]);
-        expect(index.deleteByIds).toHaveBeenCalledExactlyOnceWith(["own", "pending", "unscoped"]);
+        await expect(backfill("docs", page(""))).resolves.toStrictEqual([]);
+        expect(vi.mocked(index.deleteByIds).mock.calls).toStrictEqual([[ids.map((id) => inA(id))], [["bare", "unscoped"]]]);
+
+        vi.mocked(index.deleteByIds).mockClear();
+
+        await expect(backfill("docs", page("text"))).resolves.toStrictEqual([]);
+        expect(vi.mocked(index.deleteByIds).mock.calls).toStrictEqual([[["bare", "unscoped"]]]);
+        expect(vi.mocked(index.upsert).mock.calls.flatMap(([vectors]) => vectors.map((vector) => vector.id))).toStrictEqual(ids.map((id) => inA(id)));
+    });
+
+    it("refuses a row id that leaves no room for the shard, and fails only that row in a backfill", async () => {
+        expect.assertions(3);
+
+        const { context, rows: rowVectors } = pendingIndex();
+        const long = "x".repeat(52);
+
+        await expect(context.upsert("docs", { embed, id: long, input: "hi" })).rejects.toThrow(/51 bytes at most/u);
+        await expect(context.upsert("docs", { embed, id: long.slice(1), input: "hi" })).resolves.toBeUndefined();
+
+        const failures = await createVectorBackfillSync({ namespace: "tenant-a", schema, vectors: rowVectors })("docs", [
+            { doc: { body: "hi" }, id: long },
+            { doc: { body: "hi" }, id: "short" },
+        ]);
+
+        expect(failures.map(({ id }) => id)).toStrictEqual([long]);
     });
 
     it("keeps the row delete off the facade apps get as ctx.vectors", () => {

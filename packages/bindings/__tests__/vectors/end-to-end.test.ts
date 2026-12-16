@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SchemaLike } from "../../src/vectors/context";
 import { createContextVectors, createRowVectors, createVectorSyncHook } from "../../src/vectors/context";
 import createVectors from "../../src/vectors/create-vectors";
+import { createStoredIds } from "../../src/vectors/stored-ids";
 import type {
     VectorizeDeleteMutation,
     VectorizeIndexLike,
@@ -245,6 +246,89 @@ describe("upsert -> query end-to-end against a structural Vectorize fake", () =>
 });
 
 describe("createVectorSyncHook: cross-shard namespace isolation (codegen write path)", () => {
+    it("keeps the vectors of two shards that hold the same row id apart, and gives both back as the row id", async () => {
+        expect.assertions(4);
+
+        const lunora = createVectors({ indexes: { docs: createStatefulVectorizeIndex() } });
+        const schema: SchemaLike = { tables: { docs: { vectorIndexes: [{ embed, field: "body", name: "docs" }] } }, vectorIndexes: {} };
+        const shard = (namespace: string) => {
+            const scope = { namespace, shardedIndexNames: ["docs"] };
+
+            return {
+                hook: createVectorSyncHook({ namespace, schema, vectors: createRowVectors(lunora, scope) }),
+                vectors: createContextVectors(lunora, scope),
+            };
+        };
+        const [a, b] = [shard("shard-a"), shard("shard-b")];
+
+        await a.hook({ doc: { body: "hello" }, id: "row-1", op: "insert", table: "docs" });
+        await b.hook({ doc: { body: "hello" }, id: "row-1", op: "insert", table: "docs" });
+
+        await expect(a.vectors.getByIds("docs", ["row-1"])).resolves.toMatchObject([{ id: "row-1", namespace: "shard-a" }]);
+
+        await b.hook({ id: "row-1", op: "delete", table: "docs" });
+
+        await expect(a.vectors.query("docs", { embed, input: "hello" })).resolves.toMatchObject({ count: 1, matches: [{ id: "row-1" }] });
+        await expect(b.vectors.query("docs", { embed, input: "hello" })).resolves.toStrictEqual({ count: 0, matches: [] });
+        await expect(a.vectors.deleteByIds("docs", ["row-1"])).resolves.toStrictEqual({ skipped: [] });
+    });
+
+    it("stores an id that already starts with its own namespace as it is, so a RAG chunk id keeps its 64 bytes", async () => {
+        expect.assertions(4);
+
+        const lunora = createVectors({ indexes: { docs: createStatefulVectorizeIndex() } });
+        const shard = (namespace: string) => createContextVectors(lunora, { namespace, shardedIndexNames: ["docs"] });
+        const chunkId = `workspace%3Aacme#${"s".repeat(45)}#0`;
+
+        // Stored before ids carried the shard.
+        await lunora.upsert("docs", { embed, id: chunkId, input: "hello", namespace: "workspace:acme" });
+
+        await expect(shard("workspace:acme").query("docs", { embed, input: "hello" })).resolves.toMatchObject({ matches: [{ id: chunkId }] });
+
+        // 64 bytes already, so this write and delete only work under the id as it is.
+        await shard("workspace:acme").upsert("docs", { embed, id: chunkId, input: "hello" });
+
+        await expect(shard("workspace:acme").deleteByIds("docs", [chunkId])).resolves.toStrictEqual({ skipped: [] });
+
+        // Another shard's write under the same id is a different vector.
+        await shard("b").upsert("docs", { embed, id: "workspace%3Aacme#0", input: "hello" });
+        await shard("workspace:acme").upsert("docs", { embed, id: "workspace%3Aacme#0", input: "hello" });
+
+        await expect(shard("b").getByIds("docs", ["workspace%3Aacme#0"])).resolves.toMatchObject([{ namespace: "b" }]);
+        await expect(shard("workspace:acme").getByIds("docs", ["workspace%3Aacme#0"])).resolves.toMatchObject([{ namespace: "workspace:acme" }]);
+    });
+
+    it("keeps a shard key that looks like another shard's hash away from its vectors", async () => {
+        expect.assertions(2);
+
+        const lunora = createVectors({ indexes: { docs: createStatefulVectorizeIndex() } });
+        const shard = (namespace: string) => createContextVectors(lunora, { namespace, shardedIndexNames: ["docs"] });
+        const { toStored } = await createStoredIds(["docs"])("docs", "victim");
+        const hash = (toStored("x") as string).slice(0, 12);
+
+        await shard("victim").upsert("docs", { embed, id: "row-1", input: "hello" });
+
+        for (const id of [`${hash}#row-1`, `${hash}:row-1`, toStored("row-1") as string]) {
+            // eslint-disable-next-line no-await-in-loop -- one write after the other, as an app would
+            await shard(hash).upsert("docs", { embed, id, input: "other" });
+        }
+
+        await expect(shard("victim").getByIds("docs", ["row-1"])).resolves.toMatchObject([{ id: "row-1", namespace: "victim" }]);
+        await expect(shard("victim").query("docs", { embed, input: "hello" })).resolves.toMatchObject({ count: 1 });
+    });
+
+    it("leaves a vector stored under a bare row id out of results", async () => {
+        expect.assertions(1);
+
+        const lunora = createVectors({ indexes: { docs: createStatefulVectorizeIndex() } });
+
+        await lunora.upsert("docs", { embed, id: "row-1", input: "hello", namespace: "shard-a" });
+
+        await expect(
+            createContextVectors(lunora, { namespace: "shard-a", shardedIndexNames: ["docs"] }).query("docs", { embed, input: "hello" }),
+        ).resolves.toStrictEqual({ count: 0, matches: [] });
+    });
+
     it("scopes each shard's auto-synced upsert to its own namespace so a second shard's query can't see it", async () => {
         expect.assertions(3);
 

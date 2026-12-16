@@ -101,7 +101,7 @@ ${vectorNamespaceField}            const vectors = createContextVectors(lunora${
             const rowVectors = createRowVectors(lunora${rowVectorsOption});
 
             return {
-                backfill: createVectorBackfillSync({ ${vectorNamespaceOption}schema: schema as unknown as VectorSchemaLike, upsertMany: lunora.upsertMany, vectors: rowVectors }),
+                backfill: createVectorBackfillSync({ ${vectorNamespaceOption}schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),
                 onWrite: createVectorSyncHook({ ${vectorNamespaceOption}schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),
                 vectors,
             };

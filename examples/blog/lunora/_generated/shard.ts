@@ -1048,7 +1048,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
             const rowVectors = createRowVectors(lunora);
 
             return {
-                backfill: createVectorBackfillSync({ schema: schema as unknown as VectorSchemaLike, upsertMany: lunora.upsertMany, vectors: rowVectors }),
+                backfill: createVectorBackfillSync({ schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),
                 onWrite: createVectorSyncHook({ schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),
                 vectors,
             };

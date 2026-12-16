@@ -1878,6 +1878,7 @@ interface QueryInput<TInput = unknown> {
 ```ts
 interface RowVectorsLike {
     deleteRowVectors: (indexName: string, ids: ReadonlyArray<string>) => Promise<void>;
+    upsertMany: (indexName: string, inputs: ReadonlyArray<VectorUpsertInputLike>) => Promise<void>;
     upsertNow: VectorSearchLike["upsertNow"];
 }
 ```
@@ -1895,6 +1896,9 @@ interface SchemaLike {
 
 ```ts
 interface TableDefinitionLike {
+    shardMode?: {
+        kind: "global" | "root" | "shardBy";
+    };
     softDeleteMode?: {
         field: string;
     };
@@ -2218,7 +2222,6 @@ type BackfillSyncOptions = {
     allowSharedNamespace?: boolean;
     namespace?: string;
     schema: SchemaLike;
-    upsertMany: LunoraVectors["upsertMany"];
     vectors: RowVectorsLike;
 };
 ```

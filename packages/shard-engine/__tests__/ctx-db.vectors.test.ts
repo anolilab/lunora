@@ -40,6 +40,9 @@ const fakeVectorSearch = (): RowVectorsLike & VectorSearchLike & { deletes: [str
         upsert: vi.fn<VectorSearchLike["upsert"]>(async (indexName, input) => {
             upserts.push([indexName, input]);
         }),
+        upsertMany: vi.fn<RowVectorsLike["upsertMany"]>(async (indexName, inputs) => {
+            upserts.push(...inputs.map((input): [string, unknown] => [indexName, input]));
+        }),
         upsertNow: vi.fn<VectorSearchLike["upsertNow"]>(async (indexName, input) => {
             upserts.push([indexName, input]);
         }),

@@ -448,6 +448,9 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
                 upsert: vi.fn<VectorSearchLike["upsert"]>(async (indexName, input) => {
                     upserts.push([indexName, input]);
                 }),
+                upsertMany: vi.fn<RowVectorsLike["upsertMany"]>(async (indexName, inputs) => {
+                    upserts.push(...inputs.map((input): [string, unknown] => [indexName, input]));
+                }),
                 upsertNow: vi.fn<VectorSearchLike["upsertNow"]>(async (indexName, input) => {
                     upserts.push([indexName, input]);
                 }),
@@ -524,6 +527,7 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
                 upsert: async (_index, input) => {
                     stored.set(input.id, input.input);
                 },
+                upsertMany: async () => {},
                 upsertNow: async (_index, input) => {
                     stored.set(input.id, input.input);
                 },

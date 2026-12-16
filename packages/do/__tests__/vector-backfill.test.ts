@@ -91,11 +91,7 @@ const makeState = (): ShardDOState => {
     } as unknown as ShardDOState;
 };
 
-const memoryVectors = (): RowVectorsLike &
-    VectorSearchLike & {
-        store: Map<string, string>;
-        upsertMany: (index: string, inputs: ReadonlyArray<{ embed: (text: string) => unknown; id: string; input: string }>) => Promise<void>;
-    } => {
+const memoryVectors = (): RowVectorsLike & VectorSearchLike & { store: Map<string, string> } => {
     const store = new Map<string, string>();
     const put = async (_index: string, input: { embed: (text: string) => unknown; id: string; input: string }): Promise<void> => {
         await input.embed(input.input);
@@ -177,7 +173,7 @@ class VectorShard extends ShardDO {
     }
 
     protected override runShardVectorBackfill(options: { maxPages?: number; restart?: boolean }): Promise<VectorBackfillProgress> {
-        const sync = createVectorBackfillSync({ allowSharedNamespace: true, schema, upsertMany: this.vectors.upsertMany as never, vectors: this.vectors });
+        const sync = createVectorBackfillSync({ allowSharedNamespace: true, schema, vectors: this.vectors });
 
         return backfillVectorIndexes(this.sql as SqlExec, vectorBackfillTargets(schema), sync, {
             ...options,
