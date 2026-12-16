@@ -2,8 +2,12 @@
 // two shores with trees and houses, a sailboat with rigging, water, clouds, birds and grass. Seeded, so every run draws
 // the same picture. Coordinates are page pixels from the centre, on the scale the draw page uses.
 
-/** Seeded random numbers in [0, 1), so the picture is the same on every run. */
-function mulberry32(seed) {
+/**
+ * Seeded random numbers in [0, 1), so the picture is the same on every run.
+ * @param {number} seed The seed the sequence starts from.
+ * @returns {() => number} A function giving the next number in [0, 1).
+ */
+const mulberry32 = (seed) => {
     let state = seed;
 
     return () => {
@@ -17,16 +21,23 @@ function mulberry32(seed) {
 
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-}
+};
 
-/** The strokes of the landscape: who draws each, its colour and width, and the points the pen goes through. */
-export function landscape() {
+/**
+ * The strokes of the landscape: who draws each, its colour and width, and the points the pen goes through.
+ * @returns {{ who: string, color: string, width: number, points: number[][] }[]} The strokes, in drawing order.
+ */
+export const landscape = () => {
     const rand = mulberry32(7);
     const between = (a, b) => a + (b - a) * rand();
     const strokes = [];
     const add = (who, color, width, points) => strokes.push({ who, color, width, points });
 
-    /** Straight runs through the given points, six samples per run, so the pen moves smoothly. */
+    /**
+     * Straight runs through the given points, six samples per run, so the pen moves smoothly.
+     * @param {...number[]} pts The points the pen goes through, as [x, y] pairs.
+     * @returns {number[][]} The sampled points, as [x, y] pairs.
+     */
     const run = (...pts) => {
         const out = [];
 
@@ -44,7 +55,13 @@ export function landscape() {
         return out;
     };
 
-    /** Midpoint displacement: each segment gets a midpoint pushed off the line, halving the push each round. */
+    /**
+     * Midpoint displacement: each segment gets a midpoint pushed off the line, halving the push each round.
+     * @param {number[][]} pts The points to displace, as [x, y] pairs.
+     * @param {number} depth How many rounds of midpoint displacement to run.
+     * @param {number} amp The largest push, in page pixels.
+     * @returns {number[][]} The sampled points, as [x, y] pairs.
+     */
     const jag = (pts, depth, amp) => {
         if (depth === 0) {
             return pts;
@@ -67,7 +84,15 @@ export function landscape() {
     const circle = (cx, cy, r, n = 56) =>
         Array.from({ length: n + 1 }, (_, i) => [cx + r * Math.cos((2 * Math.PI * i) / n), cy + r * Math.sin((2 * Math.PI * i) / n)]);
 
-    /** Short strokes down and to the left from a ridge: the shadow side of a mountain. */
+    /**
+     * Short strokes down and to the left from a ridge: the shadow side of a mountain.
+     * @param {number[][]} ridge The points of the ridge, as [x, y] pairs.
+     * @param {string} who The visitor who draws the strokes.
+     * @param {string} color The stroke colour.
+     * @param {number} width The stroke width.
+     * @param {number} every The spacing between hatch strokes, in points of the ridge.
+     * @param {number} length The length of each hatch stroke, in page pixels.
+     */
     const hatch = (ridge, who, color, width, every, length) => {
         for (let i = 0; i < ridge.length; i += every) {
             const [x, y] = ridge[i];
@@ -250,4 +275,4 @@ export function landscape() {
     }
 
     return strokes;
-}
+};

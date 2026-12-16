@@ -69,7 +69,9 @@
         "**/prettier.config.js",
         "**/vite.config.ts",
         "**/vitest.bench.config.ts",
-        "**/vitest.config.ts"
+        "**/vitest.config.ts",
+        // The verbatim Kyber draw page (see LICENSE.kyber): eslint ignores its src too.
+        "examples/live-query-bench/bench/kyber-draw/src/**"
     ],
     "options": {
         "typeAware": true

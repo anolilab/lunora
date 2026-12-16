@@ -1,4 +1,3 @@
-/* eslint-disable sonarjs/no-clear-text-protocols -- the adapter serves plain HTTP on loopback to the local page; these URLs never leave the machine */
 // The server the Kyber draw page talks to, rebuilt on Lunora. The page (`src/`, copied unchanged from
 // examples/draw in the Kyber repo) sends its pointer and stroke events, and reads three endpoints: `/api/demo/replay`,
 // a server-sent `/api/demo/stream`, and `/api/demo/events`, a WebSocket with a POST fallback.
@@ -430,6 +429,7 @@ export function evictIdle(penMap, now) {
 
 /** The adapter's HTTP routes. Exported so the tests drive the handler the server runs. */
 export async function handle(req, res) {
+    // eslint-disable-next-line sonarjs/no-clear-text-protocols -- a placeholder origin to parse the request path; nothing is fetched from it
     const url = new URL(req.url ?? "/", "http://adapter");
 
     if (req.method === "GET" && url.pathname === "/api/demo/health") {
@@ -477,6 +477,7 @@ export function attachSockets(server) {
     const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_BODY_BYTES });
 
     server.on("upgrade", (req, socket, head) => {
+        // eslint-disable-next-line sonarjs/no-clear-text-protocols -- a placeholder origin to parse the request path; nothing is fetched from it
         if (new URL(req.url ?? "/", "http://adapter").pathname !== "/api/demo/events") {
             return socket.destroy();
         }

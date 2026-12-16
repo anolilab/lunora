@@ -31,4 +31,9 @@
         "binding": "CF_VERSION_METADATA",
     },
     "upload_source_maps": true,
+    "assets": {
+        "binding": "ASSETS",
+        "directory": ".lunora/studio-assets",
+        "run_worker_first": true,
+    },
 }
