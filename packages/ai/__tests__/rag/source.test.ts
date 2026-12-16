@@ -111,6 +111,25 @@ describe("defineRagSource", () => {
         expect(report.unconfirmed).toStrictEqual(["b.txt"]);
     });
 
+    it("reports a shrunken object whose stale chunks stayed, with their ids", async () => {
+        expect.assertions(3);
+
+        const { rag } = fakeRag();
+        const onObject = vi.fn<(info: { undeleted?: ReadonlyArray<string> }) => void>();
+        const shrunk: Rag = {
+            ...rag,
+            index: async (input) => {
+                return { chunks: 1, ids: [`${input.id}#0`], unchanged: false, undeleted: input.id === "a.txt" ? ["a.txt#1"] : [] };
+            },
+        };
+        const report = await defineRagSource(shrunk, { onObject }).sync(source({ "a.txt": "alpha", "b.txt": "bravo" }));
+
+        // The next pass short-circuits on the hash, so this is the only time anyone hears of them.
+        expect(report.indexed).toStrictEqual(["a.txt", "b.txt"]);
+        expect(report.unconfirmed).toStrictEqual(["a.txt"]);
+        expect(onObject.mock.calls.flatMap(([info]) => info.undeleted ?? [])).toStrictEqual(["a.txt#1"]);
+    });
+
     it("prunes nothing without knownKeys, however many passes it has run", async () => {
         expect.assertions(3);
 

@@ -819,6 +819,10 @@ A key whose removal could not be confirmed (see `remove` above) is in
 `unconfirmed` instead of `pruned`: keep it in `knownKeys` so the next pass tries
 again, and drop it if it is still there once recent writes have settled.
 
+A key in both `indexed` and `unconfirmed` shrank and left stale chunks behind. The
+next pass finds it unchanged and does not retry, so delete the ids that `onObject`
+receives as `undeleted` with `ctx.vectors.deleteByIds`.
+
 It is explicit because nothing else can hold that set honestly: the shape above
 builds the source per request, from a per-request `docs(ctx)`, so a set
 remembered inside the instance would be empty every time — a prune that

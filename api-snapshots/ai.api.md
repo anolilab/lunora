@@ -489,6 +489,7 @@ interface RagSourceOptions {
         chunks: number;
         key: string;
         status: "indexed" | "skipped" | "unchanged";
+        undeleted?: ReadonlyArray<string>;
     }) => void;
 }
 ```

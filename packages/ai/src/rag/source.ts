@@ -78,8 +78,11 @@ interface RagSourceOptions {
     /** Namespace (tenant/shard key) applied to every indexed object. */
     namespace?: string;
 
-    /** Called after each object is handled — for progress reporting. */
-    onObject?: (info: { chunks: number; key: string; status: "indexed" | "skipped" | "unchanged" }) => void;
+    /**
+     * Called after each object is handled — for progress reporting. `undeleted`
+     * lists the stale chunk ids a shrinking re-index left in the index.
+     */
+    onObject?: (info: { chunks: number; key: string; status: "indexed" | "skipped" | "unchanged"; undeleted?: ReadonlyArray<string> }) => void;
 }
 
 /** Per-pass options for {@link RagSourceSync.sync}. */
@@ -121,6 +124,9 @@ interface RagSyncReport {
      * place. Keep them in `knownKeys` so the next pass tries again. A key still
      * here once recent writes have settled (minutes, on Vectorize) is not in the
      * index and can be dropped.
+     *
+     * A key that is also in `indexed` shrank and left stale chunks. A later pass
+     * does not retry those, so delete the ids `onObject` got as `undeleted`.
      */
     unconfirmed: string[];
 }
@@ -250,7 +256,16 @@ const defineRagSource = (rag: Rag, options: RagSourceOptions = {}): RagSourceSyn
                 report.indexed.push(object.key);
             }
 
-            options.onObject?.({ chunks: result.chunks, key: object.key, status: result.unchanged ? "unchanged" : "indexed" });
+            if (result.undeleted.length > 0) {
+                report.unconfirmed.push(object.key);
+            }
+
+            options.onObject?.({
+                chunks: result.chunks,
+                key: object.key,
+                status: result.unchanged ? "unchanged" : "indexed",
+                ...(result.undeleted.length === 0 ? {} : { undeleted: result.undeleted }),
+            });
         });
 
         // Prune against the caller's set of already-indexed keys, and only
