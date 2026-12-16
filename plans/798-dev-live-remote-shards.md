@@ -1,7 +1,8 @@
 # Plan 798 — Live remote shard data for `lunora dev` (plan 797 workstream C, option P)
 
 **Baseline:** `a3bd46aa23` (2026-12-16), branch `feat/dev-remote-shards`
-**Status:** Phase 1 (read-only) implemented on this branch; phase 2 (writes with OCC) designed, STOPPED (§7)
+**Status:** Phase 1 (read-only) and phase 1b (decisions 5, 6, 8: request-log data source, vite / framework-worker
+flavors, Studio banner) implemented; phase 2 (writes) decided 2026-12-16 (§8), built separately
 
 ## 0. Headline
 
@@ -134,21 +135,38 @@ Visibility:
   each refused frame or failed follow;
 - the local shard logs each query it serves from the mirror (`[lunora] remote-data <env>: <path>`), so the
   worker's own output says where the rows came from;
-- the deployed shard's audit log records each bootstrap with the token name.
+- the deployed shard's audit log records each bootstrap with the token name;
+- the local request log (`__lunora_reqlog__`) files each dispatch with `data_source_env` and `data_source_seq`
+  (the changelog position the mirror had applied when the dispatch was admitted), and Studio's Logs tab badges
+  the row `<env> @<seq>` (decision 5);
+- Studio shows a fixed "LIVE from <env>, read-only" banner (decision 8). The dev host passes
+  `{environment, writable}` as `window.__LUNORA_REMOTE_DATA__` (CLI studio server and the Vite `/__lunora`
+  route alike); `writable: true` renders "LIVE from <env>, writes enabled". `writable` is hard-coded `false` in
+  `packages/cli/src/commands/dev/plan.ts` (`remoteDataChildEnv` and the wrangler plan's `remoteData`) until
+  phase 2 sets it.
 
 ### 2.6 Flavors
 
-Phase 1 runs on the **wrangler** flavor (`lunora dev` spawning `wrangler dev`), where the CLI owns the worker's
-config (temp config `vars`) and its persistence (`--persist-to`). The vite and framework-worker flavors run the
-worker inside the framework's dev server through `@cloudflare/vite-plugin`; wiring the same two inputs there
-(`remote-bindings-plugin.ts` writing `vars`, `persistState`) is follow-up work (decision 6). `--target node`
-and own-dev-server targets have no wrangler session; all of these refuse `--remote-data` with a message naming the
-flavor rather than silently running local.
+- **wrangler** (`lunora dev` spawning `wrangler dev`): the CLI owns the worker's config (temp config `vars`) and
+  its persistence (`--persist-to`).
+- **vite** (decision 6): the worker runs inside the framework dev server through `@cloudflare/vite-plugin`. The
+  CLI sets `LUNORA_REMOTE_DATA_SESSION` (`@lunora/config` `readRemoteDataSession`; JSON `{environment, origin,
+writable, worker: {persistDirectory, vars}}`) on the child; `remote-bindings-plugin.ts` turns on its temp
+  wrangler config with those `vars` and sets `persistState: {path}` to the mirror dir, apart from
+  `.wrangler/state`. Where the plugin cannot inject the config (a user `cloudflare.configPath`, or
+  `cloudflare: false` with a BYO plugin) the child throws instead of running local under the session's name.
+  A project without `@lunora/vite` (Rsbuild) is refused up front. A `--background` session goes through the
+  daemon, never the direct spawn, so the proxy outlives the CLI. Plain `vite dev` never follows.
+- **framework-worker** (SvelteKit / Nuxt): the `wrangler dev` sidecar on `wrangler.dev.jsonc` gets a temp copy of
+  that config with the session `vars` (`materializeDevWranglerConfig`'s new `wranglerPath`) and
+  `--persist-to` the mirror dir; the framework child gets the session without `worker`, for the Studio banner.
+- Refused with a usage error naming the flavor: `--target node` and own-dev-server targets (no wrangler session),
+  `--no-worker` on the wrangler flavor, `--tunnel`.
 
 ## 3. Platform parity
 
 No `ctx.*` surface or binding changes. The follower transport is a plain `fetch`, so the engine half is
-host-neutral; the dev half is wrangler-only (§2.6). The deployed half is an admin op on the shard and works on any
+host-neutral; the dev half needs a wrangler / `@cloudflare/vite-plugin` session (§2.6). The deployed half is an admin op on the shard and works on any
 host that serves `/_lunora/rpc` admin envelopes and has CDC (`.cdc()` on the app).
 
 ## 4. What the platform cannot do (and so this does not)
@@ -176,15 +194,22 @@ host that serves `/_lunora/rpc` admin envelopes and has CDC (`.cdc()` on the app
   filtering, the wrangler args/vars, flavor refusal, banner line; `pull.test.ts` keeps covering the shared source
   rules.
 - `packages/config/__tests__`: `materializeDevWranglerConfig` writes `vars`.
+- Phase 1b: `packages/observability/__tests__/_scenarios/request-log.ts` (data source round-trip and event),
+  `shard-do.remote-data.test.ts` (dispatches filed under env + seq), `packages/studio/__tests__` (banner in
+  `app.test.tsx`, badge in `logs-panel.test.tsx`), `packages/config/__tests__` (`remote-data-session`, named
+  `wranglerPath`, `render-html` injection), `packages/vite/__tests__` (`remote-bindings-plugin` session wiring
+  and refusals, `studio-plugin`), `dev-remote-data.test.ts` (per-flavor plans, session env, sidecar args,
+  daemon background, Rsbuild refusal).
 - Orchestrator: `pnpm run test:workerd` for `@lunora/shard-engine` and `@lunora/do` (DO + SQL paths).
 
 ## 6. Phasing
 
-| Phase | Work                             | Gate                              |
-| ----- | -------------------------------- | --------------------------------- |
-| 1     | read-only follower (this branch) | §5                                |
-| 1b    | vite / framework-worker flavors  | decision 6                        |
-| 2     | writes with remote OCC           | STOP until decisions 1–3 (§7, §8) |
+| Phase | Work                              | Gate                      |
+| ----- | --------------------------------- | ------------------------- |
+| 1     | read-only follower (this branch)  | §5                        |
+| 1b    | vite / framework-worker flavors,  | built (decisions 5, 6, 8) |
+|       | request-log source, Studio banner |                           |
+| 2     | writes with remote OCC            | decided 2026-12-16 (§8)   |
 
 ## 7. Phase 2: writes (designed, not built — STOP)
 
@@ -217,20 +242,18 @@ candidates available on this branch do not make one cleanly:
    environment; production refused unless named; every remote write logged by the deployed worker with the token
    name; banner, Studio and the deployed request log all show it.
 
-## 8. Open decisions
+## 8. Decisions (user, 2026-12-16)
 
-1. **Row-version contract** (phase 2 blocker): add a writer-maintained `_v` column to every shard table (schema
-   migration on every deployed shard), or accept CDC-seq versions and refuse validation below the compaction floor?
-2. **Write-set shape:** logical writes replayed by the deployed writer (runs deployed trigger code against local
-   intent) versus physical rows (skips deployed triggers/companions). The first is the only consistent one; it means
-   a local mutation's triggers are the deployed ones.
-3. **Who may write:** root token only, or a new named-token scope for remote-dev writes?
-4. **Push invalidation:** keep re-polling, or add a deployed-side admin socket that pushes the shard's commit seq?
-   Polling costs one admin RPC per second per followed shard with subscribers.
-5. **Request log:** should the local request log (`__lunora_reqlog__`, Studio Logs) carry a data-source column, or
-   is the worker console line enough? Phase 1 prints, and stores nothing.
-6. **Vite / framework-worker flavors:** pass `vars` and a separate `persistState` through `remote-bindings-plugin.ts`.
-7. **CDC prerequisite:** require `.cdc()`, or fall back to periodic full snapshots for apps without it (correct
-   but heavy: a whole-shard export per window)?
-8. **Studio indicator** (797 workstream B): Studio should show "live from <env>, read-only" next to the pulled
-   snapshot banner.
+1. **Row version:** the changelog position (`.cdc()`) is the version; validation below the compaction floor is
+   refused. No `_v` column.
+2. **Write shape:** logical writes, replayed through the deployed writer.
+3. **Write auth:** a new named admin-token scope (e.g. `remote-dev:write`) granted explicitly, plus
+   `--allow-remote-writes` and an interactive confirmation naming the env. Production only when named. Every
+   remote-dev write is audit-logged on the deployed worker with the token name.
+4. **Live queries:** keep polling (`LUNORA_REPLICA_MAX_STALENESS_MS`).
+5. **Data source:** both the console line and a data-source field (env + changelog position) on Studio
+   request-log entries. Built (§2.5).
+6. **Vite / framework dev servers:** support `--remote-data` there via `remote-bindings-plugin.ts` (session vars
+   plus a separate storage dir). Built (§2.6).
+7. **`.cdc()`:** keep requiring it (`REMOTE_DATA_UNAVAILABLE` otherwise).
+8. **Studio:** a banner "LIVE from <env>, read-only" (or "writes enabled") while a session runs. Built (§2.5).
