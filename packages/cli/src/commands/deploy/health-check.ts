@@ -18,7 +18,8 @@ const healthCheckTimeoutError = ({ healthCheck, healthCheckTimeout }: DeployComm
         return undefined;
     }
 
-    if (!Number.isFinite(healthCheckTimeout) || healthCheckTimeout <= 0) {
+    // The probe counts in milliseconds, where a huge number of seconds overflows to a wait without end.
+    if (!Number.isFinite(healthCheckTimeout * 1000) || healthCheckTimeout <= 0) {
         return "--health-check-timeout must be a positive number of seconds";
     }
 

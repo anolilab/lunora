@@ -3112,6 +3112,7 @@ export const backfillNames = defineMigration({
             it.each([
                 ["zero", { healthCheckTimeout: 0 }, "must be a positive number"],
                 ["not a number", { healthCheckTimeout: Number.NaN }, "must be a positive number"],
+                ["endless in milliseconds", { healthCheckTimeout: 1e308 }, "must be a positive number"],
                 ["given without --health-check", { healthCheck: false, healthCheckTimeout: 30 }, "needs --health-check"],
             ])("refuses a timeout that is %s before anything runs", async (_label, options, reason) => {
                 expect.assertions(3);
@@ -3408,6 +3409,26 @@ export const backfillNames = defineMigration({
                     line("the API token's permissions, the custom domain's DNS and certificate, the email sending domain"),
                 ]);
                 await expect(prerequisitesOf(VALID_WRANGLER, { skipServices: true })).resolves.toStrictEqual([line("the API token's permissions")]);
+            });
+
+            it("reads a service no build ran for from its source config, whatever an earlier build left", async () => {
+                expect.assertions(1);
+
+                const mailer = join(workdir, "services", "mailer");
+
+                mkdirSync(join(mailer, ".wrangler", "deploy"), { recursive: true });
+                mkdirSync(join(mailer, "src"), { recursive: true });
+                writeFileSync(join(workdir, "lunora.config.ts"), `export default { services: { mailer: { dir: "./services/mailer" } } };\n`, "utf8");
+                writeFileSync(join(mailer, "src", "index.ts"), "export default {};\n", "utf8");
+                writeFileSync(
+                    join(mailer, "wrangler.jsonc"),
+                    JSON.stringify({ compatibility_date: "2026-04-07", main: "src/index.ts", name: "mailer", send_email: [{ name: "EMAIL" }] }),
+                    "utf8",
+                );
+                writeFileSync(join(mailer, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../stale.json" }), "utf8");
+                writeFileSync(join(mailer, "stale.json"), JSON.stringify({ name: "mailer", r2_buckets: [{ binding: "FILES", bucket_name: "files" }] }), "utf8");
+
+                await expect(prerequisitesOf(VALID_WRANGLER)).resolves.toStrictEqual([line("the API token's permissions, the email sending domain")]);
             });
 
             it.each([

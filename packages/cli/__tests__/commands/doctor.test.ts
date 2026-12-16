@@ -1980,8 +1980,8 @@ describe("runDoctor", () => {
             ]);
         });
 
-        it("asks CLOUDFLARE_ACCOUNT_ID only for a config that names no account, as wrangler does", async () => {
-            expect.assertions(2);
+        it("asks CLOUDFLARE_ACCOUNT_ID only for a config without a top-level account, as wrangler does", async () => {
+            expect.assertions(3);
 
             const credentials = { CLOUDFLARE_ACCOUNT_ID: "env-acc", CLOUDFLARE_API_TOKEN: "token" };
             const askedWith = async (wrangler: Record<string, unknown>): Promise<string[]> => {
@@ -1996,6 +1996,10 @@ describe("runDoctor", () => {
                 "https://api.cloudflare.com/client/v4/accounts/app-acc/workers/subdomain",
             ]);
             await expect(askedWith({})).resolves.toStrictEqual(["https://api.cloudflare.com/client/v4/accounts/env-acc/workers/subdomain"]);
+            await expect(askedWith({ env: { staging: { account_id: "staging-acc" } } })).resolves.toStrictEqual([
+                "https://api.cloudflare.com/client/v4/accounts/env-acc/workers/subdomain",
+                "https://api.cloudflare.com/client/v4/accounts/staging-acc/workers/subdomain",
+            ]);
         });
 
         it("says it did not check without credentials, and does not fail", async () => {

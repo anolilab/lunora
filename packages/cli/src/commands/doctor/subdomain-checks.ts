@@ -18,11 +18,12 @@ const SUBDOMAIN_FINDINGS = {
     unchecked: { code: "workers-subdomain-unchecked", level: "info" },
 } as const satisfies Record<WorkersSubdomainCheck["verdict"], { code: DoctorCode; level: FindingLevel }>;
 
-/** Every account a config deploys to: `fallback`, from `CLOUDFLARE_ACCOUNT_ID`, only when it names none, as in wrangler. */
+/** Every account a config deploys to. `fallback`, from `CLOUDFLARE_ACCOUNT_ID`, stands in for a missing top-level one, as in wrangler. */
 const deployAccountIds = (parsed: WranglerConfig | undefined, fallback: string | undefined): (string | undefined)[] => {
     const configured = configuredAccountIds(parsed);
+    const topLevel = nonEmpty(parsed?.account_id) ?? fallback;
 
-    return configured.length === 0 ? [fallback] : configured;
+    return topLevel === undefined && configured.length > 0 ? configured : [topLevel, ...configured];
 };
 
 const checkSubdomains = async (
