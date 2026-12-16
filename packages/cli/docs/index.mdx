@@ -1941,7 +1941,8 @@ local worker as `lunora import --mode replace`. That decides what you get:
 - **Schema tables only.** KV and file storage are left out (`lunora dev --remote`
   reads them live), and so are the auth tables, which hold password hashes. With
   no `--tables`, `pull` asks the deployed worker for the tables your local
-  `schema.ts` declares, minus better-auth's credential tables (`account`,
+  `schema.ts` declares (it refuses when the `lunora()` plugin's `schemaDir` is
+  computed in the Vite config, since it cannot tell which `schema.ts` that is), minus better-auth's credential tables (`account`,
   `session`, `verification`, `twoFactor`, `passkey`, `apikey`, `jwks`, …), its
   `user` table (replacing it would delete your local identities and leave their
   accounts and sessions behind), the organization plugin's `member`, `teamMember`

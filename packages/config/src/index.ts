@@ -153,6 +153,7 @@ export {
 export { readProjectDependencies, readProjectDependencyNames, readProjectManifest } from "./project-manifest";
 export type { MultiSelectOption, SelectOption } from "./prompt";
 export { createConfirm, isInteractive, promptMultiSelect, promptSelect, promptText, promptYesNo } from "./prompt";
+export { default as readSchemaDirectory } from "./read-schema-directory";
 export { default as resolveSchemaDirectory } from "./resolve-schema-directory";
 export type {
     AugmentPlan,

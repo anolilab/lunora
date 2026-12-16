@@ -2018,6 +2018,12 @@ const readProjectRemotePreference: (projectRoot: string) => RemotePreference;
 const readProjectTarget: (projectRoot: string) => string | undefined;
 ```
 
+### `readSchemaDirectory` (const)
+
+```ts
+const readSchemaDirectory: (projectRoot: string) => string | undefined;
+```
+
 ### `releaseBindingScan` (const)
 
 ```ts

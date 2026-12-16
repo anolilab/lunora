@@ -19,7 +19,7 @@ import { createInterface } from "node:readline";
 
 import { discoverSchema } from "@lunora/codegen";
 import type { DevServerDevVariables } from "@lunora/config";
-import { activeWranglerEnvironment, resolveSchemaDirectory } from "@lunora/config";
+import { activeWranglerEnvironment, readSchemaDirectory } from "@lunora/config";
 import { isDevServerReady, readLiveDevServerState } from "@lunora/config/cli";
 import { join } from "@visulima/path";
 import { Project } from "ts-morph";
@@ -210,7 +210,14 @@ const resolveTarget = (cwd: string, logger: Logger): CommandResult<PullCommandDa
  * they reached this machine; `--tables` can still name one on purpose.
  */
 const defaultTables = (cwd: string, logger: Logger): CommandResult<PullCommandData> | { tables: string } => {
-    const schemaPath = join(cwd, resolveSchemaDirectory(cwd), "schema.ts");
+    const schemaDirectory = readSchemaDirectory(cwd);
+
+    // Read from the default directory instead, a stale or missing schema there would choose the tables.
+    if (schemaDirectory === undefined) {
+        return fail(logger, EXIT_CODE.USAGE, "pull: cannot read the lunora() plugin's schemaDir from the Vite config; name the tables with --tables");
+    }
+
+    const schemaPath = join(cwd, schemaDirectory, "schema.ts");
     let discovered: ReadonlyArray<{ externallyManaged?: boolean; name: string; shape: Record<string, FieldValidator> }>;
 
     try {

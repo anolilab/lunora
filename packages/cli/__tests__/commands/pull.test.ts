@@ -573,6 +573,25 @@ export default defineSchema({
         expect(workers.seen).toHaveLength(0);
     });
 
+    it("refuses to read the default schema when the Vite config computes the plugin's schemaDir", async () => {
+        expect.assertions(3);
+
+        link(cwd, { workerUrl: DEPLOYED });
+        writeFileSync(
+            join(cwd, "vite.config.ts"),
+            `import { lunora } from "@lunora/vite";\n\nexport default { plugins: [lunora({ schemaDir: process.env.SCHEMA_DIR })] };\n`,
+            "utf8",
+        );
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { logger } = capture();
+        const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(result.error).toMatch(/cannot read the lunora\(\) plugin's schemaDir/u);
+        expect(workers.seen).toHaveLength(0);
+    });
+
     it("never sends the deployed token to the local worker when .dev.vars has none", async () => {
         expect.assertions(2);
 
