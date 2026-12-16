@@ -91,7 +91,7 @@ Decisions for D:
 - **B. Studio indicator (S).** Not done. Studio has no channel for dev-session facts today; the cheapest route is
   the studio host reading `.lunora/pulled-snapshots/` through `readPulledSnapshots` and the remote plan and showing a banner. Needs a decision
   on where Studio surfaces environment state.
-- **C. Live remote data (L).** Option P above, only if a team asks for live data after using pulls. Needs: a row
+- **C. Live remote data (L).** Option P above; phase 1 (read-only) is plan 798, phase 2 (writes) is designed there and stopped. Needs: a row
   version per document; an admin read RPC and a write-set commit RPC on the shard with read-version validation;
   a subscription proxy for reactivity; and the safety envelope below.
 - **D. MCP / agent tool (S).** Not done: a tool that replaces local rows with production data should stay a human
