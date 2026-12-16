@@ -70,6 +70,7 @@ import {
     EVENT_LOG_PACKAGE,
     forwardsReplicaExport,
     isUnfollowedSource,
+    loadsUnnamedModule,
     parseModule,
     resolveBarrel,
     runtimeSpecifiersOf,
@@ -909,13 +910,15 @@ const entryConstructsEventLogClient = (modules: Iterable<ts.SourceFile>): boolea
     return false;
 };
 
-/** Every module of the app the Worker may load, or `undefined` when one of them imports app code this cannot follow. */
+/** Every module of the app the Worker may load, or `undefined` when one of them loads code this cannot follow. */
 const workerModules = (roots: Iterable<string>, generatedRoot: string): ts.SourceFile[] | undefined => {
     const modules = [...reachableModules(roots, new Set(), generatedRoot)];
 
     const inspected = new Set<string>();
 
-    return modules.some((source) => runtimeSpecifiersOf(source).some((specifier) => isUnfollowedSource(source.fileName, specifier, inspected)))
+    return modules.some(
+        (source) => loadsUnnamedModule(source) || runtimeSpecifiersOf(source).some((specifier) => isUnfollowedSource(source.fileName, specifier, inspected)),
+    )
         ? undefined
         : modules;
 };

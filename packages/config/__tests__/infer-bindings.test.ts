@@ -1088,6 +1088,16 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
         ["a type-only export", `import { createCreemAdapter } from "@lunora/payment/creem";\nexport type { createCreemAdapter };`, []],
         ["an export marked as a type", `import { createCreemAdapter } from "@lunora/payment/creem";\nexport { type createCreemAdapter };`, []],
         ["a re-export", `export { createCreemAdapter } from "@lunora/payment/creem";`, ["@lunora/payment/creem"]],
+        [
+            "a re-export of a type beside an unused import",
+            `import { createCreemAdapter } from "@lunora/payment/creem";\nexport { type CreemAdapterOptions } from "@lunora/payment/creem";`,
+            [],
+        ],
+        [
+            "an unused import beside a module loaded by a computed name",
+            `import { createCreemAdapter } from "@lunora/payment/creem";\nexport const load = (name) => import(name);`,
+            ["@lunora/payment/creem"],
+        ],
         ["a namespace import", `import * as creem from "@lunora/payment/creem";\nexport const names = [];`, ["@lunora/payment/creem"]],
         ["a lazy import", `export const load = () => import("@lunora/payment/creem");`, ["@lunora/payment/creem"]],
         [
@@ -1318,6 +1328,39 @@ export const mailer = () => ${expression};
             symlinkSync(join(root, "store/acme-sender/node_modules/acme-sender"), join(root, "node_modules/acme-sender"), "junction");
 
             await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it("is needed when an installed package depends on the mail package under an npm alias", async () => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", `import "acme-emails";\n${GUARDED}`);
+            write(
+                "node_modules/acme-emails/package.json",
+                JSON.stringify({ dependencies: { mailer: "npm:@lunora/mail@*" }, main: "./index.js", name: "acme-emails" }),
+            );
+            write("node_modules/acme-emails/index.js", "");
+            write("node_modules/mailer/package.json", JSON.stringify({ name: "@lunora/mail" }));
+
+            await expect(needsResend()).resolves.toBe(true);
+        });
+
+        it.each(["(name) => import('../mailers/' + name)", "(name) => require(name)", "() => import.meta.glob('../mailers/*.ts')"])(
+            "is needed when a module loads others by a name it does not spell out (%s)",
+            async (load) => {
+                expect.assertions(1);
+
+                write("lunora/mail.ts", `${GUARDED}export const load = ${load};\n`);
+
+                await expect(needsResend()).resolves.toBe(true);
+            },
+        );
+
+        it("is not needed when the factory that takes the key is imported only for its type", async () => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", `import { createMailer } from "@lunora/mail";\n${GUARDED}export type Mailer = ReturnType<typeof createMailer>;\n`);
+
+            await expect(needsResend()).resolves.toBe(false);
         });
 
         it.each(["delete env.SEND_EMAIL;", "env.SEND_EMAIL = undefined;", "Object.assign(env, { SEND_EMAIL: undefined });"])(

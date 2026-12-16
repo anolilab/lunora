@@ -203,12 +203,20 @@ const SECRET_PACKAGE = /^(?:@lunora\/(?:mail|payment)|lunorash)$/u;
 
 const PACKAGE_ROOT = /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/u;
 
-/** The runtime dependencies a package declares, or `undefined` when its manifest cannot be read. */
-const declaredDependencies = (packageRoot: string): string[] | undefined => {
-    try {
-        const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as Record<string, Record<string, string> | undefined>;
+interface PackageManifest {
+    dependencies?: Record<string, string>;
+    name?: string;
+    optionalDependencies?: Record<string, string>;
+    peerDependencies?: Record<string, string>;
+}
 
-        return [manifest["dependencies"], manifest["optionalDependencies"], manifest["peerDependencies"]].flatMap((group) => Object.keys(group ?? {}));
+/** A package's own name and its runtime dependencies, or `undefined` when its manifest cannot be read. */
+const readManifest = (packageRoot: string): { dependencies: string[]; name: string } | undefined => {
+    try {
+        const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as PackageManifest;
+        const groups = [manifest.dependencies, manifest.optionalDependencies, manifest.peerDependencies];
+
+        return { dependencies: groups.flatMap((group) => Object.keys(group ?? {})), name: manifest.name ?? "" };
     } catch {
         return undefined;
     }
@@ -230,9 +238,10 @@ const installedDependency = (packageRoot: string, name: string): string | undefi
 };
 
 /**
- * Whether an installed package can build a mailer or an adapter: it or a package it depends on declares the one they come from, or has a
- * manifest that cannot be read. A dependency that is not installed cannot be bundled, so it counts for nothing. `inspected` holds the package
- * roots already seen without one, and is shared by the calls of one walk.
+ * Whether an installed package can build a mailer or an adapter: it or a package it depends on is or declares the one they come from, or has a
+ * manifest that cannot be read. The manifest's own name counts, because an npm alias installs a package under another one. A dependency that is
+ * not installed cannot be bundled, so it counts for nothing. `inspected` holds the package roots already seen without one, and is shared by the
+ * calls of one walk.
  */
 const reachesSecretPackage = (installedFile: string, inspected: Set<string>): boolean => {
     const pending = [PACKAGE_ROOT.exec(installedFile)?.[0] ?? ""];
@@ -244,13 +253,13 @@ const reachesSecretPackage = (installedFile: string, inspected: Set<string>): bo
 
         inspected.add(root);
 
-        const dependencies = declaredDependencies(root);
+        const manifest = readManifest(root);
 
-        if (dependencies === undefined || dependencies.some((name) => SECRET_PACKAGE.test(name))) {
+        if (manifest === undefined || [manifest.name, ...manifest.dependencies].some((name) => SECRET_PACKAGE.test(name))) {
             return true;
         }
 
-        for (const name of dependencies) {
+        for (const name of manifest.dependencies) {
             // Lunora's other packages are known, like an import of one.
             const installed = LUNORA_PACKAGE.test(name) ? undefined : installedDependency(root, name);
 
@@ -735,6 +744,23 @@ const constructsEventLogClient = (sourceFile: SourceFile): boolean => {
     );
 };
 
+/** Whether a call is `import(…)` or `require(…)`. */
+const isModuleLoad = (call: ts.CallExpression): boolean =>
+    call.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(call.expression) && call.expression.text === "require");
+
+const isImportMetaGlob = ({ expression }: ts.CallExpression): boolean =>
+    ts.isPropertyAccessExpression(expression) && expression.name.text === "glob" && ts.isMetaProperty(expression.expression);
+
+/** Whether a file loads a module it does not name: `import(name)`, `require(name)`, or Vite's `import.meta.glob`. */
+const loadsUnnamedModule = (source: ts.SourceFile): boolean => {
+    const visit = (node: ts.Node): boolean =>
+        (ts.isCallExpression(node) &&
+            (isImportMetaGlob(node) || (isModuleLoad(node) && node.arguments[0] !== undefined && !ts.isStringLiteralLike(node.arguments[0])))) ||
+        ts.forEachChild(node, visit) === true;
+
+    return visit(source);
+};
+
 /**
  * The module specifiers a file loads at run time: static imports and re-exports, and an `import()` or `require()` of a string literal. A type-only
  * declaration compiles away, so it loads nothing.
@@ -747,13 +773,10 @@ const runtimeSpecifiersOf = (source: ts.SourceFile): string[] => {
             specifiers.push(node.moduleSpecifier.text);
         } else if (ts.isExportDeclaration(node) && !node.isTypeOnly && node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
             specifiers.push(node.moduleSpecifier.text);
-        } else if (
-            ts.isCallExpression(node) &&
-            (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === "require"))
-        ) {
+        } else if (ts.isCallExpression(node) && isModuleLoad(node)) {
             const [argument] = node.arguments;
 
-            if (argument !== undefined && (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument))) {
+            if (argument !== undefined && ts.isStringLiteralLike(argument)) {
                 specifiers.push(argument.text);
             }
         }
@@ -772,6 +795,7 @@ export {
     EVENT_LOG_PACKAGE,
     forwardsReplicaExport,
     isUnfollowedSource,
+    loadsUnnamedModule,
     parseModule,
     resolveBarrel,
     runtimeSpecifiersOf,

@@ -20,6 +20,11 @@ interface PackageUse {
 
 const isSpecifier = (node: ts.Node | undefined, specifier: string): boolean => node !== undefined && ts.isStringLiteralLike(node) && node.text === specifier;
 
+/** Whether an `export … from` leaves nothing at run time: `export type { A }`, or `export { type A }`. */
+const isTypeOnlyReexport = (node: ts.ExportDeclaration): boolean =>
+    node.isTypeOnly ||
+    (node.exportClause !== undefined && ts.isNamedExports(node.exportClause) && node.exportClause.elements.every((element) => element.isTypeOnly));
+
 const packageUse = (file: ts.SourceFile, specifier: string): PackageUse => {
     const use: PackageUse = { named: [], opaque: false };
 
@@ -41,7 +46,7 @@ const packageUse = (file: ts.SourceFile, specifier: string): PackageUse => {
         }
 
         use.opaque ||=
-            (ts.isExportDeclaration(node) && !node.isTypeOnly && isSpecifier(node.moduleSpecifier, specifier)) ||
+            (ts.isExportDeclaration(node) && !isTypeOnlyReexport(node) && isSpecifier(node.moduleSpecifier, specifier)) ||
             (ts.isExternalModuleReference(node) && isSpecifier(node.expression, specifier)) ||
             // `import("…")`, `require("…")`, and any other call handed the specifier (`createRequire(…)("…")`).
             (ts.isCallExpression(node) && node.arguments.some((argument) => isSpecifier(unwrap(argument), specifier)));
@@ -295,12 +300,13 @@ const fileMailBindings = (file: ts.SourceFile): { bindings: string[]; builds: bo
 
     const exportedName = (binding: ts.ImportSpecifier): string => (binding.propertyName ?? binding.name).text;
 
+    const checker = checkerOf(file);
+
     // Both take the Resend key as an argument, whatever env name it comes from.
-    if (named.some((binding) => ["createMailer", "createResendTransport"].includes(exportedName(binding)))) {
+    if (named.some((binding) => ["createMailer", "createResendTransport"].includes(exportedName(binding)) && valueUses(checker, file, binding).length > 0)) {
         return undefined;
     }
 
-    const checker = checkerOf(file);
     const mailers = named
         .filter((binding) => exportedName(binding) === "createMailerFromEnv")
         .flatMap((binding) => valueUses(checker, file, binding))
