@@ -1880,7 +1880,7 @@ export default app.extend(() => ({ backupCron: "0 4 * * *" })).build();
             // Bound on first read, not once per table on every dispatch.
             expect(result.generated.shard).not.toContain("bindTableFacade(");
             expect(result.generated.shard).toContain("return { db, orm: bindOrm(facade) };");
-            expect(result.generated.shard).toContain("const databaseContext = makeDatabaseContext(scheduler);");
+            expect(result.generated.shard).toContain("const databaseContext = makeDatabaseContext(scheduler, contextKind);");
             expect(result.generated.shard).toContain("orm: databaseContext.orm,");
             expect(result.generated.shard).toContain("value: mutationDatabase.orm, writable: true },");
         });

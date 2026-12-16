@@ -728,7 +728,7 @@ ${broadcastBody}
                 get userId(): string | undefined {
                     return readUserId();
                 },
-            };\n            const globalDb: DatabaseWriterLike = ${globalDatabaseThunk}?.(env, globalRequest) ?? globalDbStub;\n`
+            };\n            const globalDb: DatabaseWriterLike = this.handlerGlobalDb(${globalDatabaseThunk}?.(env, globalRequest) ?? globalDbStub);\n`
         : "";
 
     const globalShapeReaderOverride =

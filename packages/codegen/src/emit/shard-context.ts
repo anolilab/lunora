@@ -294,11 +294,12 @@ ${globalDatabaseLine}            // \`ctx.db\`, wrapped in automatic instrumenta
             // \`instrumentDatabase\` for the \`"spans"\` / \`"off"\` levels.
             // Schema triggers close over this DB's scheduler, so a composed
             // mutation must rebuild its DB and table/ORM views with its own queue.
-            const makeDatabaseContext = (scheduler: SchedulerLike) => {
-                const db: DatabaseWriterLike = this.instrumentDb(createShardCtxDb(${databaseOptions}), logFunctionPath, traceAnchor, observability, options.sensitive);
+            // \`kind\` is the function the db writes for: an action's composed mutation writes as a mutation.
+            const makeDatabaseContext = (scheduler: SchedulerLike, kind: string | undefined) => {
+                const db: DatabaseWriterLike = this.handlerDb(this.instrumentDb(createShardCtxDb(${databaseOptions}), logFunctionPath, traceAnchor, observability, options.sensitive), logFunctionPath, kind);
 ${facadeBlock}                return ${databaseContextReturn};
             };
-            const databaseContext = makeDatabaseContext(scheduler);
+            const databaseContext = makeDatabaseContext(scheduler, contextKind);
             const db = databaseContext.db;
 ${paymentsBuild}
 
@@ -421,7 +422,7 @@ ${
                         ? target
                         : (() => {
                             const mutationScheduler = withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId);
-                            const mutationDatabase = makeDatabaseContext(mutationScheduler);
+                            const mutationDatabase = makeDatabaseContext(mutationScheduler, "mutation");
                             // The composed mutation's ids come from the action's replay key and counter, so its draws do too; a
                             // fresh factory per call would repeat the same draws across sibling mutations.
                             const mutationRandom = (composedRandom ??= scoped((scope) => createStableRandomFactory(stableKey, scope)));

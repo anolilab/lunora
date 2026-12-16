@@ -231,7 +231,7 @@ __PREPARE_FUNCTION__            const registered = LUNORA_FUNCTIONS[functionPath
             const settleSchedules = beginDeferredSchedules(ctx as { scheduler?: unknown });
             // Synchronous and non-throwing (it only moves queue entries), so it can
             // settle first on every path and cannot mask the outcome.
-            const settleDeletes = beginDeferredDeletes(ctx);
+            let settleDeletes = beginDeferredDeletes(ctx);
 
             if (this.mutationContexts.has(ctx as object)) {
                 try {
@@ -260,7 +260,15 @@ __PREPARE_FUNCTION__            const registered = LUNORA_FUNCTIONS[functionPath
                     } finally {
                         this.mutationContexts.delete(ctx as object);
                     }
-                }, { independent: true });
+                }, {
+                    independent: true,
+                    // A \`--remote-data\` mirror runs \`work\` again after a write conflict: the abandoned run's
+                    // object deletes must not ride the run that commits.
+                    onRetry: () => {
+                        settleDeletes(false);
+                        settleDeletes = beginDeferredDeletes(ctx);
+                    },
+                });
             } catch (error) {
                 // The span rolled back, so the rows are gone and the jobs that were
                 // to run "after I commit" must go with them. Dropping them is the
