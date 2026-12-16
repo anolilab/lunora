@@ -263,13 +263,21 @@ queries.
 to `runRemoteDataTransaction`: `ensureFresh(pullTo)`, run the handler inside a local transaction that is always
 rolled back (capture by rollback), ship the set through the proxy, and on commit `ensureFresh(cursor)` before
 answering, so the caller reads its own write. A conflict pulls to the cursor the refusal named and runs the handler
-again, at most 3 attempts, then `REMOTE_WRITE_CONFLICT`. Before each re-run `runInTransaction` calls the generated
+again, up to `LUNORA_REMOTE_WRITE_RETRIES` re-runs (positive integer, default 3, so 4 attempts; read from the
+local worker env by `envPositiveInt` like `LUNORA_REPLICA_MAX_STALENESS_MS`), then `REMOTE_WRITE_CONFLICT`. Before each re-run `runInTransaction` calls the generated
 span's `onRetry`, which drops the abandoned run's deferred object deletes.
 
 A set from a called mutation carries the request's replay key (`x-lunora-mutation-id` under its dedup namespace)
 and the local result. The deployed shard checks `__idempotency` under `remote-dev:<namespace>` before validating
 and records the key in the replay's transaction, so a retried request answers the first run's result instead of
-committing twice. A mutation an action composed shares the action's key, so its set carries none. The follower's own replay calls `runLocalTransaction`
+committing twice. When a re-run refuses or writes nothing, the mirror sends a probe (an empty set carrying only the
+replay key): the deployed shard answers the stored result if the key exists, so a commit whose reply was lost is
+not reported as a failure. A mutation an action composed carries its own `TransactionCaller` (the ctx's identity,
+the system-dispatch check and a key derived as `<action key>/runMutation/<n>`), passed into the span rather than
+read from the shard's per-request fields, which a sibling request may have overwritten. Patches that
+`.dropStalePatches()` dropped locally are left out of the set (`patchWhere` excludes them by id). Inserts that
+skip the `v.from` transform (trusted ids, `insertManyUnsafe`) ship the stored row. The validation epoch is read
+live, not from the view's construction. The follower's own replay calls `runLocalTransaction`
 directly. A commit whose pull-back fails is reported (`recordShapeError`), not thrown: the write stands, and a
 client told "failed" would retry it.
 
@@ -286,6 +294,17 @@ client told "failed" would retry it.
 | `defineWebSocket` routes                                         | unchanged from phase 1                                              |
 
 All answer `REMOTE_DATA_READ_ONLY` with the reason.
+
+Unbuffered I/O that a conflict re-run would repeat, or that the capture rollback cannot undo, answers
+`REMOTE_DATA_SIDE_EFFECT` (403):
+
+| Call                                                                                               | Where                           | Why                                                         |
+| -------------------------------------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------- |
+| `ctx.storage` store/upload/delete/multipart (`deleteAfterCommit` allowed)                          | a mutation on a writable mirror | runs again on each retry; not undone by the rollback        |
+| `ctx.kv.put` / `delete`; every call on queues, topics, workflows, agents, containers, notify, push | a mutation on a writable mirror | same                                                        |
+| `ctx.vectors` deleteByIds/upsert/upsertMany/upsertNow                                              | any function on any mirror      | the deployed shard syncs Vectorize from the rows it commits |
+
+Analytics writes are allowed (fire-and-forget telemetry, harmless if repeated). RLS stays local-only (§8).
 
 ### 7.5 Authorization, confirmation, audit
 
@@ -318,6 +337,9 @@ All answer `REMOTE_DATA_READ_ONLY` with the reason.
 - `packages/runtime/__tests__/named-admin-tokens.test.ts`: the forwarded signal carries the signed scopes.
 - `packages/cli/__tests__/commands/dev-remote-data.test.ts`: proxy forwarding only in a writes session, conflict
   data pass-through, the confirmation, flag conflicts, daemon args, banner.
+- Follow-up (2026-12-16): the probe after a refusing or empty re-run, `LUNORA_REMOTE_WRITE_RETRIES`, dropped stale
+  patches, stored rows for trusted-id inserts, the composed caller, the side-effect and vector guards, malformed-set
+  audit, the live epoch; codegen: `adminWriter` vector sync (off for CDC apply and import), composed caller emit.
 - Not run here: `pnpm run test:workerd` (the orchestrator runs it).
 
 ## 8. Decisions
@@ -341,21 +363,18 @@ Taken by the user on 2026-12-16:
 Open after phase 2:
 
 1. **Validation grain.** Table-grained conflicts retry on any deployed write to a touched table; a busy table can
-   exhaust the 3 attempts. Row/range-grained validation needs the `(table, id, seq)` index (`.dropStalePatches()`
+   exhaust the retries. Row/range-grained validation needs the `(table, id, seq)` index (`.dropStalePatches()`
    tables only today) or the range versions of the old §7 design.
-2. **RLS on the deployed replay.** Procedure middleware (RLS) runs locally; the replay uses the unguarded
-   `adminWriter`, so only writer-level checks run deployed-side. Recommended: keep it. A `remote-dev:write` token can
-   send any write set to `commitRemoteWrites` directly, so a deployed re-check is no boundary against its holder; it
-   would only catch policy drift between the local and the deployed code.
-3. **Retry budget.** 3 attempts, fixed. Make it `LUNORA_REMOTE_WRITE_ATTEMPTS`, or leave it?
-4. **Vector sync on admin writes.** The generated `adminWriter` passes no Vectorize `onWrite`, so a replayed write
-   (and a Studio row edit) leaves a vector index behind its rows, and `ctx.vectors` writes in a captured mutation
-   are dropped with the rollback. Give `adminWriter` the sync hook, and refuse `ctx.vectors` writes on a mirror?
-5. **`.dropStalePatches()` tables.** A patch the local writer dropped as stale is still recorded and lands
-   deployed-side, where `adminWriter` has no baseline to drop it. Record only applied patches (needs the writer to
-   say), or refuse such tables with writes on?
-6. **Caller fields on a composed mutation.** The replay identity and the system-dispatch check read the shard's
-   per-request fields, which an action's `ctx.runMutation` (outside the dispatch gate) may find overwritten by a
-   sibling request, as the local `runInTransaction` already does. Thread the ctx's caller into the span instead?
-7. **Side effects of a re-run.** A conflict runs the handler again; `ctx.storage.put` and other direct I/O are not
-   buffered and repeat. Refuse them in a captured mutation, or document?
+
+Resolved by the user on 2026-12-16 (built in the phase-2 follow-up):
+
+2. **RLS on the deployed replay:** keep it local-only. A `remote-dev:write` holder can send any write set to
+   `commitRemoteWrites` directly, so a deployed re-check is no boundary against them; it would only catch policy
+   drift. Documented in the CLI docs.
+3. **Retry budget:** `LUNORA_REMOTE_WRITE_RETRIES` (positive integer, default 3) (§7.3).
+4. **Vector sync on admin writes:** the generated `adminWriter` syncs Vectorize after commit like the normal writer
+   (Studio row edits included); CDC apply (the owner already synced) and bulk import (`backfillVectors`) opt out.
+   `ctx.vectors` writes on a mirror are refused (§7.4).
+5. **`.dropStalePatches()` tables:** only applied patches are recorded (§7.3).
+6. **Caller fields on a composed mutation:** threaded through `TransactionCaller` (§7.3).
+7. **Side effects of a re-run:** refused with `REMOTE_DATA_SIDE_EFFECT` (§7.4).

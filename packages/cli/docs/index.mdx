@@ -592,17 +592,46 @@ replays it through its own writer, so its triggers, validators, changelog and li
 queries run there, and refuses it with
 [`REMOTE_WRITE_CONFLICT`](/docs/errors#remote_write_conflict) when a table the
 mutation read or wrote changed since that position, or the changelog was compacted
-past it. On a conflict the copy pulls and the mutation runs again, up to three
-times. Once a set commits, the reply waits until the copy has pulled the commit, so
-the caller reads its own write. Each commit prints a `remote-data[staging]` line
+past it. On a conflict the copy pulls and the mutation runs again, up to
+`LUNORA_REMOTE_WRITE_RETRIES` times (3 by default, a positive integer read from the
+local worker's env like `LUNORA_REPLICA_MAX_STALENESS_MS`). Once a set commits, the
+reply waits until the copy has pulled the commit, so the caller reads its own write.
+A client that retries a mutation (same `x-lunora-mutation-id`) whose first commit's
+reply was lost gets the first run's result, even when the re-run now refuses or
+writes nothing, and the deployed shard commits it once. An action's
+`ctx.runMutation` calls are keyed by the action's id and their order, so a retried
+action composing the same calls is answered the same way. Each commit prints a `remote-data[staging]` line
 with its changelog position, and the deployed audit log records every attempt
 (`remoteDevWrite`, `remoteDevWriteConflict`) with the token's name.
+
+The replay keeps the deployed shard's derived state current: its triggers,
+validators and changelog run there, and so does vector sync, so a vector-indexed
+row's Vectorize entry follows the commit. A patch that `.dropStalePatches()`
+dropped on the copy is left out of the set, so it is not applied deployed-side
+either.
+
+Row-level security runs locally, in your mutation's middleware, and not again on
+the deployed replay, which writes through the deployed shard's admin writer.
+That is deliberate: anyone holding a `remote-dev:write` token can send a write set
+straight to the deployed shard, so a second check there would be no boundary
+against them. It would only catch policy drift between your local code and the
+deployed code. Treat the scope as data-write access to the environment.
 
 Some writes are still refused, because they cannot be replayed or would run twice:
 a scheduled, cron or lifecycle-hook mutation (the deployed environment runs its
 own), `ctx.scheduler` inside a mutation, an action's direct `ctx.db` write, a write
 to a `.global()` table, `wipeShard`, Studio and other admin row edits, and
 `defineWebSocket` routes.
+
+Calls that leave the copy and cannot be rolled back are refused with
+[`REMOTE_DATA_SIDE_EFFECT`](/docs/errors#remote_data_side_effect). Inside a
+mutation, where a conflict would repeat them: `ctx.storage` writes (`store`,
+`upload`, `delete`, multipart uploads; `deleteAfterCommit` waits for the commit and
+is allowed), `ctx.kv.put` / `delete`, and every call on `ctx.queues`, `ctx.topics`,
+`ctx.workflows`, `ctx.agents`, `ctx.containers`, `ctx.notify` and `ctx.push`. Do that
+I/O in an action after `ctx.runMutation` returns. On every function, in a
+read-only session too: `ctx.vectors` writes, since the deployed shard syncs its
+index from the rows it commits.
 
 The root `LUNORA_ADMIN_TOKEN` can commit. A named token needs the
 `remote-dev:write` scope (`lunora admin-token create dev-laptop --scope
