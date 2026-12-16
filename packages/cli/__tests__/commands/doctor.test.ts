@@ -1957,6 +1957,29 @@ describe("runDoctor", () => {
             ]);
         });
 
+        it("checks the accounts of the app's services too", async () => {
+            expect.assertions(1);
+
+            mkdirSync(join(workdir, "services", "parser"), { recursive: true });
+            writeFileSync(join(workdir, "lunora.config.ts"), `export default { services: { parser: { dir: "./services/parser" } } };\n`, "utf8");
+            writeFileSync(
+                join(workdir, "services", "parser", "wrangler.jsonc"),
+                JSON.stringify({ account_id: "parser-acc", main: "src/index.ts", name: "parser" }),
+                "utf8",
+            );
+
+            const fetchImpl = vi.fn<typeof globalThis.fetch>(async (url) =>
+                (url as string).includes("/accounts/parser-acc/")
+                    ? Response.json({ errors: [{ code: 10_007, message: "no subdomain" }], success: false }, { status: 404 })
+                    : Response.json({ result: { subdomain: "acme" }, success: true }),
+            );
+
+            await expect(subdomainFindings({ account_id: "app-acc" }, { CLOUDFLARE_API_TOKEN: "token" }, fetchImpl)).resolves.toMatchObject([
+                { code: "workers-subdomain-ok", level: "pass" },
+                { code: "workers-subdomain-missing", level: "fail", message: expect.stringContaining("account parser-acc:") as string },
+            ]);
+        });
+
         it("says it did not check without credentials, and does not fail", async () => {
             expect.assertions(2);
 

@@ -1656,7 +1656,15 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
         return { code: result.code, descriptor, mintedSecretsFile, validation };
     }
 
-    const completed = await completeDeploy({ ...pipeline, cwd, descriptor, mintedSecretsFile, options, stdout: result.stdout });
+    const completed = await completeDeploy({
+        ...pipeline,
+        cwd,
+        descriptor,
+        mintedSecretsFile,
+        options,
+        servicePaths: gateServicePaths(cwd, options),
+        stdout: result.stdout,
+    });
 
     return { ...completed, logsAvailable: driver.toolchain?.tail !== undefined };
 };

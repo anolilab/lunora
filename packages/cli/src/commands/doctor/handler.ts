@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
-import { DEFAULT_TARGET, readProjectTarget } from "@lunora/codegen";
+import { DEFAULT_TARGET, readProjectTarget, readServiceBindings } from "@lunora/codegen";
 import {
     D1_PLACEHOLDER_ID,
     DEV_VARS_EXAMPLE_FILE,
@@ -1168,7 +1168,12 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     await checkDurableObjectClassBudget(cwd, parsed, options, findings);
     if ((readProjectTarget(cwd) ?? DEFAULT_TARGET) === "cloudflare") {
         await checkCloudflareToken(parsed, options, findings);
-        await checkSubdomains(parsed, options, findings);
+        await checkSubdomains(
+            parsed,
+            readServiceBindings(cwd).services.map((service) => service.wranglerPath),
+            options,
+            findings,
+        );
     }
     await checkArtifactsJurisdictions(cwd, parsed, inferred?.jurisdiction, options, findings);
     checkCimdFetchFlag(parsed, inferred?.usesCimdWorkers === true, findings);

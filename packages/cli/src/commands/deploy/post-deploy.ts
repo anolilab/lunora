@@ -201,6 +201,8 @@ interface CompleteDeployInputs {
     reblessSchemaBaseline?: () => void;
     /** Records this deploy's architecture manifest as the next diff's baseline. */
     recordArchitecture?: () => void;
+    /** The wrangler configs of the services this run deploys with the app. */
+    servicePaths: ReadonlyArray<string>;
     /** Wrangler's captured stdout, or `undefined` when this run didn't capture it. */
     stdout: string | undefined;
     target: string;
@@ -219,14 +221,14 @@ const completeDeploy = async ({
     options,
     reblessSchemaBaseline,
     recordArchitecture,
+    servicePaths,
     stdout,
     target,
     validation,
 }: CompleteDeployInputs): Promise<DeployCommandResult> => {
     const dryRun = options.dryRun === true;
-    const published = publishedOrigin(options, cwd, target, stdout);
     // A dry run published nothing, so it has no origin.
-    const origin = dryRun ? undefined : published;
+    const origin = dryRun ? undefined : publishedOrigin(options, cwd, target, stdout);
     const deployment: DeployedIdentity = {
         deployedAt: new Date().toISOString(),
         dryRun,
@@ -240,7 +242,7 @@ const completeDeploy = async ({
             options.logger.warn("--health-check skipped: a dry run publishes nothing");
         }
 
-        logUncheckedPrerequisites(options, cwd, target, published?.customDomain === true);
+        logUncheckedPrerequisites(options, cwd, target, servicePaths);
 
         return { code: 0, deployment, descriptor, mintedSecretsFile, validation };
     }

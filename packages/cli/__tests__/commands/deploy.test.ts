@@ -3279,6 +3279,25 @@ export const backfillNames = defineMigration({
                 expect(asked).toStrictEqual([asksAbout(accountId)]);
             });
 
+            it("asks the account a prebuilt service's generated config names, not its source config's", async () => {
+                expect.assertions(2);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
+                declareServices();
+
+                const parser = join(workdir, "services", "parser");
+
+                mkdirSync(join(parser, ".wrangler", "deploy"), { recursive: true });
+                mkdirSync(join(parser, "dist"), { recursive: true });
+                writeFileSync(join(parser, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+                writeFileSync(join(parser, "dist", "wrangler.json"), JSON.stringify({ account_id: "built-acc", name: "parser" }), "utf8");
+
+                const { asked, calls } = await deployTo(missing, { frameworkBuild: false }, APP_WITH_ACCOUNT);
+
+                expect(asked.toSorted((a, b) => a.localeCompare(b))).toStrictEqual([asksAbout("app-acc"), asksAbout("built-acc"), asksAbout("mailer-acc")]);
+                expect(calls).toHaveLength(0);
+            });
+
             it("asks nothing for a --temporary deploy, whose account wrangler makes", async () => {
                 expect.assertions(2);
 
@@ -3320,6 +3339,30 @@ export const backfillNames = defineMigration({
                     line("the API token's permissions, R2 being enabled, the custom domain's DNS and certificate, the email sending domain"),
                 ]);
                 await expect(prerequisitesOf(VALID_WRANGLER)).resolves.toStrictEqual([line("the API token's permissions")]);
+            });
+
+            it("names the ones only a service deployed with the app makes relevant", async () => {
+                expect.assertions(2);
+
+                mkdirSync(join(workdir, "services", "mailer", "src"), { recursive: true });
+                writeFileSync(join(workdir, "lunora.config.ts"), `export default { services: { mailer: { dir: "./services/mailer" } } };\n`, "utf8");
+                writeFileSync(join(workdir, "services", "mailer", "src", "index.ts"), "export default {};\n", "utf8");
+                writeFileSync(
+                    join(workdir, "services", "mailer", "wrangler.jsonc"),
+                    JSON.stringify({
+                        compatibility_date: "2026-04-07",
+                        main: "src/index.ts",
+                        name: "mailer",
+                        routes: [{ custom_domain: true, pattern: "mailer.example.com" }],
+                        send_email: [{ name: "EMAIL" }],
+                    }),
+                    "utf8",
+                );
+
+                await expect(prerequisitesOf(VALID_WRANGLER)).resolves.toStrictEqual([
+                    line("the API token's permissions, the custom domain's DNS and certificate, the email sending domain"),
+                ]);
+                await expect(prerequisitesOf(VALID_WRANGLER, { skipServices: true })).resolves.toStrictEqual([line("the API token's permissions")]);
             });
 
             it.each([

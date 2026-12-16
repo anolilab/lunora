@@ -823,7 +823,8 @@ are covered too: each distinct `account_id` is asked once, unless `--skip-servic
 Without `CLOUDFLARE_API_TOKEN` and an account id, or when the API refuses or does not
 answer, it says the subdomain was not checked and goes on. A dry run also names what it
 did not check and a first deploy needs: the token's permissions, plus R2, the custom
-domain's DNS and certificate, and the email sending domain when the config uses them. See
+domain's DNS and certificate, and the email sending domain when the app's config or a
+service's uses them. See
 [First deploy to a new account](/docs/deployment#first-deploy-to-a-new-account).
 
 A `lunora.config` that declares services deploys them first, then the app; pass

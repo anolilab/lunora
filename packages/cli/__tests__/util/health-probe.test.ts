@@ -88,6 +88,36 @@ describe("probeHealth", () => {
         expect(fetchImpl).toHaveBeenCalledTimes(2);
     });
 
+    it.each([
+        ["after a retry delay that ran late", 503, 0],
+        ["for the next path after a 404 at the deadline", 404, 10_000],
+    ])("sends no request past the deadline %s", async (_label, status, requestMs) => {
+        expect.assertions(2);
+
+        let clock = 0;
+        const fetchImpl = vi.fn<HealthFetch>(async () => {
+            clock += requestMs;
+
+            return { headers: new Headers(), ok: false, status };
+        });
+
+        const result = await probeHealth({
+            attempts: 5,
+            baseUrl: "https://app.workers.dev",
+            deadlineMs: 10_000,
+            delayMs: 2000,
+            fetchImpl,
+            now: () => clock,
+            paths: [HEALTH_READY_PATH, HEALTH_PATH],
+            sleep: async () => {
+                clock += 11_000;
+            },
+        });
+
+        expect(result.error).toContain(`returned HTTP ${String(status)}`);
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+
     it("falls back to the next path when the first 404s (an older deployment has no readiness gate)", async () => {
         expect.assertions(3);
 
