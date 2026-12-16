@@ -67,16 +67,30 @@ interface RemoteDataTransport {
     send: ReplicaTransport;
 }
 
+/**
+ * How long one frame may take, proxy hop included. The follower joins every read to one in-flight pull, so a request
+ * that never answers would hold every read on the shard until the platform's socket timeout. The proxy gives up on
+ * the deployed worker first (`lunora dev`'s own limit is shorter), so its answer names the cause.
+ */
+const REMOTE_DATA_FRAME_TIMEOUT_MS = 30_000;
+
 /** Post frames for `shardKey` to the session proxy. Never rejects (see {@link ReplicaTransport}). */
 const createRemoteDataTransport = (config: RemoteDataConfig, shardKey: string, fetchImpl: typeof fetch = fetch): RemoteDataTransport => {
     let failure: string | undefined;
 
     const send = async (frame: ReplicaFrame): Promise<unknown> => {
+        // A timer rather than `AbortSignal.timeout`, whose clock a test cannot drive.
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            controller.abort(new Error(`no answer within ${String(REMOTE_DATA_FRAME_TIMEOUT_MS / 1000)}s`));
+        }, REMOTE_DATA_FRAME_TIMEOUT_MS);
+
         try {
             const response = await fetchImpl(config.proxyUrl, {
                 body: JSON.stringify({ frame, shardKey }),
                 headers: { authorization: `Bearer ${config.key}`, "content-type": "application/json" },
                 method: "POST",
+                signal: controller.signal,
             });
 
             if (!response.ok) {
@@ -88,13 +102,23 @@ const createRemoteDataTransport = (config: RemoteDataConfig, shardKey: string, f
                 return undefined;
             }
 
-            failure = undefined;
+            const body = (await response.json()) as unknown;
 
-            return (await response.json()) as unknown;
+            // The follower only learns that the bootstrap was refused; the reason, and what to do instead, is here.
+            failure =
+                frame.type === "replica_bootstrap" && (body as { truncated?: unknown } | undefined)?.truncated === true
+                    ? `the ${config.environment} shard "${shardKey}" has more rows than its LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS lets it copy; use \`lunora pull --from ${config.environment} --tables …\` for it`
+                    : undefined;
+
+            return body;
         } catch (error) {
-            failure = `the lunora dev proxy for ${config.environment} could not be reached: ${error instanceof Error ? error.message : String(error)}`;
+            const reason = controller.signal.aborted && controller.signal.reason instanceof Error ? controller.signal.reason : error;
+
+            failure = `the lunora dev proxy for ${config.environment} could not be reached: ${reason instanceof Error ? reason.message : String(reason)}`;
 
             return undefined;
+        } finally {
+            clearTimeout(timer);
         }
     };
 
@@ -212,6 +236,10 @@ type RemoteDataVerdict = "follow" | "refuse" | "serve";
 /**
  * Classify a dispatch: `follow` (catch the mirror up, then run it), `serve` (run it as is) or `refuse` (a write).
  * `kind` is the registered function's kind; an admin path is classified by the allowlists above.
+ *
+ * An action follows like a query: its `ctx.runQuery` reads the mirror in-process, past this gate, so a mirror
+ * nobody had queried yet would answer it empty. The reserved `__lunora_relation__:*` reads are registered as no
+ * function, so they arrive as actions, and read child rows.
  */
 const remoteDataVerdict = (functionPath: string, kind: "action" | "mutation" | "query"): RemoteDataVerdict => {
     if (functionPath.startsWith("__lunora_admin__:")) {
@@ -222,11 +250,7 @@ const remoteDataVerdict = (functionPath: string, kind: "action" | "mutation" | "
         return REMOTE_DATA_ADMIN_ROW_READS.has(functionPath) ? "follow" : "serve";
     }
 
-    if (kind === "query") {
-        return "follow";
-    }
-
-    return kind === "mutation" ? "refuse" : "serve";
+    return kind === "mutation" ? "refuse" : "follow";
 };
 
 /** The refusal a write gets, naming the environment so nobody reads it as a local bug. */
@@ -241,7 +265,8 @@ const remoteDataUnavailableError = (link: RemoteDataLink): LunoraError =>
     new LunoraError(
         "REMOTE_DATA_UNAVAILABLE",
         link.replica.isDivergent()
-            ? `the ${link.environment} shard can no longer be followed in this session: it was restored or reset, or its rows do not fit the local schema (a required field the deployed rows lack, say); align the schema with the deployed one, then restart \`lunora dev --remote-data ${link.environment}\``
+            ? (link.failure() ??
+                  `the ${link.environment} shard can no longer be followed in this session: it was restored or reset, or its rows do not fit the local schema (a required field the deployed rows lack, say); align the schema with the deployed one, then restart \`lunora dev --remote-data ${link.environment}\``)
             : (link.failure() ?? `the ${link.environment} shard could not be followed`),
     );
 

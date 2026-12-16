@@ -1,5 +1,5 @@
 import { encodeWire } from "@lunora/wire";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR } from "../../../shared/remote-data-env";
 import type { ExportRow } from "../src/admin-export-import";
@@ -155,7 +155,9 @@ describe("remoteDataVerdict", () => {
     it.each([
         ["posts:list", "query", "follow"],
         ["posts:create", "mutation", "refuse"],
-        ["posts:sync", "action", "serve"],
+        ["posts:sync", "action", "follow"],
+        ["__lunora_relation__:read", "action", "follow"],
+        ["__lunora_relation__:count", "action", "follow"],
         ["__lunora_admin__:readTablePage", "action", "follow"],
         ["__lunora_admin__:getLogs", "action", "serve"],
         ["__lunora_admin__:writeRow", "action", "refuse"],
@@ -388,6 +390,55 @@ describe("remote-data follower", () => {
 
         await expect(link?.replica.ensureFresh()).resolves.toBe("unavailable");
         expect(remoteDataUnavailableError(link!).message).toMatch(/local schema/u);
+    });
+
+    it("names the row cap, not a restore, when the deployed shard is too large to copy", async () => {
+        expect.assertions(2);
+
+        owner.snapshot = [
+            { doc: { _id: "a", title: "row-1" }, table: "posts" },
+            { doc: { _id: "b", title: "row-2" }, table: "posts" },
+        ];
+        owner.host = {
+            ...owner.host,
+            env: () => {
+                return { LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS: "1" };
+            },
+        };
+
+        const link = createRemoteDataLink(follower("tenant-7"), "tenant-7", proxy);
+
+        await expect(link?.replica.ensureFresh()).resolves.toBe("unavailable");
+        expect(remoteDataUnavailableError(link!).message).toBe(
+            'the staging shard "tenant-7" has more rows than its LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS lets it copy; use `lunora pull --from staging --tables …` for it',
+        );
+    });
+
+    it("gives up on a frame the proxy never answers, so one hung request does not hold every read", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers();
+
+        try {
+            const transport = createRemoteDataTransport(
+                { environment: "staging", key: "k", proxyUrl: PROXY },
+                "tenant-7",
+                async (_url, init) =>
+                    new Promise<Response>((_resolve, reject) => {
+                        init?.signal?.addEventListener("abort", () => {
+                            reject(new Error("aborted"));
+                        });
+                    }),
+            );
+            const sent = transport.send({ sinceSeq: 0, type: "replica_pull" });
+
+            await vi.advanceTimersByTimeAsync(30_000);
+
+            await expect(sent).resolves.toBeUndefined();
+            expect(transport.lastFailure()).toBe("the lunora dev proxy for staging could not be reached: no answer within 30s");
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("explains a proxy it cannot reach", async () => {
