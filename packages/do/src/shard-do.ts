@@ -8558,13 +8558,26 @@ abstract class ShardDO {
      * sent to this shard. A request without the order headers, a query or a
      * client that predates them, is not held.
      */
-    protected admitInClientOrder(request: Request): Promise<() => void> {
+    protected async admitInClientOrder(request: Request): Promise<() => void> {
+        const noHold = (): void => {};
         const clientId = request.headers.get("x-lunora-client-id");
         const seq = Number(request.headers.get("x-lunora-client-order"));
         const lowestInFlight = Number(request.headers.get("x-lunora-client-order-base") ?? seq);
 
         if (clientId === null || !Number.isSafeInteger(seq) || seq < 1 || !Number.isSafeInteger(lowestInFlight) || lowestInFlight < 1 || lowestInFlight > seq) {
-            return Promise.resolve(() => {});
+            return noHold;
+        }
+
+        // Only a mutation is ordered. Queries that carry the headers must not occupy the stream, so the function is read
+        // before admission. The copy leaves the body the dispatcher reads untouched.
+        const functionPath = await request
+            .clone()
+            .json()
+            .then((body) => (typeof body === "object" && body !== null && "functionPath" in body ? body.functionPath : undefined))
+            .catch(() => undefined);
+
+        if (typeof functionPath !== "string" || !this.isMutationFunction(functionPath)) {
+            return noHold;
         }
 
         // The identity is the one the worker verified; it strips any copy the caller sent.

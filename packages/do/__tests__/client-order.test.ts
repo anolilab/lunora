@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ClientOrder } from "../src/client-order";
+import { ClientOrder, MAX_WAITERS, MAX_WAITERS_PER_STREAM } from "../src/client-order";
 
 /** A timer that only fires when a test says so: the wait is a milestone, not a clock. */
 const manualTimers = () => {
@@ -150,5 +150,73 @@ describe("client order", () => {
         await expect(settled(order.admit("second", 1, 1))).resolves.toBe(true);
 
         release();
+    });
+
+    it("gives up a missing position for the lowest request waiting, not for one whose wait ended first", async () => {
+        expect.hasAssertions();
+
+        const { fire, timers } = manualTimers();
+        const order = new ClientOrder(1000, timers);
+        const second = order.admit("client", 2, 1);
+        const third = order.admit("client", 3, 1);
+
+        fire(1);
+
+        await expect(settled(third)).resolves.toBe(false);
+
+        const releaseSecond = await second;
+
+        releaseSecond();
+
+        await expect(settled(third)).resolves.toBe(true);
+    });
+
+    it("runs a waiting request as soon as the release of a running position leaves the positions before it abandoned", async () => {
+        expect.hasAssertions();
+
+        const order = new ClientOrder(1000, manualTimers().timers);
+        const first = await order.admit("client", 1, 1);
+        const fifth = order.admit("client", 5, 5);
+
+        await expect(settled(fifth)).resolves.toBe(false);
+
+        first();
+
+        await expect(settled(fifth)).resolves.toBe(true);
+    });
+
+    it("runs a request at once rather than holding one more than the waiters allowed on a stream", async () => {
+        expect.hasAssertions();
+
+        const order = new ClientOrder(1000, manualTimers().timers);
+
+        const pending: Promise<unknown>[] = [order.admit("client", 1, 1)];
+
+        for (let seq = 2; seq < 2 + MAX_WAITERS_PER_STREAM; seq += 1) {
+            pending.push(order.admit("client", seq, 1));
+        }
+
+        expect(pending).toHaveLength(MAX_WAITERS_PER_STREAM + 1);
+        await expect(settled(order.admit("client", 10_000, 1))).resolves.toBe(true);
+    });
+
+    it("runs a request at once rather than holding one more than the waiters allowed across the shard", async () => {
+        expect.hasAssertions();
+
+        const order = new ClientOrder(1000, manualTimers().timers);
+        const streams = MAX_WAITERS / MAX_WAITERS_PER_STREAM;
+
+        const pending: Promise<unknown>[] = [];
+
+        for (let stream = 0; stream < streams; stream += 1) {
+            pending.push(order.admit(`client-${String(stream)}`, 1, 1));
+
+            for (let seq = 2; seq < 2 + MAX_WAITERS_PER_STREAM; seq += 1) {
+                pending.push(order.admit(`client-${String(stream)}`, seq, 1));
+            }
+        }
+
+        expect(pending).toHaveLength(streams * (MAX_WAITERS_PER_STREAM + 1));
+        await expect(settled(order.admit("client-extra", 2, 1))).resolves.toBe(true);
     });
 });
