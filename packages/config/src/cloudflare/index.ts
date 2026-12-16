@@ -84,6 +84,6 @@ export { findWranglerFile, readWranglerJsonc, WRANGLER_FILES } from "./wrangler-
 export type { WranglerProjectValidationOptions, WranglerProjectValidationResult } from "./wrangler-project";
 export { UNEXPORTED_CLASS_MARKER, validateWranglerProject } from "./wrangler-project";
 export { scanWranglerVariablesForSecrets } from "./wrangler-secret-variables";
-export type { AlchemyTranslation, WranglerConfigShape } from "./wrangler-to-alchemy";
+export type { AlchemyOptions, AlchemyTranslation, WranglerConfigShape } from "./wrangler-to-alchemy";
 export { wranglerToAlchemy } from "./wrangler-to-alchemy";
 export { REQUIRED_COMPATIBILITY_DATE, REQUIRED_FLAG, validateWrangler, validateWranglerConfig } from "./wrangler-validator";

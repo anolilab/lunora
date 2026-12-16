@@ -15,10 +15,14 @@
  * server closing only starts a short countdown, and the databases stop when no
  * server has come back by the end of it.
  */
+import { readFileSync, statSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+
 import { lunoraLine } from "@lunora/config/cli";
 import type { LocalHyperdrive } from "@lunora/config/cloudflare";
 import { startLocalHyperdrive } from "@lunora/config/cloudflare";
 import type { Plugin } from "vite";
+import { loadEnv } from "vite";
 
 import type { PendingCloseMap } from "./server-close";
 import { registerDevServerClose, runPendingClose } from "./server-close";
@@ -33,8 +37,8 @@ interface LocalHyperdriveOptions {
     projectRoot: string;
     /** Injection seam; defaults to the real PGlite. */
     start?: typeof startLocalHyperdrive;
-    /** The wrangler config the Cloudflare plugin runs, when it is not the project's own. */
-    wranglerConfigPath?: string;
+    /** The wrangler config the Cloudflare plugin runs, when it is not the project's own, given Vite's root. */
+    wranglerConfigPath?: (viteRoot: string) => string | undefined;
 }
 
 /** What a project has running in this process. */
@@ -49,6 +53,30 @@ interface Session {
 }
 
 const sessions = new Map<string, Session>();
+
+/**
+ * The config `vite preview` runs: the one the build wrote, which `@cloudflare/vite-plugin` finds through
+ * `.wrangler/deploy/config.json` under Vite's root. The build already flattened it to the environment it was built
+ * for, so its bindings are the preview's, whatever `CLOUDFLARE_ENV` says now. `undefined` before a build, and for a
+ * pointer whose output was cleaned since: the starter would fail on it and take `vite preview` down before it starts.
+ */
+const builtWorkerConfig = (root: string): string | undefined => {
+    const redirect = resolve(root, ".wrangler", "deploy", "config.json");
+
+    try {
+        const { configPath } = JSON.parse(readFileSync(redirect, "utf8")) as { configPath?: unknown };
+
+        if (typeof configPath !== "string" || configPath === "") {
+            return undefined;
+        }
+
+        const target = resolve(dirname(redirect), configPath);
+
+        return statSync(target, { throwIfNoEntry: false })?.isFile() === true ? target : undefined;
+    } catch {
+        return undefined;
+    }
+};
 
 const sessionFor = (projectRoot: string): Session => {
     const existing = sessions.get(projectRoot);
@@ -120,11 +148,20 @@ const localHyperdrive = ({ projectRoot, start = startLocalHyperdrive, wranglerCo
     };
 
     return {
-        async config(_config, env) {
+        async config(config, env) {
             // A build's output is the deploy config; a dev server and a preview both run the worker.
             if (env.command !== "serve") {
                 return;
             }
+
+            // `@cloudflare/vite-plugin` copies these keys from Vite's `.env.<mode>` files into `process.env` in its own
+            // `config` hook, which runs after this `pre` one. Copied here first, the same way (same root, prefixes, and a
+            // value already in `process.env` winning), a `CLOUDFLARE_ENV` or a connection string set only in those files
+            // decides which bindings need a database, as it decides what wrangler resolves.
+            // The root as the plugins before this one left it, as the Cloudflare plugin reads it after them.
+            const root = config.root === undefined ? process.cwd() : resolve(config.root);
+
+            Object.assign(process.env, loadEnv(env.mode, root, ["CLOUDFLARE_", "WRANGLER_HYPERDRIVE_LOCAL_CONNECTION_STRING_"]));
 
             const session = sessionFor(projectRoot);
 
@@ -143,7 +180,7 @@ const localHyperdrive = ({ projectRoot, start = startLocalHyperdrive, wranglerCo
                         console.warn(lunoraLine(message));
                     },
                     projectRoot,
-                    wranglerConfigPath,
+                    wranglerConfigPath: (env.isPreview === true ? builtWorkerConfig(root) : undefined) ?? wranglerConfigPath?.(root),
                 });
 
                 if (local !== undefined) {

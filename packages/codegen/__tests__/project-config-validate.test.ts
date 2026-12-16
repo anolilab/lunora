@@ -81,7 +81,7 @@ describe("lunora.config validation", () => {
         writeConfig("export default { remot: true, target: 'cloudflare' };\n");
 
         expect(projectConfigProblems(configPath)).toStrictEqual([
-            "unknown key `remot`. Did you mean `remote`? Valid keys: advisor, app, codegen, durableObjects, remote, security, services, studio, target.",
+            "unknown key `remot`. Did you mean `remote`? Valid keys: advisor, app, codegen, durableObjects, env, remote, security, services, studio, target.",
         ]);
     });
 
@@ -156,7 +156,7 @@ describe("lunora.config validation", () => {
 
         expect(readProjectConfigLiterals(projectRoot).target).toBe("celld");
         expect(projectConfigProblems(configPath)).toStrictEqual([
-            "unknown key `remot`. Did you mean `remote`? Valid keys: advisor, app, codegen, durableObjects, remote, security, services, studio, target.",
+            "unknown key `remot`. Did you mean `remote`? Valid keys: advisor, app, codegen, durableObjects, env, remote, security, services, studio, target.",
         ]);
     });
 
@@ -208,7 +208,7 @@ describe("lunora.config validation", () => {
         writeConfig("const base = {};\nexport default { ...base, remote: 'true', traget: 'cloudflare' };\n");
 
         expect(projectConfigProblems(configPath)).toStrictEqual([
-            "unknown key `traget`. Did you mean `target`? Valid keys: advisor, app, codegen, durableObjects, remote, security, services, studio, target.",
+            "unknown key `traget`. Did you mean `target`? Valid keys: advisor, app, codegen, durableObjects, env, remote, security, services, studio, target.",
         ]);
     });
 
@@ -228,7 +228,7 @@ describe("lunora.config validation", () => {
         writeConfig("const config = { traget: 'cloudflare' };\nexport { config as default };\n");
 
         expect(projectConfigProblems(configPath)).toStrictEqual([
-            "unknown key `traget`. Did you mean `target`? Valid keys: advisor, app, codegen, durableObjects, remote, security, services, studio, target.",
+            "unknown key `traget`. Did you mean `target`? Valid keys: advisor, app, codegen, durableObjects, env, remote, security, services, studio, target.",
         ]);
 
         writeConfig("const config = { target: 'celld' };\nexport { config as default };\n");

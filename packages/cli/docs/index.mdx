@@ -23,7 +23,7 @@ lunora add <auth|email>                 # add a feature to the current project
 lunora view                             # open the Lunora studio in your browser
 lunora docs [section]                   # open the docs site in your browser
 lunora info [--format json] [--bindings] # versions + wrangler summary; --bindings for the manifest
-lunora doctor [--format <pretty|json>]  # preflight the project (bindings, placeholders, secrets)
+lunora doctor [--strict] [--format <pretty|json>]  # preflight the project (bindings, placeholders, secrets)
 lunora registry <add|list|view|build>   # component registry (add/list: --format json)
 lunora rules <install|check>            # install the AI agent skills into .agents/skills/
 
@@ -62,6 +62,8 @@ lunora deploy [--env <name>]            # codegen, validate wrangler, then wrang
               [--prebuilt] [--dry-run]  #   --dry-run validates + bundles, never publishes
               [--temporary]             #   --temporary deploys with no account (~60min, then claim)
               [--health-check]          #   --health-check probes /_lunora/health/ready after deploying
+lunora alchemy init [--resources-only]  # write an Alchemy 2 program (alchemy.run.ts) from wrangler.jsonc
+               [--out <file>] [--force]
 lunora preview deploy <name>            # isolated copy: own Worker, Durable Objects, D1, KV, R2
                [--seed] [--secret <KEY>] [--var <KEY=VALUE>] [--dry-run]
 lunora preview list | delete <name> [--env <name>]  # previews on record (--env: that environment's account)
@@ -91,7 +93,7 @@ lunora cloudflare ai-gateway [--id <id>] [--env <name>]  # create/reuse an AI Ga
 lunora logs [worker]                    # stream live Worker logs via wrangler tail
             [--format <pretty|json>]    #   [--status <s>] [--search <q>] [--env <n>]
 lunora migrate <generate|create|up|down|status> [name|id] [--format json]
-lunora env <list|get|set|unset|push|diff|doctor> [--format json]
+lunora env <list|get|set|unset|generate|push|diff> [--format json]
 lunora export [--out <file>] [--tables <t1,t2>] [--url <u>] [--token <tok>]
               [--format json]           #   json needs --out <file>
 lunora import <file> [--table <name>] [--batch-size n] [--mode <m>] [--dry-run] [--format json]
@@ -151,7 +153,7 @@ failed before producing one, and `error` is absent on success. Read `code` (or
 the process exit status, which is the same number — see
 [CLI exit codes](/docs/exit-codes)) before reaching for either.
 
-Commands with the flag: `add`, `advisor`, `analyze`, `backup`, `build`,
+Commands with the flag: `add`, `advisor`, `alchemy`, `analyze`, `backup`, `build`,
 `cloudflare` (every tool), `codegen`, `deploy`, `doctor`, `env`, `eval`,
 `export`, `import`, `info`, `insights`, `introspect`, `logs`, `migrate`,
 `registry`, `run`, `seed`, `verify`.
@@ -323,10 +325,34 @@ and `lunora dev` writes for a task runner, from the same derivation, so those
 consumers cannot be told different things.
 
 ```bash
-lunora info --bindings                  # bindings, crons and var NAMES
+lunora info --bindings                  # bindings, crons, var and secret NAMES
 lunora info --bindings --format json    # the manifest itself
 lunora info --bindings --out reqs.json  # write it
 ```
+
+The document is the contract an infrastructure program reads, so its shape is pinned by a test:
+
+```jsonc
+{
+    "bindings": [{ "type": "d1", "binding": "DB", "resource": "app-db", "resourceId": "…" }],
+    "compatibilityDate": "2026-04-07",
+    "compatibilityFlags": ["nodejs_compat"],
+    "crons": ["0 9 * * *"],
+    "malformed": [],
+    "name": "app",
+    "secrets": ["LUNORA_ADMIN_TOKEN", "WEBHOOK_SIGNING_KEY"],
+    "unknown": [],
+    "vars": ["PUBLIC_URL"],
+    "version": 1,
+}
+```
+
+`secrets` is the declared part of what `lunora deploy` asks for before it ships: the secrets the packages the app uses
+read, plus the config's `secrets.required`, without a plain (non-credential) name the config already sets in `vars`; a
+credential such as `LUNORA_ADMIN_TOKEN` in `vars` is still listed. A name that only a local `.dev.vars` mentions is not
+in it, because CI has no such file and the document would differ by machine, so a deploy from a checkout with one can
+ask for more. Add the name to `secrets.required` to have it listed. Values never appear. New
+keys are additive; `version` changes only when an existing key changes meaning.
 
 The manifest is a pure function of the project, so this answers without starting
 a dev server or producing a bundle — which is what a supervisor planning a
@@ -346,7 +372,8 @@ A read-only preflight over the current project. It reports pass / warn / fail fo
 - **D1 placeholders**: a `database_id` still left at the scaffold placeholder.
 - **Email destination**: a `send_email` binding whose `destination_address` is
   still a placeholder.
-- **`.dev.vars`**: secrets present but left with unfilled values.
+- **`.dev.vars`**: against `.dev.vars.example`, the keys it lacks, values left at a
+  placeholder, and stray extras. A key marked `# lunora:optional` may be empty.
 - **`LUNORA_ADMIN_TOKEN`**: whether it is set.
 - **Containers**: every container declared in your config is actually exported
   by the worker entry.
@@ -363,11 +390,14 @@ A read-only preflight over the current project. It reports pass / warn / fail fo
 lunora doctor
 lunora doctor --format json    # machine-readable; one JSON document on stdout
 lunora doctor --fix           # create placeholder D1 databases and mint missing .dev.vars secrets
+lunora doctor --strict        # exit non-zero on a warning too, such as an unfilled .dev.vars key
+lunora doctor --env staging   # check .dev.vars.staging instead of the bare .dev.vars
 ```
 
 Without `--fix` it writes nothing. With `--fix` it writes only the two things named
 above, and `--fix --dry-run` shows them first. It exits non-zero when any hard check
-fails, so it works as a CI gate. See [Debugging](/docs/concepts/debugging) for how to act on each finding.
+fails, so it works as a CI gate; `--strict` also exits non-zero on a warning, which
+is how a CI job gates on `.dev.vars` (it replaces `lunora env doctor`). See [Debugging](/docs/concepts/debugging) for how to act on each finding.
 
 #### Machine-readable output
 
@@ -381,7 +411,7 @@ identical in both formats.
     "findings": [
         {
             "code": "d1-placeholder-id",
-            "fix": "Run `wrangler d1 create <name>` …",
+            "fix": "Set LUNORA_D1_ID_DB to the database's id …",
             "level": "fail",
             "message": "D1 binding \"DB\" has a placeholder database_id …",
         },
@@ -401,58 +431,65 @@ describes everything that was checked, not only what went wrong.
 Branch on `finding.code`, never on `message`: the codes are the contract, the
 prose is not. New codes are added over time; treat an unknown one as advisory.
 
-| Code                               | Level | Meaning                                                                                                                   |
-| ---------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------- |
-| `admin-token-missing`              | info  | `LUNORA_ADMIN_TOKEN` is not set (studio / admin RPCs stay disabled).                                                      |
-| `admin-token-set`                  | pass  | `LUNORA_ADMIN_TOKEN` is set.                                                                                              |
-| `ai-binding-missing`               | warn  | `ctx.ai` is used with no `ai` binding and no `LUNORA_AI_PROXY_URL`.                                                       |
-| `ai-gateway-default`               | info  | No `LUNORA_AI_GATEWAY_ID` or proxy; slugs route through the `default` AI Gateway.                                         |
-| `ai-gateway-token-unused`          | warn  | `LUNORA_AI_GATEWAY_TOKEN` is set, but `ctx.ai`'s binding path cannot send it.                                             |
-| `artifacts-jurisdiction-mismatch`  | fail  | A bound Artifacts namespace sits in another jurisdiction than the schema's `.jurisdiction()`.                             |
-| `artifacts-jurisdiction-ok`        | pass  | A bound Artifacts namespace is in the schema's jurisdiction.                                                              |
-| `artifacts-jurisdiction-unchecked` | warn  | No `CLOUDFLARE_API_TOKEN` / account id, or the API refused, so a namespace's jurisdiction was not read.                   |
-| `artifacts-namespace-missing`      | fail  | Not reported by doctor: a missing namespace passes, since `lunora deploy` creates it.                                     |
-| `celld-toolchain-missing`          | fail  | celld target: `celld` or `esbuild` is not on `PATH`, or exits nonzero, so the deploy cannot run.                          |
-| `celld-toolchain-ok`               | pass  | celld target: `celld`, `esbuild` and `CELLD_BUCKET` are in place for a deploy.                                            |
-| `celld-toolchain-warn`             | warn  | celld target: `CELLD_BUCKET` is unset (a live deploy needs it), or `celld` is older than rated or its version unreadable. |
-| `cf-config-present`                | warn  | A Cloudflare CLI `cloudflare.config.*` is in the project root (Lunora never updates it).                                  |
-| `cimd-fetch-not-strictly-public`   | warn  | `@lunora/auth/cimd/workers` is imported without the `global_fetch_strictly_public` flag.                                  |
-| `cli-shadowed`                     | warn  | The running `lunora` is not the project's own install.                                                                    |
-| `cloudflare-token-ok`              | pass  | The Cloudflare API token is active for the account.                                                                       |
-| `cloudflare-token-rejected`        | fail  | The Cloudflare API token is rejected or not active, so deploys with it fail.                                              |
-| `cloudflare-token-unchecked`       | info  | No token / account id, or the API could not verify the token, so it was not checked.                                      |
-| `cpu-limit-missing`                | info  | No `limits.cpu_ms` caps a runaway handler's CPU burn.                                                                     |
-| `d1-placeholder-id`                | fail  | A D1 binding still carries a scaffold `database_id`.                                                                      |
-| `declared-export-missing`          | fail  | A declared container / workflow / agent is not exported by the worker entry.                                              |
-| `declared-export-ok`               | pass  | A declared container / workflow / agent is exported by the worker entry.                                                  |
-| `declared-export-unchecked`        | warn  | Binding inference failed, so the worker-entry export check could not run.                                                 |
-| `dev-vars-missing-secret`          | warn  | `.dev.vars` has secret-looking keys left at placeholder values.                                                           |
-| `do-class-budget-full`             | warn  | The account is at the Workers Paid cap of 500 classes (warns: an account fact).                                           |
-| `do-class-budget-near`             | warn  | The account is within 10 classes of a Durable Object class cap (100 Free, 500 Paid).                                      |
-| `do-class-budget-ok`               | pass  | The account has room under the Durable Object class caps.                                                                 |
-| `do-class-budget-unchecked`        | info  | No `CLOUDFLARE_API_TOKEN` / account id, or the API refused, so the class count was not read.                              |
-| `email-destination-placeholder`    | warn  | A `send_email` binding has a placeholder `destination_address`.                                                           |
-| `observability-full-sampling`      | info  | Logs or traces sample every request; Workers Observability is billed from 2026-12-01.                                     |
-| `observability-query-unredacted`   | warn  | Request logs or traces keep query strings, which carry auth-link tokens. Set `redact_query_string`.                       |
-| `paid-product-bound`               | info  | A metered product (Workers AI, Browser Rendering, Images) is bound; only an account budget alert caps it.                 |
-| `paid-product-unknown`             | info  | Argo Smart Routing and Log Explorer enablement is a dashboard setting, which lunora cannot read.                          |
-| `r2-lifecycle-unset`               | info  | An R2 bucket may lack an abort-incomplete-multipart lifecycle rule.                                                       |
-| `scheduler-origin-missing`         | warn  | A `SchedulerDO` is declared but `LUNORA_ORIGIN_URL` is missing from wrangler.                                             |
-| `schema-unreadable`                | fail  | `lunora/schema.ts` could not be parsed, so schema-derived checks were skipped.                                            |
-| `service-workers-dev`              | warn  | A `lunora.config` service is still public on `workers.dev` with no route.                                                 |
-| `stale-lunora-json`                | warn  | `lunora.json` is present but no longer read (`lunora.config.*` replaced it).                                              |
-| `vector-metadata-index-required`   | info  | A declared Vectorize metadata filter needs its metadata index created.                                                    |
-| `vector-metadata-unfilterable`     | warn  | A metadata property has a type Vectorize cannot filter on.                                                                |
-| `version-counter-spread`           | info  | Same-channel `@lunora/*` pre-release counters differ (normal, worth noting).                                              |
-| `version-skew-channels`            | warn  | `@lunora/*` packages mix release channels (stable + alpha).                                                               |
-| `version-skew-cores`               | warn  | `@lunora/*` packages span different `major.minor.patch` versions.                                                         |
-| `wrangler-advisory`                | warn  | A wrangler.jsonc warning no more specific check claimed.                                                                  |
-| `wrangler-class-unexported`        | fail  | A `durable_objects` / `workflows` `class_name` is not exported by the worker entry.                                       |
-| `wrangler-invalid`                 | fail  | A wrangler.jsonc validation error no more specific check claimed.                                                         |
-| `wrangler-missing`                 | fail  | No `wrangler.jsonc` was found.                                                                                            |
-| `wrangler-shard-binding-missing`   | fail  | `wrangler.jsonc` is missing the `SHARD` durable-object binding.                                                           |
-| `wrangler-shard-binding-ok`        | pass  | `wrangler.jsonc` declares the `SHARD` durable-object binding.                                                             |
-| `wrangler-unparseable`             | fail  | `wrangler.jsonc` was found but is not valid JSONC.                                                                        |
+| Code                               | Level | Meaning                                                                                                                      |
+| ---------------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `admin-token-missing`              | info  | `LUNORA_ADMIN_TOKEN` is not set (studio / admin RPCs stay disabled).                                                         |
+| `admin-token-set`                  | pass  | `LUNORA_ADMIN_TOKEN` is set.                                                                                                 |
+| `ai-binding-missing`               | warn  | `ctx.ai` is used with no `ai` binding and no `LUNORA_AI_PROXY_URL`.                                                          |
+| `ai-gateway-default`               | info  | No `LUNORA_AI_GATEWAY_ID` or proxy; slugs route through the `default` AI Gateway.                                            |
+| `ai-gateway-token-unused`          | warn  | `LUNORA_AI_GATEWAY_TOKEN` is set, but `ctx.ai`'s binding path cannot send it.                                                |
+| `artifacts-jurisdiction-mismatch`  | fail  | A bound Artifacts namespace sits in another jurisdiction than the schema's `.jurisdiction()`.                                |
+| `artifacts-jurisdiction-ok`        | pass  | A bound Artifacts namespace is in the schema's jurisdiction.                                                                 |
+| `artifacts-jurisdiction-unchecked` | warn  | No `CLOUDFLARE_API_TOKEN` / account id, or the API refused, so a namespace's jurisdiction was not read.                      |
+| `artifacts-namespace-missing`      | fail  | Not reported by doctor: a missing namespace passes, since `lunora deploy` creates it.                                        |
+| `celld-toolchain-missing`          | fail  | celld target: `celld` or `esbuild` is not on `PATH`, or exits nonzero, so the deploy cannot run.                             |
+| `celld-toolchain-ok`               | pass  | celld target: `celld`, `esbuild` and `CELLD_BUCKET` are in place for a deploy.                                               |
+| `celld-toolchain-warn`             | warn  | celld target: `CELLD_BUCKET` is unset (a live deploy needs it), or `celld` is older than rated or its version unreadable.    |
+| `cf-config-present`                | warn  | A Cloudflare CLI `cloudflare.config.*` is in the project root (Lunora never updates it).                                     |
+| `cimd-fetch-not-strictly-public`   | warn  | `@lunora/auth/cimd/workers` is imported without the `global_fetch_strictly_public` flag.                                     |
+| `cli-shadowed`                     | warn  | The running `lunora` is not the project's own install.                                                                       |
+| `cloudflare-token-ok`              | pass  | The Cloudflare API token is active for the account.                                                                          |
+| `cloudflare-token-rejected`        | fail  | The Cloudflare API token is rejected or not active, so deploys with it fail.                                                 |
+| `cloudflare-token-unchecked`       | info  | No token / account id, or the API could not verify the token, so it was not checked.                                         |
+| `cpu-limit-missing`                | info  | No `limits.cpu_ms` caps a runaway handler's CPU burn.                                                                        |
+| `d1-placeholder-id`                | fail  | A D1 binding still carries a scaffold `database_id`. Set `LUNORA_D1_ID_<BINDING>` (an IaC program's output), or run `--fix`. |
+| `declared-export-missing`          | fail  | A declared container / workflow / agent is not exported by the worker entry.                                                 |
+| `declared-export-ok`               | pass  | A declared container / workflow / agent is exported by the worker entry.                                                     |
+| `declared-export-unchecked`        | warn  | Binding inference failed, so the worker-entry export check could not run.                                                    |
+| `dev-vars-example-unreadable`      | warn  | `.dev.vars.example` exists but cannot be read, so `.dev.vars` was not compared with it.                                      |
+| `dev-vars-extra`                   | info  | `.dev.vars` sets keys that `.dev.vars.example` does not list.                                                                |
+| `dev-vars-missing`                 | warn  | `.dev.vars` is missing while `.dev.vars.example` lists keys.                                                                 |
+| `dev-vars-missing-key`             | warn  | `.dev.vars` lacks keys that `.dev.vars.example` lists.                                                                       |
+| `dev-vars-missing-secret`          | warn  | `.dev.vars` has secret-looking keys left at placeholder values.                                                              |
+| `dev-vars-ok`                      | pass  | `.dev.vars` covers `.dev.vars.example` with no placeholder left.                                                             |
+| `dev-vars-placeholder`             | warn  | `.dev.vars` has non-secret keys left at placeholder values.                                                                  |
+| `dev-vars-unreadable`              | warn  | `.dev.vars` exists but cannot be read, so it was not checked.                                                                |
+| `do-class-budget-full`             | warn  | The account is at the Workers Paid cap of 500 classes (warns: an account fact).                                              |
+| `do-class-budget-near`             | warn  | The account is within 10 classes of a Durable Object class cap (100 Free, 500 Paid).                                         |
+| `do-class-budget-ok`               | pass  | The account has room under the Durable Object class caps.                                                                    |
+| `do-class-budget-unchecked`        | info  | No `CLOUDFLARE_API_TOKEN` / account id, or the API refused, so the class count was not read.                                 |
+| `email-destination-placeholder`    | warn  | A `send_email` binding has a placeholder `destination_address`.                                                              |
+| `observability-full-sampling`      | info  | Logs or traces sample every request; Workers Observability is billed from 2026-12-01.                                        |
+| `observability-query-unredacted`   | warn  | Request logs or traces keep query strings, which carry auth-link tokens. Set `redact_query_string`.                          |
+| `paid-product-bound`               | info  | A metered product (Workers AI, Browser Rendering, Images) is bound; only an account budget alert caps it.                    |
+| `paid-product-unknown`             | info  | Argo Smart Routing and Log Explorer enablement is a dashboard setting, which lunora cannot read.                             |
+| `r2-lifecycle-unset`               | info  | An R2 bucket may lack an abort-incomplete-multipart lifecycle rule.                                                          |
+| `scheduler-origin-missing`         | warn  | A `SchedulerDO` is declared but `LUNORA_ORIGIN_URL` is missing from wrangler.                                                |
+| `schema-unreadable`                | fail  | `lunora/schema.ts` could not be parsed, so schema-derived checks were skipped.                                               |
+| `service-workers-dev`              | warn  | A `lunora.config` service is still public on `workers.dev` with no route.                                                    |
+| `stale-lunora-json`                | warn  | `lunora.json` is present but no longer read (`lunora.config.*` replaced it).                                                 |
+| `vector-metadata-index-required`   | info  | A declared Vectorize metadata filter needs its metadata index created.                                                       |
+| `vector-metadata-unfilterable`     | warn  | A metadata property has a type Vectorize cannot filter on.                                                                   |
+| `version-counter-spread`           | info  | Same-channel `@lunora/*` pre-release counters differ (normal, worth noting).                                                 |
+| `version-skew-channels`            | warn  | `@lunora/*` packages mix release channels (stable + alpha).                                                                  |
+| `version-skew-cores`               | warn  | `@lunora/*` packages span different `major.minor.patch` versions.                                                            |
+| `wrangler-advisory`                | warn  | A wrangler.jsonc warning no more specific check claimed.                                                                     |
+| `wrangler-class-unexported`        | fail  | A `durable_objects` / `workflows` `class_name` is not exported by the worker entry.                                          |
+| `wrangler-invalid`                 | fail  | A wrangler.jsonc validation error no more specific check claimed.                                                            |
+| `wrangler-missing`                 | fail  | No `wrangler.jsonc` was found.                                                                                               |
+| `wrangler-shard-binding-missing`   | fail  | `wrangler.jsonc` is missing the `SHARD` durable-object binding.                                                              |
+| `wrangler-shard-binding-ok`        | pass  | `wrangler.jsonc` declares the `SHARD` durable-object binding.                                                                |
+| `wrangler-unparseable`             | fail  | `wrangler.jsonc` was found but is not valid JSONC.                                                                           |
 
 ### `lunora dev`
 
@@ -1412,6 +1449,27 @@ config so TypeScript function names are not mangled; the command warns if it
 is missing. The same capture is available from the dashboard's Observability
 tab (Flamegraph).
 
+### `lunora alchemy`
+
+Write an [Alchemy 2](https://alchemy.run) program for the project's own `wrangler.jsonc`:
+
+```bash
+lunora alchemy init --resources-only   # D1, R2, KV, queues, Vectorize; lunora deploy keeps shipping the Worker
+lunora alchemy init                    # the resources and the Worker (not for an app with a framework client)
+lunora alchemy init --out infra/alchemy.run.ts --force
+```
+
+`init` writes `alchemy.run.ts` (or `--out`, which must stay inside the project) and
+refuses to replace an existing file without `--force`, and never writes through a link: a link in the output folder that
+leads outside the project, or at the file itself, is refused even with `--force`. It stops when `wrangler.jsonc` is
+missing or does not parse, and, without `--resources-only`, when it has no `main` entry.
+With `--resources-only` the program leaves out the Worker and the queue consumers and
+returns the ids `wrangler.jsonc` records (a D1 `database_id`, a KV `id`). Give each D1 id to
+`lunora deploy` as `LUNORA_D1_ID_<BINDING>`, paste any other id into `wrangler.jsonc`, and run `lunora deploy` as usual. A resources-only run also lists the `account_id` it does not read
+(the account comes from `CLOUDFLARE_ACCOUNT_ID`) and any queue only a consumer names. Every run lists what the program does not
+carry over, or carries with a caveat (an R2 entry with no `bucket_name`, a `tail_consumers` entry with an `environment`, a `vars` entry with a credential-shaped name, whose value is left out of the program); `--format json` returns that list as `data.unsupported`. What the full
+program skips of `lunora deploy` is in [Deploying with Alchemy](/docs/concepts/deploying-with-alchemy).
+
 ### `lunora cloud`
 
 Deploy, roll back or eject on the managed Lunora Cloud. Every subcommand
@@ -1452,9 +1510,10 @@ It runs, and fails on, every pre-deploy gate:
 - **ERROR-level advisories** (CI-default; `--no-strict-advisories` opts out)
 - the schema-drift gate — breaking schema changes with no new migration
 - binding provisioning into `wrangler.jsonc`
-- a placeholder D1 `database_id`, localhost origins in `vars`, missing container
-  sources, and an unavailable Docker daemon when Dockerfile containers are
-  declared
+- a placeholder D1 `database_id` (unless `LUNORA_D1_ID_<BINDING>` supplies it: `DB`
+  reads `LUNORA_D1_ID_DB`, and the id is written into `wrangler.jsonc` first), localhost
+  origins in `vars`, missing container sources, and an unavailable Docker daemon when
+  Dockerfile containers are declared
 - `wrangler.jsonc` validation
 
 <Callout type="info">
@@ -1731,6 +1790,40 @@ Targeting production takes `--url`, or `--prod` with a production link (see
 [Sharding](/docs/concepts/sharding) for what to do about a write-conflict
 hot-spot, and [Performance](/docs/concepts/observability) for the latency side.
 
+### `lunora rls explain`
+
+Asks a **running** worker whether row-level security lets a caller run an
+operation on a table through a procedure, and prints the decision (allow, deny,
+or the filter reads are narrowed to), its reason, and what each policy decided.
+It runs the procedure's policies only: the procedure itself never runs and no
+stored row is read.
+
+```bash
+lunora rls explain --function docs:list --table docs --operation read --user ada
+lunora rls explain --function docs:remove --table docs --operation delete \
+  --user ada --claims '{"roles":["admin"]}' --row '{"ownerId":"bob"}'
+lunora rls explain --function docs:list --table docs --operation read --format json
+```
+
+`--user` omitted explains the anonymous caller. `--claims` are the identity
+claims a policy reads; a `roles` (or `role`) claim sets `auth.roles`. Claims
+need `--user`: the anonymous caller has none. For a read, `--row` judges one
+row; without it you get the filter. A write needs `--row`: the document an
+insert passes, or the current row for an update, a delete or a `restore`. A
+live insert also judges the stored row once defaults fill it in, so when a
+default sets a column a policy reads, explain that row too. An update also
+needs `--next-row`, the row after the update; a `restore` (`ctx.db.restore`)
+takes the update policies on the current row only. A write's verdict covers the
+write policies for that row, not whether a filter-picked write (`deleteWhere`,
+`patchWhere`) reaches it: those only reach rows the read policies show, so explain
+a read of the row too. On a `.rls("required")` schema, a read of a protected
+table that no `rls()` step has a read policy for, or a write to one no step has
+any policy for, is denied, as the guarded `ctx.db` refuses it. A `v.bigint()` or `v.bytes()`
+value goes in its wire-tagged form (`["$lunora.wire$","bigint","5"]`), and comes
+back in it in the output. Policies see `ctx.auth` for the named caller, but no
+other `ctx` value an upstream middleware would set. Targeting production works
+as for [`lunora insights`](#lunora-insights).
+
 ### `lunora profile`
 
 Captures an on-demand CPU or heap profile from a **running Node-target** app and
@@ -1794,8 +1887,11 @@ lunora env push              # upload to Cloudflare (prompts unless --yes)
 lunora env push --prod --yes # push .dev.vars.production to the production environment
 lunora env set --env staging FOO bar  # write .dev.vars.staging
 lunora env diff              # compare local .dev.vars keys against Cloudflare
-lunora env doctor            # validate .dev.vars against .dev.vars.example
+lunora doctor --strict       # validate .dev.vars against .dev.vars.example (and the rest of the preflight)
 ```
+
+With no `--env`, `env`, `deploy` (Cloudflare target), `preview`, `verify` and `doctor` act on the environment
+`CLOUDFLARE_ENV` names, in the process environment or `.env` / `.env.local`, as wrangler does; `--env` wins over it.
 
 `generate` mints cryptographically-strong values (32-byte hex). With no key it
 mints every secret this project can generate locally (`AUTH_SECRET`, …); name

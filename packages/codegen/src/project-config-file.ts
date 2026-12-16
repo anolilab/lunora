@@ -100,6 +100,12 @@ interface ProjectConfigLiterals {
      * declared but `merge` is not a boolean literal.
      */
     durableObjects?: { merge?: boolean; unreadable?: boolean };
+
+    /**
+     * `env.optional`: secret names that may be empty on purpose (a rotation key). `unreadable` when `env` is declared but
+     * `optional` is not an array of string literals, so the keys read as unfilled rather than silently exempt.
+     */
+    env?: { optional?: string[]; unreadable?: boolean };
     remote?: boolean;
 
     /**
@@ -152,6 +158,8 @@ interface LunoraProjectConfig {
     codegen?: unknown;
     /** Durable Object packaging (`merge`). Read through {@link readProjectConfigLiterals}. */
     durableObjects?: unknown;
+    /** Secret declarations (`optional`). Read through {@link readProjectConfigLiterals}. */
+    env?: unknown;
     /** Remote-binding dev preference. */
     remote?: unknown;
     /** Baseline security headers (`headers`), read through {@link readProjectConfigLiterals}. */
@@ -480,6 +488,38 @@ const readDurableObjects = (declared: TsNode | undefined, sourceFile: SourceFile
     return merge === undefined ? { durableObjects: { unreadable: true } } : { durableObjects: { merge } };
 };
 
+/** `env.optional` from the `env` object literal: an array of non-empty string literals, or `unreadable`. */
+const readEnv = (declared: TsNode | undefined, sourceFile: SourceFile): ProjectConfigLiterals => {
+    const member = readPlainMember(declared, sourceFile, "optional");
+
+    if ("absent" in member) {
+        return { env: {} };
+    }
+
+    if (!("literal" in member) || !TsNode.isArrayLiteralExpression(member.literal)) {
+        return { env: { unreadable: true } };
+    }
+
+    const optional: string[] = [];
+
+    for (const raw of member.literal.getElements()) {
+        // `"NAME" as const` is still a literal name: the wrapper is type-only.
+        const element = unwrapLiteral(raw);
+
+        if (
+            element === undefined ||
+            (!TsNode.isStringLiteral(element) && !TsNode.isNoSubstitutionTemplateLiteral(element)) ||
+            element.getLiteralValue() === ""
+        ) {
+            return { env: { unreadable: true } };
+        }
+
+        optional.push(element.getLiteralValue());
+    }
+
+    return { env: { optional } };
+};
+
 /** `studio.companion` from the `studio` object literal: a boolean literal, or `unreadable`. */
 const readStudio = (declared: TsNode | undefined, sourceFile: SourceFile): ProjectConfigLiterals => {
     const member = readPlainMember(declared, sourceFile, "companion");
@@ -684,6 +724,14 @@ const SECTIONS: ReadonlyMap<string, ConfigSection> = new Map<string, ConfigSecti
             read: (property, sourceFile) => readDurableObjects(propertyLiteral(property, sourceFile), sourceFile),
             shape: objectOf({ merge: BOOLEAN }),
             unreadable: { durableObjects: { unreadable: true } },
+        },
+    ],
+    [
+        "env",
+        {
+            read: (property, sourceFile) => readEnv(propertyLiteral(property, sourceFile), sourceFile),
+            shape: objectOf({ optional: STRING_ARRAY }),
+            unreadable: { env: { unreadable: true } },
         },
     ],
     // The object form is a reserved opt-in, read as "on" (see `interpretRemote`).
@@ -992,6 +1040,25 @@ const readProjectLazyFunctions = (lunoraDirectory: string): boolean => {
     return codegen?.lazyFunctions === true;
 };
 
+const envOptionalWarnedFor = new Set<string>();
+
+/**
+ * `lunora.config`'s `env.optional`: secret names that may be empty. An unreadable value is said out loud and read as no
+ * names, so a key that cannot be proved optional is still reported as unfilled instead of silently exempt.
+ */
+const readProjectEnvOptional = (projectRoot: string): string[] => {
+    const configPath = findProjectConfigFile(projectRoot);
+    const { env } = configPath === undefined ? {} : readConfigLiterals(configPath);
+
+    if (env?.unreadable && configPath !== undefined && !envOptionalWarnedFor.has(configPath)) {
+        envOptionalWarnedFor.add(configPath);
+        // eslint-disable-next-line no-console -- codegen has no diagnostic sink for config literals; matches `durableObjects.merge`'s warning.
+        console.warn("@lunora/codegen: `env.optional` in lunora.config is not an array of string literals, so no key is treated as optional.");
+    }
+
+    return env?.optional ?? [];
+};
+
 const studioCompanionWarnedFor = new Set<string>();
 
 /**
@@ -1065,6 +1132,7 @@ export {
     projectConfigProblems,
     readMergeDurableObjects,
     readProjectConfigLiterals,
+    readProjectEnvOptional,
     readProjectLazyFunctions,
     readProjectSecurityHeaders,
     readProjectStudioCompanion,

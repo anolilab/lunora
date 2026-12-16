@@ -103,6 +103,8 @@ import { bindOrm, copyDatabaseEntries } from "../facade";
 import { optionalWriterOverride } from "../optional-writer-override";
 import type { ShardRankPageResultLike } from "../rank-page-rows-shape";
 import type { RelationWriteInfosLike } from "../relation-writes";
+import type { ExplainLayer } from "../rls/explain-layers";
+import { tagExplainLayers } from "../rls/explain-layers";
 import type { AuthLike } from "../rls/middleware";
 import { indexRolePermissions, resolvePolicyAuth } from "../rls/middleware";
 import type { IndexFieldsByTable } from "../schema";
@@ -404,6 +406,81 @@ const assertIndexFieldsAllowed = <Context>(
 const MAX_WHERE_DEPTH = 64;
 
 /**
+ * Walk a `where` clause and throw on the first reference to a masked column.
+ *
+ * `scope` is the masked-column set the CURRENT nesting level is checked
+ * against — the root table's columns at the top, `anywhere` (every column the
+ * mask masks on any table) once a relation node has been crossed. `AND`/`OR`/`NOT` stay at the same level
+ * whatever their shape, nested arrays and object-valued groups included, so
+ * the guard does not depend on how an engine compiles a malformed group; a
+ * relation node (`{ author: { is: {…} } }`) descends one. `__`-prefixed structural markers are engine internals, not
+ * columns, so they're skipped. A clause nested past {@link MAX_WHERE_DEPTH}
+ * is refused rather than walked: the guard cannot clear what it has not read.
+ */
+const assertWhereScope = (where: unknown, scope: ReadonlySet<string>, anywhere: ReadonlySet<string>, label: string, method: string, depth = 0): void => {
+    if (!where || typeof where !== "object") {
+        return;
+    }
+
+    if (depth >= MAX_WHERE_DEPTH) {
+        throw new LunoraError(
+            "MASK_UNSUPPORTED",
+            `${method}() filtering "${label}" with a where nested deeper than ${String(MAX_WHERE_DEPTH)} levels is not supported`,
+        );
+    }
+
+    if (Array.isArray(where)) {
+        for (const clause of where) {
+            assertWhereScope(clause, scope, anywhere, label, method, depth + 1);
+        }
+
+        return;
+    }
+
+    for (const [key, value] of Object.entries(where as Record<string, unknown>)) {
+        // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutually recursive pair; neither is called until both are bound
+        assertWhereEntry(key, value, scope, anywhere, label, method, depth + 1);
+    }
+};
+
+/** One `where` entry: a logical connector, a structural marker, a column, or a relation node. */
+const assertWhereEntry = (
+    key: string,
+    value: unknown,
+    scope: ReadonlySet<string>,
+    anywhere: ReadonlySet<string>,
+    label: string,
+    method: string,
+    depth: number,
+): void => {
+    if (key === "AND" || key === "OR" || key === "NOT") {
+        assertWhereScope(value, scope, anywhere, label, method, depth);
+
+        return;
+    }
+
+    if (key.startsWith("__")) {
+        return;
+    }
+
+    // Column check FIRST: a masked column is refused whatever its value looks
+    // like, so `{ ssn: { is: … } }` cannot dress a column filter up as a
+    // relation node and walk past the guard.
+    if (isMaskedField(scope, key)) {
+        throw new LunoraError("MASK_UNSUPPORTED", `${method}() filtering "${label}" by masked column "${key}" is not supported`);
+    }
+
+    // A relation node: `key` names a RELATION, not a column of this level —
+    // but its bodies filter the related table, so they are checked against
+    // the union scope.
+    if (isRelationPredicate(value)) {
+        for (const body of Object.values(value)) {
+            assertWhereScope(body, anywhere, anywhere, `${label}.${key}`, method, depth);
+        }
+    }
+};
+
+/**
  * Build a writer that masks row-returning reads against the underlying
  * `MaskDatabase`. Fresh closure per request so each `MaskFn` sees the live ctx.
  */
@@ -691,73 +768,6 @@ const wrapDatabase = <Context>(
     }
 
     /**
-     * Walk a `where` clause and throw on the first reference to a masked column.
-     *
-     * `scope` is the masked-column set the CURRENT nesting level is checked
-     * against — the root table's columns at the top, {@link maskedAnywhere} once
-     * a relation node has been crossed. `AND`/`OR`/`NOT` stay at the same level
-     * whatever their shape, nested arrays and object-valued groups included, so
-     * the guard does not depend on how an engine compiles a malformed group; a
-     * relation node (`{ author: { is: {…} } }`) descends one. `__`-prefixed structural markers are engine internals, not
-     * columns, so they're skipped. A clause nested past {@link MAX_WHERE_DEPTH}
-     * is refused rather than walked: the guard cannot clear what it has not read.
-     */
-    const assertWhereScope = (where: unknown, scope: ReadonlySet<string>, label: string, method: string, depth = 0): void => {
-        if (!where || typeof where !== "object") {
-            return;
-        }
-
-        if (depth >= MAX_WHERE_DEPTH) {
-            throw new LunoraError(
-                "MASK_UNSUPPORTED",
-                `${method}() filtering "${label}" with a where nested deeper than ${String(MAX_WHERE_DEPTH)} levels is not supported`,
-            );
-        }
-
-        if (Array.isArray(where)) {
-            for (const clause of where) {
-                assertWhereScope(clause, scope, label, method, depth + 1);
-            }
-
-            return;
-        }
-
-        for (const [key, value] of Object.entries(where as Record<string, unknown>)) {
-            // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutually recursive closure pair; neither is called until both are bound
-            assertWhereEntry(key, value, scope, label, method, depth + 1);
-        }
-    };
-
-    /** One `where` entry: a logical connector, a structural marker, a column, or a relation node. */
-    const assertWhereEntry = (key: string, value: unknown, scope: ReadonlySet<string>, label: string, method: string, depth: number): void => {
-        if (key === "AND" || key === "OR" || key === "NOT") {
-            assertWhereScope(value, scope, label, method, depth);
-
-            return;
-        }
-
-        if (key.startsWith("__")) {
-            return;
-        }
-
-        // Column check FIRST: a masked column is refused whatever its value looks
-        // like, so `{ ssn: { is: … } }` cannot dress a column filter up as a
-        // relation node and walk past the guard.
-        if (isMaskedField(scope, key)) {
-            throw new LunoraError("MASK_UNSUPPORTED", `${method}() filtering "${label}" by masked column "${key}" is not supported`);
-        }
-
-        // A relation node: `key` names a RELATION, not a column of this level —
-        // but its bodies filter the related table, so they are checked against
-        // the union scope.
-        if (isRelationPredicate(value)) {
-            for (const body of Object.values(value)) {
-                assertWhereScope(body, maskedAnywhere, `${label}.${key}`, method, depth);
-            }
-        }
-    };
-
-    /**
      * The masked-column set a ROOT-level `where`/`orderBy` on `tableName` is
      * checked against: that table's own masked columns, or nothing when the root
      * table carries no policy — an unmasked root still descends into
@@ -792,7 +802,7 @@ const wrapDatabase = <Context>(
             return;
         }
 
-        assertWhereScope(where, rootScope(tableName), tableName, method);
+        assertWhereScope(where, rootScope(tableName), maskedAnywhere, tableName, method);
     };
 
     /**
@@ -854,7 +864,7 @@ const wrapDatabase = <Context>(
             const nested = hop as { orderBy?: unknown; where?: unknown; with?: unknown };
             const hopLabel = `${label}.${relationName}`;
 
-            assertWhereScope(nested.where, maskedAnywhere, hopLabel, method);
+            assertWhereScope(nested.where, maskedAnywhere, maskedAnywhere, hopLabel, method);
             assertOrderByAllowed(hopLabel, nested.orderBy, maskedAnywhere, method);
             assertWithAllowed(hopLabel, nested.with, method);
         }
@@ -1237,8 +1247,15 @@ const mask = <Context extends MaskContextIn = MaskContextIn>(
         columns.set(table, new Set(Object.keys(strategies)));
     }
 
+    // The explainer asks whether this mask wraps ctx.db for the caller it explains, which only the bypass
+    // answers. Called on `options`, as the middleware calls it, so a bypass that reads `this` agrees.
+    const bypass: Extract<ExplainLayer, { kind: "mask" }>["bypass"] =
+        options.bypass === undefined ? undefined : (context) => options.bypass?.(context as unknown as MaskContext<Context>) === true;
+
+    tagExplainLayers(middleware, [{ bypass, columns, kind: "mask", roles: options.roles ?? [] }]);
+
     return tagMaskMiddleware(middleware, { columns });
 };
 
-export { mask };
+export { assertWhereScope, mask };
 export type { MaskDatabase };

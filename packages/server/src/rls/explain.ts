@@ -18,7 +18,7 @@ import type { AuthLike } from "./middleware";
 import { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, matchesWhere } from "./middleware";
 import { isDeny } from "./predicates";
 import type { Policy, PolicyContext, PolicyDecision, PolicyOperation, Role, WhereInput } from "./types";
-import { containsRelationPredicate, isOperatorBag, provesWhere, refutesWhere } from "./where-match";
+import { containsRelationPredicate, isOperatorBag, provesWhere, readersAgree, refutesWhere } from "./where-match";
 
 /**
  * The caller to explain a decision for. Roles are deliberately not a field:
@@ -147,6 +147,9 @@ const readersDisagree = (where: WhereInput): boolean =>
         return typeof value === "object" && value !== null && readersDisagree(value as WhereInput);
     });
 
+const READERS_SPLIT_ON_ROW =
+    "the SQL read and the query() wrapper can read this row differently (a contains match SQL folds case for, or a value SQL compares in its stored form)";
+
 const negate = (value: boolean | undefined): boolean | undefined => (value === undefined ? undefined : !value);
 
 /**
@@ -249,6 +252,10 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
         return { reason: "predicate narrows reads to matching rows", verdict: "filter" };
     }
 
+    if (!readersAgree(row, decision)) {
+        return { reason: READERS_SPLIT_ON_ROW, verdict: "filter" };
+    }
+
     return matchesWhere(row, decision)
         ? { reason: "row matches the predicate", verdict: "allow" }
         : { reason: "row does not match the predicate", verdict: "deny" };
@@ -337,6 +344,10 @@ const decideRead = <Context>(
 
     if (row === undefined || containsRelationPredicate(baseWhere)) {
         return { decision: "filter", filter: baseWhere, reason: "reads are narrowed to rows matching the read policies (any one may match)" };
+    }
+
+    if (!readersAgree(row, baseWhere)) {
+        return { decision: "filter", filter: baseWhere, reason: READERS_SPLIT_ON_ROW };
     }
 
     return matchesWhere(row, baseWhere)
@@ -480,14 +491,13 @@ const copyDecision = (value: unknown): unknown => {
 };
 
 /**
- * Explain an RLS decision: which policies applied to `(table, operation)`, what
- * each decided, and the final verdict with its reason. Pure and synchronous —
- * it calls each policy's `when` (policies are pure by contract) and touches no
- * store, so any transport can call it.
+ * The policy context a request would build for the caller `input` names. Shared with the mask()
+ * explain layer, whose bypass decision reads the same caller.
  */
-const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): AccessExplanation => {
-    const { operation, table } = input;
-    const policies = input.policies.map((policy) => withMemoizedWhen(policy));
+const callerPolicyContext = <Context = unknown>(
+    input: Pick<ExplainAccessInput<Context>, "ctx" | "identity">,
+    roles: ReadonlyArray<Role> | undefined,
+): PolicyContext<Context> => {
     // The roles and user id an upstream middleware put on the procedure context
     // reach a request's policies too, so they reach the explanation the same way.
     // An identity passed explicitly, null included, is the caller being asked
@@ -501,7 +511,7 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
         // eslint-disable-next-line unicorn/no-null -- PolicyContext.auth.identity is a public `… | null` type, mirroring the middleware
         identity?.identity ?? null,
         { roles: isUpstreamCaller ? upstream?.roles : undefined, userId: identity === undefined ? upstream?.userId : identity?.userId },
-        indexRolePermissions(input.roles),
+        indexRolePermissions(roles),
     );
     // Claim-derived roles stay on the policy auth; ctx.auth carries roles only an upstream
     // middleware sets, and none did for this caller, so it has none, as on a request.
@@ -512,31 +522,48 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
         userId: identity?.userId ?? null,
     };
     const callerAuth: AuthLike = isUpstreamCaller ? { ...upstream, ...selectedAuth } : selectedAuth;
-    const baseContext: PolicyContext<Context> = {
+
+    return {
         auth: policyAuth,
         // A policy reading ctx.auth sees the selected caller: a different caller gets an auth of
         // its own, and ctx.auth's own caller keeps its roles under the selected user id and claims.
         ctx: (upstream === undefined || identity === undefined ? (input.ctx ?? {}) : withAuth(input.ctx as object, callerAuth)) as Context,
     };
+};
+
+/**
+ * Explain as {@link explainAccess} does, and return the read `baseWhere` a list read hands down whatever `row` is given:
+ * the explanation drops its filter once a row settles the verdict, but a request still sends it.
+ * `undefined` when reads are unrestricted, and for a write.
+ */
+const explainAccessWithReadWhere = <Context = unknown>(input: ExplainAccessInput<Context>): { explanation: AccessExplanation; readWhere?: WhereInput } => {
+    const { operation, table } = input;
+    const policies = input.policies.map((policy) => withMemoizedWhen(policy));
+    const baseContext = callerPolicyContext(input, input.roles);
     const tablePolicies = policies.filter((policy) => policy.table === table);
 
     if (tablePolicies.length === 0) {
         return {
-            allowed: true,
-            decision: "allow",
-            denied: [],
-            evaluated: [],
-            matched: [],
-            reason: `table "${table}" has no policies, so rls() does not guard it`,
+            explanation: {
+                allowed: true,
+                decision: "allow",
+                denied: [],
+                evaluated: [],
+                matched: [],
+                reason: `table "${table}" has no policies, so rls() does not guard it`,
+            },
         };
     }
 
     const applicable = policies.flatMap((policy, index) => (policy.table === table && policy.on === operation ? [{ index, policy }] : []));
     let evaluated: PolicyEvaluation[];
     let outcome: Pick<AccessExplanation, "decision" | "filter" | "reason">;
+    let readWhere: WhereInput | undefined;
 
     if (operation === "read") {
         evaluated = traceRead(applicable, baseContext, input.row);
+        // The policies are memoized per row, so this asks none of them again.
+        readWhere = applicable.length === 0 ? undefined : computeReadBaseWhere(tablePolicies, baseContext);
         outcome =
             applicable.length === 0
                 ? { decision: "allow", reason: `table "${table}" has no read policy, so reads are unrestricted` }
@@ -551,7 +578,7 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
 
     // Copies, not the policies' own objects: a `when` may return one shared predicate, and an
     // edit to the explanation must not change what later requests read.
-    return {
+    const explanation: AccessExplanation = {
         allowed: outcome.decision === "allow",
         denied: evaluated.filter((evaluation) => evaluation.verdict === "deny").map((evaluation) => evaluation.index),
         evaluated: evaluated.map((evaluation) => {
@@ -561,7 +588,17 @@ const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): A
         ...outcome,
         ...(outcome.filter === undefined ? {} : { filter: copyDecision(outcome.filter) as WhereInput }),
     };
+
+    return readWhere === undefined ? { explanation } : { explanation, readWhere };
 };
 
+/**
+ * Explain an RLS decision: which policies applied to `(table, operation)`, what
+ * each decided, and the final verdict with its reason. Pure and synchronous —
+ * it calls each policy's `when` (policies are pure by contract) and touches no
+ * store, so any transport can call it.
+ */
+const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): AccessExplanation => explainAccessWithReadWhere(input).explanation;
+
 export type { AccessExplanation, AccessIdentity, ExplainAccessInput, PolicyEvaluation };
-export { explainAccess };
+export { callerPolicyContext, explainAccess, explainAccessWithReadWhere };

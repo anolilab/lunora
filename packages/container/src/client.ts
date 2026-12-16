@@ -1040,7 +1040,7 @@ const missingBindingAccessor = (spec: ContainerBindingSpec): ContainerAccessor =
 const createContainerContext = (
     env: Record<string, unknown>,
     specs: ReadonlyArray<ContainerBindingSpec>,
-    jurisdiction?: DurableObjectJurisdiction,
+    jurisdiction?: DurableObjectJurisdiction | false,
     traceparent?: string,
     sampleErrors?: boolean,
 ): Record<string, ContainerAccessor> => {
@@ -1079,7 +1079,7 @@ const getContainer = <Handle extends ContainerInstanceHandle = ContainerInstance
     env: Record<string, unknown>,
     exportName: string,
     name: string,
-    options: InstanceRetryOptions & { jurisdiction?: DurableObjectJurisdiction } = {},
+    options: InstanceRetryOptions & { jurisdiction?: DurableObjectJurisdiction | false } = {},
 ): Handle => {
     const { jurisdiction, ...retry } = options;
     const spec: ContainerBindingSpec = { binding: containerBindingName(exportName), exportName };

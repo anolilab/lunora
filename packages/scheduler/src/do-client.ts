@@ -1,5 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 
+import { resolveJurisdiction } from "../../../shared/jurisdiction-pin";
 import applyJurisdiction from "./jurisdiction";
 import type { DurableObjectNamespaceLike, LunoraSchedulerOptions } from "./types";
 
@@ -67,7 +68,10 @@ const raiseDOFailure = (path: string, status: number, text: string): never => {
 const DEFAULT_INSTANCE = "default";
 
 /**
- * Names already registered, per namespace, by this isolate. Registration is
+ * Registrations this isolate already made, per binding, keyed by the jurisdiction
+ * the binding resolves to and the primary and named instance. One binding reaches
+ * a different SchedulerDO per jurisdiction (a default client and a `jurisdiction:
+ * false` one), and each must register with its own primary. Registration is
  * idempotent, so a cold isolate only repeats it; the memo keeps the common call
  * from paying a second round trip.
  */
@@ -90,10 +94,11 @@ const ensureRegistered = async (options: LunoraSchedulerOptions): Promise<void> 
     }
 
     const known = registered.get(options.namespace) ?? new Set<string>();
+    const key = JSON.stringify([resolveJurisdiction(options.jurisdiction) ?? "", primary, name]);
 
     registered.set(options.namespace, known);
 
-    if (known.has(name)) {
+    if (known.has(key)) {
         return;
     }
 
@@ -117,13 +122,24 @@ const ensureRegistered = async (options: LunoraSchedulerOptions): Promise<void> 
         await post(name, "/pause", { paused: true, ...(state.reason === undefined ? {} : { reason: state.reason }) });
     }
 
-    known.add(name);
+    known.add(key);
 };
 
 const requestDO = async <T>(options: LunoraSchedulerOptions, path: string, init: RequestInit): Promise<T> => {
-    await ensureRegistered(options);
+    // Resolved once for the whole call: a declaration made while registration is in flight must not send the job to a
+    // namespace whose primary never registered this instance, or a deployment pause would miss it.
+    // Read field by field rather than spread: options exposed through getters or a prototype would not survive a spread.
+    const routed: LunoraSchedulerOptions = {
+        env: options.env,
+        instanceName: options.instanceName,
+        jurisdiction: resolveJurisdiction(options.jurisdiction) ?? false,
+        namespace: options.namespace,
+        primaryInstanceName: options.primaryInstanceName,
+    };
 
-    const stub = schedulerStub(options);
+    await ensureRegistered(routed);
+
+    const stub = schedulerStub(routed);
     const response = await stub.fetch(`https://scheduler.internal${path}`, init);
 
     if (!response.ok) {

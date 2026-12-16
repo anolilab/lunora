@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { DEV_VARS_KEY_PATTERN, parseDevVariableEntries, parseDevVariableLine, removeDevVariableLine, upsertDevVariableLine } from "../src/dev-variables-format";
+import {
+    DEV_VARS_KEY_PATTERN,
+    parseDevVariableEntries,
+    parseDevVariableLine,
+    readDevVariableMarkers,
+    removeDevVariableLine,
+    upsertDevVariableLine,
+} from "../src/dev-variables-format";
 
 // Write-side key validation only (`env set`/`unset`/`generate`, the upsert's
 // line targeting) — deliberately stricter than what the dotenv reader accepts.
@@ -240,5 +247,79 @@ describe("upsertDevVariableLine", () => {
         expect.assertions(1);
 
         expect(upsertDevVariableLine("", "A", "new")).toBe('A="new"\n');
+    });
+});
+
+describe("readDevVariableMarkers", () => {
+    it("reads the markers above a key, one per comment line or several in one", () => {
+        expect.assertions(2);
+
+        const markers = readDevVariableMarkers(
+            ["# lunora:optional", "OLD_KEY=", "", "# lunora:generate", "WEBHOOK_SECRET=replace-me", "", "# lunora:optional, generate", "BOTH=", ""].join("\n"),
+        );
+
+        expect([...markers.optional]).toStrictEqual(["OLD_KEY", "BOTH"]);
+        expect([...markers.generate]).toStrictEqual(["WEBHOOK_SECRET", "BOTH"]);
+    });
+
+    it("lets a marker share a comment block with a description, but not reach across a blank line", () => {
+        expect.assertions(2);
+
+        const markers = readDevVariableMarkers(
+            ["# lunora:optional", "# Rotation key, empty by design.", "OLD_KEY=", "", "# lunora:optional", "", "UNMARKED="].join("\n"),
+        );
+
+        expect([...markers.optional]).toStrictEqual(["OLD_KEY"]);
+        expect(markers.generate.size).toBe(0);
+    });
+
+    it("ignores an unknown marker and a lookalike comment", () => {
+        expect.assertions(2);
+
+        const markers = readDevVariableMarkers(["# lunora:future-thing", "A=", "# see lunora docs", "B="].join("\n"));
+
+        expect(markers.optional.size).toBe(0);
+        expect(markers.generate.size).toBe(0);
+    });
+
+    // A marker is the whole comment: a word in an explanation must never switch a key to minted.
+    it("does not read prose after a marker, so a trailing explanation never marks a key", () => {
+        expect.assertions(2);
+
+        const markers = readDevVariableMarkers(
+            ["# lunora:optional - do not generate", "A=", "# lunora:optional (a rotation key)", "B=", "# lunora:optional: empty by design", "C="].join("\n"),
+        );
+
+        expect(markers.optional.size).toBe(0);
+        expect(markers.generate.size).toBe(0);
+    });
+
+    // A value quoted across lines is one entry: a marker or a key-looking line inside it is part of the value.
+    it("reads nothing inside a value quoted across several lines", () => {
+        expect.assertions(3);
+
+        const markers = readDevVariableMarkers(
+            ["# lunora:optional", 'MULTI="first line', "# lunora:generate", 'TRAILING=the end"', "AFTER=replace-me"].join("\n"),
+        );
+
+        expect([...markers.optional]).toStrictEqual(["MULTI"]);
+        expect(markers.generate.size).toBe(0);
+        expect(markers.optional.has("AFTER")).toBe(false);
+    });
+
+    // A name that starts with a hyphen parses as a key but would reach `wrangler secret put` as an option.
+    it("never marks a name the writers refuse as generate", () => {
+        expect.assertions(2);
+
+        const markers = readDevVariableMarkers(["# lunora:generate", "-FLAG=", "", "# lunora:generate", "GOOD_KEY=", ""].join("\n"));
+
+        expect([...markers.generate]).toStrictEqual(["GOOD_KEY"]);
+        expect(markers.optional.size).toBe(0);
+    });
+
+    it("reads CRLF files and `export`-prefixed keys", () => {
+        expect.assertions(1);
+
+        expect([...readDevVariableMarkers("# lunora:optional\r\nexport OLD_KEY=\r\n").optional]).toStrictEqual(["OLD_KEY"]);
     });
 });

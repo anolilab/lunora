@@ -96,7 +96,7 @@ const { html, text } = await renderEmail(<WelcomeEmail name={name} />);
 await ctx.runAction(internal.mail.sendEmail, { to, subject: "Welcome", html, text });
 ```
 
-For the auth flows, `lunora add auth-emails` adds ready-made templates.
+For mail in the recipient's language, `defineEmailTemplate` from `@lunora/mail` keeps per-locale catalogs (a missing key is a type error) and `send({ locale, template: tpl.with(vars), to })` renders one, falling back `de-AT` → `de` → the default locale; the scaffolded `sendEmail` / `queueEmail` take `template: { name, vars }` plus `locale`. The auth mails ship in English and German via `createAuthEmails()`; `lunora add auth-emails` adds styled versions (`createStyledAuthEmails()`).
 
 ### Queueing (optional)
 

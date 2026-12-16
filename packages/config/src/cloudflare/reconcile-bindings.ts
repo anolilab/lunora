@@ -241,7 +241,9 @@ const createsCloudflareResources = (target: string | undefined): boolean => targ
 /** The placeholder-id advisory for a DB binding reconcile just wrote. Cloudflare only: celld projects the placeholder onto the database name. */
 const placeholderWarnings = (added: ReadonlyArray<string>, target: string | undefined): string[] =>
     added.includes("DB (D1)") && createsCloudflareResources(target)
-        ? [`wrote a DB binding with a placeholder database_id ("${D1_PLACEHOLDER_ID}") — run \`wrangler d1 create <name>\` and replace it before deploying.`]
+        ? [
+              `wrote a DB binding with a placeholder database_id ("${D1_PLACEHOLDER_ID}") — set LUNORA_D1_ID_DB to the database's id, or run \`wrangler d1 create <name>\` and replace it, before deploying.`,
+          ]
         : [];
 
 /**

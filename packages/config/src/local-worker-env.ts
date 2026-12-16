@@ -19,11 +19,13 @@
  * `.dev.vars` is never expanded and never merged with the shell environment,
  * exactly as wrangler leaves it.
  */
+import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { expand } from "dotenv-expand";
 
-import { readDevVariablesRecord, wranglerDotenvFiles } from "./dev-variables-format";
+import { devVariablesFileFor } from "../../../shared/dev-vars-file";
+import { DEV_VARS_FILE, readDevVariablesRecord, wranglerDotenvFiles } from "./dev-variables-format";
 import join from "./path";
 
 /** The slice of one wrangler environment (or the top level) the env is assembled from. */
@@ -101,6 +103,26 @@ const devVariablesFiles = (environment: string | undefined): string[] =>
 const localEnvDirectory = ({ configPath, projectRoot }: Pick<LocalWorkerEnvOptions, "configPath" | "projectRoot">): string =>
     configPath === undefined ? projectRoot : dirname(configPath);
 
+/**
+ * The dev-vars file the dev worker reads. Wrangler loads `.dev.vars.<env>` INSTEAD of `.dev.vars` when a wrangler
+ * environment is active (`CLOUDFLARE_ENV`) and that file exists, so a key written to `.dev.vars` alone would never
+ * reach the worker.
+ *
+ * `directory` is where wrangler reads it: beside the config the worker runs, else the project root.
+ *
+ * `undefined` when the environment name cannot name a dev-vars file (a path, or the reserved `example`): the name comes
+ * from the shell, so it never reaches a path unchecked, and the caller then touches no file.
+ */
+const devVariablesFileName = (directory: string, environment: string | undefined): string | undefined => {
+    const named = devVariablesFileFor(environment);
+
+    if (named === undefined) {
+        return undefined;
+    }
+
+    return named !== DEV_VARS_FILE && existsSync(join(directory, named)) ? named : DEV_VARS_FILE;
+};
+
 /** `.dev.vars.<env>`, else `.dev.vars`, as `loadDotDevDotVars` picks it. */
 const loadDevVariables = (directory: string, environment: string | undefined): { file: string; values: Record<string, string> } | undefined => {
     for (const file of devVariablesFiles(environment)) {
@@ -134,7 +156,8 @@ const loadDotenv = (
             continue;
         }
 
-        if (values !== undefined) {
+        // A file with no entry (empty, or comments only) contributes nothing, so it is no source a `.dev.vars` would hide.
+        if (values !== undefined && Object.keys(values).length > 0) {
             Object.assign(parsed, values);
             files.push(file);
         }
@@ -212,4 +235,4 @@ const localWorkerEnvFiles = (options: Pick<LocalWorkerEnvOptions, "configPath" |
 };
 
 export type { LocalWorkerEnv, LocalWorkerEnvOptions, WorkerEnvScope };
-export { activeScope, activeWranglerEnvironment, localEnvDirectory, localWorkerEnvFiles, resolveLocalWorkerEnv };
+export { activeScope, activeWranglerEnvironment, devVariablesFileName, localEnvDirectory, localWorkerEnvFiles, resolveLocalWorkerEnv };

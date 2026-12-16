@@ -58,9 +58,11 @@ const COMMANDS: readonly [
     "preview",
     "link",
     "cloudflare",
+    "alchemy",
     "logs",
     "run",
     "insights",
+    "rls",
     "profile",
     "reset",
     "migrate",
@@ -121,6 +123,7 @@ interface DeployCommandOptions {
     clientBuildEnvironment?: string;
     clientBuildOutputJson?: boolean;
     clientBuildRan?: boolean;
+    clientBuilt?: boolean;
     commandName?: PreDeployCommand;
     cwd?: string;
     discoveryCache?: DiscoveryCache;

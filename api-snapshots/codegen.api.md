@@ -350,6 +350,7 @@ interface EmitAppOptions {
     liveStreamDeclarations?: ReadonlyArray<LiveStreamIR>;
     liveStreams?: boolean;
     liveStreamsWithheld?: boolean;
+    rlsProtectedTables?: ReadonlyArray<string>;
     securityHeaders?: boolean | SecurityHeadersOptions;
     spaAssetsBindings?: ReadonlyArray<string>;
     studioAssetsBinding?: string;
@@ -617,6 +618,7 @@ interface LunoraProjectConfig {
     app?: unknown;
     codegen?: unknown;
     durableObjects?: unknown;
+    env?: unknown;
     remote?: unknown;
     security?: unknown;
     target?: unknown;
@@ -777,6 +779,10 @@ interface ProjectConfigLiterals {
     };
     durableObjects?: {
         merge?: boolean;
+        unreadable?: boolean;
+    };
+    env?: {
+        optional?: string[];
         unreadable?: boolean;
     };
     remote?: boolean;
@@ -1798,6 +1804,12 @@ const readPackageDependencies: (projectRoot: string) => Set<string> | undefined;
 
 ```ts
 const readProjectConfigLiterals: (projectRoot: string) => ProjectConfigLiterals;
+```
+
+### `readProjectEnvOptional` (const)
+
+```ts
+const readProjectEnvOptional: (projectRoot: string) => string[];
 ```
 
 ### `readProjectLazyFunctions` (const)

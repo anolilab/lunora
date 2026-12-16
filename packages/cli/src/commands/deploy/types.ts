@@ -43,6 +43,14 @@ interface DeployCommandOptions {
     clientBuildRan?: boolean;
 
     /**
+     * Set when this run's client build wrote the generated config wrangler deploys: the redirect is cleared before the build, so a
+     * redirect present afterwards is its. Unlike `clientBuildEnvironment`, which is `undefined` for both the default environment and no
+     * build. A generated config that records no environment is then taken to be this run's; one that records an environment is judged
+     * by that record alone.
+     */
+    clientBuilt?: boolean;
+
+    /**
      * The command the operator actually ran. `build` delegates here with
      * `dryRun: true`; without this the gate names the wrong command in its
      * blocked message and offers flags the real caller does not accept.
@@ -287,7 +295,7 @@ interface DeployCommandResult {
     /** What was deployed and where — set once the wrangler invocation completed. */
     deployment?: DeployedIdentity;
     descriptor: SpawnDescriptor | undefined;
-    /** Set when the run aborted before reaching the wrangler invocation. */
+    /** Set when the run aborted before reaching the wrangler invocation, or when `emitBindings` was asked for and the manifest could not be written. */
     error?: string;
 
     /**

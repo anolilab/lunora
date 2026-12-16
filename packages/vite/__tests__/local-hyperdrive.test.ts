@@ -1,3 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { bindingsNeedingDatabase } from "@lunora/config/cloudflare";
 import type { Plugin } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -508,5 +513,110 @@ describe(localHyperdrive, () => {
 
         await expect(runConfigHook(localHyperdrive({ projectRoot: "/project/warn", start }), "serve")).resolves.toBeUndefined();
         expect(warn.mock.calls.flat().join(" ")).toContain("install PGlite");
+    });
+
+    describe("with Vite's .env.<mode> files", () => {
+        // eslint-disable-next-line no-secrets/no-secrets -- environment variable names, not secrets
+        const KEYS = ["CLOUDFLARE_ENV", "CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_PG", "WRANGLER_HYPERDRIVE_LOCAL_CONNECTION_STRING_PG"] as const;
+        let saved: Partial<Record<(typeof KEYS)[number], string>>;
+        let root: string;
+
+        beforeEach(() => {
+            saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]));
+
+            for (const key of KEYS) {
+                Reflect.deleteProperty(process.env, key);
+            }
+
+            root = mkdtempSync(join(tmpdir(), "lunora-vite-hyperdrive-mode-"));
+        });
+
+        afterEach(() => {
+            for (const key of KEYS) {
+                if (saved[key] === undefined) {
+                    Reflect.deleteProperty(process.env, key);
+                } else {
+                    process.env[key] = saved[key];
+                }
+            }
+
+            rmSync(root, { force: true, recursive: true });
+        });
+
+        /** Run `vite dev --mode development` (or `vite preview`) with `root` as Vite's root, and answer the bindings the starter found without a database. */
+        const bindingsJudged = async (isPreview = false): Promise<string[]> => {
+            let judged: string[] = [];
+            const start = vi.fn<Start>(async (options) => {
+                judged = bindingsNeedingDatabase(options.projectRoot, process.env, undefined, options.wranglerConfigPath);
+
+                return undefined;
+            });
+            const hook = localHyperdrive({ projectRoot: root, start }).config;
+            const run = typeof hook === "function" ? hook : hook?.handler;
+
+            await run?.call({} as never, { root } as never, { command: "serve", isPreview, mode: "development" } as never);
+
+            return judged;
+        };
+
+        it("serves the binding of the environment CLOUDFLARE_ENV names only in .env.<mode>, unless the shell names another", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ env: { staging: { hyperdrive: [{ binding: "PG", id: "x" }] } }, name: "app" }));
+            // eslint-disable-next-line no-secrets/no-secrets -- a wrangler environment name in a temp .env fixture, not a credential
+            writeFileSync(join(root, ".env.development"), "CLOUDFLARE_ENV=staging\n");
+
+            // `hyperdrive` is not inherited, so only the staging session has the binding.
+            await expect(bindingsJudged()).resolves.toStrictEqual(["PG"]);
+
+            // An explicit (here empty, meaning top level) value in the shell wins over the file, as in the Cloudflare plugin.
+            process.env["CLOUDFLARE_ENV"] = "";
+
+            await expect(bindingsJudged()).resolves.toStrictEqual([]);
+        });
+
+        it("serves the bindings of the config the build wrote under `vite preview`, not the environment .env.<mode> names now", async () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(root, "wrangler.jsonc"),
+                JSON.stringify({
+                    env: { other: { hyperdrive: [{ binding: "PG_OTHER", id: "o" }] }, staging: { hyperdrive: [{ binding: "PG", id: "x" }] } },
+                    name: "app",
+                }),
+            );
+            // What a build for the staging environment leaves: its config, flattened, and the pointer the Cloudflare plugin previews.
+            mkdirSync(join(root, "dist", "app"), { recursive: true });
+            writeFileSync(join(root, "dist", "app", "wrangler.json"), JSON.stringify({ hyperdrive: [{ binding: "PG", id: "x" }], name: "app" }));
+            mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });
+            writeFileSync(
+                join(root, ".wrangler", "deploy", "config.json"),
+                JSON.stringify({ auxiliaryWorkers: [], configPath: "../../dist/app/wrangler.json" }),
+            );
+            writeFileSync(join(root, ".env.development"), "CLOUDFLARE_ENV=other\n");
+
+            await expect(bindingsJudged(true)).resolves.toStrictEqual(["PG"]);
+        });
+
+        it("falls back to the project's config under `vite preview` when the build's pointer names a config that is gone", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ hyperdrive: [{ binding: "PG", id: "x" }], name: "app" }));
+            // A cleaned output directory leaves the pointer behind.
+            mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });
+            writeFileSync(join(root, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/app/wrangler.json" }));
+
+            await expect(bindingsJudged(true)).resolves.toStrictEqual(["PG"]);
+        });
+
+        it("starts no database for a binding .env.<mode> already gives a connection string", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ hyperdrive: [{ binding: "PG", id: "x" }], name: "app" }));
+            // eslint-disable-next-line no-secrets/no-secrets -- a passwordless loopback address in a temp .env fixture, not a credential
+            writeFileSync(join(root, ".env.development"), "WRANGLER_HYPERDRIVE_LOCAL_CONNECTION_STRING_PG=postgres://dev@127.0.0.1:5432/app\n");
+
+            await expect(bindingsJudged()).resolves.toStrictEqual([]);
+        });
     });
 });

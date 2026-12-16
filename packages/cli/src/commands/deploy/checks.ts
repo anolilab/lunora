@@ -23,7 +23,7 @@ import { isDockerAvailable } from "../../util/docker";
 import type { ExitCode } from "../../util/exit-code";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
-import { isUnfinishedD1Id } from "../doctor/fix";
+import { d1IdVariable, isUnfinishedD1Id } from "../doctor/fix";
 import type { DeployCommandOptions } from "./types";
 
 interface WranglerD1Entry {
@@ -292,6 +292,7 @@ const checkD1Placeholder = (
     target: string,
     environment?: string,
     configPath?: string,
+    temporary?: boolean,
 ): string | undefined => {
     const placeholder = findD1PlaceholderEntry(cwd, target, environment, configPath);
 
@@ -300,10 +301,22 @@ const checkD1Placeholder = (
     }
 
     const blocked = `${command} blocked: the "${placeholder.binding ?? "<unnamed>"}" D1 binding has a placeholder database_id ("${placeholder.database_id ?? ""}")`;
-    const remedy =
-        configPath === undefined
-            ? "Run `lunora doctor --fix` to create the database and write its id into wrangler.jsonc, or run `wrangler d1 create <name>` and paste the id in yourself."
-            : `Run \`wrangler d1 create <name>\` and put the returned database_id in ${configPath}.`;
+    // A service's own config (`configPath`) is not filled from the environment: its database is its own, and the variable is per binding name.
+    // A temporary deploy goes to an account that owns no database, so neither the variable nor a database from the regular account helps.
+    // The variable is named after the binding, so a binding without a name has none: the supply step skips such an entry too.
+    const named = placeholder.binding !== undefined && placeholder.binding !== "";
+    const variable = d1IdVariable(placeholder.binding ?? "");
+    let remedy = named
+        ? `A temporary deploy goes to an account that owns no existing database, so ${variable} is not read for it. Deploy without --temporary to the account that owns the database.`
+        : "The binding has no name, and the variable that would fill it is named after the binding. Give the binding a name in the wrangler config, then try again.";
+
+    if (temporary !== true && named) {
+        remedy =
+            configPath === undefined
+                ? `Set ${variable} to the database's id (an IaC program's output works), run \`lunora doctor --fix\` to create the database, or run \`wrangler d1 create <name>\` and paste the id in yourself.`
+                : `Run \`wrangler d1 create <name>\` and put the returned database_id in ${configPath}.`;
+    }
+
     const message =
         target === "celld"
             ? `${blocked}, which celld would use as the database's identity. Set database_id to the database celld should use, then ${command} again.`
@@ -858,7 +871,7 @@ const runPreDeployChecks = (
     command: PreDeployCommand,
     target: string,
 ): { code: ExitCode; error: string } | undefined => {
-    const d1Error = checkD1Placeholder(cwd, options.logger, command, target, options.env);
+    const d1Error = checkD1Placeholder(cwd, options.logger, command, target, options.env, undefined, options.temporary);
 
     if (d1Error !== undefined) {
         return { code: EXIT_CODE.USAGE, error: d1Error };

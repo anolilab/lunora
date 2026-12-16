@@ -1,4 +1,4 @@
-import { pinToJurisdiction } from "../../../shared/jurisdiction-pin";
+import { pinToJurisdiction, resolveJurisdiction } from "../../../shared/jurisdiction-pin";
 
 /**
  * Cloudflare Durable Object data-residency jurisdiction. Widening union —
@@ -9,7 +9,8 @@ type DurableObjectJurisdiction = "eu" | "fedramp" | "us";
 
 /**
  * Return a jurisdiction-restricted view of `namespace`, or `namespace`
- * unchanged when no jurisdiction is configured. Fail-closed when the binding
+ * unchanged when no jurisdiction applies: the explicit one, else the one the app
+ * declared on its schema; `false` opts out of the declared one. Fail-closed when the binding
  * lacks `.jurisdiction()` so a residency constraint is never silently dropped.
  *
  * Generic over the namespace shape so both the `ctx.containers` client
@@ -19,12 +20,12 @@ type DurableObjectJurisdiction = "eu" | "fedramp" | "us";
  */
 const applyJurisdiction = <N extends { jurisdiction?: (jurisdiction: DurableObjectJurisdiction) => N }>(
     namespace: N,
-    jurisdiction?: DurableObjectJurisdiction,
+    jurisdiction?: DurableObjectJurisdiction | false,
     env?: unknown,
 ): N =>
     // The local runtime cannot pin and throws "not implemented"; development skips the pin, a deployed worker rethrows.
     // See `shared/jurisdiction-pin.ts`.
-    pinToJurisdiction(namespace, jurisdiction, { env, label: "@lunora/container" });
+    pinToJurisdiction(namespace, resolveJurisdiction(jurisdiction), { env, label: "@lunora/container" });
 
 export type { DurableObjectJurisdiction };
 export { applyJurisdiction };

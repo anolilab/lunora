@@ -5,12 +5,12 @@ import type { SchemaIR } from "@lunora/codegen";
 import { discoverSchema } from "@lunora/codegen";
 import type { LinkedProject } from "@lunora/config";
 import { readLinkedProject, readProjectManifest } from "@lunora/config/cli";
-import type { BindingManifest } from "@lunora/config/cloudflare";
 import { findWranglerFile } from "@lunora/config/cloudflare";
 import { parse as parseJsonc } from "jsonc-parser";
 import { Project } from "ts-morph";
 
-import { deriveBindingManifest, writeBindingManifestFile } from "../../util/binding-manifest-file";
+import type { EmittedBindingManifest } from "../../util/binding-manifest-file";
+import { deriveBindingManifest, deriveWranglerManifest, writeBindingManifestFile } from "../../util/binding-manifest-file";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { EXIT_CODE } from "../../util/exit-code";
@@ -92,7 +92,7 @@ const arrayField = (record: unknown, key: string): ReadonlyArray<unknown> => {
 };
 
 const summariseWrangler = (raw: unknown, projectRoot: string): WranglerSummary => {
-    const { manifest } = deriveBindingManifest(projectRoot);
+    const { manifest } = deriveWranglerManifest(projectRoot);
 
     return {
         bindings: (manifest?.bindings ?? []).map((requirement) => `${requirement.type}:${requirement.binding}`),
@@ -251,6 +251,12 @@ const renderText = (snapshot: InfoSnapshot, logger: Logger): void => {
     }
 };
 
+const logNames = (logger: Logger, noun: string, names: ReadonlyArray<string>): void => {
+    if (names.length > 0) {
+        logger.info(`${String(names.length)} ${noun}: ${names.join(", ")}`);
+    }
+};
+
 /**
  * `--bindings`: what this Worker needs provisioned, and nothing else.
  *
@@ -260,7 +266,7 @@ const renderText = (snapshot: InfoSnapshot, logger: Logger): void => {
  * and `lunora dev` write the same document from the same derivation, so a
  * deployer and a task runner cannot be told different things.
  */
-const renderBindings = (options: { cwd: string; json: boolean; logger: Logger; out?: string }): InfoCommandResult => {
+const renderBindings = async (options: { cwd: string; json: boolean; logger: Logger; out?: string }): Promise<InfoCommandResult> => {
     const { cwd, json, logger, out } = options;
 
     // `--out` goes through the SAME writer `build --emit-bindings` and `lunora dev`
@@ -270,7 +276,7 @@ const renderBindings = (options: { cwd: string; json: boolean; logger: Logger; o
     // manifest — was the only one never told which wrangler sections it does not
     // model.
     if (out !== undefined) {
-        const { error } = writeBindingManifestFile({ destination: out, logger, projectRoot: cwd });
+        const { error } = await writeBindingManifestFile({ destination: out, logger, projectRoot: cwd });
 
         if (error !== undefined) {
             logger.error(error);
@@ -281,7 +287,7 @@ const renderBindings = (options: { cwd: string; json: boolean; logger: Logger; o
         return { code: 0 };
     }
 
-    const { error, manifest } = deriveBindingManifest(cwd);
+    const { error, manifest } = await deriveBindingManifest(cwd);
 
     if (manifest === undefined) {
         // "No bindings" and "I could not tell" must not look the same: a deployer
@@ -315,11 +321,9 @@ const renderBindings = (options: { cwd: string; json: boolean; logger: Logger; o
         logger.info(`${String(manifest.crons.length)} cron trigger(s): ${manifest.crons.join(", ")}`);
     }
 
-    if (manifest.vars.length > 0) {
-        // Names only. The manifest never carries values, which is what lets
-        // `lunora dev` write the same document into a working tree unasked.
-        logger.info(`${String(manifest.vars.length)} var(s): ${manifest.vars.join(", ")}`);
-    }
+    // Names only. The manifest never carries values, which is what lets `lunora dev` write the same document into a working tree unasked.
+    logNames(logger, "var(s)", manifest.vars);
+    logNames(logger, "secret(s) the deploy requires", manifest.secrets);
 
     if (manifest.unknown.length > 0) {
         logger.warn(`not modelled by the manifest: ${manifest.unknown.join(", ")} — anything they bind must be provisioned by hand.`);
@@ -332,14 +336,14 @@ const renderBindings = (options: { cwd: string; json: boolean; logger: Logger; o
  * The `--format json` payload: the full snapshot, or — under `--bindings` — the
  * binding manifest, which is the narrower question that flag asks.
  */
-type InfoCommandData = BindingManifest | InfoSnapshot;
+type InfoCommandData = EmittedBindingManifest | InfoSnapshot;
 
 interface InfoCommandResult extends CommandResult<InfoCommandData> {
     /** Absent in `--bindings` mode, which answers a narrower question than the snapshot. */
     snapshot?: InfoSnapshot;
 }
 
-const runInfoCommand = (options: InfoCommandOptions): InfoCommandResult => {
+const runInfoCommand = async (options: InfoCommandOptions): Promise<InfoCommandResult> => {
     const cwd = options.cwd ?? process.cwd();
     const json = options.format === "json";
     // In `--format json` mode the human/progress channel moves to stderr so

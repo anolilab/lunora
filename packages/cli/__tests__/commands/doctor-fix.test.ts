@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { applyDoctorFixes } from "../../src/commands/doctor/fix";
 import type { Logger } from "../../src/util/logger";
@@ -79,9 +79,13 @@ describe("lunora doctor --fix", () => {
         workdir = mkdtempSync(join(tmpdir(), "doctor-fix-"));
         writeFileSync(join(workdir, ".gitignore"), ".dev.vars\n");
         delete process.env.LUNORA_ADMIN_TOKEN;
+        // A shell that exports a database id must not change what these tests see.
+        vi.stubEnv("LUNORA_D1_ID_DB", "");
+        vi.stubEnv("LUNORA_D1_ID_AUDIT_LOG", "");
     });
 
     afterEach(() => {
+        vi.unstubAllEnvs();
         rmSync(workdir, { force: true, recursive: true });
 
         if (savedAdminToken === undefined) {
@@ -89,6 +93,147 @@ describe("lunora doctor --fix", () => {
         } else {
             process.env.LUNORA_ADMIN_TOKEN = savedAdminToken;
         }
+    });
+
+    it("writes the id the environment supplies, without listing or creating a database", async () => {
+        expect.hasAssertions();
+
+        writeFileSync(
+            join(workdir, "wrangler.jsonc"),
+            `{
+    "name": "app",
+    "d1_databases": [{ "binding": "DB", "database_name": "app-db", "database_id": "${PLACEHOLDER}" }],
+}
+`,
+        );
+        const { calls, runner } = stubWrangler([]);
+
+        vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+        await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
+
+        expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toContain('"database_id": "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e"');
+        expect(calls.filter((call) => call[0] === "d1")).toStrictEqual([]);
+    });
+
+    it("does not write one supplied id into the same binding in two environments, and creates nothing", async () => {
+        expect.hasAssertions();
+
+        const config = `{
+    "name": "app",
+    "d1_databases": [{ "binding": "DB", "database_name": "app-db", "database_id": "${PLACEHOLDER}" }],
+    "env": {
+        "staging": { "d1_databases": [{ "binding": "DB", "database_name": "staging-db", "database_id": "${PLACEHOLDER}" }] },
+    },
+}
+`;
+
+        writeFileSync(join(workdir, "wrangler.jsonc"), config);
+
+        const { calls, runner } = stubWrangler([]);
+
+        vi.stubEnv("LUNORA_D1_ID_DB", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+        const result = await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
+
+        expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toBe(config);
+        expect(result.skipped.join("\n")).toContain("another environment");
+        expect(calls.filter((call) => call[0] === "d1")).toStrictEqual([]);
+    });
+
+    it("does not write one supplied id into two bindings whose names differ only in punctuation", async () => {
+        expect.hasAssertions();
+
+        const config = `{
+    "name": "app",
+    "d1_databases": [
+        { "binding": "AUDIT_LOG", "database_name": "audit-a", "database_id": "${PLACEHOLDER}" },
+        { "binding": "audit_log", "database_name": "audit-b", "database_id": "${PLACEHOLDER}" },
+    ],
+}
+`;
+
+        writeFileSync(join(workdir, "wrangler.jsonc"), config);
+
+        const { calls, runner } = stubWrangler([]);
+
+        vi.stubEnv("LUNORA_D1_ID_AUDIT_LOG", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+        const result = await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
+
+        expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toBe(config);
+        expect(result.skipped).toHaveLength(2);
+        // `deploy --env` fills one array and deploy refuses this collision inside it, so the advice is to rename, not to pass `--env`.
+        expect(result.skipped.join("\n")).toContain("Rename one");
+        expect(result.skipped.join("\n")).not.toContain("--env");
+        expect(calls.filter((call) => call[0] === "d1")).toStrictEqual([]);
+    });
+
+    it("does not write a supplied id into a placeholder whose variable another, finished binding in the array also reads", async () => {
+        expect.hasAssertions();
+
+        const config = `{
+    "name": "app",
+    "d1_databases": [
+        { "binding": "AUDIT_LOG", "database_name": "audit-a", "database_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" },
+        { "binding": "audit_log", "database_name": "audit-b", "database_id": "${PLACEHOLDER}" },
+    ],
+}
+`;
+
+        writeFileSync(join(workdir, "wrangler.jsonc"), config);
+
+        const { runner } = stubWrangler([]);
+
+        vi.stubEnv("LUNORA_D1_ID_AUDIT_LOG", "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e");
+
+        const result = await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
+
+        expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toBe(config);
+        expect(result.skipped).toHaveLength(1);
+    });
+
+    it("does not write the all-zero UUID a variable holds, since that is a local stand-in and not a database", async () => {
+        expect.hasAssertions();
+
+        const config = `{
+    "name": "app",
+    "d1_databases": [{ "binding": "DB", "database_name": "app-db", "database_id": "${PLACEHOLDER}" }],
+}
+`;
+
+        writeFileSync(join(workdir, "wrangler.jsonc"), config);
+
+        const { runner } = stubWrangler([]);
+
+        vi.stubEnv("LUNORA_D1_ID_DB", "00000000-0000-0000-0000-000000000000");
+
+        await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
+
+        expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).not.toContain("00000000-0000-0000-0000-000000000000");
+    });
+
+    it("neither writes nor creates a database for a variable that holds no UUID", async () => {
+        expect.hasAssertions();
+
+        const config = `{
+    "name": "app",
+    "d1_databases": [{ "binding": "DB", "database_name": "app-db", "database_id": "${PLACEHOLDER}" }],
+}
+`;
+
+        writeFileSync(join(workdir, "wrangler.jsonc"), config);
+
+        const { calls, runner } = stubWrangler([]);
+
+        vi.stubEnv("LUNORA_D1_ID_DB", "not-a-uuid");
+
+        const result = await applyDoctorFixes({ configPath: join(workdir, "wrangler.jsonc"), cwd: workdir, dryRun: false, logger: silentLogger, runner });
+
+        expect(readFileSync(join(workdir, "wrangler.jsonc"), "utf8")).toBe(config);
+        expect(calls.filter((call) => call[0] === "d1")).toStrictEqual([]);
+        expect(result.skipped).toHaveLength(1);
+        expect(result.skipped[0]).not.toContain("not-a-uuid");
     });
 
     it("fills a placeholder in an env block too, since deploy --env reads that block", async () => {
@@ -250,6 +395,39 @@ describe("lunora doctor --fix", () => {
         expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).toBe('LUNORA_ADMIN_TOKEN="keep-me"\n');
     });
 
+    it("leaves an empty optional secret alone, and mints a placeholder one only when the example marks it # lunora:generate", async () => {
+        expect.assertions(3);
+
+        writeFileSync(join(workdir, ".dev.vars.example"), ["# lunora:optional", "OLD_SECRET=", "", "# lunora:generate", "ENGINE_SECRET=", ""].join("\n"));
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(workdir, ".dev.vars"), ['LUNORA_ADMIN_TOKEN="keep-me"', 'OLD_SECRET=""', 'ENGINE_SECRET=""', 'PROVIDER_SECRET=""', ""].join("\n"));
+
+        await applyDoctorFixes({ configPath: undefined, cwd: workdir, dryRun: false, logger: silentLogger });
+
+        const devVars = readFileSync(join(workdir, ".dev.vars"), "utf8");
+
+        expect(devVars).toMatch(/^ENGINE_SECRET="[a-f0-9]{64}"$/mu);
+        expect(devVars).toMatch(/^OLD_SECRET=""$/mu);
+        // Not marked: a provider-issued key is still left for the operator.
+        expect(devVars).toMatch(/^PROVIDER_SECRET=""$/mu);
+    });
+
+    it("never mints an optional key, even one holding a placeholder, and mints a # lunora:generate key whatever its name", async () => {
+        expect.assertions(3);
+
+        writeFileSync(join(workdir, ".dev.vars.example"), ["# lunora:optional", "AUTH_SECRET=", "", "# lunora:generate", "ENGINE_MATERIAL=", ""].join("\n"));
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(workdir, ".dev.vars"), ['LUNORA_ADMIN_TOKEN="keep-me"', 'AUTH_SECRET="changeme"', 'ENGINE_MATERIAL=""', ""].join("\n"));
+
+        await applyDoctorFixes({ configPath: undefined, cwd: workdir, dryRun: false, logger: silentLogger });
+
+        const devVars = readFileSync(join(workdir, ".dev.vars"), "utf8");
+
+        expect(devVars).toMatch(/^ENGINE_MATERIAL="[a-f0-9]{64}"$/mu);
+        expect(devVars).toMatch(/^AUTH_SECRET="changeme"$/mu);
+        expect(devVars).toMatch(/^LUNORA_ADMIN_TOKEN="keep-me"$/mu);
+    });
+
     it("refuses to write .dev.vars when git would not ignore it", async () => {
         expect.hasAssertions();
 
@@ -309,6 +487,16 @@ describe("lunora doctor --fix", () => {
         const result = await applyDoctorFixes({ configPath: undefined, cwd: workdir, dryRun: false, logger: silentLogger });
 
         expect(result.skipped.some((line) => line.includes("git rm --cached .dev.vars"))).toBe(true);
+    });
+
+    it("mints a # lunora:generate key that the example lists and .dev.vars does not", async () => {
+        expect.hasAssertions();
+
+        writeFileSync(join(workdir, ".dev.vars.example"), ["# lunora:generate", "WEBHOOK_SECRET=replace-me", ""].join("\n"));
+
+        await applyDoctorFixes({ configPath: undefined, cwd: workdir, dryRun: false, logger: silentLogger });
+
+        expect(readFileSync(join(workdir, ".dev.vars"), "utf8")).toMatch(/^WEBHOOK_SECRET="[\da-f]{64}"$/mu);
     });
 
     it("never mints over a real value that a later placeholder duplicate shadows", async () => {

@@ -109,10 +109,11 @@ interface DynamicShardRegistryOptions {
     /**
      * Pin the registry DO to a Cloudflare data-residency jurisdiction. Pass the
      * same value as the worker's `jurisdiction` so the registry co-locates with
-     * the shards it tracks. Omit for the un-pinned global namespace. Applies to a
-     * Durable Object namespace only.
+     * the shards it tracks. Omit it to follow the jurisdiction the app declared on
+     * its schema (none declared: the un-pinned global namespace); `false` keeps the
+     * un-pinned namespace even then. Applies to a Durable Object namespace only.
      */
-    jurisdiction?: DurableObjectJurisdiction;
+    jurisdiction?: DurableObjectJurisdiction | false;
 
     /**
      * The registry: `env.SHARD_REGISTRY` as a Durable Object namespace when this worker

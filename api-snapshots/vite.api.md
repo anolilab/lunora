@@ -76,6 +76,7 @@ interface LunoraPluginOptions {
     studio?: boolean;
     target?: string;
     validateWrangler?: boolean;
+    wranglerConfigPath?: string;
 }
 ```
 
@@ -140,6 +141,7 @@ interface ResolvedLunoraPluginOptions {
     studio: boolean;
     target: string;
     validateWrangler: boolean;
+    wranglerConfigPath?: string;
 }
 ```
 
@@ -237,7 +239,7 @@ const devStatePlugin: (options: ResolvedLunoraPluginOptions) => Plugin;
 
 ```ts
 const devVariablesPlugin: (options: ResolvedLunoraPluginOptions, { configPath, withheld }?: {
-    configPath?: string;
+    configPath?: (viteRoot: string) => string | undefined;
     withheld?: () => ReadonlyArray<string>;
 }) => Plugin;
 ```

@@ -913,6 +913,8 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         // `{ pinAuth: true }` — only then is DO-backed auth pinned too.
         jurisdictionPinsAuth: schema.jurisdictionPinsAuth === true,
         lazyFunctions,
+        // The guard's rule (`guardWriter`'s `isProtected`): under the mode, every table not `.public()`.
+        rlsProtectedTables: schema.rlsMode === "required" ? schema.tables.filter((table) => table.isPublic !== true).map((table) => table.name) : undefined,
         // Drives the emitted `listSchemaTables` and `resolveTableSharding`.
         tables: schema.tables.map((table) => {
             return { name: table.name, shardMode: table.shardMode };

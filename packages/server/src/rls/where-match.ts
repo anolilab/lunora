@@ -290,13 +290,28 @@ const sameValue = (field: string, left: unknown, right: unknown, same: (left: un
 /** A bigint or byte value, which the store projects to text a string column value can equal. */
 const storedAsText = (value: unknown): boolean => typeof value === "bigint" || bytesOf(value) !== undefined;
 
+/** An object the store binds as its JSON text, which a string column value equals when it is that text. */
+const storedAsJson = (text: unknown, value: unknown): boolean => {
+    if (typeof text !== "string" || typeof value !== "object" || value === null || bytesOf(value) !== undefined) {
+        return false;
+    }
+
+    try {
+        return JSON.stringify(value) === text;
+    } catch {
+        return true;
+    }
+};
+
 /**
  * Pairs SQL may find equal where strict equality does not: a boolean is stored and bound as 0 or 1,
- * two distinct objects compare by their stored JSON, and a bigint or byte value by the text the store
- * projects it to. A read proof (`sqlRead`) cannot decide
+ * two distinct objects compare by their stored JSON, an object and a string by that JSON's text, and a
+ * bigint or byte value by the text the store projects it to. A read proof (`sqlRead`) cannot decide
  * such a pair; the write gate keeps strict equality.
  */
 const sqlConflates = (left: unknown, right: unknown): boolean =>
+    storedAsJson(left, right) ||
+    storedAsJson(right, left) ||
     (typeof left === "boolean" && typeof right === "number" && Number(left) === right) ||
     (typeof left === "number" && typeof right === "boolean" && left === Number(right)) ||
     (typeof left === "object" && left !== null && typeof right === "object" && right !== null && left !== right && bytesOf(left) === undefined) ||
@@ -519,6 +534,13 @@ const evaluateWhere = (document: Record<string, unknown>, where: WhereInput, rel
     for (const key of Object.keys(where)) {
         const value = where[key];
 
+        // The SQL compiler drops a list-less AND, where this matcher fails it: only the store can say.
+        if (relationsUnknown && key === "AND" && !Array.isArray(value)) {
+            result = kleeneAnd(result, UNKNOWN);
+
+            continue;
+        }
+
         if (isCombinatorKey(key)) {
             result = kleeneAnd(
                 result,
@@ -537,7 +559,8 @@ const evaluateWhere = (document: Record<string, unknown>, where: WhereInput, rel
         // A dotted key reads into an object column, the same way the SQL path does.
         const documentValue = readFieldPath(document, key);
 
-        if (isOperatorBag(value)) {
+        // SQL reads an empty object as a value to equal, not as an empty operator bag.
+        if (isOperatorBag(value) && !(relationsUnknown && Object.keys(value).length === 0)) {
             result = kleeneAnd(result, matchesOperators(key, documentValue, value, relationsUnknown));
 
             continue;
@@ -581,4 +604,12 @@ const provesWhere = (document: Record<string, unknown>, where: WhereInput): bool
 /** The mirror of {@link provesWhere}: the column branches alone rule the row out, whatever the relations resolve to. */
 const refutesWhere = (document: Record<string, unknown>, where: WhereInput): boolean => evaluateWhere(document, where, true) === FALSE;
 
-export { containsRelationPredicate, isOperatorBag, matchesWhere, provesWhere, refutesWhere };
+/**
+ * `true` when the query() wrapper's matcher and the SQL read are sure to agree on `document`: the SQL
+ * reading leaves open only what it cannot be sure of (a case-folded `contains`, a value compared in
+ * its stored form), so a verdict it shares with the matcher, an UNKNOWN from a NULL cell included, holds
+ * for both.
+ */
+const readersAgree = (document: Record<string, unknown>, where: WhereInput): boolean => evaluateWhere(document, where) === evaluateWhere(document, where, true);
+
+export { containsRelationPredicate, isOperatorBag, matchesWhere, provesWhere, readersAgree, refutesWhere };

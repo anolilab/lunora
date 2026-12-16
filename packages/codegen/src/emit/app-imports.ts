@@ -158,7 +158,9 @@ const buildImportLines = (options: ResolvedAppOptions): string[] => {
         ...(hasGlobal || hasHyperdriveGlobal ? [`import schema from "../schema.js";`] : []),
         ...buildNotifyImports(options.hasNotify),
         `import { LUNORA_CRONS } from "./crons.js";`,
-        `import { LUNORA_FUNCTIONS } from "./functions.js";`,
+        options.lazyFunctions === true
+            ? `import { LUNORA_FUNCTIONS, loadFunction } from "./functions.js";`
+            : `import { LUNORA_FUNCTIONS } from "./functions.js";`,
         ...(hasQueue
             ? [
                   `import { createQueueCaptureSink, dispatchForwardedQueueBatch, dispatchQueueBatch, shouldCaptureQueue } from "@lunora/queue";`,

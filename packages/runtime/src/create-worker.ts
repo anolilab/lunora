@@ -28,7 +28,7 @@ import {
     EXPECT_SUBJECT_HEADER,
     isIdentityExpired,
 } from "../../../shared/identity-header";
-import { recordRuntimeEnvironment } from "../../../shared/jurisdiction-pin";
+import { recordRuntimeEnvironment, resolveJurisdiction } from "../../../shared/jurisdiction-pin";
 import { LIVE_PUBLISH_PATH } from "../../../shared/live-stream";
 import { ORIGIN_PAYWALL_APPLIED, ORIGIN_PAYWALL_HEADER } from "../../../shared/origin-paywall";
 import { buildTraceparent, otlpRandomHex } from "../../../shared/otlp";
@@ -74,6 +74,8 @@ import { buildDataMovementAdminRoutes } from "./data-movement-admin-routes";
 import { createDeploymentPause, PAUSE_PATH, PAUSED_QUEUE_RETRY_SECONDS } from "./deployment-pause";
 import type { FunctionArgumentDescriptor } from "./describe-args";
 import { LunoraError, toErrorResponse } from "./errors";
+import type { ExplainableFunction } from "./explain-access-rpc";
+import { buildExplainAccess, EXPLAIN_ACCESS_OP } from "./explain-access-rpc";
 import type { AuthDataPort } from "./export-sections";
 import { exportSectionRows } from "./export-sections";
 import { prepareExportRows } from "./export-stream";
@@ -471,6 +473,14 @@ interface FunctionRegistryEntry {
 
     /** The function's `.meta(...)` (or `"unloaded"`), under `@lunora/server`'s `PROCEDURE_META` key. */
     readonly [PROCEDURE_META]?: unknown;
+
+    /**
+     * Hoisted by the builder from the chain's `.use(rls(...))` steps; its `explain`
+     * serves `__lunora_admin__:explainAccess` without this package importing
+     * `@lunora/server`. Absent on a function with no `rls()` step, and on a lazy
+     * registry's stub until its module loads (see {@link WorkerOptions.loadFunction}).
+     */
+    rls?: ExplainableFunction["rls"];
 
     /**
      * Set on a `defineWebSocket` route: the URL path it serves. The worker
@@ -1540,8 +1550,13 @@ interface WorkerOptions {
      *
      * Fail-closed: if the bound namespace does not expose `.jurisdiction()`
      * (an older `@cloudflare/workers-types`), the worker throws rather than
-     * silently routing to the un-pinned global namespace. Omit it for the
-     * default, un-pinned behaviour.
+     * silently routing to the un-pinned global namespace.
+     *
+     * Omit it to follow the jurisdiction the app declared on its schema
+     * (`declareAppJurisdiction`, which the generated worker calls): a hand-written
+     * worker then reaches the same objects as the generated one. With none declared,
+     * the namespaces are used un-pinned. Pass `false` to keep the un-pinned
+     * namespaces even though the app declared a jurisdiction.
      *
      * ⚠️ Set once, before the first deploy — changing it strands data. A DO name
      * maps to a *different* ID per jurisdiction, so toggling this on an existing
@@ -1557,7 +1572,7 @@ interface WorkerOptions {
      * `LUNORA_JURISDICTION_STRICT=1` on `env` to fail in development too.
      * @see https://developers.cloudflare.com/durable-objects/reference/data-location/
      */
-    jurisdiction?: DurableObjectJurisdiction;
+    jurisdiction?: DurableObjectJurisdiction | false;
 
     /**
      * Introspector for Workers KV namespaces, backing the studio's KV browser
@@ -1599,6 +1614,14 @@ interface WorkerOptions {
      * to reach. Codegen sets it from the target's capability matrix.
      */
     liveStreams?: boolean;
+
+    /**
+     * Codegen's lazy-registry loader: resolves a `functions` stub to the live
+     * registered function. Only an op that reads what the module itself carries
+     * (`fn.rls` for `__lunora_admin__:explainAccess`) needs it; without it the
+     * entry in `functions` is read as it is.
+     */
+    loadFunction?: (functionPath: string) => Promise<FunctionRegistryEntry | undefined>;
 
     /**
      * The durable log archive's read config — the R2 Data Catalog (Iceberg)
@@ -1787,6 +1810,13 @@ interface WorkerOptions {
      * is unaffected.
      */
     restRateLimit?: RestRateLimit;
+
+    /**
+     * The tables an `.rls("required")` schema protects (every table not `.public()`), as codegen
+     * emits them. The worker has no schema of its own; `__lunora_admin__:explainAccess` reads this
+     * so it refuses what the guarded `ctx.db` refuses. Absent for a schema without the mode.
+     */
+    rlsProtectedTables?: ReadonlyArray<string>;
 
     /**
      * Map of routes for custom HTTP handlers (auth callbacks etc.). Keys can
@@ -3279,10 +3309,12 @@ const assertX402Configurable = (options: WorkerOptions): void => {
 const isClaimDecline = (response: Response): boolean => response.status === 409 && response.headers.get(DISPATCH_DECLINED_HEADER) === "1";
 
 /**
- * Build a Cloudflare Worker entry. Returns an object with `fetch` so it can
- * be re-exported directly as `export default createWorker(...)`.
+ * `createWorker` with the request `env` a worker built from a request (`createLunoraHandler`) falls back to when its
+ * options carry none. Passed beside the options rather than written into them: the options object is the app's own (it
+ * may be frozen, read through getters, or have its auth callbacks swapped later), so it is neither copied nor wrapped.
+ * A bare `createWorker` passes none and stays strict.
  */
-const createWorker = (options: WorkerOptions): LunoraWorker => {
+const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker => {
     assertX402Configurable(options);
 
     // Resolved once here rather than per request: the trust policy is fixed for
@@ -3323,20 +3355,32 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     // `options.env` is how the pin tells a development runtime (which cannot pin,
     // and runs un-pinned with one logged line) from a deployed one (which must pin
     // or fail). It is also recorded for the call sites downstream that have no `env`.
-    recordRuntimeEnvironment(options.env);
+    // A worker built from a request falls back to that request's `env`; a bare `createWorker` has none.
+    // Only an absent `env` falls back: an explicit `null` keeps the pin strict.
+    const optionsEnvironment = options.env;
+    const workerEnvironment = optionsEnvironment === undefined ? requestEnv : optionsEnvironment;
+
+    recordRuntimeEnvironment(workerEnvironment);
+
+    // The declared one when the options carry none: a hand-written worker reaches the same objects as
+    // the generated one, and `jurisdiction: false` keeps the un-pinned namespace. The generated worker
+    // always passes its own, so nothing changes for it.
+    const jurisdiction = resolveJurisdiction(options.jurisdiction);
+    // Already resolved: `false` stops the pin from resolving "none" back into the declared one.
+    const pinned = jurisdiction ?? false;
 
     // A worker that was given no `env` is judged strict, as `WorkerOptions.env` says. Passing `undefined` would let the pin
     // fall back to the isolate's record, so a worker built earlier in the same isolate with a development `env` could
     // make this one skip a pin it was never told it may skip. An empty `env` names no environment, which is strict.
-    const pinEnvironment = options.env ?? {};
+    const pinEnvironment = workerEnvironment ?? {};
 
     // Whether the shard pin was skipped (the local runtime cannot pin): then nothing is pinned, so placement hints apply.
     let shardPinSkipped = false;
 
-    const shardDO = pinNamespace(options.shardDO, options.jurisdiction, pinEnvironment, "shard", () => {
+    const shardDO = pinNamespace(options.shardDO, pinned, pinEnvironment, "shard", () => {
         shardPinSkipped = true;
     });
-    const schedulerDO = options.schedulerDO === undefined ? undefined : pinNamespace(options.schedulerDO, options.jurisdiction, pinEnvironment, "scheduler");
+    const schedulerDO = options.schedulerDO === undefined ? undefined : pinNamespace(options.schedulerDO, pinned, pinEnvironment, "scheduler");
     // Each voice agent is its own `VoiceSessionDO` namespace, and its thread
     // transcript lives in that object's storage — it needs the same pin.
     const voiceAgents =
@@ -3345,7 +3389,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
             : Object.fromEntries(
                   Object.entries(options.voiceAgents).map(([name, namespace]) => [
                       name,
-                      pinNamespace(namespace, options.jurisdiction, pinEnvironment, `voice agent ${name}`),
+                      pinNamespace(namespace, pinned, pinEnvironment, `voice agent ${name}`),
                   ]),
               );
 
@@ -3382,7 +3426,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
      * and claiming a residency pin would be false, so the hint goes through.
      */
     const placementUnderResidency = (locationHint: RegionHint | undefined): RegionHint | undefined => {
-        if (locationHint === undefined || options.jurisdiction === undefined || shardPinSkipped) {
+        if (locationHint === undefined || jurisdiction === undefined || shardPinSkipped) {
             return locationHint;
         }
 
@@ -3391,7 +3435,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
 
             // eslint-disable-next-line no-console -- a silently ignored placement policy is worse than a log line
             console.warn(
-                `[lunora] jurisdiction "${options.jurisdiction}" pins placement, so region hints (\`shardRegion\`, replica and relay placement) are not sent. Residency wins.`,
+                `[lunora] jurisdiction "${jurisdiction}" pins placement, so region hints (\`shardRegion\`, replica and relay placement) are not sent. Residency wins.`,
             );
         }
 
@@ -3521,7 +3565,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     const adminRevocations =
         options.adminRevocations === undefined
             ? undefined
-            : createAdminRevocations(pinNamespace(options.adminRevocations, options.jurisdiction, pinEnvironment, "admin revocations"), effectiveAdminToken);
+            : createAdminRevocations(pinNamespace(options.adminRevocations, pinned, pinEnvironment, "admin revocations"), effectiveAdminToken);
 
     const adminTokenVerifier = createAdminTokenVerifier({
         listNames: async () => {
@@ -4509,6 +4553,23 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
         getReader: () => options.authAuditReader,
     });
 
+    // Admin-gated like the audit read: it explains, for any caller the admin names, what the
+    // app's policies would decide.
+    const explainAccess = buildExplainAccess({
+        assertAdmin: assertAdminAuthorized,
+        // Own entries only: an inherited key such as `constructor` names no registered function.
+        getFunction: (functionPath) => {
+            if (options.functions === undefined || !Object.hasOwn(options.functions, functionPath)) {
+                return undefined;
+            }
+
+            return options.loadFunction === undefined ? options.functions[functionPath] : options.loadFunction(functionPath);
+        },
+        identityContract: options.identity,
+        knownTables: options.listSchemaTables,
+        rlsProtectedTables: options.rlsProtectedTables,
+    });
+
     // The auth jurisdiction-move ops (copy, purge): worker-served for the same reason —
     // the auth objects are reached through the injected move, not a shard. Root-only:
     // a forced copy overwrites pinned auth rows and a purge drops auth tables, writes
@@ -4653,7 +4714,7 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
     /**
      * Handle the reserved single-shard RPCs the worker serves itself rather than
      * forwarding to a shard: the D1-backed auth-audit read, the notify
-     * device-list read, and the two assistant ops (`aiChat` and the `aiAvailable`
+     * device-list read, the RLS `explainAccess` op, and the two assistant ops (`aiChat` and the `aiAvailable`
      * probe that reports the level `aiChat` gates on) — all admin-gated and
      * default-closed. Returns a `Response`
      * to short-circuit `handleRpc`, or `undefined` to let normal shard dispatch
@@ -4688,6 +4749,10 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
 
         if (envelope.functionPath === LIST_PUSH_SUBSCRIPTIONS_OP) {
             return listPushSubscriptions(request, envelope.args);
+        }
+
+        if (envelope.functionPath === EXPLAIN_ACCESS_OP) {
+            return explainAccess(request, envelope.args ?? {});
         }
 
         if (envelope.functionPath === AI_CHAT_OP) {
@@ -7245,6 +7310,12 @@ const createWorker = (options: WorkerOptions): LunoraWorker => {
 };
 
 /**
+ * Build a Cloudflare Worker entry. Returns an object with `fetch` so it can
+ * be re-exported directly as `export default createWorker(...)`.
+ */
+const createWorker = (options: WorkerOptions): LunoraWorker => buildWorker(options);
+
+/**
  * Compose a meta-framework SSR handler and Lunora into a single Cloudflare
  * Worker (PLAN4 §1, §2.2). Thin sugar over {@link createWorker} — a
  * near-pass-through whose value is naming and a documented, framework-neutral
@@ -7411,8 +7482,9 @@ const withFrameworkWorker = (host: FrameworkHostHandler, optionsInput: Framework
     const httpRouter = toHttpRouter(host);
     const { email: hostEmail, queue: hostQueue, scheduled: hostScheduled } = hostTriggers(host);
 
-    const build = (options: FrameworkWorkerOptions): LunoraWorker => {
-        const lunora = composeWorker({ ...options, httpRouter });
+    // `requestEnv` is the env a factory was called with: the worker falls back to it when the options carry none.
+    const build = (options: FrameworkWorkerOptions, requestEnv?: unknown): LunoraWorker => {
+        const lunora = composeWorker({ ...options, ...(options.env === undefined && requestEnv !== undefined ? { env: requestEnv } : {}), httpRouter });
 
         // Spread `lunora` so `fetch`/`serverQuery` are kept and only the triggers
         // it does not own are handed back to the host.
@@ -7443,7 +7515,7 @@ const withFrameworkWorker = (host: FrameworkHostHandler, optionsInput: Framework
         return build(optionsInput);
     }
 
-    const workerFor = workerPerEnv((env) => build(optionsInput(env)));
+    const workerFor = workerPerEnv((env) => build(optionsInput(env), env));
 
     return {
         fetch: (request, env, context) => workerFor(env).fetch(request, env, context),
@@ -7531,7 +7603,7 @@ const resolveLunoraOptions = (options: LunoraHandlerOptions, env: unknown): Fram
  * @param options Partial worker options (default `shardDO: env.SHARD`), or an `(env) => options` factory.
  */
 const createLunoraHandler = (options: LunoraHandlerOptions = {}): ((request: Request, env: unknown, context?: ExecutionContextLike) => Promise<Response>) => {
-    const workerFor = workerPerEnv((env) => createWorker(resolveLunoraOptions(options, env)));
+    const workerFor = workerPerEnv((env) => buildWorker(resolveLunoraOptions(options, env), env));
 
     return (request, env, context) => workerFor(env).fetch(request, env, context ?? NOOP_EXECUTION_CONTEXT);
 };

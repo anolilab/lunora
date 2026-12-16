@@ -77,6 +77,7 @@ lunora({
     overlay: false, // disable the runtime error overlay
     validateWrangler: false, // skip the wrangler.jsonc binding check
     cloudflare: false, // bring your own @cloudflare/vite-plugin
+    wranglerConfigPath: "wrangler.staging.jsonc", // with cloudflare: false, the config your own plugin runs
 });
 ```
 
@@ -92,7 +93,7 @@ run; `lunora dev --lazy-functions` sets it for its bundler child process.
 
 ### Error overlay
 
-The overlay surfaces dev-time failures in the browser. Lunora ships **solution finders** that turn the common ones — missing/invalid `defineSchema`, reserved or duplicate table names, a bad `.jurisdiction(...)`, a non-literal `unique`, a binding that isn't re-exported by your worker entry, and runtime unique-constraint / optimistic-concurrency conflicts — into an actionable fix hint right in the overlay.
+The overlay surfaces dev-time failures in the browser. Lunora ships **solution finders** that turn the common ones — missing/invalid `defineSchema`, reserved or duplicate table names, a bad `.jurisdiction(...)`, a non-literal `unique`, a binding that isn't re-exported by your worker entry, and runtime unique-constraint / optimistic-concurrency conflicts — into an actionable fix hint right in the overlay. A `LunoraError` thrown in the browser also shows its docs link there: its own `http(s)` `docsUrl`, or its code's section of the error reference when that reference lists the code.
 
 `overlay` also accepts an options object forwarded to [`@visulima/vite-overlay`](https://www.npmjs.com/package/@visulima/vite-overlay), so you can add your own finders alongside Lunora's:
 

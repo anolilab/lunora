@@ -81,6 +81,27 @@ In a Worker, `createMailerFromEnv(env)` is usually what you want: it reads
 the `cloudflareSend` callback you pass for your `SEND_EMAIL` binding, or via
 `RESEND_API_KEY`.
 
+For mail in the recipient's language, define a template with per-locale
+catalogs and pass `locale` on the send. Each string falls back `de-AT` → `de` →
+the default locale, and a catalog that misses a key is a type error:
+
+```ts
+import { defineEmailTemplate } from "@lunora/mail";
+
+const welcome = defineEmailTemplate({
+    messages: {
+        de: { body: "Hallo {name}.", subject: "Willkommen" },
+        en: { body: "Hi {name}.", subject: "Welcome" },
+    },
+    render: (variables: { name: string }, { t }) => ({ subject: t("subject"), text: t("body", variables) }),
+});
+
+await mailer.send({ locale: "de-AT", template: welcome.with({ name: "Alice" }), to: "alice@example.com" });
+```
+
+`createAuthEmails()` ships the auth emails (verify, reset, magic link, one-time
+code, invitation) in English and German.
+
 > This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/packages/mail)**.
 
 ## Related

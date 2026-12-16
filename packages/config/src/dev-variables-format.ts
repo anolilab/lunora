@@ -101,13 +101,111 @@ const wranglerDotenvFiles = (environment?: string): string[] =>
  */
 const parseDevVariableLine = (line: string): undefined | { key: string; value: string } => parseDevVariableEntries(line)[0];
 
+/** The start of an entry whose value opens a quote on its line, in dotenv's grammar: `KEY="`, `export KEY: '`, … */
+const QUOTED_VALUE_START = /^\s*(?:export\s+)?[\w.-]+(?:\s*=\s*|:\s+)(?<quote>["'`])/u;
+
+/** The quote characters dotenv reads a value in, each mapped to a test for an unescaped one: that is where a quoted value ends. */
+const UNESCAPED_QUOTE: Readonly<Record<string, RegExp>> = { '"': /(?<!\\)"/u, "'": /(?<!\\)'/u, "`": /(?<!\\)`/u };
+
+/** Whether `text` ends a value opened with `quote`. */
+const closesQuote = (text: string, quote: string): boolean => UNESCAPED_QUOTE[quote]?.test(text) === true;
+
+/**
+ * The lines of a `.dev.vars` file grouped into the statements dotenv reads: a value quoted across several lines is one statement, so a
+ * line inside it is never a comment, a marker or a key of its own. A rewriter can then judge and edit the whole value at once.
+ */
+const dotenvStatements = (lines: ReadonlyArray<string>): string[][] => {
+    const statements: string[][] = [];
+    let open: { quote: string; statement: string[] } | undefined;
+
+    for (const line of lines) {
+        if (open !== undefined) {
+            open.statement.push(line);
+
+            if (closesQuote(line, open.quote)) {
+                open = undefined;
+            }
+
+            continue;
+        }
+
+        const statement = [line];
+        const start = QUOTED_VALUE_START.exec(line);
+        const quote = start?.groups?.["quote"];
+
+        statements.push(statement);
+
+        if (quote !== undefined && start !== null && !closesQuote(line.slice(start[0].length), quote)) {
+            open = { quote, statement };
+        }
+    }
+
+    return statements;
+};
+
+/**
+ * `# lunora:optional`, `# lunora:generate` or `# lunora:optional, generate`: a comment that annotates the key below it. The whole
+ * comment is the marker, names and commas only: a trailing explanation (`# lunora:optional - do not generate`) is not one, so a
+ * word in prose can never switch a key to minted.
+ */
+const MARKER_COMMENT = /^#\s*lunora:\s*(?<names>[a-z]+(?:\s*,\s*[a-z]+)*)$/u;
+
+/** What an app says about a key in `.dev.vars.example`, beyond its value. */
+interface DevVariableMarkers {
+    /** `# lunora:generate`: Lunora may mint a random value for it, as for the keys its own packages declare. */
+    generate: ReadonlySet<string>;
+    /** `# lunora:optional`: an empty value is intended, so it is not an unfilled placeholder. */
+    optional: ReadonlySet<string>;
+}
+
+/**
+ * The keys marked by a `# lunora:<marker>` comment, read line by line because dotenv drops comments. A marker applies to the
+ * next key line, past any description comments; a blank line ends the run of markers, so a stray comment far above a key
+ * never annotates it. An unknown marker name is ignored rather than an error: a newer example file must still read here.
+ */
+const readDevVariableMarkers = (content: string): DevVariableMarkers => {
+    const generate = new Set<string>();
+    const optional = new Set<string>();
+    let pending: string[] = [];
+
+    for (const statement of dotenvStatements(content.split(DEV_VARS_NEWLINE))) {
+        const line = statement[0] ?? "";
+        const names = MARKER_COMMENT.exec(line.trim())?.groups?.["names"];
+
+        if (names !== undefined) {
+            pending.push(...names.split(",").map((name) => name.trim()));
+            continue;
+        }
+
+        // A description comment may sit between the marker and its key; only a blank line or another key ends the run.
+        if (line.trimStart().startsWith("#")) {
+            continue;
+        }
+
+        const entry = parseDevVariableLine(statement.join("\n"));
+
+        if (entry !== undefined) {
+            // A name the writers would refuse is never minted or pushed: it could be read as an option by the tool it is handed to.
+            if (pending.includes("generate") && DEV_VARS_KEY_PATTERN.test(entry.key)) {
+                generate.add(entry.key);
+            }
+
+            if (pending.includes("optional")) {
+                optional.add(entry.key);
+            }
+        }
+
+        pending = [];
+    }
+
+    return { generate, optional };
+};
+
 /**
  * Escape a runtime string for safe literal interpolation into a `RegExp`
- * source. The one canonical implementation — `@lunora/config`'s own
- * `infer-bindings.ts` (type-only-export detection) and `@lunora/cli`'s `env`
- * command both need this and used to carry their own (functionally
- * identical) copy; grammar this fundamental gets one owner like everything
- * else in this module.
+ * source. `infer-bindings.ts` and `worker-entry.ts` splice class and package
+ * names into patterns, and the escaping has one owner like the rest of this
+ * module's grammar.
  */
 const escapeRegExp = (value: string): string => value.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
 
@@ -123,20 +221,15 @@ const CAPTURED_LINE_BREAK = /(\r?\n)/u;
  * every later duplicate is dropped. Returns the new content plus whether any
  * line matched, which is what tells `upsert` to append instead.
  *
- * Which lines count is decided by {@link parseDevVariableLine} — the reader's
- * own grammar — and never by a pattern of this function's own. That is
- * load-bearing: the writers used to target lines with a hand-rolled
- * `^[ \t]*KEY[ \t]*=` regex, so when the reader moved to dotenv the two
- * disagreed about lines like `export AUTH_SECRET=…`. `env unset` then found
- * the key (reader), rewrote nothing (writer), and reported success — telling a
- * developer a leaked credential was revoked while `wrangler dev` still loaded
- * it. Anything the reader can see, the writers can now edit.
+ * Which lines count is decided by {@link parseDevVariableLine}, the reader's
+ * own grammar, and never by a pattern here. A writer with a grammar of its own
+ * can disagree with the reader about a line like `export AUTH_SECRET=…`: it
+ * finds the key, edits nothing, and still reports success.
  *
  * Known ceiling: a value quoted across several lines is edited by its first
  * line only, leaving the continuation lines behind. Writers never emit that
- * shape (`env set` rejects newline values) so it can only arrive hand-written,
- * and this is the behaviour that shipped before. Handle it here if a real file
- * ever needs it.
+ * shape (`env set` rejects newline values), so it can only arrive hand-written.
+ * Handle it here if a real file ever needs it.
  */
 const rewriteDevVariableLines = (content: string, key: string, rendered: string | undefined): { content: string; matched: boolean } => {
     // Capturing split keeps every terminator as its own part, so lines pair up
@@ -170,10 +263,9 @@ const rewriteDevVariableLines = (content: string, key: string, rendered: string 
 /**
  * Surgically upsert a single `KEY="value"` line in raw `.dev.vars` content,
  * leaving every comment, blank line, and untouched entry verbatim. Rebuilding
- * the whole file from the parsed entry map (an earlier approach) silently
- * dropped all `# …` comments and blank lines — including the documentation the
- * registry installer and scaffolder write — and re-quoted lines the user never
- * touched. If the key already has a line it is replaced in place; otherwise the
+ * the file from the parsed entries would drop its `# …` comments and blank
+ * lines, including the documentation the scaffolder writes, and re-quote lines
+ * the user never touched. If the key already has a line it is replaced in place; otherwise the
  * new line is appended with a single trailing newline. Always quotes the value
  * to preserve a whitespace round-trip; callers (`env set`, `env generate --set`,
  * `deploy`'s minted-secret disclosure) reject newline/`"`/`\` up front so the
@@ -211,9 +303,11 @@ export {
     DEV_VARS_FILE,
     DEV_VARS_KEY_PATTERN,
     DEV_VARS_NEWLINE,
+    dotenvStatements,
     escapeRegExp,
     parseDevVariableEntries,
     parseDevVariableLine,
+    readDevVariableMarkers,
     readDevVariablesRecord,
     removeDevVariableLine,
     upsertDevVariableLine,

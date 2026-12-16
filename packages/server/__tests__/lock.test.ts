@@ -1,11 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
 
+import { LunoraError } from "@lunora/errors";
 import type { SqlExec } from "@lunora/shard-engine";
 import { v } from "@lunora/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createInProcessRuntime, resolveInProcessIdentity } from "../src/in-process";
-import type { LockContext, LockRunResult } from "../src/lock";
+import type { LockContext, LockLease, LockRunResult } from "../src/lock";
 import { defineLock, LOCK_TABLE } from "../src/lock";
 import { defineSchemaExtension } from "../src/plugin";
 import { defineSchema, defineTable } from "../src/schema";
@@ -202,6 +203,7 @@ describe(defineLock, () => {
                     throw new Error("storage unavailable");
                 },
                 insert: async (table, document) => context.db.insert(table, document),
+                patchIf: async (table, id, args) => context.db.patchIf(table, id, args),
                 query: (table) => context.db.query(table),
             },
         };
@@ -272,7 +274,12 @@ describe(defineLock, () => {
         // wrapper, so an ordinary busy answer must not come from one.
         const insert = vi.fn<LockContext["db"]["insert"]>(async (table, document) => context.db.insert(table, document));
         const watched: LockContext = {
-            db: { delete: async (table, id) => context.db.delete(table, id), insert, query: (table) => context.db.query(table) },
+            db: {
+                delete: async (table, id) => context.db.delete(table, id),
+                insert,
+                patchIf: async (table, id, args) => context.db.patchIf(table, id, args),
+                query: (table) => context.db.query(table),
+            },
         };
 
         await expect(lock.run(watched, "reindex", async () => "second")).resolves.toStrictEqual({ ran: false });
@@ -298,6 +305,7 @@ describe(defineLock, () => {
 
                     return id;
                 },
+                patchIf: async (table, id, args) => context.db.patchIf(table, id, args),
                 query: (table) => context.db.query(table),
             },
         };
@@ -324,6 +332,7 @@ describe(defineLock, () => {
 
                     return id;
                 },
+                patchIf: async (table, id, args) => context.db.patchIf(table, id, args),
                 query: (table) => context.db.query(table),
             },
         };
@@ -384,6 +393,7 @@ describe(defineLock, () => {
                     }
                 },
                 insert: async (table, value) => context.db.insert(table, value),
+                patchIf: async (table, id, args) => context.db.patchIf(table, id, args),
                 query: (table) => context.db.query(table),
             },
         };
@@ -437,6 +447,345 @@ describe(defineLock, () => {
         await expect(lock.run(context, "", work)).rejects.toMatchObject({ code: "BAD_REQUEST" });
         await expect(lock.run(context, "reindex", work, { ttlMs: 0 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
         await expect(lock.run(context, "reindex", work, { ttlMs: Number.NaN })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+});
+
+describe("lease.extend", () => {
+    beforeEach(() => {
+        vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    /** Start a `run` whose `work` parks until released, exposing the lease it holds. */
+    const holdLease = (context: LockContext, key: string, ttlMs: number) => {
+        const entered = deferred<LockLease>();
+        const release = deferred();
+        const result = lock.run(
+            context,
+            key,
+            async (lease) => {
+                entered.resolve(lease);
+                await release.promise;
+
+                return key;
+            },
+            { ttlMs },
+        );
+
+        return { entered: entered.promise, release: release.resolve, result };
+    };
+
+    it("pushes the expiry forward so the key stays held past the original TTL", async () => {
+        expect.assertions(6);
+
+        const context = createActionContext();
+        const holder = holdLease(context, "reindex", 1000);
+        const lease = await holder.entered;
+
+        vi.setSystemTime(1_000_000 + 900);
+
+        await expect(lease.extend(5000)).resolves.toBe(true);
+        await expect(context.leases()).resolves.toMatchObject([{ expiresAt: 1_000_000 + 900 + 5000, key: "reindex" }]);
+
+        // Past the original TTL, but inside the extended one.
+        vi.setSystemTime(1_000_000 + 3000);
+
+        await expect(lock.run(context, "reindex", async () => "second")).resolves.toStrictEqual({ ran: false });
+        // With no argument, an extend uses the run's own TTL, not the last override.
+        await expect(lease.extend()).resolves.toBe(true);
+        await expect(context.leases()).resolves.toMatchObject([{ expiresAt: 1_000_000 + 3000 + 1000 }]);
+
+        holder.release();
+
+        await expect(holder.result).resolves.toStrictEqual({ ran: true, value: "reindex" });
+    });
+
+    it("never overwrites an expiry it did not write on its own row", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+        const holder = holdLease(context, "reindex", 60_000);
+        const lease = await holder.entered;
+        const [own] = (await context.leases()) as [{ _id: string; expiresAt: number }];
+
+        // Another writer moved this row's expiry while the holder still thinks its own value is there.
+        await context.db.patchIf(LOCK_TABLE, own._id as never, { patch: { expiresAt: own.expiresAt + 5000 }, where: {} });
+
+        await expect(lease.extend(60_000)).resolves.toBe(false);
+        await expect(context.leases()).resolves.toMatchObject([{ _id: own._id, expiresAt: own.expiresAt + 5000 }]);
+
+        holder.release();
+        await holder.result;
+    });
+
+    it("stays lost once it has answered false, even if the clock moves back before its expiry", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+        const holder = holdLease(context, "reindex", 1000);
+        const lease = await holder.entered;
+
+        vi.setSystemTime(1_000_000 + 1001);
+
+        await expect(lease.extend(60_000)).resolves.toBe(false);
+
+        // The row still carries the expiry this holder wrote, so only the lost state refuses.
+        vi.setSystemTime(1_000_000 + 500);
+
+        await expect(lease.extend(60_000)).resolves.toBe(false);
+
+        holder.release();
+        await holder.result;
+    });
+
+    it("never revives a lease whose short renewal landed after its own new expiry", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+        // The write lands after the shorter expiry it asked for, while the one it replaced is
+        // still ahead: the row already looks expired, and must stay that way.
+        const late: LockContext = {
+            db: {
+                ...context.db,
+                delete: async (table, id) => context.db.delete(table, id),
+                insert: async (table, document) => context.db.insert(table, document),
+                patchIf: async (table, id, args) => {
+                    vi.setSystemTime(1_000_000 + 300);
+
+                    return context.db.patchIf(table, id, args);
+                },
+                query: (table) => context.db.query(table),
+            },
+        };
+        const holder = holdLease(late, "reindex", 60_000);
+        const lease = await holder.entered;
+
+        await expect(lease.extend(100)).resolves.toBe(false);
+        await expect(context.leases()).resolves.toMatchObject([{ expiresAt: 1_000_000 + 100 }]);
+
+        holder.release();
+        await holder.result;
+    });
+
+    it("answers false after losing the lease, and leaves the new holder's row untouched", async () => {
+        expect.assertions(5);
+
+        const context = createActionContext();
+        const stale = holdLease(context, "reindex", 1000);
+        const staleLease = await stale.entered;
+
+        vi.setSystemTime(1_000_000 + 1001);
+
+        const successor = holdLease(context, "reindex", 1000);
+
+        await successor.entered;
+
+        const successorRow = await context.leases();
+
+        await expect(staleLease.extend(60_000)).resolves.toBe(false);
+        // The successor's lease keeps its own id and expiry, so it still expires on time.
+        await expect(context.leases()).resolves.toStrictEqual(successorRow);
+        // Still false once lost, even before any other caller writes.
+        await expect(staleLease.extend(60_000)).resolves.toBe(false);
+
+        stale.release();
+        successor.release();
+
+        await expect(stale.result).resolves.toStrictEqual({ ran: true, value: "reindex" });
+        await expect(successor.result).resolves.toStrictEqual({ ran: true, value: "reindex" });
+    });
+
+    it("never extends a lease that replaced its own row before its expiry", async () => {
+        expect.assertions(3);
+
+        const context = createActionContext();
+        const holder = holdLease(context, "reindex", 60_000);
+        const lease = await holder.entered;
+        // Its row was replaced while this holder still thinks it is live: a takeover by a caller
+        // whose clock runs ahead. Only the row id tells the two leases apart.
+        const [own] = (await context.leases()) as [{ _id: string; expiresAt: number }];
+
+        await context.db.delete(LOCK_TABLE, own._id as never);
+
+        // The same expiry as its own row, so only the id can keep the extend off the successor.
+        const successorId = await context.db.insert(LOCK_TABLE, { expiresAt: own.expiresAt, key: "reindex" });
+
+        await expect(lease.extend(60_000)).resolves.toBe(false);
+        await expect(context.leases()).resolves.toMatchObject([{ _id: successorId, expiresAt: own.expiresAt }]);
+
+        holder.release();
+
+        await expect(holder.result).resolves.toStrictEqual({ ran: true, value: "reindex" });
+    });
+
+    it("does not revive its own lease once it has expired, even before anyone takes it over", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+        const holder = holdLease(context, "reindex", 1000);
+        const lease = await holder.entered;
+
+        // Another caller may be deleting this expired row right now to take over.
+        vi.setSystemTime(1_000_000 + 1000);
+
+        await expect(lease.extend(60_000)).resolves.toBe(false);
+        await expect(context.leases()).resolves.toMatchObject([{ expiresAt: 1_000_000 + 1000 }]);
+
+        holder.release();
+        await holder.result;
+    });
+
+    it("answers true to concurrent extends from the same holder", async () => {
+        expect.assertions(1);
+
+        const context = createActionContext();
+        const holder = holdLease(context, "reindex", 1000);
+        const lease = await holder.entered;
+
+        await expect(Promise.all([lease.extend(2000), lease.extend(3000)])).resolves.toStrictEqual([true, true]);
+
+        holder.release();
+        await holder.result;
+    });
+
+    it("answers false when its write lands after the old expiry", async () => {
+        expect.assertions(2);
+
+        const context = createActionContext();
+        // The write lands after the expiry it replaces: a takeover may have read the row as
+        // expired in between and be deleting it, renewed or not.
+        const late: LockContext = {
+            db: {
+                ...context.db,
+                delete: async (table, id) => context.db.delete(table, id),
+                insert: async (table, document) => context.db.insert(table, document),
+                patchIf: async (table, id, args) => {
+                    vi.setSystemTime(1_000_000 + 1000);
+
+                    return context.db.patchIf(table, id, args);
+                },
+                query: (table) => context.db.query(table),
+            },
+        };
+        const holder = holdLease(late, "reindex", 1000);
+        const lease = await holder.entered;
+
+        vi.setSystemTime(1_000_000 + 900);
+
+        await expect(lease.extend(5000)).resolves.toBe(false);
+        // The renewal it reported as failed is undone, so the next caller is not locked out.
+        await expect(context.leases()).resolves.toMatchObject([{ expiresAt: 1_000_000 + 1000 }]);
+
+        holder.release();
+        await holder.result;
+    });
+
+    it("answers false to an extend whose write was still in flight when work settled", async () => {
+        expect.assertions(1);
+
+        const context = createActionContext();
+        const response = deferred();
+        const workDone = deferred();
+        // The write commits at once, but its answer arrives only after work has returned.
+        const slow: LockContext = {
+            db: {
+                ...context.db,
+                delete: async (table, id) => context.db.delete(table, id),
+                insert: async (table, document) => context.db.insert(table, document),
+                patchIf: async (table, id, args) => {
+                    const result = await context.db.patchIf(table, id, args);
+
+                    await response.promise;
+
+                    return result;
+                },
+                query: (table) => context.db.query(table),
+            },
+        };
+        let pending: Promise<boolean> | undefined;
+        const result = lock.run(slow, "reindex", async (lease) => {
+            pending = lease.extend();
+            workDone.resolve();
+
+            return "done";
+        });
+
+        await workDone.promise;
+        response.resolve();
+
+        await expect(pending).resolves.toBe(false);
+
+        await result;
+    });
+
+    it("frees the key when an extend was in flight as work settled", async () => {
+        expect.assertions(3);
+
+        const context = createActionContext();
+        const gate = deferred();
+        const workDone = deferred();
+        let inFlight: Promise<unknown> | undefined;
+        // Models the engine's guarded delete: a patch that commits between the delete's
+        // snapshot and its write makes the delete fail with CONFLICT.
+        const racing: LockContext = {
+            db: {
+                ...context.db,
+                delete: async (table, id) => {
+                    if (inFlight !== undefined) {
+                        gate.resolve();
+                        await inFlight;
+
+                        throw new LunoraError("CONFLICT", "row changed");
+                    }
+
+                    await context.db.delete(table, id);
+                },
+                insert: async (table, document) => context.db.insert(table, document),
+                patchIf: async (table, id, args) => {
+                    inFlight = gate.promise.then(async () => context.db.patchIf(table, id, args));
+
+                    try {
+                        return (await inFlight) as { applied: boolean };
+                    } finally {
+                        inFlight = undefined;
+                    }
+                },
+                query: (table) => context.db.query(table),
+            },
+        };
+        let extended: Promise<boolean> | undefined;
+        const run = lock.run(racing, "reindex", async (lease) => {
+            extended = lease.extend();
+            workDone.resolve();
+
+            return "done";
+        });
+
+        await workDone.promise;
+        gate.resolve();
+
+        await expect(run).resolves.toStrictEqual({ ran: true, value: "done" });
+        await expect(extended).resolves.toBe(false);
+        await expect(lock.run(context, "reindex", async () => "next")).resolves.toStrictEqual({ ran: true, value: "next" });
+    });
+
+    it("answers false once work has settled, and refuses a TTL that would expire on arrival", async () => {
+        expect.assertions(3);
+
+        const context = createActionContext();
+        let kept: LockLease | undefined;
+
+        await lock.run(context, "reindex", async (lease) => {
+            await expect(lease.extend(0)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+            kept = lease;
+        });
+
+        await expect(kept?.extend(1000)).resolves.toBe(false);
+        await expect(context.leases()).resolves.toHaveLength(0);
     });
 });
 

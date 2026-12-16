@@ -109,6 +109,17 @@ interface AgentRulesStatus {
 }
 ```
 
+### `AppSecretDeclarations` (interface)
+
+```ts
+interface AppSecretDeclarations {
+    generate: ReadonlySet<string>;
+    optional: ReadonlySet<string>;
+    required: string[];
+    vars: ReadonlySet<string>;
+}
+```
+
 ### `ApplyEditResult` (type)
 
 ```ts
@@ -710,10 +721,10 @@ Re-exported from `@lunora/codegen` — signature tracked at its source.
 ### `EnsureDevVariablesDeps` (interface)
 
 ```ts
-interface EnsureDevVariablesDeps {
+interface EnsureDevVariablesDeps extends DevVariablesTarget {
     confirm: (message: string) => Promise<boolean>;
-    cwd: string;
     info: (message: string) => void;
+    projectRoot?: string;
     randomHex?: (bytes: number) => string;
     warn?: (message: string) => void;
     yes?: boolean;
@@ -733,7 +744,7 @@ interface EnsureDevVariablesResult {
 ### `EnsureDevVariablesStatus` (type)
 
 ```ts
-type EnsureDevVariablesStatus = "augmented" | "declined" | "exists" | "generated" | "no-example" | "skipped-exists" | "unreadable";
+type EnsureDevVariablesStatus = "augmented" | "declined" | "exists" | "generated" | "no-example" | "refused" | "skipped-exists" | "unreadable";
 ```
 
 ### `EnvKeyFailure` (interface)
@@ -817,6 +828,12 @@ type GeneratedClassModule = (typeof GENERATED_CLASS_MODULES)[number];
 type GitIgnoreStatus = "ignored" | "not-ignored" | "timed-out" | "unknown";
 ```
 
+### `GitSecretFileStatus` (type)
+
+```ts
+type GitSecretFileStatus = "ignored" | "not-ignored" | "outside-repository" | "timed-out" | "tracked" | "unverified";
+```
+
 ### `HookLogger` (interface)
 
 ```ts
@@ -870,6 +887,7 @@ interface InferredAgent extends AgentIR {
 ```ts
 interface InferredBindings {
     agents: InferredAgent[];
+    authEnvKeys?: AuthEnvKeys;
     containers: InferredContainer[];
     durableObjects: DurableObjectSpec[];
     flagshipBinding?: string;
@@ -1667,11 +1685,12 @@ const execArgsFor: (manager: PackageManager, command: string, args: ReadonlyArra
 ### `fillDevSecrets` (const)
 
 ```ts
-const fillDevSecrets: (deps: {
-    cwd: string;
+const fillDevSecrets: (deps: DevVariablesTarget & {
     info?: (message: string) => void;
+    projectRoot?: string;
     randomHex?: (bytes: number) => string;
     secretSources?: ReadonlyArray<string>;
+    warn?: (message: string) => void;
 }) => FillDevSecretsResult;
 ```
 
@@ -1702,6 +1721,12 @@ const generateSecretValue: (randomHex?: (bytes: number) => string) => string;
 const gitCheckIgnore: (path: string, options: {
     noIndex: boolean;
 }) => GitIgnoreStatus;
+```
+
+### `gitSecretFileStatus` (const)
+
+```ts
+const gitSecretFileStatus: (path: string) => GitSecretFileStatus;
 ```
 
 ### `inferExportedClasses` (const)
@@ -1797,6 +1822,12 @@ const isRecordedProcessCurrent: (state: DevServerState) => boolean;
 const isRunnableTarget: (target: string) => boolean;
 ```
 
+### `isUnfilledValue` (const)
+
+```ts
+const isUnfilledValue: (key: string, value: string, optional: ReadonlySet<string>) => boolean;
+```
+
 ### `localWorkerEnvFiles` (const)
 
 ```ts
@@ -1865,6 +1896,7 @@ const planDevVariablesAugment: (input: {
     exampleContent: string;
     existingContent: string;
     randomHex?: (bytes: number) => string;
+    required?: ReadonlySet<string>;
 }) => AugmentPlan;
 ```
 
@@ -1875,6 +1907,7 @@ const planDevVariablesScaffold: (input: {
     devVarsExists: boolean;
     exampleContent: string | undefined;
     randomHex?: (bytes: number) => string;
+    required?: ReadonlySet<string>;
 }) => ScaffoldPlan;
 ```
 
@@ -1938,6 +1971,16 @@ const promptYesNo: (prompt: string, options?: {
 
 ```ts
 const readApiSpecMarker: (projectRoot: string) => MarkedApiSpec | undefined;
+```
+
+### `readAppSecretDeclarations` (const)
+
+```ts
+const readAppSecretDeclarations: (options: {
+    credentials?: ReadonlySet<string>;
+    environment?: string;
+    projectRoot: string;
+}) => AppSecretDeclarations;
 ```
 
 ### `readDevServerState` (const)
@@ -2650,10 +2693,19 @@ Re-exported from `@lunora/config` — signature tracked in that section.
 
 ## `@lunora/config/cloudflare`
 
+### `AlchemyOptions` (interface)
+
+```ts
+interface AlchemyOptions {
+    resourcesOnly?: boolean;
+}
+```
+
 ### `AlchemyTranslation` (interface)
 
 ```ts
 interface AlchemyTranslation {
+    d1Ids: ReadonlyArray<string>;
     source: string;
     unsupported: ReadonlyArray<string>;
 }
@@ -2664,6 +2716,7 @@ interface AlchemyTranslation {
 ```ts
 interface AssertWranglerOptions {
     cache?: DiscoveryCache;
+    configPath?: string;
     includeLocalEnv?: boolean;
     localConfigPath?: string;
     localEnvironment?: string;
@@ -3478,6 +3531,7 @@ interface WranglerConfigShape {
         jurisdiction?: string;
     }>;
     tail_consumers?: ReadonlyArray<{
+        environment?: string;
         service?: string;
     }>;
     triggers?: {
@@ -3569,6 +3623,7 @@ interface WranglerObservabilityTraces {
 ```ts
 interface WranglerProjectValidationOptions {
     cache?: DiscoveryCache;
+    configPath?: string;
     environment?: string;
     includeLocalEnv?: boolean;
     localConfigPath?: string;
@@ -3869,7 +3924,7 @@ const wranglerCodegenInputs: (projectRoot: string, target?: string) => WranglerC
 ### `wranglerToAlchemy` (const)
 
 ```ts
-const wranglerToAlchemy: (config: WranglerConfigShape) => AlchemyTranslation;
+const wranglerToAlchemy: (input: WranglerConfigShape, options?: AlchemyOptions) => AlchemyTranslation;
 ```
 
 ### `writeAssetHeaders` (const)
@@ -4080,6 +4135,7 @@ interface StudioHtmlConfig {
 ```ts
 interface StudioMiddlewareOptions extends LocalEndpointContext {
     base?: string;
+    devVariablesDirectory?: string;
     isNonLoopbackBind: boolean;
     logger?: WarnLogger;
     projectRoot: string;
@@ -4130,7 +4186,7 @@ const createStudioMiddleware: (options: StudioMiddlewareOptions) => ((request: I
 ### `devVariablesStamp` (const)
 
 ```ts
-const devVariablesStamp: (root: string) => string;
+const devVariablesStamp: (root: string, environment?: string | undefined) => string;
 ```
 
 ### `handleAdvisorProceduresRequest` (const)
@@ -4214,7 +4270,7 @@ const requestPathname: (url: string) => string;
 ### `resolveAdminToken` (const)
 
 ```ts
-const resolveAdminToken: (root: string) => string | undefined;
+const resolveAdminToken: (root: string, environment?: string | undefined) => string | undefined;
 ```
 
 ### `resolveStandaloneDirectory` (const)
@@ -4265,6 +4321,15 @@ Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
 
+### `AuthEnvKeys` (interface)
+
+```ts
+interface AuthEnvKeys {
+    secret?: string;
+    url?: string;
+}
+```
+
 ### `BindingEntry` (interface)
 
 ```ts
@@ -4303,11 +4368,22 @@ type Config = Record<string, unknown>;
 type CrossOriginOpenerPolicy = "same-origin" | "same-origin-allow-popups" | "unsafe-none";
 ```
 
+### `DevVariablesTarget` (interface)
+
+```ts
+interface DevVariablesTarget {
+    configPath?: string;
+    cwd: string;
+    environment?: string;
+}
+```
+
 ### `DevWorkerSetup` (interface)
 
 ```ts
 interface DevWorkerSetup {
     configPath?: string;
+    environment?: string;
     vars?: Readonly<Record<string, string>>;
 }
 ```

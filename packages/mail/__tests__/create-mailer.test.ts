@@ -80,6 +80,55 @@ describe("createMailer", () => {
         });
     });
 
+    it("reads a plain send's fields when called, so a reused options object is not overwritten in flight", async () => {
+        expect.assertions(2);
+
+        const { sent, transport } = fakeTransport();
+        const enqueue = vi.fn<QueueLike["send"]>(async () => undefined);
+        const mailer = createMailer({ from: "noreply@x.test", queue: { send: enqueue }, transport });
+        const options = { subject: "Hi", text: "Hi", to: "a@x.dev" };
+        const pending = [mailer.send(options), mailer.queue(options)];
+
+        options.to = "b@x.dev";
+        await Promise.all(pending);
+
+        expect(sent.map(({ to }) => to)).toStrictEqual(["a@x.dev"]);
+        expect(enqueue.mock.calls.map(([body]) => (body as SendPayload).to)).toStrictEqual(["a@x.dev"]);
+    });
+
+    it("copies a template send's recipient lists and headers when called, so refilling them for the next message changes nothing", async () => {
+        expect.assertions(2);
+
+        const { sent, transport } = fakeTransport();
+        const enqueue = vi.fn<QueueLike["send"]>(async () => undefined);
+        const mailer = createMailer({ from: "noreply@x.test", queue: { send: enqueue }, transport });
+        let finish: () => void = () => undefined;
+        const rendered = new Promise<void>((resolve) => {
+            finish = resolve;
+        });
+        const template = {
+            render: async () => {
+                await rendered;
+
+                return { html: undefined, locale: "en", subject: "Hi", text: "Hi" };
+            },
+        };
+        const options = { bcc: ["c@x.dev"], cc: ["b@x.dev"], headers: { "X-Id": "1" }, template, to: ["a@x.dev"] };
+        const pending = [mailer.send(options), mailer.queue(options)];
+
+        options.to.splice(0, 1, "z@x.dev");
+        options.cc.splice(0, 1, "y@x.dev");
+        options.bcc.splice(0, 1, "w@x.dev");
+        options.headers["X-Id"] = "2";
+        finish();
+        await Promise.all(pending);
+
+        const original = { bcc: ["c@x.dev"], cc: ["b@x.dev"], headers: { "X-Id": "1" }, to: ["a@x.dev"] };
+
+        expect(sent[0]).toMatchObject(original);
+        expect(enqueue.mock.calls[0]?.[0]).toMatchObject(original);
+    });
+
     it("send() honors a per-call `from` override", async () => {
         expect.assertions(1);
 

@@ -141,6 +141,36 @@ describe("run-codegen", () => {
             expect(result.generated.dataModel).toContain("text: string;");
         });
 
+        it('hands the worker the tables an .rls("required") schema protects, and nothing without the mode', () => {
+            expect.assertions(2);
+
+            const schemaSource = (chain: string): string =>
+                `import { defineSchema, defineTable, v } from "@lunora/server";\n\nexport const schema = defineSchema({ docs: defineTable({ body: v.string() }), lobby: defineTable({ body: v.string() }).public() })${chain};\n\nexport default schema;\n`;
+
+            writeFileSync(join(workdir, "lunora", "schema.ts"), schemaSource(`.rls("required")`));
+
+            expect(runCodegen({ dryRun: true, projectRoot: workdir, wranglerQueueProducers: [] }).generated.app).toMatch(
+                /^ {12}rlsProtectedTables: \["docs"\],$/mu,
+            );
+
+            writeFileSync(join(workdir, "lunora", "schema.ts"), schemaSource(""));
+
+            expect(runCodegen({ dryRun: true, projectRoot: workdir, wranglerQueueProducers: [] }).generated.app).not.toContain("rlsProtectedTables");
+        });
+
+        it('reads .rls("required") off the export when the schema is bound to a local first', () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(workdir, "lunora", "schema.ts"),
+                `import { defineSchema, defineTable, v } from "@lunora/server";\n\nconst schema = defineSchema({ docs: defineTable({ body: v.string() }) });\n\nexport default schema.rls("required");\n`,
+            );
+
+            expect(runCodegen({ dryRun: true, projectRoot: workdir, wranglerQueueProducers: [] }).generated.app).toMatch(
+                /^ {12}rlsProtectedTables: \["docs"\],$/mu,
+            );
+        });
+
         it("pins voice sessions without an acknowledgement, and refuses DO-backed auth until acknowledged", () => {
             expect.assertions(3);
 

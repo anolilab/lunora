@@ -14,6 +14,7 @@ import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { resolveTargetOrError } from "../../util/deploy-target-resolve";
 import { detectPackageManager, execArgsFor } from "../../util/detect-package-manager";
+import effectiveEnvironment from "../../util/effective-environment";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { HealthFetch } from "../../util/health-probe";
 import { probeHealth } from "../../util/health-probe";
@@ -303,7 +304,7 @@ const execute: CommandHandler<VerifyOptions> = defineHandler<VerifyOptions, Veri
         apiSpec: parseApiSpec(options.apiSpec),
         lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
         cwd,
-        env: options.env,
+        env: effectiveEnvironment(options.env, cwd),
         format,
         healthUrl: options.healthUrl,
         logger,

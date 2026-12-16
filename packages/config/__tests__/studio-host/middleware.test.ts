@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -87,6 +87,8 @@ const capture = (): CapturedResponse => {
 
 describe(createStudioMiddleware, () => {
     afterEach(() => {
+        vi.unstubAllEnvs();
+
         for (const root of roots.splice(0)) {
             rmSync(root, { force: true, recursive: true });
         }
@@ -146,6 +148,69 @@ describe(createStudioMiddleware, () => {
 
         expect(first.body()).toContain("tokenA");
         expect(second.body()).toContain("tokenB");
+    });
+
+    it("reads the admin token from devVariablesDirectory and re-renders when that file changes", async () => {
+        expect.assertions(3);
+
+        const root = projectRoot();
+        const worker = join(root, "worker");
+
+        mkdirSync(worker);
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=rootToken\n");
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(worker, ".dev.vars"), "LUNORA_ADMIN_TOKEN=workerA\n");
+
+        const middleware = createStudioMiddleware({ devVariablesDirectory: worker, isNonLoopbackBind: false, projectRoot: root });
+        const first = capture();
+
+        middleware(request("/__lunora"), first.response, vi.fn<() => void>());
+        await first.ended;
+
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(worker, ".dev.vars"), "LUNORA_ADMIN_TOKEN=workerBB\n");
+
+        const second = capture();
+
+        middleware(request("/__lunora"), second.response, vi.fn<() => void>());
+        await second.ended;
+
+        expect(first.body()).toContain("workerA");
+        expect(first.body()).not.toContain("rootToken");
+        expect(second.body()).toContain("workerBB");
+    });
+
+    it("reads the admin token from the .dev.vars.<env> CLOUDFLARE_ENV selects, and re-renders when that file changes", async () => {
+        expect.assertions(3);
+
+        vi.stubEnv("CLOUDFLARE_ENV", "staging");
+        vi.stubEnv("LUNORA_ADMIN_TOKEN", "");
+
+        const root = projectRoot();
+
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=baseToken\n");
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(root, ".dev.vars.staging"), "LUNORA_ADMIN_TOKEN=stagingA\n");
+
+        const middleware = createStudioMiddleware({ isNonLoopbackBind: false, projectRoot: root });
+        const first = capture();
+
+        middleware(request("/__lunora"), first.response, vi.fn<() => void>());
+        await first.ended;
+
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(root, ".dev.vars.staging"), "LUNORA_ADMIN_TOKEN=stagingBB\n");
+
+        const second = capture();
+
+        middleware(request("/__lunora"), second.response, vi.fn<() => void>());
+        await second.ended;
+
+        expect(first.body()).toContain("stagingA");
+        expect(first.body()).not.toContain("baseToken");
+        expect(second.body()).toContain("stagingBB");
     });
 
     it("embeds the token current when the skill probe finishes, not when the render started", async () => {

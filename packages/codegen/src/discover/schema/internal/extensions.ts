@@ -5,7 +5,7 @@ import { diagnosticAt } from "../../../diagnostics";
 import type { TableIR, ValidatorIR, VectorIndexIR } from "../../../ir";
 import { resolvePackageExtension } from "../../../resolve-package-extension";
 import { findObjectProperty, propertyKeyName } from "../../ast";
-import { asMetric, getNumberProperty, getStringProperty, objectPropertyInitializer } from "./properties";
+import { asMetric, exportedSchemaChain, getNumberProperty, getStringProperty, objectPropertyInitializer } from "./properties";
 import type { SiteLocator } from "./sites";
 import { assertTableNameAllowed, parseTableBuilder, TABLE_NAME_IDENTIFIER_RE, tableMemberSource } from "./table-builder";
 
@@ -536,41 +536,15 @@ const mergeExtendCall = (extendCall: CallExpression, projectRoot: string | undef
 };
 
 /**
- * Walk the chained `.extend(arg)` calls wrapping a `defineSchema(...)` call
- * (innermost → outermost) and return the {@link CallExpression}s, in source
- * order. `defineSchema({...}).extend(a).extend(b)` yields `[a-call, b-call]`.
+ * The `.extend(arg)` calls of the schema the file exports, innermost first, in source order:
+ * `defineSchema({...}).extend(a).extend(b)` yields `[a-call, b-call]`. Followed through local
+ * `const` bindings as {@link exportedSchemaChain} does, so `const base = defineSchema(...); export
+ * default base.extend(a)` finds `a` too; any other builder link in between is stepped over.
  */
-const extendCallsOf = (defineSchemaCall: CallExpression): CallExpression[] => {
-    const calls: CallExpression[] = [];
-    let current: TsNode = defineSchemaCall;
-
-    // Each chained call is `CallExpression(PropertyAccessExpression(current, name))`.
-    // Collect the `.extend(...)` links; transparently step over any other chained
-    // builder method (e.g. `.rls("required")`) so a `defineSchema(...).rls(...)
-    // .extend(...)` ordering still finds its extensions instead of stopping at
-    // the first non-`extend` link.
-    for (;;) {
-        const parent = current.getParent();
-
-        if (!parent || !Node.isPropertyAccessExpression(parent)) {
-            break;
-        }
-
-        const callParent = parent.getParent();
-
-        if (!callParent || !Node.isCallExpression(callParent)) {
-            break;
-        }
-
-        if (parent.getName() === "extend") {
-            calls.push(callParent);
-        }
-
-        current = callParent;
-    }
-
-    return calls;
-};
+const extendCallsOf = (defineSchemaCall: CallExpression): CallExpression[] =>
+    exportedSchemaChain(defineSchemaCall)
+        .filter((link) => link.name === "extend")
+        .map((link) => link.call);
 
 /**
  * Merge every chained `.extend(...)` extension into `tables` (mutated in place)

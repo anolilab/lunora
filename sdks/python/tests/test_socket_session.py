@@ -9,6 +9,7 @@ real socket is covered in ``test_connect_and_run.py``.
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import sys
@@ -16,6 +17,7 @@ import threading
 import time
 import traceback
 import unittest
+import weakref
 from functools import partial
 from typing import Callable, Optional
 from urllib.parse import parse_qs, urlsplit
@@ -26,6 +28,7 @@ from lunora.client import (
     LunoraClient,
     SubscriptionError,
     build_connect_frame,
+    build_unsubscribe_frame,
     build_whisper_frame,
     build_whisper_subscribe_frame,
     build_whisper_unsubscribe_frame,
@@ -35,6 +38,8 @@ from tests._fixtures import load
 from tests._manifest import covers
 
 FRAMES = load("ws-frames.json")
+# Bounds every wait on another thread, so a regression fails the test instead of hanging the suite.
+WAIT = 5.0
 CLIENT_FRAMES = FRAMES["clientFrames"]
 # This port announces `pageDelta` (only), so every connect golden it emits carries the token.
 PAGE_DELTA = {"caps": ["pageDelta"]}
@@ -989,6 +994,454 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         replays = [frame for frame in written if frame["type"] == "subscribe"]
         self.assertEqual(replays[1], replays[0], "the next replay resumes from the same cursor")
 
+    def test_a_replay_that_raises_after_an_old_stream_frame_was_dropped_keeps_its_query_frozen(self):
+        written: list = []
+        armed = False
+        sub_id = None
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if armed and frame == build_whisper_unsubscribe_frame("cursors"):
+                # Dropped: the replay waits behind this leave.
+                client.handle_frame({"cursor": 7, "delta": ["older"], "id": sub_id, "type": "delta"})
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(frame["id"] for frame in written if frame["type"] == "subscribe")
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+
+        def settled_then_failing(frame: dict) -> bool:
+            if frame["type"] != "subscribe":
+                return False
+            # Answered by the old stream before the write fails: it must not move the cursor either.
+            client.handle_frame({"cursor": 9, "id": sub_id, "type": "settled"})
+            return True
+
+        self._raise_once(client, written, settled_then_failing)
+        del written[:]
+        armed = True
+
+        with self.assertRaises(OSError):
+            client.resend_subscriptions()
+        armed = False
+        client.handle_frame({"cursor": 10, "id": sub_id, "type": "settled"})
+        client.resend_subscriptions()
+
+        replays = [frame for frame in written if frame["type"] == "subscribe"]
+        self.assertNotIn("sinceSeq", replays[1]["query"], "the next replay asks for a snapshot, not a resume past the dropped change")
+
+    def test_a_queued_replay_that_raises_after_an_old_stream_frame_was_dropped_keeps_its_query_frozen(self):
+        written: list = []
+        armed = False
+        sub_id = None
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if armed and frame == build_whisper_unsubscribe_frame("cursors"):
+                client.resend_subscriptions()
+                # Dropped: the replay is queued behind this leave.
+                client.handle_frame({"cursor": 7, "delta": ["older"], "id": sub_id, "type": "delta"})
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(frame["id"] for frame in written if frame["type"] == "subscribe")
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+
+        def settled_then_failing(frame: dict) -> bool:
+            if frame["type"] != "subscribe":
+                return False
+            # Answered by the old stream before the write fails: it must not move the cursor either.
+            client.handle_frame({"cursor": 9, "id": sub_id, "type": "settled"})
+            return True
+
+        self._raise_once(client, written, settled_then_failing)
+        armed = True
+
+        client.whisper("typing", "hi")
+        armed = False
+        client.handle_frame({"cursor": 10, "id": sub_id, "type": "settled"})
+        deadline = client.next_subscription_retry_at()
+        del written[:]
+        client.retry_due_subscriptions(deadline)
+
+        replay = next(frame for frame in written if frame["type"] == "subscribe")
+        self.assertNotIn("sinceSeq", replay["query"], "the next replay asks for a snapshot, not a resume past the dropped change")
+
+    def test_a_replay_that_raises_after_an_old_stream_delta_applied_keeps_that_delta_with_its_cursor(self):
+        """A mutation's confirmation is checked against the cursor: rewound under the delta, it would keep the overlay."""
+        written: list = []
+        armed = False
+        sub_id = None
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if armed and frame == build_whisper_unsubscribe_frame("cursors"):
+                # Dropped: the replay waits behind this leave.
+                client.handle_frame({"cursor": 7, "delta": ["older"], "id": sub_id, "type": "delta"})
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(frame["id"] for frame in written if frame["type"] == "subscribe")
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+
+        def delta_then_failing(frame: dict) -> bool:
+            if frame["type"] != "subscribe":
+                return False
+            # Applied by the old stream before the write fails.
+            client.handle_frame({"cursor": 9, "delta": ["newer"], "id": sub_id, "type": "delta"})
+            return True
+
+        self._raise_once(client, written, delta_then_failing)
+        del written[:]
+        armed = True
+
+        with self.assertRaises(OSError):
+            client.resend_subscriptions()
+        armed = False
+        sub = client._subs[sub_id]
+        self.assertEqual((sub.server_base, sub.server_cursor), (["newer"], 9), "the applied delta keeps its cursor")
+        client.resend_subscriptions()
+
+        replays = [frame for frame in written if frame["type"] == "subscribe"]
+        self.assertNotIn("sinceSeq", replays[1]["query"], "the next replay asks for a snapshot")
+
+    def test_a_replay_that_raises_after_an_identity_change_does_not_resume_the_old_identity(self):
+        written: list = []
+        armed = False
+        sub_id = None
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if armed and frame == build_whisper_unsubscribe_frame("cursors"):
+                client.identity = "someone-else"
+                # The old stream, dropped while the replay waits behind this leave.
+                client.handle_frame({"cursor": 7, "delta": ["older"], "epoch": "e1", "id": sub_id, "type": "delta"})
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        client.identity = "someone"
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(frame["id"] for frame in written if frame["type"] == "subscribe")
+        client.handle_frame({"cursor": 5, "data": ["seed"], "epoch": "e1", "id": sub_id, "type": "data"})
+        self._raise_once(client, written, lambda frame: frame["type"] == "subscribe")
+        del written[:]
+        armed = True
+
+        with self.assertRaises(OSError):
+            client.resend_subscriptions()
+        armed = False
+        client.resend_subscriptions()
+
+        replay = [frame for frame in written if frame["type"] == "subscribe"][-1]
+        self.assertNotIn("sinceSeq", replay["query"], "the new identity's replay resumes from nothing")
+        self.assertNotIn("sinceEpoch", replay["query"])
+
+    def test_a_replay_that_raises_after_its_sender_replaced_the_socket_leaves_the_new_snapshot_alone(self):
+        """The replacement's snapshot already holds the change the frozen query lacked: no rollback past it."""
+
+        client = _client()
+        replacement_handler = []
+
+        def send(frame: dict) -> None:
+            if frame["type"] == "subscribe" and "sinceSeq" in frame["query"]:
+                replacement_handler.append(client.attach_socket(lambda _frame: None))
+                replacement_handler[0]({"cursor": 20, "data": ["new"], "id": frame["id"], "type": "data"})
+                raise OSError("subscribe failed")
+
+        client.attach_socket(send)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(iter(client._subs))
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+        sub = client._subs[sub_id]
+        sub.poisoned = True
+
+        with self.assertRaises(OSError):
+            client.resend_subscriptions()
+
+        self.assertEqual(sub.server_cursor, 20, "the replacement's cursor stands")
+        self.assertFalse(sub.poisoned, "and its snapshot is not frozen again")
+
+    def test_a_replay_that_raises_after_a_snapshot_reached_it_keeps_that_snapshot(self):
+        """The snapshot already holds the change the frozen query lacked: no rollback under it."""
+
+        client = _client()
+
+        def send(frame: dict) -> None:
+            if frame["type"] == "subscribe" and "sinceSeq" in frame["query"]:
+                client.handle_frame({"cursor": 20, "data": ["new"], "id": frame["id"], "type": "data"})
+                raise OSError("subscribe failed")
+
+        client.attach_socket(send)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(iter(client._subs))
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+        sub = client._subs[sub_id]
+        sub.poisoned = True
+
+        with self.assertRaises(OSError):
+            client.resend_subscriptions()
+
+        self.assertEqual(sub.server_cursor, 20, "the snapshot's cursor stands")
+        self.assertFalse(sub.poisoned, "and its snapshot is not frozen again")
+
+    def test_a_replay_that_raises_after_an_identity_change_resumes_from_nothing(self):
+        client = _client(identity="alice")
+
+        def send(frame: dict) -> None:
+            if frame["type"] == "subscribe" and "sinceSeq" in frame["query"]:
+                client.identity = "bob"
+                raise OSError("subscribe failed")
+
+        client.attach_socket(send)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(iter(client._subs))
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+        sub = client._subs[sub_id]
+        sub.poisoned = True
+
+        with self.assertRaises(OSError):
+            client.resend_subscriptions()
+
+        self.assertIsNone(sub.server_cursor, "the previous identity's position is not restored")
+        self.assertFalse(sub.poisoned, "nor its freeze")
+
+    def test_an_owed_flush_due_during_a_drain_keeps_its_deadline(self):
+        """A drain writes only what its own frames need; what it leaves owed is still due, not a window later."""
+
+        written: list = []
+        due: list = []
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if frame["type"] == "whisper" and not due:
+                # The leave ahead of this frame raised again, so it is owed, and its deadline comes due mid-drain.
+                due.append(client.next_subscription_retry_at())
+                client.retry_due_subscriptions(due[0])
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        client.whisper("typing", "hi")
+        del written[:]
+
+        client.retry_due_subscriptions(due[0])
+
+        self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors")], "the owed leave goes out at that deadline")
+
+    def test_a_join_cancelled_after_an_owed_leave_went_out_is_written_at_the_next_deadline(self):
+        """A listener added while the owed leave is written defers its join to that writer."""
+
+        written: list = []
+        cancel: list = [True]
+
+        def on_write(owner: LunoraClient, frame: dict) -> None:
+            if frame["type"] == "whisper_unsubscribe":
+                owner.whisper_subscribe("cursors", lambda _value: None)
+            if cancel and frame["type"] == "whisper_subscribe":
+                cancel.clear()
+                raise asyncio.CancelledError
+
+        client = self._owing_client(written, on_write=on_write)
+
+        with self.assertRaises(asyncio.CancelledError):
+            client.retry_due_subscriptions(client.next_subscription_retry_at())
+        client.retry_due_subscriptions(client.next_subscription_retry_at() or time.monotonic() + 3600)
+
+        join = build_whisper_subscribe_frame("cursors")
+        self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors"), join, join])
+        self.assertTrue(client.whisper("cursors", "hi"), "the room takes whispers again")
+
+    def test_a_recovery_join_that_raises_is_written_again_at_the_next_deadline(self):
+        written: list = []
+        failures: list = [asyncio.CancelledError, OSError]
+
+        def on_write(owner: LunoraClient, frame: dict) -> None:
+            if frame["type"] == "whisper_unsubscribe":
+                owner.whisper_subscribe("cursors", lambda _value: None)
+            if failures and frame["type"] == "whisper_subscribe":
+                raise failures.pop(0)("join failed")
+
+        client = self._owing_client(written, on_write=on_write)
+
+        with self.assertRaises(asyncio.CancelledError):
+            client.retry_due_subscriptions(client.next_subscription_retry_at())
+        # The recovery join raises a transport error: still owed, at the next deadline.
+        client.retry_due_subscriptions(client.next_subscription_retry_at())
+        client.retry_due_subscriptions(client.next_subscription_retry_at() or time.monotonic() + 3600)
+
+        join = build_whisper_subscribe_frame("cursors")
+        self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors"), join, join, join])
+        self.assertTrue(client.whisper("cursors", "hi"), "the room takes whispers again")
+
+    def _interrupt_inside_owed_flush(self, client: LunoraClient) -> None:
+        """Raise ``KeyboardInterrupt`` at the owed flush's first release after the one that claims it."""
+
+        lock = _ReleaseHookedLock()
+        client._lock = lock
+        claimed: list = []
+
+        def interrupt() -> None:
+            if client._owed_flush_claim is None:
+                return
+            claimed.append(None)
+            if len(claimed) == 2:
+                lock.after_release = None
+                raise KeyboardInterrupt
+
+        lock.after_release = interrupt
+        with self.assertRaises(KeyboardInterrupt):
+            client.retry_due_subscriptions(time.monotonic() + 3600)
+        lock.after_release = None
+
+    def test_an_interrupt_as_an_owed_unsubscribe_is_taken_for_writing_leaves_it_owed(self):
+        written: list = []
+        client = _client()
+        client.attach_socket(written.append)
+        gone = build_unsubscribe_frame("gone")
+        client._owed_unsubscribes["gone"] = gone
+        client._owed_flush_at = 100.0
+        del written[:]
+
+        self._interrupt_inside_owed_flush(client)
+        client.next_subscription_retry_at()
+        client.retry_due_subscriptions(time.monotonic() + 3600)
+
+        self.assertEqual(written, [gone], "the next flush writes the unsubscribe the interrupt cut off")
+
+    def test_an_interrupt_as_an_owed_leave_is_taken_for_writing_leaves_it_owed(self):
+        written: list = []
+        client = self._owing_client(written)
+        client.next_subscription_retry_at()
+
+        self._interrupt_inside_owed_flush(client)
+        client.next_subscription_retry_at()
+        client.retry_due_subscriptions(time.monotonic() + 3600)
+
+        self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors")], "the next flush writes the leave the interrupt cut off")
+
+    def test_debt_owed_while_a_retry_call_skips_a_drain_waits_its_own_window(self):
+        """A retry call that finds a drain under way leaves the owed deadline alone.
+
+        When the drain pays the old debt and owes a new frame meanwhile, the new one waits an ack window
+        of its own.
+        """
+
+        gone = build_unsubscribe_frame("gone")
+        leave = build_whisper_unsubscribe_frame("cursors")
+        entered = threading.Event()
+        go = threading.Event()
+
+        def send(frame: dict) -> None:
+            if frame == gone:
+                entered.set()
+                go.wait(WAIT)
+            if frame == leave:
+                raise OSError("leave failed")
+
+        client = _client()
+        client.attach_socket(send)
+        client._owed_unsubscribes["gone"] = gone
+        client._owed_whisper_leaves["cursors"] = None
+        due = time.monotonic()
+        client._owed_flush_at = due
+        lock = _ReleaseHookedLock()
+        client._lock = lock
+        # Writes the owed leave behind the owed unsubscribe, blocked in the transport on the latter.
+        drainer = threading.Thread(target=lambda: client.whisper("typing", "hi"), daemon=True)
+        drainer.start()
+        self.assertTrue(entered.wait(WAIT), "the drain is blocked writing the owed unsubscribe")
+        caller = threading.current_thread()
+        releases: list = []
+
+        def after_release() -> None:
+            if threading.current_thread() is not caller:
+                return
+            releases.append(None)
+            if len(releases) == 2:
+                # Past the retry call's look at the drain: the drain pays the old debt, and its leave
+                # raises, so the leave is owed anew.
+                go.set()
+                drainer.join(WAIT)
+
+        lock.after_release = after_release
+        try:
+            client.retry_due_subscriptions(due)
+        finally:
+            lock.after_release = None
+            go.set()
+            drainer.join(WAIT)
+        self.assertFalse(drainer.is_alive(), "the drain ends")
+
+        deadline = client.next_subscription_retry_at()
+        self.assertIsNotNone(deadline)
+        self.assertGreater(deadline, due, "the new debt does not inherit the deadline that came due")
+
+    def test_a_replay_that_raises_after_its_cleanup_dropped_a_frame_is_written_at_the_retry_deadline(self):
+        """Nothing else pumps the line on a socket that stays open: the failed replay's own deadline writes it."""
+
+        written: list = []
+        gone = build_unsubscribe_frame("gone")
+        raised = [False]
+        client = _client()
+        sub_id = None
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame == gone:
+                # Dropped: the replay waits behind this unsubscribe.
+                client.handle_frame({"cursor": 7, "delta": ["older"], "id": sub_id, "type": "delta"})
+            elif frame["type"] == "subscribe" and "sinceSeq" in frame["query"] and not raised[0]:
+                raised[0] = True
+                raise OSError("subscribe failed")
+
+        client.attach_socket(send)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(iter(client._subs))
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+        client._owed_unsubscribes["gone"] = gone
+
+        with self.assertRaises(OSError):
+            client.resend_subscriptions()
+        deadline = client.next_subscription_retry_at()
+        self.assertIsNotNone(deadline, "the failed replay has a retry deadline of its own")
+        del written[:]
+        client.retry_due_subscriptions(deadline)
+
+        self.assertEqual(
+            [frame["query"].get("sinceSeq") for frame in written if frame["type"] == "subscribe"],
+            [5],
+            "the replay goes out at its deadline, from before the dropped change",
+        )
+
+    def test_old_stream_frames_leave_a_replay_held_behind_an_owed_leave_alone(self):
+        written: list = []
+        seen: list = []
+        armed = False
+        sub_id = None
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if not armed:
+                return
+            if frame == build_whisper_unsubscribe_frame("cursors"):
+                # The replay waits behind this leave: none of the old stream's frames may move its base or cursor.
+                for old in (
+                    {"cursor": 7, "data": ["old"], "type": "data"},
+                    {"cursor": 8, "delta": ["older"], "type": "delta"},
+                    {"cursor": 9, "type": "resume"},
+                    {"cursor": 10, "type": "settled"},
+                ):
+                    client.handle_frame({**old, "id": sub_id})
+            elif frame["type"] == "subscribe":
+                # Answered before its write returns, so the hold is already lifted.
+                client.handle_frame({"cursor": 20, "data": ["new"], "id": sub_id, "type": "data"})
+
+        client = self._owing_client(written, leave_failures=2, on_write=on_write)
+        client.subscribe("messages:list", {}, seen.append)
+        sub_id = next(frame["id"] for frame in written if frame["type"] == "subscribe")
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+        del seen[:]
+        del written[:]
+        armed = True
+
+        client.resend_subscriptions()
+
+        self.assertEqual(seen, [["new"]], "only the replay's own answer is delivered")
+        replay = next(frame for frame in written if frame["type"] == "subscribe")
+        self.assertEqual(replay["query"]["sinceSeq"], 5, "the replay resumes from the cursor it was built with")
+        self.assertEqual(client._subs[sub_id].server_cursor, 20, "the replay's answer moved the cursor")
+
     def test_a_frame_for_a_resend_queued_behind_an_owed_leave_keeps_its_slot(self):
         written: list = []
         held: list = []
@@ -1064,6 +1517,210 @@ class TestSocketSessionBehaviour(unittest.TestCase):
         client.whisper("typing", "hi")
 
         self.assertEqual([frame["type"] for frame in written], ["whisper_unsubscribe", "whisper", "unsubscribe", "unsubscribe", "subscribe"])
+
+    def test_a_resend_queued_behind_an_owed_leave_stays_frozen_while_an_owed_unsubscribe_goes_ahead_of_it(self):
+        written: list = []
+        frozen: list = []
+
+        def on_write(client: LunoraClient, frame: dict) -> None:
+            if frame == build_whisper_unsubscribe_frame("cursors"):
+                client.resend_subscriptions()
+            elif frame == build_unsubscribe_frame("gone:2"):
+                frozen.append(next(iter(client._subs)) in client._unsent_replays)
+
+        client = self._owing_client(written, on_write=on_write)
+        for gone in ("gone:1", "gone:2"):
+            client._owed_unsubscribes[gone] = build_unsubscribe_frame(gone)
+        client.subscribe("messages:list", {}, lambda _value: None)
+
+        self.assertEqual(frozen, [True], "the old stream's frames cannot move the cursor of a replay not yet written")
+
+    def test_a_resend_written_behind_an_owed_unsubscribe_stays_frozen_until_it_goes_out(self):
+        frozen: list = []
+        client = _client()
+
+        def send(frame: dict) -> None:
+            if frame == build_unsubscribe_frame("gone"):
+                frozen.append(next(iter(client._subs)) in client._unsent_replays)
+
+        client.attach_socket(send)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        client._owed_unsubscribes["gone"] = build_unsubscribe_frame("gone")
+        client.resend_subscriptions()
+
+        self.assertEqual(frozen, [True])
+        self.assertEqual(client._unsent_replays, set(), "the freeze lifts once the replay is written")
+
+    def test_a_replay_behind_a_cancelled_owed_unsubscribe_is_written_and_answered_at_the_next_retry(self):
+        written: list = []
+        seen: list = []
+        cancel = [True]
+        client = _client()
+
+        def send(frame: dict) -> None:
+            if cancel[0] and frame == build_unsubscribe_frame("gone"):
+                cancel[0] = False
+                raise asyncio.CancelledError
+            written.append(frame)
+
+        client.attach_socket(send)
+        client.subscribe("messages:list", {}, seen.append)
+        sub_id = next(iter(client._subs))
+        client.handle_frame({"cursor": 5, "data": ["seed"], "id": sub_id, "type": "data"})
+        client._owed_unsubscribes["gone"] = build_unsubscribe_frame("gone")
+        del seen[:]
+        del written[:]
+
+        with self.assertRaises(asyncio.CancelledError):
+            client.resend_subscriptions()
+        # The idle flush pays the owed unsubscribe first, so the replay is written with no debt ahead.
+        client.next_subscription_retry_at()
+        client.retry_due_subscriptions(time.monotonic() + 3600)
+
+        self.assertEqual(written[0], build_unsubscribe_frame("gone"))
+        replays = [frame for frame in written if frame["type"] == "subscribe"]
+        self.assertEqual(len(replays), 1, "the replay goes out once the owed unsubscribe is paid")
+        self.assertEqual(replays[0]["query"]["sinceSeq"], 5, "it resumes from the cursor it was built with")
+        client.handle_frame({"cursor": 20, "data": ["new"], "id": sub_id, "type": "data"})
+        self.assertEqual(seen, [["new"]], "the replay's answer is applied")
+
+    def test_an_owed_unsubscribe_goes_out_at_its_retry_deadline_on_an_idle_socket(self):
+        written: list = []
+        client = _client()
+        client.attach_socket(written.append)
+        client._owed_unsubscribes["gone"] = build_unsubscribe_frame("gone")
+        del written[:]
+
+        deadline = client.next_subscription_retry_at()
+        self.assertIsNotNone(deadline, "an owed frame has a deadline")
+        client.retry_due_subscriptions(deadline - 0.001)
+        self.assertEqual(written, [], "not before it")
+        client.retry_due_subscriptions(deadline)
+
+        self.assertEqual(written, [build_unsubscribe_frame("gone")])
+        self.assertIsNone(client.next_subscription_retry_at(), "nothing is owed any more")
+
+    def test_an_owed_leave_that_raises_at_its_retry_deadline_is_tried_again_at_the_next(self):
+        written: list = []
+        client = self._owing_client(written, leave_failures=2)
+
+        first = client.next_subscription_retry_at()
+        client.retry_due_subscriptions(first)
+        self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors")], "the leave was tried")
+        second = client.next_subscription_retry_at()
+        self.assertIsNotNone(second, "it raised, so it is owed again")
+        self.assertGreater(second, first)
+        client.retry_due_subscriptions(second)
+
+        self.assertEqual(written, [build_whisper_unsubscribe_frame("cursors")] * 2)
+        self.assertIsNone(client.next_subscription_retry_at())
+
+    def test_a_retry_whose_owed_write_replaces_the_socket_writes_nothing_more_on_the_old_one(self):
+        old: list = []
+        new: list = []
+        client = _client()
+
+        def send(frame: dict) -> None:
+            old.append(frame)
+            if frame == build_unsubscribe_frame("gone"):
+                client.attach_socket(new.append)
+                client.resend_subscriptions()
+
+        client.attach_socket(send)
+        for index in range(5):
+            client.subscribe("messages:list", {"channel": f"c{index}"}, lambda _value: None)
+        client._pending_retries[next(iter(client._subs))] = 0.0
+        client._owed_unsubscribes["gone"] = build_unsubscribe_frame("gone")
+        client.next_subscription_retry_at()
+        del old[:]
+
+        client.retry_due_subscriptions(time.monotonic() + 3600)
+
+        self.assertEqual(old, [build_unsubscribe_frame("gone")], "neither the hinted retry nor the new socket's paced replays")
+        self.assertEqual(len([frame for frame in new if frame["type"] == "subscribe"]), 3, "the new socket keeps its own pacing")
+
+    def test_a_cancelled_owed_write_at_its_retry_deadline_keeps_the_due_query_retries(self):
+        client = _client()
+
+        def send(frame: dict) -> None:
+            if frame == build_unsubscribe_frame("gone"):
+                raise asyncio.CancelledError
+
+        client.attach_socket(send)
+        client.subscribe("messages:list", {}, lambda _value: None)
+        sub_id = next(iter(client._subs))
+        client._pending_retries[sub_id] = 0.0
+        client._owed_unsubscribes["gone"] = build_unsubscribe_frame("gone")
+        client.next_subscription_retry_at()
+
+        with self.assertRaises(asyncio.CancelledError):
+            client.retry_due_subscriptions(time.monotonic() + 3600)
+
+        self.assertIn(sub_id, client._pending_retries, "the retry still has a deadline on this socket")
+
+    def test_a_close_during_an_owed_write_at_its_retry_deadline_writes_nothing_more(self):
+        written: list = []
+        client = _client()
+
+        def send(frame: dict) -> None:
+            written.append(frame)
+            if frame == build_unsubscribe_frame("gone:1"):
+                client.close()
+
+        client.attach_socket(send)
+        for gone in ("gone:1", "gone:2"):
+            client._owed_unsubscribes[gone] = build_unsubscribe_frame(gone)
+        del written[:]
+
+        client.retry_due_subscriptions(client.next_subscription_retry_at())
+
+        self.assertEqual(written, [build_unsubscribe_frame("gone:1")])
+        self.assertIsNone(client.next_subscription_retry_at(), "a closed client arms no retry for its owed frames")
+
+    def test_an_owed_frame_paid_by_a_later_frame_takes_its_deadline_with_it(self):
+        written: list = []
+        client = _client()
+        client.attach_socket(written.append)
+        client._owed_unsubscribes["gone:1"] = build_unsubscribe_frame("gone:1")
+        armed = client.next_subscription_retry_at()
+        client.whisper("typing", "hi")
+        client._owed_unsubscribes["gone:2"] = build_unsubscribe_frame("gone:2")
+        del written[:]
+
+        client.retry_due_subscriptions(armed)
+
+        self.assertEqual(written, [], "a frame owed after the last one was paid waits a whole ack window")
+
+    def test_a_new_socket_does_not_inherit_the_old_ones_owed_frame_deadline(self):
+        written: list = []
+        client = _client()
+        client.attach_socket(lambda _frame: None)
+        client._owed_unsubscribes["gone"] = build_unsubscribe_frame("gone")
+        armed = client.next_subscription_retry_at()
+
+        client.attach_socket(written.append)
+        client._owed_unsubscribes["late"] = build_unsubscribe_frame("late")
+        del written[:]
+        client.retry_due_subscriptions(armed)
+
+        self.assertEqual(written, [], "a frame owed on the new socket waits a whole ack window")
+
+    def test_a_retired_socket_sender_is_not_kept_alive(self):
+        class _Sender:
+            def __call__(self, frame: dict) -> None:
+                pass
+
+        for name, retire in (("detach", LunoraClient.detach_socket), ("close", LunoraClient.close)):
+            with self.subTest(name):
+                client = _client()
+                sender = _Sender()
+                client.attach_socket(sender)
+                released = weakref.ref(sender)
+                del sender
+                retire(client)
+                gc.collect()
+
+                self.assertIsNone(released())
 
     def test_a_resend_queued_behind_an_owed_leave_keeps_its_slot_past_its_ack_deadline(self):
         written: list = []

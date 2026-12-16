@@ -39,6 +39,13 @@ AUTH_URL="http://localhost:5173"
 STORAGE_SECRET="replace-with-openssl-rand-hex-32"
 ```
 
+Wrangler reads `.dev.vars` beside the wrangler config the worker runs. If that
+config is in a subdirectory
+(`lunora({ cloudflare: { configPath: "worker/wrangler.jsonc" } })`, or
+`wranglerConfigPath` with your own Cloudflare plugin), keep `.dev.vars.example`
+there too: the Vite plugin scaffolds and fills `worker/.dev.vars`, and the
+studio reads its admin token from that file.
+
 ### Auto-scaffolding
 
 When you run `lunora dev` (or start Vite) without a `.dev.vars`,
@@ -50,17 +57,38 @@ stay as placeholders for you to fill in, and everything else is copied verbatim.
 but is missing keys the example lists (say, you recently enabled an addon), it
 offers to append just those. Non-interactive runs (CI) skip the prompt.
 
+With `CLOUDFLARE_ENV` set and a `.dev.vars.<env>` beside the config, the
+worker reads that file, and the studio reads its admin token from it alone.
+Lunora never writes to it: `lunora env push --env <env>` uploads every entry in
+it, so a value generated for local dev would replace the deployed secret. The
+dev server names the keys it lacks instead; add them yourself, with the values
+the deployed worker uses. `lunora env generate --set --env <env>` is for
+provisioning or rotating the deployed secrets, not for a local session: it
+mints a fresh value for every key the file lacks, and the next push replaces a
+secret the worker already holds with it. No secret is written to a file that is
+a link, one git tracks or does not ignore, or one in a repository git cannot
+answer for (say, git is not installed); the dev server says which file to
+protect instead. And when there is no `.dev.vars` but the worker reads its
+bindings from `.env` files (or the shell, for a key in `secrets.required` or
+one that overrides a `var` under a `secrets` block),
+Lunora does not create one, because a new `.dev.vars` would hide them. That
+includes the `.env.<env>` files of the other environments in the config that
+have no `.dev.vars.<env>` of their own.
+
 You can also manage keys by hand:
 
 ```bash
 lunora env set RESEND_API_KEY "re_..."   # write a single key
 lunora env list                          # show configured keys
-lunora env doctor                        # check .dev.vars against its example
+lunora doctor                            # check .dev.vars against its example
 ```
 
-`lunora env doctor` reports missing keys, still-unset placeholders, and stray
-extras, and exits non-zero when anything is actionable, so it works as a CI
-gate or a pre-`dev` sanity check.
+`lunora doctor` reports keys the example lists but the file lacks, still-unset
+placeholders, and stray extras, with the rest of the project preflight. Those are
+warnings, so it exits 0 until you pass `--strict`, which makes any warning exit 1:
+use `lunora doctor --strict` as a CI gate or a pre-`dev` sanity check, and
+`--env <name>` to check `.dev.vars.<name>`. A key that is empty on purpose, such as a
+rotation key, is not unfilled: see [Declaring your app's own secrets](#declaring-your-apps-own-secrets).
 
 ### Which file wins
 
@@ -123,6 +151,10 @@ Or push everything from your local `.dev.vars` at once:
 lunora env push --yes
 ```
 
+Wrangler follows `CLOUDFLARE_ENV` (in the environment, or in `.env` or `.env.local`), so `lunora deploy` (Cloudflare target), `env`, `preview`,
+`verify` and `doctor` do too: with no `--env`, they act on the environment it names, and an explicit `--env` wins. A Lunora command that read only the flag
+would check, and record minted secrets for, a different Worker than the one wrangler then deploys to.
+
 It skips development-only keys, such as the
 [dev payment provider](/docs/packages/payment/dev)'s signing secret: no deployed
 Worker reads them, so `lunora deploy` never requires them either.
@@ -149,6 +181,96 @@ request time (see [Security](/docs/concepts/security)).
     remote-secret gate in `lunora deploy`, and it is best-effort: it skips a first deploy, or a wrangler that is not logged in, because it cannot query
     either. Run `lunora env diff --env <name>` against the target to compare local and deployed secret names before shipping.
 </Callout>
+
+## Declaring your app's own secrets
+
+Lunora knows the secrets its own packages read (`AUTH_SECRET` for `@lunora/auth`,
+`LUNORA_ADMIN_TOKEN` for every app). A payment key, a webhook secret or a captcha
+secret that your code reads is yours to declare, in three places that each own one
+kind of fact:
+
+- **`secrets.required` in `wrangler.jsonc`** names a secret the Worker needs on its
+  target. `lunora deploy` refuses a target that lacks one, for the `--env` it
+  deploys. Wrangler does not inherit `secrets` into an `env.<name>` block, so an
+  environment is gated by its own list only: a top-level list does not cover
+  `--env production`, and an environment without a list is not gated.
+  `lunora env diff` lists a missing name under `required, missing on the target`,
+  and in its `--format json` result as `missingRequired`. `lunora env push` warns about a
+  required name `.dev.vars` does not carry. On a host with no secret store, such as
+  celld, the deploy only warns when a name is not among the deployed `vars`, since
+  the app may read it from a secret manager at runtime. Declaring the list also changes
+  local dev: `wrangler dev` then loads only the listed keys from `.dev.vars` (see [Which file wins](#which-file-wins)),
+  so list every secret the app reads, including the ones a package asks for such as `AUTH_SECRET`. Wrangler's schema
+  allows nothing but `required` under `secrets`.
+- **A comment above the key in `.dev.vars.example`** says more about a key:
+
+    ```bash
+    # lunora:optional
+    SOMETHING_PREVIOUS=
+
+    # lunora:generate
+    WEBHOOK_SECRET=replace-with-openssl-rand-hex-32
+    ```
+
+    `lunora:optional` means an empty value is intended. `lunora doctor` and
+    `doctor --fix` do not report it, `env push` uploads nothing for it, and the
+    deploy gate does not require it. A placeholder such as `changeme` on an optional
+    key is still reported. A name in the active `secrets.required` is never
+    optional, since wrangler refuses a deploy that lacks it: remove it from that
+    list if the target does not need it. `lunora:generate` means a random 32-byte hex is a valid
+    value: `lunora dev` fills it, and `env generate` and the deploy gate mint it as
+    they do `AUTH_SECRET`. Mark only a key your code accepts any random value for.
+
+    Lunora reads which env name your app passes to `@lunora/auth`. An app that passes
+    `secret: env.BETTER_AUTH_SECRET` or `baseURL: env.BETTER_AUTH_URL` is asked for
+    those keys instead of `AUTH_SECRET` and `AUTH_URL`, by the deploy gate, `env diff`,
+    `env generate` and the example file. Detection reads the `createAuth` call from the
+    syntax tree, so an aliased import (`createAuth as make`), `auth.createAuth(...)` on a
+    namespace import, `env["NAME"]`, a cast, and a `const` bound from `env` (including
+    `const { NAME } = env`) all resolve, as do options passed as an object literal, or a
+    local `const` object that is not exported and that nothing else writes to or passes
+    along, or a spread of one. It only trusts a
+    single, literal name that is a valid variable name (letters, digits and underscores, not
+    starting with a digit): two different names, a computed or defaulted value, options built
+    by a function call (a helper's return value is not followed), a later spread or computed
+    key that might override `secret`, a `createAuth` loaded or re-exported at run time,
+    shadowed by a local name or aliased (`const make = createAuth`), an `env` that is a local
+    object, a reassigned or defaulted parameter (a default on an enclosing destructuring
+    element counts), an `env` or a context whose `env` is written (`c.env = …`,
+    `env.NAME = …`, or handed to any `Object` or `Reflect` function that may change it, such as
+    `Object.assign`, `Object.freeze` or `Reflect.deleteProperty`; a read-only one such as
+    `Object.keys` is fine), also through a name bound to it, an `env` read off a
+    global other than the runtime's `process` or `env` (`env` from `cloudflare:workers` is the
+    runtime's under any name), a `this.env` unless the class extends
+    `DurableObject`, `WorkerEntrypoint` or `WorkflowEntrypoint` (from `cloudflare:workers` or the
+    global) without setting its own `env`, or where `this` is an ordinary function's or an object
+    literal's, or a `let`/`var`, or `AUTH_SECRET` still
+    mentioned in code or a string elsewhere keep the registry's key. Only files under
+    `lunora/` and `src/` are read, so a `createAuth` call elsewhere neither sets nor
+    vetoes a name. When it cannot tell, or the app does not need a package's
+    key at all, mark that key `lunora:optional` and the same commands leave it alone (take it out of
+    `secrets.required` first if it is listed there, since a name wrangler requires is never
+    optional); then list the key the app does read in `secrets.required`, so the gate still asks
+    for it.
+    A key marked both `optional` and `generate` is minted.
+
+    The marker is the whole comment line, names and commas only
+    (`# lunora:optional, generate`). Put an explanation on its own comment line: a
+    description comment may sit between the marker and the key, and a blank line ends
+    the marker.
+
+- **`env.optional` in `lunora.config.ts`** lists optional keys when you would rather
+  keep them out of the example file:
+
+    ```ts
+    export default { env: { optional: ["SOMETHING_PREVIOUS"] } };
+    ```
+
+    It must be an array of string literals. Codegen refuses any other value, and a
+    list it cannot read is warned about and treated as empty. The dev scaffolding
+    (`lunora dev`, the Vite and Rspack plugins) reads only the example file, so to
+    keep it from filling an optional key with a generated value, mark that key in
+    `.dev.vars.example` too.
 
 ## Accessing `env` inside your app
 
@@ -184,5 +306,5 @@ bindings themselves.
 - `.dev.vars` is gitignored. Commit `.dev.vars.example` (placeholders only).
 - Production secrets go through `wrangler secret put` (encrypted), **not** into
   `wrangler.jsonc`'s `vars` (plain text, committed).
-- Run `lunora env doctor` in CI to catch a checked-in placeholder or a missing
+- Run `lunora doctor --strict` in CI to catch a checked-in placeholder or a missing
   key before it ships.

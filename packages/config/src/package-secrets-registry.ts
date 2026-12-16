@@ -363,7 +363,7 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
  * secret-LOOKING key nothing here declares (`OPENAI_API_KEY`, a project's own
  * `*_CLIENT_SECRET`) is provider-issued as far as Lunora knows: minting for it
  * writes a value the provider rejects at runtime and hides the gap from
- * `lunora env doctor`, whose job is to report it as unfilled.
+ * `lunora doctor`, whose job is to report it as unfilled.
  */
 const MINTABLE_SECRET_KEYS: ReadonlySet<string> = new Set([
     ...EXTRA_MINTABLE_SECRET_KEYS,
@@ -384,24 +384,62 @@ const DEVELOPMENT_ONLY_SECRET_KEYS: ReadonlySet<string> = (() => {
 })();
 
 /**
+ * A source that renames a registry key: the app reads `package`'s secret `from` under the env name `to` (it passes
+ * `secret: env.BETTER_AUTH_SECRET`, not the registry's `AUTH_SECRET`). The package's source stays; this one swaps the name in
+ * what {@link secretsForPackages} lists and {@link mintableSecretKeysFor} may mint, so every command that resolves a project's
+ * secrets from its sources follows the app's own name with no further change.
+ */
+const renameSource = (source: string, from: string, to: string): string => `${source}#${from}=${to}`;
+
+const RENAME_SOURCE = /^[^#]+#(?<from>[A-Z0-9_]+)=(?<to>\w+)$/u;
+
+/** The `from` → `to` renames the sources carry. */
+const renamesOf = (packageNames: ReadonlyArray<string>): ReadonlyMap<string, string> =>
+    new Map(
+        packageNames.flatMap((name) => {
+            const { from, to } = RENAME_SOURCE.exec(name)?.groups ?? {};
+
+            return from === undefined || to === undefined ? [] : [[from, to] as const];
+        }),
+    );
+
+/**
  * The keys a project may mint, given its secret sources. The relay key is withheld only from a project that just constructs
  * `EventLogDOClient`: that worker must take its host's value, so a fresh one would only be refused. Every other project mints it,
  * including one with no relay source at all, where a generated value is never read and so does no harm.
  */
 const mintableSecretKeysFor = (packageNames: ReadonlyArray<string>): ReadonlySet<string> => {
     const clientOnly = packageNames.includes(RELAY_CLIENT_SOURCE) && !packageNames.some((name) => RELAY_HOST_SOURCES.has(name));
+    const keys = new Set(clientOnly ? MINTABLE_SECRET_KEYS : [...MINTABLE_SECRET_KEYS, SHARD_RELAY_SECRET_KEY]);
+    // A name an active package declares as provider-issued stays unminted when another key is renamed to it: minting would write
+    // random bytes into a value its provider issues.
+    const providerIssued = new Set(
+        [...CORE_SECRETS, ...packageNames.flatMap((name) => PACKAGE_SECRETS_REGISTRY[name] ?? [])]
+            .map((entry) => entry.key)
+            .filter((key) => !MINTABLE_SECRET_KEYS.has(key)),
+    );
 
-    return clientOnly ? MINTABLE_SECRET_KEYS : new Set([...MINTABLE_SECRET_KEYS, SHARD_RELAY_SECRET_KEY]);
+    // A renamed key is minted under its new name, and the old one is no longer the app's to mint.
+    for (const [from, to] of renamesOf(packageNames)) {
+        if (keys.delete(from) && !providerIssued.has(to)) {
+            keys.add(to);
+        }
+    }
+
+    return keys;
 };
 
 const secretsForPackages = (packageNames: ReadonlyArray<string>): SecretEntry[] => {
+    const renames = renamesOf(packageNames);
     const result: SecretEntry[] = [];
 
     for (const name of packageNames) {
-        for (const entry of PACKAGE_SECRETS_REGISTRY[name] ?? []) {
+        for (const declared of PACKAGE_SECRETS_REGISTRY[name] ?? []) {
+            const key = renames.get(declared.key) ?? declared.key;
+
             // Two sources can declare one key (a host with both the registry and the log): list it once.
-            if (!result.some((existing) => existing.key === entry.key)) {
-                result.push(entry);
+            if (!result.some((existing) => existing.key === key)) {
+                result.push(key === declared.key ? declared : { ...declared, key });
             }
         }
     }
@@ -416,6 +454,7 @@ export {
     MINTABLE_SECRET_KEYS,
     mintableSecretKeysFor,
     PACKAGE_SECRETS_REGISTRY,
+    renameSource,
     secretsForPackages,
     SHARD_RELAY_HOST_PLACEHOLDER,
     SHARD_RELAY_SECRET_KEY,

@@ -93,4 +93,24 @@ describe("resolveAdminToken", () => {
         // than no token, and this one is a production credential.
         expect(resolveAdminToken(root)).toBeUndefined();
     });
+
+    it("reads only the .dev.vars.<env> CLOUDFLARE_ENV selects, never the base file's token in its place", () => {
+        expect.assertions(2);
+
+        vi.stubEnv("LUNORA_ADMIN_TOKEN", "");
+        vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+        const root = mkdtempSync(join(tmpdir(), "lunora-admin-token-named-"));
+
+        writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=base\n");
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(root, ".dev.vars.staging"), "LUNORA_ADMIN_TOKEN=staging\n");
+
+        expect(resolveAdminToken(root)).toBe("staging");
+
+        // The worker reads the named file alone, so a named file without a token leaves the studio at its login gate.
+        writeFileSync(join(root, ".dev.vars.staging"), 'AUTH_SECRET="x"\n');
+
+        expect(resolveAdminToken(root)).toBeUndefined();
+    });
 });

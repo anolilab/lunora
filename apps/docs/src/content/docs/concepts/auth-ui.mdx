@@ -108,6 +108,24 @@ as `<AuthUIProvider>` does; the cards read their strings once, in `setup()`.
 `"de_DE"` and `"de-DE"` are equivalent. Messages that better-auth sends from the server,
 such as a rejected password, are shown as the server sends them and are not translated.
 
+The mail these screens trigger (verification, reset, magic link, one-time code) is written in
+the language of the request's `Accept-Language` header, which the browser sets, not in
+`locale`. When your app picks the language itself, send it with the auth client's requests, so
+the mail matches the screens: in `lunora/auth-ui/client.ts`, add one line to the existing
+`fetchOptions.onRequest` hook and keep the CAPTCHA header loop and the rest of the client's options:
+
+```ts
+fetchOptions: {
+    onRequest: (context: { headers: Headers }) => {
+        for (const [key, value] of Object.entries(captchaHeaders())) {
+            context.headers.set(key, value);
+        }
+
+        context.headers.set("accept-language", currentLocale());
+    },
+},
+```
+
 `onSessionChange` matters more than it looks. A same-origin cookie sign-in
 changes no token, so `useAuth` has nothing to react to. Wire this to whatever
 re-resolves your identity and the rest of the app follows the sign-in.
@@ -342,14 +360,31 @@ fields on `ProfileCard` / `OrganizationSettingsCard` remain the way to set one.
 for the mail these flows send: verify address, reset password, magic link,
 one-time code, organization invitation, and the security notices after a change.
 They are rendered by your Worker through
-`@lunora/mail`, so they are the same mail whichever frontend framework you use:
+`@lunora/mail`, so they are the same mail whichever frontend framework you use.
+
+They are localized like the screens: English and German are built in, and
+`createStyledAuthEmails` returns them as templates that render in a given
+locale, falling back `de-AT` → `de` → English per string:
 
 ```tsx
-import { renderEmail } from "@lunora/mail";
-import { ResetPasswordEmail } from "./emails";
+import { negotiateLocale } from "@lunora/mail";
+import { createStyledAuthEmails } from "./emails";
 
-const { html, text } = await renderEmail(<ResetPasswordEmail url={url} />);
+const emails = createStyledAuthEmails({ product: "Acme" });
+const locale = negotiateLocale(request.headers.get("accept-language"), emails.resetPassword.locales);
+const { html, subject, text } = await emails.resetPassword.render({ url }, { locale });
 ```
+
+`localizations` adds a language or rewords a string, as the provider's prop does.
+The strings live in `@lunora/mail`, whose plain-text `createAuthEmails()` the
+base `auth` item already uses, so swapping one call for the other styles the
+verification and reset mail. The `auth-magic-link` and `auth-otp` items build their
+own template in `lunora/auth/magic-link.ts` and `lunora/auth/otp.ts`; make the same
+swap there (`const { magicLink: email } = createStyledAuthEmails({ product: "Acme" })`)
+to style those too. The swap needs callbacks that already forward the rendered
+`subject`, `html` and `text`; an app scaffolded before localized mail sends a
+fixed subject and text body, so re-run `lunora registry add` for those items
+first and merge any `.new` file it writes beside one you edited.
 
 They are a separate item rather than part of the screens because they pull in
 `react` + `@react-email/render` server-side, which an app happy with the base

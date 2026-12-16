@@ -34,7 +34,8 @@ In order, stopping at the first failure:
    compatibility date. R2 buckets are not auto-written (the bucket name is
    yours to choose); you get a warning instead.
 5. **Read-only checks** — blocks on a D1 `database_id` still set to
-   `<replace-with-d1-create-id>`, on a loopback URL (`localhost`, `127.x`,
+   `<replace-with-d1-create-id>` (unless `LUNORA_D1_ID_<BINDING>` supplies it, see
+   Common pitfalls), on a loopback URL (`localhost`, `127.x`,
    `::1`) in `vars`, on a missing container Dockerfile, or on no Docker engine
    when a container builds locally.
 6. **Validate `wrangler.jsonc`** — the `SHARD` binding to `ShardDO` (or
@@ -125,7 +126,7 @@ lunora preview delete 123             # Worker + every resource on its record
 `lunora cloud eject` writes an Alchemy 2 program generated from `wrangler.jsonc`
 (`wranglerToAlchemy`, `@lunora/config/cloudflare`), but only for a managed deployment; a
 self-hosted project generates it with the script on the docs page. Install the versions its header
-names (`alchemy` and `@alchemy.run/cloudflare` at `2.0.0-beta.88`, `effect@4.2.0`); it
+names (`alchemy` and `@alchemy.run/cloudflare` at `2.0.0-beta.88`, `effect@4.2.1`); it
 has been typechecked against them, not deployed. It runs none of the steps above: run
 `lunora prepare` first and build the framework client yourself. For an app with a
 client, the program also declares the Worker, so `alchemy deploy` deploys it too. To keep
@@ -139,7 +140,8 @@ It does not deploy or bind sibling Workers (`services`). It reads the top level 
 stage (it adopts production's resources by name). It does not create Vectorize metadata
 indexes (`lunora doctor` lists the commands) or run `lunora deploy --migrate`'s SQL and
 data migrations.
-Read its `unsupported` list. See the docs page "Deploying with Alchemy".
+Read its `unsupported` list. The docs page "Deploying with Alchemy" (`/docs/concepts/deploying-with-alchemy`) covers the
+resources-only shape, the D1 id handoff, and the full-deploy limits; read it before generating a program.
 
 ## Preflight
 
@@ -187,7 +189,7 @@ must be exported by the worker entry or wrangler rejects the deploy.
 Lunora writes the bindings but cannot create the remote resources:
 
 ```bash
-wrangler d1 create my-app              # paste the returned database_id into wrangler.jsonc
+wrangler d1 create my-app              # then LUNORA_D1_ID_DB=<returned id> lunora deploy, or paste it into wrangler.jsonc
 wrangler r2 bucket create my-app-uploads
 ```
 
@@ -211,6 +213,35 @@ wrangler secret put RESEND_API_KEY --env production   # set a prod-only value by
 `deploy` never requires either. If production needs
 different values than dev (it usually does for provider keys), set those with
 `wrangler secret put` instead.
+
+Declare the secrets your own code reads so the gate and `env diff` know them:
+
+```jsonc
+// wrangler.jsonc
+{ "secrets": { "required": ["STRIPE_SECRET_KEY", "WEBHOOK_SECRET"] } }
+```
+
+`lunora deploy` refuses a target that lacks a `secrets.required` name of the `--env` it deploys, and
+`lunora env diff` lists it as `required, missing on the target`. Wrangler does not inherit `secrets` into an
+`env.<name>` block, so each environment you deploy needs its own list. Once the list exists, `wrangler dev` loads only the listed keys from `.dev.vars`, so list every secret the app reads, including the ones Lunora derives from its packages (`AUTH_SECRET`): `lunora prepare` warns about a missing one. Wrangler allows nothing but `required`
+under `secrets`, so the rest is declared in `.dev.vars.example`, with a comment above the key:
+
+```bash
+# Rotation key, empty by design.
+# lunora:optional
+SOMETHING_PREVIOUS=
+
+# Any random 32-byte hex is a valid value.
+# lunora:generate
+WEBHOOK_SECRET=replace-with-openssl-rand-hex-32
+```
+
+`lunora:optional` means `lunora doctor` and the gate do not call an empty value unfilled. It also drops a package's key your app does not need. When the app passes `secret: env.BETTER_AUTH_SECRET` to `@lunora/auth`, Lunora asks for that key instead of `AUTH_SECRET` without any marker. That detection reads the `createAuth` call from the syntax tree, so an aliased import, `auth.createAuth(...)`, `env["NAME"]` and a `const` bound from `env` all resolve; only files under `lunora/` and `src/` are read. It backs off whenever it cannot be sure (a computed or defaulted value, two names, a name that is not a plain variable name, options built by a call or spread it cannot read (a helper's return value, a `const` options object that is exported or that something else writes to), a `createAuth` loaded or re-exported at run time, shadowed or aliased by a local name, a local object, `let`, an `env` imported from anywhere but `cloudflare:workers` or reassigned, an `env` or a context whose `env` is written (assigned, or handed to an `Object` or `Reflect` function that may change it), an `env` read off a global other than the runtime's `process` or `env`, a `this.env` outside a class that extends `DurableObject`, `WorkerEntrypoint` or `WorkflowEntrypoint` without its own `env`, or `AUTH_SECRET` mentioned in code or a string anywhere in the source): then the gate asks for `AUTH_SECRET`, so mark `AUTH_SECRET` `lunora:optional` (and take it out of `secrets.required` if it is listed there: a name wrangler requires is never optional) and list the key the app reads in `secrets.required`. `lunora:generate`
+means `lunora dev`, `env generate` and the deploy may mint a value. The marker is the whole comment line, names
+and commas only: put an explanation on its own comment line.
+
+`env: { optional: ["SOMETHING_PREVIOUS"] }` in `lunora.config.ts` is the same as `# lunora:optional`. A value
+that is a placeholder (`changeme`) still counts as unfilled on an optional key.
 
 ## Schema-drift gate
 
@@ -279,7 +310,10 @@ Rolling back code does not roll back data migrations or D1 DDL.
 
 1. **Placeholder `database_id`.** Reconcile writes
    `<replace-with-d1-create-id>`; deploy refuses it. Run `wrangler d1 create`
-   and paste the id.
+   and paste the id, or set `LUNORA_D1_ID_<BINDING>` (`DB` → `LUNORA_D1_ID_DB`) to
+   the id when another tool (Alchemy, Terraform) created the database: `lunora
+deploy` and `lunora prepare` write it into the config, and the supplied id wins
+   over a different one already there. Not used by `lunora preview` or celld.
 2. **DO class not exported.** Export `ShardDO` (and any generated container /
    workflow class) from the worker entry; `lunora doctor` names the gap.
 3. **Secrets only in `.dev.vars`.** They never reach production. Push or

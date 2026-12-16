@@ -62,9 +62,14 @@ describe("devVariablesPlugin", () => {
 
     beforeEach(() => {
         dir = mkdtempSync(join(tmpdir(), "lunora-vite-devvars-"));
+        // The wrangler flags that decide which local files the worker reads, at their defaults whatever the shell exports.
+        vi.stubEnv("CLOUDFLARE_ENV", "");
+        vi.stubEnv("CLOUDFLARE_INCLUDE_PROCESS_ENV", undefined);
+        vi.stubEnv("CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV", undefined);
     });
 
     afterEach(() => {
+        vi.unstubAllEnvs();
         vi.restoreAllMocks();
         rmSync(dir, { force: true, recursive: true });
     });
@@ -127,6 +132,50 @@ describe("devVariablesPlugin", () => {
         expect(content).toContain("BETTER_AUTH_SECRET=");
     });
 
+    it("scaffolds, fills and marks the .dev.vars beside a worker config in a subdirectory, where wrangler reads it", async () => {
+        expect.assertions(6);
+
+        const worker = join(dir, "worker");
+
+        mkdirSync(worker);
+        writeFileSync(join(worker, "wrangler.jsonc"), JSON.stringify({ name: "app" }), "utf8");
+        writeFileSync(join(worker, ".dev.vars"), "BETTER_AUTH_SECRET=\n", "utf8");
+        // The scaffold reads the example beside the worker's config too: offered (and, without a TTY, declined) from there.
+        writeFileSync(join(worker, ".dev.vars.example"), 'AUTH_URL="http://localhost:5173"\n', "utf8");
+
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+        await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: () => join(worker, "wrangler.jsonc") }));
+
+        const content = readFileSync(join(worker, ".dev.vars"), "utf8");
+
+        expect(content).toMatch(/BETTER_AUTH_SECRET="[a-f0-9]{64}"/u);
+        expect(content).toMatch(/LUNORA_ADMIN_TOKEN="[a-f0-9]{64}"/u);
+        expect(content).toMatch(/WORKER_ENV="development"/u);
+        // Nothing reads a `.dev.vars` in the root for this worker, so none is created there.
+        expect(existsSync(join(dir, ".dev.vars"))).toBe(false);
+        expect(info.mock.calls.some(([line]) => String(line).includes(`dev secret(s) in ${join("worker", ".dev.vars")}`))).toBe(true);
+        expect(info.mock.calls.some(([line]) => String(line).includes(`add AUTH_URL to ${join("worker", ".dev.vars")}`))).toBe(true);
+    });
+
+    it("does not create a .dev.vars beside a worker config whose bindings come from a .env there", async () => {
+        expect.assertions(2);
+
+        const worker = join(dir, "worker");
+
+        mkdirSync(worker);
+        writeFileSync(join(worker, "wrangler.jsonc"), JSON.stringify({ name: "app" }), "utf8");
+        writeFileSync(join(worker, ".env"), "API_URL=http://localhost:8787\n", "utf8");
+
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+
+        await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: () => join(worker, "wrangler.jsonc") }));
+
+        // Wrangler reads .env only while there is no .dev.vars, so creating one would drop API_URL from the worker.
+        expect(existsSync(join(worker, ".dev.vars"))).toBe(false);
+        expect(info.mock.calls.some(([line]) => String(line).includes(`did not create ${join("worker", ".dev.vars")}`))).toBe(true);
+    });
+
     it("marks the dev worker's environment in .dev.vars, the one channel every host reads", async () => {
         expect.assertions(2);
 
@@ -161,7 +210,7 @@ describe("devVariablesPlugin", () => {
             writeTwoConfigs();
             vi.spyOn(console, "info").mockImplementation(() => {});
 
-            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(dir, "wrangler.custom.jsonc") }));
+            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: () => join(dir, "wrangler.custom.jsonc") }));
 
             expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toMatch(/WORKER_ENV="development"/u);
         });
@@ -175,7 +224,7 @@ describe("devVariablesPlugin", () => {
             writeFileSync(join(dir, ".dev.vars"), "AUTH_SECRET=\n", "utf8");
             vi.spyOn(console, "info").mockImplementation(() => {});
 
-            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(dir, "apps", "web", "wrangler.jsonc") }));
+            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: () => join(dir, "apps", "web", "wrangler.jsonc") }));
 
             expect(readFileSync(join(dir, "apps", "web", ".dev.vars"), "utf8")).toMatch(/WORKER_ENV="development"/u);
             expect(readFileSync(join(dir, ".dev.vars"), "utf8")).not.toContain("WORKER_ENV");
@@ -218,7 +267,7 @@ describe("devVariablesPlugin", () => {
             writeFileSync(join(dir, ".dev.vars"), "AUTH_SECRET=\n", "utf8");
             vi.spyOn(console, "info").mockImplementation(() => {});
 
-            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(dir, "wrangler.custom.jsonc") }));
+            await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: () => join(dir, "wrangler.custom.jsonc") }));
 
             expect(readFileSync(join(dir, ".dev.vars"), "utf8")).toMatch(/WORKER_ENV="development"/u);
         });
@@ -450,7 +499,7 @@ export const env = Object.defineProperty((value: unknown) => value, Symbol.for("
         writeEnvContract(["API_URL"]);
         writeFileSync(join(dir, "wrangler.dev.jsonc"), `{ "name": "stale-dev" }`, "utf8");
 
-        await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: join(dir, "wrangler.custom.jsonc") }));
+        await runHooks(devVariablesPlugin(RESOLVED(dir), { configPath: () => join(dir, "wrangler.custom.jsonc") }));
 
         const [options] = vi.mocked(checkDevEnv).mock.lastCall ?? [];
 

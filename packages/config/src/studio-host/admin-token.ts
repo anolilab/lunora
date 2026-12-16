@@ -2,6 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { parseDevVariableEntries } from "../dev-variables-format";
+import { activeWranglerEnvironment, devVariablesFileName } from "../local-worker-env";
 
 /**
  * Parse a single `KEY=value` (optionally quoted) out of a `.dev.vars` body,
@@ -28,13 +29,17 @@ export const parseDevVariable = (contents: string, key: string): string | undefi
  * bearer into every `/__lunora` document served on the developer's machine.
  * When the two disagree we say so once and keep using `.dev.vars`.
  *
- * Returns `undefined` when `.dev.vars` carries no token (the studio then prompts).
+ * Under a wrangler environment (`CLOUDFLARE_ENV`) the worker reads `.dev.vars.<env>` instead when it exists, and only
+ * that file: its token is the one used, never the base file's.
+ *
+ * Returns `undefined` when that file carries no token (the studio then prompts).
  */
-export const resolveAdminToken = (root: string): string | undefined => {
+export const resolveAdminToken = (root: string, environment: string | undefined = activeWranglerEnvironment()): string | undefined => {
+    const file = devVariablesFileName(root, environment);
     let fromDevVariables: string | undefined;
 
     try {
-        fromDevVariables = parseDevVariable(readFileSync(join(root, ".dev.vars"), "utf8"), "LUNORA_ADMIN_TOKEN");
+        fromDevVariables = file === undefined ? undefined : parseDevVariable(readFileSync(join(root, file), "utf8"), "LUNORA_ADMIN_TOKEN");
     } catch {
         fromDevVariables = undefined;
     }
@@ -46,7 +51,7 @@ export const resolveAdminToken = (root: string): string | undefined => {
         // session (the document is built once and cached), so this is one line.
         // eslint-disable-next-line no-console -- dev-host notice; the studio hosts have no shared logger at this seam.
         console.warn(
-            "[lunora] LUNORA_ADMIN_TOKEN is exported in this shell but differs from .dev.vars — the local worker only verifies the .dev.vars token, so the studio uses that one.",
+            `[lunora] LUNORA_ADMIN_TOKEN is exported in this shell but differs from ${String(file)} — the local worker only verifies that file's token, so the studio uses that one.`,
         );
     }
 
@@ -54,16 +59,23 @@ export const resolveAdminToken = (root: string): string | undefined => {
 };
 
 /**
- * A cheap change stamp for the project's `.dev.vars` (`"0"` when absent), so a
+ * A cheap change stamp for the dev-vars file {@link resolveAdminToken} reads (`"0"` when absent), so a
  * host that caches the Studio document can re-render it when the admin token is
- * edited mid-session instead of embedding the one read at startup.
+ * edited mid-session instead of embedding the one read at startup. The file name is part of it: creating
+ * `.dev.vars.<env>` switches which file holds the token.
  */
-export const devVariablesStamp = (root: string): string => {
+export const devVariablesStamp = (root: string, environment: string | undefined = activeWranglerEnvironment()): string => {
+    const file = devVariablesFileName(root, environment);
+
+    if (file === undefined) {
+        return "0";
+    }
+
     try {
-        const stats = statSync(join(root, ".dev.vars"));
+        const stats = statSync(join(root, file));
 
         // ctime, not mtime: `touch` and `cp -p` can set mtime back, but nothing can set ctime.
-        return `${String(stats.ctimeMs)}:${String(stats.size)}`;
+        return `${file}:${String(stats.ctimeMs)}:${String(stats.size)}`;
     } catch {
         return "0";
     }

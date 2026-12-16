@@ -19,6 +19,16 @@ describe(mergeWranglerEnvironment, () => {
         expect(mergeWranglerEnvironment(wrangler, "staging").error).toMatch(/names no environment declared/u);
     });
 
+    it("reports a selected environment block that is not an object, instead of throwing", () => {
+        expect.assertions(2);
+
+        const wrangler = { containers: [{ image: "./Dockerfile" }], env: { staging: null }, main: "src/worker.ts" } as unknown as WranglerConfig;
+        const { error, merged } = mergeWranglerEnvironment(wrangler, "staging");
+
+        expect(error).toBe("env.staging in wrangler.jsonc must be an object");
+        expect(merged).toBe(wrangler);
+    });
+
     it("does not read an inherited Object property as a declared environment", () => {
         expect.assertions(1);
 

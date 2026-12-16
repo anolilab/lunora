@@ -42,7 +42,7 @@ describe("lunora info --bindings", () => {
         rmSync(workdir, { force: true, recursive: true });
     });
 
-    it("lists what the Worker needs without running anything", () => {
+    it("lists what the Worker needs without running anything", async () => {
         expect.assertions(3);
 
         // The point of the command: the manifest is a pure function of the
@@ -55,7 +55,7 @@ describe("lunora info --bindings", () => {
         });
 
         const { lines, logger } = recordingLogger();
-        const { code } = runInfoCommand({ bindings: true, cwd: workdir, logger });
+        const { code } = await runInfoCommand({ bindings: true, cwd: workdir, logger });
         const output = lines.join("\n");
 
         expect(code).toBe(0);
@@ -63,7 +63,7 @@ describe("lunora info --bindings", () => {
         expect(output).toContain("0 9 * * *");
     });
 
-    it("names vars without ever printing their values", () => {
+    it("names vars without ever printing their values", async () => {
         expect.assertions(2);
 
         // This is what lets the same document be written into a working tree
@@ -72,7 +72,7 @@ describe("lunora info --bindings", () => {
 
         const { lines, logger } = recordingLogger();
 
-        runInfoCommand({ bindings: true, cwd: workdir, logger });
+        await runInfoCommand({ bindings: true, cwd: workdir, logger });
 
         const output = lines.join("\n");
 
@@ -80,7 +80,7 @@ describe("lunora info --bindings", () => {
         expect(output).not.toContain("hunter2");
     });
 
-    it("hands the machine-readable manifest back as the --format json payload", () => {
+    it("hands the machine-readable manifest back as the --format json payload", async () => {
         expect.assertions(3);
 
         writeWrangler({ kv_namespaces: [{ binding: "CACHE", id: "abc123" }] });
@@ -96,7 +96,7 @@ describe("lunora info --bindings", () => {
         let result: InfoCommandResult | undefined;
 
         try {
-            result = runInfoCommand({ bindings: true, cwd: workdir, format: "json", logger });
+            result = await runInfoCommand({ bindings: true, cwd: workdir, format: "json", logger });
         } finally {
             spy.mockRestore();
         }
@@ -110,21 +110,68 @@ describe("lunora info --bindings", () => {
         expect(manifest?.bindings[0]?.binding).toBe("CACHE");
     });
 
-    it("writes the manifest to a file with --out", () => {
+    it("pins the whole document an infrastructure program reads, secrets included", async () => {
+        expect.assertions(3);
+
+        // The shape is a contract: this is the document `build --emit-bindings` and `lunora dev` write too. A key added or
+        // renamed here must be a decision, which is what a strict comparison of the whole file makes it.
+        writeWrangler({
+            compatibility_flags: ["nodejs_compat"],
+            d1_databases: [{ binding: "DB", database_id: "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e", database_name: "app-db" }],
+            r2_buckets: [{ binding: "FILES", bucket_name: "uploads" }],
+            // `STRIPE_KEY` is supplied as a var, so the deploy gate does not ask for it as a secret and neither does the manifest.
+            secrets: { required: ["WEBHOOK_SIGNING_KEY", "STRIPE_KEY", "ANOTHER_KEY"] },
+            triggers: { crons: ["0 9 * * *"] },
+            vars: { PUBLIC_URL: "https://example.test", STRIPE_KEY: "set-in-config" },
+        });
+        // A secret only the local file mentions is not in the manifest: CI has no such file, so the document would differ by machine.
+        writeFileSync(join(workdir, ".dev.vars"), "ONLY_LOCAL_SECRET=abc\n", "utf8");
+
+        const destination = join(workdir, "reqs.json");
+        const { logger } = recordingLogger();
+
+        const { code } = await runInfoCommand({ bindings: true, cwd: workdir, logger, out: destination });
+
+        expect(code).toBe(0);
+
+        const written = JSON.parse(readFileSync(destination, "utf8")) as unknown;
+        const { data: viaJson } = await runInfoCommand({ bindings: true, cwd: workdir, format: "json", logger });
+
+        expect(written).toStrictEqual({
+            bindings: [
+                { binding: "DB", resource: "app-db", resourceId: "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e", type: "d1" },
+                { binding: "FILES", resource: "uploads", type: "r2" },
+            ],
+            compatibilityDate: "2026-01-01",
+            compatibilityFlags: ["nodejs_compat"],
+            crons: ["0 9 * * *"],
+            malformed: [],
+            name: "app",
+            // The core's own secret and the config's: the set the deploy gate asks for, minus what `vars` supplies, sorted.
+            secrets: ["ANOTHER_KEY", "LUNORA_ADMIN_TOKEN", "WEBHOOK_SIGNING_KEY"],
+            unknown: [],
+            vars: ["PUBLIC_URL", "STRIPE_KEY"],
+            version: 1,
+        });
+        // One derivation: the stdout document and the file cannot disagree.
+        expect(viaJson).toStrictEqual(written);
+    });
+
+    it("writes the manifest to a file with --out", async () => {
         expect.assertions(2);
 
         writeWrangler({ d1_databases: [{ binding: "DB", database_name: "app" }] });
 
         const destination = join(workdir, "nested", "reqs.json");
         const { logger } = recordingLogger();
-        const { code } = runInfoCommand({ bindings: true, cwd: workdir, logger, out: destination });
+        const { code } = await runInfoCommand({ bindings: true, cwd: workdir, logger, out: destination });
         const manifest = JSON.parse(readFileSync(destination, "utf8")) as { bindings: { binding: string }[] };
 
         expect(code).toBe(0);
         expect(manifest.bindings.map((binding) => binding.binding)).toStrictEqual(["DB"]);
     });
 
-    it("rejects --out without --bindings instead of silently ignoring it", () => {
+    it("rejects --out without --bindings instead of silently ignoring it", async () => {
         expect.assertions(2);
 
         // `--out` only means anything for the manifest; accepting it on the full
@@ -132,20 +179,20 @@ describe("lunora info --bindings", () => {
         writeWrangler({});
 
         const { errors, logger } = recordingLogger();
-        const { code } = runInfoCommand({ cwd: workdir, logger, out: join(workdir, "x.json") });
+        const { code } = await runInfoCommand({ cwd: workdir, logger, out: join(workdir, "x.json") });
 
         // A flag that does not apply to this invocation is a usage error.
         expect(code).toBe(EXIT_CODE.USAGE);
         expect(errors.join(" ")).toContain("--bindings");
     });
 
-    it("fails rather than reporting a project with no wrangler config needs nothing", () => {
+    it("fails rather than reporting a project with no wrangler config needs nothing", async () => {
         expect.assertions(2);
 
         // "No bindings" and "I could not tell" must not look the same: a
         // deployer acts on the first by provisioning nothing.
         const { errors, logger } = recordingLogger();
-        const { code } = runInfoCommand({ bindings: true, cwd: workdir, logger });
+        const { code } = await runInfoCommand({ bindings: true, cwd: workdir, logger });
 
         expect(code).toBe(EXIT_CODE.USAGE);
         expect(errors.join(" ")).toContain("no readable wrangler config");

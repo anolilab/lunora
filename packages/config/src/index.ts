@@ -15,6 +15,8 @@ export {
 } from "./agent-rules";
 export type { MarkedApiSpec } from "./api-spec-marker";
 export { clearApiSpecMarker, readApiSpecMarker, writeApiSpecMarker } from "./api-spec-marker";
+export type { AppSecretDeclarations } from "./app-secrets";
+export { isUnfilledValue, readAppSecretDeclarations } from "./app-secrets";
 export { MissingBuildOutputError } from "./build-output-error";
 export { default as canonicalPath } from "./canonical-path";
 export type { CelldToolchainProbe, CelldToolchainProbeOptions } from "./celld/celld-toolchain";
@@ -110,8 +112,8 @@ export {
     targetRunsOwnDevServer,
 } from "./driver-registry";
 export { default as ensureGitignoreEntries } from "./ensure-gitignore";
-export type { GitIgnoreStatus } from "./git-check-ignore";
-export { gitCheckIgnore } from "./git-check-ignore";
+export type { GitIgnoreStatus, GitSecretFileStatus } from "./git-check-ignore";
+export { gitCheckIgnore, gitSecretFileStatus } from "./git-check-ignore";
 export type { ExportedClasses, InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredWorkflow } from "./infer-bindings";
 export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings } from "./infer-bindings";
 export type { LinkedProject } from "./linked-project";

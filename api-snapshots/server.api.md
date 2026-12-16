@@ -657,6 +657,16 @@ interface ExplainAccessInput<Context = unknown> {
 }
 ```
 
+### `ExplainProcedureAccessInput` (type)
+
+```ts
+type ExplainProcedureAccessInput = Omit<ExplainAccessInput, "policies" | "roles"> & {
+    restore?: boolean;
+    rlsProtectedTables?: ReadonlyArray<string>;
+    rlsRequired?: boolean;
+};
+```
+
 ### `ExposeConfig` (interface)
 
 ```ts
@@ -1410,7 +1420,7 @@ type LiveTopics = Readonly<Record<string, LiveTopicDeclaration>>;
 type LockComponent = ComponentWithExtension<{
     [LOCK_BARE_TABLE]: ReturnType<typeof defineTable>;
 }, typeof LOCK_KEY> & {
-    run: <T>(context: LockContext, key: string, work: () => Promise<T>, options?: LockRunOptions) => Promise<LockRunResult<T>>;
+    run: <T>(context: LockContext, key: string, work: (lease: LockLease) => Promise<T>, options?: LockRunOptions) => Promise<LockRunResult<T>>;
 };
 ```
 
@@ -1428,7 +1438,21 @@ interface LockContext {
 interface LockDatabase {
     delete: <T extends string>(table: T, id: Id<T>) => Promise<void>;
     insert: (table: string, document: Record<string, unknown>) => Promise<unknown>;
+    patchIf: <T extends string>(table: T, id: Id<T>, args: {
+        patch: Record<string, unknown>;
+        where: Record<string, unknown>;
+    }) => Promise<{
+        applied: boolean;
+    }>;
     query: (table: string) => LockQuery;
+}
+```
+
+### `LockLease` (interface)
+
+```ts
+interface LockLease {
+    extend: (ttlMs?: number) => Promise<boolean>;
 }
 ```
 
@@ -2041,6 +2065,20 @@ interface PresenceMember {
 }
 ```
 
+### `ProcedureAccessExplanation` (interface)
+
+```ts
+interface ProcedureAccessExplanation {
+    readonly allowed: boolean;
+    readonly decision: "allow" | "deny" | "filter";
+    readonly filter?: WhereInput;
+    readonly reason: string;
+    readonly steps: ReadonlyArray<AccessExplanation & {
+        readonly step: number;
+    }>;
+}
+```
+
 ### `ProtectPublicOptions` (interface)
 
 ```ts
@@ -2481,11 +2519,31 @@ interface RlsOptions {
 }
 ```
 
+### `RlsProcedure` (type)
+
+```ts
+type RlsProcedure = object & {
+    readonly rls?: {
+        readonly explain?: (input: ExplainProcedureAccessInput) => ProcedureAccessExplanation;
+        readonly tags: ReadonlyArray<RlsStep>;
+    };
+};
+```
+
 ### `RlsReadRegistry` (interface)
 
 ```ts
 interface RlsReadRegistry {
     readonly byTable: ReadonlyMap<string, ReadonlyArray<ScopedReadPolicies>>;
+}
+```
+
+### `RlsStep` (interface)
+
+```ts
+interface RlsStep {
+    readonly policies: ReadonlyArray<Policy>;
+    readonly roles: ReadonlyArray<Role>;
 }
 ```
 
@@ -4097,6 +4155,12 @@ const documentHistoryExtension: SchemaExtension<{
 
 ```ts
 const explainAccess: <Context = unknown>(input: ExplainAccessInput<Context>) => AccessExplanation;
+```
+
+### `explainProcedureAccess` (const)
+
+```ts
+const explainProcedureAccess: (procedure: RlsProcedure, input: ExplainProcedureAccessInput) => ProcedureAccessExplanation;
 ```
 
 ### `flushDeferredDeletes` (const)

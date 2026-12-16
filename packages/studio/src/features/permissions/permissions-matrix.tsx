@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 
+import { sanitizeNamespace } from "../../../../../shared/dispatch-namespace";
 import ErrorAlert from "../../components/error-alert";
 import { LiveError } from "../../components/live-status";
 import { Badge } from "../../components/ui/badge";
@@ -29,12 +30,13 @@ interface CellState {
 
 /**
  * The key the function registry is actually dispatched on: `<file>:<function>`
- * (e.g. `documents:list`). Policy metadata reports the two halves separately, and
+ * (e.g. `documents:list`), the file part as codegen keys it (`billing/invoices` →
+ * `billing_invoices`). Policy metadata reports the two halves separately, and
  * the bare export name is NOT a path — sending it resolves to no function at all.
  * A policy with no `file` falls back to the bare name rather than emitting a
  * leading colon.
  */
-const functionPathOf = (policy: RlsPolicyMetadata): string => (policy.file === "" ? policy.procedure : `${policy.file}:${policy.procedure}`);
+const functionPathOf = (policy: RlsPolicyMetadata): string => (policy.file === "" ? policy.procedure : `${sanitizeNamespace(policy.file)}:${policy.procedure}`);
 
 /** Per-table coverage: the four operation cells, masked columns, and an "uncovered" advisory flag. */
 interface TableRowState {
@@ -110,6 +112,9 @@ const buildRows = (policies: RlsPolicyMetadata[], maskColumns: MaskColumnMetadat
 };
 
 interface PermissionsMatrixProps {
+    /** Seed the explainer with a covered cell's procedure, table and operation. Omitted ⇒ no explain links. */
+    readonly onExplain?: (table: string, operation: RlsOperation, functionPath: string) => void;
+
     /**
      * Invoked when an operator clicks a covered cell's "Probe this" affordance,
      * prefilled with the cell's table + operation + the covering procedure's
@@ -132,7 +137,7 @@ interface PermissionsMatrixProps {
  * closure that is never serialized, so this surfaces only the shape of the
  * configuration for auditing.
  */
-export const PermissionsMatrix = ({ onProbe }: PermissionsMatrixProps = {}): ReactElement => {
+export const PermissionsMatrix = ({ onExplain, onProbe }: PermissionsMatrixProps = {}): ReactElement => {
     const t = useT();
 
     // Live policy channel: each codegen-triggered push refreshes the grid's
@@ -228,6 +233,22 @@ export const PermissionsMatrix = ({ onProbe }: PermissionsMatrixProps = {}): Rea
                                                             variant="ghost"
                                                         >
                                                             {t("Probe this")}
+                                                        </Button>
+                                                    )}
+                                                    {onExplain !== undefined && (
+                                                        <Button
+                                                            // The visible text starts it, so a voice command naming the text still finds it.
+                                                            aria-label={t("Explain this: {operation} on {table}", { operation, table: row.table })}
+                                                            className="justify-start px-0 text-[11px]"
+                                                            data-testid={`pm-explain-${row.table}-${operation}`}
+                                                            onClick={() => {
+                                                                onExplain(row.table, operation, cell.path ?? "");
+                                                            }}
+                                                            size="xs"
+                                                            type="button"
+                                                            variant="ghost"
+                                                        >
+                                                            {t("Explain this")}
                                                         </Button>
                                                     )}
                                                 </span>

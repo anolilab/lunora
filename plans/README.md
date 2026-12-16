@@ -36,7 +36,6 @@ When a plan ships: delete its file and remove its row here in the same change.
 | ------------------------------------------------------ | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [532](./532-privacy-status-and-c15t-consent.md)        | `@lunora/privacy`: close the open status items; read consent from c15t | WS A, B, C, I done (privacy PR); c15t WS D–H TODO, needs §9 decisions                                                                                                   |
 | [552](./552-post-release-install-smoke.md)             | Install the published packages after a release                         | PLAN ONLY: needs npm and a release to verify                                                                                                                            |
-| [554](./554-file-level-eslint-disables.md)             | Move file-level `eslint-disable` blocks into the lint config           | Disables removed from `packages/*/src` (#1615–#1626); the guard against new ones is PR #1648                                                                            |
 | [530](./530-vite-startup-ts-morph-graph.md)            | Keep ts-morph out of the Vite and cloudflare config-load graph         | BLOCKED: owner picks lazy codegen (~130 files) or async `lunora()` (public API change)                                                                                  |
 | [466](./466-local-replica-client-wiring.md)            | Wire `@lunora/replica` into every client                               | decisions D1–D6 open; Phase 0 first                                                                                                                                     |
 | [467](./467-client-split-remaining-clusters.md)        | Finish splitting `lunora-client.ts`                                    | replay engine, frame handlers, admin surface; decisions D1–D3                                                                                                           |
@@ -63,6 +62,7 @@ landed the plan; a follow-up commit that completed it is listed after the first.
 
 | Plan | Title                                                                       | Commit               |
 | ---- | --------------------------------------------------------------------------- | -------------------- |
+| 554  | Move file-level `eslint-disable` blocks out of `packages/*/src`             | #1615–#1626, #1648   |
 | 609  | A row delta names its table only when the query read exactly one            | #1595                |
 | 555  | Reconcile versions pinned differently across pnpm catalogs                  | #1590                |
 | 553  | Measure, then stop rebuilding the production build cold per CI job          | #1591                |
@@ -89,10 +89,10 @@ command per step, STOP conditions), not `TEMPLATE.md`.
 
 | Plan                                                          | Title                                                                   | Priority | Effort | Status                                                                                                                                                                                                                                                                                             |
 | ------------------------------------------------------------- | ----------------------------------------------------------------------- | -------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [618](./618-lint-enforce-export-and-disable-rules.md)         | ESLint enforces the export-shape and eslint-disable conventions         | P3       | M      | PARTIAL: the export conversions landed (#1539); the guard script is PR #1648; rule enforcement in ESLint waits on an owner decision, see the plan file                                                                                                                                             |
+| [618](./618-lint-enforce-export-and-disable-rules.md)         | ESLint enforces the export-shape and eslint-disable conventions         | P3       | M      | PARTIAL: the export conversions landed (#1539) and the guard script merged (#1648); rule enforcement in ESLint waits on an owner decision, see the plan file                                                                                                                                       |
 | [628](./628-workflow-rest-create-instance-params.md)          | Workflows REST client `params` encoding                                 | P2       | S      | NOT CHANGED: Cloudflare's API reference documents `params` as a JSON-encoded string (current code), wrangler 4.156.2 sends a JSON value. Needs one live `createInstance` call to settle                                                                                                            |
 | [655](./655-admin-import-export-app-auth-tables-root-only.md) | App-declared auth tables are root-only on export and import             | P2       | S      | NOT REPRODUCED: tables from `authTables(...)` are not in the worker's table list and already move only through the root-gated auth section. Unverified lead left open: a named token's `/apply` of `globalChanges` for a non-`.global()` table (the D1 writer's `insert` has no `.global()` check) |
-| [665](./665-review-follow-up-decided-designs.md)              | Review follow-up: decided designs for the open items on PRs #1634–#1662 | P1       | L      | Merged on PRs #1634–#1662, except the guard item on PR #1648. Not confirmed on `alpha`: the enqueue-time cursor of #1654 (it needed a client option)                                                                                                                                               |
+| [665](./665-review-follow-up-decided-designs.md)              | Review follow-up: decided designs for the open items on PRs #1634–#1662 | P1       | L      | Merged on PRs #1634–#1662 and #1648. Not confirmed on `alpha`: the enqueue-time cursor of #1654 (it needed a client option)                                                                                                                                                                        |
 
 Found and awaiting an owner decision (no plan yet):
 
@@ -137,17 +137,12 @@ below. 552 is plan-only: it cannot be verified without npm and a release.
 
 Findings are numbered as in [`audit-2026-11-11-findings.md`](./audit-2026-11-11-findings.md); issue #1527 tracks the non-security rows. Rows whose pull request merged are removed with their plan files.
 
-| Plan | Finding                                                                 | PR          | State                                                    |
-| ---- | ----------------------------------------------------------------------- | ----------- | -------------------------------------------------------- |
-| 549  | 14                                                                      | #1537       | merged; plan file deleted                                |
-| 552  | 15                                                                      | —           | plan only                                                |
-| 553  | 16                                                                      | #1591       | merged; plan file deleted                                |
-| 554  | 17                                                                      | #1615–#1626 | disables removed; the guard against new ones is PR #1648 |
-| 555  | 19                                                                      | #1590       | merged; plan file deleted                                |
-| 592  | 54                                                                      | —           | rejected: an empty allowlist allows nothing at runtime   |
-| 594  | 56                                                                      | —           | rejected: the type system already refuses the pattern    |
-| 606  | investigate: alert-policy pagination                                    | —           | rejected: the Cloudflare list endpoint is not paginated  |
-| 609  | found during the audit: row deltas carry the first table the query read | #1595       | merged; plan file deleted                                |
+| Plan | Finding                              | PR  | State                                                   |
+| ---- | ------------------------------------ | --- | ------------------------------------------------------- |
+| 552  | 15                                   | —   | plan only                                               |
+| 592  | 54                                   | —   | rejected: an empty allowlist allows nothing at runtime  |
+| 594  | 56                                   | —   | rejected: the type system already refuses the pattern   |
+| 606  | investigate: alert-policy pagination | —   | rejected: the Cloudflare list endpoint is not paginated |
 
 ## Audit 2026-10-19 — still open after PR #1272
 
@@ -182,9 +177,6 @@ Recorded with numbers so a later audit does not re-report them.
 - Rate-limit DB `idCache`: built per call in `dbRateLimit`, so it does not grow across requests.
 - D1 statement cache: already a bounded LRU.
 - Pipeline `hashRow` and mask `hash` stringify: not on request paths.
-
-Review PRs from this round, not yet merged: #1220 (history snapshot size cap), #1221 (reconcile
-customer memo), #1222 (top-k fan-out selection), #1224 (CLI lazy modules, config light path).
 
 ## Reference designs
 

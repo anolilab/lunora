@@ -7,7 +7,7 @@
     "requires": [],
     "deps": {
         "@lunora/auth": "workspace:*",
-        "@lunora/mail": "workspace:*",
+        "@lunora/mail": "workspace:^1.0.0-alpha.145",
         "@lunora/server": "workspace:*"
     },
     "bindings": [
