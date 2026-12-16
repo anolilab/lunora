@@ -250,6 +250,11 @@ class ConcreteCountingShard extends ShardDO {
     /** `counter:hang` bookkeeping: handler entries, and how many of them ran to completion. */
     public hangStats = { finished: 0, released: false, runs: 0 };
 
+    /** What `fence:send` and `fence:close` did, in order. */
+    public readonly fenceEvents: string[] = [];
+
+    private fenceClosed = false;
+
     private migrated = false;
 
     /** Resolver for the in-flight `counter:park` dispatch, fired by `counter:release`. */
@@ -342,6 +347,36 @@ class ConcreteCountingShard extends ShardDO {
             this.flushRequestLog();
 
             return readRequestLog(this.sql as Parameters<typeof readRequestLog>[0]);
+        }
+
+        // Checks the local fence, then awaits I/O the way a `.global()` write does, then writes locally.
+        if (functionPath === "fence:send") {
+            return this.runInTransaction(async () => {
+                if (this.fenceClosed) {
+                    this.fenceEvents.push("send:refused");
+
+                    return { events: [...this.fenceEvents] };
+                }
+
+                this.fenceEvents.push("send:checked");
+
+                await new Promise<void>((resolve) => {
+                    setTimeout(resolve, 10);
+                });
+
+                this.fenceEvents.push("send:written");
+
+                return { events: [...this.fenceEvents] };
+            });
+        }
+
+        if (functionPath === "fence:close") {
+            return this.runInTransaction(() => {
+                this.fenceClosed = true;
+                this.fenceEvents.push("close");
+
+                return { events: [...this.fenceEvents] };
+            });
         }
 
         return this.runInTransaction(() => {

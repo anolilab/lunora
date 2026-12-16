@@ -594,6 +594,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "Diagnosing a persistent conflict",
             "Atomicity across shards",
             ".global() tables",
+            "Fence a write against global state",
         ],
         id: "concepts/occ",
         summary: "Why mutations in one shard are serialized rather than retried, where optimistic-concurrency conflicts still arise, and what atomicity…",
