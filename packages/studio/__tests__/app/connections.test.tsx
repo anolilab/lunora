@@ -369,6 +369,23 @@ describe("studio connections", () => {
         expect(stored()).not.toContain("injected");
     });
 
+    it("refuses a host's list that names two deployments alike", () => {
+        expect.assertions(1);
+
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        expect(() =>
+            render(
+                <StudioApp
+                    connections={[
+                        { baseUrl: "/production", name: "app" },
+                        { baseUrl: "/staging", name: "app" },
+                    ]}
+                />,
+            ),
+        ).toThrow('two connections are named "app"');
+    });
+
     it("switches between a host's fixed connections without a token in the page", async () => {
         expect.hasAssertions();
 

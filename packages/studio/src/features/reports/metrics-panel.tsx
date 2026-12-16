@@ -60,11 +60,12 @@ const resolveTab = (hasQueryStats: boolean, activeTab: MetricsTab): MetricsTab =
  * old shard's series for a frame.
  */
 const useShardMetrics = (queryShardKey: string): AdminQueryResult<ShardMetrics> & { history: ReadonlyArray<number> } => {
+    const shardScope = useShardScope();
+
     // One-shot read + always-on live subscription for the committed shard. Each
     // server push folds in like a refresh; `liveError` holds a rejection message
     // (e.g. missing admin token) so the panel can say why it stopped updating. The
     // one-shot read remains the source of truth.
-    const shardScope = useShardScope();
     const query = useAdminQuery<ShardMetrics>(ADMIN_FUNCTIONS.getMetrics, {}, { live: true, shardKey: queryShardKey });
     const { data } = query;
     const [series, setSeries] = useState<{ points: ReadonlyArray<number>; shard: null | string }>({ points: [], shard: null });

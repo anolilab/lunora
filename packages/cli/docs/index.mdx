@@ -2180,7 +2180,7 @@ exporting or importing the auth section, and most auth admin writes. Each needs 
 lunora admin-token create ci-deploy --expires-days 90   # prints lnat.ci-deploy.<secret> once
 lunora admin-token list                                 # created / last used / expiry, never the secret
 lunora admin-token revoke ci-deploy                     # refused everywhere within 30 seconds
-lunora admin-token rotate ci-deploy --output ci.token   # creates ci-deploy-2; ci-deploy stops in an hour
+lunora admin-token rotate ci-deploy --output ~/ci.token # creates ci-deploy-2; ci-deploy stops in an hour
 lunora admin-token create ci-migrate --scope migrations # may run additive SQL migrations
 ```
 
@@ -2192,7 +2192,8 @@ The secret is shown only at creation; the store keeps its SHA-256 digest.
 `--output <file>`, on `create` and `rotate`, writes the token to a new file that
 only you can read (mode `0600`) and keeps it out of the terminal and out of
 `--format json`, which reports the path instead. An existing file is refused
-before a token is created. If the write fails, the command revokes the new token,
+before a token is created. Pick a path outside the repository, so the token cannot
+be committed. If the write fails, the command revokes the new token,
 or names the `revoke` command to run when that fails too.
 
 If the worker's answer to a create is lost or unreadable, the token may exist

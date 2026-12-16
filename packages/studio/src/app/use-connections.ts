@@ -1,3 +1,4 @@
+import { LunoraError } from "@lunora/errors";
 import { useState } from "react";
 
 import type { Connection, StudioConnection } from "../lib/connections";
@@ -52,6 +53,14 @@ interface UseConnectionsOptions {
 /** The connections the page itself brings. Never written to storage, whatever the operator does with the others. */
 const hostConnections = ({ adminToken, baseUrl, connections }: UseConnectionsOptions): Connection[] => {
     if (connections !== undefined) {
+        const names = connections.map(({ name }) => name);
+        const repeated = names.find((name, index) => names.indexOf(name) !== index);
+
+        // The header tells deployments apart by name alone, so two that share one could be taken for each other.
+        if (repeated !== undefined) {
+            throw new LunoraError("BAD_REQUEST", `studio: two connections are named "${repeated}"`);
+        }
+
         return connections.map((connection) => makeConnection({ name: connection.name, source: "host", url: hostUrl(connection.baseUrl) }));
     }
 
