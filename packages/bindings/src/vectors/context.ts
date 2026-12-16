@@ -476,7 +476,15 @@ const createRowVectors = (lunora: LunoraVectors, options?: Pick<CreateContextVec
             return;
         }
 
-        const records = await lunora.getByIds(indexName, ids);
+        // A row id that reads as a stored id names a vector in the current form, maybe another row's.
+        const { fromStored } = await storedIdsFor(indexName, namespace);
+        const bare = ids.filter((id) => fromStored(id) === undefined);
+
+        if (bare.length === 0) {
+            return;
+        }
+
+        const records = await lunora.getByIds(indexName, bare);
         const owned = records.filter((record) => record.namespace === undefined || record.namespace === namespace).map((record) => record.id);
 
         if (owned.length > 0) {

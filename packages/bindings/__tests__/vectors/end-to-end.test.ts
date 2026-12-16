@@ -298,6 +298,26 @@ describe("createVectorSyncHook: cross-shard namespace isolation (codegen write p
         await expect(shard("workspace:acme").getByIds("docs", ["workspace%3Aacme#0"])).resolves.toMatchObject([{ namespace: "workspace:acme" }]);
     });
 
+    it("keeps a row's vector when another row's id is that vector's stored id", async () => {
+        expect.assertions(2);
+
+        const lunora = createVectors({ indexes: { docs: createStatefulVectorizeIndex() } });
+        const schema: SchemaLike = { tables: { docs: { vectorIndexes: [{ embed, field: "body", name: "docs" }] } }, vectorIndexes: {} };
+        const scope = { namespace: "shard-a", shardedIndexNames: ["docs"] };
+        const rows = createRowVectors(lunora, scope);
+        const hook = createVectorSyncHook({ namespace: "shard-a", schema, vectors: rows });
+        const { toStored } = await createStoredIds(["docs"])("docs", "shard-a");
+
+        await hook({ doc: { body: "hello" }, id: "x", op: "insert", table: "docs" });
+        await hook({ doc: { body: "hello" }, id: toStored("x") as string, op: "insert", table: "docs" });
+        await hook({ id: toStored("x") as string, op: "delete", table: "docs" });
+
+        const vectors = createContextVectors(lunora, scope);
+
+        await expect(vectors.getByIds("docs", ["x"])).resolves.toHaveLength(1);
+        await expect(vectors.query("docs", { embed, input: "hello" })).resolves.toMatchObject({ count: 1, matches: [{ id: "x" }] });
+    });
+
     it("keeps a shard key that looks like another shard's hash away from its vectors", async () => {
         expect.assertions(2);
 

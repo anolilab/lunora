@@ -248,7 +248,7 @@ belong to another tenant, or were written seconds ago and are not readable yet.
 The three look the same from here, so none is deleted. If you wrote the id
 yourself, try it again later:
 
-```ts
+```ts title="lunora/docs.ts"
 const { skipped } = await ctx.vectors.deleteByIds("docs-body", ids);
 
 if (skipped.length > 0) {

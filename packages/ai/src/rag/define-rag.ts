@@ -995,7 +995,10 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
 
             // All of them unreadable is different. Chunk #0 is written last, so they were there to
             // read when it was, and an earlier `remove()` took them: keeping it would never end.
-            if (trailing.length > 0 && trailing.length < totalChunks - 1) {
+            // They are read back, because a store may also skip a chunk it still serves.
+            const remaining = trailing.length > 0 && trailing.length === totalChunks - 1 ? await store.getByIds(trailing, effectiveNamespace) : trailing;
+
+            if (remaining.length > 0) {
                 return { found: true, undeleted: [chunkVectorId(effectiveNamespace, input.id, 0), ...trailing] };
             }
 

@@ -827,7 +827,7 @@ once recent writes have settled. `onObject` receives their ids as `undeleted`, o
 Pass the namespace the chunks were written to. With `embeddingModelVersion` set that is
 `<version>::<namespace>`, or only the version without a namespace:
 
-```ts
+```ts title="lunora/rag-sync.ts"
 const stale: string[] = [];
 const ingest = defineRagSource(docs(ctx), {
     namespace: ctx.shardKey,

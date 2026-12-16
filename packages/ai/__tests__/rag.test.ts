@@ -635,6 +635,41 @@ describe(defineRag, () => {
         expect(store.size).toBe(0);
     });
 
+    it("remove() keeps chunk #0 when the store skipped every other chunk but still serves them", async () => {
+        expect.assertions(4);
+
+        const { store, vectors } = namespaceStrictVectors();
+        let skipping = true;
+        const stubborn: RagVectors = {
+            ...vectors,
+            deleteByIds: async (indexName, ids, namespace) => {
+                const skipped = skipping ? ids.filter((id) => id !== "tenant-a#doc-1#0") : [];
+
+                await vectors.deleteByIds(
+                    indexName,
+                    ids.filter((id) => !skipped.includes(id)),
+                    namespace,
+                );
+
+                return { skipped };
+            },
+        };
+        const rag = defineRag({ chunk: pipeChunker, index: "docs" })(fakeCtx(stubborn));
+
+        await rag.index({ id: "doc-1", namespace: "tenant-a", text: "one | two | three" });
+
+        await expect(rag.remove({ id: "doc-1", namespace: "tenant-a" })).resolves.toStrictEqual({
+            found: true,
+            undeleted: ["tenant-a#doc-1#0", "tenant-a#doc-1#1", "tenant-a#doc-1#2"],
+        });
+        expect(store.size).toBe(3);
+
+        skipping = false;
+
+        await expect(rag.remove({ id: "doc-1", namespace: "tenant-a" })).resolves.toStrictEqual({ found: true, undeleted: [] });
+        expect(store.size).toBe(0);
+    });
+
     it("remove() finishes when an earlier one deleted the other chunks but not chunk #0", async () => {
         expect.assertions(4);
 
