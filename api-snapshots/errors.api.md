@@ -351,7 +351,7 @@ const ERROR_CATALOG: {
     };
     readonly ADMIN_SCOPE_REQUIRED: {
         readonly status: 403;
-        readonly title: "Migrations scope required";
+        readonly title: "Admin token scope required";
     };
     readonly ADMIN_TOKEN_EXISTS: {
         readonly status: 409;
@@ -879,6 +879,10 @@ const ERROR_CATALOG: {
     readonly REMOTE_DATA_UNAVAILABLE: {
         readonly status: 503;
         readonly title: "Remote data unavailable";
+    };
+    readonly REMOTE_WRITE_CONFLICT: {
+        readonly status: 409;
+        readonly title: "Remote write conflict";
     };
     readonly SEARCH_INDEX_BUILDING: {
         readonly status: 503;
