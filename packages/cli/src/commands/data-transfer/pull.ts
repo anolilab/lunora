@@ -418,6 +418,11 @@ const unusableFlag = (options: PullCommandOptions): string | undefined => {
         return `pull: --${valueless} needs a value`;
     }
 
+    // Read as absent, an empty value (an unset shell variable) would fall back to the linked worker instead.
+    if (options.url?.trim() === "") {
+        return "pull: --url is empty; omit it to read the worker linked for --from";
+    }
+
     // The export reads an empty list (an unset shell variable) as "every table", and replace then rewrites them all.
     if (options.tables?.split(",").every((entry) => entry.trim() === "") === true) {
         return "pull: --tables names no table; omit it to pull every table";

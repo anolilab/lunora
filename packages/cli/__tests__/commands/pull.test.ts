@@ -305,15 +305,18 @@ describe("lunora pull", () => {
         expect(workers.seen).toHaveLength(0);
     });
 
-    it("treats an empty --url as unset, not as the local machine", async () => {
-        expect.assertions(2);
+    it("refuses an empty --url rather than reading the linked worker", async () => {
+        expect.assertions(3);
+
+        link(cwd, { env: "staging", workerUrl: STAGING });
 
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
         const { lines, logger } = capture();
         const result = await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "staging", logger, url: "", yes: true });
 
         expect(result.code).toBe(EXIT_CODE.USAGE);
-        expect(lines.join("\n")).toMatch(/no worker is linked for "staging"/u);
+        expect(workers.seen).toHaveLength(0);
+        expect(lines.join("\n")).toMatch(/--url is empty/u);
     });
 
     it("refuses --url given without a value, rather than sending the deployed token to a local port", async () => {
