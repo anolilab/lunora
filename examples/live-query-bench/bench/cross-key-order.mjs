@@ -13,7 +13,8 @@ import { parseArgs } from "node:util";
 
 import { LunoraClient } from "lunorash/client";
 
-import { api } from "../lunora/_generated/api.ts";
+import { api } from "#lunora/_generated/api";
+
 import { parseNumber } from "./common.mjs";
 
 const { values } = parseArgs({
@@ -22,7 +23,7 @@ const { values } = parseArgs({
         rounds: { type: "string", default: "200" },
         serial: { type: "boolean", default: false },
         timeout: { type: "string", default: "10000" },
-        url: { type: "string", default: process.env["LUNORA_URL"] ?? "http://localhost:8787" },
+        url: { type: "string", default: process.env.LUNORA_URL ?? "http://localhost:8787" },
         writes: { type: "string", default: "30" },
     },
 });
@@ -38,7 +39,11 @@ const playerId = (i) => `p${i}`;
 const startScore = (i) => -1000 - i;
 const writeScore = (i) => 10 * (i + 1);
 
-/** The top ten of a score table, best first, as the leaderboard returns it. */
+/**
+ * The top ten of a score table, best first, as the leaderboard returns it.
+ * @param {Map<number, number>} scores a Map from write index to score
+ * @returns {string} the ten best entries as `player=score` pairs, joined
+ */
 const topTen = (scores) =>
     [...scores.entries()]
         .sort((a, b) => b[1] - a[1] || a[0] - b[0])
@@ -46,8 +51,11 @@ const topTen = (scores) =>
         .map(([i, score]) => `${playerId(i)}=${score}`)
         .join(",");
 
-/** The board after each send-order prefix: prefix k has the first k writes applied. */
-function prefixBoards() {
+/**
+ * The board after each send-order prefix: prefix k has the first k writes applied.
+ * @returns {string[]} one board per send-order prefix
+ */
+const prefixBoards = () => {
     const scores = new Map(Array.from({ length: writes }, (_, i) => [i, startScore(i)]));
     const boards = new Map([[topTen(scores), 0]]);
 
@@ -57,7 +65,7 @@ function prefixBoards() {
     }
 
     return boards;
-}
+};
 
 const client = new LunoraClient({ url });
 const reader = new LunoraClient({ url });
@@ -72,6 +80,10 @@ const finalBoard = topTen(new Map(Array.from({ length: writes }, (_, i) => [i, w
 /**
  * Resolves once `done()` holds. Every delivered board re-runs the registered checks, so the wait ends at the milestone
  * rather than after a fixed delay. Rejects after --timeout, which is a delivery timeout, not a verdict on the board.
+ * @param {object} listeners where the observer registers its board checks
+ * @param {() => boolean} done a predicate over the delivered board
+ * @param {string} what a label for the timeout message
+ * @returns {Promise<void>} resolves once `done()` holds
  */
 const waitForBoard = (listeners, done, what) => {
     let check = () => {};
@@ -176,7 +188,7 @@ const summary = {
 };
 
 mkdirSync(outDir, { recursive: true });
-writeFileSync(join(outDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+writeFileSync(join(outDir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
 
 process.stdout.write(
     [
@@ -184,7 +196,7 @@ process.stdout.write(
         `rounds where the observer saw a board no send-order prefix produces: ${roundsWithViolation} of ${rounds}`,
         `rounds that ended on the correct final board: ${endedCorrect} of ${rounds}`,
         `rounds that hit the ${timeoutMs} ms delivery timeout: ${roundsTimedOut} of ${rounds}`,
-        violations.length ? `first violation: ${JSON.stringify(violations[0].board)}` : "",
+        violations.length > 0 ? `first violation: ${JSON.stringify(violations[0].board)}` : "",
         `results: ${outDir}`,
         "",
     ]

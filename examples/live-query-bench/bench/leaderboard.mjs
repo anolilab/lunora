@@ -16,7 +16,8 @@ import { parseArgs } from "node:util";
 
 import { LunoraClient } from "lunorash/client";
 
-import { api } from "../lunora/_generated/api.ts";
+import { api } from "#lunora/_generated/api";
+
 import { environment, parseNumber, percentiles, seedLeague } from "./common.mjs";
 import { expectedBoards, playerId, PLAYERS, signature, versionsBySignature, writeForVersion } from "./workload.mjs";
 
@@ -29,7 +30,7 @@ const { values } = parseArgs({
         pause: { type: "string", default: "20" },
         rounds: { type: "string", default: "5" },
         timeout: { type: "string", default: "30000" },
-        url: { type: "string", default: process.env["LUNORA_URL"] ?? "http://localhost:8787" },
+        url: { type: "string", default: process.env.LUNORA_URL ?? "http://localhost:8787" },
         warmup: { type: "string", default: "8" },
         writes: { type: "string", default: "100" },
     },
@@ -57,8 +58,11 @@ const versionsOf = versionsBySignature(expected);
 /**
  * Watches one league's top ten through a live subscription. Each delivered board must be one the workload can produce,
  * no older than the last board seen, and no newer than the last write sent; anything else fails the run.
+ * @param {object} reader the live-query reader
+ * @param {string} league the league to watch
+ * @returns {object} the observer: `expect`, `repeats` and `close`
  */
-function watchTopTen(reader, league) {
+const watchTopTen = (reader, league) => {
     let latest = -1;
     let sentVersion = -1;
     let repeats = 0;
@@ -137,9 +141,9 @@ function watchTopTen(reader, league) {
             });
         },
     };
-}
+};
 
-async function runRound(writer, reader, round) {
+const runRound = async (writer, reader, round) => {
     const league = `bench-${runStamp}-r${round}`;
 
     await seedLeague(writer, api, league);
@@ -187,7 +191,7 @@ async function runRound(writer, reader, round) {
     } finally {
         watcher.close();
     }
-}
+};
 
 const writer = new LunoraClient({ url });
 const reader = new LunoraClient({ url });
@@ -220,11 +224,14 @@ const summary = {
 mkdirSync(outDir, { recursive: true });
 writeFileSync(
     join(outDir, "env.json"),
-    JSON.stringify(environment({ root, url, workload: { players: PLAYERS, rounds, writesPerRound, warmup, pauseMs, mode: "one write at a time" } }), null, 2) +
-        "\n",
+    `${JSON.stringify(
+        environment({ root, url, workload: { players: PLAYERS, rounds, writesPerRound, warmup, pauseMs, mode: "one write at a time" } }),
+        null,
+        2,
+    )}\n`,
 );
-writeFileSync(join(outDir, "samples.jsonl"), samples.map((s) => JSON.stringify(s)).join("\n") + "\n");
-writeFileSync(join(outDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+writeFileSync(join(outDir, "samples.jsonl"), `${samples.map((s) => JSON.stringify(s)).join("\n")}\n`);
+writeFileSync(join(outDir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
 
 const fmt = (x) => x.toFixed(2).padStart(8);
 const row = (label, p) => `${label.padEnd(16)}${fmt(p.p50)}${fmt(p.p95)}${fmt(p.p99)}${fmt(p.max)}`;

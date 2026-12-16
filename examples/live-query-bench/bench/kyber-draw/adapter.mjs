@@ -21,9 +21,10 @@ import { pathToFileURL } from "node:url";
 import { LunoraClient } from "lunorash/client";
 import { WebSocketServer } from "ws";
 
-import { api } from "../../lunora/_generated/api.ts";
+import { COLOR_NAMES, EXTENT, isWidth, LIFETIME_MS } from "#kyber-draw/world";
+import { api } from "#lunora/_generated/api";
+
 import { takeMove } from "../stroke-batch.mjs";
-import { COLOR_NAMES, EXTENT, isWidth, LIFETIME_MS } from "./src/world.ts";
 
 const PORT = Number(process.env.PORT ?? 3415);
 const ROOM = process.env.ROOM ?? "kyber-draw-r1";
@@ -53,8 +54,12 @@ let inFlight = false;
 
 const clamp = (n) => Math.round(Math.min(EXTENT, Math.max(-EXTENT, n)));
 
-/** A point within EXTENT of the centre, rounded, or undefined. */
-function point(data) {
+/**
+ * A point within EXTENT of the centre, rounded, or undefined.
+ * @param {object} data the event data the page sent
+ * @returns {{ x: number, y: number, t?: number } | undefined} the point within EXTENT, or undefined when a coordinate is not a number
+ */
+const point = (data) => {
     const { x, y } = data;
 
     if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) {
@@ -68,10 +73,15 @@ function point(data) {
     }
 
     return at;
-}
+};
 
-/** An event in the shape its type takes, every value checked, or undefined. As the Kyber server checks them. */
-function clean(type, data) {
+/**
+ * An event in the shape its type takes, every value checked, or undefined. As the Kyber server checks them.
+ * @param {string} type the event type
+ * @param {object} data the event data the page sent
+ * @returns {object | undefined} the checked values, or undefined
+ */
+const clean = (type, data) => {
     if (type === "color_changed") {
         return COLORS.has(data.color) ? { color: data.color } : undefined;
     }
@@ -99,10 +109,15 @@ function clean(type, data) {
     }
 
     return { ...p, color: data.color, width: data.width };
-}
+};
 
-/** The pen a visitor draws with, made on first use while the room has room for it. Undefined when it does not. */
-function penOf(penMap, clientId) {
+/**
+ * The pen a visitor draws with, made on first use while the room has room for it. Undefined when it does not.
+ * @param {Map<string, object>} penMap the pens by visitor
+ * @param {string} clientId the visitor
+ * @returns {object | undefined} its pen, or undefined when the room is full
+ */
+const penOf = (penMap, clientId) => {
     let pen = penMap.get(clientId);
 
     if (!pen && penMap.size < MAX_VISITORS) {
@@ -111,9 +126,9 @@ function penOf(penMap, clientId) {
     }
 
     return pen;
-}
+};
 
-function broadcast(frame) {
+const broadcast = (frame) => {
     const text = `data: ${JSON.stringify(frame)}\n\n`;
 
     for (const res of streams) {
@@ -124,21 +139,31 @@ function broadcast(frame) {
 
         res.write(text);
     }
-}
+};
 
-/** Stores an event as the page drew it, and sends it to every stream. */
-function emit(type, client, data, t) {
+/**
+ * Stores an event as the page drew it, and sends it to every stream.
+ * @param {string} type the event type
+ * @param {string} client the visitor it belongs to
+ * @param {object} data the event payload
+ * @param {number | undefined} t the page's clock, when it sent one
+ */
+const emit = (type, client, data, t) => {
     const row = { id: ++lastId, type, data, client, at: Date.now(), ...(t === undefined ? {} : { t }) };
 
     events.push(row);
     broadcast({ kind: "batch", now: Date.now(), sent: {}, events: [row] });
-}
+};
 
 /**
  * Applies one event from a page to its visitor's pen. Drawing events wait in `points` for the next flush. Each point
  * records whether the pen is down after it, so a flush can cut its points at a stroke's end.
+ * @param {Map<string, object>} penMap the pens by visitor
+ * @param {string} clientId the visitor
+ * @param {string} type the event type
+ * @param {object} data the event data the page sent
  */
-function apply(penMap, clientId, type, data) {
+const apply = (penMap, clientId, type, data) => {
     const cleaned = clean(type, data);
 
     if (!cleaned) {
@@ -189,10 +214,15 @@ function apply(penMap, clientId, type, data) {
     }
 
     pen.dirty = true;
-}
+};
 
-/** Applies one posted batch to `penMap`. Returns false when the body is not a batch this adapter takes. */
-export function ingest(body, penMap) {
+/**
+ * Applies one posted batch to `penMap`. Returns false when the body is not a batch this adapter takes.
+ * @param {unknown} body the parsed POST or frame body, checked here
+ * @param {Map<string, object>} penMap the pens to update
+ * @returns {boolean} false when the body is not a batch this adapter takes
+ */
+export const ingest = (body, penMap) => {
     if (
         !body ||
         typeof body !== "object" ||
@@ -209,14 +239,16 @@ export function ingest(body, penMap) {
     }
 
     return true;
-}
+};
 
 /**
  * Sends each changed pen's next move in one write, at most MAX_VISITORS moves. A move stays with its pen until the write
  * that carries it has committed, and a failed write sends the same move again under the same op: `cursors.flush` applies
  * an op once, so a write that committed before its reply was lost is not applied twice.
+ * @param {Map<string, object>} penMap the pens by visitor
+ * @param {(moves: Array<{ client: string, op: string, seq: number, down: boolean, points: Array<{ x: number, y: number }> }>) => Promise<void>} send writes the moves, and resolves once they commit
  */
-export async function flushPens(penMap, send) {
+export const flushPens = async (penMap, send) => {
     const batch = [];
 
     for (const [clientId, pen] of penMap) {
@@ -274,9 +306,9 @@ export async function flushPens(penMap, send) {
             pen.dirty = true;
         }
     }
-}
+};
 
-async function flush() {
+const flush = async () => {
     if (inFlight) {
         return;
     }
@@ -290,7 +322,7 @@ async function flush() {
     } finally {
         inFlight = false;
     }
-}
+};
 
 const drawnEvent = (type, client, data, t) => ({ type, client, data, t });
 
@@ -298,8 +330,12 @@ const drawnEvent = (type, client, data, t) => ({ type, client, data, t });
  * Turns one live `cursors.list` result into the drawing events the page needs, and the cursors it shows. A stroke comes
  * as `drag_started`, then `drag_moved` for each later point, then `drag_ended` at its last point. `seen` keeps what each
  * visitor's stroke has already sent, and is updated here. Pure apart from `seen`, so the tests can drive it.
+ * @param {Array<object>} rows the live cursors.list rows
+ * @param {Map<string, object>} seenMap what each visitor's stroke has already sent, updated in place
+ * @param {number} now the time of this result
+ * @returns {{ drawn: Array<{ type: string, client: string, data: Record<string, number | string>, t?: number }>, cursors: unknown[][] }} the drawing events to send and the cursors to show
  */
-export function diffRows(rows, seenMap, now) {
+export const diffRows = (rows, seenMap, now) => {
     const drawn = [];
     const cursors = [];
     const present = new Set();
@@ -358,9 +394,9 @@ export function diffRows(rows, seenMap, now) {
     }
 
     return { drawn, cursors };
-}
+};
 
-function onRows(rows) {
+const onRows = (rows) => {
     const now = Date.now();
     const { drawn, cursors } = diffRows(rows, seen, now);
 
@@ -373,15 +409,17 @@ function onRows(rows) {
     }
 
     broadcast({ kind: "cursors", now, cursors });
-}
+};
 
 class BodyTooLarge extends Error {}
 
 /**
  * Reads a JSON body of at most MAX_BODY_BYTES. A larger one is read to its end and refused, not cut off, so the
  * connection stays open for the 413 the caller sends back.
+ * @param {import("node:http").IncomingMessage} req the incoming request
+ * @returns {Promise<object>} the parsed JSON body; rejects when it is too large or not JSON
  */
-function readBody(req) {
+const readBody = (req) => {
     return new Promise((resolve, reject) => {
         const chunks = [];
         let size = 0;
@@ -407,28 +445,41 @@ function readBody(req) {
         });
         req.on("error", reject);
     });
-}
+};
 
-/** Drops events no page can still draw, so a stream catch-up does not scan the whole session. */
-export function prune(log, now) {
+/**
+ * Drops events no page can still draw, so a stream catch-up does not scan the whole session.
+ * @param {Array<object>} log the event log, pruned in place
+ * @param {number} now the current time
+ */
+export const prune = (log, now) => {
     const cutoff = now - LIFETIME_MS;
 
-    while (log.length && log[0].at < cutoff) {
+    while (log.length > 0 && log[0].at < cutoff) {
         log.shift();
     }
-}
+};
 
-/** Frees the pens of visitors who have been idle a while and have nothing left to send. */
-export function evictIdle(penMap, now) {
+/**
+ * Frees the pens of visitors who have been idle a while and have nothing left to send.
+ * @param {Map<string, object>} penMap the pens, pruned in place
+ * @param {number} now the current time
+ */
+export const evictIdle = (penMap, now) => {
     for (const [clientId, pen] of penMap) {
         if (!pen.dirty && pen.points.length === 0 && now - pen.at > PEN_IDLE_MS) {
             penMap.delete(clientId);
         }
     }
-}
+};
 
-/** The adapter's HTTP routes. Exported so the tests drive the handler the server runs. */
-export async function handle(req, res) {
+/**
+ * The adapter's HTTP routes. Exported so the tests drive the handler the server runs.
+ * @param {import("node:http").IncomingMessage} req the incoming request
+ * @param {import("node:http").ServerResponse} res the response to write
+ * @returns {Promise<void>} once the response is written
+ */
+export const handle = async (req, res) => {
     // eslint-disable-next-line sonarjs/no-clear-text-protocols -- a placeholder origin to parse the request path; nothing is fetched from it
     const url = new URL(req.url ?? "/", "http://adapter");
 
@@ -470,10 +521,13 @@ export async function handle(req, res) {
     }
 
     return res.writeHead(404).end();
-}
+};
 
-/** Accepts the page's WebSocket on `/api/demo/events`. Frames above MAX_BODY_BYTES are closed by the socket layer. */
-export function attachSockets(server) {
+/**
+ * Accepts the page's WebSocket on `/api/demo/events`. Frames above MAX_BODY_BYTES are closed by the socket layer.
+ * @param {import("node:http").Server} server the HTTP server to accept upgrades on
+ */
+export const attachSockets = (server) => {
     const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_BODY_BYTES });
 
     server.on("upgrade", (req, socket, head) => {
@@ -492,9 +546,9 @@ export function attachSockets(server) {
             });
         });
     });
-}
+};
 
-function upkeep() {
+const upkeep = () => {
     const now = Date.now();
 
     evictIdle(pens, now);
@@ -502,9 +556,9 @@ function upkeep() {
     lunora.mutation(api.cursors.expire, { room: ROOM }, { shardKey: ROOM }).catch((error) => {
         console.error("expire failed:", error.message ?? error);
     });
-}
+};
 
-export function start() {
+export const start = () => {
     const server = createServer(handle);
 
     attachSockets(server);
@@ -525,7 +579,7 @@ export function start() {
     server.listen(PORT, "127.0.0.1", () => {
         console.log(`draw adapter on http://127.0.0.1:${PORT}, room ${ROOM}`);
     });
-}
+};
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
     start();

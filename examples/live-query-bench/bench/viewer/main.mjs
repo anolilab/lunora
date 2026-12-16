@@ -7,7 +7,8 @@
 
 import { LunoraClient } from "lunorash/client";
 
-import { api } from "../../lunora/_generated/api.ts";
+import { api } from "#lunora/_generated/api";
+
 import { takeMove } from "../stroke-batch.mjs";
 
 const room = new URLSearchParams(globalThis.location.search).get("room") ?? "demo-r1";
@@ -17,13 +18,13 @@ const RENDER_MS = 33;
 const COLORS = ["#8c6a4f", "#c0392b", "#e67e22", "#2e7d4f", "#2f6db3", "#6c4bb8", "#2a9d8f", "#e9b949", "#8ecae6"];
 const WIDTHS = [1, 3, 6];
 
-const canvas = document.getElementById("board");
+const canvas = document.querySelector("#board");
 const ctx = canvas.getContext("2d");
-const status = document.getElementById("status");
-const rowsEl = document.getElementById("rows");
-const queryEl = document.getElementById("query");
+const status = document.querySelector("#status");
+const rowsEl = document.querySelector("#rows");
+const queryEl = document.querySelector("#query");
 
-const me = `visitor-${Math.random().toString(36).slice(2, 8)}`;
+const me = `visitor-${crypto.randomUUID().slice(0, 8)}`;
 let color = COLORS[4];
 let width = WIDTHS[1];
 let drawing = false;
@@ -40,7 +41,11 @@ let finished = [];
 
 const esc = (value) => String(value).replace(/[&<>"']/g, (c) => `&#${c.codePointAt(0)};`);
 
-/** Pixel position on the canvas to world coordinates (origin at the centre), and back. */
+/**
+ * Pixel position on the canvas to world coordinates (origin at the centre), and back.
+ * @param {PointerEvent} event the pointer event
+ * @returns {{ x: number, y: number }} the world coordinates of the pointer
+ */
 const toWorld = (event) => {
     const rect = canvas.getBoundingClientRect();
     const px = ((event.clientX - rect.left) / rect.width) * canvas.width;
@@ -120,7 +125,7 @@ const renderTable = () => {
     rowsEl.innerHTML = cursors
         .map(
             (row) =>
-                `<tr><td>${esc(row.client)}</td><td><span style="color:${esc(row.color)}">&#9679;</span> ${esc(row.color)}</td><td>${esc(row.width)}</td><td>${esc(row.x)}</td><td>${esc(row.y)}</td><td class="${row.down ? "pen-down" : "pen-up"}">${row.down ? "down" : "up"}</td><td class="${row.stroke.length ? "" : "null"}">${row.stroke.length ? esc(row.stroke.length) : "NULL"}</td></tr>`,
+                `<tr><td>${esc(row.client)}</td><td><span style="color:${esc(row.color)}">&#9679;</span> ${esc(row.color)}</td><td>${esc(row.width)}</td><td>${esc(row.x)}</td><td>${esc(row.y)}</td><td class="${row.down ? "pen-down" : "pen-up"}">${row.down ? "down" : "up"}</td><td class="${row.stroke.length > 0 ? "" : "null"}">${row.stroke.length > 0 ? esc(row.stroke.length) : "NULL"}</td></tr>`,
         )
         .join("");
 };
@@ -217,7 +222,10 @@ canvas.addEventListener("pointermove", (event) => {
     changed = true;
 });
 
-/** Lifting the pen adds its last point, marked up, so the flush that carries it ends the stroke there. */
+/**
+ * Lifting the pen adds its last point, marked up, so the flush that carries it ends the stroke there.
+ * @param {PointerEvent} event the pointer-up event
+ */
 const endStroke = (event) => {
     if (drawing) {
         latest = toWorld(event);
@@ -231,7 +239,7 @@ canvas.addEventListener("pointerup", endStroke);
 canvas.addEventListener("pointerleave", endStroke);
 canvas.addEventListener("pointercancel", endStroke);
 
-const palette = document.getElementById("palette");
+const palette = document.querySelector("#palette");
 COLORS.forEach((c) => {
     const button = document.createElement("button");
 
@@ -248,7 +256,7 @@ COLORS.forEach((c) => {
     palette.append(button);
 });
 
-const widths = document.getElementById("widths");
+const widths = document.querySelector("#widths");
 WIDTHS.forEach((w) => {
     const button = document.createElement("button");
 

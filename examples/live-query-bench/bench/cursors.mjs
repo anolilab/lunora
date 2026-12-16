@@ -15,7 +15,8 @@ import { parseArgs } from "node:util";
 
 import { LunoraClient } from "lunorash/client";
 
-import { api } from "../lunora/_generated/api.ts";
+import { api } from "#lunora/_generated/api";
+
 import { environment, parseNumber, percentiles } from "./common.mjs";
 import { creditFrame } from "./verify.mjs";
 
@@ -33,7 +34,7 @@ const { values } = parseArgs({
         rounds: { type: "string", default: "3" },
         seconds: { type: "string", default: "10" },
         timeout: { type: "string", default: "10000" },
-        url: { type: "string", default: process.env["LUNORA_URL"] ?? "http://localhost:8787" },
+        url: { type: "string", default: process.env.LUNORA_URL ?? "http://localhost:8787" },
         visitors: { type: "string", default: "8" },
     },
 });
@@ -74,8 +75,11 @@ const outcomeOf = (record) => {
 /**
  * Where a visitor's pointer is at sample `seq`. A pure function of the two, so the observer can check every frame it
  * receives against the sample it claims to hold.
+ * @param {string} visitor the visitor's name
+ * @param {number} seq the sample number
+ * @returns {{ x: number, y: number }} the pointer position at that sample
  */
-function positionOf(visitor, seq) {
+const positionOf = (visitor, seq) => {
     const t = seq / hz;
     const phase = visitor * 0.7;
 
@@ -84,12 +88,12 @@ function positionOf(visitor, seq) {
         y: Math.round(250 * Math.sin(1.3 * t + 2 * phase)),
         down: Math.floor(t) % 3 !== 0,
     };
-}
+};
 
-async function runRound(writer, reader, round) {
+const runRound = async (writer, reader, round) => {
     const room = `${roomPrefix}-r${round}`;
     process.stdout.write(`room ${room}\n`);
-    const latest = new Array(visitors).fill(-1);
+    const latest = Array.from({ length: visitors }).fill(-1);
     const awaiting = Array.from({ length: visitors }, () => []);
     const records = [];
     const frameTimes = [];
@@ -153,7 +157,7 @@ async function runRound(writer, reader, round) {
 
         const start = performance.now();
         const end = start + seconds * 1000;
-        const lastFlushed = new Array(visitors).fill(-1);
+        const lastFlushed = Array.from({ length: visitors }).fill(-1);
         const ackMs = [];
         let inFlight = null;
         const settle = () => {
@@ -233,7 +237,7 @@ async function runRound(writer, reader, round) {
         clearTimeout(firstFrameTimer);
         unsubscribe();
     }
-}
+};
 
 const writer = new LunoraClient({ url });
 const reader = new LunoraClient({ url });
@@ -276,13 +280,13 @@ const summary = {
 mkdirSync(outDir, { recursive: true });
 writeFileSync(
     join(outDir, "env.json"),
-    JSON.stringify(environment({ root, url, workload: { visitors, hz, flushMs, rounds, seconds, drainMs, mode: "pointer fan-out" } }), null, 2) + "\n",
+    `${JSON.stringify(environment({ root, url, workload: { visitors, hz, flushMs, rounds, seconds, drainMs, mode: "pointer fan-out" } }), null, 2)}\n`,
 );
-writeFileSync(join(outDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+writeFileSync(join(outDir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
 for (const record of records) {
     appendFileSync(
         join(outDir, "samples.jsonl"),
-        JSON.stringify({
+        `${JSON.stringify({
             round: record.round,
             visitor: record.visitor,
             seq: record.seq,
@@ -291,7 +295,7 @@ for (const record of records) {
             outcome: outcomeOf(record),
             deliveredMs: record.deliveredAt === undefined ? null : elapsed(record.deliveredAt),
             latencyMs: record.deliveredAt === undefined ? null : record.deliveredAt - record.sampledAt,
-        }) + "\n",
+        })}\n`,
     );
 }
 

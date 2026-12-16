@@ -7,14 +7,15 @@ import { parseArgs } from "node:util";
 
 import { LunoraClient } from "lunorash/client";
 
-import { api } from "../lunora/_generated/api.ts";
+import { api } from "#lunora/_generated/api";
+
 import { parseNumber } from "./common.mjs";
 
 const { values } = parseArgs({
     options: {
         load: { type: "string", default: "0" },
         rounds: { type: "string", default: "200" },
-        url: { type: "string", default: process.env["LUNORA_URL"] ?? "http://localhost:8787" },
+        url: { type: "string", default: process.env.LUNORA_URL ?? "http://localhost:8787" },
     },
 });
 
@@ -56,7 +57,7 @@ process.stdout.write(
     [
         `Same-key order check: ${rounds} rounds, two concurrent writes per round to one player (sent: 100, then -5)`,
         `final score was the earlier write in ${reversed} of ${rounds} rounds`,
-        examples.length ? `examples: ${JSON.stringify(examples)}` : "",
+        examples.length > 0 ? `examples: ${JSON.stringify(examples)}` : "",
         "",
     ].join("\n"),
 );

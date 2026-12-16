@@ -12,7 +12,8 @@ import { parseArgs } from "node:util";
 
 import { LunoraClient } from "lunorash/client";
 
-import { api } from "../../lunora/_generated/api.ts";
+import { api } from "#lunora/_generated/api";
+
 import { takeMove } from "../stroke-batch.mjs";
 import { landscape } from "./landscape.mjs";
 
@@ -21,7 +22,7 @@ const { values } = parseArgs({
         loops: { type: "string", default: "0" },
         pause: { type: "string", default: "4000" },
         room: { type: "string", default: "kyber-draw-r1" },
-        url: { type: "string", default: process.env["LUNORA_URL"] ?? "http://localhost:8787" },
+        url: { type: "string", default: process.env.LUNORA_URL ?? "http://localhost:8787" },
     },
 });
 
@@ -37,8 +38,12 @@ const strokes = landscape();
 
 const visitors = [...new Set(strokes.map((s) => s.who))];
 
-/** One visitor's samples for one pass over its strokes: pen travel, then each stroke, sample by sample. */
-function passFor(who) {
+/**
+ * One visitor's samples for one pass over its strokes: pen travel, then each stroke, sample by sample.
+ * @param {string} who the visitor
+ * @returns {object[]} the visitor's samples for one pass
+ */
+const passFor = (who) => {
     const samples = [];
     let at = [0, 0];
 
@@ -63,7 +68,7 @@ function passFor(who) {
     }
 
     return samples;
-}
+};
 
 const client = new LunoraClient({ url: values.url });
 const room = values.room;
@@ -73,7 +78,7 @@ const longest = Math.max(...[...passes.values()].map((p) => p.length));
 let inFlight = false;
 let writing = Promise.resolve();
 
-function sampleOf(who) {
+const sampleOf = (who) => {
     const pass = passes.get(who);
     const st = state.get(who);
     const sample = pass[st.index % pass.length];
@@ -81,10 +86,14 @@ function sampleOf(who) {
     st.index++;
 
     return sample;
-}
+};
 
-/** Records one sample: a down sample adds a point, and the first sample after down ends the stroke at its last point. */
-function record(who, sample) {
+/**
+ * Records one sample: a down sample adds a point, and the first sample after down ends the stroke at its last point.
+ * @param {string} who the visitor
+ * @param {object} sample the sample to record
+ */
+const record = (who, sample) => {
     const st = state.get(who);
 
     st.seq++;
@@ -98,13 +107,13 @@ function record(who, sample) {
         st.pending.push({ ...st.at, down: false });
         st.down = false;
     }
-}
+};
 
 /**
  * Sends each visitor's pending points in one write. A move stays with its visitor until the write that carries it has
  * committed; a failed write sends the same move again under the same op, which `cursors.flush` applies once.
  */
-async function sendPending() {
+const sendPending = async () => {
     const taken = [];
     const moves = [];
 
@@ -152,9 +161,9 @@ async function sendPending() {
     } catch (error) {
         console.error("flush failed:", error.message ?? error);
     }
-}
+};
 
-function flush() {
+const flush = () => {
     if (inFlight) {
         return writing;
     }
@@ -165,7 +174,7 @@ function flush() {
     });
 
     return writing;
-}
+};
 
 const hasPending = () => visitors.some((who) => state.get(who).pending.length > 0);
 

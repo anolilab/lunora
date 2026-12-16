@@ -12,7 +12,8 @@ import { parseArgs } from "node:util";
 
 import { LunoraClient } from "lunorash/client";
 
-import { api } from "../lunora/_generated/api.ts";
+import { api } from "#lunora/_generated/api";
+
 import { parseNumber, percentiles } from "./common.mjs";
 
 const { values } = parseArgs({
@@ -20,7 +21,7 @@ const { values } = parseArgs({
         concurrency: { type: "string", default: "64" },
         repeats: { type: "string", default: "3" },
         total: { type: "string", default: "512" },
-        url: { type: "string", default: process.env["LUNORA_URL"] ?? "http://localhost:8787" },
+        url: { type: "string", default: process.env.LUNORA_URL ?? "http://localhost:8787" },
     },
 });
 
@@ -32,16 +33,20 @@ const url = values.url;
 const client = new LunoraClient({ url });
 const players = 64;
 
-async function seed(league) {
+const seed = async (league) => {
     await client.mutation(
         api.leaderboard.seed,
         { league, rows: Array.from({ length: players }, (_, i) => ({ playerId: `p${i}`, score: i })) },
         { shardKey: league },
     );
-}
+};
 
-/** Runs `total` calls, `concurrency` at a time, and returns wall time and per-call latencies. */
-async function burst(call) {
+/**
+ * Runs `total` calls, `concurrency` at a time, and returns wall time and per-call latencies.
+ * @param {() => Promise<unknown>} call the async call to repeat
+ * @returns {Promise<{ wallMs: number, latencies: number[] }>} wall time and per-call latencies
+ */
+const burst = async (call) => {
     const latencies = [];
     let next = 0;
     const started = performance.now();
@@ -59,13 +64,13 @@ async function burst(call) {
     await Promise.all(Array.from({ length: concurrency }, worker));
 
     return { wallPerCall: (performance.now() - started) / total, latency: percentiles(latencies) };
-}
+};
 
 const experiments = {
     noop: (league) => () => client.mutation(api.diagnostics.noop, { league }, { shardKey: league }),
     touchOne: (league) => (index) =>
-        client.mutation(api.diagnostics.touchOne, { league, playerId: `p${index % players}`, score: index + Math.random() }, { shardKey: league }),
-    touchSame: (league) => (index) => client.mutation(api.diagnostics.touchOne, { league, playerId: "p0", score: index + Math.random() }, { shardKey: league }),
+        client.mutation(api.diagnostics.touchOne, { league, playerId: `p${index % players}`, score: index + 0.5 }, { shardKey: league }),
+    touchSame: (league) => (index) => client.mutation(api.diagnostics.touchOne, { league, playerId: "p0", score: index + 0.5 }, { shardKey: league }),
 };
 
 const results = {};

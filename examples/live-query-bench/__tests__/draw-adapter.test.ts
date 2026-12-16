@@ -197,7 +197,7 @@ describe("diffRows", () => {
     it("draws a stroke that started and ended between two observations, from its first point to its last", () => {
         expect.hasAssertions();
 
-        const seen = new Map<string, unknown>();
+        const seen = new Map<string, object>();
         const { drawn } = diffRows([row(5, false, [pt(1, 1), pt(2, 2), pt(3, 3)])], seen, 100);
 
         expect(drawn.map((d) => d.type)).toEqual(["drag_started", "drag_moved", "drag_moved", "drag_ended"]);
@@ -207,7 +207,7 @@ describe("diffRows", () => {
     it("draws the points of the flush that lifts the pen, and ends the stroke at the last one", () => {
         expect.hasAssertions();
 
-        const seen = new Map<string, unknown>();
+        const seen = new Map<string, object>();
 
         diffRows([row(5, true, [pt(1, 1)])], seen, 100);
 
@@ -223,7 +223,7 @@ describe("diffRows", () => {
     it("does not draw a finished stroke again on the next update", () => {
         expect.hasAssertions();
 
-        const seen = new Map<string, unknown>();
+        const seen = new Map<string, object>();
 
         diffRows([row(5, false, [pt(1, 1), pt(2, 2)])], seen, 100);
 
@@ -233,7 +233,7 @@ describe("diffRows", () => {
     it("closes a stroke whose end went unseen before it draws the next one", () => {
         expect.hasAssertions();
 
-        const seen = new Map<string, unknown>();
+        const seen = new Map<string, object>();
 
         diffRows([row(5, true, [pt(1, 1), pt(2, 2)])], seen, 100);
 
@@ -248,7 +248,7 @@ describe("diffRows", () => {
     it("reports the cursors of visitors that moved recently, and forgets a visitor that left", () => {
         expect.hasAssertions();
 
-        const seen = new Map<string, unknown>();
+        const seen = new Map<string, object>();
 
         diffRows([row(5, false, [], 1), { ...row(0, false, [], 1), client: "b" }], seen, 100);
 

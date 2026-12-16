@@ -6,6 +6,8 @@
     "type": "module",
     "sideEffects": false,
     "imports": {
+        "#lunora/_generated/api": "./lunora/_generated/api.ts",
+        "#kyber-draw/world": "./bench/kyber-draw/src/world.ts",
         "#lunora/*": "./lunora/*"
     },
     "scripts": {

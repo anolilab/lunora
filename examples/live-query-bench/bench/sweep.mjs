@@ -19,7 +19,8 @@ import { parseArgs } from "node:util";
 
 import { LunoraClient } from "lunorash/client";
 
-import { api } from "../lunora/_generated/api.ts";
+import { api } from "#lunora/_generated/api";
+
 import { environment, parseNumber, percentiles, seedLeague } from "./common.mjs";
 import { versionOfBoard } from "./verify.mjs";
 import { expectedBoards, playerId, signature, versionsBySignature, writeForVersion } from "./workload.mjs";
@@ -35,7 +36,7 @@ const { values } = parseArgs({
         rates: { type: "string", default: "60,120,240,480,960,1920" },
         rounds: { type: "string", default: "1" },
         seconds: { type: "string", default: "4" },
-        url: { type: "string", default: process.env["LUNORA_URL"] ?? "http://localhost:8787" },
+        url: { type: "string", default: process.env.LUNORA_URL ?? "http://localhost:8787" },
         warmup: { type: "string", default: "8" },
     },
 });
@@ -62,8 +63,15 @@ const outDir = values.out ?? join(root, "results", `sweep-${runStamp}`);
 const t0 = performance.now();
 const elapsed = (at) => Math.round((at - t0) * 1000) / 1000;
 
-/** One rate on one fresh league. Returns what the observer saw against what was offered. */
-async function runRate(writer, reader, rate, round) {
+/**
+ * One rate on one fresh league. Returns what the observer saw against what was offered.
+ * @param {object} writer the writer client
+ * @param {object} reader the observer
+ * @param {number} rate offered writes per second
+ * @param {number} round the round number
+ * @returns {Promise<object>} what the observer saw against what was offered
+ */
+const runRate = async (writer, reader, rate, round) => {
     const league = `sweep-${runStamp}-r${round}-${rate}`;
     const offered = Math.round(rate * seconds);
     const boards = expectedBoards(warmup + offered);
@@ -209,7 +217,8 @@ async function runRate(writer, reader, rate, round) {
 
             scheduledAt[version] = due;
             scheduled++;
-            dispatch(version);
+            // Each dispatch's failure is routed to `fail`, so the promise it returns never rejects.
+            void dispatch(version);
         }
 
         await waitFor(
@@ -253,7 +262,7 @@ async function runRate(writer, reader, rate, round) {
     } finally {
         unsubscribe();
     }
-}
+};
 
 const writer = new LunoraClient({ url });
 const reader = new LunoraClient({ url });
@@ -274,6 +283,8 @@ try {
 /**
  * The highest rate whose delivered share of offered writes meets the bar in every round, or null when no rate does. The
  * worst round counts, so one lucky round does not pass a rate.
+ * @param {number} bar the share of offered writes that must be delivered
+ * @returns {number | null} the highest passing rate, or null
  */
 const ceiling = (bar) => {
     const worst = new Map();
@@ -284,7 +295,7 @@ const ceiling = (bar) => {
 
     const meeting = [...worst].filter(([, pct]) => pct >= bar).map(([rate]) => rate);
 
-    return meeting.length ? Math.max(...meeting) : null;
+    return meeting.length > 0 ? Math.max(...meeting) : null;
 };
 
 const summary = {
@@ -300,16 +311,16 @@ const summary = {
 mkdirSync(outDir, { recursive: true });
 writeFileSync(
     join(outDir, "env.json"),
-    JSON.stringify(
+    `${JSON.stringify(
         environment({ root, url, workload: { rates, seconds, maxPending, rounds, warmup, mode: "scheduled writes, dispatched serially" } }),
         null,
         2,
-    ) + "\n",
+    )}\n`,
 );
-writeFileSync(join(outDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+writeFileSync(join(outDir, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
 for (const result of results) {
     for (const sample of result.samples) {
-        appendFileSync(join(outDir, "samples.jsonl"), JSON.stringify(sample) + "\n");
+        appendFileSync(join(outDir, "samples.jsonl"), `${JSON.stringify(sample)}\n`);
     }
 }
 
