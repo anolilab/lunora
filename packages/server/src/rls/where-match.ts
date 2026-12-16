@@ -411,10 +411,11 @@ const storedAsJson = (text: unknown, value: unknown): boolean => {
 /**
  * Pairs SQL may find equal where strict equality does not: two strings a folding collation equates
  * (see {@link foldText}), a number and a string a numeric column's affinity converts, a boolean stored
- * and bound as 0 or 1, two distinct objects compared by their stored JSON, an object and a string by
- * that JSON's text, and a bigint or byte value by the text the store projects it to. A read proof
- * (`sqlRead`) cannot decide such a pair; the write gate keeps strict equality. Only `"any"` counts
- * the folding collation.
+ * and bound as 0 or 1 (so against a number, or a string that column converts), two distinct objects
+ * compared by their stored JSON, an object and a string by that JSON's text, and a bigint or byte
+ * value by the text the store projects it to. A read proof (`sqlRead`), a forbid's write check
+ * included, cannot decide such a pair; an allowing write policy keeps strict equality. Only `"any"`
+ * counts the folding collation.
  */
 const sqlConflates = (left: unknown, right: unknown, sqlRead: SqlRead): boolean =>
     storedAsJson(left, right) ||
@@ -424,6 +425,8 @@ const sqlConflates = (left: unknown, right: unknown, sqlRead: SqlRead): boolean 
     (typeof left === "string" && typeof right === "number") ||
     (typeof left === "boolean" && typeof right === "number" && Number(left) === right) ||
     (typeof left === "number" && typeof right === "boolean" && left === Number(right)) ||
+    (typeof left === "boolean" && typeof right === "string") ||
+    (typeof left === "string" && typeof right === "boolean") ||
     (typeof left === "object" && left !== null && typeof right === "object" && right !== null && left !== right && bytesOf(left) === undefined) ||
     (typeof left === "string" && storedAsText(right)) ||
     (typeof right === "string" && storedAsText(left));

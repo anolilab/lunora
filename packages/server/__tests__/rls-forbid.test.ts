@@ -136,6 +136,18 @@ describe("forbid", () => {
         expect(ada.can("update", "docs", { name: "zed" })).toBe(true);
     });
 
+    it.each([
+        ["in an equality", { enabled: { eq: "0" } }],
+        ["in a list", { enabled: { in: ["0"] } }],
+    ])("refuses a write a boolean against a string cannot prove outside, as the column converts the string %s", (_label, where) => {
+        expect.assertions(1);
+
+        const refuse = forbid({ on: "update", table: "docs", when: () => where });
+
+        // Stored as 0, the boolean equals "0" once the integer column converts the bound text.
+        expect(expectPolicy([anyUpdate, refuse]).as({ userId: "ada" }).cannot("update", "docs", { enabled: false })).toBe(true);
+    });
+
     it("refuses a write a byte range cannot prove outside when one side is a view the stores keep as text", () => {
         expect.assertions(2);
 
