@@ -210,6 +210,8 @@ interface MaterializeDevOptions {
     projectRoot: string;
     /** Proxy the eligible bindings to the deployed resources (`--remote` / `LUNORA_REMOTE`). Off, only the logged-out `ai` withholding applies. */
     remote: boolean;
+    /** Worker `vars` the session adds (`lunora dev --remote-data`); set, a temp config is always written to carry them. */
+    vars?: Readonly<Record<string, string>>;
 }
 
 interface MaterializeDevResult {
@@ -291,7 +293,9 @@ const materializeDevWranglerConfig = (options: MaterializeDevOptions): Materiali
     const withheld = withheldBindings(parsed, options.hasCredentials ?? (() => hasCloudflareCredentials({ projectRoot: options.projectRoot })));
     const remoteBindings = withheld.some(({ kind }) => kind === "ai") ? plans.filter((plan) => plan.section !== "ai") : plans;
 
-    if (remoteBindings.length === 0 && withheld.length === 0) {
+    const variables = Object.entries(options.vars ?? {});
+
+    if (remoteBindings.length === 0 && withheld.length === 0 && variables.length === 0) {
         return unchanged(options.remote ? "no remote-eligible bindings to proxy" : undefined);
     }
 
@@ -301,7 +305,12 @@ const materializeDevWranglerConfig = (options: MaterializeDevOptions): Materiali
         withoutWithheld = applyModify(withoutWithheld, [kind], undefined);
     }
 
-    const contents = remoteBindings.length > 0 ? injectRemoteFlags(withoutWithheld, remoteBindings) : withoutWithheld;
+    let contents = remoteBindings.length > 0 ? injectRemoteFlags(withoutWithheld, remoteBindings) : withoutWithheld;
+
+    for (const [key, value] of variables) {
+        contents = applyModify(contents, ["vars", key], value);
+    }
+
     const written = writeDevConfig(options.projectRoot, "dev", contents, options.projectRoot);
 
     return { cleanup: written.cleanup, configPath: written.configPath, remoteBindings, withheld };

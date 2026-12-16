@@ -3015,6 +3015,7 @@ interface MaterializeDevOptions {
     hasCredentials?: () => boolean;
     projectRoot: string;
     remote: boolean;
+    vars?: Readonly<Record<string, string>>;
 }
 ```
 

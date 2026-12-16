@@ -597,3 +597,37 @@ describe("remote mode without Cloudflare credentials", () => {
         result.cleanup();
     });
 });
+
+describe("materializeDevWranglerConfig with session vars", () => {
+    let root: string;
+
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "lunora-vars-test-"));
+    });
+
+    afterEach(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    it("writes a copy carrying the vars even when nothing else would need one, keeping the user's own", () => {
+        expect.assertions(3);
+
+        writeFileSync(join(root, "wrangler.jsonc"), `{ "name": "app", "vars": { "APP_MODE": "dev" } }`, "utf8");
+
+        const result = materializeDevWranglerConfig({
+            hasCredentials: () => true,
+            projectRoot: root,
+            remote: true,
+            vars: { LUNORA_REMOTE_DATA_PROXY: "http://127.0.0.1:4000/frame" },
+        });
+
+        expect(result.configPath).toBeDefined();
+        expect(readJsonc(readFileSync(result.configPath!, "utf8")).vars).toStrictEqual({
+            APP_MODE: "dev",
+            LUNORA_REMOTE_DATA_PROXY: "http://127.0.0.1:4000/frame",
+        });
+        expect(readFileSync(join(root, "wrangler.jsonc"), "utf8")).not.toContain("LUNORA_REMOTE_DATA_PROXY");
+
+        result.cleanup();
+    });
+});
