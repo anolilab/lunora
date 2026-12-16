@@ -58,14 +58,38 @@ class MirrorShard extends ShardDO {
     public readonly ran: string[] = [];
     public readonly rows = new Map<string, Record<string, unknown>>();
 
+    public readonly reactorsRan: string[] = [];
+
     public override async handleRpc(functionPath: string): Promise<unknown> {
         this.ran.push(functionPath);
+
+        // An action composing a mutation: generated `ctx.runMutation` opens the span through `runInTransaction`.
+        if (functionPath === "messages:compose") {
+            await this.runInTransaction(() => {
+                this.rows.set("composed", { _id: "composed" });
+            });
+        }
 
         return [...this.rows.values()];
     }
 
     public async driveAlarm(): Promise<void> {
         await this.handleAlarmCloudflare();
+    }
+
+    public async driveReactors(tables: string[]): Promise<void> {
+        await this.dispatchReactors(new Set(tables), new Map());
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- stands in for the generated lifecycle manifest
+    protected override lifecycleHookPaths(event: "connect" | "disconnect" | "init" | "reactor" | "whisper"): ReadonlyArray<string> {
+        return event === "reactor" ? ["messages:digest"] : [];
+    }
+
+    protected override async runReactor(functionPath: string): Promise<{ digest: string; ran: boolean; tables: ReadonlyArray<string> } | undefined> {
+        this.reactorsRan.push(functionPath);
+
+        return { digest: "d", ran: true, tables: ["messages"] };
     }
 
     // eslint-disable-next-line class-methods-use-this -- stands in for the generated LUNORA_FUNCTIONS lookup
@@ -222,7 +246,7 @@ describe("shardDO --remote-data", () => {
         expect(frames).toStrictEqual([]);
     });
 
-    it("runs an action, whose writes reach the shard as mutations", async () => {
+    it("runs an action that does not write", async () => {
         expect.assertions(2);
 
         const shard = mirror("tenant-7");
@@ -230,6 +254,37 @@ describe("shardDO --remote-data", () => {
 
         expect(response.status).toBe(200);
         expect(shard.ran).toStrictEqual(["messages:notify"]);
+    });
+
+    it("refuses a mutation an action composes, before it writes", async () => {
+        expect.assertions(3);
+
+        const shard = mirror("tenant-7");
+        const response = await shard.fetch(rpc("messages:compose"));
+
+        expect(response.status).toBe(403);
+        await expect(errorOf(response)).resolves.toMatchObject({ code: "REMOTE_DATA_READ_ONLY", message: expect.stringMatching(/staging/u) });
+        expect(shard.rows.has("composed")).toBe(false);
+    });
+
+    it("runs no local reactor over replayed rows", async () => {
+        expect.assertions(1);
+
+        const shard = mirror("tenant-7");
+
+        await shard.driveReactors(["messages"]);
+
+        expect(shard.reactorsRan).toStrictEqual([]);
+    });
+
+    it("records the dev mail catcher's telemetry on the mirror", async () => {
+        expect.assertions(1);
+
+        const response = await mirror("tenant-7").fetch(
+            rpc(ADMIN_FUNCTIONS.recordMail, { from: "a@example.com", subject: "Sign in", text: "Your code", to: ["b@example.com"] }, LOCAL_ADMIN_TOKEN),
+        );
+
+        expect(response.status).toBe(200);
     });
 
     it("refuses an admin write to the mirror and serves an admin read", async () => {

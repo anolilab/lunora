@@ -4169,7 +4169,9 @@ abstract class ShardDO {
     protected async dispatchReactors(changed: Set<string>, runs: Map<string, number>): Promise<void> {
         const paths = this.lifecycleHookPaths("reactor");
 
-        if (paths.length === 0) {
+        // A mirror's rows move only by replaying the deployed changelog, which already carries what the deployed
+        // reactors wrote.
+        if (paths.length === 0 || this.remoteData !== undefined) {
             return;
         }
 
@@ -4591,6 +4593,12 @@ abstract class ShardDO {
     }
 
     protected async runInTransaction<T>(handler: () => Promise<T> | T, options?: { independent: true }): Promise<T> {
+        // A `--remote-data` mirror is read-only, and every mutation opens its span here however it was reached: the
+        // RPC, an action's `ctx.runMutation`, a room handler, a reactor. Only the follower's own replay is independent.
+        if (this.remoteData !== undefined && options?.independent !== true) {
+            throw remoteDataReadOnlyError(this.remoteData.environment);
+        }
+
         // Generated dispatch tracks nesting by caller context. An independent
         // caller must wait on the writer gate even if another transaction is open.
         if (this.transactionDepth > 0 && !options?.independent) {
@@ -11113,7 +11121,7 @@ abstract class ShardDO {
 
     /**
      * The `--remote-data` gate (plan 798): a write is refused, and a read of rows first brings the mirror up to the
-     * deployed shard. Actions run: what they write goes through `runMutation`, which arrives here as a mutation.
+     * deployed shard. Actions run: a mutation they compose is refused by `runInTransaction`.
      * @returns the refusal, or `undefined` when the dispatch may run
      */
     private async remoteDataRefusal(link: RemoteDataLink, functionPath: string): Promise<Response | undefined> {
