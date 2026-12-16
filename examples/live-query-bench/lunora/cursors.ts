@@ -128,14 +128,19 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
         }
 
         // Each move reads the row an earlier move in this batch may have written, so the moves run in order.
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- the moves run in order, each reading what the one before wrote
         const row = await ctx.db
             .query("cursors")
             .withIndex("by_room_client", (q) => q.eq("room", args.room).eq("client", next.client))
             .first();
+        // eslint-disable-next-line no-await-in-loop -- the moves run in order, each reading what the one before wrote
+        const receipt = await ctx.db
+            .query("receipts")
+            .withIndex("by_room_client", (q) => q.eq("room", args.room).eq("client", next.client))
+            .first();
 
         // This write was applied before its reply was lost: the retry is already in the room.
-        if (row?.op !== undefined && row.op === next.op) {
+        if (receipt?.op === next.op) {
             continue;
         }
 
@@ -150,7 +155,6 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
 
         const time = next.t ?? row?.t;
         const fields = {
-            op: next.op,
             seq: next.seq,
             x: next.x,
             y: next.y,
@@ -165,6 +169,12 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
 
         // eslint-disable-next-line no-await-in-loop
         await (row ? ctx.db.patch("cursors", row._id, fields) : ctx.db.insert("cursors", { room: args.room, client: next.client, ...fields }));
+
+        // The receipt is written in the same commit as the points, so a retry can never see one without the other.
+        // eslint-disable-next-line no-await-in-loop
+        await (receipt
+            ? ctx.db.patch("receipts", receipt._id, { op: next.op })
+            : ctx.db.insert("receipts", { room: args.room, client: next.client, op: next.op }));
     }
 
     return args.moves.length;

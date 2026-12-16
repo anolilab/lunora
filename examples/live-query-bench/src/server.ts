@@ -15,8 +15,8 @@ interface Env extends Record<string, unknown> {
  * live-query path without auth or row-level security, and every league is a
  * throwaway shard that the harness creates and abandons. That openness is for
  * the local dev server only: it is on when `BENCH_OPEN_SHARD=1` is in `.dev.vars`.
- * A deployed Worker, which has no such variable, requires a signed-in caller on
- * every shard, the default one included.
+ * A deployed Worker, which has no such variable, refuses a caller with no
+ * identity on every shard, the default one included.
  */
 const app = defineApp<Env>()
     .shard((env) => env.SHARD)

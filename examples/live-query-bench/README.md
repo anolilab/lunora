@@ -109,4 +109,4 @@ write waits for the last, and no round does.
 
 `lunora codegen` warns that `seed` and `setScore` have no rate limit, throw bare `Error`s and emit no structured event.
 They are left as they are on purpose: the benchmark needs an open write path, and nothing here is a product surface.
-That open path is on only when `BENCH_OPEN_SHARD=1` is in `.dev.vars`. A deployed copy has no such variable, so every shard, the default one included, requires a signed-in caller.
+That open path is on only when `BENCH_OPEN_SHARD=1` is in `.dev.vars`. A deployed copy has no such variable, so `authorizeShard` refuses a caller with no identity on every shard, the default one included. This example configures no sign-in, so no caller has an identity there and the benchmark runs locally only.

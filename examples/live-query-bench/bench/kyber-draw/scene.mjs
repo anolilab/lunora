@@ -4,7 +4,7 @@
 // finished the visitors pause, and then draw it again.
 //
 //   pnpm draw:scene                   # into the adapter's room (kyber-draw-r1), forever
-//   pnpm draw:scene --room kyber-draw-b --loops 1
+//   pnpm draw:scene --room kyber-draw-b --loops 1    # one pass into another room; the adapter needs ROOM=kyber-draw-b to show it
 
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";

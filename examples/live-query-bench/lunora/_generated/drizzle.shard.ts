@@ -29,7 +29,6 @@ export const cursors = sqliteTable("cursors", {
     stroke: text("stroke", { mode: "json" }).$type<Array<{ x: number; y: number; t?: number }>>(),
     strokeAt: real("strokeAt"),
     updated: real("updated"),
-    op: text("op"),
 }, (t) => ({
     by_room_client: uniqueIndex("by_room_client").on(t.room, t.client),
 }));
@@ -45,4 +44,14 @@ export const strokes = sqliteTable("strokes", {
     at: real("at").notNull(),
 }, (t) => ({
     by_room_at: index("by_room_at").on(t.room, t.at),
+}));
+
+export const receipts = sqliteTable("receipts", {
+    _id: text("_id").primaryKey(),
+    _creationTime: integer("_creationTime").notNull(),
+    room: text("room").notNull(),
+    client: text("client").notNull(),
+    op: text("op").notNull(),
+}, (t) => ({
+    by_room_client: uniqueIndex("by_room_client").on(t.room, t.client),
 }));

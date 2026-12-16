@@ -81,6 +81,24 @@ describe("cursors", () => {
         expect(stored[0]?.points).toHaveLength(3);
     });
 
+    it("applies a finished stroke once when its reply was lost and the cursor expired before the retry", async () => {
+        expect.hasAssertions();
+
+        // The first send committed and its reply was lost. Another viewer expires the visitor's row before the retry arrives.
+        const write = move("a", false, pts(3), 0);
+
+        await t.mutation(flush, { room: ROOM, moves: [write] });
+        vi.setSystemTime(T0 + 11_000);
+        await expect(t.mutation(expire, { room: ROOM })).resolves.toBe(1);
+
+        await t.mutation(flush, { room: ROOM, moves: [write] });
+
+        const stored = await t.query(strokes, { room: ROOM });
+
+        expect(stored).toHaveLength(1);
+        expect(stored[0]?.points).toHaveLength(3);
+    });
+
     it("keeps the points of the flush that lifts the pen, so the row and the store both end at the last point", async () => {
         expect.hasAssertions();
 

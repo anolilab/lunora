@@ -35,9 +35,6 @@ export default defineSchema({
         stroke: v.optional(v.array(point)),
         strokeAt: v.optional(v.number()),
         updated: v.optional(v.number()),
-        // The op of the last move applied for this visitor. A retry of a write that committed before its reply was lost
-        // carries the same op, so `cursors.flush` skips it rather than applying its points twice.
-        op: v.optional(v.string()),
     })
         .shardBy("room")
         .index("by_room_client", ["room", "client"], { unique: true }),
@@ -53,4 +50,17 @@ export default defineSchema({
     })
         .shardBy("room")
         .index("by_room_at", ["room", "at"]),
+
+    /**
+     * The op of the last move each visitor's flush applied. A retry of a write whose reply was lost carries the same op,
+     * and it must be recognised even after `cursors.expire` has removed the visitor's cursor row, so this lives apart from
+     * it. One row per visitor, because a visitor sends one move at a time and a retry never follows a later op.
+     */
+    receipts: defineTable({
+        room: v.string(),
+        client: v.string(),
+        op: v.string(),
+    })
+        .shardBy("room")
+        .index("by_room_client", ["room", "client"], { unique: true }),
 });

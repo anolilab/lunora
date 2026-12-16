@@ -234,6 +234,7 @@ class AppBuilder<Env extends object> {
             ["scores", { mode: { field: "league", kind: "shardBy" } }],
             ["cursors", { mode: { field: "room", kind: "shardBy" } }],
             ["strokes", { mode: { field: "room", kind: "shardBy" } }],
+            ["receipts", { mode: { field: "room", kind: "shardBy" } }],
         ]);
 
         options.listSchemaTables = () => [...tableSharding.keys()];
