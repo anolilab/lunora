@@ -2704,6 +2704,7 @@ interface RemoteWriteCaptureLike {
         id: string;
         table: string;
     }[];
+    refused?: Error;
     writes: RemoteWrite[];
 }
 ```
