@@ -67,8 +67,12 @@ export interface FunctionIR {
      *
      * `alias` marks a second export name of a registration already wired: it stays out of
      * the map, so an emit schedules the registration once, but its payload is still masked.
+     *
+     * `untraced` marks a listener whose event argument codegen could not follow to the event
+     * catalog, so its payload is masked and parsed without a compiled parser; codegen warns
+     * `listener_event_untraced` for it.
      */
-    listener?: { alias?: true; event: string };
+    listener?: { alias?: true; event: string; untraced?: true };
 
     /**
      * The chain's merged `.meta(...)`, read only for the lazy registry: its stub

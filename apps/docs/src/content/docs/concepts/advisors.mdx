@@ -33,7 +33,7 @@ Run against the declared schema alone: deterministic, no running shard needed.
 
 ### Correctness
 
-The last five come from codegen rather than `@lunora/advisor`, so they are not in the
+The last six come from codegen rather than `@lunora/advisor`, so they are not in the
 programmatic `ALL_LINTS` catalog below — they travel the same channel to the terminal and the
 studio.
 
@@ -53,6 +53,7 @@ studio.
 | `procedure_arguments_unreadable`        | warn  | A registered procedure's `.input()` record could not be read, so `api.ts` types fewer arguments than the runtime enforces.                                                                                                                                                                                                                                                                                                                         |
 | `procedure_return_type_erased`          | warn  | A registered procedure's return type could neither be named nor reproduced in `_generated/`, so `api.ts` types it `unknown` while the runtime still returns the shape.                                                                                                                                                                                                                                                                             |
 | `queue_alias_conflict`                  | warn  | A wrangler.jsonc `queues.producers[]` entry maps a queue's binding to another queue's declared name, or two scopes alias one name to different queues; the batch goes to a handler other than the one wrangler.jsonc implies.                                                                                                                                                                                                                      |
+| `listener_event_untraced`               | warn  | A `defineListener`'s event argument could not be traced to `lunora/events.ts` (a function's parameter or result, a `let`, an object code writes to): the listener is wired, but its payload is masked in job views and validated without a compiled parser.                                                                                                                                                                                        |
 
 ### Performance
 

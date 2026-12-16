@@ -33,6 +33,23 @@ const freshWorkdir = (): string => {
 
 const generate = (workdir: string): CodegenResult["generated"] => runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] }).generated;
 
+/** The `module:export` of each listener codegen warns it could not trace to lunora/events.ts. */
+const untracedListeners = (workdir: string): string[] =>
+    runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] })
+        .advisories.filter((finding) => finding.name === "listener_event_untraced")
+        .map((finding) => `${String(finding.metadata?.filePath)}:${String(finding.metadata?.exportName)}`);
+
+/** The registry entry of a listener whose payload is masked as a whole. */
+const maskedEntry = (module: string, exportName: string): RegExp =>
+    new RegExp(
+        String.raw`"${module}:${exportName}": \(lunora_${module}_\d+\.${exportName} === undefined \? undefined : \{ \.\.\.lunora_${module}_\d+\.${exportName}, sensitiveArgs: \["payload"\] \}\)`,
+        "u",
+    );
+
+/** The compiled parser codegen installs over a listener's payload. */
+const compiledParser = (module: string, exportName: string): RegExp =>
+    new RegExp(String.raw`installCompiledValidatorMap\(lunora_${module}_\d+\.${exportName}\.args`, "u");
+
 /**
  * Generates `workdir` with its listeners removed and no `@lunora/scheduler` dependency, so a
  * catalog codegen wrongly wired would fail the run on the missing package.
@@ -958,16 +975,161 @@ export default catalog;
 
         writeFileSync(
             join(workdir, "lunora", "kit.ts"),
+            listenerModule("const pick = () => events.userSignedUp;", "", "export const viaPick = defineListener(pick(), { handler: () => undefined });"),
+        );
+
+        expect(generate(workdir).internal).toContain(
+            'viaPick: FunctionReference<"action", { payload: {} & { name: string; userId: import("@lunora/values").Id<"users">; } }, void> & { readonly sensitive: true };',
+        );
+    }, 300_000);
+
+    it("compiles the parser of a listener whose event a const object literal holds", () => {
+        expect.assertions(3);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "routed.ts"),
             listenerModule(
-                "const route = { event: events.userSignedUp };",
+                "const route = { event: events.userSignedUp } as const;",
                 "",
                 "export const viaRoute = defineListener(route.event, { handler: () => undefined });",
             ),
         );
 
-        expect(generate(workdir).internal).toContain(
-            'viaRoute: FunctionReference<"action", { payload: {} & { name: string; userId: import("@lunora/values").Id<"users">; } }, void> & { readonly sensitive: true };',
+        const { functions, internal } = generate(workdir);
+
+        expect(functions).toMatch(compiledParser("routed", "viaRoute"));
+        expect(functions).not.toMatch(maskedEntry("routed", "viaRoute"));
+        expect(internal).toContain('viaRoute: FunctionReference<"action", { payload: { name: string; userId: Id<"users"> } }, void>;');
+    }, 300_000);
+
+    it("compiles the parser of a listener whose event a const object reaches through a shorthand, a key or a destructure", () => {
+        expect.assertions(4);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "routed.ts"),
+            listenerModule(
+                "const signedUp = events.userSignedUp;",
+                "const routes = { signedUp } satisfies Record<string, unknown>;",
+                "const alias = routes;",
+                "const { signedUp: picked } = alias;",
+                "",
+                'export const viaKey = defineListener(alias["signedUp"], { handler: () => undefined });',
+                "export const viaPick = defineListener(picked, { handler: () => undefined });",
+            ),
         );
+
+        const { functions } = generate(workdir);
+
+        expect(functions).toMatch(compiledParser("routed", "viaKey"));
+        expect(functions).toMatch(compiledParser("routed", "viaPick"));
+        expect(functions).not.toMatch(maskedEntry("routed", "viaKey"));
+        expect(functions).not.toMatch(maskedEntry("routed", "viaPick"));
+    }, 300_000);
+
+    it("masks and compiles nothing for a listener whose event object code writes to", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "routed.ts"),
+            listenerModule(
+                "const route = { event: events.userSignedUp };",
+                "",
+                "route.event = events.userSignedUp;",
+                "",
+                "export const viaRoute = defineListener(route.event, { handler: () => undefined });",
+            ),
+        );
+
+        const { functions } = generate(workdir);
+
+        expect(functions).not.toMatch(compiledParser("routed", "viaRoute"));
+        expect(functions).toMatch(maskedEntry("routed", "viaRoute"));
+    }, 300_000);
+
+    it("masks and compiles nothing for a listener whose event object a let holds", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "routed.ts"),
+            listenerModule(
+                "let route = { event: events.userSignedUp };",
+                "",
+                "export const viaRoute = defineListener(route.event, { handler: () => undefined });",
+            ),
+        );
+
+        const { functions } = generate(workdir);
+
+        expect(functions).not.toMatch(compiledParser("routed", "viaRoute"));
+        expect(functions).toMatch(maskedEntry("routed", "viaRoute"));
+    }, 300_000);
+
+    it("compiles no parser from the member of the object a destructured binding is read from", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            readFileSync(join(workdir, "lunora", "events.ts"), "utf8").replace(
+                "defineEvents({",
+                "defineEvents({\n    orderPaid: v.object({ orderId: v.string() }),",
+            ),
+        );
+        writeFileSync(
+            join(workdir, "lunora", "routed.ts"),
+            listenerModule(
+                "const { inner } = { event: events.orderPaid, inner: { event: events.userSignedUp } };",
+                "",
+                "export const viaInner = defineListener(inner.event, { handler: () => undefined });",
+            ),
+        );
+
+        // `inner.event` is the userSignedUp event: a parser read from the outer `event` would parse orderPaid's payload.
+        expect(generate(workdir).functions).not.toMatch(compiledParser("routed", "viaInner"));
+    }, 300_000);
+
+    it("does not warn for a listener whose catalog lunora/events.ts holds in a let", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+        const eventsPath = join(workdir, "lunora", "events.ts");
+
+        writeFileSync(
+            eventsPath,
+            `${readFileSync(eventsPath, "utf8").replace("export default defineEvents(", "let catalog = defineEvents(")}\nexport default catalog;\n`,
+        );
+
+        expect(untracedListeners(workdir)).toStrictEqual([]);
+    }, 300_000);
+
+    it("warns for a listener whose event comes from a function's parameter or result, and for no traced one", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "kit.ts"),
+            listenerModule(
+                "const pick = () => events.userSignedUp;",
+                "const listen = (event: typeof events.userSignedUp) => ({ greet: defineListener(event, { handler: () => undefined }) });",
+                "const route = { event: events.userSignedUp };",
+                "",
+                "export const viaResult = defineListener(pick(), { handler: () => undefined });",
+                "export const viaParameter = listen(events.userSignedUp).greet;",
+                "export const viaRoute = defineListener(route.event, { handler: () => undefined });",
+            ),
+        );
+
+        expect(untracedListeners(workdir)).toStrictEqual(["kit:viaParameter", "kit:viaResult"]);
     }, 300_000);
 
     it("types the payload of a catalog member code replaces by the type the catalog declares", () => {
