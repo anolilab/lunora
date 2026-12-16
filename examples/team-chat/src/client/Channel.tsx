@@ -2,8 +2,8 @@ import { useLunora, useMutation, useQuery } from "@lunora/react";
 import type { ReactElement } from "react";
 import { useEffect, useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import type { Doc as Document_, Id } from "../../lunora/_generated/dataModel.js";
+import { api } from "../../lunora/_generated/api";
+import type { Doc as Document_, Id } from "../../lunora/_generated/dataModel";
 
 /**
  * One text field out of a `FormData`.

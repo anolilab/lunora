@@ -1,8 +1,8 @@
 import { rateLimit } from "lunorash/ratelimit";
 
-import type { ActionCtx } from "./_generated/server.js";
-import { action, internalAction, query, v } from "./_generated/server.js";
-import { makeRateLimiter } from "./ratelimit/schema.js";
+import type { ActionCtx } from "./_generated/server";
+import { action, internalAction, query, v } from "./_generated/server";
+import { makeRateLimiter } from "./ratelimit/schema";
 
 // A real app keys checkout on the signed-in user (`ctx.auth.userId`); this demo
 // has no auth, so it uses a fixed reference and an allow-all authorizer (wired in

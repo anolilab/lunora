@@ -1,6 +1,6 @@
 import type { ShardNamespaceLike } from "lunorash/runtime";
 
-import { defineApp } from "../lunora/_generated/app.js";
+import { defineApp } from "../lunora/_generated/app";
 
 interface Env extends Record<string, unknown> {
     ADMIN_REVOCATIONS: ShardNamespaceLike;

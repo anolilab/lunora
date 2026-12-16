@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { camelCase, dashCase, isJsIdentifier, isPackageName } from "../../../.vis/templates/_helpers/case.js";
+import { camelCase, dashCase, isJsIdentifier, isPackageName } from "../../../.vis/templates/_helpers/case";
 
 describe("camelCase", () => {
     test.each([

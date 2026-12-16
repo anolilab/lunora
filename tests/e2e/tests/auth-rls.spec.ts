@@ -1,4 +1,4 @@
-import { expect, test } from "../fixtures/lunora.js";
+import { expect, test } from "../fixtures/lunora";
 import { BASE_URL } from "../origin";
 
 /**

@@ -1,4 +1,4 @@
-import { expect, test } from "../fixtures/lunora.js";
+import { expect, test } from "../fixtures/lunora";
 
 /**
  * Scheduler E2E — schedules a job through the `/test/schedule` harness route

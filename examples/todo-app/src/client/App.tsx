@@ -2,8 +2,8 @@ import { useMutation, useQuery } from "@lunora/react";
 import type { ReactElement, SyntheticEvent } from "react";
 import { useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import type { Doc as Document_, Id } from "../../lunora/_generated/dataModel.js";
+import { api } from "../../lunora/_generated/api";
+import type { Doc as Document_, Id } from "../../lunora/_generated/dataModel";
 
 /**
  * Tiny CRUD demo: list + create + toggle + delete, with optimistic updates.

@@ -14,7 +14,7 @@ import { join } from "node:path";
 
 import { createTemplate } from "@visulima/vis/generate";
 
-import { camelCase } from "./_helpers/case.js";
+import { camelCase } from "./_helpers/case";
 
 const definitionFor = (exportName: string): string => `/**
  * A reusable durable step. Args are validated (\`@lunora/values\`) before the

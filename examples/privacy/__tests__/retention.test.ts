@@ -7,7 +7,7 @@ import { lunoraTest } from "@lunora/testing";
 import type { WorkflowRunContext } from "@lunora/workflow";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import type { MutationCtx } from "../lunora/_generated/server.js";
+import type { MutationCtx } from "../lunora/_generated/server";
 import { restoredSubjectIdsOf } from "../lunora/admin";
 import { privacyFor, privacyWorkflows } from "../lunora/privacy";
 import { privacyPort } from "../lunora/requests";

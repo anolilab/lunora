@@ -6,7 +6,7 @@
  */
 import { createTemplate } from "@visulima/vis/generate";
 
-import { camelCase, FILE_NAME_CASE_VALUES, formatFileName, isFileNameCase } from "./_helpers/case.js";
+import { camelCase, FILE_NAME_CASE_VALUES, formatFileName, isFileNameCase } from "./_helpers/case";
 
 export default createTemplate({
     about: {

@@ -1,11 +1,11 @@
 import { LunoraError } from "@lunora/errors";
 import { rateLimit } from "lunorash/ratelimit";
 
-import type { Doc as Document_, Id } from "./_generated/dataModel.js";
-import type { ActionCtx, MutationCtx } from "./_generated/server.js";
-import { action, mutation, query, v } from "./_generated/server.js";
-import { requireMember } from "./membership.js";
-import { makeRateLimiter } from "./ratelimit/schema.js";
+import type { Doc as Document_, Id } from "./_generated/dataModel";
+import type { ActionCtx, MutationCtx } from "./_generated/server";
+import { action, mutation, query, v } from "./_generated/server";
+import { requireMember } from "./membership";
+import { makeRateLimiter } from "./ratelimit/schema";
 
 /**
  * Everyone here is signed in, so limits are keyed by user rather than by IP —

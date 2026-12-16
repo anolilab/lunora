@@ -1,9 +1,9 @@
 import { LunoraError } from "lunorash/errors";
 import { definePolicies, definePolicy, rls } from "lunorash/server";
 
-import type { Doc as Document_ } from "./_generated/dataModel.js";
-import type { Id } from "./_generated/server.js";
-import { mutation, query, v } from "./_generated/server.js";
+import type { Doc as Document_ } from "./_generated/dataModel";
+import type { Id } from "./_generated/server";
+import { mutation, query, v } from "./_generated/server";
 
 /**
  * Who sees what. The identity comes from `@lunora/jwt-auth`'s resolver in

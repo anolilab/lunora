@@ -11,8 +11,8 @@ import { LunoraError } from "lunorash/errors";
 import { v } from "lunorash/values";
 
 import type { PrivacyRequestRow } from "../../../shared/privacy-request-row";
-import type { QueryCtx } from "./_generated/server.js";
-import { internalAction, internalMutation, internalQuery } from "./_generated/server.js";
+import type { QueryCtx } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { privacyFor } from "./privacy";
 
 /** One open request in the row shape the Studio's page reads (`shared/privacy-request-row`). */

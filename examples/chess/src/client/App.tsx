@@ -2,11 +2,11 @@ import { useMutation, useQuery } from "@lunora/react";
 import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import type { Id } from "../../lunora/_generated/dataModel.js";
-import { authClient } from "./auth-client.js";
-import { Game } from "./Game.js";
-import { SignIn } from "./SignIn.js";
+import { api } from "../../lunora/_generated/api";
+import type { Id } from "../../lunora/_generated/dataModel";
+import { authClient } from "./auth-client";
+import { Game } from "./Game";
+import { SignIn } from "./SignIn";
 
 /**
  * Sign out, reporting a failure rather than leaving an unhandled rejection. A

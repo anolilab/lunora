@@ -1,7 +1,7 @@
 import type { Dialog, Page, WebSocket } from "@playwright/test";
 
 import { BASE_URL } from "../origin";
-import { expect, test } from "../fixtures/lunora.js";
+import { expect, test } from "../fixtures/lunora";
 
 /**
  * Cookie-session identity changes inside one tab — no reload in between.

@@ -1,7 +1,7 @@
 import type { APIRequestContext } from "@playwright/test";
 import { request as requestApi } from "@playwright/test";
 
-import { expect, test } from "../fixtures/lunora.js";
+import { expect, test } from "../fixtures/lunora";
 import { BASE_URL } from "../origin";
 
 /**

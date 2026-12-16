@@ -1,8 +1,8 @@
 import type { CSSProperties, DragEvent, ReactElement } from "react";
 import { useState } from "react";
 
-import focusOnMount from "./focus-on-mount.js";
-import type { Status, Task } from "./types.js";
+import focusOnMount from "./focus-on-mount";
+import type { Status, Task } from "./types";
 
 const LABELS: Record<Status, string> = {
     archived: "Archived",

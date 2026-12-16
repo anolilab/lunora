@@ -2,7 +2,7 @@ import type { RateLimitConfigMap } from "@lunora/ratelimit";
 import { dbRateLimit } from "@lunora/ratelimit";
 import { LunoraError } from "lunorash/server";
 
-import { action, v } from "./_generated/server.js";
+import { action, v } from "./_generated/server";
 
 // 20 URL mints per minute per user for each direction, durable via the
 // DB-backed store.

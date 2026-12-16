@@ -1,8 +1,8 @@
 import type { D1DatabaseLike } from "@lunora/d1";
 import type { ShardNamespaceLike } from "lunorash/runtime";
 
-import { defineApp } from "../../lunora/_generated/app.js";
-import { authOptions } from "../../lunora/auth.js";
+import { defineApp } from "../../lunora/_generated/app";
+import { authOptions } from "../../lunora/auth";
 
 interface Env {
     ADMIN_REVOCATIONS: ShardNamespaceLike;
@@ -34,7 +34,7 @@ const app = defineApp<Env>()
 
 export const { ShardDO } = app;
 // Records revoked named admin tokens where a restore of the shard cannot rewind them.
-export { AdminRevocationDO } from "../../lunora/_generated/adminRevocations.js";
+export { AdminRevocationDO } from "../../lunora/_generated/adminRevocations";
 
 // The composed app IS the module worker — exported wholesale rather than
 // re-wrapped, so every handler `.build()` composes reaches Cloudflare. A

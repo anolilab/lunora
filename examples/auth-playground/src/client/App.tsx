@@ -2,7 +2,7 @@ import { AuthUIProvider, SignInCard, SignUpCard } from "@lunora/auth-ui/react";
 import type { ReactElement, SyntheticEvent } from "react";
 import { useEffect, useState } from "react";
 
-import { authClient } from "./auth-client.js";
+import { authClient } from "./auth-client";
 
 const nav = { navigate: (): void => {}, replace: (): void => {} };
 

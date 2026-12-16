@@ -17,8 +17,8 @@ import { join } from "node:path";
 
 import { createTemplate } from "@visulima/vis/generate";
 
-import { camelCase } from "./_helpers/case.js";
-import { AGENTS_TARGET, nestFile, wireWorkerEntryReexport } from "./_helpers/wire-worker-entry.js";
+import { camelCase } from "./_helpers/case";
+import { AGENTS_TARGET, nestFile, wireWorkerEntryReexport } from "./_helpers/wire-worker-entry";
 
 const definitionFor = (exportName: string): string => `/**
  * One durable AI agent. Codegen wires \`ctx.agents.${exportName}\` onto
