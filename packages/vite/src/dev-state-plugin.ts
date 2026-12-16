@@ -18,6 +18,8 @@
  * claims `.lunora/dev.json` before spawning Vite (closing the duplicate-start
  * race) and this plugin replaces that record with the authoritative URL + PID.
  */
+import { resolve } from "node:path";
+
 import type { DevServerState } from "@lunora/config";
 import {
     claimDevServerState,
@@ -76,24 +78,24 @@ interface CloudflareSelection {
 
 type SessionWorkerReader = (selection: CloudflareSelection) => { devVariablesDirectory: string; externalSql: string[] | undefined } | undefined;
 
-const cloudflareSelection = (server: ViteDevServer): CloudflareSelection => {
-    const variables = loadEnv(server.config.mode, server.config.root, "CLOUDFLARE_");
+const cloudflareSelection = (mode: string, root: string): CloudflareSelection => {
+    const variables = loadEnv(mode, root, "CLOUDFLARE_");
     const nonEmpty = (value: string | undefined): string | undefined => (value === "" ? undefined : value);
 
     return {
         environment: nonEmpty(variables["CLOUDFLARE_ENV"]),
-        root: server.config.root,
+        root,
         wranglerConfigPath: nonEmpty(variables[CONFIG_PATH_VARIABLE]),
     };
 };
 
 /** The record's `devVariables` and `externalSql`, each left out when the plugin cannot say. */
-const workerFields = (server: ViteDevServer, read: SessionWorkerReader | undefined): Pick<DevServerState, "devVariables" | "externalSql"> => {
+const workerFields = (mode: string, root: string, read: SessionWorkerReader | undefined): Pick<DevServerState, "devVariables" | "externalSql"> => {
     if (read === undefined) {
         return {};
     }
 
-    const selection = cloudflareSelection(server);
+    const selection = cloudflareSelection(mode, root);
     const { environment } = selection;
     const worker = read(selection);
 
@@ -133,17 +135,23 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions, worker?: SessionWo
     // the middleware/`buildEnd` mechanics and the restart-race rationale.
     // Without this, `.lunora/dev.json` would be left pointing at a dead pid.
     const pendingMiddlewareClears: PendingCloseMap = new Map();
+    let startupSql: string[] | undefined;
 
     return {
         apply: "serve",
+        // The Cloudflare plugin, registered after this one, loads the worker's config in its own `config` hook, and the
+        // record is taken once the server listens. Read here, before that load, a config edited at any point up to the
+        // record makes the two readings differ, and the record says the SQL is unknown.
+        config(userConfig, { mode }) {
+            // Vite gives `config.root` forward slashes on Windows, where `resolve` returns backslashes.
+            const root = (userConfig.root === undefined || userConfig.root === "" ? process.cwd() : resolve(userConfig.root)).replaceAll("\\", "/");
+
+            startupSql = workerFields(mode, root, worker).externalSql;
+        },
         configureServer(server: ViteDevServer) {
             const root = options.projectRoot;
-            // The Cloudflare plugin loaded the worker's config while Vite resolved its own, before this hook; the record
-            // is taken once the server listens. A config edited in between would describe bindings the worker did not
-            // load, so a reading that differs from this one is recorded as unknown.
-            const startupSql = workerFields(server, worker).externalSql;
             const sessionFields = (): Pick<DevServerState, "devVariables" | "externalSql"> => {
-                const { externalSql, ...fields } = workerFields(server, worker);
+                const { externalSql, ...fields } = workerFields(server.config.mode, server.config.root, worker);
 
                 return externalSql === undefined || externalSql.join("\n") !== startupSql?.join("\n") ? fields : { ...fields, externalSql };
             };

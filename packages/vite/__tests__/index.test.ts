@@ -115,6 +115,11 @@ describe("index", () => {
             const devState = plugins.find((plugin) => plugin.name === "lunora:dev-state");
 
             (remote?.config as (this: unknown, config: object, env: object) => void).call(undefined, {}, { command: "serve", mode: "development" });
+            (devState?.config as (this: unknown, config: object, env: object) => void).call(
+                undefined,
+                { root: workdir },
+                { command: "serve", mode: "development" },
+            );
 
             const server = {
                 config: { logger: { error: () => {}, warn: () => {} }, mode: "development", root: workdir },
@@ -148,6 +153,12 @@ describe("index", () => {
                 const rootPlugin = plugins.find((plugin) => plugin.name === "lunora:cloudflare-root");
                 const devState = plugins.find((plugin) => plugin.name === "lunora:dev-state");
 
+                // Both read the config Vite started from: the dev-state plugin before the Cloudflare plugin, this one after it.
+                (devState?.config as (this: unknown, config: object, env: object) => void).call(
+                    undefined,
+                    { root: cloudflareRoot },
+                    { command: "serve", mode: "development" },
+                );
                 (rootPlugin?.config as (this: unknown, config: object) => void).call(undefined, { root: cloudflareRoot });
 
                 const server = {
