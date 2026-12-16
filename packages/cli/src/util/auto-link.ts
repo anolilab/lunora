@@ -1,6 +1,6 @@
 /**
- * Auto-link a checkout to its deployed Worker by parsing the URL out of
- * `wrangler deploy` output and writing `.lunora/project.json` — the zero-effort
+ * Auto-link a checkout to its deployed Worker by writing the URL the deploy
+ * resolved (see `./deployed-origin`) to `.lunora/project.json` — the zero-effort
  * equivalent of running `lunora link` after a deploy.
  *
  * Every real deploy re-checks the link, not just the first one: a URL that
@@ -9,38 +9,11 @@
  * silently target. But an existing link is never silently rewritten — `lunora
  * link` is an explicit user act — so a mismatch warns and keeps the recorded
  * value, naming both URLs and the command that resolves it.
- *
- * The parser is Cloudflare-shaped (`*.workers.dev`, `wrangler deploy` stdout)
- * and lives behind the Cloudflare deploy path; it is not a target-neutral seam.
  */
 import { readLinkedProject, writeLinkedProject } from "@lunora/config/cli";
 
 import type { Logger } from "./logger";
 import readWranglerName from "./wrangler-name";
-
-/** A `*.workers.dev` URL — the default deployed origin wrangler prints. */
-const WORKERS_DEV_URL = /https?:\/\/[^\s"'<>]+\.workers\.dev[^\s"'<>]*/u;
-/** Fallback: any https URL (custom domain / route). */
-const ANY_HTTPS_URL = /https:\/\/[^\s"'<>]+/u;
-
-/**
- * Extract the deployed Worker URL from `wrangler deploy` output: prefer a
- * `*.workers.dev` origin, else the first https URL. Returns `undefined` when no
- * URL is present.
- */
-const parseDeployedUrl = (output: string | undefined): string | undefined => {
-    if (output === undefined) {
-        return undefined;
-    }
-
-    const workersDev = WORKERS_DEV_URL.exec(output);
-
-    if (workersDev) {
-        return workersDev[0];
-    }
-
-    return ANY_HTTPS_URL.exec(output)?.[0];
-};
 
 interface AutoLinkInputs {
     cwd: string;
@@ -49,7 +22,7 @@ interface AutoLinkInputs {
     logger: Logger;
     /** Stamp written as `linkedAt`; injected in tests. */
     now?: () => string;
-    /** The deployed URL this run published to, or `undefined` when it couldn't be read. */
+    /** The deployed URL this run published to, or `undefined` when none could be resolved. */
     url: string | undefined;
 }
 
@@ -67,7 +40,7 @@ const environmentLabel = (env: string | undefined): string => (env === undefined
  * code) and never called for a dry run or a `--temporary` deploy,
  * none of which have a durable URL worth recording.
  */
-const autoLinkFromDeployOutput = ({ cwd, env, logger, now, url }: AutoLinkInputs): void => {
+const autoLinkFromDeploy = ({ cwd, env, logger, now, url }: AutoLinkInputs): void => {
     if (url === undefined) {
         return;
     }
@@ -97,4 +70,4 @@ const autoLinkFromDeployOutput = ({ cwd, env, logger, now, url }: AutoLinkInputs
     }
 };
 
-export { autoLinkFromDeployOutput, parseDeployedUrl };
+export default autoLinkFromDeploy;

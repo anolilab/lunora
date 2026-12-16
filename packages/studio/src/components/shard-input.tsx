@@ -2,7 +2,7 @@ import type { ChangeEvent, ReactElement } from "react";
 import { useId, useState } from "react";
 
 import { useT } from "../i18n/i18n-context";
-import { loadRecentShards } from "../lib/shard-history";
+import { loadRecentShards, useShardScope } from "../lib/shard-history";
 import { Input } from "./ui/input";
 
 export interface ShardInputProps {
@@ -24,9 +24,10 @@ export interface ShardInputProps {
  */
 export const ShardInput = ({ id, onChange, testId, value }: ShardInputProps): ReactElement => {
     const t = useT();
+    const shardScope = useShardScope();
     const listId = useId();
     // Snapshot once on mount; the menu only needs to be fresh on (re)mount.
-    const [recents] = useState<ReadonlyArray<string>>(() => loadRecentShards());
+    const [recents] = useState<ReadonlyArray<string>>(() => loadRecentShards(shardScope));
 
     const onInputChange = (event: ChangeEvent<HTMLInputElement>): void => {
         onChange(event.target.value);

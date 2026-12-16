@@ -444,6 +444,23 @@ export const DOC_TOPICS: ReadonlyArray<{
     },
     {
         headings: [
+            "Prerequisites",
+            "1. Create the Access application",
+            "2. Create the project",
+            "3. Add the page",
+            "4. Configure the Worker",
+            "5. Add the proxy",
+            "6. Set the token and deploy",
+            "7. Check the result",
+            "What the Studio sends",
+            "Next steps",
+        ],
+        id: "concepts/host-the-studio",
+        summary: "Serve the Studio from its own Worker behind Cloudflare Access, with the admin token kept on the server.",
+        title: "Host the Studio in production",
+    },
+    {
+        headings: [
             "httpAction",
             "HttpActionCtx",
             "Typed routes with httpRoute",
@@ -600,6 +617,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "Diagnosing a persistent conflict",
             "Atomicity across shards",
             ".global() tables",
+            "Fence a write against global state",
         ],
         id: "concepts/occ",
         summary: "Why mutations in one shard are serialized rather than retried, where optimistic-concurrency conflicts still arise, and what atomicity…",

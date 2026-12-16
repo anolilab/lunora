@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { loadRecentShards, recordShard } from "../../src/lib/shard-history";
+import { forgetRecentShards, loadRecentShards, recordShard } from "../../src/lib/shard-history";
+
+const SCOPE = "alpha";
 
 describe("shardHistory", () => {
     afterEach(() => {
@@ -10,45 +12,59 @@ describe("shardHistory", () => {
     it("returns an empty list when nothing has been recorded", () => {
         expect.assertions(1);
 
-        expect(loadRecentShards()).toEqual([]);
+        expect(loadRecentShards(SCOPE)).toEqual([]);
     });
 
     it("records a shard and returns it most-recent-first", () => {
         expect.assertions(1);
 
-        recordShard("room-1");
-        recordShard("room-2");
+        recordShard(SCOPE, "room-1");
+        recordShard(SCOPE, "room-2");
 
-        expect(loadRecentShards()).toEqual(["room-2", "room-1"]);
+        expect(loadRecentShards(SCOPE)).toEqual(["room-2", "room-1"]);
     });
 
     it("de-duplicates and moves a re-used shard to the front", () => {
         expect.assertions(1);
 
-        recordShard("a");
-        recordShard("b");
-        recordShard("a");
+        recordShard(SCOPE, "a");
+        recordShard(SCOPE, "b");
+        recordShard(SCOPE, "a");
 
-        expect(loadRecentShards()).toEqual(["a", "b"]);
+        expect(loadRecentShards(SCOPE)).toEqual(["a", "b"]);
+    });
+
+    it("keeps each connection's shards apart, and forgets only the one it is told to", () => {
+        expect.assertions(3);
+
+        recordShard("alpha", "room-1");
+        recordShard("beta", "room-2");
+
+        expect(loadRecentShards("alpha")).toStrictEqual(["room-1"]);
+
+        forgetRecentShards("alpha");
+
+        expect(loadRecentShards("alpha")).toStrictEqual([]);
+        expect(loadRecentShards("beta")).toStrictEqual(["room-2"]);
     });
 
     it("ignores the empty (root) shard key", () => {
         expect.assertions(1);
 
-        recordShard("");
-        recordShard("   ");
+        recordShard(SCOPE, "");
+        recordShard(SCOPE, "   ");
 
-        expect(loadRecentShards()).toEqual([]);
+        expect(loadRecentShards(SCOPE)).toEqual([]);
     });
 
     it("caps the list at ten entries", () => {
         expect.assertions(2);
 
         for (let index = 0; index < 15; index += 1) {
-            recordShard(`shard-${String(index)}`);
+            recordShard(SCOPE, `shard-${String(index)}`);
         }
 
-        const recents = loadRecentShards();
+        const recents = loadRecentShards(SCOPE);
 
         expect(recents).toHaveLength(10);
         // The most recent (shard-14) is first; everything older than shard-5 is dropped.

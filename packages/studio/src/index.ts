@@ -116,6 +116,7 @@ export type {
     WriteRowResult,
 } from "./lib/admin";
 export { ADMIN_FUNCTION_PREFIX, ADMIN_FUNCTIONS } from "./lib/admin";
+export type { StudioConnection } from "./lib/connections";
 export { default as STUDIO_ROOT_CLASS } from "./lib/theme-constants";
 export type { FunctionDescriptor, FunctionKind, RunStatus } from "./lib/types";
 export type { LunoraClient } from "@lunora/client";

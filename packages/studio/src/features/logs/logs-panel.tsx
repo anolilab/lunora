@@ -16,7 +16,7 @@ import { useShardKey } from "../../hooks/use-shard-key";
 import { useT } from "../../i18n/i18n-context";
 import type { LogEntry, LogLevel, RequestLogEntry, RequestLogQuery, RequestOutcome } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
-import { recordShard } from "../../lib/shard-history";
+import { recordShard, useShardScope } from "../../lib/shard-history";
 import flooredRectObserver from "../../lib/virtual-rect";
 import { ArchiveFeed } from "./archive-feed";
 import type { BadgeVariant } from "./log-level-variant";
@@ -341,6 +341,7 @@ const summarizeLogs = (entries: ReadonlyArray<LogEntry>): LogSummary => {
  */
 export const LogsPanel = ({ initialShardKey }: LogsPanelProps): ReactElement => {
     const t = useT();
+    const shardScope = useShardScope();
 
     const [view, setView] = useState<LogsView>("requests");
     const { queryShardKey, setShardKey, shardKey } = useShardKey(initialShardKey);
@@ -401,9 +402,9 @@ export const LogsPanel = ({ initialShardKey }: LogsPanelProps): ReactElement => 
     useEffect(() => {
         // eslint-disable-next-line react-you-might-not-need-an-effect/no-event-handler -- recording the browsed shard is derived from the resolved read (a value, not a discrete event); writing it when the data lands is the correct pattern.
         if (activeQuery.data !== undefined) {
-            recordShard(queryShardKey);
+            recordShard(shardScope, queryShardKey);
         }
-    }, [activeQuery.data, queryShardKey]);
+    }, [activeQuery.data, queryShardKey, shardScope]);
 
     // AND-composed client-side filter for the Errors view (level allow-set,
     // function-path substring, message substring, relative time window), derived

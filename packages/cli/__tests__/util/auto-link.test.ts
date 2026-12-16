@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { LINKED_PROJECT_FILE, writeLinkedProject } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { autoLinkFromDeployOutput, parseDeployedUrl } from "../../src/util/auto-link";
+import autoLinkFromDeploy from "../../src/util/auto-link";
 import type { Logger } from "../../src/util/logger";
 
 const recordingLogger = (): { logger: Logger; successes: string[]; warns: string[] } => {
@@ -19,35 +19,7 @@ const recordingLogger = (): { logger: Logger; successes: string[]; warns: string
     };
 };
 
-describe("parseDeployedUrl", () => {
-    it("prefers a *.workers.dev origin", () => {
-        expect.assertions(1);
-
-        const output = "Total Upload: 1 KiB\nDeployed my-worker triggers\n  https://my-worker.acme.workers.dev\n";
-
-        expect(parseDeployedUrl(output)).toBe("https://my-worker.acme.workers.dev");
-    });
-
-    it("falls back to any https URL", () => {
-        expect.assertions(1);
-
-        expect(parseDeployedUrl("Deployed to https://app.example.com (custom domain)")).toBe("https://app.example.com");
-    });
-
-    it("returns undefined when no URL is present", () => {
-        expect.assertions(1);
-
-        expect(parseDeployedUrl("Total Upload: 1 KiB\nNo URL here")).toBeUndefined();
-    });
-
-    it("returns undefined when stdout was not captured at all", () => {
-        expect.assertions(1);
-
-        expect(parseDeployedUrl(undefined)).toBeUndefined();
-    });
-});
-
-describe("autoLinkFromDeployOutput", () => {
+describe("autoLinkFromDeploy", () => {
     let workdir: string;
 
     beforeEach(() => {
@@ -62,7 +34,7 @@ describe("autoLinkFromDeployOutput", () => {
     it("writes the link when the checkout has none", () => {
         expect.assertions(2);
 
-        autoLinkFromDeployOutput({
+        autoLinkFromDeploy({
             cwd: workdir,
             env: "production",
             logger: recordingLogger().logger,
@@ -76,10 +48,10 @@ describe("autoLinkFromDeployOutput", () => {
         expect(written.workerName).toBe("my-worker");
     });
 
-    it("does nothing when the deploy output carried no URL", () => {
+    it("does nothing when the deploy resolved no URL", () => {
         expect.assertions(1);
 
-        autoLinkFromDeployOutput({ cwd: workdir, logger: recordingLogger().logger, url: undefined });
+        autoLinkFromDeploy({ cwd: workdir, logger: recordingLogger().logger, url: undefined });
 
         expect(existsSync(join(workdir, LINKED_PROJECT_FILE))).toBe(false);
     });
@@ -91,7 +63,7 @@ describe("autoLinkFromDeployOutput", () => {
 
         const recorded = recordingLogger();
 
-        autoLinkFromDeployOutput({ cwd: workdir, env: "production", logger: recorded.logger, url: "https://auto.acme.workers.dev" });
+        autoLinkFromDeploy({ cwd: workdir, env: "production", logger: recorded.logger, url: "https://auto.acme.workers.dev" });
 
         const written = JSON.parse(readFileSync(join(workdir, LINKED_PROJECT_FILE), "utf8"));
 
@@ -111,7 +83,7 @@ describe("autoLinkFromDeployOutput", () => {
 
         const recorded = recordingLogger();
 
-        autoLinkFromDeployOutput({ cwd: workdir, logger: recorded.logger, url: "https://auto.acme.workers.dev" });
+        autoLinkFromDeploy({ cwd: workdir, logger: recorded.logger, url: "https://auto.acme.workers.dev" });
 
         const written = JSON.parse(readFileSync(join(workdir, LINKED_PROJECT_FILE), "utf8"));
 
@@ -129,7 +101,7 @@ describe("autoLinkFromDeployOutput", () => {
 
         const recorded = recordingLogger();
 
-        autoLinkFromDeployOutput({ cwd: workdir, env: "staging", logger: recorded.logger, url: "https://staging.acme.workers.dev" });
+        autoLinkFromDeploy({ cwd: workdir, env: "staging", logger: recorded.logger, url: "https://staging.acme.workers.dev" });
 
         const written = JSON.parse(readFileSync(join(workdir, LINKED_PROJECT_FILE), "utf8"));
 

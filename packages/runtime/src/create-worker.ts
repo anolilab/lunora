@@ -3495,7 +3495,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     // every extracted admin-route builder. A `WeakMap` keyed by the request lets the
     // entry be collected with the request, and concurrent requests never alias.
     // A named-token grant carries the token's name; an `adminGate` grant carries none.
-    const adminGrants = new WeakMap<Request, { scopes?: ReadonlyArray<AdminTokenScope>; tokenName?: string }>();
+    const adminGrants = new WeakMap<Request, { expiresAt?: number; scopes?: ReadonlyArray<AdminTokenScope>; tokenName?: string }>();
 
     // The unified admin predicate every `/_lunora/admin/*` gate routes through: the
     // static bearer, OR a grant `handle` recorded from `options.adminGate` or a
@@ -3634,7 +3634,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         const grant = isNamedAdminBearer(request, effectiveAdminToken()) ? await adminTokenVerifier.verify(request.headers.get("authorization")) : undefined;
 
         if (grant !== undefined) {
-            adminGrants.set(request, { scopes: grant.scopes, tokenName: grant.name });
+            adminGrants.set(request, { expiresAt: grant.expiresAt, scopes: grant.scopes, tokenName: grant.name });
 
             return;
         }
@@ -4957,9 +4957,19 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     });
 
     const adminTokenRoutes = buildAdminTokenRoutes({
+        assertAdmin: assertAdminAuthorized,
         assertRootAdmin,
         callStore: callTokenStore,
         evict: adminTokenVerifier.evict,
+        identify: (request) => {
+            const grant = adminGrants.get(request);
+
+            if (grant?.tokenName !== undefined) {
+                return { expiresAt: grant.expiresAt, kind: "named", name: grant.tokenName, scopes: [...(grant.scopes ?? [])] };
+            }
+
+            return { kind: checkBearerToken(request, effectiveAdminToken()) ? "root" : "gate" };
+        },
         revocations: adminRevocations,
         readJsonBody: readJsonBodyWithLimit,
     });
@@ -7615,7 +7625,7 @@ const defineRpcEnvelope = (envelope: RpcEnvelope): RpcEnvelope => envelope;
 export { composeWorker, createLunoraHandler, createWorker, defineRpcEnvelope, probeRelayCount, resolveLunoraOptions, withFrameworkWorker };
 export { type AiRunBinding } from "../../../shared/ai-chat";
 export { type AccessContextLike, type AccessIdentityLike, type ExecutionContextLike, NOOP_EXECUTION_CONTEXT } from "../../../shared/execution-context";
-export type { AdminTokenSummary, CreatedAdminToken } from "./admin-token-routes";
+export type { AdminTokenIdentity, AdminTokenSummary, CreatedAdminToken } from "./admin-token-routes";
 export type {
     AuthAdmin,
     AuthCapabilities,

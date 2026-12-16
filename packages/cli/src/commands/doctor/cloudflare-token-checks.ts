@@ -171,4 +171,4 @@ const checkCloudflareToken = async (parsed: WranglerConfig | undefined, options:
 };
 
 export type { CloudflareTokenCheckOptions };
-export { checkCloudflareToken };
+export { checkCloudflareToken, configuredAccountIds };

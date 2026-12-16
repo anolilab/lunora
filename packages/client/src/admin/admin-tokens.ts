@@ -1,6 +1,6 @@
-import { ADMIN_TOKENS_PATH } from "../client-paths";
+import { ADMIN_TOKEN_SELF_PATH, ADMIN_TOKENS_PATH } from "../client-paths";
 import { withQuery } from "../client-urls";
-import type { AdminTokenSummary, CreatedAdminToken } from "../types";
+import type { AdminTokenIdentity, AdminTokenSummary, CreatedAdminToken } from "../types";
 import type { AdminHost } from "./host";
 
 export const listAdminTokens = async (host: AdminHost): Promise<AdminTokenSummary[]> => {
@@ -9,6 +9,12 @@ export const listAdminTokens = async (host: AdminHost): Promise<AdminTokenSummar
     const body = (await host.adminFetch(ADMIN_TOKENS_PATH, "GET")) as { tokens?: AdminTokenSummary[] };
 
     return body.tokens ?? [];
+};
+
+export const getAdminTokenIdentity = async (host: AdminHost): Promise<AdminTokenIdentity> => {
+    host.assertOpen();
+
+    return (await host.adminFetch(ADMIN_TOKEN_SELF_PATH, "GET")) as AdminTokenIdentity;
 };
 
 export const createAdminToken = async (

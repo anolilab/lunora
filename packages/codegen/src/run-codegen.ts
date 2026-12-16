@@ -47,6 +47,7 @@ import { buildStudioFeatures } from "./discover/studio-features";
 import discoverTableWrites from "./discover/table-writes";
 import discoverUnreadableArguments from "./discover/unreadable-arguments";
 import discoverUnregisteredProcedures from "./discover/unregistered-procedures";
+import untracedListenerFindings from "./discover/untraced-listeners";
 import discoverWorkflowCalls from "./discover/workflow-calls";
 import discoverWorkflowEvents from "./discover/workflow-events";
 import {
@@ -638,6 +639,8 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
                       ...erasedReturnFindings(erased, lunoraDirectory),
                       // A wrangler.jsonc queue rename the registry cannot route as written.
                       ...queueAliasFindings(queues, options.wranglerQueueProducers),
+                      // A listener codegen wired by its type but whose payload it could not read.
+                      ...untracedListenerFindings(functions),
                   ]),
               );
 

@@ -34,8 +34,11 @@ interface MintedWsToken {
 }
 
 interface AdminWsTokenProviderOptions {
-    /** The master admin token — authenticates the mint request (header bearer). It is never sent as a WS credential. */
-    readonly adminToken: string;
+    /**
+     * The master admin token — authenticates the mint request (header bearer). It is never sent as a WS credential.
+     * Absent when the page holds none: the host in front of the worker adds it to the request.
+     */
+    readonly adminToken: string | undefined;
     /** Origin of the Lunora worker (no trailing slash needed). */
     readonly baseUrl: string;
     /** Injectable fetch for tests; defaults to the global. */
@@ -73,7 +76,7 @@ export const createAdminWsTokenProvider = (options: AdminWsTokenProviderOptions)
 
     const mint = async (): Promise<string> => {
         const response = await fetchImpl(mintUrl, {
-            headers: { authorization: `Bearer ${adminToken}` },
+            headers: adminToken === undefined ? {} : { authorization: `Bearer ${adminToken}` },
             method: "POST",
         });
 

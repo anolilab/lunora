@@ -19,7 +19,7 @@ import { useT } from "../../i18n/i18n-context";
 import type { MigrationDirection, MigrationRunResult, MigrationStatusRow } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { adminRef, callOptions, errorMessage, fireAndForget, formatTimestamp } from "../../lib/internal";
-import { recordShard } from "../../lib/shard-history";
+import { recordShard, useShardScope } from "../../lib/shard-history";
 
 interface MigrationsPanelProps {
     /** Shard key the panel targets. Defaults to the root shard. */
@@ -40,6 +40,7 @@ const RUN_MIGRATION = adminRef(ADMIN_FUNCTIONS.runMigration);
  */
 export const MigrationsPanel = ({ initialShardKey }: MigrationsPanelProps): ReactElement => {
     const client = useStudioClient();
+    const shardScope = useShardScope();
     const t = useT();
 
     const { queryShardKey, setShardKey, shardKey } = useShardKey(initialShardKey);
@@ -77,9 +78,9 @@ export const MigrationsPanel = ({ initialShardKey }: MigrationsPanelProps): Reac
     // Record the browsed shard into recent-shards history once its status resolves.
     useEffect(() => {
         if (statusQuery.data !== undefined) {
-            recordShard(queryShardKey);
+            recordShard(shardScope, queryShardKey);
         }
-    }, [statusQuery.data, queryShardKey]);
+    }, [statusQuery.data, queryShardKey, shardScope]);
 
     const run = async (): Promise<void> => {
         const id = migrationId.trim();

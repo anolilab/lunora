@@ -48,6 +48,16 @@ describe("createAdminWsTokenProvider", () => {
         expect(calls[0]?.headers.get("authorization")).toBe(`Bearer ${ADMIN_TOKEN}`);
     });
 
+    it("sends no Authorization header when the page holds no token, so the host in front can add its own", async () => {
+        expect.assertions(2);
+
+        const { calls, fetchImpl } = mintFetch([mintedResponse("eph-1", Date.now() + 60_000)]);
+        const provider = createAdminWsTokenProvider({ adminToken: undefined, baseUrl: BASE_URL, fetchImpl });
+
+        await expect(provider.getToken()).resolves.toBe("eph-1");
+        expect(calls[0]?.headers.has("authorization")).toBe(false);
+    });
+
     it("reuses the cached token until ~10s before expiry, then re-mints", async () => {
         expect.assertions(3);
 

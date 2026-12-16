@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.397](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.396...@lunora/studio@1.0.0-alpha.397) (2026-12-16)
+
+- feat(studio)!: switch between named deployments and host the Studio safely (#1921)
+
 ## @lunora/studio [1.0.0-alpha.396](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.395...@lunora/studio@1.0.0-alpha.396) (2026-12-16)
 
 - feat(server): add forbid() policies and nudge towards rls("required") (#1901)
