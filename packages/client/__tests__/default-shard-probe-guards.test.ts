@@ -200,4 +200,35 @@ describe("default shard probe guards", () => {
 
         client.close();
     });
+
+    it("a token refresh for the same user while a send waits is sent with the refreshed token", async () => {
+        expect.hasAssertions();
+
+        const { answers, fetchImpl, requests } = controlledFetch();
+        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
+
+        client.setAuthToken("token-a", "user-1");
+
+        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" });
+        const held = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "__root__" });
+
+        await vi.waitFor(() => {
+            expect(requests).toHaveLength(1);
+        });
+
+        client.setAuthToken("token-b", "user-1");
+        answers[0]?.(answerWith("__root__"));
+        await probe;
+
+        await vi.waitFor(() => {
+            expect(requests).toHaveLength(2);
+        });
+
+        expect(requests[1]?.get("authorization")).toBe("Bearer token-b");
+
+        answers[1]?.(answerWith("__root__"));
+        await held;
+
+        client.close();
+    });
 });

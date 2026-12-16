@@ -4914,7 +4914,7 @@ class LunoraClient {
 
         let commitCursor: number | undefined;
         try {
-            const result = (await this.sendAfterDefaultShardProbe(options.shardKey, this.authToken, (answerProbe) => {
+            const result = (await this.sendAfterDefaultShardProbe(options.shardKey, this.orderEpoch, (answerProbe) => {
                 const order = this.takeOrder(options);
                 let responded = false;
 
@@ -6592,13 +6592,13 @@ class LunoraClient {
      */
     private sendAfterDefaultShardProbe<T>(
         shardKey: string | undefined,
-        issuedUnder: null | string,
+        issuedEpoch: number,
         send: (answerProbe: (responded: boolean) => void) => Promise<T>,
     ): Promise<T> {
         const probeOut = this.defaultShardProbe;
 
         if (probeOut !== undefined) {
-            return probeOut.then(() => this.sendAfterDefaultShardProbe(shardKey, issuedUnder, send));
+            return probeOut.then(() => this.sendAfterDefaultShardProbe(shardKey, issuedEpoch, send));
         }
 
         const answerProbe = this.claimDefaultShardProbe(shardKey);
@@ -6607,7 +6607,8 @@ class LunoraClient {
             // unwinds its optimistic layers through its error path.
             this.assertOpen();
 
-            if (this.authToken !== issuedUnder) {
+            // The epoch moves on an identity change, not on a token refresh for the same user, so a refreshed token still sends.
+            if (this.orderEpoch !== issuedEpoch) {
                 throw new LunoraError("INTERNAL", "the session changed while this write waited, so it was not sent");
             }
 
@@ -10900,8 +10901,14 @@ class LunoraClient {
     }
 
     /**
-     * Learn the server's own name for the default shard from a response to a
-     * call that named no shard.
+     * Learn the server's own name for the default shard from any answer that
+     * carries `x-lunora-default-shard`. A worker that predates the header is
+     * covered by the `x-lunora-shard-key` fallback, which is read only for
+     * calls that named no shard.
+     *
+     * The name is the worker's configured default. It says where omitted calls
+     * go only for an app that does not reroute them, so the client must not
+     * assume that for any other.
      *
      * Any cursor recorded before the name was known sits under the placeholder
      * entry, so it is folded in rather than stranded — otherwise the requirement
