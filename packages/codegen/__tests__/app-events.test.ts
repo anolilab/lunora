@@ -9,6 +9,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -485,7 +486,33 @@ describe("app-events fixture", () => {
 
         expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_1\.sendWelcome\.args/u);
         // The registry entry the shard's sensitiveArgNames reads: the runtime validator carries no marker.
-        expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
+        expect(functions).toMatch(
+            /"welcome:sendWelcome": \(lunora_welcome_\d+\.sendWelcome === undefined \? undefined : \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}\)/u,
+        );
+    }, 300_000);
+
+    it("drops an eager sensitive listener entry whose export a later save removed", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "events.ts"),
+            readFileSync(join(workdir, "lunora", "events.ts"), "utf8").replace(
+                'userId: v.id("users") }),',
+                'userId: v.id("users") }),\n    ...(Math.random() > 2 ? { userSignedUp: v.any() } : {}),',
+            ),
+        );
+
+        const entry = /"welcome:sendWelcome": (.+) as unknown as RegisteredLunoraFunction,/u.exec(generate(workdir).functions)?.[1] ?? "";
+        // The registry entry evaluated against the module a dev server may load after the export is gone, and before.
+        const evaluate = (module: Record<string, unknown>): unknown =>
+            // eslint-disable-next-line sonarjs/code-eval -- evaluates codegen's own emitted entry, the behaviour under test
+            runInNewContext(entry.replaceAll(/lunora_welcome_\d+/gu, "module"), { module });
+
+        expect(evaluate({})).toBeUndefined();
+        // Compared as JSON: the context's objects come from another realm, whose prototypes a strict equality tells apart.
+        expect(JSON.stringify(evaluate({ sendWelcome: { kind: "action" } }))).toBe('{"kind":"action","sensitiveArgs":["payload"]}');
     }, 300_000);
 
     it("masks the payload of an event declared with a validator a helper returns", () => {
@@ -504,7 +531,9 @@ describe("app-events fixture", () => {
             listenerModule("export const onToken = defineListener(events.tokenIssued, { handler: () => undefined });"),
         );
 
-        expect(generate(workdir).functions).toMatch(/"tokens:onToken": \{ \.\.\.lunora_tokens_\d+\.onToken, sensitiveArgs: \["payload"\] \}/u);
+        expect(generate(workdir).functions).toMatch(
+            /"tokens:onToken": \(lunora_tokens_\d+\.onToken === undefined \? undefined : \{ \.\.\.lunora_tokens_\d+\.onToken, sensitiveArgs: \["payload"\] \}\)/u,
+        );
     }, 300_000);
 
     it("masks the payload under every export name of a listener whose validator a helper returns", () => {
@@ -529,8 +558,12 @@ describe("app-events fixture", () => {
 
         const { functions, shard } = generate(workdir);
 
-        expect(functions).toMatch(/"tokens:onToken": \{ \.\.\.lunora_tokens_\d+\.onToken, sensitiveArgs: \["payload"\] \}/u);
-        expect(functions).toMatch(/"tokens:onTokenAlias": \{ \.\.\.lunora_tokens_\d+\.onTokenAlias, sensitiveArgs: \["payload"\] \}/u);
+        expect(functions).toMatch(
+            /"tokens:onToken": \(lunora_tokens_\d+\.onToken === undefined \? undefined : \{ \.\.\.lunora_tokens_\d+\.onToken, sensitiveArgs: \["payload"\] \}\)/u,
+        );
+        expect(functions).toMatch(
+            /"tokens:onTokenAlias": \(lunora_tokens_\d+\.onTokenAlias === undefined \? undefined : \{ \.\.\.lunora_tokens_\d+\.onTokenAlias, sensitiveArgs: \["payload"\] \}\)/u,
+        );
         expect(shard).toMatch(/"tokenIssued":\["tokens:onToken(?:Alias)?"\]/u);
     }, 300_000);
 
@@ -621,7 +654,9 @@ describe("app-events fixture", () => {
             'sendWelcome: FunctionReference<"action", { payload: {} & { name: string; userId: import("@lunora/values").Id<"users">; } }, void>',
         );
         // The shape is unread, so the payload stays masked.
-        expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
+        expect(functions).toMatch(
+            /"welcome:sendWelcome": \(lunora_welcome_\d+\.sendWelcome === undefined \? undefined : \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}\)/u,
+        );
     }, 300_000);
 
     it("wires a listener whose event comes from a const copy of the wired catalog", () => {
@@ -667,7 +702,9 @@ export default catalog;
         const { functions } = generate(workdir);
 
         expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
-        expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
+        expect(functions).toMatch(
+            /"welcome:sendWelcome": \(lunora_welcome_\d+\.sendWelcome === undefined \? undefined : \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}\)/u,
+        );
     }, 300_000);
 
     it("refuses a listener whose event comes from a catalog outside lunora/events.ts", () => {
@@ -791,7 +828,9 @@ export default catalog;
         const { functions } = generate(workdir);
 
         expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
-        expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
+        expect(functions).toMatch(
+            /"welcome:sendWelcome": \(lunora_welcome_\d+\.sendWelcome === undefined \? undefined : \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}\)/u,
+        );
     }, 300_000);
 
     it("types the payload of a catalog member code replaces by the type the catalog declares", () => {
@@ -841,7 +880,9 @@ export default catalog;
         const { functions } = generate(workdir);
 
         expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
-        expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
+        expect(functions).toMatch(
+            /"welcome:sendWelcome": \(lunora_welcome_\d+\.sendWelcome === undefined \? undefined : \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}\)/u,
+        );
     }, 300_000);
 
     it("compiles the parser of a payload whose object fields a const holds that only the payload reads", () => {
@@ -906,7 +947,9 @@ export default catalog;
         const { functions } = generate(workdir);
 
         expect(functions).not.toMatch(/installCompiledValidatorMap\(lunora_welcome_\d+\.sendWelcome\.args/u);
-        expect(functions).toMatch(/"welcome:sendWelcome": \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
+        expect(functions).toMatch(
+            /"welcome:sendWelcome": \(lunora_welcome_\d+\.sendWelcome === undefined \? undefined : \{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}\)/u,
+        );
     }, 300_000);
 
     it("wires aliased and destructured listeners when the checker cannot type defineListener", () => {
