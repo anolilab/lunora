@@ -121,6 +121,23 @@ describe("sessionExternalSql", () => {
         ).toBeUndefined();
     });
 
+    it("reports a Hyperdrive binding a .env file points off this machine, which wrangler loads at startup", () => {
+        expect.assertions(2);
+
+        const pointAt = (database: string): void => {
+            // eslint-disable-next-line no-secrets/no-secrets -- a variable name and a credential-free test URL, not a secret
+            writeFileSync(join(cwd, ".env.local"), `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_PG=postgres://${database}/app\n`, "utf8");
+        };
+
+        pointAt("db.example.com");
+
+        expect(sessionExternalSql(plan(), options({ local: true }), cwd, "cloudflare")).toStrictEqual(["PG (Hyperdrive)"]);
+
+        pointAt("localhost:5432");
+
+        expect(sessionExternalSql(plan(), options({ local: true }), cwd, "cloudflare")).toStrictEqual([]);
+    });
+
     it("reports none for a --local session, which starts no remote proxy", () => {
         expect.assertions(1);
 

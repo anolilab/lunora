@@ -1,8 +1,8 @@
 import type { FSWatcher } from "node:fs";
 import { watch } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
-import { activeWranglerEnvironment, readDevServerState, updateDevServerState } from "@lunora/config";
+import { activeWranglerEnvironment, readDevServerState, readDevVariablesRecord, updateDevServerState, wranglerDotenvFiles } from "@lunora/config";
 import { externalSqlBindings, wranglerDefaultConfig } from "@lunora/config/cloudflare";
 
 import type { Logger } from "../../util/logger";
@@ -11,6 +11,20 @@ import type { DevCommandOptions, DevCommandPlan } from "./types";
 /** The configs the planned `wrangler dev` runs, in order: wrangler takes the first as the primary Worker. */
 const configArgs = (args: ReadonlyArray<string>): string[] =>
     args.flatMap((argument, index) => (argument === "--config" && args[index + 1] !== undefined ? [args[index + 1] as string] : []));
+
+/**
+ * Each `.env` file `wrangler dev` loads into its own environment at startup, where it reads the variable that points a
+ * Hyperdrive binding at its local database. Every one is checked, not their merge: which of them wrangler
+ * takes depends on its `--env` and the shell, and none may point off this machine. One it cannot read, it skips.
+ */
+const wranglerDotenv = (cwd: string): Record<string, string>[] =>
+    wranglerDotenvFiles(activeWranglerEnvironment()).flatMap((file) => {
+        try {
+            return [readDevVariablesRecord(join(cwd, file)) ?? {}];
+        } catch {
+            return [];
+        }
+    });
 
 /** Whether this process runs the worker whose `externalSql` it records (see {@link sessionExternalSql}). */
 const ownsExternalSql = (plan: DevCommandPlan, target: string): boolean =>
@@ -26,23 +40,32 @@ const ownsExternalSql = (plan: DevCommandPlan, target: string): boolean =>
  * sibling Worker after the first: a trigger can call one through a local service binding, and it writes wherever its
  * own bindings point. Unknown when any of them cannot be read.
  */
-const sessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptions, cwd: string, target: string): string[] | undefined => {
+const sessionExternalSql = (
+    plan: DevCommandPlan,
+    options: DevCommandOptions,
+    cwd: string,
+    target: string,
+    dotenv: ReadonlyArray<Record<string, string>> = wranglerDotenv(cwd),
+): string[] | undefined => {
     if (!ownsExternalSql(plan, target)) {
         return undefined;
     }
 
     const [primary, ...siblings] = configArgs(plan.wrangler.args);
-    const workers = [primary, ...siblings].map((configPath) =>
-        externalSqlBindings({
-            configPath,
-            environment: process.env["CLOUDFLARE_ENV"],
-            projectRoot: cwd,
-            // `--local` starts wrangler with no remote proxy session (see `resolveRemotePlan`).
-            remoteProxy: options.remote === true || options.local !== true,
-        }),
+    const workers = [primary, ...siblings].flatMap((configPath) =>
+        [process.env, ...dotenv].map((env) =>
+            externalSqlBindings({
+                configPath,
+                env,
+                environment: process.env["CLOUDFLARE_ENV"],
+                projectRoot: cwd,
+                // `--local` starts wrangler with no remote proxy session (see `resolveRemotePlan`).
+                remoteProxy: options.remote === true || options.local !== true,
+            }),
+        ),
     );
 
-    return workers.includes(undefined) ? undefined : workers.flatMap((labels) => labels ?? []);
+    return workers.includes(undefined) ? undefined : [...new Set(workers.flatMap((labels) => labels ?? []))];
 };
 
 /**
@@ -89,8 +112,10 @@ const recordSessionExternalSql = (plan: DevCommandPlan, options: DevCommandOptio
 
     // Set once a watch fails: an edit it would have seen can no longer be ruled out, so the record stays withdrawn.
     let blind = false;
+    // Read once: wrangler loads its `.env` files when it starts, and a config reload does not read them again.
+    const dotenv = wranglerDotenv(cwd);
     const record = (): void => {
-        const externalSql = blind ? undefined : sessionExternalSql(plan, options, cwd, target);
+        const externalSql = blind ? undefined : sessionExternalSql(plan, options, cwd, target, dotenv);
         // The config {@link sessionExternalSql} classified: with no `--config`, the one wrangler finds from here up.
         const configPath = configArgs(plan.wrangler.args)[0] ?? wranglerDefaultConfig(cwd);
         const environment = activeWranglerEnvironment();
