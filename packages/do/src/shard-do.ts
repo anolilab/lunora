@@ -2150,6 +2150,39 @@ const IMPORT_SESSION_FUNCTIONS: ReadonlySet<string> = new Set([
  * `serializeAttachment` so they survive hibernation.
  */
 
+/** The `ctx.db` methods that write a row. */
+const DATABASE_WRITE_METHODS: ReadonlySet<string> = new Set([
+    "delete",
+    "deleteAll",
+    "deleteMany",
+    "deleteWhere",
+    "insert",
+    "insertMany",
+    "insertManyUnsafe",
+    "patch",
+    "patchIf",
+    "patchMany",
+    "patchWhere",
+    "replace",
+    "restore",
+    "wipeShard",
+]);
+
+/** A `--remote-data` mirror's `ctx.db`: reads pass, and every write is refused before it reaches SQLite. */
+const refuseMirrorWrites = <T extends object>(database: T, environment: string, functionPath: string): T =>
+    new Proxy(database, {
+        get(target, property, receiver) {
+            const value: unknown = Reflect.get(target, property, receiver);
+
+            if (typeof property === "string" && DATABASE_WRITE_METHODS.has(property) && typeof value === "function") {
+                // A rejection, not a throw: a writer method's caller may only attach `.catch()`.
+                return (): Promise<never> => Promise.reject(remoteDataReadOnlyError(environment, functionPath));
+            }
+
+            return value;
+        },
+    });
+
 /** Bring a `--remote-data` mirror up to the deployed shard, or say why it cannot be. */
 const followRemoteData = async (link: RemoteDataLink): Promise<LunoraError | undefined> =>
     (await link.replica.ensureFresh()) === "fresh" ? undefined : remoteDataUnavailableError(link);
@@ -8058,8 +8091,11 @@ abstract class ShardDO {
         scope: SensitiveScope = NO_SENSITIVE_SCOPE,
     ): T {
         const deps = this.databaseTelemetryDeps("db", functionPath, anchor, sink, scope);
+        const instrumented = deps === undefined ? database : instrumentDatabase(database, deps);
 
-        return deps === undefined ? database : instrumentDatabase(database, deps);
+        // An action writes through `ctx.db` with no transaction, past the `runInTransaction` refusal. The follower's
+        // replay writes through its own writer, never one built here, so it is unaffected.
+        return this.remoteData === undefined ? instrumented : refuseMirrorWrites(instrumented, this.remoteData.environment, functionPath);
     }
 
     /**
@@ -8492,7 +8528,21 @@ abstract class ShardDO {
         // A subscription's first run reads the mirror like a query does, so it catches up first. The follow alarm is
         // armed here, on an accepted socket: one armed during the upgrade can fire before the socket counts, and stop.
         if (this.remoteData !== undefined && (envelope.type === "subscribe" || envelope.type === "shape_subscribe" || envelope.type === "stream")) {
-            const unavailable = await followRemoteData(this.remoteData);
+            const following = followRemoteData(this.remoteData);
+
+            // The follow is a network round-trip: an unsubscribe for this id, or the socket closing, during it makes
+            // the frame moot, and it must neither register nor be answered.
+            if (
+                !(await this.subscribeOutlivedLoad(
+                    ws,
+                    envelope.id,
+                    following.then(() => undefined),
+                ))
+            ) {
+                return;
+            }
+
+            const unavailable = await following;
 
             // With a retry hint, as `refuseLiveQueriesOnce` gives: the query is not registered, so no follow tick
             // could bring it back once the deployed shard answers again.
@@ -9690,6 +9740,8 @@ abstract class ShardDO {
 
     /** A `shape_unsubscribe` frame. */
     private handleShapeUnsubscribeFrame(ws: ShardSocketLike, envelope: SubscriptionEnvelope): void {
+        // A shape subscribe still waiting on a `--remote-data` follow must not register after this.
+        this.loadingSubscribes.get(ws)?.delete(envelope.id);
         this.shapeUnsubscribe(ws, envelope.id);
         this.sendFrame(ws, JSON.stringify({ id: envelope.id, type: "ack" }), "control");
     }
@@ -11211,9 +11263,28 @@ abstract class ShardDO {
         const retryAfterMs = link.replica.isDivergent() ? undefined : remoteDataPollIntervalMs(this.env);
 
         for (const ws of this.runner.sockets()) {
-            for (const subId of Object.keys(this.readAttachment(ws).subs)) {
+            const attachment = this.readAttachment(ws);
+
+            for (const subId of Object.keys(attachment.subs)) {
                 this.sendSubscriptionError(ws, subId, unavailable.code, unavailable.message, undefined, retryAfterMs);
             }
+
+            // A local shape reads the mirror as a live query does. A `.global()` shape does not: its backend is still
+            // polled, so it keeps its rows and hears nothing.
+            for (const [subId, shape] of Object.entries(attachment.shapes ?? {})) {
+                if (!this.isGlobalShape(shape, attachment)) {
+                    this.sendSubscriptionError(ws, subId, unavailable.code, unavailable.message, undefined, retryAfterMs);
+                }
+            }
+        }
+    }
+
+    /** Whether a held shape reads a `.global()` table; one that no longer resolves is not, since it reads nothing. */
+    private isGlobalShape(shape: ShapeSubscriptionQuery, attachment: SocketAttachment): boolean {
+        try {
+            return this.resolveShape(shape.name, structuredClone(shape.args ?? {}), socketIdentity(attachment))?.global === true;
+        } catch {
+            return false;
         }
     }
 
@@ -17465,6 +17536,13 @@ abstract class ShardDO {
      * result is not pushed again.
      */
     private async refreshFromGlobalPoll(poll: GlobalPollRead): Promise<void> {
+        // A live query that reads a `.global()` table can read the mirror too, and the follow just failed: a re-run
+        // would push stale mirror rows as a good result over the refusal its subscriber was sent. The global shapes
+        // are polled apart from this, so they keep going.
+        if (this.remoteData !== undefined && this.remoteDataFollowFailing) {
+            return;
+        }
+
         // A changelog that cannot be read often stays that way (a table never migrated), and a rerun of every global
         // live query at the primary on each tick would bill it every time, so a blind pass runs at most once per
         // resync interval, as a shape's unconditional re-read does, and says why.
@@ -18751,6 +18829,20 @@ abstract class ShardDO {
         return jsonResponse({ ok: true });
     }
 
+    private async serveReplicaControl(request: Request): Promise<Response> {
+        // A mirror's rows are only as fresh as its last follow, and a regional replica stamps what it copies as
+        // fresh. Caught up first, or refused, so the replica answers 421 and the read falls back to this owner.
+        if (this.remoteData !== undefined) {
+            const unavailable = await followRemoteData(this.remoteData);
+
+            if (unavailable !== undefined) {
+                return new Response(unavailable.message, { status: 503 });
+            }
+        }
+
+        return handleReplicaControl(this.replicaOwnerHost, request);
+    }
+
     private async routeNonRpc(url: URL, request: Request): Promise<Response | undefined> {
         if (url.pathname === "/_lunora/relay" && request.method === "POST") {
             // The relay tier is inert on an unnamed (single-DO) DO — nothing forwards
@@ -18763,7 +18855,7 @@ abstract class ShardDO {
         // `LUNORA_RELAY_SECRET` HMAC as the relay channel, and refused by a DO
         // that is itself a replica.
         if (url.pathname === "/_lunora/replica" && request.method === "POST") {
-            return handleReplicaControl(this.replicaOwnerHost, request);
+            return this.serveReplicaControl(request);
         }
 
         // Promotion probe (plan 075 Phase 2): the runtime asks the owner how many

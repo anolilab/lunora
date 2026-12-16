@@ -464,6 +464,118 @@ describe("shardDO --remote-data", () => {
         expect(shard.ran).toStrictEqual([]);
     });
 
+    it("refuses a write an action makes through ctx.db, which opens no transaction, and lets its reads through", async () => {
+        expect.assertions(3);
+
+        const shard = mirror("tenant-7");
+        const insert = vi.fn<() => Promise<string>>(async () => "id");
+        const database = (shard as unknown as { instrumentDb: <T extends object>(database: T, functionPath: string, anchor: unknown) => T }).instrumentDb(
+            {
+                get: async () => {
+                    return { _id: "a" };
+                },
+                insert,
+            },
+            "messages:notify",
+            undefined,
+        );
+
+        await expect(database.insert()).rejects.toMatchObject({ code: "REMOTE_DATA_READ_ONLY", message: expect.stringMatching(/messages:notify/u) });
+        expect(insert).not.toHaveBeenCalled();
+        await expect(database.get()).resolves.toStrictEqual({ _id: "a" });
+    });
+
+    it("drops a subscribe whose id is unsubscribed while the follow is in flight", async () => {
+        expect.assertions(2);
+
+        let release: () => void = () => {};
+        const held = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let reached: () => void = () => {};
+        const arrived = new Promise<void>((resolve) => {
+            reached = resolve;
+        });
+        const forward = proxy.getMockImplementation();
+
+        proxy.mockImplementationOnce(async (url, init) => {
+            reached();
+            await held;
+
+            return forward!(url, init);
+        });
+
+        const shard = mirror("tenant-7");
+        const socket = liveSocket();
+        const subscribing = shard.webSocketMessage(
+            socket as unknown as WebSocket,
+            JSON.stringify({ id: "s1", query: { args: {}, functionPath: "messages:list" }, type: "subscribe" }),
+        );
+
+        await arrived;
+        await shard.webSocketMessage(socket as unknown as WebSocket, JSON.stringify({ id: "s1", type: "unsubscribe" }));
+        release();
+        await subscribing;
+
+        expect(Object.keys((socket.attachment as { subs: Record<string, unknown> }).subs)).toStrictEqual([]);
+        expect(shard.ran).toStrictEqual([]);
+    });
+
+    it("tells a local shape, and not a .global() one, when the follow tick fails", async () => {
+        expect.assertions(1);
+
+        const shard = mirror("tenant-7");
+        const socket = liveSocket();
+
+        Object.assign(shard, {
+            pollGlobalShapes: async () => 1,
+            resolveShape: (name: string) => {
+                return { global: name === "rates" };
+            },
+        });
+        (socket.attachment as { shapes?: unknown }).shapes = { shape_1: { name: "inbox" }, shape_2: { name: "rates" } };
+        await shard.fetch(rpc("messages:list"));
+        sockets = [socket as unknown as WebSocket];
+        deployed.cdc = false;
+        mirrorDatabase.sql.exec("UPDATE __replica_state SET synced_at = 0");
+
+        await shard.driveAlarm();
+
+        const refused = socket.sent
+            .map((raw) => JSON.parse(raw) as { id?: string; type: string })
+            .filter((frame) => frame.type === "error")
+            .map((frame) => frame.id);
+
+        expect(refused).toStrictEqual(["shape_1"]);
+    });
+
+    it("re-runs no live query off the global poll while the follow is failing", async () => {
+        expect.assertions(1);
+
+        const shard = mirror("tenant-7");
+        const refresh = vi.fn<() => Promise<void>>(async () => {});
+
+        Object.assign(shard, { polledGlobalTables: () => new Set(["rates"]), remoteDataFollowFailing: true, startSubscriptionRefresh: refresh });
+
+        await (shard as unknown as { refreshFromGlobalPoll: (poll: unknown) => Promise<void> }).refreshFromGlobalPoll({
+            tables: new Set(["rates"]),
+            visible: true,
+        });
+
+        expect(refresh).not.toHaveBeenCalled();
+    });
+
+    it("catches up before serving a regional replica, and refuses it when the follow fails", async () => {
+        expect.assertions(2);
+
+        deployed.cdc = false;
+
+        const response = await mirror("tenant-7").fetch(new Request("https://shard.internal/_lunora/replica", { body: "{}", method: "POST" }));
+
+        expect(response.status).toBe(503);
+        expect(frames).toStrictEqual([{ shardKey: "tenant-7", type: "replica_bootstrap" }]);
+    });
+
     it("keeps pulling on the alarm while a socket is open, and stops when none is", async () => {
         expect.assertions(4);
 
