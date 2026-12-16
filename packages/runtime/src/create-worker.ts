@@ -3742,6 +3742,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                         tokenName,
                         now,
                         Math.min(Math.max(grant.until, now + ADMIN_SIGNAL_MIN_TTL_MS), grant.expiresAt ?? Number.POSITIVE_INFINITY),
+                        // The shard checks a scope-gated op (`commitRemoteWrites`) itself, so the scopes ride the signal.
+                        grant.scopes,
                     );
                 };
                 const first = await signal();
