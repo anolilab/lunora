@@ -551,6 +551,10 @@ const ensureSidecarGenerated = (plan: DevCommandPlan, options: DevCommandOptions
     }
 };
 
+/** Whether this process provisions the bindings before planning: no Vite plugin does it first for what it plans. */
+const provisionsBeforePlanning = (flavor: DevCommandPlan["flavor"], options: DevCommandOptions): boolean =>
+    flavor === "wrangler" || (flavor === "framework-worker" && options.remoteData !== undefined);
+
 /** The startup line: Vite owns everything on its flavor; otherwise it names the worker's dev server (the child's tag). */
 const startBanner = (plan: DevCommandPlan): string =>
     plan.flavor === "vite" ? "starting vite dev (worker + studio + codegen run inside Vite via @lunora/vite)" : `starting ${plan.wrangler.tag} dev + studio`;
@@ -826,9 +830,13 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
     // binding this call had just written. Same ordering the Vite plugin's remote
     // path had to adopt.
     //
+    // The framework-worker sidecar under `--remote-data` runs a copy of `wrangler.dev.jsonc` taken while planning,
+    // before the framework's own `@lunora/vite` provisions the services it declares: provisioned only there, a
+    // service added since the last start would reach the file but not the copy the sidecar runs.
+    //
     // Loaded here rather than at the top of the file: the deploy handler's graph is about as large as
     // the rest of `lunora dev`'s, and `dev status|stop|logs` never reach this line.
-    if (flavor === "wrangler") {
+    if (provisionsBeforePlanning(flavor, planOptions)) {
         const { provisionBindings } = await import("../deploy/handler");
 
         await provisionBindings(cwd, logger, undefined, target, undefined, discoveryCache);
