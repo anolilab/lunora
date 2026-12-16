@@ -550,6 +550,56 @@ describe("remoteBindingsPlugin under lunora dev --remote-data", () => {
         }).toThrow(/wrangler\.jsonc not found/u);
     });
 
+    describe("on a config that declares the session's wrangler environment", () => {
+        const materializeStaging = (input: Parameters<NonNullable<PlanViteRemoteOptions["materialize"]>>[0]) => {
+            return {
+                cleanup: (): void => {},
+                configPath: "/work/wrangler.remote.jsonc",
+                ...(input.environment === undefined ? {} : { environment: input.environment }),
+                remoteBindings: [],
+                withheld: [],
+            };
+        };
+
+        afterEach(() => {
+            vi.unstubAllEnvs();
+        });
+
+        it("edits that environment's bindings and makes the Cloudflare plugin run it", () => {
+            expect.assertions(2);
+
+            let materialized: { environment?: string } | undefined;
+
+            vi.stubEnv("CLOUDFLARE_ENV", "");
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+            callConfig(
+                remoteBindingsPlugin(
+                    {},
+                    sessionOptions(session(true), (input) => {
+                        materialized = input;
+
+                        return materializeStaging(input);
+                    }),
+                ),
+                "serve",
+            );
+
+            expect(materialized?.environment).toBe("staging");
+            expect(process.env["CLOUDFLARE_ENV"]).toBe("staging");
+        });
+
+        it("refuses to start when CLOUDFLARE_ENV selects another environment", () => {
+            expect.assertions(1);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "production");
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            expect(() => {
+                callConfig(remoteBindingsPlugin({}, sessionOptions(session(true), materializeStaging)), "serve");
+            }).toThrow(/CLOUDFLARE_ENV selects "production", but the session's vars and remote bindings are on env\.staging/u);
+        });
+    });
+
     it("leaves the worker alone when another process runs the shards (the framework-worker sidecar)", () => {
         expect.assertions(2);
 

@@ -27,6 +27,7 @@ import {
 import type { RemotePlan } from "@lunora/config/cloudflare";
 import { describeWithheld, materializeDevWranglerConfig, resolveRemoteEnabled, toRemotePlan } from "@lunora/config/cloudflare";
 import type { Plugin } from "vite";
+import { loadEnv } from "vite";
 
 import type { CloudflarePluginOptions } from "./types";
 
@@ -81,7 +82,8 @@ const planViteRemoteBindings = (options: PlanViteRemoteOptions): RemotePlan => {
     const readPreference = options.readPreference ?? readProjectRemotePreference;
     // `--remote-data` implies remote bindings, as on `lunora dev`: deployed shard rows beside local D1 rows would be a
     // view of the data that exists nowhere.
-    const worker = sessionOf(options)?.worker;
+    const session = sessionOf(options);
+    const worker = session?.worker;
     const enabled =
         worker !== undefined ||
         resolveRemoteEnabled({
@@ -95,7 +97,14 @@ const planViteRemoteBindings = (options: PlanViteRemoteOptions): RemotePlan => {
 
     const materialize = options.materialize ?? materializeDevWranglerConfig;
 
-    return toRemotePlan(materialize({ projectRoot: options.projectRoot, remote: true, ...(worker === undefined ? {} : { vars: worker.vars }) }), true);
+    return toRemotePlan(
+        materialize({
+            projectRoot: options.projectRoot,
+            remote: true,
+            ...(session === undefined || worker === undefined ? {} : { environment: session.environment, vars: worker.vars }),
+        }),
+        true,
+    );
 };
 
 /**
@@ -139,6 +148,30 @@ const persistSessionMirror = (session: RemoteDataSessionFacts | undefined, targe
 
     // eslint-disable-next-line no-param-reassign -- the Cloudflare plugin reads its options object lazily, after this hook
     target.persistState = { path: session.worker.persistDirectory };
+};
+
+/**
+ * Make the Cloudflare plugin run the wrangler environment whose bindings carry the session (`env.<env>` when the config
+ * declares it, else the top level): it reads `CLOUDFLARE_ENV` from `process.env` and `.env*` in its own `config` hook,
+ * after this one. The top-level bindings may be another deployment's D1 and KV, so a mismatch refuses the start rather
+ * than run the shards against one deployment and the actions against another. Returns the value it exported, if any.
+ */
+const followSessionEnvironment = (session: RemoteDataSessionFacts, plan: RemotePlan, ambient: string | undefined): string | undefined => {
+    const selected = ambient === "" ? undefined : ambient;
+
+    if (selected === plan.environment) {
+        return undefined;
+    }
+
+    if (selected !== undefined) {
+        const carried = plan.environment === undefined ? "the top-level bindings" : `env.${plan.environment}`;
+
+        throw unwiredSession(session, `CLOUDFLARE_ENV selects "${selected}", but the session's vars and remote bindings are on ${carried}`);
+    }
+
+    process.env["CLOUDFLARE_ENV"] = plan.environment;
+
+    return plan.environment;
 };
 
 /**
@@ -242,6 +275,8 @@ const remoteBindingsPlugin = (
     let injected: string | undefined;
     /** The `--remote-data` session whose vars and mirror the last `config` pass wired into the worker. */
     let wired: RemoteDataSessionFacts | undefined;
+    /** The `CLOUDFLARE_ENV` THIS plugin exported, so a re-entrant `config` can tell it from the developer's own. */
+    let exported: string | undefined;
 
     const dispose = (): void => {
         plan.cleanup();
@@ -250,7 +285,7 @@ const remoteBindingsPlugin = (
     return {
         buildEnd: dispose,
         closeBundle: dispose,
-        config(_userConfig, env) {
+        config(userConfig, env) {
             if (env.command !== "serve") {
                 return;
             }
@@ -270,6 +305,12 @@ const remoteBindingsPlugin = (
             if (injected !== undefined && supplied?.configPath === injected) {
                 delete supplied.configPath;
             }
+
+            if (exported !== undefined && process.env["CLOUDFLARE_ENV"] === exported) {
+                delete process.env["CLOUDFLARE_ENV"];
+            }
+
+            exported = undefined;
 
             admitSession(session, supplied);
 
@@ -310,6 +351,13 @@ const remoteBindingsPlugin = (
 
             persistSessionMirror(session, target, injecting ? undefined : (plan.reason ?? "no temp wrangler config was written"));
             wired = session?.worker === undefined ? undefined : session;
+
+            if (wired !== undefined) {
+                // Read as the Cloudflare plugin reads it: `process.env` first, then the mode's `.env*` files.
+                const ambient = loadEnv(env.mode, userConfig.root ?? process.cwd(), "CLOUDFLARE_")["CLOUDFLARE_ENV"];
+
+                exported = followSessionEnvironment(wired, plan, ambient);
+            }
 
             if (injecting) {
                 target.configPath = merged.configPath;

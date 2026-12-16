@@ -546,8 +546,9 @@ refused with [`REMOTE_DATA_READ_ONLY`](/docs/errors#remote_data_read_only), and 
 is a `defineWebSocket` route, whose frames run mutations. Queries and actions run.
 `--remote-data` implies `--remote`, so `.global()` tables and the other
 bindings are the deployed ones too: those of `env.<env>` when `wrangler.jsonc`
-declares it (the worker then runs as `wrangler dev --env <env>`), the top-level
-ones otherwise. And **an action that writes one of those
+declares it (the worker then runs as `wrangler dev --env <env>`, or under Vite
+with `CLOUDFLARE_ENV=<env>`, and a `CLOUDFLARE_ENV` naming another environment
+refuses the start), the top-level ones otherwise. And **an action that writes one of those
 directly is not refused**; the banner says so.
 
 The environment is resolved the way [`lunora pull --from`](#lunora-pull) resolves
