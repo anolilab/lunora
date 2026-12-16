@@ -67,10 +67,11 @@ const readRemoteDataConfig = (env: unknown): RemoteDataConfig | undefined => {
 };
 
 /**
- * What the deployed shard made of a write set: committed at a changelog cursor, refused as a conflict (pull and
- * retry; `cursor` is the deployed position to pull to, when it said), or failed for any other reason.
+ * What the deployed shard made of a write set: committed at a changelog cursor (`replayed`: by an earlier request
+ * with the same replay key, whose result it answers), refused as a conflict (pull and retry; `cursor` is the
+ * deployed position to pull to, when it said), or failed for any other reason.
  */
-type RemoteCommitAnswer = { committed: number } | { conflict: string; cursor?: number } | { error: LunoraError };
+type RemoteCommitAnswer = { committed: number; replayed?: { result: unknown } } | { conflict: string; cursor?: number } | { error: LunoraError };
 
 /** A transport that also remembers why its last frame failed, so a refused read can say what to change. */
 interface RemoteDataTransport {
@@ -175,10 +176,10 @@ const createRemoteDataTransport = (config: RemoteDataConfig, shardKey: string, f
                 return refusedCommit(config.environment, response.status, body);
             }
 
-            const { cursor } = (decodeWire(body) ?? {}) as { cursor?: unknown };
+            const { cursor, replayed, result } = (decodeWire(body) ?? {}) as { cursor?: unknown; replayed?: unknown; result?: unknown };
 
             return typeof cursor === "number"
-                ? { committed: cursor }
+                ? { committed: cursor, ...(replayed === true ? { replayed: { result } } : {}) }
                 : { error: new LunoraError("REMOTE_DATA_UNAVAILABLE", `the ${config.environment} shard answered a write without a changelog cursor`) };
         } catch (error) {
             const reason = controller.signal.aborted && controller.signal.reason instanceof Error ? controller.signal.reason : error;
@@ -325,7 +326,7 @@ type RemoteDataVerdict = "follow" | "refuse" | "serve";
  * nobody had queried yet would answer it empty. The reserved `__lunora_relation__:*` reads are registered as no
  * function, so they arrive as actions, and read child rows.
  */
-const remoteDataVerdict = (functionPath: string, kind: "action" | "mutation" | "query", writes = false): RemoteDataVerdict => {
+const remoteDataVerdict = (functionPath: string, kind: "action" | "mutation" | "query", writes: boolean): RemoteDataVerdict => {
     if (functionPath.startsWith("__lunora_admin__:")) {
         if (!REMOTE_DATA_ADMIN_READS.has(functionPath)) {
             return "refuse";

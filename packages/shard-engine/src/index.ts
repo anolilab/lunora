@@ -397,8 +397,15 @@ export {
     remoteDataVerdict,
     remoteWriteRefusedError,
 } from "./remote-data";
-export type { RemoteWrite, RemoteWriteCommit, RemoteWriteConflict, RemoteWriteHooks, RemoteWriteOwnerView, RemoteWriteSet } from "./remote-writes";
-export { parseRemoteWriteSet, recordRemoteWrites, remoteWriteConflictError, replayRemoteWrites, validateRemoteWriteSet } from "./remote-writes";
+export type { RemoteWrite, RemoteWriteConflict, RemoteWriteHooks, RemoteWriteOwnerView, RemoteWriteSet } from "./remote-writes";
+export {
+    parseRemoteWriteSet,
+    recordRemoteWrites,
+    refuseRemoteWrites,
+    remoteWriteConflictError,
+    replayRemoteWrites,
+    validateRemoteWriteSet,
+} from "./remote-writes";
 export type { ReplicaFollowerHost, ReplicaOwnerHost, ReplicaReadiness, ShardSiblingHost } from "./replica";
 export { createReplicaLink, gateReplicaDispatch, handleReplicaControl, serveReplicaFrame } from "./replica";
 export {

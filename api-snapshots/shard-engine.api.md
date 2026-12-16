@@ -2604,6 +2604,9 @@ interface RelayShapeUnsubscribe {
 ```ts
 type RemoteCommitAnswer = {
     committed: number;
+    replayed?: {
+        result: unknown;
+    };
 } | {
     conflict: string;
     cursor?: number;
@@ -2680,14 +2683,6 @@ type RemoteWrite = {
 };
 ```
 
-### `RemoteWriteCommit` (interface)
-
-```ts
-interface RemoteWriteCommit {
-    cursor: number;
-}
-```
-
 ### `RemoteWriteConflict` (type)
 
 ```ts
@@ -2725,6 +2720,11 @@ interface RemoteWriteSet {
     identity?: {
         identity?: Record<string, unknown>;
         userId?: string;
+    };
+    replay?: {
+        mutationId: string;
+        namespace: string;
+        result: unknown;
     };
     tables: string[];
     writes: RemoteWrite[];
@@ -5556,6 +5556,12 @@ const recordSchemaVersion: (sql: SqlExec, hash: string, snapshotJson: string, no
 const recordShapeProbePass: (counters: ShapeProbeCounters, run: number, served: number) => ShapeProbeCounters;
 ```
 
+### `refuseRemoteWrites` (const)
+
+```ts
+const refuseRemoteWrites: <T extends object>(database: T, refuse: (reason: string) => Error) => T;
+```
+
 ### `relationHooks` (const)
 
 ```ts
@@ -5589,7 +5595,7 @@ const remoteDataUnavailableError: (link: RemoteDataLink) => LunoraError;
 ### `remoteDataVerdict` (const)
 
 ```ts
-const remoteDataVerdict: (functionPath: string, kind: "action" | "mutation" | "query", writes?: boolean) => RemoteDataVerdict;
+const remoteDataVerdict: (functionPath: string, kind: "action" | "mutation" | "query", writes: boolean) => RemoteDataVerdict;
 ```
 
 ### `remoteWriteConflictError` (const)

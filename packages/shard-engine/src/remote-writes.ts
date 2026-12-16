@@ -42,18 +42,20 @@ interface RemoteWriteSet {
     baseSeq: number;
     /** The deployed changelog epoch at `baseSeq`; a different one means the deployed shard was reset since. */
     epoch: string;
-    /** For the audit entry: the mutation that produced the set. */
+    /** For the audit entry: the function whose `ctx.db` made the writes. */
     functionPath?: string;
     /** The local caller, so `.serverDefault()` columns stamp the same user deployed-side as they did locally. */
     identity?: { identity?: Record<string, unknown>; userId?: string };
+
+    /**
+     * The client's replay key (`x-lunora-mutation-id`) under its dedup namespace, and the result the local run
+     * answered with. The local dedup row is rolled back with the capture, so the deployed shard keeps it: a retry of
+     * a committed set answers the first run's result instead of committing again.
+     */
+    replay?: { mutationId: string; namespace: string; result: unknown };
     /** Every table the mutation read or wrote: a deployed change to any of them since `baseSeq` is a conflict. */
     tables: string[];
     writes: RemoteWrite[];
-}
-
-/** What the deployed shard answers a committed set with: the changelog cursor the mirror must reach before replying. */
-interface RemoteWriteCommit {
-    cursor: number;
 }
 
 /** Why a set was refused; each one is answered by pulling and running the mutation again. */
@@ -198,7 +200,7 @@ const parseRemoteWrite = (raw: unknown): RemoteWrite => {
 
 /** A write set from untrusted (already wire-decoded) admin args. */
 const parseRemoteWriteSet = (args: Record<string, unknown>): RemoteWriteSet => {
-    const { baseSeq, epoch, functionPath, identity, tables, writes } = args;
+    const { baseSeq, epoch, functionPath, identity, replay, tables, writes } = args;
 
     if (typeof baseSeq !== "number" || !Number.isSafeInteger(baseSeq) || baseSeq < 0) {
         throw new LunoraError("BAD_REQUEST", "remote write: `baseSeq` must be a non-negative integer");
@@ -213,6 +215,7 @@ const parseRemoteWriteSet = (args: Record<string, unknown>): RemoteWriteSet => {
     }
 
     const caller = identity === undefined ? undefined : requireRecord(identity, "identity");
+    const replayKey = replay === undefined ? undefined : requireRecord(replay, "replay");
 
     return {
         baseSeq,
@@ -224,6 +227,15 @@ const parseRemoteWriteSet = (args: Record<string, unknown>): RemoteWriteSet => {
                   identity: {
                       ...(isRecord(caller["identity"]) ? { identity: caller["identity"] } : {}),
                       ...(typeof caller["userId"] === "string" ? { userId: caller["userId"] } : {}),
+                  },
+              }),
+        ...(replayKey === undefined
+            ? {}
+            : {
+                  replay: {
+                      mutationId: requireString(replayKey["mutationId"], "replay.mutationId"),
+                      namespace: requireString(replayKey["namespace"], "replay.namespace"),
+                      result: replayKey["result"],
                   },
               }),
         tables,
@@ -445,7 +457,9 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
 
                 const result = await (value as WriterCall).apply(receiver, args);
 
-                writes.push(...(RECORDERS[property]?.(args[0] as string, args, result) ?? []));
+                // Copied now: the set ships after the handler returns, and a handler that reuses one document or patch
+                // object across calls would otherwise ship its last state for every write.
+                writes.push(...structuredClone(RECORDERS[property]?.(args[0] as string, args, result) ?? []));
 
                 return result;
             };
@@ -453,5 +467,28 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
     });
 };
 
-export type { RemoteWrite, RemoteWriteCommit, RemoteWriteConflict, RemoteWriteHooks, RemoteWriteOwnerView, RemoteWriteSet };
-export { parseRemoteWriteSet, recordRemoteWrites, remoteWriteConflictError, replayRemoteWrites, validateRemoteWriteSet };
+/**
+ * Wrap the `.global()` writer a mirror's `ctx.db` routes to so every write on it is refused. It is the deployed D1
+ * (`--remote-data` implies `--remote`), which no capture rollback undoes, and the shard writer reaches it directly
+ * for a cascade's or a trigger's write, which {@link recordRemoteWrites} never sees.
+ */
+const refuseRemoteWrites = <T extends object>(database: T, refuse: (reason: string) => Error): T =>
+    new Proxy(database, {
+        get(target, property, receiver) {
+            const value: unknown = Reflect.get(target, property, receiver);
+
+            if (typeof property !== "string" || !WRITE_METHODS.has(property) || typeof value !== "function") {
+                return value;
+            }
+
+            return (table: unknown): Promise<never> =>
+                Promise.reject(
+                    refuse(
+                        `a .global() ${property}${typeof table === "string" ? ` on "${table}"` : ""} writes the deployed D1, which a remote write cannot roll back`,
+                    ),
+                );
+        },
+    });
+
+export type { RemoteWrite, RemoteWriteConflict, RemoteWriteHooks, RemoteWriteOwnerView, RemoteWriteSet };
+export { parseRemoteWriteSet, recordRemoteWrites, refuseRemoteWrites, remoteWriteConflictError, replayRemoteWrites, validateRemoteWriteSet };

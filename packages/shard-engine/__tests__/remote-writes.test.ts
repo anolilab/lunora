@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { RemoteWrite, RemoteWriteOwnerView } from "../src/remote-writes";
-import { parseRemoteWriteSet, recordRemoteWrites, remoteWriteConflictError, replayRemoteWrites, validateRemoteWriteSet } from "../src/remote-writes";
+import {
+    parseRemoteWriteSet,
+    recordRemoteWrites,
+    refuseRemoteWrites,
+    remoteWriteConflictError,
+    replayRemoteWrites,
+    validateRemoteWriteSet,
+} from "../src/remote-writes";
 import { RLS_UNWRAP_SYMBOL } from "../src/rls-guard";
 import type { DatabaseWriterLike } from "../src/schema-types";
 
@@ -192,6 +199,22 @@ describe("recordRemoteWrites", () => {
         ]);
     });
 
+    it("records each document as it was when written, not as the handler later left the object", async () => {
+        expect.assertions(1);
+
+        const writes: RemoteWrite[] = [];
+        const database = recordRemoteWrites(fakeWriter().writer, hooks(writes));
+        const row = { n: 0 };
+
+        for (const n of [1, 2]) {
+            row.n = n;
+            // eslint-disable-next-line no-await-in-loop -- the handler shape under test reuses one object across writes
+            await database.insert("posts", row);
+        }
+
+        expect(writes.map((write) => (write as { doc: unknown }).doc)).toStrictEqual([{ n: 1 }, { n: 2 }]);
+    });
+
     it("refuses a write with no capture open before it reaches the mirror", async () => {
         expect.assertions(2);
 
@@ -226,5 +249,35 @@ describe("recordRemoteWrites", () => {
 
         expect(writes).toStrictEqual([{ id: "p1", op: "delete", table: "posts" }]);
         expect(database[RLS_UNWRAP_SYMBOL]).toBe(unwrapped);
+    });
+});
+
+describe("refuseRemoteWrites", () => {
+    it("refuses every write on the wrapped writer and passes reads through", async () => {
+        expect.assertions(2);
+
+        const { calls, writer } = fakeWriter();
+        const database = refuseRemoteWrites(writer, (reason) => new Error(`refused: ${reason}`));
+
+        await expect(database.patch("orgs", "o1", { name: "x" })).rejects.toThrow('refused: a .global() patch on "orgs"');
+
+        await database.get("orgs", "o1");
+
+        expect(calls.map((call) => call[0])).toStrictEqual(["get"]);
+    });
+});
+
+describe("parseRemoteWriteSet replay key", () => {
+    const base = { baseSeq: 1, epoch: "e1", tables: ["posts"], writes: [{ id: "p1", op: "delete", table: "posts" }] };
+
+    it("keeps a replay key with the result the local run answered", () => {
+        expect.assertions(2);
+
+        expect(parseRemoteWriteSet({ ...base, replay: { mutationId: "m-1", namespace: "user-1", result: { id: "p1" } } }).replay).toStrictEqual({
+            mutationId: "m-1",
+            namespace: "user-1",
+            result: { id: "p1" },
+        });
+        expect(() => parseRemoteWriteSet({ ...base, replay: { mutationId: "", namespace: "user-1" } })).toThrow("replay.mutationId");
     });
 });

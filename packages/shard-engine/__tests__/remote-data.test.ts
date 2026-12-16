@@ -174,7 +174,7 @@ describe("remoteDataVerdict", () => {
         ["__lunora_admin__:replicaFrame", "action", "refuse"],
     ] as const)("%s (%s) → %s", (functionPath, kind, verdict) => {
         expect.assertions(1);
-        expect(remoteDataVerdict(functionPath, kind)).toBe(verdict);
+        expect(remoteDataVerdict(functionPath, kind, false)).toBe(verdict);
     });
 
     it("follows a mutation only in a writes session, and never an admin write", () => {
@@ -188,7 +188,7 @@ describe("remoteDataVerdict", () => {
         expect.assertions(1);
 
         const refused = Object.entries(ADMIN_FUNCTIONS)
-            .filter(([, path]) => remoteDataVerdict(path, "action") === "refuse")
+            .filter(([, path]) => remoteDataVerdict(path, "action", false) === "refuse")
             .map(([name]) => name)
             .toSorted((left, right) => left.localeCompare(right));
 
@@ -247,7 +247,7 @@ describe("remoteDataVerdict", () => {
         "serves %s, which the dev catchers and Studio need on the root shard",
         (name) => {
             expect.assertions(1);
-            expect(remoteDataVerdict(ADMIN_FUNCTIONS[name], "action")).toBe("serve");
+            expect(remoteDataVerdict(ADMIN_FUNCTIONS[name], "action", false)).toBe("serve");
         },
     );
 
@@ -502,6 +502,16 @@ describe("remote-data write commits", () => {
         expect(posted?.frame.type).toBe("remote_write");
         // The bigint survives the trip: plain JSON would have thrown on it.
         expect(decodeWire(posted?.frame.set)).toStrictEqual(set);
+    });
+
+    it("answers a replayed commit with the first run's result", async () => {
+        expect.assertions(1);
+
+        const transport = createRemoteDataTransport(config, "tenant-7", async () =>
+            Response.json(encodeWire({ cursor: 9, replayed: true, result: { id: "p0", n: 2n } })),
+        );
+
+        await expect(transport.commit(set)).resolves.toStrictEqual({ committed: 9, replayed: { result: { id: "p0", n: 2n } } });
     });
 
     it("reads a conflict and the cursor to pull to from the error data", async () => {
