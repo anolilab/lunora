@@ -389,6 +389,27 @@ describe("lunora dev --remote-data", () => {
             expect(close).toHaveBeenCalledTimes(1);
         });
 
+        it("refuses an undeclared environment while CLOUDFLARE_ENV would make wrangler run another one", () => {
+            expect.assertions(2);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "production");
+
+            const cleanup = vi.fn();
+
+            expect(() =>
+                planDevCommand({
+                    cwd,
+                    flavor: "wrangler",
+                    logger: capture().logger,
+                    materializeDev: () => {
+                        return { cleanup, configPath: join(cwd, "wrangler.dev-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                    },
+                    remoteDataSession: fakeSession(),
+                }),
+            ).toThrow(/CLOUDFLARE_ENV=production/u);
+            expect(cleanup).toHaveBeenCalledTimes(1);
+        });
+
         it("runs wrangler in the environment whose bindings the temp config edited", () => {
             expect.assertions(1);
 

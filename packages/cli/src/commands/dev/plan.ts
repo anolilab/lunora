@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { readDevServiceBindings } from "@lunora/codegen";
 import {
+    activeWranglerEnvironment,
     detectFramework,
     DEV_VARS_FILE,
     readDevVariablesRecord,
@@ -88,6 +89,18 @@ const resolveRemotePlan = (options: DevCommandOptions, cwd: string): { args: str
 
     if (session === undefined) {
         return { args: configArgs, plan };
+    }
+
+    // With no `--env`, wrangler takes the shell's CLOUDFLARE_ENV, and that environment's vars do not inherit the proxy
+    // vars written at the top level: the shards would read and write local rows with no sign of it.
+    const shellEnvironment = activeWranglerEnvironment();
+
+    if (plan.environment === undefined && shellEnvironment !== undefined && shellEnvironment !== session.environment) {
+        plan.cleanup();
+
+        throw new Error(
+            `--remote-data ${session.environment} runs the top level of the wrangler config, which declares no env.${session.environment}, but CLOUDFLARE_ENV=${shellEnvironment} would make wrangler run env.${shellEnvironment} instead; unset CLOUDFLARE_ENV`,
+        );
     }
 
     return {
