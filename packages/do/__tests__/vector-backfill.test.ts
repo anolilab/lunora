@@ -1,4 +1,4 @@
-import type { SchemaLike as VectorSchemaLike, VectorSearchLike } from "@lunora/bindings/vectors";
+import type { RowVectorsLike, SchemaLike as VectorSchemaLike, VectorSearchLike } from "@lunora/bindings/vectors";
 import { createVectorBackfillSync, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors";
 import type { SchemaLike, SqlExec, VectorBackfillProgress, WriteHook } from "@lunora/shard-engine";
 import { ADMIN_FUNCTIONS, backfillVectorIndexes, createShardCtxDb, runShardMigrations, VECTOR_BACKFILL_MAX_PAGES } from "@lunora/shard-engine";
@@ -91,10 +91,11 @@ const makeState = (): ShardDOState => {
     } as unknown as ShardDOState;
 };
 
-const memoryVectors = (): VectorSearchLike & {
-    store: Map<string, string>;
-    upsertMany: (index: string, inputs: ReadonlyArray<{ embed: (text: string) => unknown; id: string; input: string }>) => Promise<void>;
-} => {
+const memoryVectors = (): RowVectorsLike &
+    VectorSearchLike & {
+        store: Map<string, string>;
+        upsertMany: (index: string, inputs: ReadonlyArray<{ embed: (text: string) => unknown; id: string; input: string }>) => Promise<void>;
+    } => {
     const store = new Map<string, string>();
     const put = async (_index: string, input: { embed: (text: string) => unknown; id: string; input: string }): Promise<void> => {
         await input.embed(input.input);

@@ -1,4 +1,4 @@
-import type { SchemaLike as VectorSchemaLike, VectorSearchLike } from "@lunora/bindings/vectors";
+import type { RowVectorsLike, SchemaLike as VectorSchemaLike, VectorSearchLike } from "@lunora/bindings/vectors";
 import { createVectorSyncHook } from "@lunora/bindings/vectors";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -429,7 +429,7 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
             vectorIndexes: {},
         };
 
-        const fakeVectors = (): VectorSearchLike & { deletes: [string, ReadonlyArray<string>][]; upserts: [string, unknown][] } => {
+        const fakeVectors = (): RowVectorsLike & VectorSearchLike & { deletes: [string, ReadonlyArray<string>][]; upserts: [string, unknown][] } => {
             const upserts: [string, unknown][] = [];
             const deletes: [string, ReadonlyArray<string>][] = [];
 
@@ -437,7 +437,7 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
                 deleteByIds: vi.fn<VectorSearchLike["deleteByIds"]>(async () => {
                     return { skipped: [] };
                 }),
-                deleteRowVectors: vi.fn<VectorSearchLike["deleteRowVectors"]>(async (indexName, indexIds) => {
+                deleteRowVectors: vi.fn<RowVectorsLike["deleteRowVectors"]>(async (indexName, indexIds) => {
                     deletes.push([indexName, indexIds]);
                 }),
                 deletes,
@@ -503,7 +503,7 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
 
             // Stateful double: what is in the index right now, not what was called.
             const stored = new Map<string, unknown>();
-            const vectors: VectorSearchLike = {
+            const vectors: RowVectorsLike & VectorSearchLike = {
                 deleteByIds: async () => {
                     return { skipped: [] };
                 },

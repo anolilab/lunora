@@ -351,7 +351,8 @@ describe("defineRag index batching", () => {
             await textRag(ctxFor(vectors)).index({ id: "doc", text: "a|b" });
             await textRag(ctxFor(vectors)).remove({ id: "doc" });
 
-            expect(events).toStrictEqual(["vectors-deleted", "text-removed"]);
+            // Once for the trailing chunk, then once for chunk #0.
+            expect(events).toStrictEqual(["vectors-deleted", "text-removed", "vectors-deleted", "text-removed"]);
             expect(stored.size + texts.size).toBe(0);
         });
     });

@@ -1873,6 +1873,15 @@ interface QueryInput<TInput = unknown> {
 }
 ```
 
+### `RowVectorsLike` (interface)
+
+```ts
+interface RowVectorsLike {
+    deleteRowVectors: (indexName: string, ids: ReadonlyArray<string>) => Promise<void>;
+    upsertNow: VectorSearchLike["upsertNow"];
+}
+```
+
 ### `SchemaLike` (interface)
 
 ```ts
@@ -2077,7 +2086,6 @@ interface VectorRecordLike {
 interface VectorSearchLike {
     deferredDelete?: boolean;
     deleteByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string, operation?: object, afterDelete?: () => Promise<void>) => Promise<VectorDeleteResultLike>;
-    deleteRowVectors: (indexName: string, ids: ReadonlyArray<string>) => Promise<void>;
     getByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string) => Promise<ReadonlyArray<VectorRecordLike>>;
     query: (indexName: string, input: VectorQueryInputLike) => Promise<VectorMatchesLike>;
     upsert: (indexName: string, input: VectorUpsertInputLike, operation?: object) => Promise<void>;
@@ -2153,6 +2161,12 @@ type WriteHook = (event: WriteEvent) => Promise<void>;
 const createContextVectors: (lunora: LunoraVectors, options?: CreateContextVectorsOptions) => VectorSearchLike;
 ```
 
+### `createRowVectors` (const)
+
+```ts
+const createRowVectors: (lunora: LunoraVectors, options?: Pick<CreateContextVectorsOptions, "namespace" | "shardedIndexNames">) => RowVectorsLike;
+```
+
 ### `createVectorAdminIntrospector` (const)
 
 ```ts
@@ -2172,7 +2186,7 @@ const createVectorSyncHook: (options: {
     allowSharedNamespace?: boolean;
     namespace?: string;
     schema: SchemaLike;
-    vectors: VectorSearchLike;
+    vectors: RowVectorsLike;
 }) => WriteHook;
 ```
 
@@ -2205,7 +2219,7 @@ type BackfillSyncOptions = {
     namespace?: string;
     schema: SchemaLike;
     upsertMany: LunoraVectors["upsertMany"];
-    vectors: VectorSearchLike;
+    vectors: RowVectorsLike;
 };
 ```
 

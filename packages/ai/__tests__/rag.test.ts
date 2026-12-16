@@ -581,6 +581,41 @@ describe(defineRag, () => {
         await expect(rag.remove({ id: "doc-1", namespace: "tenant-a" })).resolves.toStrictEqual({ found: true, undeleted: ["tenant-a#doc-1#0"] });
     });
 
+    it("keeps chunk #0 until the other chunks are gone, so a repeated remove() still finds them", async () => {
+        expect.assertions(4);
+
+        const { store, vectors } = namespaceStrictVectors();
+        const unreadable = new Set(["tenant-a#doc-1#2"]);
+        const lagging: RagVectors = {
+            ...vectors,
+            deleteByIds: async (indexName, ids, namespace) => {
+                const skipped = ids.filter((id) => unreadable.has(id));
+
+                await vectors.deleteByIds(
+                    indexName,
+                    ids.filter((id) => !unreadable.has(id)),
+                    namespace,
+                );
+
+                return { skipped };
+            },
+        };
+        const rag = defineRag({ chunk: pipeChunker, index: "docs" })(fakeCtx(lagging));
+
+        await rag.index({ id: "doc-1", namespace: "tenant-a", text: "one | two | three" });
+
+        await expect(rag.remove({ id: "doc-1", namespace: "tenant-a" })).resolves.toStrictEqual({
+            found: true,
+            undeleted: ["tenant-a#doc-1#0", "tenant-a#doc-1#2"],
+        });
+        expect([...store.keys()].toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["tenant-a#doc-1#0", "tenant-a#doc-1#2"]);
+
+        unreadable.clear();
+
+        await expect(rag.remove({ id: "doc-1", namespace: "tenant-a" })).resolves.toStrictEqual({ found: true, undeleted: [] });
+        expect(store.size).toBe(0);
+    });
+
     it("short-circuits re-indexing unchanged content via the stored hash", async () => {
         expect.assertions(2);
 
@@ -897,7 +932,7 @@ describe(defineRag, () => {
             await rag.index({ id: "doc-1", text: "one | two" });
             await rag.remove({ id: "doc-1" });
 
-            expect(removed).toStrictEqual([["doc-1#0", "doc-1#1"]]);
+            expect(removed).toStrictEqual([["doc-1#1"], ["doc-1#0"]]);
         });
     });
 
@@ -1365,7 +1400,7 @@ describe(defineRag, () => {
 
             // Vector store emptied AND the lexical store's remove hook fired for all chunks.
             expect(store.size).toBe(0);
-            expect(lexical.removed).toStrictEqual([["doc-1#0", "doc-1#1", "doc-1#2"]]);
+            expect(lexical.removed).toStrictEqual([["doc-1#1", "doc-1#2"], ["doc-1#0"]]);
 
             const survivors = await lexical.store.search("one two three", { namespace: undefined, topK: 5 });
 

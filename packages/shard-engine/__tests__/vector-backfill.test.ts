@@ -1,4 +1,4 @@
-import type { SchemaLike as VectorSchemaLike, UpsertInput, VectorSearchLike } from "@lunora/bindings/vectors";
+import type { RowVectorsLike, SchemaLike as VectorSchemaLike, UpsertInput, VectorSearchLike } from "@lunora/bindings/vectors";
 import { createVectorBackfillSync, vectorBackfillTargets } from "@lunora/bindings/vectors";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -54,7 +54,7 @@ const embed = async (value: string): Promise<ReadonlyArray<number>> => {
 /** Rows written before the index existed: 2.5 pages' worth, so the walk crosses page boundaries. */
 const PRE_EXISTING = Math.floor(VECTOR_BACKFILL_PAGE_ROWS * 2.5);
 
-interface MemoryVectors extends VectorSearchLike {
+interface MemoryVectors extends RowVectorsLike, VectorSearchLike {
     batchCalls: number;
     down: boolean;
     store: Map<string, string>;

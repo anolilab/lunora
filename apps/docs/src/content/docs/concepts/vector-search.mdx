@@ -119,6 +119,11 @@ the delete wins over the pending upsert. The same holds for a soft delete, a
 cleared source field, and the backfill. On a sharded index only a vector that
 reads back under another shard's namespace is left alone.
 
+Row ids must be unique across the shards of a vectorized table. Vectorize keys a
+vector by id alone, so two shards that hold the same row id share one vector: the
+last write wins, and deleting either row can remove it. Generated ids are unique.
+Only rows inserted or imported with an explicit `_id` can repeat one.
+
 Writes to the same row do **not** race each other: one mutation's sync completes
 before the next mutation's begins, so the last commit is the one the index ends
 up reflecting.

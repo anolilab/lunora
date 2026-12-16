@@ -460,7 +460,7 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
     if (hasVectorIndexes) {
         importLines.push(
             `import type { SchemaLike as VectorSchemaLike, VectorBackfillSync, VectorizeIndexLike, VectorSearchLike } from "@lunora/bindings/vectors";`,
-            `import { createContextVectors, createVectorBackfillSync, createVectors, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors";`,
+            `import { createContextVectors, createRowVectors, createVectorBackfillSync, createVectors, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors";`,
         );
     }
 

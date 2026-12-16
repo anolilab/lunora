@@ -7,7 +7,7 @@ import { asBucketStorage, beginDeferredDeletes, beginDeferredSchedules, createSe
 import type { FacadeEntry } from "lunorash/server";
 import { bindOrm, installTableFacades, tableFacadeDescriptors } from "lunorash/server";
 import type { SchemaLike as VectorSchemaLike, VectorBackfillSync, VectorizeIndexLike, VectorSearchLike } from "@lunora/bindings/vectors";
-import { createContextVectors, createVectorBackfillSync, createVectors, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors";
+import { createContextVectors, createRowVectors, createVectorBackfillSync, createVectors, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors";
 
 import schema from "../schema.js";
 import { LUNORA_FUNCTIONS, LUNORA_LIFECYCLE_HOOKS, LUNORA_MIGRATIONS } from "./functions.js";
@@ -183,9 +183,6 @@ const storageStub = {
 
 const vectorsStub: VectorSearchLike = {
     deleteByIds: async () => {
-        throw new Error("ctx.vectors: no vectors configured. Pass `vectors` to createShardDO().");
-    },
-    deleteRowVectors: async () => {
         throw new Error("ctx.vectors: no vectors configured. Pass `vectors` to createShardDO().");
     },
     getByIds: async () => {
@@ -1048,10 +1045,11 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
 
             const lunora = createVectors({ indexes: config.vectors(env) });
             const vectors = createContextVectors(lunora, { deferAfterCommit: (work) => this.deferAfterCommit(work) });
+            const rowVectors = createRowVectors(lunora);
 
             return {
-                backfill: createVectorBackfillSync({ schema: schema as unknown as VectorSchemaLike, upsertMany: lunora.upsertMany, vectors }),
-                onWrite: createVectorSyncHook({ schema: schema as unknown as VectorSchemaLike, vectors }),
+                backfill: createVectorBackfillSync({ schema: schema as unknown as VectorSchemaLike, upsertMany: lunora.upsertMany, vectors: rowVectors }),
+                onWrite: createVectorSyncHook({ schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),
                 vectors,
             };
         }

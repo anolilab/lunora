@@ -1,4 +1,5 @@
 export type {
+    RowVectorsLike,
     SchemaLike,
     TableDefinitionLike,
     TableVectorIndexLike,
@@ -16,7 +17,7 @@ export type {
     WriteEvent,
     WriteHook,
 } from "./context";
-export { createContextVectors, createVectorBackfillSync, createVectorSyncHook, vectorBackfillTargets } from "./context";
+export { createContextVectors, createRowVectors, createVectorBackfillSync, createVectorSyncHook, vectorBackfillTargets } from "./context";
 export type {
     VectorAdminIndexSummary,
     VectorAdminIntrospector,

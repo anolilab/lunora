@@ -15,15 +15,7 @@ const emitVectorFragments = (
     const hasShardedVectors = shardedIndexNames.length > 0;
     const vectorsMissing = "ctx.vectors: no vectors configured. Pass `vectors` to createShardDO().";
     const vectorsStub = hasVectorIndexes
-        ? renderThrowingStub("vectorsStub: VectorSearchLike", vectorsMissing, [
-              "deleteByIds",
-              "deleteRowVectors",
-              "getByIds",
-              "query",
-              "upsert",
-              "upsertMany",
-              "upsertNow",
-          ])
+        ? renderThrowingStub("vectorsStub: VectorSearchLike", vectorsMissing, ["deleteByIds", "getByIds", "query", "upsert", "upsertMany", "upsertNow"])
         : "";
 
     // Vectorize indexes are account-global — a `.shardBy()` table's auto-sync
@@ -70,16 +62,15 @@ const emitVectorFragments = (
     // back. `upsertNow` keeps writing inline, which is the distinction the two
     // names carry. Same host primitive the auto-sync hook goes through below, so
     // a manual upsert and the hook it sits next to drain in one ordered queue.
-    const vectorsContextOptions = [
-        "deferAfterCommit: (work) => this.deferAfterCommit(work)",
-        ...(hasShardedVectors
-            ? [
-                  "namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey",
-                  `shardedIndexNames: [${shardedIndexNames.map((name) => JSON.stringify(name)).join(", ")}]`,
-              ]
-            : []),
-    ];
+    const namespaceOptions = hasShardedVectors
+        ? [
+              "namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey",
+              `shardedIndexNames: [${shardedIndexNames.map((name) => JSON.stringify(name)).join(", ")}]`,
+          ]
+        : [];
+    const vectorsContextOptions = ["deferAfterCommit: (work) => this.deferAfterCommit(work)", ...namespaceOptions];
     const vectorsContextOption = `, { ${vectorsContextOptions.join(", ")} }`;
+    const rowVectorsOption = namespaceOptions.length > 0 ? `, { ${namespaceOptions.join(", ")} }` : "";
     const vectorsBuild = hasVectorIndexes
         ? `
             const vectorSync = this.vectorSync(env);
@@ -107,10 +98,11 @@ const emitVectorFragments = (
 
             const lunora = createVectors({ indexes: config.vectors(env) });
 ${vectorNamespaceField}            const vectors = createContextVectors(lunora${vectorsContextOption});
+            const rowVectors = createRowVectors(lunora${rowVectorsOption});
 
             return {
-                backfill: createVectorBackfillSync({ ${vectorNamespaceOption}schema: schema as unknown as VectorSchemaLike, upsertMany: lunora.upsertMany, vectors }),
-                onWrite: createVectorSyncHook({ ${vectorNamespaceOption}schema: schema as unknown as VectorSchemaLike, vectors }),
+                backfill: createVectorBackfillSync({ ${vectorNamespaceOption}schema: schema as unknown as VectorSchemaLike, upsertMany: lunora.upsertMany, vectors: rowVectors }),
+                onWrite: createVectorSyncHook({ ${vectorNamespaceOption}schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),
                 vectors,
             };
         }

@@ -89,14 +89,6 @@ interface VectorSearchLike {
         operation?: object,
         afterDelete?: () => Promise<void>,
     ) => Promise<VectorDeleteResultLike>;
-
-    /**
-     * Delete by the ids of rows this shard owns — for the write hook and the
-     * backfill, never for ids a caller supplied. Unlike `deleteByIds`, an id that
-     * cannot be read back is deleted too. Not part of `@lunora/server`'s
-     * `VectorSearch`, so app code does not see it on `ctx.vectors`.
-     */
-    deleteRowVectors: (indexName: string, ids: ReadonlyArray<string>) => Promise<void>;
     getByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string) => Promise<ReadonlyArray<VectorRecordLike>>;
     query: (indexName: string, input: VectorQueryInputLike) => Promise<VectorMatchesLike>;
     upsert: (indexName: string, input: VectorUpsertInputLike, operation?: object) => Promise<void>;
@@ -169,6 +161,32 @@ interface CreateContextVectorsOptions {
     shardedIndexNames?: ReadonlyArray<string>;
 }
 
+/** The namespace rule both facades below share; {@link createContextVectors} documents it. */
+const createNamespaceResolver = (
+    options: Pick<CreateContextVectorsOptions, "namespace" | "shardedIndexNames"> | undefined,
+): ((indexName: string, explicit: string | undefined) => string | undefined) => {
+    const defaultNamespace = options?.namespace;
+    const shardedIndexNames = new Set(options?.shardedIndexNames);
+
+    return (indexName, explicit) => {
+        if (explicit !== undefined) {
+            return explicit;
+        }
+
+        if (!shardedIndexNames.has(indexName)) {
+            return undefined;
+        }
+
+        if (defaultNamespace !== undefined) {
+            return defaultNamespace;
+        }
+
+        throw new Error(
+            `@lunora/bindings/vectors: index "${indexName}" belongs to a sharded table, but this DO instance has no shard key (it is the root/default DO) and no explicit namespace was given. A namespace-less operation here would reach every tenant's vectors — Vectorize indexes are account-global. Pass an explicit namespace, or issue this call from the sharded DO instance that owns the tenant.`,
+        );
+    };
+};
+
 /**
  * Bridge `LunoraVectors` (returns Vectorize mutation receipts) to the server's
  * `VectorSearch` contract (void mutations, server match/record shapes).
@@ -220,30 +238,11 @@ interface CreateContextVectorsOptions {
  * `deleteByIds` resolves ids via `getByIds` first, deletes only the subset that
  * belongs to the resolved namespace, and returns the rest as `skipped`. It
  * cannot tell "another tenant's" from "not readable yet", and its ids may be
- * untrusted, so an unreadable id is never deleted. `deleteRowVectors` makes the
- * opposite choice because its ids come from rows this shard owns.
+ * untrusted, so an unreadable id is never deleted. {@link createRowVectors} makes
+ * the opposite choice because its ids come from rows this shard owns.
  */
 const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVectorsOptions): VectorSearchLike => {
-    const defaultNamespace = options?.namespace;
-    const shardedIndexNames = new Set(options?.shardedIndexNames);
-
-    const resolveNamespace = (indexName: string, explicit: string | undefined): string | undefined => {
-        if (explicit !== undefined) {
-            return explicit;
-        }
-
-        if (!shardedIndexNames.has(indexName)) {
-            return undefined;
-        }
-
-        if (defaultNamespace !== undefined) {
-            return defaultNamespace;
-        }
-
-        throw new Error(
-            `@lunora/bindings/vectors: index "${indexName}" belongs to a sharded table, but this DO instance has no shard key (it is the root/default DO) and no explicit namespace was given. A namespace-less operation here would reach every tenant's vectors — Vectorize indexes are account-global. Pass an explicit namespace, or issue this call from the sharded DO instance that owns the tenant.`,
-        );
-    };
+    const resolveNamespace = createNamespaceResolver(options);
 
     const deferAfterCommit = options?.deferAfterCommit;
 
@@ -393,30 +392,6 @@ const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVect
 
             return skipped === undefined ? { deferred: true, skipped: [] } : { skipped };
         },
-        deleteRowVectors: async (indexName: string, ids: ReadonlyArray<string>): Promise<void> => {
-            const resolved = resolveNamespace(indexName, undefined);
-
-            if (resolved === undefined) {
-                await lunora.deleteByIds(indexName, ids);
-
-                return;
-            }
-
-            // Vectorize serves a write only once its asynchronous job has applied it,
-            // so the vector of a row deleted soon after its insert is not readable
-            // yet. Its writes apply in order of arrival, so deleting the id anyway
-            // wins over the pending upsert; skipping it would strand the vector.
-            // Only a record read back under ANOTHER namespace is proof the id is not
-            // this shard's (two shards importing the same row id). One with no
-            // namespace predates sharding and belongs to this row.
-            const records = await lunora.getByIds(indexName, ids);
-            const foreign = new Set(records.filter((record) => record.namespace !== undefined && record.namespace !== resolved).map((record) => record.id));
-            const owned = ids.filter((id) => !foreign.has(id));
-
-            if (owned.length > 0) {
-                await lunora.deleteByIds(indexName, owned);
-            }
-        },
         getByIds: async (indexName: string, ids: ReadonlyArray<string>, namespace?: string): Promise<ReadonlyArray<VectorRecordLike>> => {
             const resolved = resolveNamespace(indexName, namespace);
             const records = await getMatchingRecords(indexName, ids, resolved);
@@ -453,6 +428,55 @@ const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVect
         upsert,
         upsertMany,
         upsertNow,
+    };
+};
+
+/** The writes the sync hook and the backfill make for rows this shard owns. */
+interface RowVectorsLike {
+    /** Unlike `deleteByIds`, also deletes an id that cannot be read back. */
+    deleteRowVectors: (indexName: string, ids: ReadonlyArray<string>) => Promise<void>;
+    upsertNow: VectorSearchLike["upsertNow"];
+}
+
+/**
+ * The facade for {@link createVectorSyncHook} and {@link createVectorBackfillSync}.
+ * Kept apart from `ctx.vectors` because `deleteRowVectors` trusts its ids: given
+ * one an app was handed, it could delete another tenant's vector.
+ *
+ * Vectorize keys a vector by id alone, so an index holds ONE vector for a row id
+ * that two shards share, whichever wrote last. Minted ids are UUIDs; only an
+ * explicit `_id` or an import can repeat one, and nothing here can keep two such
+ * rows apart.
+ */
+const createRowVectors = (lunora: LunoraVectors, options?: Pick<CreateContextVectorsOptions, "namespace" | "shardedIndexNames">): RowVectorsLike => {
+    const resolveNamespace = createNamespaceResolver(options);
+
+    return {
+        deleteRowVectors: async (indexName: string, ids: ReadonlyArray<string>): Promise<void> => {
+            const resolved = resolveNamespace(indexName, undefined);
+
+            if (resolved === undefined) {
+                await lunora.deleteByIds(indexName, ids);
+
+                return;
+            }
+
+            // Vectorize serves a write only once its asynchronous job has applied it,
+            // so the vector of a row deleted soon after its insert is not readable
+            // yet. Its writes apply in order of arrival, so deleting the id anyway
+            // wins over the pending upsert; skipping it would strand the vector.
+            // Only a record read back under ANOTHER namespace is proof the id is not
+            // this shard's (two shards importing the same row id). One with no
+            // namespace predates sharding and belongs to this row.
+            const records = await lunora.getByIds(indexName, ids);
+            const foreign = new Set(records.filter((record) => record.namespace !== undefined && record.namespace !== resolved).map((record) => record.id));
+            const owned = ids.filter((id) => !foreign.has(id));
+
+            if (owned.length > 0) {
+                await lunora.deleteByIds(indexName, owned);
+            }
+        },
+        upsertNow: createContextVectors(lunora, options).upsertNow,
     };
 };
 
@@ -691,14 +715,13 @@ const planRowSync = (schema: SchemaLike, event: WriteEvent): RowSyncPlan | undef
  * suppresses it with `allowSharedNamespace: true`.
  *
  * Since plan 255, codegen satisfies the query-side requirement automatically
- * for a `.shardBy()`'d vectorized table: the `vectors` instance passed in
- * `options` here is the SAME `createContextVectors(...)` instance exposed as
- * `ctx.vectors`, constructed with the identical shard-key `namespace` default
+ * for a `.shardBy()`'d vectorized table: the {@link createRowVectors} facade
+ * passed in `options` here and the `createContextVectors(...)` one exposed as
+ * `ctx.vectors` are constructed with the identical shard-key `namespace` default
  * AND the identical `shardedIndexNames` — so `ctx.vectors.query`/`getByIds`/
- * `deleteByIds` are scoped without any app code changes. One consequence of
- * sharing that instance: this hook's own deletes (a deleted or soft-deleted
- * row, a cleared or blank source) cost an extra `getByIds` subrequest on a
- * sharded index. They go through `deleteRowVectors`, not `deleteByIds`: the row
+ * `deleteByIds` are scoped without any app code changes. This hook's own
+ * deletes (a deleted or soft-deleted row, a cleared or blank source) cost an
+ * extra `getByIds` subrequest on a sharded index. They go through `deleteRowVectors`, not `deleteByIds`: the row
  * is this shard's, so a vector that is not readable yet must still be deleted.
  * This never hits {@link createContextVectors}'s root-instance throw: a write
  * event only ever fires for a table THIS DO instance owns, so if this hook
@@ -724,7 +747,7 @@ const planRowSync = (schema: SchemaLike, event: WriteEvent): RowSyncPlan | undef
  * indexed row into an unsearchable one. Upserts and deletes are idempotent
  * (keyed by row id), so re-running the same write converges.
  */
-const createVectorSyncHook = (options: { allowSharedNamespace?: boolean; namespace?: string; schema: SchemaLike; vectors: VectorSearchLike }): WriteHook => {
+const createVectorSyncHook = (options: { allowSharedNamespace?: boolean; namespace?: string; schema: SchemaLike; vectors: RowVectorsLike }): WriteHook => {
     const { allowSharedNamespace, namespace, schema, vectors } = options;
 
     return async (event: WriteEvent): Promise<void> => {
@@ -897,7 +920,7 @@ type BackfillSyncOptions = {
     namespace?: string;
     schema: SchemaLike;
     upsertMany: LunoraVectors["upsertMany"];
-    vectors: VectorSearchLike;
+    vectors: RowVectorsLike;
 };
 
 /** Plan every row of a page; a row whose plan throws is recorded in `failed` and contributes nothing. */
@@ -1069,6 +1092,7 @@ const vectorBackfillTargets = (schema: SchemaLike): { profile: string; table: st
 
 export type {
     CreateContextVectorsOptions,
+    RowVectorsLike,
     SchemaLike,
     TableDefinitionLike,
     TableVectorIndexLike,
@@ -1086,4 +1110,4 @@ export type {
     WriteEvent,
     WriteHook,
 };
-export { createContextVectors, createVectorBackfillSync, createVectorSyncHook, vectorBackfillTargets };
+export { createContextVectors, createRowVectors, createVectorBackfillSync, createVectorSyncHook, vectorBackfillTargets };

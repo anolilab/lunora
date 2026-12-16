@@ -1,4 +1,4 @@
-import type { SchemaLike as VectorSchemaLike, VectorSearchLike } from "@lunora/bindings/vectors";
+import type { RowVectorsLike, SchemaLike as VectorSchemaLike, VectorSearchLike } from "@lunora/bindings/vectors";
 import { createVectorSyncHook } from "@lunora/bindings/vectors";
 import { describe, expect, it, vi } from "vitest";
 
@@ -21,7 +21,7 @@ const vectorsSchema: VectorSchemaLike = {
     vectorIndexes: {},
 };
 
-const fakeVectorSearch = (): VectorSearchLike & { deletes: [string, ReadonlyArray<string>][]; upserts: [string, unknown][] } => {
+const fakeVectorSearch = (): RowVectorsLike & VectorSearchLike & { deletes: [string, ReadonlyArray<string>][]; upserts: [string, unknown][] } => {
     const upserts: [string, unknown][] = [];
     const deletes: [string, ReadonlyArray<string>][] = [];
 
@@ -29,7 +29,7 @@ const fakeVectorSearch = (): VectorSearchLike & { deletes: [string, ReadonlyArra
         deleteByIds: vi.fn<VectorSearchLike["deleteByIds"]>(async () => {
             return { skipped: [] };
         }),
-        deleteRowVectors: vi.fn<VectorSearchLike["deleteRowVectors"]>(async (indexName, ids) => {
+        deleteRowVectors: vi.fn<RowVectorsLike["deleteRowVectors"]>(async (indexName, ids) => {
             deletes.push([indexName, ids]);
         }),
         deletes,

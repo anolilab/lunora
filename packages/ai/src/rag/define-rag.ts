@@ -977,9 +977,15 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             // Without a head record there is nothing reliable to delete; a head
             // without a count (never written by this helper) still has chunk #0
             // itself to clean up.
-            const undeleted = await deleteChunkRange(input.id, 0, totalChunks, effectiveNamespace);
+            // Chunk #0 goes last, and only once the others are gone: it holds the
+            // count a repeated `remove()` needs to find them.
+            const trailing = await deleteChunkRange(input.id, 1, totalChunks, effectiveNamespace);
 
-            return { found: previous.found, undeleted };
+            if (trailing.length > 0) {
+                return { found: previous.found, undeleted: [chunkVectorId(effectiveNamespace, input.id, 0), ...trailing] };
+            }
+
+            return { found: previous.found, undeleted: await deleteChunkRange(input.id, 0, 1, effectiveNamespace) };
         };
 
         /** Fetch chunk texts by vector id — from the text store or from vector metadata. */

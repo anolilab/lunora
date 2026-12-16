@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import type { SchemaLike, VectorSearchLike } from "../../src/vectors/context";
-import { createContextVectors, createVectorBackfillSync, createVectorSyncHook } from "../../src/vectors/context";
+import type { RowVectorsLike, SchemaLike, VectorSearchLike } from "../../src/vectors/context";
+import { createContextVectors, createRowVectors, createVectorBackfillSync, createVectorSyncHook } from "../../src/vectors/context";
 import createVectors from "../../src/vectors/create-vectors";
 import type { VectorizeDeleteMutation, VectorizeIndexLike, VectorizeMatches, VectorizeUpsertMutation, VectorizeVector } from "../../src/vectors/types";
 
@@ -38,7 +38,7 @@ const fakeIndex = (overrides: Partial<VectorizeIndexLike> = {}): VectorizeIndexL
  */
 const pendingIndex = (
     deferAfterCommit?: (work: () => Promise<void>) => Promise<void>,
-): { context: VectorSearchLike; index: VectorizeIndexLike; lunora: ReturnType<typeof createVectors> } => {
+): { context: VectorSearchLike; index: VectorizeIndexLike; lunora: ReturnType<typeof createVectors>; rows: RowVectorsLike } => {
     const stored: VectorizeVector[] = [
         { id: "own", namespace: "tenant-a", values: [1] },
         { id: "foreign", namespace: "tenant-b", values: [1] },
@@ -49,7 +49,9 @@ const pendingIndex = (
     });
     const lunora = createVectors({ indexes: { docs: index } });
 
-    return { context: createContextVectors(lunora, { deferAfterCommit, namespace: "tenant-a", shardedIndexNames: ["docs"] }), index, lunora };
+    const scope = { namespace: "tenant-a", shardedIndexNames: ["docs"] };
+
+    return { context: createContextVectors(lunora, { deferAfterCommit, ...scope }), index, lunora, rows: createRowVectors(lunora, scope) };
 };
 
 describe("createContextVectors", () => {
@@ -653,7 +655,7 @@ describe("createContextVectors — namespace default (tenant isolation, plan 255
     });
 });
 
-const fakeVectorSearch = (): VectorSearchLike & { deletes: [string, ReadonlyArray<string>][]; upserts: [string, unknown][] } => {
+const fakeVectorSearch = (): RowVectorsLike & VectorSearchLike & { deletes: [string, ReadonlyArray<string>][]; upserts: [string, unknown][] } => {
     const upserts: [string, unknown][] = [];
     const deletes: [string, ReadonlyArray<string>][] = [];
 
@@ -661,7 +663,7 @@ const fakeVectorSearch = (): VectorSearchLike & { deletes: [string, ReadonlyArra
         deleteByIds: vi.fn<VectorSearchLike["deleteByIds"]>(async () => {
             return { skipped: [] };
         }),
-        deleteRowVectors: vi.fn<VectorSearchLike["deleteRowVectors"]>(async (indexName, ids) => {
+        deleteRowVectors: vi.fn<RowVectorsLike["deleteRowVectors"]>(async (indexName, ids) => {
             deletes.push([indexName, ids]);
         }),
         deletes,
@@ -695,9 +697,9 @@ describe("row-driven deletes on a sharded index", () => {
     ] as const)("deletes a vector that is not readable yet: %s", async (_label, event) => {
         expect.assertions(1);
 
-        const { context, index } = pendingIndex();
+        const { index, rows } = pendingIndex();
 
-        await createVectorSyncHook({ namespace: "tenant-a", schema, vectors: context })({ ...event, id: "pending", table: "docs" });
+        await createVectorSyncHook({ namespace: "tenant-a", schema, vectors: rows })({ ...event, id: "pending", table: "docs" });
 
         expect(index.deleteByIds).toHaveBeenCalledExactlyOnceWith(["pending"]);
     });
@@ -705,9 +707,9 @@ describe("row-driven deletes on a sharded index", () => {
     it("leaves a vector read back under another namespace alone", async () => {
         expect.assertions(2);
 
-        const { context, index } = pendingIndex();
+        const { index, rows } = pendingIndex();
 
-        await createVectorSyncHook({ namespace: "tenant-a", schema, vectors: context })({ id: "foreign", op: "delete", table: "docs" });
+        await createVectorSyncHook({ namespace: "tenant-a", schema, vectors: rows })({ id: "foreign", op: "delete", table: "docs" });
 
         expect(index.getByIds).toHaveBeenCalledWith(["foreign"]);
         expect(index.deleteByIds).not.toHaveBeenCalled();
@@ -716,14 +718,20 @@ describe("row-driven deletes on a sharded index", () => {
     it("backfill deletes unreadable and unscoped vectors, and only skips another namespace's", async () => {
         expect.assertions(2);
 
-        const { context, index, lunora } = pendingIndex();
-        const backfill = createVectorBackfillSync({ namespace: "tenant-a", schema, upsertMany: lunora.upsertMany, vectors: context });
+        const { index, lunora, rows: rowVectors } = pendingIndex();
+        const backfill = createVectorBackfillSync({ namespace: "tenant-a", schema, upsertMany: lunora.upsertMany, vectors: rowVectors });
         const rows = ["own", "pending", "foreign", "unscoped"].map((id) => {
             return { doc: { body: "" }, id };
         });
 
         await expect(backfill("docs", rows)).resolves.toStrictEqual([]);
         expect(index.deleteByIds).toHaveBeenCalledExactlyOnceWith(["own", "pending", "unscoped"]);
+    });
+
+    it("keeps the row delete off the facade apps get as ctx.vectors", () => {
+        expect.assertions(1);
+
+        expect(pendingIndex().context).not.toHaveProperty("deleteRowVectors");
     });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { SchemaLike } from "../../src/vectors/context";
-import { createContextVectors, createVectorSyncHook } from "../../src/vectors/context";
+import { createContextVectors, createRowVectors, createVectorSyncHook } from "../../src/vectors/context";
 import createVectors from "../../src/vectors/create-vectors";
 import type {
     VectorizeDeleteMutation,
@@ -249,11 +249,11 @@ describe("createVectorSyncHook: cross-shard namespace isolation (codegen write p
         expect.assertions(3);
 
         // One account-global Vectorize index shared by every shard DO — exactly
-        // the topology `.vectorize()` + `.shardBy()` produces. `vectors` here is
-        // the SAME `VectorSearchLike` the codegen emit hands to
-        // `createVectorSyncHook({ namespace, schema, vectors })`.
+        // the topology `.vectorize()` + `.shardBy()` produces.
         const index = createStatefulVectorizeIndex();
-        const vectors = createContextVectors(createVectors({ indexes: { docs: index } }));
+        const lunora = createVectors({ indexes: { docs: index } });
+        const vectors = createContextVectors(lunora);
+        const rowVectors = createRowVectors(lunora);
         const schema: SchemaLike = {
             tables: { docs: { vectorIndexes: [{ embed, field: "body", name: "docs" }] } },
             vectorIndexes: {},
@@ -261,8 +261,8 @@ describe("createVectorSyncHook: cross-shard namespace isolation (codegen write p
 
         // Mirrors `emit/shard-context.ts`'s `buildCtx`: each shard DO builds its OWN onWrite
         // hook, scoped by ITS OWN shard key — never a shared, namespace-less hook.
-        const shardAHook = createVectorSyncHook({ namespace: "shard-a", schema, vectors });
-        const shardBHook = createVectorSyncHook({ namespace: "shard-b", schema, vectors });
+        const shardAHook = createVectorSyncHook({ namespace: "shard-a", schema, vectors: rowVectors });
+        const shardBHook = createVectorSyncHook({ namespace: "shard-b", schema, vectors: rowVectors });
 
         await shardAHook({ doc: { body: "hello from tenant A" }, id: "row-1", op: "insert", table: "docs" });
         await shardBHook({ doc: { body: "hello from tenant B" }, id: "row-2", op: "insert", table: "docs" });
