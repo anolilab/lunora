@@ -12,7 +12,7 @@ import {
 } from "@lunora/auth-ui/react";
 import type { CSSProperties, ReactElement } from "react";
 
-import { authClient } from "./auth-client.js";
+import { authClient } from "./auth-client";
 
 /** Hoisted so the literal isn't reallocated (and re-flagged) per render. */
 const STACK_STYLE: CSSProperties = { display: "grid", gap: 24, margin: "24px auto", maxWidth: 480 };

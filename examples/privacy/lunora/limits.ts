@@ -1,8 +1,8 @@
 import type { RateLimiter } from "lunorash/ratelimit";
 
-import type { MutationCtx } from "./_generated/server.js";
-import type { LimitName } from "./ratelimit/schema.js";
-import { makeRateLimiter } from "./ratelimit/schema.js";
+import type { MutationCtx } from "./_generated/server";
+import type { LimitName } from "./ratelimit/schema";
+import { makeRateLimiter } from "./ratelimit/schema";
 
 /**
  * The limiter every public write uses. Privacy requests and task writes share one

@@ -3,8 +3,8 @@ import { useAuth } from "@workos-inc/authkit-react";
 import type { ReactElement, SyntheticEvent } from "react";
 import { useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import type { Doc as Document_ } from "../../lunora/_generated/dataModel.js";
+import { api } from "../../lunora/_generated/api";
+import type { Doc as Document_ } from "../../lunora/_generated/dataModel";
 
 const NoteList = ({ notes }: { notes: Document_<"notes">[] | undefined }): ReactElement => {
     if (notes === undefined) {

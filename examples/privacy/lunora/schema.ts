@@ -1,7 +1,7 @@
 import { privacyExtension } from "@lunora/privacy";
 import { defineSchema, defineTable, v } from "lunorash/server";
 
-import { ratelimit } from "./ratelimit/schema.js";
+import { ratelimit } from "./ratelimit/schema";
 
 /**
  * privacy-example: a task list where every row belongs to one user, plus the

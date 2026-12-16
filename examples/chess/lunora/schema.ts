@@ -1,6 +1,6 @@
 import { defineSchema, defineTable, v } from "lunorash/server";
 
-import { ratelimit } from "./ratelimit/schema.js";
+import { ratelimit } from "./ratelimit/schema";
 
 /**
  * chess — lobbies, live games, spectators, Elo.

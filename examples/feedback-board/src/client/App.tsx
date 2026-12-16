@@ -2,11 +2,11 @@ import { useLunora, useMutation, useQuery } from "@lunora/react";
 import type { ReactElement } from "react";
 import { useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import type { Doc as Document_, Id } from "../../lunora/_generated/dataModel.js";
-import { Detail } from "./Detail.js";
-import { STATUSES } from "./status.js";
-import { StatusBadge } from "./StatusBadge.js";
+import { api } from "../../lunora/_generated/api";
+import type { Doc as Document_, Id } from "../../lunora/_generated/dataModel";
+import { Detail } from "./Detail";
+import { STATUSES } from "./status";
+import { StatusBadge } from "./StatusBadge";
 
 /**
  * One text field out of a `FormData`.

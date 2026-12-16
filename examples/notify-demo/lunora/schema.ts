@@ -1,6 +1,6 @@
 import { defineSchema, defineTable, v } from "lunorash/server";
 
-import { ratelimit } from "./ratelimit/schema.js";
+import { ratelimit } from "./ratelimit/schema";
 
 /**
  * notify-demo — the end-to-end `@lunora/notify` push wiring.

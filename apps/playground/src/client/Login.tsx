@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactElement } from "react";
 import { useState } from "react";
 
-import { authClient } from "./auth-client.js";
+import { authClient } from "./auth-client";
 
 /** Hoisted so the literal isn't reallocated (and re-flagged) per render. */
 const FORM_STYLE: CSSProperties = { display: "grid", gap: 12, margin: "4rem auto", maxWidth: 320 };

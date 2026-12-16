@@ -1,12 +1,12 @@
 import { useAuth, useQuery } from "@lunora/react";
 import type { CSSProperties, ReactElement } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import { authClient } from "./auth-client.js";
-import { AuthUiAccount } from "./AuthUiAccount.js";
-import { AuthUiDemo } from "./AuthUiDemo.js";
-import { Chat } from "./Chat.js";
-import { Login } from "./Login.js";
+import { api } from "../../lunora/_generated/api";
+import { authClient } from "./auth-client";
+import { AuthUiAccount } from "./AuthUiAccount";
+import { AuthUiDemo } from "./AuthUiDemo";
+import { Chat } from "./Chat";
+import { Login } from "./Login";
 
 // Hoisted so the inline literals aren't reallocated (and re-flagged) per render.
 const LOADING_STYLE: CSSProperties = { margin: "4rem auto", textAlign: "center" };

@@ -10,7 +10,7 @@ import { lunoraTest } from "@lunora/testing";
 import type { WorkflowRunContext } from "@lunora/workflow";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { MutationCtx } from "../lunora/_generated/server.js";
+import type { MutationCtx } from "../lunora/_generated/server";
 import { listOpenPrivacyRequests, restorePrivacyErasures, retryPrivacyRequest } from "../lunora/admin";
 import { privacyFor, privacyWorkflows } from "../lunora/privacy";
 import { fileResponse } from "../lunora/privacy-files";

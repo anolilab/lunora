@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import collectionsTemplate from "../../../.vis/templates/lunora-collections.js";
+import collectionsTemplate from "../../../.vis/templates/lunora-collections";
 
 let workdir: string;
 

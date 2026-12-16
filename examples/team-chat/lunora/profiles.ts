@@ -1,10 +1,10 @@
 import { LunoraError } from "@lunora/errors";
 import { rateLimit } from "lunorash/ratelimit";
 
-import type { Doc as Document_, Id } from "./_generated/dataModel.js";
-import type { ActionCtx, MutationCtx } from "./_generated/server.js";
-import { action, mutation, query, v } from "./_generated/server.js";
-import { makeRateLimiter } from "./ratelimit/schema.js";
+import type { Doc as Document_, Id } from "./_generated/dataModel";
+import type { ActionCtx, MutationCtx } from "./_generated/server";
+import { action, mutation, query, v } from "./_generated/server";
+import { makeRateLimiter } from "./ratelimit/schema";
 
 /** Signed-in app, so limits key on the user rather than the IP. */
 const actionLimiter = (ctx: ActionCtx) => makeRateLimiter(ctx);

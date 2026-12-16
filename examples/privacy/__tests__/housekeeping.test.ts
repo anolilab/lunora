@@ -6,7 +6,7 @@ import { lunoraTest } from "@lunora/testing";
 import type { ExecutionContextLike, ShardNamespaceLike } from "lunorash/runtime";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import type { MutationCtx } from "../lunora/_generated/server.js";
+import type { MutationCtx } from "../lunora/_generated/server";
 import { privacyFor, privacyWorkflows } from "../lunora/privacy";
 import { privacyPort, privacySweep } from "../lunora/requests";
 import schema from "../lunora/schema";

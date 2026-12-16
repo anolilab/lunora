@@ -17,10 +17,10 @@ import { discoverInserts } from "@lunora/codegen";
 import { createTemplate } from "@visulima/vis/generate";
 import { Project } from "ts-morph";
 
-import type { ApiNamespace } from "./_helpers/parse-api.js";
-import { parseApiNamespaces } from "./_helpers/parse-api.js";
-import type { SchemaTable } from "./_helpers/parse-schema.js";
-import { parseSchemaTables } from "./_helpers/parse-schema.js";
+import type { ApiNamespace } from "./_helpers/parse-api";
+import { parseApiNamespaces } from "./_helpers/parse-api";
+import type { SchemaTable } from "./_helpers/parse-schema";
+import { parseSchemaTables } from "./_helpers/parse-schema";
 
 /** A table's attributed insert mutation: the function (and its file = api namespace) that inserts into it. */
 interface InsertMutationRef {

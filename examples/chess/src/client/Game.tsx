@@ -1,11 +1,11 @@
 import { useMutation, useQuery } from "@lunora/react";
 import type { ReactElement } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import type { Id } from "../../lunora/_generated/dataModel.js";
-import type { PieceType } from "../../lunora/chess.js";
-import { deserializeState } from "../../lunora/chess.js";
-import { Board } from "./Board.js";
+import { api } from "../../lunora/_generated/api";
+import type { Id } from "../../lunora/_generated/dataModel";
+import type { PieceType } from "../../lunora/chess";
+import { deserializeState } from "../../lunora/chess";
+import { Board } from "./Board";
 
 interface GameProperties {
     gameId: Id<"games">;

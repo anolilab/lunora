@@ -63,7 +63,7 @@ import { internal } from "#lunora/_generated/internal.js";
 import { action, internalAction, internalMutation, query, v } from "#lunora/_generated/server.js";
 import type { CloudflareBindings, Doc, Id, QueryCtx } from "#lunora/_generated/server.js";
 
-import { API_CALLS, entitlementsFromPlans, PLANS } from "../plans.js";
+import { API_CALLS, entitlementsFromPlans, PLANS } from "../plans";
 
 /**
  * The Worker's bindings, narrowed so they can be looked up by name.

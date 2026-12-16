@@ -3,7 +3,7 @@ import { CheckoutButton, CustomerPortalButton } from "@lunora/react/payment";
 import type { ReactElement } from "react";
 import { useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
+import { api } from "../../lunora/_generated/api";
 
 /**
  * Demo UI: enter a Stripe price id, click Subscribe → the `checkout` action

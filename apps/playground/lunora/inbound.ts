@@ -2,9 +2,9 @@ import type { RateLimitConfigMap } from "@lunora/ratelimit";
 import { dbRateLimit } from "@lunora/ratelimit";
 
 // eslint-disable-next-line unicorn/prevent-abbreviations -- "Doc" is the generated dataModel type name; aliasing it breaks codegen
-import type { Doc } from "./_generated/dataModel.js";
-import type { Id } from "./_generated/server.js";
-import { internalMutation, query, v } from "./_generated/server.js";
+import type { Doc } from "./_generated/dataModel";
+import type { Id } from "./_generated/server";
+import { internalMutation, query, v } from "./_generated/server";
 
 // A global cap (no per-key bucket) on inbound-email ingestion — 100/minute.
 const limits = { onEmail: { kind: "fixed window", period: 60_000, rate: 100 } } satisfies RateLimitConfigMap;

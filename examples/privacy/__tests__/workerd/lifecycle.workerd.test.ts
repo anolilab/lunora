@@ -16,7 +16,7 @@ import type { WorkflowRunContext } from "@lunora/workflow";
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import type { MutationCtx } from "../../lunora/_generated/server.js";
+import type { MutationCtx } from "../../lunora/_generated/server";
 import { privacyConfig, privacyFor, privacyWorkflows } from "../../lunora/privacy";
 import { localPorts } from "../../lunora/privacy-ports";
 import schema from "../../lunora/schema";

@@ -23,6 +23,6 @@ const app = lunora.buildFrameworkWorker((request: Request) => start.fetch(reques
 
 export const ShardDO = app.ShardDO;
 // Tracks which shards hold `.shardBy()` rows, for cross-shard export / CDC sync.
-export { ShardRegistryDO } from "../lunora/_generated/shardRegistry.js";
-export { AdminRevocationDO } from "../lunora/_generated/adminRevocations.js";
+export { ShardRegistryDO } from "../lunora/_generated/shardRegistry";
+export { AdminRevocationDO } from "../lunora/_generated/adminRevocations";
 export default app;

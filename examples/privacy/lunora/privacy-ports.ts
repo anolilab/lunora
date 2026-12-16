@@ -10,8 +10,8 @@ import type { ArchivePort, DataPort, Dataset, PrivacyPorts, RequestStore, StoreP
 import { ERASE_BATCH, fromRequestRow, isTerminal, OPEN_STATUSES, toRequestPatch, toRequestRow } from "@lunora/privacy";
 import { LunoraError } from "lunorash/errors";
 
-import type { Doc as Document_ } from "./_generated/dataModel.js";
-import type { MutationCtx, QueryCtx } from "./_generated/server.js";
+import type { Doc as Document_ } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { signFileLink } from "./privacy-files";
 import { tombstonesUnreachable } from "./privacy-tombstones";
 
