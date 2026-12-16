@@ -859,6 +859,25 @@ export default catalog;
         expect(functions).toMatch(/\{ \.\.\.lunora_welcome_\d+\.sendWelcome, sensitiveArgs: \["payload"\] \}/u);
     }, 300_000);
 
+    it("types the payload of a listener whose catalog entry is out of reach by its event", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "kit.ts"),
+            listenerModule(
+                "const route = { event: events.userSignedUp };",
+                "",
+                "export const viaRoute = defineListener(route.event, { handler: () => undefined });",
+            ),
+        );
+
+        expect(generate(workdir).internal).toContain(
+            'viaRoute: FunctionReference<"action", { payload: {} & { name: string; userId: import("@lunora/values").Id<"users">; } }, void> & { readonly sensitive: true };',
+        );
+    }, 300_000);
+
     it("types the payload of a catalog member code replaces by the type the catalog declares", () => {
         expect.assertions(1);
 

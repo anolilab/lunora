@@ -374,13 +374,21 @@ const holdsOpaqueValidator = (validator: ValidatorIR): boolean => {
  */
 const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: string): ValidatorIR => {
     const argument = call.getArguments()[0];
-    const unread: ValidatorIR = { kind: "any", sensitive: true, sourceText: argument?.getText() ?? "payload" };
+    // The event's type names the validator the catalog holds when the listener runs, which the
+    // written member need not be. An unread payload is typed from it where the checker has it, so a
+    // typed call cannot leave out a field the listener refuses; it stays masked and uncompiled.
+    const payloadType = argument?.getType().getProperty("payload")?.getTypeAtLocation(argument);
+    const sourceText = argument?.getText() ?? "payload";
+    const unread = (): ValidatorIR =>
+        argument === undefined || payloadType === undefined
+            ? { kind: "any", sensitive: true, sourceText }
+            : { ...parseFrom(argument, payloadType), sensitive: true, sourceText };
     const catalog = listenerCatalogOf(argument);
     const symbol = catalog?.getSymbol();
     const catalogCall = catalogCallOf((symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol)?.getDeclarations()[0]);
 
     if (catalogCall === undefined) {
-        return unread;
+        return unread();
     }
 
     const wiredSource = call.getProject().getSourceFile(eventsFile);
@@ -396,16 +404,9 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
         );
     }
 
-    // The event's type names the validator the catalog holds when the listener runs, which the
-    // written member need not be.
-    const payloadType = argument?.getType().getProperty("payload")?.getTypeAtLocation(argument);
-
-    // A factory's shape is out of reach, but the event's type names its validator: the internal
-    // reference is typed from it, while the payload stays masked and uncompiled as unread.
+    // A factory's shape is out of reach.
     if (!isDefineEvents) {
-        return argument === undefined || payloadType === undefined
-            ? unread
-            : { ...parseFrom(argument, payloadType), sensitive: true, sourceText: unread.sourceText };
+        return unread();
     }
 
     const shapeArgument = catalogCall.getArguments()[0];
@@ -417,7 +418,7 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
     }
 
     if (!entry.known || entry.value === undefined) {
-        return unread;
+        return unread();
     }
 
     // A payload's own object shapes are checked like the catalog's: `fields.secret = v.sensitive(…)`
