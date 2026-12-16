@@ -531,6 +531,47 @@ describe(createEvents, () => {
         expect(scheduler.calls).toStrictEqual([]);
     });
 
+    it("refuses a wide object after reading no more of its fields than the value limit", async () => {
+        expect.assertions(3);
+
+        let reads = 0;
+        const wide = {};
+
+        for (let index = 0; index < 300_000; index += 1) {
+            Object.defineProperty(wide, `f${String(index)}`, {
+                enumerable: true,
+                get: (): number => {
+                    reads += 1;
+
+                    return index;
+                },
+            });
+        }
+
+        const scheduler = recordingScheduler();
+        const failure = createEvents(defineEvents({ anything: v.any() }), { anything: ["audit:record"] }, scheduler)
+            .emit("anything", wide)
+            .catch((error: unknown) => error);
+
+        await expect(failure).resolves.toMatchObject({ code: "INVALID_INPUT", message: expect.stringMatching(/more than 100000 values/u) as unknown });
+        expect(reads).toBeLessThanOrEqual(100_000);
+        expect(scheduler.calls).toStrictEqual([]);
+    });
+
+    it("refuses text past the dispatch limit before encoding it, counting a repeated string per occurrence", async () => {
+        expect.assertions(2);
+
+        const scheduler = recordingScheduler();
+        const emitter = createEvents(defineEvents({ anything: v.any() }), { anything: ["audit:record"] }, scheduler);
+        const chunk = "x".repeat(30_000);
+
+        await expect(emitter.emit("anything", Array.from({ length: 40 }).fill(chunk))).rejects.toMatchObject({
+            code: "INVALID_INPUT",
+            message: expect.stringMatching(/characters of text/u) as unknown,
+        });
+        expect(scheduler.calls).toStrictEqual([]);
+    });
+
     it("carries a payload nested to the deepest level the scheduler's record allows", async () => {
         expect.assertions(1);
 

@@ -166,7 +166,7 @@ const nativeErrorConstructorOf = (error: Error): ErrorConstructor => {
 const copyView = (view: object, budget: CopyBudget): ArrayBufferView => {
     const bytes = nativeViewBytes(view);
 
-    budget(bytes.byteLength);
+    budget.binary(bytes.byteLength);
 
     // The constructor copies the bytes, so the copy shares no buffer with the caller's view.
     const { buffer } = new Uint8Array(bytes);
@@ -200,38 +200,61 @@ const CARRIED_MAX_BYTES = 2_000_000;
  */
 const DISPATCH_MAX_PAYLOAD_BYTES = 1_048_576 - 16_384;
 
-/** One walk's charge: a value, or with `bytes` the binary bytes a buffer or view holds. */
-type CopyBudget = (bytes?: number) => void;
+/** One walk's charges: a value, the binary bytes a buffer or view holds, or the characters of a string or key. */
+interface CopyBudget {
+    binary: (bytes: number) => void;
+    text: (characters: number) => void;
+    value: () => void;
+}
 
-/** A counter shared by every level of one walk, which throws once the copy holds too many values or bytes. */
+const textLength = (value: unknown): number => (typeof value === "string" ? value.length : 0);
+
+/** Counters shared by every level of one walk, which throw once the copy holds too many values, bytes or characters. */
 const valueBudget = (): CopyBudget => {
     let values = 0;
     let binary = 0;
+    let text = 0;
 
-    return (bytes?: number) => {
-        if (bytes !== undefined) {
+    return {
+        binary: (bytes: number) => {
             binary += bytes;
 
             if (binary > CARRIED_MAX_BYTES) {
                 throw new RangeError(`value holds more than ${String(CARRIED_MAX_BYTES)} bytes of binary data`);
             }
+        },
+        // Each UTF-16 unit of a string or key encodes to at least one byte of the job's JSON, so past
+        // the dispatch limit the job is refused before JSON.stringify builds a string of every occurrence.
+        text: (characters: number) => {
+            text += characters;
 
-            return;
-        }
+            if (text > DISPATCH_MAX_PAYLOAD_BYTES) {
+                throw new RangeError(`value holds more than ${String(DISPATCH_MAX_PAYLOAD_BYTES)} characters of text, counting each occurrence`);
+            }
+        },
+        value: () => {
+            values += 1;
 
-        values += 1;
-
-        if (values > CARRIED_MAX_VALUES) {
-            throw new RangeError(`value holds more than ${String(CARRIED_MAX_VALUES)} values, counting each shared reference where it occurs`);
-        }
+            if (values > CARRIED_MAX_VALUES) {
+                throw new RangeError(`value holds more than ${String(CARRIED_MAX_VALUES)} values, counting each shared reference where it occurs`);
+            }
+        },
     };
 };
 
-/** Defines each own enumerable field of `source` on `target` as a carried copy; defined, so a `__proto__` field stays a field. */
+/**
+ * Defines each own enumerable field of `source` on `target` as a carried copy; defined, so a
+ * `__proto__` field stays a field. Read one field at a time, not through `Object.entries`, which
+ * calls every getter of a wide object before the budget can refuse it.
+ */
 const copyFields = <Target extends object>(source: object, target: Target, depth: number, budget: CopyBudget): Target => {
-    for (const [key, item] of Object.entries(source)) {
+    for (const key of Object.keys(source)) {
+        budget.text(key.length);
+
         // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: a field's value is copied by the same walk
-        Object.defineProperty(target, key, { configurable: true, enumerable: true, value: carriedCopy(item, depth + 1, budget), writable: true });
+        const item = carriedCopy((source as Record<string, unknown>)[key], depth + 1, budget);
+
+        Object.defineProperty(target, key, { configurable: true, enumerable: true, value: item, writable: true });
     }
 
     return target;
@@ -253,7 +276,8 @@ const carriedCopy = (value: unknown, depth: number, budget: CopyBudget = valueBu
         throw new RangeError(`value nesting exceeds the ${String(WIRE_MAX_DEPTH)}-level limit`);
     }
 
-    budget();
+    budget.value();
+    budget.text(textLength(value));
 
     if (typeof value === "function" || typeof value === "symbol") {
         throw new TypeError("a function or symbol is dropped on the way to the job");
@@ -278,7 +302,7 @@ const carriedCopy = (value: unknown, depth: number, budget: CopyBudget = valueBu
                 if (index in array) {
                     copy[index] = carriedCopy(array[index], depth + 1, budget);
                 } else {
-                    budget();
+                    budget.value();
                 }
             }
 
@@ -287,7 +311,7 @@ const carriedCopy = (value: unknown, depth: number, budget: CopyBudget = valueBu
         case "builtin-array-buffer": {
             const bytes = new Uint8Array(value as ArrayBuffer);
 
-            budget(bytes.byteLength);
+            budget.binary(bytes.byteLength);
 
             // The constructor copies the bytes the view reads.
             return new Uint8Array(bytes).buffer;
@@ -299,6 +323,9 @@ const carriedCopy = (value: unknown, depth: number, budget: CopyBudget = valueBu
             // The codec carries an Error's name, message, own enumerable fields and `cause`.
             const error = value as Error;
             const { message, name } = error;
+
+            budget.text(textLength(message) + textLength(name));
+
             const copy = new (nativeErrorConstructorOf(error))(message);
 
             // Defined as read, since the constructor stringifies a message the codec coerces itself.
