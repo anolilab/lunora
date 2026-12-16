@@ -56,6 +56,7 @@ const packageUse = (file: ts.SourceFile, specifier: string): PackageUse => {
 
 /** Whether a node is erased with the types. `class A extends make()` is not, though TypeScript parses its heritage clause as a type. */
 const isTypePosition = (node: ts.Node): boolean =>
+    ts.isTypeOnlyExportDeclaration(node.parent) ||
     ts.findAncestor(
         node,
         (ancestor) =>

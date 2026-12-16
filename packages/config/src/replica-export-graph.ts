@@ -3,7 +3,7 @@
  * followed through re-exports, value aliases, namespace properties, exported subclasses, tsconfig path aliases, and shadowing by
  * local exports. Each branch exists because a project reached the class that way and was told the wrong secret.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname } from "node:path";
 
@@ -203,27 +203,72 @@ const SECRET_PACKAGE = /^(?:@lunora\/(?:mail|payment)|lunorash)$/u;
 
 const PACKAGE_ROOT = /^.*\/node_modules\/(?:@[^/]+\/)?[^/]+/u;
 
-/** Whether an installed package can build a mailer or an adapter itself: it declares the package they come from, or its manifest cannot be read. */
-const declaresSecretPackage = (installedFile: string): boolean => {
+/** The runtime dependencies a package declares, or `undefined` when its manifest cannot be read. */
+const declaredDependencies = (packageRoot: string): string[] | undefined => {
     try {
-        const manifest = JSON.parse(readFileSync(join(PACKAGE_ROOT.exec(installedFile)?.[0] ?? "", "package.json"), "utf8")) as Record<
-            string,
-            Record<string, string> | undefined
-        >;
+        const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as Record<string, Record<string, string> | undefined>;
 
-        return [manifest["dependencies"], manifest["optionalDependencies"], manifest["peerDependencies"]].some((group) =>
-            Object.keys(group ?? {}).some((name) => SECRET_PACKAGE.test(name)),
-        );
+        return [manifest["dependencies"], manifest["optionalDependencies"], manifest["peerDependencies"]].flatMap((group) => Object.keys(group ?? {}));
     } catch {
-        return true;
+        return undefined;
+    }
+};
+
+/** Where `name` is installed for the package at `packageRoot`. The real path, because pnpm puts a package's dependencies beside it there. */
+const installedDependency = (packageRoot: string, name: string): string | undefined => {
+    for (let directory = packageRoot; ; directory = dirname(directory)) {
+        const candidate = join(directory, "node_modules", name);
+
+        if (existsSync(join(candidate, "package.json"))) {
+            return realpathSync(candidate);
+        }
+
+        if (dirname(directory) === directory) {
+            return undefined;
+        }
     }
 };
 
 /**
- * Whether a specifier names code {@link resolveBarrel} does not follow and that may build a mailer or a payment adapter: another package of
- * the workspace, an installed package that depends on Lunora's, or a name that resolves to nothing, such as an alias only the bundler maps.
+ * Whether an installed package can build a mailer or an adapter: it or a package it depends on declares the one they come from, or has a
+ * manifest that cannot be read. A dependency that is not installed cannot be bundled, so it counts for nothing. `inspected` holds the package
+ * roots already seen without one, and is shared by the calls of one walk.
  */
-const isUnfollowedSource = (fromFile: string, specifier: string): boolean => {
+const reachesSecretPackage = (installedFile: string, inspected: Set<string>): boolean => {
+    const pending = [PACKAGE_ROOT.exec(installedFile)?.[0] ?? ""];
+
+    for (let root = pending.pop(); root !== undefined; root = pending.pop()) {
+        if (inspected.has(root)) {
+            continue;
+        }
+
+        inspected.add(root);
+
+        const dependencies = declaredDependencies(root);
+
+        if (dependencies === undefined || dependencies.some((name) => SECRET_PACKAGE.test(name))) {
+            return true;
+        }
+
+        for (const name of dependencies) {
+            // Lunora's other packages are known, like an import of one.
+            const installed = LUNORA_PACKAGE.test(name) ? undefined : installedDependency(root, name);
+
+            if (installed !== undefined) {
+                pending.push(installed);
+            }
+        }
+    }
+
+    return false;
+};
+
+/**
+ * Whether a specifier names code {@link resolveBarrel} does not follow and that may build a mailer or a payment adapter: another package of
+ * the workspace, an installed package that reaches Lunora's, or a name that resolves to nothing, such as an alias only the bundler maps.
+ * Pass one `inspected` set to every call of a walk that stops at the first `true`.
+ */
+const isUnfollowedSource = (fromFile: string, specifier: string, inspected: Set<string>): boolean => {
     // Lunora's own packages and what codegen writes are known, also before either is on disk.
     if (specifier.startsWith("./") || specifier.startsWith("../") || specifier.includes("/_generated/") || LUNORA_PACKAGE.test(specifier)) {
         return false;
@@ -236,7 +281,8 @@ const isUnfollowedSource = (fromFile: string, specifier: string): boolean => {
     }
 
     return (
-        resolved.isExternalLibraryImport === true && (!resolved.resolvedFileName.includes("/node_modules/") || declaresSecretPackage(resolved.resolvedFileName))
+        resolved.isExternalLibraryImport === true &&
+        (!resolved.resolvedFileName.includes("/node_modules/") || reachesSecretPackage(resolved.resolvedFileName, inspected))
     );
 };
 

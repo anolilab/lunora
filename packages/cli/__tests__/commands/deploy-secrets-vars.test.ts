@@ -296,6 +296,17 @@ describe("secrets gate and the app's own declarations", () => {
         expect(asked).toBe(0);
     });
 
+    it("repeats a --target override in the deploy command it suggests, and not in wrangler's", async () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", secrets: { required: ["WEBHOOK_SECRET"] } }), "utf8");
+
+        const outcome = await gate([], true, { target: "cloudflare" });
+
+        expect(outcome.error).toContain("`lunora deploy --target cloudflare`");
+        expect(outcome.error).toContain("`wrangler secret put WEBHOOK_SECRET`");
+    });
+
     // A framework build's redirect is what wrangler deploys, so the gate reads the config it points at, not the source it was built from.
     const writeRedirect = (built: Record<string, unknown>): void => {
         mkdirSync(join(root, ".wrangler", "deploy"), { recursive: true });

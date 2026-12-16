@@ -1085,6 +1085,8 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
             ["@lunora/payment/creem"],
         ],
         ["an import handed on", `import { createCreemAdapter } from "@lunora/payment/creem";\nexport { createCreemAdapter };`, ["@lunora/payment/creem"]],
+        ["a type-only export", `import { createCreemAdapter } from "@lunora/payment/creem";\nexport type { createCreemAdapter };`, []],
+        ["an export marked as a type", `import { createCreemAdapter } from "@lunora/payment/creem";\nexport { type createCreemAdapter };`, []],
         ["a re-export", `export { createCreemAdapter } from "@lunora/payment/creem";`, ["@lunora/payment/creem"]],
         ["a namespace import", `import * as creem from "@lunora/payment/creem";\nexport const names = [];`, ["@lunora/payment/creem"]],
         ["a lazy import", `export const load = () => import("@lunora/payment/creem");`, ["@lunora/payment/creem"]],
@@ -1297,6 +1299,23 @@ export const mailer = () => ${expression};
             write("lunora/mail.ts", `import "acme-emails";\n${GUARDED}`);
             write("node_modules/acme-emails/package.json", JSON.stringify({ dependencies, main: "./index.js", name: "acme-emails" }));
             write("node_modules/acme-emails/index.js", "");
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it.each([
+            ["is", { "@lunora/mail": "*" }, true],
+            ["is not", { "acme-emails": "*", "acme-missing": "*" }, false],
+        ])("%s needed when an installed package depends on one that depends on %j", async (_label, dependencies, expected) => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", `import "acme-emails";\n${GUARDED}`);
+            write("node_modules/acme-emails/package.json", JSON.stringify({ dependencies: { "acme-sender": "*" }, main: "./index.js", name: "acme-emails" }));
+            write("node_modules/acme-emails/index.js", "");
+            // As pnpm lays it out: the link's target has the dependencies beside it, not above the app.
+            write("store/acme-sender/node_modules/acme-sender/package.json", JSON.stringify({ dependencies: { "acme-core": "*" }, name: "acme-sender" }));
+            write("store/acme-sender/node_modules/acme-core/package.json", JSON.stringify({ dependencies, name: "acme-core" }));
+            symlinkSync(join(root, "store/acme-sender/node_modules/acme-sender"), join(root, "node_modules/acme-sender"), "junction");
 
             await expect(needsResend()).resolves.toBe(expected);
         });

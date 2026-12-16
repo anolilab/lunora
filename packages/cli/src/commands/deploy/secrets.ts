@@ -555,12 +555,16 @@ interface MissingSecrets {
 const missingOnTargetAbort = (missing: MissingSecrets, options: DeployCommandOptions, interactive: boolean): MissingSecretsOutcome => {
     const { fromApp, mintable, names, providerIssued } = missing;
     const flags = `${options.env === undefined ? "" : ` --env ${shellWord(options.env)}`}${options.temporary === true ? " --temporary" : ""}`;
+    // Not in `flags`: wrangler has no `--target`.
+    const target = options.target === undefined ? "" : ` --target ${shellWord(options.target)}`;
     const sentences = [`missing required secret(s) on the deploy target: ${names.join(", ")}.`];
 
     if (interactive) {
         const fixes = [
             ...providerIssued.map((key) => `\`wrangler secret put ${shellWord(key)}${flags}\``),
-            ...(mintable.length === 0 ? [] : [`for ${mintable.join(", ")}, accept the offer of \`lunora deploy${flags}\` to generate, push and record them`]),
+            ...(mintable.length === 0
+                ? []
+                : [`for ${mintable.join(", ")}, accept the offer of \`lunora deploy${target}${flags}\` to generate, push and record them`]),
         ];
 
         sentences.push(`Set them: ${fixes.join("; ")}.`);

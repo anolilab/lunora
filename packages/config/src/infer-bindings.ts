@@ -913,7 +913,11 @@ const entryConstructsEventLogClient = (modules: Iterable<ts.SourceFile>): boolea
 const workerModules = (roots: Iterable<string>, generatedRoot: string): ts.SourceFile[] | undefined => {
     const modules = [...reachableModules(roots, new Set(), generatedRoot)];
 
-    return modules.some((source) => runtimeSpecifiersOf(source).some((specifier) => isUnfollowedSource(source.fileName, specifier))) ? undefined : modules;
+    const inspected = new Set<string>();
+
+    return modules.some((source) => runtimeSpecifiersOf(source).some((specifier) => isUnfollowedSource(source.fileName, specifier, inspected)))
+        ? undefined
+        : modules;
 };
 
 /** The flags an import alone sets too widely, narrowed to what the code and the wrangler config of this run select. */
