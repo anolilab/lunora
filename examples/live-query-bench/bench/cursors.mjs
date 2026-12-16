@@ -15,7 +15,8 @@ import { parseArgs } from "node:util";
 import { LunoraClient } from "lunorash/client";
 
 import { api } from "../lunora/_generated/api.ts";
-import { environment, percentiles } from "./common.mjs";
+import { environment, parseNumber, percentiles } from "./common.mjs";
+import { creditFrame } from "./verify.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -36,20 +37,15 @@ const { values } = parseArgs({
     },
 });
 
-const drainMs = Number(values.drain);
-const flushMs = Number(values.flush);
-const hz = Number(values.hz);
-const rounds = Number(values.rounds);
-const seconds = Number(values.seconds);
-const timeoutMs = Number(values.timeout);
-const visitors = Number(values.visitors);
+// The room accepts at most 64 visitors (cursors.list reads that many rows), so more would only be rejected.
+const drainMs = parseNumber("drain", values.drain, { min: 0 });
+const flushMs = parseNumber("flush", values.flush, { exclusive: true });
+const hz = parseNumber("hz", values.hz, { exclusive: true });
+const rounds = parseNumber("rounds", values.rounds, { integer: true, min: 1 });
+const seconds = parseNumber("seconds", values.seconds, { exclusive: true });
+const timeoutMs = parseNumber("timeout", values.timeout, { exclusive: true });
+const visitors = parseNumber("visitors", values.visitors, { integer: true, min: 1, max: 64 });
 const url = values.url;
-
-for (const [name, value] of Object.entries({ drainMs, flushMs, hz, rounds, seconds, timeoutMs, visitors })) {
-    if (!Number.isFinite(value) || value <= 0) {
-        throw new Error(`--${name} must be a positive number, got ${value}`);
-    }
-}
 
 const runStamp = new Date()
     .toISOString()
@@ -65,6 +61,14 @@ const clientId = (visitor) => `visitor-${visitor}`;
 /** Colours the bots draw with when --draw is set: the draw page's colour names. */
 const BOT_COLORS = ["red", "orange", "green", "blue", "purple", "brown", "ink"];
 const visitorOf = (client) => Number(client.slice("visitor-".length));
+
+const outcomeOf = (record) => {
+    if (record.deliveredAt !== undefined) {
+        return "delivered";
+    }
+
+    return record.coalesced === true ? "coalesced" : "undelivered";
+};
 
 /**
  * Where a visitor's pointer is at sample `seq`. A pure function of the two, so the observer can check every frame it
@@ -130,11 +134,7 @@ async function runRound(writer, reader, round) {
 
                 latest[visitor] = row.seq;
 
-                const queue = awaiting[visitor];
-
-                while (queue.length && queue[0].seq <= row.seq) {
-                    queue.shift().deliveredAt = at;
-                }
+                creditFrame(awaiting[visitor], row.seq, at);
             }
         },
         {
@@ -248,6 +248,7 @@ try {
 
 const records = roundResults.flatMap((r) => r.records);
 const delivered = records.filter((r) => r.deliveredAt !== undefined);
+const coalesced = records.filter((r) => r.coalesced === true);
 const latencies = delivered.map((r) => r.deliveredAt - r.sampledAt);
 const ackMs = roundResults.flatMap((r) => r.ackMs);
 const windowSeconds = roundResults.reduce((sum, r) => sum + (r.end - r.start) / 1000, 0);
@@ -262,7 +263,8 @@ const summary = {
     skippedTicks: roundResults.reduce((sum, r) => sum + r.skipped, 0),
     samples: records.length,
     delivered: delivered.length,
-    undelivered: records.length - delivered.length,
+    coalesced: coalesced.length,
+    undelivered: records.length - delivered.length - coalesced.length,
     sampleToObserver: percentiles(latencies),
     frameRatePerSecond: Math.round((roundResults.reduce((sum, r) => sum + r.frames, 0) / windowSeconds) * 100) / 100,
     flushWrite: percentiles(ackMs),
@@ -283,6 +285,7 @@ for (const record of records) {
             seq: record.seq,
             sampledMs: elapsed(record.sampledAt),
             flushedMs: elapsed(record.flushedAt),
+            outcome: outcomeOf(record),
             deliveredMs: record.deliveredAt === undefined ? null : elapsed(record.deliveredAt),
             latencyMs: record.deliveredAt === undefined ? null : record.deliveredAt - record.sampledAt,
         }) + "\n",
@@ -299,7 +302,7 @@ process.stdout.write(
         `${"".padEnd(22)}${"p50".padStart(8)}${"p95".padStart(8)}${"p99".padStart(8)}${"max".padStart(8)}   (ms)`,
         row("Sample to observer", summary.sampleToObserver),
         row("Flush write", summary.flushWrite),
-        `samples ${summary.samples}, delivered ${summary.delivered}, undelivered ${summary.undelivered}`,
+        `samples ${summary.samples}, delivered ${summary.delivered}, coalesced ${summary.coalesced} (superseded before the observer saw them), undelivered ${summary.undelivered}`,
         `frames per second at observer: ${summary.frameRatePerSecond}; flushes ${summary.flushes}, skipped ticks ${summary.skippedTicks}`,
         `results: ${outDir}`,
         "",

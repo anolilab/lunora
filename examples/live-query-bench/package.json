@@ -12,6 +12,7 @@
         "codegen": "node node_modules/lunorash/dist/bin.mjs codegen",
         "dev": "node node_modules/lunorash/dist/bin.mjs dev",
         "typecheck": "tsc --noEmit",
+        "test": "node --test bench/verify.test.mjs",
         "bench": "node bench/leaderboard.mjs",
         "bench:sweep": "node bench/sweep.mjs",
         "bench:cursors": "node bench/cursors.mjs",

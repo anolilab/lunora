@@ -17,7 +17,7 @@ import { parseArgs } from "node:util";
 import { LunoraClient } from "lunorash/client";
 
 import { api } from "../lunora/_generated/api.ts";
-import { environment, percentiles, seedLeague } from "./common.mjs";
+import { environment, parseNumber, percentiles, seedLeague } from "./common.mjs";
 import { expectedBoards, playerId, PLAYERS, signature, versionsBySignature, writeForVersion } from "./workload.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -35,18 +35,13 @@ const { values } = parseArgs({
     },
 });
 
-const rounds = Number(values.rounds);
-const writesPerRound = Number(values.writes);
-const warmup = Number(values.warmup);
-const pauseMs = Number(values.pause);
-const timeoutMs = Number(values.timeout);
+// At least one round and one measured write: the percentiles of an empty sample set do not exist.
+const rounds = parseNumber("rounds", values.rounds, { integer: true, min: 1 });
+const writesPerRound = parseNumber("writes", values.writes, { integer: true, min: 1 });
+const warmup = parseNumber("warmup", values.warmup, { integer: true, min: 0 });
+const pauseMs = parseNumber("pause", values.pause, { min: 0 });
+const timeoutMs = parseNumber("timeout", values.timeout, { exclusive: true });
 const url = values.url;
-
-for (const [name, value] of Object.entries({ rounds, writesPerRound, warmup, pauseMs, timeoutMs })) {
-    if (!Number.isFinite(value) || value < 0) {
-        throw new Error(`--${name} must be a non-negative number, got ${value}`);
-    }
-}
 
 const runStamp = new Date()
     .toISOString()

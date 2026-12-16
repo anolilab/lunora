@@ -13,7 +13,7 @@ import { parseArgs } from "node:util";
 import { LunoraClient } from "lunorash/client";
 
 import { api } from "../lunora/_generated/api.ts";
-import { percentiles } from "./common.mjs";
+import { parseNumber, percentiles } from "./common.mjs";
 
 const { values } = parseArgs({
     options: {
@@ -24,9 +24,9 @@ const { values } = parseArgs({
     },
 });
 
-const total = Number(values.total);
-const concurrency = Number(values.concurrency);
-const repeats = Number(values.repeats);
+const total = parseNumber("total", values.total, { integer: true, min: 1 });
+const concurrency = parseNumber("concurrency", values.concurrency, { integer: true, min: 1 });
+const repeats = parseNumber("repeats", values.repeats, { integer: true, min: 1 });
 const url = values.url;
 
 const client = new LunoraClient({ url });

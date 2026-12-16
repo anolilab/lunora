@@ -9,25 +9,27 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 import { LunoraClient } from "lunorash/client";
 
 import { api } from "../lunora/_generated/api.ts";
+import { parseNumber } from "./common.mjs";
 
 const { values } = parseArgs({
     options: {
         out: { type: "string" },
         rounds: { type: "string", default: "200" },
         serial: { type: "boolean", default: false },
+        timeout: { type: "string", default: "10000" },
         url: { type: "string", default: process.env["LUNORA_URL"] ?? "http://localhost:8787" },
         writes: { type: "string", default: "30" },
     },
 });
 
-const rounds = Number(values.rounds);
-const writes = Number(values.writes);
+const rounds = parseNumber("rounds", values.rounds, { integer: true, min: 1 });
+const writes = parseNumber("writes", values.writes, { integer: true, min: 1 });
+const timeoutMs = parseNumber("timeout", values.timeout, { exclusive: true });
 const serial = values.serial;
 const url = values.url;
 const outDir = values.out ?? join("results", `cross-key-${new Date().toISOString().replace(/[:.]/g, "-")}`);
@@ -64,7 +66,34 @@ const violations = [];
 let frames = 0;
 let roundsWithViolation = 0;
 let endedCorrect = 0;
+let roundsTimedOut = 0;
 const finalBoard = topTen(new Map(Array.from({ length: writes }, (_, i) => [i, writeScore(i)])));
+
+/**
+ * Resolves once `done()` holds. Every delivered board re-runs the registered checks, so the wait ends at the milestone
+ * rather than after a fixed delay. Rejects after --timeout, which is a delivery timeout, not a verdict on the board.
+ */
+const waitForBoard = (listeners, done, what) => {
+    let check = () => {};
+    const waiting = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            reject(new Error(`${what} within ${timeoutMs} ms`));
+        }, timeoutMs);
+
+        check = () => {
+            if (done()) {
+                clearTimeout(timer);
+                resolve();
+            }
+        };
+        listeners.add(check);
+        check();
+    });
+
+    return waiting.finally(() => listeners.delete(check));
+};
+
+class DeliveryTimeout extends Error {}
 
 for (let round = 0; round < rounds; round++) {
     const league = `xkey-${Date.now()}-${round}`;
@@ -73,34 +102,50 @@ for (let round = 0; round < rounds; round++) {
 
     await client.mutation(api.leaderboard.seed, { league, rows }, { shardKey: league });
 
+    const listeners = new Set();
     const unsubscribe = reader.subscribe(
         api.leaderboard.top,
         { league },
         (board) => {
-            const signature = board.map((r) => `${r.playerId}=${r.score}`).join(",");
-
-            seen.push(signature);
+            seen.push(board.map((r) => `${r.playerId}=${r.score}`).join(","));
+            for (const notify of listeners) {
+                notify();
+            }
         },
         { shardKey: league },
     );
 
-    await sleep(100);
+    try {
+        await waitForBoard(listeners, () => seen.length > 0, "no initial board").catch((error) => {
+            throw new DeliveryTimeout(error.message);
+        });
 
-    const sends = [];
+        const sends = [];
 
-    for (let i = 0; i < writes; i++) {
-        const send = client.mutation(api.leaderboard.setScore, { league, playerId: playerId(i), score: writeScore(i) }, { shardKey: league });
+        for (let i = 0; i < writes; i++) {
+            const send = client.mutation(api.leaderboard.setScore, { league, playerId: playerId(i), score: writeScore(i) }, { shardKey: league });
 
-        sends.push(send);
+            sends.push(send);
 
-        if (serial) {
-            await send;
+            if (serial) {
+                await send;
+            }
         }
-    }
 
-    await Promise.all(sends);
-    await sleep(300);
-    unsubscribe();
+        await Promise.all(sends);
+        await waitForBoard(listeners, () => seen.at(-1) === finalBoard, "no final board").catch((error) => {
+            throw new DeliveryTimeout(error.message);
+        });
+        endedCorrect++;
+    } catch (error) {
+        if (error instanceof DeliveryTimeout) {
+            roundsTimedOut++;
+        } else {
+            throw error;
+        }
+    } finally {
+        unsubscribe();
+    }
 
     frames += seen.length;
 
@@ -113,10 +158,6 @@ for (let round = 0; round < rounds; round++) {
             violations.push({ league, board: bad[0] });
         }
     }
-
-    if (seen.at(-1) === finalBoard) {
-        endedCorrect++;
-    }
 }
 
 client.close();
@@ -126,9 +167,11 @@ const summary = {
     mode: serial ? "serial control" : "all writes at once",
     rounds,
     writes,
+    timeoutMs,
     frames,
     roundsWithViolation,
     roundsEndingCorrect: endedCorrect,
+    roundsTimedOut,
     violations,
 };
 
@@ -140,6 +183,7 @@ process.stdout.write(
         `Cross-player order check, ${summary.mode}: ${rounds} rounds of ${writes} writes, ${frames} frames seen`,
         `rounds where the observer saw a board no send-order prefix produces: ${roundsWithViolation} of ${rounds}`,
         `rounds that ended on the correct final board: ${endedCorrect} of ${rounds}`,
+        `rounds that hit the ${timeoutMs} ms delivery timeout: ${roundsTimedOut} of ${rounds}`,
         violations.length ? `first violation: ${JSON.stringify(violations[0].board)}` : "",
         `results: ${outDir}`,
         "",
