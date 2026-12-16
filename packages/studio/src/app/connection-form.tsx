@@ -10,12 +10,13 @@ import type { ConnectionControls, ConnectionProblem } from "./use-connections";
 
 interface ConnectionFormProps {
     readonly add: ConnectionControls["add"];
+    readonly defaultUrl: string;
     /** `data-testid` prefix: `${testId}-token`, `-name`, `-url`, `-remember`, `-submit`. */
     readonly testId: string;
 }
 
 /** Add a connection: the login page and the header switcher render the same form. */
-const ConnectionForm = ({ add, testId }: ConnectionFormProps): ReactElement => {
+const ConnectionForm = ({ add, defaultUrl, testId }: ConnectionFormProps): ReactElement => {
     const t = useT();
     const id = useId();
     const [name, setName] = useState("");
@@ -103,7 +104,7 @@ const ConnectionForm = ({ add, testId }: ConnectionFormProps): ReactElement => {
                         {t("Enter a full https:// URL. http:// works only for localhost.")}
                     </p>
                 )}
-                <p className="text-[11px] text-muted-foreground">{t("Leave empty to use this page's own server.")}</p>
+                <p className="text-[11px] text-muted-foreground">{t("Leave empty to use {url}.", { url: defaultUrl })}</p>
             </div>
 
             <div className="flex flex-col gap-1.5">

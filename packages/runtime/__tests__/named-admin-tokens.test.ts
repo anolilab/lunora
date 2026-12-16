@@ -1031,17 +1031,45 @@ describe("ending a token for a rotation", () => {
         // Cached before the rotation, with no expiry.
         await expect(signalled()).resolves.toBe(true);
 
-        const ended = await call(worker, `${TOKENS}?name=ci&createdAt=5000&graceMs=10000`, ROOT, { method: "DELETE" });
+        const ended = await call(worker, `${TOKENS}?name=ci&createdAt=5000&graceMs=60000`, ROOT, { method: "DELETE" });
 
-        await expect(ended.json()).resolves.toStrictEqual({ expiresAt: 15_000, revoked: false });
+        await expect(ended.json()).resolves.toStrictEqual({ expiresAt: 65_000, revoked: false });
 
-        vi.setSystemTime(14_999);
+        vi.setSystemTime(64_999);
 
         await expect(signalled()).resolves.toBe(true);
 
-        vi.setSystemTime(15_000);
+        vi.setSystemTime(65_000);
 
         await expect(signalled()).resolves.toBe(false);
+    });
+
+    it("gives a shorter grace period one cache lifetime, so no other isolate honours the token past the time it answers", async () => {
+        expect.assertions(3);
+
+        const { namespace, seen } = fakeShards();
+        const options = { adminToken: ROOT, functions: REGISTRY, shardDO: namespace };
+        const rotating = createWorker(options);
+        const other = createWorker(options);
+        const created = await call(rotating, TOKENS, ROOT, { body: JSON.stringify({ name: "ci" }), method: "POST" });
+        const { token } = await created.json<{ token: string }>();
+        const honoured = async (): Promise<boolean> => {
+            seen.length = 0;
+            await call(other, `${ORIGIN}/_lunora/rpc`, token, listTables);
+
+            return seen.some((request) => request.headers[ADMIN_SIGNAL_HEADER] !== undefined);
+        };
+
+        await expect(honoured()).resolves.toBe(true);
+
+        const ended = await call(rotating, `${TOKENS}?name=ci&createdAt=5000&graceMs=1000`, ROOT, { method: "DELETE" });
+        const { expiresAt } = await ended.json<{ expiresAt: number }>();
+
+        expect(expiresAt).toBe(35_000);
+
+        vi.setSystemTime(expiresAt);
+
+        await expect(honoured()).resolves.toBe(false);
     });
 
     it.each(["", "&graceMs=10000"])("answers 409 and changes nothing when the name belongs to another token (%j)", async (grace) => {

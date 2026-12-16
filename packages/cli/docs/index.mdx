@@ -2209,8 +2209,9 @@ lifetime counted from now unless you pass `--expires-days`.
 The old token keeps working for `--grace-minutes` (default `60`), so you can move
 the jobs that hold it. The worker ends it by bringing its expiry closer, never
 further away, and the command prints when it stops (`replacedExpiresAt` in
-`--format json`). `--grace-minutes 0` revokes it at once. The expired token stays
-in `list` and keeps its name until you revoke it. Revoke it as well before you
+`--format json`). `--grace-minutes 0` revokes it at once; any other value under 30
+seconds counts as 30, the time another isolate may still honour the old expiry.
+The expired token stays in `list` and keeps its name until you revoke it. Revoke it as well before you
 restore the main shard to a time before the rotation: a restore brings the old
 expiry back, but not a revoked token.
 

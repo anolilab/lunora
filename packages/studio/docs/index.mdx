@@ -110,7 +110,8 @@ ask, and that token is never saved.
 
 A connection you add needs an `https://` URL, because the token travels in a
 header. Plain `http://` works only for this machine (`localhost`, `127.0.0.1`,
-`[::1]`), and that includes the empty field on a Studio served over `http://`.
+`[::1]`). An empty field means the `baseUrl` passed to the Studio, or the page's own
+server when there is none, and the same rule applies to it.
 
 When a proxy in front of the Studio adds the credential, pass the deployments as
 `connections`, without tokens:

@@ -67,9 +67,10 @@ const hostUrl = (baseUrl: string | undefined): string => trimSlashes(new URL(res
  * The worker URL an operator typed, or `undefined` when it is not one. A missing scheme is refused rather
  * than resolved: `app.example.com` would otherwise read as a path on this page and send the token there.
  * `http://` to another machine is refused as well, since the token would cross the network in the clear.
+ * An empty input is `defaultUrl`, under the same rules.
  */
-const parseWorkerUrl = (input: string): string | undefined => {
-    const target = input === "" ? hostUrl(undefined) : input;
+const parseWorkerUrl = (input: string, defaultUrl: string): string | undefined => {
+    const target = input === "" ? defaultUrl : input;
 
     if (!WEB_SCHEME.test(target) || !URL.canParse(target)) {
         return undefined;

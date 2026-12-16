@@ -20,7 +20,7 @@ interface StudioLoginProps {
 /** Lives under {@link StudioI18nProvider} so `useT` resolves the studio strings. */
 const StudioLoginCard = ({ controls }: { readonly controls: ConnectionControls }): ReactElement => {
     const t = useT();
-    const { add, fixed, list } = controls;
+    const { add, defaultUrl, fixed, list } = controls;
     let hint = list.length === 0 ? t("This page has no connections configured.") : t("Choose a connection.");
 
     if (!fixed) {
@@ -40,7 +40,7 @@ const StudioLoginCard = ({ controls }: { readonly controls: ConnectionControls }
             </div>
 
             {list.length > 0 && <ConnectionList controls={controls} />}
-            {!fixed && <ConnectionForm add={add} testId="lunora-studio-login" />}
+            {!fixed && <ConnectionForm add={add} defaultUrl={defaultUrl} testId="lunora-studio-login" />}
         </div>
     );
 };

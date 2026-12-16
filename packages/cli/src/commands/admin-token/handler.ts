@@ -221,14 +221,22 @@ const issueToken = async (send: Send, issue: IssueRequest, options: AdminTokenCo
         }
     }
 
-    const discardFile = async (): Promise<void> => {
+    /** Remove the reserved file. Never throws, since a token may still have to be revoked: returns what to add to the error instead. */
+    const discardFile = async (): Promise<string> => {
         if (handle === undefined || output === undefined) {
-            return;
+            return "";
         }
 
         // The failure being reported is the one that matters; a close that fails too adds nothing.
         await handle.close().catch(() => undefined);
-        await rm(output, { force: true });
+
+        try {
+            await rm(output, { force: true });
+
+            return "";
+        } catch (error) {
+            return `; ${output} could not be removed: ${messageOf(error)}`;
+        }
     };
 
     let answer: Answer;
@@ -240,24 +248,24 @@ const issueToken = async (send: Send, issue: IssueRequest, options: AdminTokenCo
     }
 
     if (!answer.ok) {
-        await discardFile();
+        const leftover = await discardFile();
 
         // Only a 4xx says no token was made. Nothing is revoked here: the name may belong to someone else's token.
         const refused = answer.status >= 400 && answer.status < 500;
         const unsure = `; a token named "${issue.name}" may exist now. Check \`lunora admin-token list\`, and if this run created it, remove it with \`lunora admin-token revoke ${issue.name}\``;
 
-        return failure(logger, refused ? answer.error : `${answer.error}${unsure}`, answer.code);
+        return failure(logger, `${answer.error}${refused ? "" : unsure}${leftover}`, answer.code);
     }
 
     const { token, ...created } = answer.data;
 
     // The secret is shown once and cannot be recovered from `list`, so success without it is a failure.
     if (typeof token !== "string" || token.length === 0) {
-        await discardFile();
+        const leftover = await discardFile();
 
         return failure(
             logger,
-            `the worker's answer did not include the created token; ${await withdraw(send, issue.name, created.createdAt)}`,
+            `the worker's answer did not include the created token; ${await withdraw(send, issue.name, created.createdAt)}${leftover}`,
             EXIT_CODE.FAILURE,
         );
     }
@@ -272,11 +280,11 @@ const issueToken = async (send: Send, issue: IssueRequest, options: AdminTokenCo
         await handle.sync();
         await handle.close();
     } catch (error) {
-        await discardFile();
+        const leftover = await discardFile();
 
         return failure(
             logger,
-            `could not write the token to ${String(output)}: ${messageOf(error)}; ${await withdraw(send, issue.name, created.createdAt)}`,
+            `could not write the token to ${String(output)}: ${messageOf(error)}; ${await withdraw(send, issue.name, created.createdAt)}${leftover}`,
             EXIT_CODE.FAILURE,
         );
     }

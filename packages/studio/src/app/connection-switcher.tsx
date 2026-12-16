@@ -79,7 +79,7 @@ const ConnectionSwitcher = ({ controls, name }: { readonly controls: ConnectionC
                 {!controls.fixed &&
                     (adding ? (
                         <Suspense fallback={null}>
-                            <ConnectionForm add={controls.add} testId="dash-connection-add" />
+                            <ConnectionForm add={controls.add} defaultUrl={controls.defaultUrl} testId="dash-connection-add" />
                         </Suspense>
                     ) : (
                         <Button

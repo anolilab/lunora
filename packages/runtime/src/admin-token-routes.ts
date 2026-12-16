@@ -14,6 +14,7 @@ import { digestAdminTokenSecret, generateAdminToken, isValidAdminTokenName } fro
 import type { AdminTokenScope } from "../../../shared/admin-token-scope";
 import { ADMIN_TOKEN_SCOPES, isAdminTokenScope } from "../../../shared/admin-token-scope";
 import type { AdminRevocations } from "./admin-revocations";
+import { ADMIN_TOKEN_CACHE_TTL_MS } from "./admin-token-verifier";
 import { LunoraError } from "./errors";
 
 const ADMIN_TOKENS_PATH = "/_lunora/admin/tokens";
@@ -263,7 +264,9 @@ const buildAdminTokenRoutes = (deps: AdminTokenRouteDeps): Record<string, (reque
         }
 
         if (graceMs > 0) {
-            const { expiresAt } = (await deps.callStore(EXPIRE_ADMIN_TOKEN_OP, { createdAt: issued.createdAt, expiresAt: now() + graceMs, name })) as {
+            // Another isolate may have cached the token with its old expiry just before this, and honours that for one cache lifetime.
+            const expiresAtMost = now() + Math.max(graceMs, ADMIN_TOKEN_CACHE_TTL_MS);
+            const { expiresAt } = (await deps.callStore(EXPIRE_ADMIN_TOKEN_OP, { createdAt: issued.createdAt, expiresAt: expiresAtMost, name })) as {
                 expiresAt?: number;
             };
 

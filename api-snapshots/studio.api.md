@@ -1363,6 +1363,7 @@ interface Connection {
 interface ConnectionControls {
     readonly active: Connection | undefined;
     readonly add: (draft: ConnectionDraft) => ConnectionProblem | undefined;
+    readonly defaultUrl: string;
     readonly fixed: boolean;
     readonly forget: (connection: Connection) => void;
     readonly list: ReadonlyArray<Connection>;
@@ -3140,7 +3141,7 @@ const MESSAGE_IDS: readonly [
     "Another connection has this name. Enter a different one.",
     "Worker URL (optional)",
     "Enter a full https:// URL. http:// works only for localhost.",
-    "Leave empty to use this page's own server.",
+    "Leave empty to use {url}.",
     "Remember on this device",
     "Saves the token in this browser's storage. Otherwise it is gone when you close or reload the page.",
     "provided by this page",

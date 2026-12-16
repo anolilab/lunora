@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -439,6 +439,34 @@ describe("lunora admin-token --output", () => {
         expect(stuck.code).toBe(EXIT_CODE.FAILURE);
         expect(stuck.error).toContain("lunora admin-token revoke ci");
         expect(lines.join("\n")).not.toContain("secret");
+    });
+
+    it("still revokes the token when the file cannot be removed either, and names the file", async () => {
+        expect.assertions(2);
+
+        const server = tokenServer([]);
+        const { logger } = capturingLogger();
+        const result = await runAdminTokenCommand({
+            ...BASE,
+            cwd,
+            fetchImpl: server.fetchImpl,
+            logger,
+            name: "ci",
+            openFile: async (path, flags, mode) => {
+                const handle = await fullDisk(path, flags, mode);
+
+                // A directory in its place is what `rm` refuses to remove.
+                rmSync(String(path));
+                mkdirSync(String(path));
+
+                return handle;
+            },
+            output: "ci.token",
+            subcommand: "create",
+        });
+
+        expect(result.error).toMatch(/ENOSPC.*was revoked; .*ci\.token could not be removed/u);
+        expect(server.names()).toStrictEqual([]);
     });
 
     it("applies to create and rotate only", async () => {
