@@ -867,10 +867,12 @@ type HookSpawner = (descriptor: HookSpawnDescriptor) => Promise<{
 ```ts
 interface InferOptions {
     cache?: DiscoveryCache;
+    environment?: string;
     projectRoot: string;
     scanDirs?: ReadonlyArray<string>;
     schemaDir?: string;
     skipCompanion?: boolean;
+    target?: string;
 }
 ```
 
@@ -926,6 +928,7 @@ interface InferredBindings {
     usesPipelines: boolean;
     usesR2sql: boolean;
     usesRequestSecretTool: boolean;
+    usesResend: boolean;
     usesScheduler: boolean;
     usesStorage: boolean;
     usesWorkerLoader: boolean;
@@ -4525,6 +4528,7 @@ interface WorkerEnvScope {
     secrets?: {
         required?: unknown;
     } | null;
+    send_email?: unknown;
     vars?: Record<string, unknown> | null;
 }
 ```

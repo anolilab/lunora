@@ -810,7 +810,10 @@ is only required to keep a deployment. (Wrangler errors if you're already
 authenticated, so drop `--temporary` once you've signed in.)
 
 `--dry-run` runs the full pre-deploy pipeline (codegen, the schema-drift gate,
-`wrangler.jsonc` validation, and the wrangler bundle) without publishing.
+`wrangler.jsonc` validation, the required-secrets check, and the wrangler bundle)
+without publishing. The secrets check lists the target's secret names and fails when a
+required one is missing; it never prompts, generates or pushes. Without credentials, or
+before the first deploy, it warns that the secrets were not checked.
 
 A `lunora.config` that declares services deploys them first, then the app; pass
 `--skip-services` to deploy only the app. `--root <dir>` deploys a project other

@@ -37,6 +37,7 @@ const inferred = (services: ServiceBindingIR[] | undefined): InferredBindings =>
         usesNotifyFcmTokenSource: false,
         usesNotifyWebPush: false,
         usesRequestSecretTool: false,
+        usesResend: false,
         usesPaymentAutumn: false,
         usesPaymentCreem: false,
         usesPaymentDev: false,

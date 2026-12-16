@@ -35,7 +35,7 @@ const AUTH_SECRET_MENTION = /\bAUTH_SECRET\b/u;
 const AUTH_URL_MENTION = /\bAUTH_URL\b/u;
 
 /** A `\u` or `\x` escape, which a name can be spelled with in code and in a string; the raw-text checks above cannot see through it. */
-const ESCAPED_CHARACTER = /\\[ux]/u;
+const ESCAPED_CHARACTER: RegExp = /\\[ux]/u;
 
 /** Strips the wrappers that do not change a value: parentheses, `as`, `satisfies`, `!` and angle-bracket assertions. */
 const unwrap = (expression: ts.Expression): ts.Expression => {
@@ -1104,4 +1104,4 @@ const authEnvKeys = (scannedFiles: ReadonlySet<string>, usesAuth: boolean): Auth
 };
 
 export type { AuthEnvKeys };
-export { authEnvKeys };
+export { authEnvKeys, checkerOf, constInitializer, declarationOf, envReadName, ESCAPED_CHARACTER, isEnvRoot, memberKey, mentions, unwrap, wrapped };

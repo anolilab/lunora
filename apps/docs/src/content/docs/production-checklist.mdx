@@ -64,8 +64,9 @@ Cloudflare Worker secrets, set per environment. `wrangler deploy` never pushes
 - [ ] If you use Cloudflare Secrets Store bindings, functions read them with
       `ctx.secrets.get(name)`; confirm the store binding exists in the target
       environment.
-- [ ] CI deploys rely on the built-in guard: a non-interactive `lunora deploy`
-      **aborts** when a required secret is missing on the target worker.
+- [ ] CI deploys rely on the built-in guard: `lunora deploy` **aborts** when a
+      required secret is missing on the target worker, and so does
+      `lunora deploy --dry-run` when it has credentials to look.
 
 ## `LUNORA_ADMIN_TOKEN` and the admin plane
 

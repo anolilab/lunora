@@ -215,7 +215,13 @@ describe("schema-drift gate", () => {
                 "utf8",
             );
 
-            const result = await runDeployCommand({ cwd: workdir, dryRun: true, logger: silentLogger().logger, spawner: createRecordingSpawner().spawner });
+            const result = await runDeployCommand({
+                cwd: workdir,
+                dryRun: true,
+                logger: silentLogger().logger,
+                secretLister: () => Promise.resolve({ names: [], ok: false }),
+                spawner: createRecordingSpawner().spawner,
+            });
 
             expect(result.schemaDrift?.blocked).not.toBe(true);
             expect(result.code).toBe(0);

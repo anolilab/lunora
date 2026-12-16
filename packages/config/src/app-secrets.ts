@@ -72,12 +72,12 @@ const deployedWranglerPath = (projectRoot: string, wranglerPath: string): { path
     return { path: wranglerPath, resolved: false };
 };
 
-/** What the active wrangler scope declares: the `secrets.required` names (non-empty strings only) and the names of its `vars`. */
-const readWranglerScope = (projectRoot: string, environment: string | undefined, credentials: ReadonlySet<string>): { required: string[]; vars: string[] } => {
+/** The active scope of the config wrangler deploys; empty when there is none, or it cannot be read. */
+const readDeployedScope = (projectRoot: string, environment: string | undefined): ReturnType<typeof activeScope> => {
     const wranglerPath = findWranglerFile(projectRoot);
 
     if (wranglerPath === undefined) {
-        return { required: [], vars: [] };
+        return {};
     }
 
     const deployed = deployedWranglerPath(projectRoot, wranglerPath);
@@ -87,11 +87,24 @@ const readWranglerScope = (projectRoot: string, environment: string | undefined,
         ({ parsed } = readWranglerJsonc<LocalWorkerEnvOptions["config"]>(deployed.path));
     } catch {
         // A config that cannot be read is the validator's to report; the gate falls back to the package-derived keys.
-        return { required: [], vars: [] };
+        return {};
     }
 
     // A generated copy is already resolved for the one environment it was built for: its top level is that environment's scope.
-    const scope = activeScope(parsed, deployed.resolved ? undefined : environment);
+    return activeScope(parsed, deployed.resolved ? undefined : environment);
+};
+
+/** The names of the active scope's `send_email` bindings. */
+const readSendEmailBindings = (projectRoot: string, environment: string | undefined): ReadonlySet<string> => {
+    const { send_email: entries } = readDeployedScope(projectRoot, environment);
+    const names = Array.isArray(entries) ? entries.map((entry: { name?: unknown } | null) => entry?.name) : [];
+
+    return new Set(names.filter((name): name is string => typeof name === "string" && name !== ""));
+};
+
+/** What the active wrangler scope declares: the `secrets.required` names (non-empty strings only) and the names of its `vars`. */
+const readWranglerScope = (projectRoot: string, environment: string | undefined, credentials: ReadonlySet<string>): { required: string[]; vars: string[] } => {
+    const scope = readDeployedScope(projectRoot, environment);
     const { required } = scope.secrets ?? {};
 
     return {
@@ -145,4 +158,4 @@ const isUnfilledValue = (key: string, value: string, optional: ReadonlySet<strin
     isPlaceholderValue(value) && !(optional.has(key) && value.trim() === "");
 
 export type { AppSecretDeclarations };
-export { isUnfilledValue, readAppSecretDeclarations };
+export { isUnfilledValue, readAppSecretDeclarations, readSendEmailBindings };

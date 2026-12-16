@@ -63,7 +63,7 @@ interface EmittedBindingManifest extends BindingManifest {
  * gate agree on what a Worker needs. The environment is the one wrangler deploys: its `secrets.required` and `vars` are the ones read.
  */
 const requiredSecretNames = async (projectRoot: string, environment: string | undefined): Promise<string[]> => {
-    const { fromApp, fromPackages, suppliedByVars } = await resolveRequiredSecretKeys(projectRoot, undefined, environment, true);
+    const { fromApp, fromPackages, suppliedByVars } = await resolveRequiredSecretKeys(projectRoot, { environment, strict: true });
 
     return [...new Set([...fromPackages, ...fromApp])].filter((key) => !suppliedByVars.has(key)).toSorted((a, b) => a.localeCompare(b));
 };

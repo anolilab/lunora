@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -47,6 +47,20 @@ describe("celld secrets gate", () => {
         await expect(offerMissingSecrets(root, { logger }, true, resolveDeployDriver("celld"))).resolves.toStrictEqual({
             error: expect.stringMatching(/missing required secret\(s\) in the wrangler vars: .*LUNORA_ADMIN_TOKEN/u),
         });
+    });
+
+    // The values are written into the config at deploy time, so the config a pull request's dry run reads rightly lacks them.
+    it("names the missing key on a dry run without failing it", async () => {
+        expect.assertions(2);
+
+        writeBuildConfig({});
+
+        const warnings: string[] = [];
+
+        await expect(
+            offerMissingSecrets(root, { dryRun: true, logger: { ...logger, warn: (message) => warnings.push(message) } }, false, resolveDeployDriver("celld")),
+        ).resolves.toStrictEqual({});
+        expect(warnings.join("\n")).toMatch(/^dry run: missing required secret\(s\) in the wrangler vars: LUNORA_ADMIN_TOKEN/u);
     });
 
     // A real URL that happens to contain a placeholder word is a value: the token heuristic judges secret-shaped keys only.
@@ -320,7 +334,7 @@ describe("secrets gate and the app's own declarations", () => {
         const outcome = await gate(core);
 
         expect(outcome.error).toMatch(/missing required secret\(s\) on the deploy target: WEBHOOK_SECRET/u);
-        expect(outcome.error).toContain("wrangler secret put WEBHOOK_SECRET");
+        expect(outcome.error).toContain('`wrangler secret bulk < secrets.json`, where secrets.json is {"WEBHOOK_SECRET":"<value>"}');
     });
 
     it("passes once the target has it", async () => {
@@ -362,8 +376,8 @@ describe("secrets gate and the app's own declarations", () => {
 
         const outcome = await gate(core);
 
-        expect(outcome.error).toContain("`wrangler secret put PAYMENT_KEY`");
-        expect(outcome.error).toContain("for ENGINE_SECRET, run `lunora deploy` from a terminal to generate, push and record them");
+        expect(outcome.error).toContain("ENGINE_SECRET can be any random value");
+        expect(outcome.error).not.toMatch(/PAYMENT_KEY can be/u);
     });
 
     it("does not require an optional key that .dev.vars names", async () => {
@@ -398,5 +412,147 @@ describe("secrets gate and the app's own declarations", () => {
         writeFileSync(join(root, "lunora.config.ts"), "export default { env: { optional: ['AUTH_SECRET', 'AUTH_URL'] } };\n", "utf8");
 
         await expect(gate(names)).resolves.toStrictEqual({});
+    });
+
+    it("tells a pipeline the one command that sets every missing secret, and how to opt out, never to use a terminal", async () => {
+        expect.assertions(6);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ env: { staging: { secrets: { required: ["WEBHOOK_SECRET"] } } }, name: "app" }), "utf8");
+        writeFileSync(join(root, ".dev.vars"), `${["STRIPE_API_KEY", "sk_local_value"].join("=")}\n`, "utf8");
+
+        const { error } = await gate([], false, { env: "staging" });
+
+        expect(error).toContain(
+            `\`wrangler secret bulk --env staging < secrets.json\`, where secrets.json is ${JSON.stringify({ LUNORA_ADMIN_TOKEN: "<value>", WEBHOOK_SECRET: "<value>", STRIPE_API_KEY: "<value>" })}`,
+        );
+        expect(error).toContain("If the app does not read LUNORA_ADMIN_TOKEN, STRIPE_API_KEY, mark the key `# lunora:optional`");
+        expect(error).toContain("WEBHOOK_SECRET: required by `secrets.required`");
+        expect(error).toContain("`env.optional`");
+        expect(error).not.toContain("terminal");
+        expect(error).not.toContain("sk_local_value");
+    });
+
+    it("refuses an interactive deploy whose offer to generate a missing secret is declined", async () => {
+        expect.assertions(1);
+
+        await expect(gate([], true, { secretConfirm: () => Promise.resolve(false) })).resolves.toStrictEqual({
+            error: expect.stringContaining("missing required secret(s) on the deploy target: LUNORA_ADMIN_TOKEN"),
+        });
+    });
+
+    it("names the same missing secrets interactively as in a pipeline", async () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", secrets: { required: ["WEBHOOK_SECRET"] } }), "utf8");
+
+        const named = /missing required secret\(s\) on the deploy target: LUNORA_ADMIN_TOKEN, WEBHOOK_SECRET\./u;
+
+        await expect(gate([], true)).resolves.toStrictEqual({ error: expect.stringMatching(named) });
+        await expect(gate([], false)).resolves.toStrictEqual({ error: expect.stringMatching(named) });
+    });
+
+    it("does not ask for a Resend key when mail goes through the send_email binding of the --env being deployed", async () => {
+        expect.assertions(2);
+
+        mkdirSync(join(root, "lunora"), { recursive: true });
+        writeFileSync(
+            join(root, "lunora", "mail.ts"),
+            'import { createMailerFromEnv } from "@lunora/mail";\nexport const mailer = (env) => createMailerFromEnv(env, env.SEND_EMAIL ? { cloudflareSend: () => {} } : {});\n',
+            "utf8",
+        );
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ env: { production: { send_email: [{ name: "SEND_EMAIL" }] } }, name: "app" }), "utf8");
+
+        await expect(gate(core, false, { env: "production" })).resolves.toStrictEqual({});
+        await expect(gate(core)).resolves.toStrictEqual({ error: expect.stringContaining("RESEND_API_KEY") });
+    });
+
+    describe("on a dry run", () => {
+        /** A dry run that records what it said and fails the test if it asks or spawns. */
+        const dryGate = async (interactive: boolean, extra: Record<string, unknown> = {}) => {
+            const said: string[] = [];
+            const acted: string[] = [];
+            const record = (message: string): void => {
+                said.push(message);
+            };
+            const outcome = await gate([], interactive, {
+                dryRun: true,
+                logger: { error: record, info: record, success: record, warn: record },
+                secretConfirm: () => {
+                    acted.push("confirm");
+
+                    return Promise.resolve(true);
+                },
+                spawner: () => {
+                    acted.push("spawn");
+
+                    return Promise.resolve({ code: 0 });
+                },
+                ...extra,
+            });
+
+            return { acted, outcome, said: said.join("\n") };
+        };
+
+        it("fails where a pipeline deploy would, naming the missing secrets", async () => {
+            expect.assertions(2);
+
+            const { acted, outcome } = await dryGate(false);
+
+            expect(outcome.error).toContain("missing required secret(s) on the deploy target: LUNORA_ADMIN_TOKEN");
+            expect(acted).toStrictEqual([]);
+        });
+
+        it("warns from a terminal about a secret a deploy would offer to generate, without asking or pushing", async () => {
+            expect.assertions(4);
+
+            const { acted, outcome, said } = await dryGate(true);
+
+            expect(outcome).toStrictEqual({});
+            expect(said).toContain("not set on the target: LUNORA_ADMIN_TOKEN");
+            expect(acted).toStrictEqual([]);
+            expect(existsSync(join(root, ".dev.vars"))).toBe(false);
+        });
+
+        it("says when every required secret is set", async () => {
+            expect.assertions(2);
+
+            const { outcome, said } = await dryGate(false, { secretLister: () => Promise.resolve({ names: core, ok: true }) });
+
+            expect(outcome).toStrictEqual({});
+            expect(said).toContain("every required secret is set");
+        });
+
+        it.each([
+            ["the listing fails", () => Promise.resolve({ error: "\n\u001B[31m✘ [ERROR] Not logged in.\u001B[0m\n\nmore\n", names: [], ok: false })],
+            ["the listing throws", () => Promise.reject(new Error("✘ [ERROR] Not logged in."))],
+        ])("says the secrets were not checked, and why, when %s", async (_label, secretLister) => {
+            expect.assertions(2);
+
+            const { outcome, said } = await dryGate(false, { secretLister });
+
+            expect(outcome).toStrictEqual({});
+            expect(said).toBe("dry run: required secrets not checked, the target's secrets could not be listed: ✘ [ERROR] Not logged in.");
+        });
+
+        it.each([
+            ["a temporary deploy, whose account does not exist yet", { temporary: true }, "not checked"],
+            ["`lunora build`, whose artifact has no target yet", { commandName: "build" }, ""],
+        ])("lists no secrets for %s", async (_label, extra, expected) => {
+            expect.assertions(3);
+
+            let listed = 0;
+            const { outcome, said } = await dryGate(false, {
+                ...extra,
+                secretLister: () => {
+                    listed += 1;
+
+                    return Promise.resolve({ names: [], ok: true });
+                },
+            });
+
+            expect(outcome).toStrictEqual({});
+            expect(listed).toBe(0);
+            expect(said).toContain(expected);
+        });
     });
 });

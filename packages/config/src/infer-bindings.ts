@@ -30,12 +30,14 @@ import {
     CAPABILITY_PROBES,
     COMPANION_BINDING,
     createTargetScope,
+    DEFAULT_TARGET,
     discoverHttpRoutes,
     discoverNotifyChannels,
     foldCapabilitySignals,
     mayReadCapabilityContext,
     NOTIFY_FILENAME,
     readBoundServiceBindings,
+    readProjectTarget,
     sourceCapabilitySignals,
 } from "@lunora/codegen";
 // `worker-entry.ts` lexes the entry's exports; the lexer's wasm must be initialised first.
@@ -47,8 +49,10 @@ import { AUTHORIZATION_SERVER_PREFIX, DEFAULT_AUTH_BASE_PATH, PROTECTED_RESOURCE
 import { withoutComments } from "../../../shared/code-only";
 import type { AgentIR } from "./agent-info";
 import { discoverAgentInfo } from "./agent-info";
+import { readSendEmailBindings } from "./app-secrets";
 import type { AuthEnvKeys } from "./auth-env-keys";
 import { authEnvKeys } from "./auth-env-keys";
+import { mailDeliveryBindings, usesAdapter } from "./configured-secret-sources";
 import type { ContainerIR } from "./container-info";
 import { discoverContainerInfo } from "./container-info";
 import { escapeRegExp } from "./dev-variables-format";
@@ -218,6 +222,11 @@ const SECRET_SOURCE_FLAGS = [
     ["usesRequestSecretTool", "@lunora/agent:requestSecretTool"],
 ] as const;
 
+/** The payment flags: each reports one adapter, whose secrets are needed only by an app that builds a provider with it. */
+const PAYMENT_ADAPTERS = CONFIG_ONLY_SOURCES.filter((row): row is Extract<(typeof CONFIG_ONLY_SOURCES)[number], readonly [`usesPayment${string}`, string]> =>
+    row[0].startsWith("usesPayment"),
+);
+
 /** The packages whose sandbox tools (`browserTool`, `jsCodeTool`) provision `BROWSER` / `LOADER` when imported under `lunora/`. */
 const SANDBOX_PACKAGES = ["@lunora/agent", "@lunora/agent/sandbox"] as const;
 
@@ -372,7 +381,7 @@ interface InferredBindings {
     usesImages: boolean;
     /** `@lunora/bindings/kv` is imported or `ctx.kv` read (reconcile writes `{ binding: "KV" }` without an id and wrangler creates the namespace on deploy, unless the schema pins a jurisdiction). */
     usesKv: boolean;
-    /** `@lunora/mail` is imported (Resend API key must be set in `.dev.vars`; no binding). No `ctx.mail` helper exists, so only the import counts. */
+    /** `@lunora/mail` is imported (no binding is written for it; see {@link InferredBindings.usesResend} for its key). No `ctx.mail` helper exists, so only the import counts. */
     usesMail: boolean;
     /** `@lunora/notify` is imported or `ctx.notify` read (no binding; channel secrets ride the `usesNotifyFcm*` / `usesNotifyWebPush` flags). */
     usesNotify: boolean;
@@ -382,19 +391,19 @@ interface InferredBindings {
     usesNotifyFcmTokenSource: boolean;
     /** `lunora/notify.ts` configures the `webPush` channel → the `VAPID_*` secrets in `.dev.vars`. */
     usesNotifyWebPush: boolean;
-    /** `@lunora/payment/autumn` is imported → the Autumn secrets in `.dev.vars` (no binding). */
+    /** `@lunora/payment/autumn` is imported and used → the Autumn secrets in `.dev.vars` (no binding). */
     usesPaymentAutumn: boolean;
-    /** `@lunora/payment/creem` is imported → the Creem secrets in `.dev.vars` (no binding). */
+    /** `@lunora/payment/creem` is imported and used → the Creem secrets in `.dev.vars` (no binding). */
     usesPaymentCreem: boolean;
-    /** `@lunora/payment/dev` is imported → the dev provider's webhook secret in `.dev.vars` (no binding). */
+    /** `@lunora/payment/dev` is imported and used → the dev provider's webhook secret in `.dev.vars` (no binding). */
     usesPaymentDev: boolean;
-    /** `@lunora/payment/dodopayments` is imported → the Dodo Payments secrets in `.dev.vars` (no binding). */
+    /** `@lunora/payment/dodopayments` is imported and used → the Dodo Payments secrets in `.dev.vars` (no binding). */
     usesPaymentDodopayments: boolean;
-    /** `@lunora/payment/polar` is imported → the Polar secrets in `.dev.vars` (no binding). */
+    /** `@lunora/payment/polar` is imported and used → the Polar secrets in `.dev.vars` (no binding). */
     usesPaymentPolar: boolean;
     /** `@lunora/payment` is imported or `ctx.payments` read (provider secrets must be set in `.dev.vars`; no binding). */
     usesPayments: boolean;
-    /** `@lunora/payment/stripe` is imported → the Stripe secrets in `.dev.vars` (no binding). */
+    /** `@lunora/payment/stripe` is imported and used → the Stripe secrets in `.dev.vars` (no binding). */
     usesPaymentStripe: boolean;
     /** `@lunora/bindings/pipelines` is value-imported or `ctx.pipelines` read (binding needs an un-mintable remote pipeline name; hint-only). */
     usesPipelines: boolean;
@@ -402,6 +411,12 @@ interface InferredBindings {
     usesR2sql: boolean;
     /** `lunora/` value-imports `requestSecretTool` from `@lunora/agent` → the `LUNORA_SECRET_VALUE_KEY` secret in `.dev.vars` (no binding). Read off the same rule codegen gates on. */
     usesRequestSecretTool: boolean;
+
+    /**
+     * A mailer may deliver through Resend → `RESEND_API_KEY`. False when no mail is sent, and when every mailer the code builds hands
+     * mail to a `send_email` binding the active wrangler scope has.
+     */
+    usesResend: boolean;
     /** `@lunora/scheduler` is imported or `ctx.scheduler` read. */
     usesScheduler: boolean;
     /** `@lunora/storage` is imported or `ctx.storage` read under `lunora/` (R2 bucket binding name is user-defined). */
@@ -492,10 +507,10 @@ const discoverWorkerRoutes = (projectRoot: string, schemaDirectory: string, uses
  * the two not driven by a package import, so they are added explicitly. A `Pick`
  * of {@link InferredBindings}, so a flag the result does not declare fails to compile.
  */
-type Capabilities = Pick<InferredBindings, CapabilityFlag | "needsD1" | "usesEventLogClient" | "usesRequestSecretTool" | "usesWorkerLoader">;
+type Capabilities = Pick<InferredBindings, CapabilityFlag | "needsD1" | "usesEventLogClient" | "usesRequestSecretTool" | "usesResend" | "usesWorkerLoader">;
 
 /** A capability scan and every file it read, so a later walk from the worker entry leaves those files alone. */
-type CapabilityScan = Capabilities & { scannedFiles: ReadonlySet<string> };
+type CapabilityScan = Omit<Capabilities, "usesResend"> & { scannedFiles: ReadonlySet<string> };
 
 /** A relative module specifier in an import or re-export: `from "./x"`, `from "../y"`. */
 const RELATIVE_IMPORT_PATTERN = /\bfrom\s+["']\.{1,2}\//u;
@@ -530,6 +545,8 @@ const collectSourceFiles = (directory: string, accumulator: string[]): void => {
 interface InferOptions {
     /** Memoises the source scans, so one CLI invocation parses the project once. */
     cache?: DiscoveryCache;
+    /** The wrangler environment whose `send_email` bindings decide whether mail needs Resend. Defaults to the top level. */
+    environment?: string;
     projectRoot: string;
     /** Directories (relative to root) to scan. Defaults to `lunora` + `src`. */
     scanDirs?: ReadonlyArray<string>;
@@ -537,6 +554,8 @@ interface InferOptions {
     schemaDir?: string;
     /** Leave the `studio.companion` Worker out of the inferred services, for a run that does not deploy it. */
     skipCompanion?: boolean;
+    /** The deploy target of the run, when a flag overrides the one `lunora.config.*` names. */
+    target?: string;
 }
 
 /** The service bindings to reconcile; `skipCompanion` drops the companion for a run that does not deploy it. */
@@ -757,7 +776,7 @@ const describeCapabilitySignals = (capabilities: Capabilities, exported: Readonl
         ],
         [capabilities.usesScheduler && !exported.has("SchedulerDO"), `hint: ${usageOf("scheduler")}, but no SchedulerDO is exported by the worker entry`],
         [capabilities.usesStorage, `hint: ${usageOf("storage")}; add an r2_buckets binding (bucket binding names are user-defined)`],
-        [capabilities.usesMail, `hint: ${usageOf("mail")}; set RESEND_API_KEY in .dev.vars (obtain at https://resend.com/api-keys)`],
+        [capabilities.usesResend, `hint: ${usageOf("mail")}; set RESEND_API_KEY in .dev.vars (obtain at https://resend.com/api-keys)`],
         [capabilities.usesPayments, `hint: ${usageOf("payments")}; set the provider secrets in .dev.vars — ${PAYMENT_PROVIDER_SECRETS}`],
         // Self-describing bindings: the binding name is the whole config (no remote
         // id to mint), so reconcile auto-writes them like the DO/D1 bindings.
@@ -840,14 +859,13 @@ const hostsShardRegistry = (durableObjects: ReadonlyArray<DurableObjectSpec>, ge
     (isMergedProject(generatedDirectory) && existsSync(join(generatedDirectory, "shardRegistry.ts")));
 
 /**
- * Whether the worker entry constructs `EventLogDOClient`, in its own file or in a module it reaches through local imports. The entry can
- * sit outside the scanned directories (a root-level `worker.ts`), and so can the modules it imports, while construction needs the secret
- * wherever it is. A module `scanCapabilities` already read is a leaf: its constructions were counted there, and it is not parsed twice.
- * Generated modules are leaves too, since codegen never emits a client construction. Imports are read from the TypeScript parse of each
- * module, and a file only reaches the ts-morph parse when its text names the client or a capability package.
+ * The worker entry and the modules it reaches through local imports that {@link scanCapabilities} did not read. The entry can sit outside
+ * the scanned directories (a root-level `worker.ts`), and so can the modules it imports, and code there needs its secrets all the same. A
+ * scanned module is a leaf. Generated modules are leaves too, since codegen writes neither a client construction nor a mailer. Imports are
+ * read from the TypeScript parse of each module. Lazy, so a caller that has its answer reads no further.
  */
-const entryConstructsEventLogClient = (entryPath: string, scannedFiles: ReadonlySet<string>, generatedRoot: string): boolean => {
-    const project = new Project({ compilerOptions: { allowJs: true }, skipAddingFilesFromTsConfig: true });
+// eslint-disable-next-line func-style -- a generator has no arrow form
+function* entryModules(entryPath: string, scannedFiles: ReadonlySet<string>, generatedRoot: string): Generator<{ code: string; file: string }> {
     const pending = [entryPath];
     const visited = new Set<string>();
 
@@ -859,14 +877,8 @@ const entryConstructsEventLogClient = (entryPath: string, scannedFiles: Readonly
         visited.add(file);
 
         const source = parseModule(file);
-        const code = source.text;
 
-        if (
-            (CAPABILITY_PACKAGE_PATTERN.test(code) || code.includes(EVENT_LOG_CLIENT)) &&
-            constructsEventLogClient(project.createSourceFile(file, code, { overwrite: true }))
-        ) {
-            return true;
-        }
+        yield { code: source.text, file };
 
         for (const specifier of runtimeSpecifiersOf(source)) {
             const target = resolveBarrel(file, specifier);
@@ -876,8 +888,45 @@ const entryConstructsEventLogClient = (entryPath: string, scannedFiles: Readonly
             }
         }
     }
+}
+
+/**
+ * Whether the worker entry constructs `EventLogDOClient`, in its own file or in a module {@link entryModules} reaches: construction needs
+ * the secret wherever it is. A file only reaches the ts-morph parse when its text names the client or a capability package.
+ */
+const entryConstructsEventLogClient = (modules: Iterable<{ code: string; file: string }>): boolean => {
+    const project = new Project({ compilerOptions: { allowJs: true }, skipAddingFilesFromTsConfig: true });
+
+    for (const { code, file } of modules) {
+        if (
+            (CAPABILITY_PACKAGE_PATTERN.test(code) || code.includes(EVENT_LOG_CLIENT)) &&
+            constructsEventLogClient(project.createSourceFile(file, code, { overwrite: true }))
+        ) {
+            return true;
+        }
+    }
 
     return false;
+};
+
+/** The flags an import alone sets too widely, narrowed to what the code and the wrangler config of this run select. */
+const configuredSecretFlags = (
+    scanned: Omit<CapabilityScan, "scannedFiles">,
+    files: ReadonlySet<string>,
+    options: InferOptions,
+): Pick<Capabilities, "usesResend" | (typeof PAYMENT_ADAPTERS)[number][0]> => {
+    // Only Cloudflare has `send_email` bindings: on any other host a mailer falls back to Resend whatever the config lists.
+    const onCloudflare = (options.target ?? readProjectTarget(options.projectRoot) ?? DEFAULT_TARGET) === "cloudflare";
+    const configured = scanned.usesMail && onCloudflare ? readSendEmailBindings(options.projectRoot, options.environment) : new Set<string>();
+    const needed = configured.size > 0 ? mailDeliveryBindings(files) : undefined;
+
+    return {
+        ...(Object.fromEntries(PAYMENT_ADAPTERS.map(([flag, source]) => [flag, scanned[flag] && usesAdapter(files, source)])) as Pick<
+            Capabilities,
+            (typeof PAYMENT_ADAPTERS)[number][0]
+        >),
+        usesResend: scanned.usesMail && !(needed !== undefined && [...needed].every((name) => configured.has(name))),
+    };
 };
 
 /**
@@ -958,10 +1007,19 @@ const inferBindings = (options: InferOptions): InferredBindings => {
     const discoveredSchema = schemaFacts(options.projectRoot, schemaDirectory, options.cache);
     const schema: SchemaFacts = { ...discoveredSchema, needsD1: scannedCapabilities.needsD1 || discoveredSchema.needsD1 };
     const { agents, containers, workflows } = detectGeneratedClassExports(options.projectRoot, schemaDirectory, entry, options.cache);
-    // An agent calls Workers AI through `env.AI` (a `@cf/...` model, voice, memory
-    // extraction) without the app importing `@lunora/ai` or reading `ctx.ai`, so a
-    // declared agent needs the binding on its own.
-    const capabilities = { ...scannedCapabilities, usesAi: scannedCapabilities.usesAi || agents.length > 0 };
+    const generatedRoot = join(options.projectRoot, schemaDirectory, GENERATED_DIRECTORY);
+    const outsideScan = (): Iterable<{ code: string; file: string }> =>
+        entry.composed || entry.path === undefined ? [] : entryModules(entry.path, scannedFiles, generatedRoot);
+    const namesSecretSource = scannedCapabilities.usesMail || PAYMENT_ADAPTERS.some(([flag]) => scannedCapabilities[flag]);
+    const secretFiles = namesSecretSource ? new Set([...scannedFiles, ...Array.from(outsideScan(), ({ file }) => file)]) : scannedFiles;
+    const capabilities = {
+        ...scannedCapabilities,
+        ...configuredSecretFlags(scannedCapabilities, secretFiles, options),
+        // An agent calls Workers AI through `env.AI` (a `@cf/...` model, voice, memory
+        // extraction) without the app importing `@lunora/ai` or reading `ctx.ai`, so a
+        // declared agent needs the binding on its own.
+        usesAi: scannedCapabilities.usesAi || agents.length > 0,
+    };
     // Queues need no worker-entry export (their `queue()` handler rides
     // `createWorker`), so the discovered list is reconcilable as-is.
     const queues = [...discoverQueueInfo(options.projectRoot, schemaDirectory).queues];
@@ -972,10 +1030,9 @@ const inferBindings = (options: InferOptions): InferredBindings => {
     const notifyIr = discoverIr(options.projectRoot, schemaDirectory, NOTIFY_FILENAME, discoverNotifyChannels);
     const flagshipBinding = flags?.provider === "flagship" && flags.mode === "binding" ? flags.bindingName : undefined;
 
-    const generatedRoot = join(options.projectRoot, schemaDirectory, GENERATED_DIRECTORY);
     const hostsRegistry = hostsShardRegistry(durableObjects, generatedRoot);
     const hostsLog = hostsEventLog(entry);
-    const entryUsesClient = !entry.composed && entry.path !== undefined && entryConstructsEventLogClient(entry.path, scannedFiles, generatedRoot);
+    const entryUsesClient = entryConstructsEventLogClient(outsideScan());
 
     const signals = describeSignals(durableObjects, schema, capabilities, containers, workflows, agents);
 
@@ -1049,13 +1106,14 @@ const inferBindings = (options: InferOptions): InferredBindings => {
  *
  * This is the canonical bridge between binding inference and the
  * `.dev.vars.example` scaffolding in `scaffold-dev-variables.ts`. The result is
- * {@link FLAG_PACKAGES}' sources whose flag is `true` in `bindings` — in
+ * {@link FLAG_PACKAGES}' sources whose flag is `true` in `bindings` (for mail, `usesResend`) — in
  * flag-name order — followed by the configured `@lunora/notify` channels
  * ({@link SECRET_SOURCE_FLAGS}), keeping only sources that carry secrets.
  */
 const secretSourcesFromBindings = (bindings: InferredBindings): string[] => [
     ...[...FLAG_PACKAGES, ...SECRET_SOURCE_FLAGS]
-        .filter(([flag, source]) => bindings[flag] && PACKAGE_SECRETS_REGISTRY[source] !== undefined)
+        // `@lunora/mail`'s one secret is Resend's key, which a mailer on a `send_email` binding never reads.
+        .filter(([flag, source]) => bindings[flag === "usesMail" ? "usesResend" : flag] && PACKAGE_SECRETS_REGISTRY[source] !== undefined)
         .map(([, source]) => source),
     ...(bindings.authEnvKeys?.secret === undefined ? [] : [renameSource("@lunora/auth", "AUTH_SECRET", bindings.authEnvKeys.secret)]),
     ...(bindings.authEnvKeys?.url === undefined ? [] : [renameSource("@lunora/auth", "AUTH_URL", bindings.authEnvKeys.url)]),

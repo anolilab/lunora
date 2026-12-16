@@ -284,11 +284,20 @@ straight in: `lunora env generate AUTH_SECRET | cut -d= -f2- | wrangler secret p
 `wrangler deploy` never pushes `.dev.vars` values, so `lunora deploy` checks the
 target worker's secrets first:
 
-- **Interactively**, it offers to generate + push any missing _generatable_
-  secret before shipping, and flags provider keys for you to set by hand.
-- **Non-interactively (CI)**, a missing required secret **aborts the deploy**:
-  better a failed pipeline than a worker that crashes on a missing secret. Set
-  the secrets (the error lists them) and re-deploy.
+- A missing required secret **aborts the deploy**, from a terminal and in CI alike:
+  better a failed deploy than a worker that crashes on a missing secret. The error
+  lists the names and how to set them, in CI as one
+  `wrangler secret bulk --env <name> < secrets.json`.
+- From a terminal, when every missing secret is a _generatable_ one, it first offers to
+  generate + push them. Declining aborts too.
+- A key the app does not read is not required once you
+  [mark it optional](/docs/concepts/environment-variables#declaring-your-apps-own-secrets).
+
+`lunora deploy --dry-run` makes the same check without asking, generating or pushing
+anything. It exits non-zero when the real deploy would stop, so a pull request's check
+catches the missing secret. Without credentials, or before the first deploy, it warns
+that the secrets were not checked, and why, and passes. On celld, where the values reach
+`vars` at deploy time, it only warns. `lunora build` does not run the check.
 
 The check is best-effort: a brand-new worker (nothing deployed yet) or an
 unauthenticated wrangler can't be queried, so the deploy proceeds. Lunora never
