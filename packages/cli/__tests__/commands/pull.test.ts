@@ -365,8 +365,8 @@ export default defineSchema({
             new Set(["Bearer local-token"]),
         );
         expect(workers.ids(LOCAL, "users")).toStrictEqual(["u1", "u3"]);
-        // `replace` touches only the tables the snapshot carries.
-        expect(workers.ids(LOCAL, "posts")).toStrictEqual(["p1"]);
+        // A pulled table the snapshot has no rows of is emptied, so it matches the source too.
+        expect(workers.ids(LOCAL, "posts")).toStrictEqual([]);
         expect(workers.ids(DEPLOYED, "users")).toStrictEqual(["u1", "u3"]);
         expect(readPulledSnapshots(cwd)).toStrictEqual([{ from: "staging", pulledAt: expect.any(String), rows: 2, source: DEPLOYED }]);
     });
@@ -791,7 +791,10 @@ export default defineSchema({
         const { logger } = capture();
         const result = await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, format: "json", from: "production", logger });
 
-        expect(result.data?.plan).toMatchObject([{ add: 1, delete: 1, matched: 1, table: "users" }]);
+        expect(result.data?.plan).toMatchObject([
+            { add: 0, delete: 1, matched: 0, table: "posts" },
+            { add: 1, delete: 1, matched: 1, table: "users" },
+        ]);
     });
 
     it("the dev banner names the snapshot without claiming where this session writes", () => {
@@ -853,8 +856,8 @@ export default defineSchema({
         const result = await runPullCommand({ cwd, fetchImpl: failing, from: "production", logger, yes: true });
 
         expect(result.code).not.toBe(0);
-        // Production has no `posts` rows, so the import never wrote that table.
-        expect(describePulledSnapshots(readPulledSnapshots(cwd))).toMatch(/production .*\(incomplete: a pull stopped part-way through users\)$/u);
+        // Production has no `posts` rows, but the replace empties that table too.
+        expect(describePulledSnapshots(readPulledSnapshots(cwd))).toMatch(/production .*\(incomplete: a pull stopped part-way through users, posts\)$/u);
     });
 
     it("keeps a table an earlier pull left incomplete marked until a pull from that source replaces it", async () => {
@@ -896,20 +899,19 @@ export default defineSchema({
         expect(describePulledSnapshots(readPulledSnapshots(cwd))).not.toMatch(/incomplete/u);
     });
 
-    it("keeps a table marked incomplete when the source has no rows of it, since the replace left it untouched", async () => {
-        expect.assertions(3);
+    it("empties a requested table the source has no rows of, and clears its incomplete mark", async () => {
+        expect.assertions(2);
 
         link(cwd, { workerUrl: DEPLOYED });
         writePulledSnapshot(cwd, { from: "production", incomplete: ["posts"], pulledAt: "2026-01-01T00:00:00.000Z", rows: 2, source: DEPLOYED });
 
         const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
-        const { lines, logger } = capture();
+        const { logger } = capture();
 
         await runPullCommand({ cwd, fetchImpl: workers.fetchImpl, from: "production", logger, tables: "users,posts", yes: true });
 
-        expect(workers.ids(LOCAL, "posts")).toStrictEqual(["p1"]);
-        expect(describePulledSnapshots(readPulledSnapshots(cwd))).toMatch(/\(incomplete: a pull stopped part-way through posts\)$/u);
-        expect(lines.join("\n")).toMatch(/production has no rows in posts, so their local rows were left as they were/u);
+        expect(workers.ids(LOCAL, "posts")).toStrictEqual([]);
+        expect(describePulledSnapshots(readPulledSnapshots(cwd))).not.toMatch(/incomplete/u);
     });
 
     it("keeps a table another pull from the same source marked while this one ran", async () => {

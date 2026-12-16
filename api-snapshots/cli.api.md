@@ -363,6 +363,7 @@ interface ImportCommandOptions {
     mode?: ImportMode;
     onWriteStart?: (tables: string[]) => void;
     prod?: boolean;
+    replaceTables?: ReadonlyArray<string>;
     scan?: boolean;
     storageDir?: string;
     table?: string;

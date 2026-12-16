@@ -376,15 +376,6 @@ const exportSnapshot = async (
     return { rows: exported.rows };
 };
 
-/** Name the requested tables the replace left alone because the snapshot had no rows of them. */
-const reportUnwritten = (logger: Logger, from: string, pulled: ReadonlyArray<string>, written: ReadonlyArray<string>): void => {
-    const unwritten = pulled.filter((table) => !written.includes(table));
-
-    if (unwritten.length > 0) {
-        logger.info(`pull: ${from} has no rows in ${unwritten.join(", ")}, so their local rows were left as they were`);
-    }
-};
-
 /** Why a flag's value cannot be used, or `undefined` when every one can. */
 const unusableFlag = (options: PullCommandOptions): string | undefined => {
     // A flag given without its value arrives as `null`; read as absent, `--url` would fall back to another worker.
@@ -430,11 +421,6 @@ const copySnapshot = async (
         logger.info(`pull: replacing the local rows of the pulled tables at ${target} with the ${from} snapshot`);
 
         const record = { from, pulledAt: new Date().toISOString(), rows: exported.rows, source: source.baseUrl };
-        const pulled = tables
-            .split(",")
-            .map((table) => table.trim())
-            .filter((table) => table !== "");
-        // The tables the import writes: the replace leaves a requested table the snapshot has no rows of as it was.
         let written: string[] = [];
 
         const imported = await runImportCommand({
@@ -446,6 +432,11 @@ const copySnapshot = async (
             format: options.format,
             logger,
             mode: "replace",
+            // A requested table the source holds no rows of is emptied too, so the local table matches it.
+            replaceTables: tables
+                .split(",")
+                .map((table) => table.trim())
+                .filter((table) => table !== ""),
             // Batches land one by one, so a failed or interrupted import can leave part of the snapshot behind.
             // The record is read again at each write, not once up front: another pull from this source may have marked
             // tables while this one planned and asked.
@@ -473,8 +464,6 @@ const copySnapshot = async (
         };
 
         if (options.dryRun !== true) {
-            reportUnwritten(logger, from, pulled, written);
-
             // Only the tables this pull wrote are repaired by it; any other an earlier pull left incomplete stays marked.
             writePulledSnapshot(cwd, { ...record, incomplete: unrepairedTables(cwd, source.baseUrl, written) });
             logger.success(`pull: the pulled tables now hold a snapshot of ${from} (${String(exported.rows)} rows)`);
