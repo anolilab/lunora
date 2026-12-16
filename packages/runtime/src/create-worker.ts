@@ -76,7 +76,7 @@ import type { FunctionArgumentDescriptor } from "./describe-args";
 import { LunoraError, toErrorResponse } from "./errors";
 import type { AuthDataPort } from "./export-sections";
 import { exportSectionRows } from "./export-sections";
-import { prepareExportRows } from "./export-stream";
+import { exportReadsTable, prepareExportRows } from "./export-stream";
 import type { ExportCursorStore, ExportSink } from "./export-tap";
 import type { HealthProbe } from "./health-routes";
 import { buildHealthRoutes, d1Probe, durableObjectProbe, presenceProbe } from "./health-routes";
@@ -4762,6 +4762,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         assertAdmin: assertAdminAuthorized,
         assertRootAdmin,
         exportCursorStore: options.exportCursorStore,
+        exportReadsTable: (table) => exportReadsTable(options, table),
         exportSinks: options.exportSinks,
         defaultShardKey: defaultShard,
         // Codegen supplies the schema's table list, so "every table" is a real list

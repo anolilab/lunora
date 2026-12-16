@@ -127,6 +127,8 @@ interface DataMovementAdminRouteDeps {
     defaultShardKey: string;
     /** Durable per-shard cursor store backing the continuous export tap; absent → the tap route reports not-configured. */
     exportCursorStore?: ExportCursorStore;
+    /** Whether an export can read the table's rows at all (a `.global()` table needs the worker's `exportGlobals`). */
+    exportReadsTable: (table: string) => boolean;
     /** The format header and the non-table section records (auth, KV, storage); neither when no requested section is configured. */
     exportSectionRows: (sections: ReadonlyArray<ExportSection>) => { header: ExportRow | undefined; rows: AsyncIterable<ExportRow> };
     /** Named export sinks (webhook / R2 / custom) the tap can drain to; absent / empty → the tap route reports not-configured. */
@@ -196,6 +198,7 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         applyGlobals,
         defaultShardKey,
         exportCursorStore,
+        exportReadsTable,
         exportSectionRows,
         exportSinks,
         importSession,
@@ -245,9 +248,10 @@ const buildDataMovementAdminRoutes = (deps: DataMovementAdminRouteDeps): Record<
         // worker memory scales with the total shard-local row count — the
         // streaming only keeps the *response* from being buffered.
         const tableRows = await prepareExportRows(forwardedHeaders, body.tables);
-        // A named table outside the schema is skipped, not refused; the frame says which ones were covered.
+        // A named table outside the schema is skipped, not refused; the frame says which ones were covered. A table
+        // the export cannot read is not covered either, so a reader never takes its missing rows for an empty table.
         const known = knownTables();
-        const covered = known.length === 0 ? undefined : (body.tables ?? known).filter((table) => known.includes(table));
+        const covered = known.length === 0 ? undefined : (body.tables ?? known).filter((table) => known.includes(table) && exportReadsTable(table));
         const sections = exportSectionRows(requestedSections);
         const rows = (async function* ordered(): AsyncGenerator<ExportRow> {
             // The header, when any section is present, is the file's first line.
