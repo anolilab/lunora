@@ -268,9 +268,11 @@ can list every id in an index:
 
 ```bash
 npx wrangler vectorize list-vectors docs-body --count=1000
-npx wrangler vectorize list-vectors docs-body --count=1000 --cursor="<cursor from the last page>"
-npx wrangler vectorize get-vectors docs-body --ids <id> <id>
-npx wrangler vectorize delete-vectors docs-body --ids <id> <id>
+# The next page: the cursor is in the output of the last one.
+npx wrangler vectorize list-vectors docs-body --count=1000 --cursor="$CURSOR"
+# Ids from the listing.
+npx wrangler vectorize get-vectors docs-body --ids "Kf3vR9xQ2mLp:doc-41" "Kf3vR9xQ2mLp:doc-42"
+npx wrangler vectorize delete-vectors docs-body --ids "Kf3vR9xQ2mLp:doc-41" "Kf3vR9xQ2mLp:doc-42"
 ```
 
 The listing covers the whole index, every shard's namespace included, and returns
