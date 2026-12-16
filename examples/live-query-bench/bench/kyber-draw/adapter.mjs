@@ -169,14 +169,17 @@ function apply(clientId, type, data) {
     pen.dirty = true;
 }
 
+/** Applies one posted batch. Returns false when the body is not a batch this adapter takes. */
 function ingest(body) {
-    if (!body || typeof body.clientId !== "string" || body.clientId.length === 0 || body.clientId.length > 64) {
-        return;
+    if (!body || typeof body !== "object" || typeof body.clientId !== "string" || body.clientId.length === 0 || body.clientId.length > 64) {
+        return false;
     }
 
     for (const ev of Array.isArray(body.events) ? body.events.slice(0, 256) : []) {
         apply(body.clientId, String(ev?.type), ev?.data ?? {});
     }
+
+    return true;
 }
 
 /** Writes every pen that changed since the last flush, in one commit per 64 visitors. */
@@ -283,11 +286,28 @@ function onRows(rows) {
     broadcast({ kind: "cursors", now, cursors });
 }
 
+/** Largest POST body the adapter reads. A flush is a few hundred bytes; anything larger is refused unread. */
+const MAX_BODY_BYTES = 64 * 1024;
+
+class BodyTooLarge extends Error {}
+
 function readBody(req) {
     return new Promise((resolve, reject) => {
         const chunks = [];
+        let size = 0;
 
-        req.on("data", (chunk) => chunks.push(chunk));
+        req.on("data", (chunk) => {
+            size += chunk.length;
+
+            if (size > MAX_BODY_BYTES) {
+                req.destroy();
+                reject(new BodyTooLarge("body too large"));
+
+                return;
+            }
+
+            chunks.push(chunk);
+        });
         req.on("end", () => {
             try {
                 resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"));
@@ -336,12 +356,15 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "POST" && url.pathname === "/api/demo/events") {
+        let accepted = false;
+
         try {
-            ingest(await readBody(req));
-            return res.writeHead(204).end();
-        } catch {
-            return res.writeHead(400).end();
+            accepted = ingest(await readBody(req));
+        } catch (error) {
+            return res.writeHead(error instanceof BodyTooLarge ? 413 : 400).end();
         }
+
+        return res.writeHead(accepted ? 204 : 400).end();
     }
 
     res.writeHead(404).end();

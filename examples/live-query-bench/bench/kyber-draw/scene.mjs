@@ -18,7 +18,7 @@ const { values } = parseArgs({
     options: {
         loops: { type: "string", default: "0" },
         pause: { type: "string", default: "4000" },
-        room: { type: "string", default: "kyber-draw-b-r1" },
+        room: { type: "string", default: "kyber-draw-r1" },
         url: { type: "string", default: process.env["LUNORA_URL"] ?? "http://localhost:8787" },
     },
 });

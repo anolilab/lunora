@@ -4,21 +4,25 @@ import { defineApp } from "../lunora/_generated/app.js";
 
 interface Env extends Record<string, unknown> {
     ADMIN_REVOCATIONS: ShardNamespaceLike;
+    /** "1" in a local `.dev.vars` opens the shard to unauthenticated calls. Unset, a deployed copy keeps it behind auth. */
+    BENCH_OPEN_SHARD?: string;
     SHARD: ShardNamespaceLike;
     SHARD_REGISTRY: ShardNamespaceLike;
 }
 
 /**
- * Worker entry for the leaderboard benchmark. No auth and no row-level security:
- * the benchmark measures the live-query path, and every league is a throwaway
- * shard that the harness creates and abandons.
+ * Worker entry for the leaderboard benchmark. The benchmark measures the
+ * live-query path without auth or row-level security, and every league is a
+ * throwaway shard that the harness creates and abandons. That openness is for
+ * the local dev server only: it is on when `BENCH_OPEN_SHARD=1` is in `.dev.vars`,
+ * and a deployed Worker, which has no such variable, stays behind auth.
  */
 const app = defineApp<Env>()
     .shard((env) => env.SHARD)
     .adminRevocations((env) => env.ADMIN_REVOCATIONS)
     .shardRegistry((env) => env.SHARD_REGISTRY)
-    .extend(() => {
-        return { allowUnauthenticatedShardAccess: true };
+    .extend((env) => {
+        return { allowUnauthenticatedShardAccess: env.BENCH_OPEN_SHARD === "1" };
     })
     .build();
 

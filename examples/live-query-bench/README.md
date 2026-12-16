@@ -11,6 +11,7 @@ benchmark does not touch the product app in `apps/service`.
 
 ```sh
 pnpm install                 # in this folder: its own pnpm workspace, pinned to the Lunora versions the service uses
+echo 'BENCH_OPEN_SHARD=1' >> .dev.vars   # local only: opens the shard to the unauthenticated benchmark calls
 pnpm dev                     # terminal 1: the worker on http://localhost:8787 (runs codegen on start)
 pnpm bench                   # terminal 2: five rounds of 100 measured writes
 ```
@@ -99,3 +100,4 @@ states therefore come from concurrent writes committing out of send order.
 
 `lunora codegen` warns that `seed` and `setScore` have no rate limit, throw bare `Error`s and emit no structured event.
 They are left as they are on purpose: the benchmark needs an open write path, and nothing here is a product surface.
+That open path is on only when `BENCH_OPEN_SHARD=1` is in `.dev.vars`. A deployed copy has no such variable and keeps its shard behind auth.
