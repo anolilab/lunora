@@ -100,6 +100,20 @@ const DEFINED = `${PREAMBLE}
     export const literal = c.query
         .use(rls([{ effect: "forbid", on: "read", table: "secrets", when: () => true }, { effect: "allow", on: "read", table: "notes", when: () => true }]))
         .query(async () => []);
+
+    const effect = "forbid" as const;
+    const refusal = "forbid";
+    declare const pickEffect: () => "allow" | "forbid";
+    export const indirect = c.query
+        .use(
+            rls([
+                { effect, on: "read", table: "shorthand", when: () => true },
+                { effect: refusal, on: "read", table: "named", when: () => true },
+                { effect: \`forbid\`, on: "read", table: "templated", when: () => true },
+                { effect: pickEffect(), on: "read", table: "unknown", when: () => true },
+            ]),
+        )
+        .query(async () => []);
 `;
 
 let workdir: string;
@@ -165,6 +179,17 @@ describe("discoverRlsMetadata", () => {
 
         expect(policies).toContainEqual({ effect: "forbid", file: "defined", on: "read", procedure: "literal", table: "secrets" });
         expect(policies).toContainEqual({ file: "defined", on: "read", procedure: "literal", table: "notes" });
+    });
+
+    it("reads an effect held in a const, shorthand or template literal, and skips one it cannot read", () => {
+        expect.assertions(4);
+
+        const { policies } = discoverRlsMetadata(project, join(workdir, "lunora"));
+
+        expect(policies).toContainEqual({ effect: "forbid", file: "defined", on: "read", procedure: "indirect", table: "shorthand" });
+        expect(policies).toContainEqual({ effect: "forbid", file: "defined", on: "read", procedure: "indirect", table: "named" });
+        expect(policies).toContainEqual({ effect: "forbid", file: "defined", on: "read", procedure: "indirect", table: "templated" });
+        expect(policies.some((policy) => policy.table === "unknown")).toBe(false);
     });
 
     it("captures role names, descriptions, and permission names, deduping by name", () => {

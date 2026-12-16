@@ -35,13 +35,29 @@ interface PolicyLiteral {
     object: ObjectLiteralExpression;
 }
 
+/** The string an `effect` property statically holds: a literal, or a same-file `const` (shorthand included) bound to one. */
+const effectOf = (property: TsNode): string | undefined => {
+    const value = Node.isShorthandPropertyAssignment(property)
+        ? unwrapExpression(symbolConstInitializer(property.getValueSymbol()))
+        : onePlaceHop(property.asKind(SyntaxKind.PropertyAssignment)?.getInitializer());
+
+    return value !== undefined && (Node.isStringLiteral(value) || Node.isNoSubstitutionTemplateLiteral(value)) ? value.getLiteralValue() : undefined;
+};
+
 /** The policy a list element denotes: an object literal, or the object passed to `definePolicy(...)` / `forbid(...)`. */
 const policyObjectOf = (node: TsNode | undefined): PolicyLiteral | undefined => {
     if (node && Node.isObjectLiteralExpression(node)) {
         // A literal passed to rls() as it is refuses at runtime when it says `effect: "forbid"`, as forbid() does.
-        const effect = unwrapExpression(node.getProperty("effect")?.asKind(SyntaxKind.PropertyAssignment)?.getInitializer());
+        const property = node.getProperty("effect");
 
-        return { forbid: effect !== undefined && Node.isStringLiteral(effect) && effect.getLiteralValue() === "forbid", object: node };
+        if (property === undefined) {
+            return { forbid: false, object: node };
+        }
+
+        const effect = effectOf(property);
+
+        // An effect this cannot read may be "forbid": skipped, rather than reported as a grant.
+        return effect === undefined ? undefined : { forbid: effect === "forbid", object: node };
     }
 
     if (!node || !Node.isCallExpression(node)) {
