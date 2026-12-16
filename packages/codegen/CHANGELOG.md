@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.472](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.471...@lunora/codegen@1.0.0-alpha.472) (2026-12-16)
+
+- fix(codegen): stop tracing listener events through getters and name their file (#1926)
+
 ## @lunora/codegen [1.0.0-alpha.471](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.470...@lunora/codegen@1.0.0-alpha.471) (2026-12-16)
 
 - feat(codegen): trace listener events through const objects and warn when one cannot be traced (#1925)
