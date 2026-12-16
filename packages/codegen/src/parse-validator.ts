@@ -359,8 +359,14 @@ const parseValidator = (expression: Expression): ValidatorIR => {
 
         // A `let` or `var` holding a validator is left unread, and masked: what it holds when the
         // procedure runs may be a `v.sensitive` codegen cannot see.
+        // Its type is the binding's declared one, which every validator it may hold satisfies, so a
+        // typed call still has to pass a field the live validator requires.
         if (target !== undefined && rootsAtValidatorFactory(target)) {
-            return { kind: "any", sensitive: true, sourceText: expression.getText() };
+            const declared = expression.getSymbol()?.getValueDeclaration()?.getType();
+            // eslint-disable-next-line @typescript-eslint/no-use-before-define -- parseFrom is defined with the builder parsers below
+            const typed = declared === undefined ? undefined : parseFrom(expression, declared);
+
+            return { ...(typed?.tsType === undefined ? { kind: "any" } : typed), sensitive: true, sourceText: expression.getText() };
         }
     }
 

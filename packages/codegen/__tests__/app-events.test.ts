@@ -432,6 +432,30 @@ describe("app-events fixture", () => {
         expect(generate(workdir).shard).toMatch(/\{"userSignedUp":\["kit:(?:firstGreet|viaWrapper)","welcome:auditSignUp","welcome:sendWelcome"\]\}/u);
     }, 300_000);
 
+    it("types an argument a let validator holds as required, and masks it", () => {
+        expect.assertions(1);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "counter.ts"),
+            [
+                'import { v } from "@lunora/server";',
+                "",
+                'import { mutation } from "./_generated/server.js";',
+                "",
+                "let count = v.number();",
+                "",
+                "count = v.number().min(1);",
+                "",
+                "export const bump = mutation.input({ count }).mutation(async () => undefined);",
+                "",
+            ].join("\n"),
+        );
+
+        expect(generate(workdir).api).toContain('bump: FunctionReference<"mutation", { count: number }, undefined> & { readonly sensitive: true };');
+    }, 300_000);
+
     it("schedules a listener re-exported from another module once", () => {
         expect.assertions(1);
 
