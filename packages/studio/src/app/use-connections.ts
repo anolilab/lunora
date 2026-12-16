@@ -30,8 +30,12 @@ interface ConnectionControls {
     readonly active: Connection | undefined;
     /** Add a connection and switch to it, or say why not. */
     readonly add: (draft: ConnectionDraft) => ConnectionProblem | undefined;
-    /** The worker URL an empty URL field means: the host's `baseUrl`, else this page's own server. */
-    readonly defaultUrl: string;
+
+    /**
+     * The worker URL an empty URL field means: the host's `baseUrl`, else this page's own server. `undefined` when that
+     * is plain `http://` on another machine, so the operator has to type one.
+     */
+    readonly defaultUrl: string | undefined;
     /** The host supplied the whole list, so there is nothing to add or forget here. */
     readonly fixed: boolean;
     readonly forget: (connection: Connection) => void;
@@ -75,7 +79,7 @@ const leaveDeployment = (left: Connection | undefined): void => {
 
 const useConnections = (options: UseConnectionsOptions): ConnectionControls => {
     const fixed = options.connections !== undefined;
-    const defaultUrl = hostUrl(options.baseUrl);
+    const defaultUrl = parseWorkerUrl(hostUrl(options.baseUrl));
     const [own, setOwn] = useState<Connection[]>(() => (fixed ? [] : loadSavedConnections()));
     // `undefined` until the operator picks: then the page's default applies. An empty `id` is the state after
     // forgetting the active connection, which must ask rather than fall back to another deployment.
@@ -98,7 +102,8 @@ const useConnections = (options: UseConnectionsOptions): ConnectionControls => {
     };
 
     const add = (draft: ConnectionDraft): ConnectionProblem | undefined => {
-        const url = parseWorkerUrl(draft.url.trim(), defaultUrl);
+        const typed = draft.url.trim();
+        const url = typed === "" ? defaultUrl : parseWorkerUrl(typed);
 
         if (url === undefined) {
             return "invalid-url";

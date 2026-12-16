@@ -1363,7 +1363,7 @@ interface Connection {
 interface ConnectionControls {
     readonly active: Connection | undefined;
     readonly add: (draft: ConnectionDraft) => ConnectionProblem | undefined;
-    readonly defaultUrl: string;
+    readonly defaultUrl: string | undefined;
     readonly fixed: boolean;
     readonly forget: (connection: Connection) => void;
     readonly list: ReadonlyArray<Connection>;

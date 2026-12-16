@@ -62,7 +62,7 @@ describe("connection URLs", () => {
         ["http://localhost:8787/prefix/?table=x#y", "http://localhost:8787/prefix"],
         ["http://127.0.0.1:8787", "http://127.0.0.1:8787"],
         ["http://app.localhost:8787", "http://app.localhost:8787"],
-        ["", globalThis.location.origin],
+        ["", undefined],
         // Without a scheme it would resolve to a path on this page, and the token would go there.
         ["app.example.com", undefined],
         ["ftp://app.example.com", undefined],
@@ -70,7 +70,7 @@ describe("connection URLs", () => {
     ])("reads %j as %j", (input, expected) => {
         expect.assertions(1);
 
-        expect(parseWorkerUrl(input, hostUrl(undefined))).toBe(expected);
+        expect(parseWorkerUrl(input)).toBe(expected);
     });
 
     it("allows plain http to the IPv6 loopback", () => {
@@ -78,15 +78,15 @@ describe("connection URLs", () => {
 
         const host = "[::1]:8787";
 
-        expect(parseWorkerUrl(`http://${host}`, hostUrl(undefined))).toBe(`http://${host}`);
+        expect(parseWorkerUrl(`http://${host}`)).toBe(`http://${host}`);
     });
 
     // The token would cross the network in the clear.
     it.each(["app.example.com", "192.168.1.4:8787", "localhost.example.com", "127.0.0.1.example.com"])("refuses plain http to %s", (host) => {
         expect.assertions(2);
 
-        expect(parseWorkerUrl(`http://${host}`, hostUrl(undefined))).toBeUndefined();
-        expect(parseWorkerUrl(`https://${host}`, hostUrl(undefined))).toBe(`https://${host}`);
+        expect(parseWorkerUrl(`http://${host}`)).toBeUndefined();
+        expect(parseWorkerUrl(`https://${host}`)).toBe(`https://${host}`);
     });
 
     it("refuses the page's own server when that is another machine over http", () => {
@@ -95,7 +95,7 @@ describe("connection URLs", () => {
         vi.stubGlobal("location", new URL("http://studio.example.com/"));
 
         try {
-            expect(parseWorkerUrl("", hostUrl(undefined))).toBeUndefined();
+            expect(parseWorkerUrl(hostUrl(undefined))).toBeUndefined();
         } finally {
             vi.unstubAllGlobals();
         }

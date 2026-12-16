@@ -10,7 +10,7 @@ import type { ConnectionControls, ConnectionProblem } from "./use-connections";
 
 interface ConnectionFormProps {
     readonly add: ConnectionControls["add"];
-    readonly defaultUrl: string;
+    readonly defaultUrl: ConnectionControls["defaultUrl"];
     /** `data-testid` prefix: `${testId}-token`, `-name`, `-url`, `-remember`, `-submit`. */
     readonly testId: string;
 }
@@ -104,7 +104,7 @@ const ConnectionForm = ({ add, defaultUrl, testId }: ConnectionFormProps): React
                         {t("Enter a full https:// URL. http:// works only for localhost.")}
                     </p>
                 )}
-                <p className="text-[11px] text-muted-foreground">{t("Leave empty to use {url}.", { url: defaultUrl })}</p>
+                {defaultUrl !== undefined && <p className="text-[11px] text-muted-foreground">{t("Leave empty to use {url}.", { url: defaultUrl })}</p>}
             </div>
 
             <div className="flex flex-col gap-1.5">
