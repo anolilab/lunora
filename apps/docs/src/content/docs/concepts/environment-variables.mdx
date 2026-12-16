@@ -268,7 +268,9 @@ kind of fact:
       never used. An adapter built only on a runtime condition may still be needed, so its keys stay required:
       mark them `lunora:optional` while billing is off.
 
-    Both follow the app's imports out of `lunora/` and `src/`. A module can lead to code Lunora does not
+    Both follow the app's imports out of `lunora/` and `src/`, and also start from the files a framework loads
+    by path: `app/`, `pages/`, `plugins/` and `server/`, and a root `middleware`, `proxy` or
+    `instrumentation` file. A module can lead to code Lunora does not
     read: another package of your workspace, an installed package that depends on `@lunora/mail` or
     `@lunora/payment`, or an import that does not resolve, such as a path alias missing from your
     `tsconfig.json`. Every such key then stays required.

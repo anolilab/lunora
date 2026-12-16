@@ -100,6 +100,14 @@ const IGNORED_DIRECTORIES = new Set([".git", ".lunora-cache", ".wrangler", "dist
 /** Directories scanned for capability signals when the caller does not override. */
 const DEFAULT_SCAN_DIRECTORIES = ["lunora", "src"] as const;
 
+/**
+ * Where Next, Nuxt and vinext look for server code beside `src/`. The framework loads these files by their path, so no
+ * import leads to them. Read only to decide whether a secret may be dropped.
+ */
+const FRAMEWORK_DIRECTORIES = ["app", "pages", "plugins", "server"] as const;
+
+const FRAMEWORK_ROOT_FILE = /^(?:instrumentation|middleware|proxy)\.[cm]?[jt]s$/u;
+
 const ENV_DB_PATTERN = /\benv\s*\.\s*DB\b/;
 const ENV_AI_PATTERN = /\benv\s*\.\s*AI\b/;
 
@@ -923,10 +931,23 @@ const workerModules = (roots: Iterable<string>, generatedRoot: string): ts.Sourc
         : modules;
 };
 
+/** The files a framework loads by their path, outside the scanned directories. */
+const frameworkFiles = (projectRoot: string): string[] => {
+    const files = readdirSync(projectRoot)
+        .filter((name) => FRAMEWORK_ROOT_FILE.test(name))
+        .map((name) => join(projectRoot, name));
+
+    for (const directory of FRAMEWORK_DIRECTORIES) {
+        collectSourceFiles(join(projectRoot, directory), files);
+    }
+
+    return files;
+};
+
 /** The flags an import alone sets too widely, narrowed to what the code and the wrangler config of this run select. */
 const configuredSecretFlags = (
     scanned: Omit<CapabilityScan, "scannedFiles">,
-    roots: Iterable<string>,
+    roots: ReadonlyArray<string>,
     generatedRoot: string,
     options: InferOptions,
 ): Pick<Capabilities, "usesResend" | (typeof PAYMENT_ADAPTERS)[number][0]> => {
@@ -934,7 +955,10 @@ const configuredSecretFlags = (
     const onCloudflare = (options.target ?? readProjectTarget(options.projectRoot) ?? DEFAULT_TARGET) === "cloudflare";
     const configured = scanned.usesMail && onCloudflare ? readSendEmailBindings(options.projectRoot, options.environment) : new Set<string>();
     // Walked only for an app with a key to drop.
-    const modules = configured.size > 0 || PAYMENT_ADAPTERS.some(([flag]) => scanned[flag]) ? workerModules(roots, generatedRoot) : undefined;
+    const modules =
+        configured.size > 0 || PAYMENT_ADAPTERS.some(([flag]) => scanned[flag])
+            ? workerModules([...roots, ...frameworkFiles(options.projectRoot)], generatedRoot)
+            : undefined;
     const needed = configured.size > 0 && modules !== undefined ? mailDeliveryBindings(modules) : undefined;
 
     return {

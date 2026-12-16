@@ -1361,16 +1361,35 @@ export const mailer = () => ${expression};
         );
 
         it.each([
+            ["is", "app/api/send/route.ts", true],
+            ["is", "pages/api/send.ts", true],
+            ["is", "plugins/mail.ts", true],
+            ["is", "server/api/send.post.ts", true],
+            ["is", "middleware.ts", true],
+            ["is", "proxy.js", true],
+            ["is", "instrumentation.ts", true],
+            ["is not", "scripts/send.ts", false],
+            ["is not", "vite.config.ts", false],
+        ])("%s needed when only %s, which nothing imports, builds a Resend mailer", async (_label, path, expected) => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", GUARDED);
+            write(path, `import { createMailer } from "@lunora/mail";\nexport const mailer = (apiKey) => createMailer({ apiKey, from: "a@b.c" });\n`);
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it.each([
             ["is", "import mailers = require", true],
             ["is not", "import type mailers = require", false],
         ])("%s needed when a module reaches a Resend mailer through `%s`", async (_label, load, expected) => {
             expect.assertions(1);
 
             write(
-                "app/mailers.ts",
+                "lib/mailers.ts",
                 `import { createMailer } from "@lunora/mail";\nexport const mailer = (apiKey: string) => createMailer({ apiKey, from: "a@b.c" });\n`,
             );
-            write("lunora/mail.ts", `${load}("../app/mailers");\n${GUARDED}export type Mailers = typeof mailers;\n`);
+            write("lunora/mail.ts", `${load}("../lib/mailers");\n${GUARDED}export type Mailers = typeof mailers;\n`);
 
             await expect(needsResend()).resolves.toBe(expected);
         });
