@@ -648,6 +648,16 @@ class ShardReplica {
         return readReplicaState(this.host.sql())?.appliedSeq ?? 0;
     }
 
+    /**
+     * The owner timeline position this replica has applied: its cursor and the owner's changelog epoch. A remote
+     * write set (plan 798) is validated against exactly this pair. `undefined` before the first bootstrap.
+     */
+    public position(): undefined | { appliedSeq: number; epoch: string } {
+        const state = readReplicaState(this.host.sql());
+
+        return state === undefined ? undefined : { appliedSeq: state.appliedSeq, epoch: state.epoch };
+    }
+
     /** Whether this replica has given up on following its owner. */
     public isDivergent(): boolean {
         return this.divergent;

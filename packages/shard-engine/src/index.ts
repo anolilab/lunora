@@ -388,8 +388,17 @@ export type {
 export { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, relayCountFor, shapeRoutingKey } from "./relay";
 export type { RelayHost, RelayPokeDelivery } from "./relay-hub";
 export { createRelayLink, DEFAULT_MAX_RELAYS, OwnerRelay, RelayMember } from "./relay-hub";
-export type { RemoteDataLink, RemoteDataVerdict } from "./remote-data";
-export { createRemoteDataLink, remoteDataPollIntervalMs, remoteDataReadOnlyError, remoteDataUnavailableError, remoteDataVerdict } from "./remote-data";
+export type { RemoteCommitAnswer, RemoteDataLink, RemoteDataVerdict } from "./remote-data";
+export {
+    createRemoteDataLink,
+    remoteDataPollIntervalMs,
+    remoteDataReadOnlyError,
+    remoteDataUnavailableError,
+    remoteDataVerdict,
+    remoteWriteRefusedError,
+} from "./remote-data";
+export type { RemoteWrite, RemoteWriteCommit, RemoteWriteConflict, RemoteWriteHooks, RemoteWriteOwnerView, RemoteWriteSet } from "./remote-writes";
+export { parseRemoteWriteSet, recordRemoteWrites, remoteWriteConflictError, replayRemoteWrites, validateRemoteWriteSet } from "./remote-writes";
 export type { ReplicaFollowerHost, ReplicaOwnerHost, ReplicaReadiness, ShardSiblingHost } from "./replica";
 export { createReplicaLink, gateReplicaDispatch, handleReplicaControl, serveReplicaFrame } from "./replica";
 export {

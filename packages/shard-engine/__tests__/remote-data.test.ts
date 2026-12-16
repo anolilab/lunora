@@ -1,7 +1,7 @@
-import { encodeWire } from "@lunora/wire";
+import { decodeWire, encodeWire } from "@lunora/wire";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR } from "../../../shared/remote-data-env";
+import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR, REMOTE_DATA_WRITES_VAR } from "../../../shared/remote-data-env";
 import type { ExportRow } from "../src/admin-export-import";
 import type { SqlExec } from "../src/ctx-db";
 import type { CdcChange } from "../src/ctx-db-cdc";
@@ -136,7 +136,13 @@ describe("readRemoteDataConfig", () => {
 
     it("reads a complete loopback configuration", () => {
         expect.assertions(1);
-        expect(readRemoteDataConfig(complete)).toStrictEqual({ environment: "staging", key: "k", proxyUrl: PROXY });
+        expect(readRemoteDataConfig(complete)).toStrictEqual({ environment: "staging", key: "k", proxyUrl: PROXY, writes: false });
+    });
+
+    it("turns writes on only for the exact value the CLI sets", () => {
+        expect.assertions(2);
+        expect(readRemoteDataConfig({ ...complete, [REMOTE_DATA_WRITES_VAR]: "1" })?.writes).toBe(true);
+        expect(readRemoteDataConfig({ ...complete, [REMOTE_DATA_WRITES_VAR]: "true" })?.writes).toBe(false);
     });
 
     it("refuses a half configuration rather than serving local rows as deployed ones", () => {
@@ -171,6 +177,13 @@ describe("remoteDataVerdict", () => {
         expect(remoteDataVerdict(functionPath, kind)).toBe(verdict);
     });
 
+    it("follows a mutation only in a writes session, and never an admin write", () => {
+        expect.assertions(3);
+        expect(remoteDataVerdict("posts:create", "mutation", true)).toBe("follow");
+        expect(remoteDataVerdict("__lunora_admin__:writeRow", "action", true)).toBe("refuse");
+        expect(remoteDataVerdict("__lunora_admin__:commitRemoteWrites", "action", true)).toBe("refuse");
+    });
+
     it("refuses exactly these admin ops, so a new one is classified on purpose", () => {
         expect.assertions(1);
 
@@ -192,6 +205,7 @@ describe("remoteDataVerdict", () => {
             "backfillVectors",
             "cdcSync",
             "clearTable",
+            "commitRemoteWrites",
             "createAdminToken",
             "createWorkflowInstance",
             "deleteRows",
@@ -444,7 +458,7 @@ describe("remote-data follower", () => {
     it("explains a proxy it cannot reach", async () => {
         expect.assertions(2);
 
-        const transport = createRemoteDataTransport({ environment: "staging", key: "k", proxyUrl: PROXY }, "tenant-7", async () => {
+        const transport = createRemoteDataTransport({ environment: "staging", key: "k", proxyUrl: PROXY, writes: false }, "tenant-7", async () => {
             throw new TypeError("fetch failed");
         });
 
@@ -455,7 +469,7 @@ describe("remote-data follower", () => {
     it("forgets a failure once a frame goes through", async () => {
         expect.assertions(2);
 
-        const transport = createRemoteDataTransport({ environment: "staging", key: "session-key", proxyUrl: PROXY }, "tenant-7", proxy);
+        const transport = createRemoteDataTransport({ environment: "staging", key: "session-key", proxyUrl: PROXY, writes: false }, "tenant-7", proxy);
 
         proxyRefusal = { message: "admin endpoint requires a valid admin bearer", status: 403 };
         await transport.send({ type: "replica_bootstrap" });
@@ -466,5 +480,53 @@ describe("remote-data follower", () => {
         await transport.send({ type: "replica_bootstrap" });
 
         expect(transport.lastFailure()).toBeUndefined();
+    });
+});
+
+describe("remote-data write commits", () => {
+    const config = { environment: "staging", key: "k", proxyUrl: PROXY, writes: true };
+    const set = { baseSeq: 3, epoch: "epoch-1", tables: ["posts"], writes: [{ doc: { n: 1n }, id: "p1", op: "insert" as const, table: "posts" }] };
+
+    it("posts the set wire-encoded as a remote_write frame and answers the deployed cursor", async () => {
+        expect.assertions(3);
+
+        let posted: { frame: { set: unknown; type: string }; shardKey: string } | undefined;
+        const transport = createRemoteDataTransport(config, "tenant-7", async (_url, init) => {
+            posted = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as typeof posted;
+
+            // The proxy answers the admin op's wire-encoded result, unwrapped.
+            return Response.json(encodeWire({ cursor: 9 }));
+        });
+
+        await expect(transport.commit(set)).resolves.toStrictEqual({ committed: 9 });
+        expect(posted?.frame.type).toBe("remote_write");
+        // The bigint survives the trip: plain JSON would have thrown on it.
+        expect(decodeWire(posted?.frame.set)).toStrictEqual(set);
+    });
+
+    it("reads a conflict and the cursor to pull to from the error data", async () => {
+        expect.assertions(1);
+
+        const transport = createRemoteDataTransport(config, "tenant-7", async () =>
+            Response.json({ error: { code: "REMOTE_WRITE_CONFLICT", data: { conflict: "changed", cursor: 12 }, message: "changed since" } }, { status: 409 }),
+        );
+
+        await expect(transport.commit(set)).resolves.toStrictEqual({ conflict: "changed since", cursor: 12 });
+    });
+
+    it("answers any other refusal, and an unreachable proxy, as an error naming the environment", async () => {
+        expect.assertions(4);
+
+        const refused = await createRemoteDataTransport(config, "tenant-7", async () =>
+            Response.json({ error: { code: "ADMIN_SCOPE_REQUIRED", message: "needs remote-dev:write" } }, { status: 403 }),
+        ).commit(set);
+        const unreachable = await createRemoteDataTransport(config, "tenant-7", async () => {
+            throw new TypeError("fetch failed");
+        }).commit(set);
+
+        expect("error" in refused && refused.error.code).toBe("ADMIN_SCOPE_REQUIRED");
+        expect("error" in refused && refused.error.message).toMatch(/staging shard refused the write: needs remote-dev:write/u);
+        expect("error" in unreachable && unreachable.error.code).toBe("REMOTE_DATA_UNAVAILABLE");
+        expect("error" in unreachable && unreachable.error.message).toMatch(/could not be reached: fetch failed/u);
     });
 });
