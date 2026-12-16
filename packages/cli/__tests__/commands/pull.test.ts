@@ -319,6 +319,21 @@ describe("lunora pull", () => {
         expect(lines.join("\n")).toMatch(/--url is empty/u);
     });
 
+    it("refuses an empty --token rather than reading with LUNORA_ADMIN_TOKEN", async () => {
+        expect.assertions(3);
+
+        link(cwd, { env: "staging", workerUrl: STAGING });
+        vi.stubEnv("LUNORA_ADMIN_TOKEN", "deployed-token");
+
+        const workers = fakeWorkers(DEPLOYED_ROWS, LOCAL_ROWS);
+        const { lines, logger } = capture();
+        const result = await runPullCommand({ cwd, dryRun: true, fetchImpl: workers.fetchImpl, from: "staging", logger, token: "", yes: true });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(workers.seen).toHaveLength(0);
+        expect(lines.join("\n")).toMatch(/--token is empty/u);
+    });
+
     it.each([
         ["a query", `${STAGING}/?key=s3cret`],
         ["userinfo", "https://user:s3cret@staging.example.workers.dev"],

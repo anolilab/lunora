@@ -437,6 +437,11 @@ const unusableFlag = (options: PullCommandOptions): string | undefined => {
         return "pull: --url is empty; omit it to read the worker linked for --from";
     }
 
+    // Read as absent, an empty value would fall back to `LUNORA_ADMIN_TOKEN`, a credential the flag was meant to replace.
+    if (options.token?.trim() === "") {
+        return "pull: --token is empty; omit it to use LUNORA_ADMIN_TOKEN";
+    }
+
     // The export reads an empty list (an unset shell variable) as "every table", and replace then rewrites them all.
     if (options.tables?.split(",").every((entry) => entry.trim() === "") === true) {
         return "pull: --tables names no table; omit it to pull every table";

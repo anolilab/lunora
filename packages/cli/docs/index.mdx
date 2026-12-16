@@ -1991,7 +1991,7 @@ local worker as `lunora import --mode replace`. That decides what you get:
   worker the project's own Cloudflare plugin (`cloudflare: false`) or a
   framework's dev server runs (Nuxt, SvelteKit), or one still starting.
 
-The deployed worker's admin token comes from `--token` or `LUNORA_ADMIN_TOKEN`;
+The deployed worker's admin token comes from `--token` (an empty one is refused) or `LUNORA_ADMIN_TOKEN`;
 the local worker's comes from the dev-vars file that worker loads, as its session
 recorded it: `.dev.vars` beside the wrangler config it runs, or `.dev.vars.<env>`
 under the environment it selected (`CLOUDFLARE_ENV`, from Vite's `--mode` too), so
