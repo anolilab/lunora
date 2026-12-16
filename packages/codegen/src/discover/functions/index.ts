@@ -180,8 +180,27 @@ const isUnchangedBinding = (binding: VariableDeclaration, depth = 0): boolean =>
     });
 };
 
-/** Whether no code can change `literal`: a `const` holds it under the rule of {@link isUnchangedBinding}, or it is read where it is written. */
+/** Whether reading a member of `literal` can run code: a getter, or a `__proto__` that may supply one, can write to the literal on any read. */
+const mayRunOnRead = (literal: ObjectLiteralExpression): boolean =>
+    literal
+        .getProperties()
+        .some(
+            (member) =>
+                Node.isGetAccessorDeclaration(member) ||
+                (Node.isPropertyAssignment(member) &&
+                    !Node.isComputedPropertyName(member.getNameNode()) &&
+                    staticPropertyName(member.getNameNode()) === "__proto__"),
+        );
+
+/**
+ * Whether no code can change `literal`: it has no member whose read runs code (see {@link mayRunOnRead}), and a `const`
+ * holds it under the rule of {@link isUnchangedBinding}, or it is read where it is written.
+ */
 const isUnchangedLiteral = (literal: ObjectLiteralExpression): boolean => {
+    if (mayRunOnRead(literal)) {
+        return false;
+    }
+
     const outer = outermostValueWrapper(literal);
     const holder = outer.getParent();
 
@@ -322,6 +341,30 @@ const writtenEventName = (event: ReturnType<typeof listenerEventSourceOf>): stri
     return key && Node.isNumericLiteral(key) ? key.getLiteralText() : undefined;
 };
 
+/** The catalog a listener's event argument is read from; a destructured binding's catalog is checked like any other. */
+const listenerCatalogOf = (argument: Node | undefined): Node | undefined => {
+    const source = listenerEventSourceOf(argument);
+
+    if (Node.isBindingElement(source)) {
+        const declaration = source.getParent().getParent();
+
+        return Node.isVariableDeclaration(declaration) ? unwrapExpression(declaration.getInitializer()) : undefined;
+    }
+
+    return unwrapExpression(source?.getExpression());
+};
+
+/** The declaration of the catalog a listener's event argument is read from, through an imported alias. */
+const listenerCatalogDeclarationOf = (argument: Node | undefined): Node | undefined => {
+    const symbol = listenerCatalogOf(argument)?.getSymbol();
+
+    return (symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol)?.getDeclarations()[0];
+};
+
+/** Whether `declaration` is the one the default export of lunora/events.ts names. */
+const isWiredDeclaration = (declaration: Node | undefined, wiredSource: SourceFile | undefined): boolean =>
+    declaration !== undefined && wiredSource !== undefined && declaration === defaultExportDeclaration(wiredSource);
+
 /**
  * The event a `defineListener(events.userSignedUp, …)` call listens to. Read at build
  * time because the emitted event → listener map must not evaluate the listener's
@@ -331,7 +374,7 @@ const writtenEventName = (event: ReturnType<typeof listenerEventSourceOf>): stri
  * `defineListener` (no `@lunora/server` it can resolve); it holds because
  * `defineEvents` names each event after its key.
  */
-const listenerEventOf = (call: CallExpression): string => {
+const listenerEventOf = (call: CallExpression, eventsFile: string): string => {
     const typed = call.getType().getProperty("listener")?.getTypeAtLocation(call).getProperty("event")?.getTypeAtLocation(call);
 
     if (typed?.isStringLiteral()) {
@@ -347,7 +390,14 @@ const listenerEventOf = (call: CallExpression): string => {
         );
     }
 
-    const written = writtenEventName(listenerEventSourceOf(call.getArguments()[0]));
+    const argument = call.getArguments()[0];
+    const catalog = listenerCatalogDeclarationOf(argument);
+    // Only a catalog names its members after events: the member of any other object (`route.event`
+    // over a literal codegen will not trace) is that object's key, and would wire no event.
+    const written =
+        catalogCallOf(catalog) !== undefined || isWiredDeclaration(catalog, call.getProject().getSourceFile(eventsFile))
+            ? writtenEventName(listenerEventSourceOf(argument))
+            : undefined;
 
     if (written !== undefined) {
         return written;
@@ -500,19 +550,6 @@ const catalogEntryOf = (shape: ObjectLiteralExpression, event: string, walk: Cat
     return entry;
 };
 
-/** The catalog a listener's event argument is read from; a destructured binding's catalog is checked like any other. */
-const listenerCatalogOf = (argument: Node | undefined): Node | undefined => {
-    const source = listenerEventSourceOf(argument);
-
-    if (Node.isBindingElement(source)) {
-        const declaration = source.getParent().getParent();
-
-        return Node.isVariableDeclaration(declaration) ? declaration.getInitializer() : undefined;
-    }
-
-    return source?.getExpression();
-};
-
 /** Whether any node of `validator` stands for source codegen could not model. */
 const holdsOpaqueValidator = (validator: ValidatorIR): boolean => {
     if (validator.sourceText !== undefined || validator.unresolvedShape === true) {
@@ -523,10 +560,6 @@ const holdsOpaqueValidator = (validator: ValidatorIR): boolean => {
 
     return children.some((child) => child !== undefined && holdsOpaqueValidator(child));
 };
-
-/** Whether `declaration` is the one the default export of lunora/events.ts names. */
-const isWiredDeclaration = (declaration: Node | undefined, wiredSource: SourceFile | undefined): boolean =>
-    declaration !== undefined && wiredSource !== undefined && declaration === defaultExportDeclaration(wiredSource);
 
 /**
  * The payload validator a listener's event declares, read from the `defineEvents` call
@@ -555,9 +588,7 @@ const listenerPayloadOf = (call: CallExpression, event: string, eventsFile: stri
         argument === undefined || payloadType === undefined
             ? { kind: "any", sensitive: true, sourceText }
             : { ...parseFrom(argument, payloadType), sensitive: true, sourceText };
-    const catalog = listenerCatalogOf(argument);
-    const symbol = catalog?.getSymbol();
-    const catalogDeclaration = (symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol)?.getDeclarations()[0];
+    const catalogDeclaration = listenerCatalogDeclarationOf(argument);
     const catalogCall = catalogCallOf(catalogDeclaration);
     const wiredSource = call.getProject().getSourceFile(eventsFile);
 
@@ -727,7 +758,7 @@ const discoverFromCall = (call: CallExpression, lazyFunctions: boolean, eventsFi
     }
 
     if (classified.listener) {
-        const event = listenerEventOf(call);
+        const event = listenerEventOf(call, eventsFile);
         const { payload, untraced } = listenerPayloadOf(call, event, eventsFile);
 
         return {

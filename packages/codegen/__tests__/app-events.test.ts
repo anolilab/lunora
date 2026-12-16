@@ -1232,6 +1232,52 @@ export default catalog;
         expect(remediations).toStrictEqual([expect.stringContaining('Pass `events["order-paid"]`')]);
     }, 300_000);
 
+    it("masks, compiles nothing and warns for a listener whose event object a getter or __proto__ may change on read", () => {
+        expect.assertions(3);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "routed.ts"),
+            listenerModule(
+                "const base = {};",
+                "const getter = { event: events.userSignedUp, get trigger() { return events.userSignedUp; } };",
+                "const proto = { __proto__: base, event: events.userSignedUp };",
+                "",
+                "String(getter.trigger);",
+                "",
+                "export const viaGetter = defineListener(getter.event, { handler: () => undefined });",
+                "export const viaProto = defineListener(proto.event, { handler: () => undefined });",
+            ),
+        );
+
+        const { functions } = generate(workdir);
+
+        expect(functions).not.toMatch(compiledParser("routed", "viaGetter"));
+        expect(functions).toMatch(maskedEntry("routed", "viaGetter"));
+        expect(untracedListeners(workdir)).toStrictEqual(["routed:viaGetter", "routed:viaProto"]);
+    }, 300_000);
+
+    it("lets advisor.accept name an untraced listener by its file", () => {
+        expect.assertions(2);
+
+        const workdir = freshWorkdir();
+
+        writeFileSync(
+            join(workdir, "lunora", "kit.ts"),
+            listenerModule("const pick = () => events.userSignedUp;", "", "export const viaPick = defineListener(pick(), { handler: () => undefined });"),
+        );
+        writeFileSync(
+            join(workdir, "lunora.config.ts"),
+            `export default { advisor: { accept: [{ rule: "listener_event_untraced", file: "lunora/kit.ts", exportName: "viaPick", level: "warn", reason: "reviewed" }] } };\n`,
+        );
+
+        const { advisories } = runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] });
+
+        expect(advisories.find((finding) => finding.name === "listener_event_untraced")?.level).toBe("INFO");
+        expect(advisories.filter((finding) => finding.name === "advisor_accept_unused")).toHaveLength(0);
+    }, 300_000);
+
     it("types the payload of a catalog member code replaces by the type the catalog declares", () => {
         expect.assertions(1);
 
@@ -1368,10 +1414,53 @@ export default catalog;
                 "",
                 "export const viaAlias = defineListener(signedUp, { handler: () => undefined });",
                 "export const viaDestructure = defineListener(renamed, { handler: () => undefined });",
+                "export const viaParentheses = defineListener((events).userSignedUp, { handler: () => undefined });",
             ),
         );
 
-        expect(generate(workdir).shard).toContain('{"userSignedUp":["aliased:viaAlias","aliased:viaDestructure","welcome:auditSignUp","welcome:sendWelcome"]}');
+        expect(generate(workdir).shard).toContain(
+            '{"userSignedUp":["aliased:viaAlias","aliased:viaDestructure","aliased:viaParentheses","welcome:auditSignUp","welcome:sendWelcome"]}',
+        );
+    }, 300_000);
+
+    it("refuses a listener read through an untraced object when the checker cannot type defineListener", () => {
+        expect.assertions(2);
+
+        // Outside the workspace defineListener types as `any`, so the written member is all codegen
+        // has, and `getter.event` names the wrapper's key, not an event.
+        const outsideWorkdir = (file: string, ...lines: string[]): string => {
+            const workdir = mkdtempSync(join(tmpdir(), "lunora-app-events-"));
+
+            workdirs.push(workdir);
+            cpSync(join(fixtureRoot, "lunora"), join(workdir, "lunora"), { filter: (source) => !source.includes("_generated"), recursive: true });
+            writeFileSync(join(workdir, "lunora", file), listenerModule(...lines));
+
+            return workdir;
+        };
+        const unresolved = /defineListener needs its event written as `events.<name>`/u;
+
+        expect(() =>
+            generate(
+                outsideWorkdir(
+                    "getter.ts",
+                    "const getter = { event: events.userSignedUp, get trigger() { return events.userSignedUp; } };",
+                    "",
+                    "export const viaGetter = defineListener(getter.event, { handler: () => undefined });",
+                ),
+            ),
+        ).toThrow(unresolved);
+        expect(() =>
+            generate(
+                outsideWorkdir(
+                    "routed.ts",
+                    "let route = { event: events.userSignedUp };",
+                    "",
+                    "route = { event: events.userSignedUp };",
+                    "",
+                    "export const viaLet = defineListener(route.event, { handler: () => undefined });",
+                ),
+            ),
+        ).toThrow(unresolved);
     }, 300_000);
 
     it("refuses a listener whose event lunora/events.ts does not declare", () => {
