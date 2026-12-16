@@ -913,8 +913,8 @@ class LunoraClient {
      * This client's direct mutations to each shard and client id, by position in
      * that shard's stream, and the positions it has not heard back on. The server
      * holds a mutation until every earlier position has settled; see `ClientOrder`
-     * in `@lunora/do`. `epoch` is the identity retirement count the open positions
-     * were taken under.
+     * in `@lunora/do`. The positions still in flight are kept under the identity
+     * they were issued under.
      */
     private readonly shardOrder = new ShardOrderStreams();
 
@@ -922,8 +922,8 @@ class LunoraClient {
     private identityRetirements = 0;
 
     /**
-     * Counts the identity changes that retire the ordering streams: each one that `retirePreviousIdentity` handles,
-     * including a first sign-in on an anonymous session, which leaves `identityRetirements` where it was.
+     * Counts the identity changes that retire `retirePreviousIdentity` handles, including a first sign-in on an anonymous
+     * session, which leaves `identityRetirements` where it was. A held write issued before a change is refused, not sent.
      */
     private orderEpoch = 0;
 
@@ -1673,6 +1673,7 @@ class LunoraClient {
                 this.restampQueuedIdentity(previousIdentity, newIdentity);
                 this.restampWatermarks(previousIdentity, newIdentity);
                 this.restampConnectionIdentity(previousIdentity, newIdentity);
+                this.shardOrder.relabel(JSON.stringify(previousIdentity), JSON.stringify(newIdentity));
                 // The read cache is the other side of the same relabel: an entry
                 // stamped `subj:<id>` in a previous session could not be matched
                 // against the raw token this one started with, and the
@@ -1687,6 +1688,7 @@ class LunoraClient {
                 // durable read cache becomes usable for a cookie app at all.
                 this.restampWatermarks(previousIdentity, newIdentity);
                 this.restampConnectionIdentity(previousIdentity, newIdentity);
+                this.shardOrder.relabel(JSON.stringify(previousIdentity), JSON.stringify(newIdentity));
                 this.reseedFromHydratedCache();
             } else {
                 evicted = this.retirePreviousIdentity(previousIdentity, wasKnownNobody, previousToken, token);
@@ -4265,7 +4267,7 @@ class LunoraClient {
      * left live. `true` when it evicted, which reconnects every socket cold.
      */
     private retirePreviousIdentity(previousIdentity: string | null, wasKnownNobody: boolean, previousToken: string | null, token: string | null): boolean {
-        // Every identity change reaches here except a same-credential relabel, so this is where the ordering streams move on.
+        // Every identity change reaches here except a same-credential relabel.
         this.orderEpoch += 1;
 
         const leaving = leavesSessionBehind(previousIdentity, wasKnownNobody, token);
@@ -6591,15 +6593,17 @@ class LunoraClient {
      */
 
     /**
-     * Runs `send` at once when no probe is out, in this turn; otherwise once the probe has answered. `send` is given the
-     * call that answers a probe, if this one is the probe.
+     * Runs `send` at once unless the default's name is still unknown while a probe is out; then it runs once that probe has
+     * answered. `send` is given the call that answers a probe, if this one is the probe.
      */
     private sendAfterDefaultShardProbe<T>(
         shardKey: string | undefined,
         issued: { bearer: null | string; epoch: number; subject: string | undefined },
         send: (answerProbe: () => void, bearer: null | string) => Promise<T>,
     ): Promise<T> {
-        const probeOut = this.defaultShardProbe;
+        // Only while the default's name is unknown: a named mutation may be the default until then, and nothing else can be
+        // ordered against an unknown default. Once the name is known, a probe still out holds nothing.
+        const probeOut = this.defaultShardKey === undefined ? this.defaultShardProbe : undefined;
 
         if (probeOut !== undefined) {
             return probeOut.then(() => this.sendAfterDefaultShardProbe(shardKey, issued, send));
@@ -6611,8 +6615,8 @@ class LunoraClient {
             // layers through its error path.
             this.assertOpen();
 
-            // An identity change moved the ordering epoch. The write's position belongs to the stream of the identity it was
-            // issued under, so it is refused rather than sent on the new identity's counter.
+            // An identity change moved the ordering epoch. The write belongs to the identity it was issued under, so it is refused
+            // rather than sent under the new one.
             if (this.orderEpoch !== issued.epoch) {
                 throw new LunoraError("INTERNAL", "the session changed while this write waited, so it was not sent");
             }
@@ -6701,7 +6705,7 @@ class LunoraClient {
         const request = {
             clientId: options.replayClientId ?? this.clientId,
             defaultShard: this.defaultShardKey,
-            epoch: this.orderEpoch,
+            identity: JSON.stringify(this.identityFingerprint()),
             incarnation: this.orderIncarnation,
             shardKey: options.shardKey,
         };

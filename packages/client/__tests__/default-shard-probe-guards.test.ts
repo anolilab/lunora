@@ -205,6 +205,40 @@ describe("default shard probe guards", () => {
         client.close();
     });
 
+    it("a mutation issued after another answer names the default is not held by a probe that is still out", async () => {
+        expect.hasAssertions();
+
+        const { answers, fetchImpl, requested, requests } = controlledFetch();
+        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
+
+        // The probe stalls: its answer is not given until the end of the test.
+        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" }).catch(() => undefined);
+
+        await requested(1);
+
+        const read = client.query(fnRef("posts:list"), {});
+
+        await requested(2);
+
+        answers[1]?.(answerWith("__root__"));
+        await read;
+
+        const other = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "tenant-b" });
+
+        await requested(3);
+
+        // The name is known, so this named shard is not the default and is ordered on its own stream, from its first position.
+        expect(requests[2]?.get("x-lunora-client-order")).toBe("1");
+
+        answers[2]?.(answerWith("__root__"));
+        await other;
+
+        answers[0]?.(answerWith("__root__"));
+        await probe;
+
+        client.close();
+    });
+
     it("a refresh for the same named subject while a send waits is sent with the live token", async () => {
         expect.hasAssertions();
 

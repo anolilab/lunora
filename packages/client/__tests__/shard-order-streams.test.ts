@@ -4,7 +4,7 @@ import type { ShardOrderRequest } from "../src/shard-order-streams";
 import { isOrdered, ShardOrderStreams } from "../src/shard-order-streams";
 
 const request = (overrides: Partial<ShardOrderRequest> = {}): ShardOrderRequest => {
-    return { clientId: "", defaultShard: "__root__", epoch: 0, incarnation: "instance-1", shardKey: undefined, ...overrides };
+    return { clientId: "", defaultShard: "__root__", identity: '"subj:a"', incarnation: "instance-1", shardKey: undefined, ...overrides };
 };
 
 describe("shard order streams", () => {
@@ -103,7 +103,7 @@ describe("shard order streams", () => {
         streams.take(request());
         streams.take(request());
 
-        const afterSwitch = streams.take(request({ epoch: 1 }));
+        const afterSwitch = streams.take(request({ identity: '"subj:b"' }));
 
         expect(afterSwitch).toMatchObject({ base: 3, seq: 3 });
     });
@@ -113,11 +113,39 @@ describe("shard order streams", () => {
 
         const streams = new ShardOrderStreams();
         const before = streams.take(request());
-        const after = streams.take(request({ epoch: 1 }));
+        const after = streams.take(request({ identity: '"subj:b"' }));
 
         before.settle();
 
-        expect(streams.take(request({ epoch: 1 }))).toMatchObject({ base: after.base, seq: 3 });
+        expect(streams.take(request({ identity: '"subj:b"' }))).toMatchObject({ base: after.base, seq: 3 });
+    });
+
+    it("a returning identity keeps the positions it left in flight, so its next write waits for them", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+
+        // Still in flight when the identity changes and then comes back.
+        streams.take(request());
+        streams.take(request({ identity: '"subj:b"' }));
+
+        expect(streams.take(request())).toMatchObject({ base: 1, seq: 3 });
+    });
+
+    it("a relabel of the same account moves the positions in flight to the new label, and settling clears them", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+        const first = streams.take(request({ identity: "null" }));
+
+        streams.relabel("null", '"subj:a"');
+
+        expect(streams.take(request())).toMatchObject({ base: first.seq, seq: 2 });
+
+        // Position 2 is still open under the new label; settled position 1 no longer holds the base down.
+        first.settle();
+
+        expect(streams.take(request())).toMatchObject({ base: 2, seq: 3 });
     });
 
     it("keeps separate counters for separate instances of one client id, so a reload is not held behind the last one", () => {

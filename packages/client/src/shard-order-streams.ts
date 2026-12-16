@@ -2,12 +2,15 @@
  * This client's direct-mutation positions in each shard's stream, which the shard holds each mutation to. The shard
  * keeps one stream per verified identity, client id and client instance, and the default shard is one stream however
  * the call named it. So this keeps one counter per client id, instance and shard, and one counter for the default shard.
+ *
+ * The counter runs on across identities, and the positions still in flight are kept per identity: an identity that
+ * returns to a prior state finds the positions it left open, and a new identity starts from none of them.
  */
 
 interface Stream {
-    epoch: number;
     next: number;
-    open: Set<number>;
+    /** The positions still in flight, by identity. Positions are unique within a stream, so one settle clears every identity. */
+    open: Map<string, Set<number>>;
 }
 
 /** A position taken in a stream: the position itself, the lowest one still open, and the call that finishes it. */
@@ -22,8 +25,8 @@ export interface ShardOrderRequest {
     clientId: string;
     /** The server's name for the default shard, once learned. */
     defaultShard: string | undefined;
-    /** The identity retirement count; open positions taken under an earlier one belong to the previous identity's stream. */
-    epoch: number;
+    /** The identity the call is issued under, as one string. */
+    identity: string;
     /** This client instance's ordering incarnation. A reload gets a new one, so its counter is not held behind the last instance's. */
     incarnation: string;
     /** The shard the call named, or undefined for the default. */
@@ -53,26 +56,23 @@ export class ShardOrderStreams {
     /** Takes the next position in the stream `request` addresses. Call it only for a request that {@link isOrdered}. */
     public take(request: ShardOrderRequest): ShardOrderPosition {
         const key = shardOrderKey(request);
-        const stream = this.streams.get(key) ?? { epoch: request.epoch, next: 1, open: new Set<number>() };
+        const stream = this.streams.get(key) ?? { next: 1, open: new Map<string, Set<number>>() };
 
         this.streams.set(key, stream);
-
-        if (stream.epoch !== request.epoch) {
-            // The shard's stream for the new identity has none of these positions, so they are not waited for. The counter
-            // runs on, as the shard's stream for a returning identity does; settling an old position finds nothing to remove.
-            stream.epoch = request.epoch;
-            stream.open = new Set<number>();
-        }
 
         const seq = stream.next;
 
         stream.next += 1;
-        stream.open.add(seq);
+
+        const open = stream.open.get(request.identity) ?? new Set<number>();
+
+        stream.open.set(request.identity, open);
+        open.add(seq);
 
         let base = seq;
 
-        for (const open of stream.open) {
-            base = Math.min(base, open);
+        for (const position of open) {
+            base = Math.min(base, position);
         }
 
         let settled = false;
@@ -81,11 +81,44 @@ export class ShardOrderStreams {
             base,
             seq,
             settle: () => {
-                if (!settled) {
-                    settled = true;
-                    stream.open.delete(seq);
+                if (settled) {
+                    return;
+                }
+
+                settled = true;
+
+                for (const [identity, positions] of stream.open) {
+                    positions.delete(seq);
+
+                    if (positions.size === 0) {
+                        stream.open.delete(identity);
+                    }
                 }
             },
         };
+    }
+
+    /**
+     * Moves the positions in flight under `from` to `to`, for a change of label that is the same account: the shard's
+     * stream does not change, so neither may the positions still waiting on it.
+     */
+    public relabel(from: string, to: string): void {
+        for (const stream of this.streams.values()) {
+            const moving = stream.open.get(from);
+
+            if (moving === undefined) {
+                continue;
+            }
+
+            stream.open.delete(from);
+
+            const target = stream.open.get(to) ?? new Set<number>();
+
+            for (const position of moving) {
+                target.add(position);
+            }
+
+            stream.open.set(to, target);
+        }
     }
 }
