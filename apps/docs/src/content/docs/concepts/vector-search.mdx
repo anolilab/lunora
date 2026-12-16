@@ -111,6 +111,14 @@ worth knowing:
   nothing retries on its own. If a stale index is a problem for your app, re-run
   the write from a scheduled job rather than expecting an error.
 
+A delete does not wait for the vector to be readable. Vectorize serves a write a
+few seconds after accepting it, so the vector of a row deleted soon after its
+insert is still invisible; the sync deletes it anyway, and since Vectorize
+[applies writes in the order they arrive](https://blog.cloudflare.com/building-vectorize-a-distributed-vector-database-on-cloudflare-developer-platform/),
+the delete wins over the pending upsert. The same holds for a soft delete, a
+cleared source field, and the backfill. On a sharded index only a vector that
+reads back under another shard's namespace is left alone.
+
 Writes to the same row do **not** race each other: one mutation's sync completes
 before the next mutation's begins, so the last commit is the one the index ends
 up reflecting.
@@ -216,7 +224,44 @@ straight through; reach for it only when you need the vector visible before the
 mutation ends and you accept that a rollback will strand it. In an `action`
 there is no transaction to wait for, so the two behave identically.
 
-`deleteByIds` is **not** deferred: it writes immediately, in both contexts.
+`deleteByIds` is **not** deferred: it writes immediately, in both contexts. It
+returns `{ skipped }`, the ids it left alone. On an index without a namespace that
+is always empty. On a sharded index the ids are read back first and only the ones
+in this shard's namespace are deleted, so `skipped` holds ids that do not exist,
+belong to another tenant, or were written seconds ago and are not readable yet.
+The three look the same from here, so none is deleted. If you wrote the id
+yourself, try it again later:
+
+```ts
+const { skipped } = await ctx.vectors.deleteByIds("docs-body", ids);
+
+if (skipped.length > 0) {
+    await ctx.scheduler.runAfter(60_000, internal.docs.purgeVectors, { ids: [...skipped] });
+}
+```
+
+Cap the retries: an id that never existed is skipped every time.
+
+### Finding leftover vectors
+
+A vector can still outlive its row, for example after a failed sync. The Workers
+binding cannot list ids, and Vectorize has no delete by metadata filter, so an app
+cannot sweep for leftovers through `ctx.vectors`. Wrangler and the
+[REST API](https://developers.cloudflare.com/api/resources/vectorize/subresources/indexes/methods/list_vectors/)
+can list every id in an index:
+
+```sh
+npx wrangler vectorize list-vectors docs-body --count=1000
+npx wrangler vectorize list-vectors docs-body --count=1000 --cursor="<cursor from the last page>"
+npx wrangler vectorize get-vectors docs-body --ids <id> <id>
+npx wrangler vectorize delete-vectors docs-body --ids <id> <id>
+```
+
+The listing covers the whole index, every shard's namespace included, and returns
+ids only; `get-vectors` shows the namespace each one belongs to. For a declared
+index the vector id is the row id, so an id with no row in the shard its namespace
+names is a leftover. List first and check the rows afterwards, not the other way
+round, or a row inserted in between looks like a leftover.
 
 ### Similarity search
 

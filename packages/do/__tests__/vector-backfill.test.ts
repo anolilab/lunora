@@ -102,7 +102,10 @@ const memoryVectors = (): VectorSearchLike & {
     };
 
     return {
-        deleteByIds: async (_index, ids) => {
+        deleteByIds: async () => {
+            return { skipped: [] };
+        },
+        deleteRowVectors: async (_index, ids) => {
             for (const id of ids) {
                 store.delete(id);
             }

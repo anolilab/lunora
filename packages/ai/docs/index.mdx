@@ -263,6 +263,7 @@ What you get beyond the manual loop:
 
 - **Deterministic chunk ids** (`${sourceId}#${n}`): re-indexing a source replaces
   its chunks; shrinking documents have stale trailing chunks deleted automatically.
+  Any the store could not delete come back as `undeleted`.
 - **Content-hash short-circuit**: re-indexing an unchanged source skips chunking,
   embedding, and every write (`{ unchanged: true }`), so periodic re-syncs are free.
   The hash covers `text`, `metadata` and `importance` together, so changing a
@@ -346,6 +347,16 @@ export const reindex = internalAction
         await (args.deleted === true || text === undefined ? rag.remove({ id, namespace }) : rag.index({ id, metadata, namespace, text }));
     });
 ```
+
+**Removing a source right after indexing it can miss chunks.** `index` and
+`remove` learn how many chunks a source has from its first chunk, and Vectorize
+serves a write only some seconds after accepting it. `remove` returns
+`{ found, undeleted }`: `found: false` means that record was not readable, so the
+source was either never indexed or indexed moments ago and is still there.
+`undeleted` lists chunk ids the store left alone. Call `remove` again later in
+both cases, with a cap on retries. A re-index that shrinks a source seconds after
+the previous one has the same window and cannot detect it, so leave time between
+the two. `sqliteVectorStore` reads its own writes and has no such window.
 
 Because the work is scheduled,
 re-scoping a row (a new namespace or metadata) is not atomic: its chunks stay
@@ -777,7 +788,7 @@ const report = await ingest.sync(
     // not list is deleted from the index.
     { knownKeys: await loadIndexedKeys() },
 );
-// → { indexed: [...], unchanged: [...], skipped: [...], pruned: [...] }
+// → { indexed: [...], unchanged: [...], skipped: [...], pruned: [...], unconfirmed: [...] }
 ```
 
 The object source is **injected**, so this runs over an R2 bucket, S3, a
@@ -798,6 +809,9 @@ so a tenant move never leaves the old scope on the vectors.
 `knownKeys` — the keys you believe the index holds — and anything missing from
 this pass's `list()` is removed, because a document deleted upstream but left
 indexed keeps being retrieved and cited. Omit it and nothing is pruned.
+A key whose removal could not be confirmed (see `remove` above) is in
+`unconfirmed` instead of `pruned`: keep it in `knownKeys` so the next pass tries
+again, and drop it if it is still there once recent writes have settled.
 
 It is explicit because nothing else can hold that set honestly: the shape above
 builds the source per request, from a per-request `docs(ctx)`, so a set

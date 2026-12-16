@@ -349,7 +349,7 @@ describe(defineRag, () => {
             text: "alpha alpha | beta beta | gamma gamma",
         });
 
-        expect(result).toStrictEqual({ chunks: 3, ids: ["doc-1#0", "doc-1#1", "doc-1#2"], unchanged: false });
+        expect(result).toStrictEqual({ chunks: 3, ids: ["doc-1#0", "doc-1#1", "doc-1#2"], unchanged: false, undeleted: [] });
         expect([...store.keys()].toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["doc-1#0", "doc-1#1", "doc-1#2"]);
 
         const head = store.get("doc-1#0") as StoredVector;
@@ -524,7 +524,7 @@ describe(defineRag, () => {
         // the strict double would find no matching head record, `defineRag`
         // would treat this as a brand-new document, and both `unchanged` and
         // the (lack of) new embed calls below would fail.
-        expect(second).toStrictEqual({ chunks: 2, ids: ["tenant-a#doc-1#0", "tenant-a#doc-1#1"], unchanged: true });
+        expect(second).toStrictEqual({ chunks: 2, ids: ["tenant-a#doc-1#0", "tenant-a#doc-1#1"], unchanged: true, undeleted: [] });
         expect(vi.mocked(embed)).toHaveBeenCalledTimes(embedCallsAfterFirst);
     });
 
@@ -548,6 +548,39 @@ describe(defineRag, () => {
         expect(store.size).toBe(0);
     });
 
+    it("remove() says when it could not read the source's record, which a just-indexed source looks like", async () => {
+        expect.assertions(2);
+
+        const { vectors } = namespaceStrictVectors();
+        const rag = defineRag({ chunk: pipeChunker, index: "docs" })(fakeCtx(vectors));
+
+        await expect(rag.remove({ id: "doc-1", namespace: "tenant-a" })).resolves.toStrictEqual({ found: false, undeleted: [] });
+
+        await rag.index({ id: "doc-1", namespace: "tenant-a", text: "one | two" });
+
+        await expect(rag.remove({ id: "doc-1", namespace: "tenant-a" })).resolves.toStrictEqual({ found: true, undeleted: [] });
+    });
+
+    it("surfaces the ids the store skipped, from remove() and from a shrinking re-index", async () => {
+        expect.assertions(2);
+
+        const { vectors } = namespaceStrictVectors();
+        const skipping: RagVectors = {
+            ...vectors,
+            deleteByIds: async (_indexName, ids) => {
+                return { skipped: ids };
+            },
+        };
+        const rag = defineRag({ chunk: pipeChunker, index: "docs" })(fakeCtx(skipping));
+
+        await rag.index({ id: "doc-1", namespace: "tenant-a", text: "one | two | three" });
+
+        await expect(rag.index({ id: "doc-1", namespace: "tenant-a", text: "one" })).resolves.toMatchObject({
+            undeleted: ["tenant-a#doc-1#1", "tenant-a#doc-1#2"],
+        });
+        await expect(rag.remove({ id: "doc-1", namespace: "tenant-a" })).resolves.toStrictEqual({ found: true, undeleted: ["tenant-a#doc-1#0"] });
+    });
+
     it("short-circuits re-indexing unchanged content via the stored hash", async () => {
         expect.assertions(2);
 
@@ -561,7 +594,7 @@ describe(defineRag, () => {
         const embedCallsAfterFirst = vi.mocked(embed).mock.calls.length;
         const second = await rag.index({ id: "doc-1", text: "alpha | beta" });
 
-        expect(second).toStrictEqual({ chunks: 2, ids: ["doc-1#0", "doc-1#1"], unchanged: true });
+        expect(second).toStrictEqual({ chunks: 2, ids: ["doc-1#0", "doc-1#1"], unchanged: true, undeleted: [] });
         expect(vi.mocked(embed)).toHaveBeenCalledTimes(embedCallsAfterFirst);
     });
 
@@ -917,7 +950,7 @@ describe(defineRag, () => {
 
         const result = await docs(ctx).index({ id: "doc-1", text: "   " });
 
-        expect(result).toStrictEqual({ chunks: 0, ids: [], unchanged: false });
+        expect(result).toStrictEqual({ chunks: 0, ids: [], unchanged: false, undeleted: [] });
         expect(store.size).toBe(0);
     });
 

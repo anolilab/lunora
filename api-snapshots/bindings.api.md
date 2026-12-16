@@ -1981,6 +1981,15 @@ type VectorBackfillSync = (table: string, rows: ReadonlyArray<{
 }>) => Promise<ReadonlyArray<VectorBackfillFailure>>;
 ```
 
+### `VectorDeleteResultLike` (interface)
+
+```ts
+interface VectorDeleteResultLike {
+    deferred?: true;
+    skipped: ReadonlyArray<string>;
+}
+```
+
 ### `VectorEmbedderLike` (type)
 
 ```ts
@@ -2067,7 +2076,8 @@ interface VectorRecordLike {
 ```ts
 interface VectorSearchLike {
     deferredDelete?: boolean;
-    deleteByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string, operation?: object, afterDelete?: () => Promise<void>) => Promise<void>;
+    deleteByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string, operation?: object, afterDelete?: () => Promise<void>) => Promise<VectorDeleteResultLike>;
+    deleteRowVectors: (indexName: string, ids: ReadonlyArray<string>) => Promise<void>;
     getByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string) => Promise<ReadonlyArray<VectorRecordLike>>;
     query: (indexName: string, input: VectorQueryInputLike) => Promise<VectorMatchesLike>;
     upsert: (indexName: string, input: VectorUpsertInputLike, operation?: object) => Promise<void>;

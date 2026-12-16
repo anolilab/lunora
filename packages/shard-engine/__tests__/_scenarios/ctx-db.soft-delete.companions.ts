@@ -434,7 +434,10 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
             const deletes: [string, ReadonlyArray<string>][] = [];
 
             return {
-                deleteByIds: vi.fn<VectorSearchLike["deleteByIds"]>(async (indexName, indexIds) => {
+                deleteByIds: vi.fn<VectorSearchLike["deleteByIds"]>(async () => {
+                    return { skipped: [] };
+                }),
+                deleteRowVectors: vi.fn<VectorSearchLike["deleteRowVectors"]>(async (indexName, indexIds) => {
                     deletes.push([indexName, indexIds]);
                 }),
                 deletes,
@@ -501,7 +504,10 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
             // Stateful double: what is in the index right now, not what was called.
             const stored = new Map<string, unknown>();
             const vectors: VectorSearchLike = {
-                deleteByIds: async (_index, ids) => {
+                deleteByIds: async () => {
+                    return { skipped: [] };
+                },
+                deleteRowVectors: async (_index, ids) => {
                     for (const id of ids) {
                         stored.delete(id);
                     }

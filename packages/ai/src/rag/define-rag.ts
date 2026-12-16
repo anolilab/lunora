@@ -23,6 +23,7 @@ import type {
     RagToolOptions,
     RagVectorUpsertInput,
     RemoveInput,
+    RemoveResult,
     RetrievedChunk,
     RetrieveOptions,
     RetrieveResult,
@@ -132,6 +133,13 @@ const writeRecords = async (
 
     await store.upsertMany([records[0] as RagVectorUpsertInput], operation);
     notify(0);
+};
+
+/** The ids a store's delete says it left alone — see {@link RagVectorStore.deleteByIds}. */
+const skippedIds = (result: unknown): ReadonlyArray<string> => {
+    const skipped = (result as { skipped?: unknown } | null | undefined)?.skipped;
+
+    return Array.isArray(skipped) ? (skipped as string[]) : [];
 };
 
 /**
@@ -752,14 +760,15 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
          *
          * EVENTUALLY CONSISTENT, and both callers below inherit that. Vectorize
          * applies mutations asynchronously, so a head written moments ago may not
-         * be readable yet and this returns `{}`. The consequences differ by caller:
+         * be readable yet and this returns `found: false`. The consequences differ by caller:
          *
          * `index()` treats an invisible head as "changed" and re-indexes, which is
          * idempotent — a wasted embed, nothing worse. `remove()` and the
          * shrink-on-reindex path instead use `chunks` to decide HOW MANY chunks to
          * delete, so an invisible head means `remove()` deletes only chunk #0 and a
-         * shrinking reindex leaves its trailing chunks searchable — silently, since
-         * both report success.
+         * shrinking reindex leaves its trailing chunks searchable. `remove()` says
+         * so with `found: false`. The reindex cannot: an invisible head looks the
+         * same as a source that was never indexed.
          *
          * So a `remove()` (or a shrinking `index({ reindex: true })`) issued in
          * the same request as the `index()` that created the source can under-
@@ -767,22 +776,30 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
          * A store with read-after-write consistency (`sqliteVectorStore`, whose
          * `exec` is synchronous) has no such window.
          */
-        const readHead = async (sourceId: string, namespace?: string): Promise<{ chunks?: number; hash?: string }> => {
+        const readHead = async (sourceId: string, namespace?: string): Promise<{ chunks?: number; found: boolean; hash?: string }> => {
             const [head] = await store.getByIds([chunkVectorId(namespace, sourceId, 0)], namespace);
             const hash = head?.metadata?.[HASH_KEY];
             const chunks = head?.metadata?.[COUNT_KEY];
 
             return {
                 chunks: typeof chunks === "number" && Number.isInteger(chunks) && chunks > 0 ? chunks : undefined,
+                found: head !== undefined,
                 hash: typeof hash === "string" ? hash : undefined,
             };
         };
 
-        const deleteChunkRange = async (sourceId: string, from: number, to: number, namespace: string | undefined, operation?: object): Promise<void> => {
+        /** Resolves with the ids the store left alone. */
+        const deleteChunkRange = async (
+            sourceId: string,
+            from: number,
+            to: number,
+            namespace: string | undefined,
+            operation?: object,
+        ): Promise<ReadonlyArray<string>> => {
             const ids = Array.from({ length: to - from }, (_, offset) => chunkVectorId(namespace, sourceId, from + offset));
 
             if (ids.length === 0) {
-                return;
+                return [];
             }
 
             const removeText = async (): Promise<void> => {
@@ -795,13 +812,14 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             // never strands vectors without their text. Otherwise the order is delete
             // then remove, inline.
             if (operation === undefined || !store.capabilities.deferredDelete) {
-                await store.deleteByIds(ids, namespace);
+                const result = await store.deleteByIds(ids, namespace);
+
                 await removeText();
 
-                return;
+                return skippedIds(result);
             }
 
-            await store.deleteByIds(ids, namespace, operation, removeText);
+            return skippedIds(await store.deleteByIds(ids, namespace, operation, removeText));
         };
 
         const index = async (input: IndexInput): Promise<IndexResult> => {
@@ -829,6 +847,7 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
                     chunks: previous.chunks,
                     ids: Array.from({ length: previous.chunks }, (_, chunkIndex) => chunkVectorId(effectiveNamespace, input.id, chunkIndex)),
                     unchanged: true,
+                    undeleted: [],
                 };
             }
 
@@ -938,14 +957,15 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             // them so they cannot keep matching. New chunks are already written,
             // so retrieval never observes a gap. Carries the call's token so a
             // deferred facade queues it after chunk #0 and skips it if a write failed.
-            if (previous.chunks !== undefined && previous.chunks > pieces.length) {
-                await deleteChunkRange(input.id, pieces.length, previous.chunks, effectiveNamespace, operation);
-            }
+            const undeleted =
+                previous.chunks !== undefined && previous.chunks > pieces.length
+                    ? await deleteChunkRange(input.id, pieces.length, previous.chunks, effectiveNamespace, operation)
+                    : [];
 
-            return { chunks: pieces.length, ids, unchanged: false };
+            return { chunks: pieces.length, ids, unchanged: false, undeleted };
         };
 
-        const remove = async (input: RemoveInput): Promise<void> => {
+        const remove = async (input: RemoveInput): Promise<RemoveResult> => {
             checkNamespace(input.namespace);
 
             const effectiveNamespace = withModelTag(input.namespace);
@@ -957,7 +977,9 @@ const defineRag = (config: RagConfig): ((context: RagContext) => Rag) => {
             // Without a head record there is nothing reliable to delete; a head
             // without a count (never written by this helper) still has chunk #0
             // itself to clean up.
-            await deleteChunkRange(input.id, 0, totalChunks, effectiveNamespace);
+            const undeleted = await deleteChunkRange(input.id, 0, totalChunks, effectiveNamespace);
+
+            return { found: previous.found, undeleted };
         };
 
         /** Fetch chunk texts by vector id — from the text store or from vector metadata. */

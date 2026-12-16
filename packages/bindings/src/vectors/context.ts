@@ -28,6 +28,22 @@ interface VectorRecordLike {
     values: ReadonlyArray<number>;
 }
 
+/** What a `deleteByIds` call removed, told by what it did not. */
+interface VectorDeleteResultLike {
+    /**
+     * Set when the delete is still queued behind the commit, so `skipped` is not
+     * known yet and comes back empty; ids skipped later are logged instead.
+     */
+    deferred?: true;
+
+    /**
+     * Ids left alone because they could not be read back under the resolved
+     * namespace: no such vector, another namespace's, or one written moments ago
+     * that Vectorize does not serve yet. Always empty when no namespace applies.
+     */
+    skipped: ReadonlyArray<string>;
+}
+
 interface VectorQueryInputLike {
     embed?: VectorEmbedderLike;
     filter?: Record<string, unknown>;
@@ -66,7 +82,21 @@ interface VectorUpsertInputLike {
 interface VectorSearchLike {
     /** Set when `deleteByIds` honours its `operation` and `afterDelete` arguments. */
     deferredDelete?: boolean;
-    deleteByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string, operation?: object, afterDelete?: () => Promise<void>) => Promise<void>;
+    deleteByIds: (
+        indexName: string,
+        ids: ReadonlyArray<string>,
+        namespace?: string,
+        operation?: object,
+        afterDelete?: () => Promise<void>,
+    ) => Promise<VectorDeleteResultLike>;
+
+    /**
+     * Delete by the ids of rows this shard owns — for the write hook and the
+     * backfill, never for ids a caller supplied. Unlike `deleteByIds`, an id that
+     * cannot be read back is deleted too. Not part of `@lunora/server`'s
+     * `VectorSearch`, so app code does not see it on `ctx.vectors`.
+     */
+    deleteRowVectors: (indexName: string, ids: ReadonlyArray<string>) => Promise<void>;
     getByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string) => Promise<ReadonlyArray<VectorRecordLike>>;
     query: (indexName: string, input: VectorQueryInputLike) => Promise<VectorMatchesLike>;
     upsert: (indexName: string, input: VectorUpsertInputLike, operation?: object) => Promise<void>;
@@ -187,9 +217,11 @@ interface CreateContextVectorsOptions {
  * isolation is enforced client-side: `getByIds` drops any returned record
  * whose `namespace` doesn't match (fail closed: a record with no `namespace`
  * field is treated as a mismatch, never as "belongs to everyone"), and
- * `deleteByIds` resolves ids via `getByIds` first and only deletes the subset
- * that belongs to the resolved namespace — silently, by design (see the
- * `deleteByIds` implementation for the no-signal tradeoff this makes).
+ * `deleteByIds` resolves ids via `getByIds` first, deletes only the subset that
+ * belongs to the resolved namespace, and returns the rest as `skipped`. It
+ * cannot tell "another tenant's" from "not readable yet", and its ids may be
+ * untrusted, so an unreadable id is never deleted. `deleteRowVectors` makes the
+ * opposite choice because its ids come from rows this shard owns.
  */
 const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVectorsOptions): VectorSearchLike => {
     const defaultNamespace = options?.namespace;
@@ -310,28 +342,80 @@ const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVect
             namespace?: string,
             operation?: object,
             afterDelete?: () => Promise<void>,
-        ): Promise<void> => {
+        ): Promise<VectorDeleteResultLike> => {
             const resolved = resolveNamespace(indexName, namespace);
-            const remove = async (): Promise<void> => {
-                const matching = resolved === undefined ? undefined : await getMatchingRecords(indexName, ids, resolved);
+            const remove = async (): Promise<ReadonlyArray<string>> => {
+                let skipped: ReadonlyArray<string> = [];
 
-                if (matching === undefined) {
+                if (resolved === undefined) {
                     await lunora.deleteByIds(indexName, ids);
-                } else if (matching.length > 0) {
-                    await lunora.deleteByIds(
-                        indexName,
-                        matching.map((record) => record.id),
-                    );
+                } else {
+                    const records = await getMatchingRecords(indexName, ids, resolved);
+                    const owned = new Set(records.map((record) => record.id));
+
+                    skipped = ids.filter((id) => !owned.has(id));
+
+                    if (owned.size > 0) {
+                        await lunora.deleteByIds(indexName, [...owned]);
+                    }
                 }
 
                 // Runs inside the same guarded closure, so it is skipped with the delete.
                 await afterDelete?.();
+
+                return skipped;
             };
 
+            if (operation === undefined || deferAfterCommit === undefined) {
+                return { skipped: await remove() };
+            }
+
             // With an `operation` token the delete joins that operation's deferred
-            // writes (after the ones queued so far, skipped if one failed);
-            // without one it runs inline, as before.
-            await (operation !== undefined && deferAfterCommit !== undefined ? deferAfterCommit(guardDeferred(remove, operation)) : remove());
+            // writes (after the ones queued so far, skipped if one failed). With no
+            // transaction open the host runs it before `deferAfterCommit` resolves,
+            // and the caller still gets the real answer.
+            let skipped: ReadonlyArray<string> | undefined;
+            let returned = false;
+
+            await deferAfterCommit(
+                guardDeferred(async () => {
+                    skipped = await remove();
+
+                    if (returned && skipped.length > 0) {
+                        // eslint-disable-next-line no-console -- the caller has returned, so a log line is the only signal left
+                        console.warn(
+                            `[@lunora/bindings/vectors] deferred delete on index "${indexName}" skipped ${String(skipped.length)} id(s) it could not read back under its namespace: ${skipped.slice(0, 20).join(", ")}`,
+                        );
+                    }
+                }, operation),
+            );
+            returned = true;
+
+            return skipped === undefined ? { deferred: true, skipped: [] } : { skipped };
+        },
+        deleteRowVectors: async (indexName: string, ids: ReadonlyArray<string>): Promise<void> => {
+            const resolved = resolveNamespace(indexName, undefined);
+
+            if (resolved === undefined) {
+                await lunora.deleteByIds(indexName, ids);
+
+                return;
+            }
+
+            // Vectorize serves a write only once its asynchronous job has applied it,
+            // so the vector of a row deleted soon after its insert is not readable
+            // yet. Its writes apply in order of arrival, so deleting the id anyway
+            // wins over the pending upsert; skipping it would strand the vector.
+            // Only a record read back under ANOTHER namespace is proof the id is not
+            // this shard's (two shards importing the same row id). One with no
+            // namespace predates sharding and belongs to this row.
+            const records = await lunora.getByIds(indexName, ids);
+            const foreign = new Set(records.filter((record) => record.namespace !== undefined && record.namespace !== resolved).map((record) => record.id));
+            const owned = ids.filter((id) => !foreign.has(id));
+
+            if (owned.length > 0) {
+                await lunora.deleteByIds(indexName, owned);
+            }
         },
         getByIds: async (indexName: string, ids: ReadonlyArray<string>, namespace?: string): Promise<ReadonlyArray<VectorRecordLike>> => {
             const resolved = resolveNamespace(indexName, namespace);
@@ -612,12 +696,10 @@ const planRowSync = (schema: SchemaLike, event: WriteEvent): RowSyncPlan | undef
  * `ctx.vectors`, constructed with the identical shard-key `namespace` default
  * AND the identical `shardedIndexNames` — so `ctx.vectors.query`/`getByIds`/
  * `deleteByIds` are scoped without any app code changes. One consequence of
- * sharing that instance: this hook's own internal `deleteByIds` calls (on row
- * delete and on a cleared inline field) now also go through the
- * namespace-verifying path described on
- * {@link createContextVectors} — an extra `getByIds` subrequest per
- * delete-shaped write, not a behavior change (the row being deleted was
- * written under this same shard's namespace, so the verification passes).
+ * sharing that instance: this hook's own deletes (a deleted or soft-deleted
+ * row, a cleared or blank source) cost an extra `getByIds` subrequest on a
+ * sharded index. They go through `deleteRowVectors`, not `deleteByIds`: the row
+ * is this shard's, so a vector that is not readable yet must still be deleted.
  * This never hits {@link createContextVectors}'s root-instance throw: a write
  * event only ever fires for a table THIS DO instance owns, so if this hook
  * processes a write for a sharded index, this instance IS a real per-tenant
@@ -657,7 +739,7 @@ const createVectorSyncHook = (options: { allowSharedNamespace?: boolean; namespa
         // A partial failure is left partial (see the docblock).
         const operations: (() => Promise<void>)[] = [
             ...plan.deletes.map((name) => async (): Promise<void> => {
-                await vectors.deleteByIds(name, [event.id]);
+                await vectors.deleteRowVectors(name, [event.id]);
             }),
             ...plan.upserts.map((upsert) => async (): Promise<void> => {
                 if (!allowSharedNamespace && namespace === undefined) {
@@ -787,7 +869,7 @@ const settleEach = async <T, U>(
  * The backfill's counterpart to {@link createVectorSyncHook}: the same
  * {@link planRowSync} decision for a whole page of rows, with the remote calls
  * batched — every row is embedded (bounded concurrency), then each index takes
- * ONE `upsertMany` and ONE `deleteByIds` per 1000 rows instead of a call per row.
+ * ONE `upsertMany` and ONE `deleteRowVectors` per 1000 rows instead of a call per row.
  * That is what keeps a page short enough to hold the shard's write-hook chain.
  *
  * Failures are split in two, because they need opposite handling.
@@ -801,7 +883,7 @@ const settleEach = async <T, U>(
  * call rejects, so the page is retried. It is recognised by the error where the
  * error says (an HTTP 5xx/408/429 status, a timeout — see {@link classifyFailure};
  * these reject as `SERVICE_UNAVAILABLE`), and otherwise as every attempt in a
- * group of two or more failing, and as a failed `deleteByIds` (which has no row
+ * group of two or more failing, and as a failed `deleteRowVectors` (which has no row
  * content to blame). A batch `upsertMany` that fails is retried one row at a
  * time to tell the two apart. A group that fails whole on every retry — each
  * row refused for the same reason, with no status to show it — rejects each
@@ -909,7 +991,7 @@ const syncPage = async (
     for (const [name, ids] of deletes) {
         for (const batch of chunk(ids, MAX_BATCH)) {
             // eslint-disable-next-line no-await-in-loop -- one batch call per index at a time keeps the subrequest count flat
-            await options.vectors.deleteByIds(name, batch);
+            await options.vectors.deleteRowVectors(name, batch);
         }
     }
 
@@ -992,6 +1074,7 @@ export type {
     TableVectorIndexLike,
     VectorBackfillFailure,
     VectorBackfillSync,
+    VectorDeleteResultLike,
     VectorEmbedderLike,
     VectorIndexDefinitionLike,
     VectorMatchesLike,

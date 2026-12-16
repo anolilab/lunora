@@ -4,6 +4,7 @@ export type {
     TableVectorIndexLike,
     VectorBackfillFailure,
     VectorBackfillSync,
+    VectorDeleteResultLike,
     VectorEmbedderLike,
     VectorIndexDefinitionLike,
     VectorMatchesLike,

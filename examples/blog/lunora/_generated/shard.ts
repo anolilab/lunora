@@ -185,6 +185,9 @@ const vectorsStub: VectorSearchLike = {
     deleteByIds: async () => {
         throw new Error("ctx.vectors: no vectors configured. Pass `vectors` to createShardDO().");
     },
+    deleteRowVectors: async () => {
+        throw new Error("ctx.vectors: no vectors configured. Pass `vectors` to createShardDO().");
+    },
     getByIds: async () => {
         throw new Error("ctx.vectors: no vectors configured. Pass `vectors` to createShardDO().");
     },

@@ -3428,6 +3428,15 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 
 Re-exported from `@lunora/values` — signature tracked at its source.
 
+### `VectorDeleteResult` (interface)
+
+```ts
+interface VectorDeleteResult {
+    deferred?: true;
+    skipped: ReadonlyArray<string>;
+}
+```
+
 ### `VectorEmbedder` (type)
 
 ```ts
@@ -3518,7 +3527,7 @@ interface VectorRecord {
 ```ts
 interface VectorSearch<IndexName extends string = string> extends VectorSearchReader<IndexName> {
     deferredDelete?: boolean;
-    deleteByIds: (indexName: IndexName, ids: ReadonlyArray<string>, namespace?: string, operation?: object, afterDelete?: () => Promise<void>) => Promise<void>;
+    deleteByIds: (indexName: IndexName, ids: ReadonlyArray<string>, namespace?: string, operation?: object, afterDelete?: () => Promise<void>) => Promise<VectorDeleteResult>;
     upsert: (indexName: IndexName, input: VectorUpsertInput, operation?: object) => Promise<void>;
     upsertMany?: (indexName: IndexName, inputs: ReadonlyArray<VectorUpsertInput>, operation?: object) => Promise<void>;
     upsertNow: (indexName: IndexName, input: VectorUpsertInput) => Promise<void>;
@@ -6585,6 +6594,10 @@ Re-exported from `@lunora/server` — signature tracked in that section.
 Re-exported from `@lunora/server` — signature tracked in that section.
 
 ### `TtlDefinition` (interface)
+
+Re-exported from `@lunora/server` — signature tracked in that section.
+
+### `VectorDeleteResult` (interface)
 
 Re-exported from `@lunora/server` — signature tracked in that section.
 

@@ -2159,15 +2159,39 @@ interface VectorSearchReader<IndexName extends string = string> {
     query: (indexName: IndexName, input: VectorQueryInput) => Promise<VectorMatches>;
 }
 
+/** What a `deleteByIds` call removed, told by what it did not. */
+interface VectorDeleteResult {
+    /**
+     * Set when the delete is still queued behind the commit, so `skipped` is not
+     * known yet and comes back empty; ids skipped later are logged instead. Only
+     * happens with an `operation` token.
+     */
+    deferred?: true;
+
+    /**
+     * Ids left alone because they could not be read back in this shard's
+     * namespace: no such vector, another tenant's, or one written moments ago
+     * that Vectorize does not serve yet (retry those). Always empty on an index
+     * with no namespace.
+     */
+    skipped: ReadonlyArray<string>;
+}
+
 /**
  * Mutating vector surface on {@link MutationCtx} / {@link ActionCtx}. `upsert`
  * is queued post-commit by default; `upsertNow` forces a synchronous write.
- * `db.delete` on a vectorized table auto-propagates the matching `deleteByIds`.
+ * `db.delete` on a vectorized table deletes the row's vectors by itself.
  */
 interface VectorSearch<IndexName extends string = string> extends VectorSearchReader<IndexName> {
     /** Set when `deleteByIds` honours its `operation` and `afterDelete` arguments. */
     deferredDelete?: boolean;
-    deleteByIds: (indexName: IndexName, ids: ReadonlyArray<string>, namespace?: string, operation?: object, afterDelete?: () => Promise<void>) => Promise<void>;
+    deleteByIds: (
+        indexName: IndexName,
+        ids: ReadonlyArray<string>,
+        namespace?: string,
+        operation?: object,
+        afterDelete?: () => Promise<void>,
+    ) => Promise<VectorDeleteResult>;
     upsert: (indexName: IndexName, input: VectorUpsertInput, operation?: object) => Promise<void>;
 
     /**
@@ -2999,6 +3023,7 @@ export type {
     TriggerTiming,
     TriggerUpdateEvent,
     TtlDefinition,
+    VectorDeleteResult,
     VectorEmbedder,
     VectorIndexDefinition,
     VectorMatch,

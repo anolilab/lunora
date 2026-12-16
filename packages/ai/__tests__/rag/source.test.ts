@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { RagObjectSource, RagSourceObject } from "../../src/rag/source";
 import { defineRagSource } from "../../src/rag/source";
-import type { IndexResult, Rag, RemoveInput } from "../../src/rag/types";
+import type { IndexResult, Rag, RemoveInput, RemoveResult } from "../../src/rag/types";
 
 /** A `Rag` double recording what it was asked to index and remove. */
-const fakeRag = (): { indexed: Map<string, string>; rag: Rag; removed: string[] } => {
+const fakeRag = (removeResult?: RemoveResult): { indexed: Map<string, string>; rag: Rag; removed: string[] } => {
     const indexed = new Map<string, string>();
     const removed: string[] = [];
 
@@ -20,13 +20,13 @@ const fakeRag = (): { indexed: Map<string, string>; rag: Rag; removed: string[] 
 
                 indexed.set(input.id, input.text);
 
-                return Promise.resolve({ chunks: 1, ids: [`${input.id}#0`], unchanged });
+                return Promise.resolve({ chunks: 1, ids: [`${input.id}#0`], unchanged, undeleted: [] });
             },
-            remove: (input: RemoveInput): Promise<void> => {
+            remove: (input: RemoveInput): Promise<RemoveResult> => {
                 removed.push(input.id);
                 indexed.delete(input.id);
 
-                return Promise.resolve();
+                return Promise.resolve(removeResult ?? { found: true, undeleted: [] });
             },
             retrieve: () => {
                 throw new Error("unused");
@@ -95,6 +95,20 @@ describe("defineRagSource", () => {
         // A document deleted at the source but left indexed keeps being cited.
         expect(report.pruned).toStrictEqual(["b.txt"]);
         expect(removed).toStrictEqual(["b.txt"]);
+    });
+
+    it.each([
+        ["has no readable record of the key", { found: false, undeleted: [] }],
+        ["left chunks behind", { found: true, undeleted: ["b.txt#0"] }],
+    ])("reports a prune as unconfirmed, not pruned, when the index %s", async (_label, removeResult) => {
+        expect.assertions(2);
+
+        const { rag } = fakeRag(removeResult);
+        const report = await defineRagSource(rag).sync(source({ "a.txt": "alpha" }), { knownKeys: ["b.txt"] });
+
+        // A caller drops pruned keys from its set, after which nothing would try again.
+        expect(report.pruned).toStrictEqual([]);
+        expect(report.unconfirmed).toStrictEqual(["b.txt"]);
     });
 
     it("prunes nothing without knownKeys, however many passes it has run", async () => {

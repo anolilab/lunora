@@ -114,6 +114,15 @@ interface RagSyncReport {
     skipped: string[];
     /** Keys whose content hash matched, so nothing was embedded. */
     unchanged: string[];
+
+    /**
+     * Keys that should have been pruned, but whose removal could not be confirmed:
+     * the index has no readable record of them, or left some of their chunks in
+     * place. Keep them in `knownKeys` so the next pass tries again. A key still
+     * here once recent writes have settled (minutes, on Vectorize) is not in the
+     * index and can be dropped.
+     */
+    unconfirmed: string[];
 }
 
 /** The bound ingestion surface. */
@@ -190,7 +199,7 @@ const defineRagSource = (rag: Rag, options: RagSourceOptions = {}): RagSourceSyn
     }
 
     const sync = async (source: RagObjectSource, passOptions: RagSyncPassOptions = {}): Promise<RagSyncReport> => {
-        const report: RagSyncReport = { indexed: [], pruned: [], skipped: [], unchanged: [] };
+        const report: RagSyncReport = { indexed: [], pruned: [], skipped: [], unchanged: [], unconfirmed: [] };
 
         // The listing is consumed as capacity frees rather than drained into an
         // array first: a bucket large enough to be worth paging would otherwise
@@ -252,8 +261,9 @@ const defineRagSource = (rag: Rag, options: RagSourceOptions = {}): RagSourceSyn
             const gone = [...passOptions.knownKeys].filter((key) => !currentKeys.has(key));
 
             await concurrentMap(gone, concurrency, async (key) => {
-                await rag.remove({ id: key, ...(options.namespace === undefined ? {} : { namespace: options.namespace }) });
-                report.pruned.push(key);
+                const { found, undeleted } = await rag.remove({ id: key, ...(options.namespace === undefined ? {} : { namespace: options.namespace }) });
+
+                (found && undeleted.length === 0 ? report.pruned : report.unconfirmed).push(key);
             });
         }
 
@@ -264,6 +274,7 @@ const defineRagSource = (rag: Rag, options: RagSourceOptions = {}): RagSourceSyn
             pruned: report.pruned.toSorted(byKey),
             skipped: report.skipped.toSorted(byKey),
             unchanged: report.unchanged.toSorted(byKey),
+            unconfirmed: report.unconfirmed.toSorted(byKey),
         };
     };
 

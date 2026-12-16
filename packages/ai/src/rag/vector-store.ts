@@ -76,7 +76,13 @@ interface RagVectorStoreCapabilities {
  */
 interface RagVectorStore {
     capabilities: RagVectorStoreCapabilities;
-    /** `afterDelete`, when given, must run once the delete has actually happened (a deferred store runs it with the delete). */
+
+    /**
+     * `afterDelete`, when given, must run once the delete has actually happened (a deferred store runs it with the delete).
+     *
+     * A store that leaves some ids alone resolves `{ skipped: ids }` and `defineRag`
+     * reports them as `undeleted`. Any other value means every id was deleted.
+     */
     deleteByIds: (ids: ReadonlyArray<string>, namespace?: string, operation?: object, afterDelete?: () => Promise<void>) => Promise<unknown>;
     getByIds: (ids: ReadonlyArray<string>, namespace?: string) => Promise<ReadonlyArray<RagVectorRecord>>;
     query: (input: RagVectorQueryInput) => Promise<RagVectorMatches>;
