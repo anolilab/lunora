@@ -1398,6 +1398,12 @@ export const mailer = () => ${expression};
             ["is", "middleware.ts", true],
             ["is", "proxy.js", true],
             ["is", "instrumentation.ts", true],
+            ["is", "app.vue", true],
+            ["is", "pages/contact.vue", true],
+            ["is", "src/pages/contact.astro", true],
+            ["is not", "app/api/send/route.test.ts", false],
+            ["is not", "server/__tests__/send.ts", false],
+            ["is not", "lunora/mail.spec.ts", false],
             ["is not", "scripts/send.ts", false],
             ["is not", "vite.config.ts", false],
         ])("%s needed when only %s, which nothing imports, builds a Resend mailer", async (_label, path, expected) => {
@@ -1407,6 +1413,31 @@ export const mailer = () => ${expression};
             write(path, `import { createMailer } from "@lunora/mail";\nexport const mailer = (apiKey) => createMailer({ apiKey, from: "a@b.c" });\n`);
 
             await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it("is needed for an app that itself sits below a __tests__ folder", async () => {
+            expect.assertions(1);
+
+            const projectRoot = join(root, "__tests__/app");
+
+            write("__tests__/app/wrangler.jsonc", WRANGLER_WITH_EMAIL);
+            write("__tests__/app/src/server/index.ts", ENTRY_SHARD_ONLY);
+            write("__tests__/app/lunora/mail.ts", GUARDED);
+            write(
+                "__tests__/app/server/send.ts",
+                `import { createMailer } from "@lunora/mail";\nexport const mailer = (apiKey) => createMailer({ apiKey, from: "a@b.c" });\n`,
+            );
+
+            expect(secretSourcesFromBindings(await inferLunoraBindings({ projectRoot }))).toContain("@lunora/mail");
+        });
+
+        it("is not needed because of a component that does not name the mail package", async () => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", GUARDED);
+            write("app.vue", `<script setup>import { useQuery } from "@lunora/vue";</script>`);
+
+            await expect(needsResend()).resolves.toBe(false);
         });
 
         it.each([
@@ -1425,14 +1456,14 @@ export const mailer = () => ${expression};
         });
 
         it.each([
-            ["is", "../app/Form.svelte", true],
+            ["is", "../lib/Form.svelte", true],
             ["is", "../app/missing", true],
             ["is not", "../app/welcome.html?raw", false],
             ["is not", "./_generated/server", false],
         ])("%s needed when a module imports %s, which no file it can read resolves", async (_label, specifier, expected) => {
             expect.assertions(1);
 
-            write("app/Form.svelte", `<script>import { createMailer } from "@lunora/mail";</script>`);
+            write("lib/Form.svelte", `<script>import { createMailer } from "@lunora/mail";</script>`);
             write("app/welcome.html", "<p>hi</p>");
             write("lunora/mail.ts", `import "${specifier}";\n${GUARDED}`);
 

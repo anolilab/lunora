@@ -108,6 +108,14 @@ const FRAMEWORK_DIRECTORIES = ["app", "pages", "plugins", "server"] as const;
 
 const FRAMEWORK_ROOT_FILE = /^(?:instrumentation|middleware|proxy)\.[cm]?[jt]s$/u;
 
+/** A component whose script the TypeScript parse cannot read. */
+const COMPONENT_FILE = /\.(?:astro|svelte|vue)$/u;
+
+const SECRET_PACKAGE_PATTERN = /["'](?:@lunora|lunorash)\/(?:mail|payment)["'/]/u;
+
+/** Tests sit beside the code they cover and are never deployed. */
+const TEST_FILE = /(?:\.(?:spec|test)\.[cm]?[jt]sx?|\/__tests__\/.*)$/u;
+
 const ENV_DB_PATTERN = /\benv\s*\.\s*DB\b/;
 const ENV_AI_PATTERN = /\benv\s*\.\s*AI\b/;
 
@@ -931,6 +939,24 @@ const workerModules = (roots: Iterable<string>, generatedRoot: string): ts.Sourc
         : modules;
 };
 
+/**
+ * Whether a component of the app names the mail or the payment package. What it does with it cannot be told, so no key may be dropped.
+ * Nuxt keeps `app.vue` and `error.vue` at the project root.
+ */
+const componentNamesSecretPackage = (projectRoot: string, scanDirectories: ReadonlyArray<string>): boolean => {
+    const components = readdirSync(projectRoot).filter((name) => COMPONENT_FILE.test(name));
+
+    for (const directory of new Set([...scanDirectories, ...FRAMEWORK_DIRECTORIES])) {
+        if (existsSync(join(projectRoot, directory))) {
+            const names = readdirSync(join(projectRoot, directory), { encoding: "utf8", recursive: true });
+
+            components.push(...names.filter((name) => COMPONENT_FILE.test(name)).map((name) => join(directory, name)));
+        }
+    }
+
+    return components.some((name) => SECRET_PACKAGE_PATTERN.test(readFileSync(join(projectRoot, name), "utf8")));
+};
+
 /** The files a framework loads by their path, outside the scanned directories. */
 const frameworkFiles = (projectRoot: string): string[] => {
     const files = readdirSync(projectRoot)
@@ -956,8 +982,12 @@ const configuredSecretFlags = (
     const configured = scanned.usesMail && onCloudflare ? readSendEmailBindings(options.projectRoot, options.environment) : new Set<string>();
     // Walked only for an app with a key to drop.
     const modules =
-        configured.size > 0 || PAYMENT_ADAPTERS.some(([flag]) => scanned[flag])
-            ? workerModules([...roots, ...frameworkFiles(options.projectRoot)], generatedRoot)
+        (configured.size > 0 || PAYMENT_ADAPTERS.some(([flag]) => scanned[flag])) &&
+        !componentNamesSecretPackage(options.projectRoot, options.scanDirs ?? DEFAULT_SCAN_DIRECTORIES)
+            ? workerModules(
+                  [...roots, ...frameworkFiles(options.projectRoot)].filter((file) => !TEST_FILE.test(file.slice(options.projectRoot.length))),
+                  generatedRoot,
+              )
             : undefined;
     const needed = configured.size > 0 && modules !== undefined ? mailDeliveryBindings(modules) : undefined;
 
