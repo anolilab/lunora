@@ -26,6 +26,9 @@
  * user's checked-in `wrangler.jsonc`. It returns a `cleanup` disposer so the caller
  * can remove the file when dev exits.
  */
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
+
 import { applyModify } from "../jsonc-edit";
 import { hasCloudflareCredentials } from "./credentials";
 import type { WithheldBinding } from "./dev-config";
@@ -218,6 +221,8 @@ interface MaterializeDevOptions {
     remote: boolean;
     /** Worker `vars` the session adds (`lunora dev --remote-data`); set, a temp config is always written to carry them. */
     vars?: Readonly<Record<string, string>>;
+    /** The config to copy, when the worker runs another file than `projectRoot`'s `wrangler.jsonc` (the framework-worker sidecar's). */
+    wranglerPath?: string;
 }
 
 interface MaterializeDevResult {
@@ -298,10 +303,10 @@ const materializeDevWranglerConfig = (options: MaterializeDevOptions): Materiali
     const unchanged = (reason?: string): MaterializeDevResult => {
         return { cleanup: noopCleanup, reason, remoteBindings: [], withheld: [] };
     };
-    const wranglerPath = findWranglerFile(options.projectRoot);
+    const wranglerPath = options.wranglerPath ?? findWranglerFile(options.projectRoot);
 
-    if (!wranglerPath) {
-        return unchanged("wrangler.jsonc not found");
+    if (wranglerPath === undefined || !existsSync(wranglerPath)) {
+        return unchanged(`${wranglerPath ?? "wrangler.jsonc"} not found`);
     }
 
     const { parsed: root, text } = readWranglerJsonc<RemoteWranglerShape & { env?: Record<string, RemoteWranglerShape | null | undefined> }>(wranglerPath);
@@ -339,7 +344,8 @@ const materializeDevWranglerConfig = (options: MaterializeDevOptions): Materiali
         contents = applyModify(contents, [...scope, "vars", key], value);
     }
 
-    const written = writeDevConfig(options.projectRoot, "dev", contents, options.projectRoot);
+    // Beside the copied file: wrangler resolves the config's relative `main`/`assets` paths against its directory.
+    const written = writeDevConfig(dirname(wranglerPath), "dev", contents, options.projectRoot);
 
     return { cleanup: written.cleanup, configPath: written.configPath, environment, remoteBindings, withheld };
 };

@@ -261,10 +261,7 @@ interface DevCommandPlan {
     ipv4LoopbackForced: boolean;
     nodeHost?: true;
     remote: RemotePlan;
-    remoteData?: {
-        environment: string;
-        origin: string;
-    };
+    remoteData?: Pick<RemoteDataSessionFacts, "environment" | "origin" | "writable">;
     runsCodegenWatch: boolean;
     serviceConfigCleanup?: () => void;
     sidecar?: SpawnDescriptor & {
@@ -1620,6 +1617,7 @@ interface StudioServerOptions {
         warnOnce?: (message: string) => void;
     };
     port: number;
+    remoteData?: StudioRemoteData;
     workerOrigin: string;
 }
 ```

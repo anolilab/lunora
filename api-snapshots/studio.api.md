@@ -1076,7 +1076,7 @@ const Studio: ({ i18n, locale, ...shellProps }: StudioProps) => ReactElement;
 ### `StudioApp` (const)
 
 ```ts
-const StudioApp: ({ adminToken, basePath, baseUrl, client: injectedClient, connections: hostConnections, rulesInstalled, studio, locale }?: StudioAppProps) => ReactElement;
+const StudioApp: ({ adminToken, basePath, baseUrl, client: injectedClient, connections: hostConnections, remoteData, rulesInstalled, studio, locale }?: StudioAppProps) => ReactElement;
 ```
 
 ### `StudioAppProps` (interface)
@@ -1089,6 +1089,7 @@ interface StudioAppProps {
     readonly client?: LunoraAdminClient;
     readonly connections?: ReadonlyArray<StudioConnection>;
     readonly locale?: string;
+    readonly remoteData?: StudioRemoteData;
     readonly rulesInstalled?: boolean;
     readonly studio?: Omit<StudioProps, "children" | "chrome" | "i18n" | "locale">;
 }
@@ -1148,6 +1149,15 @@ interface StudioProps {
     readonly scheduledCron?: SchedulePanelProps["loadCronJobs"];
     readonly scheduledLoad?: SchedulePanelProps["scheduledLoad"];
     readonly schemaEditable?: boolean;
+}
+```
+
+### `StudioRemoteData` (interface)
+
+```ts
+interface StudioRemoteData {
+    readonly environment: string;
+    readonly writable: boolean;
 }
 ```
 
@@ -1602,6 +1612,11 @@ const MESSAGE_IDS: readonly [
     "Lunora AI rules aren't installed.",
     "lets your coding agent use Lunora correctly.",
     "Dismiss",
+    "LIVE from {environment}, read-only",
+    "LIVE from {environment}, writes enabled",
+    "Shard rows are the deployed environment's, followed by lunora dev --remote-data; mutations are refused.",
+    "Shard rows are the deployed environment's, followed by lunora dev --remote-data; mutations write to {environment}.",
+    "Read live from {environment} at changelog seq {seq}",
     ", changed",
     "(no subject)",
     "(root)",
@@ -3245,6 +3260,7 @@ interface ShardTrafficResult {
 ```ts
 interface StudioChrome {
     readonly connections?: ConnectionControls;
+    readonly remoteData?: StudioRemoteData;
     readonly rulesInstalled?: boolean;
 }
 ```

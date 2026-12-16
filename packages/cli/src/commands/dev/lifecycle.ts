@@ -566,7 +566,9 @@ const startBackground = async (context: {
         // bare Vite dev script is not one — so a tunneled Vite project runs
         // through the daemon, which spawns Vite itself and tunnels the URL Vite
         // records (the same arrangement as a foreground `lunora dev --tunnel`).
-        if (flavor === "vite" && options.tunnel !== true) {
+        // `--remote-data` likewise: its proxy lives in the process that started
+        // the session, and this one exits once the server is up.
+        if (flavor === "vite" && options.tunnel !== true && options.remoteData === undefined) {
             // This branch spawns the framework dev script directly — it does not
             // go through `planDevCommand`, so anything {@link withViteChildEnv}
             // does not carry is dropped for good.

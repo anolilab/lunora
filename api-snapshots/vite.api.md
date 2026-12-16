@@ -113,6 +113,7 @@ interface PlanViteRemoteOptions {
     materialize?: typeof materializeDevWranglerConfig;
     projectRoot: string;
     readPreference?: typeof readProjectRemotePreference;
+    remoteDataSession?: string;
     remoteEnv?: string;
 }
 ```

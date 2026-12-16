@@ -484,6 +484,7 @@ const startStudioBestEffort = async (
                 },
             },
             port: plan.studioPort,
+            ...(plan.remoteData === undefined ? {} : { remoteData: { environment: plan.remoteData.environment, writable: plan.remoteData.writable } }),
             workerOrigin: plan.workerOrigin,
         });
     } catch (error: unknown) {
@@ -1052,9 +1053,8 @@ const tunnelRequest = (options: Pick<DevOptions, "allowMail" | "tunnel">): DevTu
     options.tunnel === true ? { allowMail: normalizeAllowMail(options.allowMail).entries } : undefined;
 
 /**
- * Why `--remote-data` cannot run in this session, or `undefined`. Checked before the background branch: a Vite
- * project's background start runs its dev script directly, which would drop the flag and serve local rows under a
- * session the user believes reads the deployed ones.
+ * Why `--remote-data` cannot run in this session, or `undefined`. Checked before the background branch, so a
+ * refused start fails in this terminal rather than in a detached daemon's log.
  */
 const remoteDataUsageError = (cwd: string, options: DevOptions): string | undefined =>
     options.remoteData === undefined
@@ -1062,6 +1062,7 @@ const remoteDataUsageError = (cwd: string, options: DevOptions): string | undefi
         : remoteDataRefusal(
               { target: options.target, tunnel: tunnelRequest(options), worker: options.worker === false ? false : undefined },
               detectDevFlavor(cwd),
+              cwd,
           );
 
 /** `--remote-data` implies remote bindings: shard rows from the deployed shard beside local D1 rows would mix two worlds. */

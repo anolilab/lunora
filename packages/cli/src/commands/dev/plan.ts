@@ -12,6 +12,8 @@ import {
     detectFramework,
     DEV_VARS_FILE,
     readDevVariablesRecord,
+    readProjectDependencyNames,
+    REMOTE_DATA_SESSION_ENV,
     resolveDeployDriver,
     resolveProjectTarget,
     resolveSchemaDirectory,
@@ -29,6 +31,7 @@ import type { DevFlavor } from "./lifecycle";
 import { codegenRequested, detectDevFlavor, viteDevCommand, withViteChildEnv } from "./lifecycle";
 import { planNodeDevServer } from "./node-dev-server";
 import { planOwnDevServer } from "./own-dev-server";
+import type { RemoteDataSession } from "./remote-data";
 import { startRemoteDataSession } from "./remote-data";
 import type { DevCommandOptions, DevCommandPlan } from "./types";
 
@@ -53,6 +56,14 @@ const DEFAULT_WORKER_PORT = 8787;
 const DEFAULT_VITE_PORT = 5173;
 
 const noopCleanup = (): void => {};
+
+/** A synchronous teardown for a session: the mirror is removed before `close` first awaits (see `startRemoteDataSession`). */
+const closeSession =
+    (session: RemoteDataSession): (() => void) =>
+    () => {
+        // eslint-disable-next-line @typescript-eslint/no-floating-promises -- teardown is synchronous by contract; the proxy close and the mirror removal finish on their own
+        session.close();
+    };
 
 /**
  * Resolve remote-binding mode into the extra `wrangler dev` args + a banner
@@ -120,8 +131,7 @@ const resolveRemotePlan = (options: DevCommandOptions, cwd: string): { args: str
             ...plan,
             cleanup: () => {
                 plan.cleanup();
-                // eslint-disable-next-line @typescript-eslint/no-floating-promises -- teardown is synchronous by contract; the proxy close and the mirror removal finish on their own
-                session.close();
+                closeSession(session)();
             },
         },
     };
@@ -333,6 +343,50 @@ const resolveInspectorPort = (options: DevCommandOptions, cwd: string): number |
 };
 
 /**
+ * The `--remote-data` half of the framework-worker sidecar, which owns the shards there: a temp copy of
+ * `wrangler.dev.jsonc` carrying the session vars with remote bindings on (the same rule as the wrangler flavor), and
+ * the mirror persisted apart from `.wrangler/state`. Throws when no copy can be written, since the sidecar would
+ * otherwise serve local rows under a session that names a deployed environment.
+ */
+const planSidecarRemoteData = (
+    options: DevCommandOptions,
+    cwd: string,
+    session: RemoteDataSession,
+): { args: string[]; cleanup: () => void; configPath: string; withheld: WithheldBinding[] } => {
+    const materialize = options.materializeDev ?? materializeDevWranglerConfig;
+    const result = materialize({ projectRoot: cwd, remote: true, vars: session.vars, wranglerPath: join(cwd, DEV_WRANGLER_CONFIG) });
+
+    if (result.configPath === undefined) {
+        throw new Error(`--remote-data could not prepare the worker sidecar's config: ${result.reason ?? `${DEV_WRANGLER_CONFIG} could not be copied`}`);
+    }
+
+    return { args: ["--persist-to", session.persistDirectory], cleanup: result.cleanup, configPath: result.configPath, withheld: result.withheld };
+};
+
+/** Merge the session variable into a child's optional `env`. */
+const withSessionEnv = (base: { env?: Record<string, string> }, session: Record<string, string>): { env?: Record<string, string> } =>
+    Object.keys(session).length === 0 ? base : { env: { ...base.env, ...session } };
+
+/**
+ * What a `--remote-data` session tells the framework dev server: the facts its studio banner shows and, when that
+ * server runs the shard worker itself (the vite flavor), the worker vars and mirror directory.
+ */
+const remoteDataChildEnv = (session: RemoteDataSession | undefined, runsWorker: boolean): Record<string, string> => {
+    if (session === undefined) {
+        return {};
+    }
+
+    const facts = {
+        environment: session.environment,
+        origin: session.origin,
+        writable: false,
+        ...(runsWorker ? { worker: { persistDirectory: session.persistDirectory, vars: session.vars } } : {}),
+    };
+
+    return { [REMOTE_DATA_SESSION_ENV]: JSON.stringify(facts) };
+};
+
+/**
  * The `framework-worker` flavor's `wrangler dev` sidecar, run from the
  * committed `wrangler.dev.jsonc`.
  */
@@ -358,13 +412,21 @@ const planWorkerSidecar = (
     // The sidecar's worker hosts the actions, so it runs the services beside it;
     // reconcile writes their bindings into `wrangler.dev.jsonc`.
     const services = planServiceConfigs(options, cwd);
+    const mirror = options.remoteDataSession === undefined ? undefined : planSidecarRemoteData(options, cwd, options.remoteDataSession);
     const devCommand = driver.toolchain.dev({
-        configPath: DEV_WRANGLER_CONFIG,
-        extraArgs: [...loopbackArgs, ...localArgs(options), "--var", "WORKER_ENV:development", ...services.args],
+        configPath: mirror?.configPath ?? DEV_WRANGLER_CONFIG,
+        extraArgs: [...loopbackArgs, ...localArgs(options), "--var", "WORKER_ENV:development", ...services.args, ...(mirror?.args ?? [])],
     });
     const exec = toolchainExecArgs(manager, devCommand);
 
-    return { cleanup: services.cleanup, sidecar: { args: exec.args, command: exec.command, cwd, tag: "worker" }, withheld: services.withheld };
+    return {
+        cleanup: () => {
+            services.cleanup();
+            mirror?.cleanup();
+        },
+        sidecar: { args: exec.args, command: exec.command, cwd, tag: "worker" },
+        withheld: [...services.withheld, ...(mirror?.withheld ?? [])],
+    };
 };
 
 /**
@@ -431,6 +493,7 @@ const planDevCommand = (options: DevCommandOptions): DevCommandPlan => {
         // spawns, so `lunora/server.ts`'s `_generated` imports resolve.
         const worker = flavor === "framework-worker" ? planWorkerSidecar(options, cwd, manager) : undefined;
         const sidecar = worker?.sidecar;
+        const session = options.remoteDataSession;
 
         warnWranglerOnlyFlags(options, flavor);
 
@@ -438,7 +501,14 @@ const planDevCommand = (options: DevCommandOptions): DevCommandPlan => {
             runsCodegenWatch: false,
             flavor,
             ipv4LoopbackForced: false,
-            remote: { bindings: [], cleanup: noopCleanup, enabled: options.remote === true, withheld: worker?.withheld ?? [] },
+            remote: {
+                bindings: [],
+                // The session's proxy and mirror live in this process, whichever child runs the shards.
+                cleanup: session === undefined ? noopCleanup : closeSession(session),
+                enabled: options.remote === true || session !== undefined,
+                withheld: worker?.withheld ?? [],
+            },
+            ...(session === undefined ? {} : { remoteData: { environment: session.environment, origin: session.origin, writable: false } }),
             ...(worker ? { serviceConfigCleanup: worker.cleanup } : {}),
             ...(sidecar ? { sidecar } : {}),
             studioEnabled: false,
@@ -455,7 +525,7 @@ const planDevCommand = (options: DevCommandOptions): DevCommandPlan => {
                 args: exec.args,
                 command: exec.command,
                 cwd,
-                ...withViteChildEnv(options),
+                ...withSessionEnv(withViteChildEnv(options), remoteDataChildEnv(session, flavor === "vite")),
                 tag: "vite",
             },
         };
@@ -509,7 +579,7 @@ const planDevCommand = (options: DevCommandOptions): DevCommandPlan => {
         remote: { ...remote.plan, withheld: [...remote.plan.withheld, ...services.withheld] },
         ...(options.remoteDataSession === undefined
             ? {}
-            : { remoteData: { environment: options.remoteDataSession.environment, origin: options.remoteDataSession.origin } }),
+            : { remoteData: { environment: options.remoteDataSession.environment, origin: options.remoteDataSession.origin, writable: false } }),
         serviceConfigCleanup: services.cleanup,
         studioEnabled: options.studio !== false,
         studioPort: options.port ?? DEFAULT_STUDIO_PORT,
@@ -521,20 +591,22 @@ const planDevCommand = (options: DevCommandOptions): DevCommandPlan => {
 };
 
 /**
- * Why this session cannot run `--remote-data`, or `undefined`. Phase 1 (plan 798) owns the worker's config and
- * persistence only on the wrangler flavor; everywhere else the flag is refused by name rather than ignored, since a
- * session that silently ran local would print data it did not read from the deployed environment.
+ * Why this session cannot run `--remote-data`, or `undefined`. The flag needs this process to own the shard worker's
+ * config and persistence: `wrangler dev` itself, the framework-worker sidecar, or `@lunora/vite`'s plugin inside the
+ * framework dev server. Anything else is refused by name rather than ignored, since a session that silently ran
+ * local would show data it did not read from the deployed environment.
  */
-const remoteDataRefusal = (options: Pick<DevCommandOptions, "target" | "tunnel" | "worker">, flavor: DevFlavor): string | undefined => {
+const remoteDataRefusal = (options: Pick<DevCommandOptions, "target" | "tunnel" | "worker">, flavor: DevFlavor, cwd: string): string | undefined => {
     if (options.target !== undefined && (targetRunsOwnDevServer(options.target) || servesDevInProcess(options.target))) {
-        return `--remote-data needs a \`wrangler dev\` session, and --target ${options.target} runs its own dev server`;
+        return `--remote-data needs a workerd session, and --target ${options.target} runs its own dev server`;
     }
 
-    if (flavor !== "wrangler") {
-        return `--remote-data runs only where \`lunora dev\` spawns \`wrangler dev\` itself; this project runs its worker inside ${flavor === "vite" ? "Vite" : "the framework's dev server"}`;
+    // The vite flavor's worker is configured by `@lunora/vite`'s remote-bindings plugin; `@lunora/rspack` has none.
+    if (flavor === "vite" && !readProjectDependencyNames(cwd).has("@lunora/vite")) {
+        return "--remote-data needs @lunora/vite to wire the worker inside the dev server; this project runs it through @lunora/rspack, which cannot yet";
     }
 
-    if (options.worker === false) {
+    if (flavor === "wrangler" && options.worker === false) {
         return "--remote-data needs the worker this command spawns; drop --no-worker";
     }
 
@@ -548,14 +620,15 @@ const remoteDataRefusal = (options: Pick<DevCommandOptions, "target" | "tunnel" 
 /** Plan a `--remote-data` session: refuse what phase 1 cannot run, then start the proxy and plan around it. */
 const planRemoteDataDev = async (options: DevCommandOptions & { cwd: string }, environment: string): Promise<DevCommandPlan> => {
     const flavor = options.flavor ?? detectDevFlavor(options.cwd);
-    const refusal = remoteDataRefusal(options, flavor);
+    const refusal = remoteDataRefusal(options, flavor, options.cwd);
 
     if (refusal !== undefined) {
         throw new Error(refusal);
     }
 
-    const workerPort = await resolveWorkerPort(options, options.cwd);
-    const inspectorPort = resolveInspectorPort(options, options.cwd);
+    // As `buildDevPlan`: only the wrangler flavor pre-picks the ports its own `wrangler dev` argv carries.
+    const workerPort = flavor === "wrangler" ? await resolveWorkerPort(options, options.cwd) : options.workerPort;
+    const inspectorPort = flavor === "wrangler" ? resolveInspectorPort(options, options.cwd) : options.inspectorPort;
     const session = await (options.startRemoteData ?? startRemoteDataSession)({ cwd: options.cwd, environment, logger: options.logger });
 
     try {

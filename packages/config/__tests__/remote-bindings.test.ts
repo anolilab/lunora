@@ -630,6 +630,42 @@ describe("materializeDevWranglerConfig with session vars", () => {
 
         result.cleanup();
     });
+
+    it("copies the named config instead of wrangler.jsonc, beside it, for the framework-worker sidecar", () => {
+        expect.assertions(3);
+
+        writeFileSync(join(root, "wrangler.jsonc"), `{ "name": "deploy" }`, "utf8");
+        writeFileSync(join(root, "wrangler.dev.jsonc"), `{ "name": "sidecar", "d1_databases": [{ "binding": "DB", "database_id": "x" }] }`, "utf8");
+
+        const result = materializeDevWranglerConfig({
+            hasCredentials: () => true,
+            projectRoot: root,
+            remote: true,
+            vars: { LUNORA_REMOTE_DATA_PROXY: "http://127.0.0.1:4000/frame" },
+            wranglerPath: join(root, "wrangler.dev.jsonc"),
+        });
+        const copied = readJsonc(readFileSync(result.configPath!, "utf8")) as { d1_databases: { remote?: boolean }[]; name: string };
+
+        expect(copied.name).toBe("sidecar");
+        expect(copied.d1_databases[0]?.remote).toBe(true);
+        expect(result.configPath!.startsWith(root)).toBe(true);
+
+        result.cleanup();
+    });
+
+    it("writes nothing for a named config that does not exist", () => {
+        expect.assertions(2);
+
+        const result = materializeDevWranglerConfig({
+            hasCredentials: () => true,
+            projectRoot: root,
+            remote: true,
+            wranglerPath: join(root, "wrangler.dev.jsonc"),
+        });
+
+        expect(result.configPath).toBeUndefined();
+        expect(result.reason).toMatch(/wrangler\.dev\.jsonc not found/u);
+    });
 });
 
 describe("materializeDevWranglerConfig for a named environment", () => {

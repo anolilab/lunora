@@ -154,6 +154,23 @@ structured log events pass through as raw single-line JSON instead of the
 pretty `[lunora]` terminal rendering, so machine consumers can parse them
 directly. Set `LUNORA_AGENT_MODE=0` to opt out of agent detection.
 
+## Deployed data (`lunora dev --remote-data`)
+
+`lunora dev --remote-data <env>` works on a Vite project too. The CLI runs the session (the proxy to the
+deployed worker, the admin token, the mirror's lifetime) and starts your Vite dev server with
+`LUNORA_REMOTE_DATA_SESSION` set. The plugin reads that variable and then:
+
+- passes the session's worker vars to `@cloudflare/vite-plugin`, so local shards follow the deployed ones
+  read-only;
+- persists the mirror under `.lunora/remote-data/<env>` (`persistState`), apart from your
+  `.wrangler/state`, so your local rows are untouched and the mirror is wiped when the session ends;
+- prints the same `LIVE from <env>` line as `lunora dev`, and the studio at `/__lunora` shows a
+  "LIVE from <env>, read-only" banner.
+
+The session refuses to start when the plugin cannot inject the worker config: a user-supplied
+`cloudflare.configPath`, or `cloudflare: false` with your own `@cloudflare/vite-plugin`. A plain
+`vite dev` never follows deployed data; only `lunora dev --remote-data` sets the variable.
+
 ## API
 
 ### `lunora(options?)`

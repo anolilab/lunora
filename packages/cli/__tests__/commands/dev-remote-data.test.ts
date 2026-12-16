@@ -2,12 +2,14 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { REMOTE_DATA_SESSION_ENV } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR } from "../../../../shared/remote-data-env";
 import daemonArguments from "../../src/commands/dev/daemon-arguments";
 import { devFlagConflict, execute, runDevCommand } from "../../src/commands/dev/handler";
 import type { DevOptions } from "../../src/commands/dev/index";
+import { startBackground } from "../../src/commands/dev/lifecycle";
 import { planDevCommand, remoteDataRefusal } from "../../src/commands/dev/plan";
 import type { RemoteDataSession } from "../../src/commands/dev/remote-data";
 import { remoteDataPersistDirectory, startRemoteDataSession } from "../../src/commands/dev/remote-data";
@@ -403,7 +405,7 @@ describe("lunora dev --remote-data", () => {
                 join(cwd, ".lunora", "remote-data", "staging"),
             ]);
             expect(args).toContain("--config");
-            expect(plan.remoteData).toStrictEqual({ environment: "staging", origin: DEPLOYED });
+            expect(plan.remoteData).toStrictEqual({ environment: "staging", origin: DEPLOYED, writable: false });
 
             plan.remote.cleanup();
 
@@ -465,21 +467,146 @@ describe("lunora dev --remote-data", () => {
         });
 
         it.each([
-            [{ flavor: "vite" as const }, /inside Vite/u],
-            [{ flavor: "framework-worker" as const }, /framework's dev server/u],
+            [{ flavor: "vite" as const }, /@lunora\/rspack/u],
             [{ flavor: "wrangler" as const, target: "node" }, /--target node/u],
             [{ flavor: "wrangler" as const, worker: false }, /--no-worker/u],
+            [{ flavor: "framework-worker" as const, tunnel: { allowMail: [] } }, /--tunnel/u],
             [{ flavor: "wrangler" as const, tunnel: { allowMail: [] } }, /--tunnel/u],
-        ])("refuses what phase 1 cannot run: %o", ({ flavor, ...options }, message) => {
+        ])("refuses what it cannot run: %o", ({ flavor, ...options }, message) => {
             expect.assertions(1);
-            expect(remoteDataRefusal(options, flavor)).toMatch(message);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/rspack": "1.0.0" } }), "utf8");
+
+            expect(remoteDataRefusal(options, flavor, cwd)).toMatch(message);
         });
 
-        it("refuses a Vite project as a usage error, before anything starts", async () => {
+        it("runs where @lunora/vite or the framework-worker sidecar owns the shard worker", () => {
+            expect.assertions(3);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+
+            expect(remoteDataRefusal({}, "vite", cwd)).toBeUndefined();
+            // `--no-worker` names nothing to drop where the framework dev server owns the worker.
+            expect(remoteDataRefusal({ worker: false }, "vite", cwd)).toBeUndefined();
+            expect(remoteDataRefusal({}, "framework-worker", cwd)).toBeUndefined();
+        });
+
+        it("hands the Vite dev server the session: worker vars and the mirror directory, remote on, closed with dev", () => {
+            expect.assertions(4);
+
+            const close = vi.fn<RemoteDataSession["close"]>(async () => {});
+            const plan = planDevCommand({ cwd, flavor: "vite", logger: capture().logger, remoteDataSession: fakeSession(close) });
+            const handed = JSON.parse(plan.wrangler.env?.[REMOTE_DATA_SESSION_ENV] ?? "{}") as unknown;
+
+            expect(handed).toStrictEqual({
+                environment: "staging",
+                origin: DEPLOYED,
+                worker: { persistDirectory: join(cwd, ".lunora", "remote-data", "staging"), vars: fakeSession().vars },
+                writable: false,
+            });
+            expect(plan.remote.enabled).toBe(true);
+            expect(plan.remoteData).toStrictEqual({ environment: "staging", origin: DEPLOYED, writable: false });
+
+            plan.remote.cleanup();
+
+            expect(close).toHaveBeenCalledTimes(1);
+        });
+
+        it("runs the framework-worker sidecar on a temp copy of wrangler.dev.jsonc, the mirror persisted apart", () => {
+            expect.assertions(4);
+
+            let materialized: { remote: boolean; vars?: Readonly<Record<string, string>>; wranglerPath?: string } | undefined;
+            const plan = planDevCommand({
+                cwd,
+                flavor: "framework-worker",
+                logger: capture().logger,
+                materializeDev: (options) => {
+                    materialized = options;
+
+                    return { cleanup: () => {}, configPath: join(cwd, "wrangler.sidecar-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                },
+                remoteDataSession: fakeSession(),
+            });
+            const args = plan.sidecar?.args ?? [];
+
+            expect(materialized).toMatchObject({ remote: true, vars: fakeSession().vars, wranglerPath: join(cwd, "wrangler.dev.jsonc") });
+            expect(args[args.indexOf("--config") + 1]).toBe(join(cwd, "wrangler.sidecar-tmp.jsonc"));
+            expect(args[args.indexOf("--persist-to") + 1]).toBe(join(cwd, ".lunora", "remote-data", "staging"));
+            // The framework dev server shows the banner; the sidecar, not it, runs the shards.
+            expect(JSON.parse(plan.wrangler.env?.[REMOTE_DATA_SESSION_ENV] ?? "{}")).not.toHaveProperty("worker");
+        });
+
+        it("refuses to plan a sidecar it cannot point at the deployed shards", () => {
+            expect.assertions(1);
+
+            expect(() =>
+                planDevCommand({
+                    cwd,
+                    flavor: "framework-worker",
+                    logger: capture().logger,
+                    materializeDev: () => {
+                        return { cleanup: () => {}, reason: "wrangler.dev.jsonc not found", remoteBindings: [], withheld: [] };
+                    },
+                    remoteDataSession: fakeSession(),
+                }),
+            ).toThrow(/wrangler\.dev\.jsonc not found/u);
+        });
+
+        it("tells the studio server about the session", async () => {
+            expect.assertions(1);
+
+            const startStudio = vi.fn<NonNullable<Parameters<typeof runDevCommand>[0]["startStudio"]>>(async () => {
+                return { close: async () => {}, url: "http://127.0.0.1:5174" };
+            });
+
+            await runDevCommand({
+                codegen: false,
+                cwd,
+                findFreePort: async () => 8787,
+                flavor: "wrangler",
+                logger: capture().logger,
+                materializeDev: () => {
+                    return { cleanup: () => {}, configPath: join(cwd, "wrangler.dev-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                },
+                remoteData: "staging",
+                startRemoteData: async () => fakeSession(),
+                startStudio,
+                startWorker: () => {
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            expect(startStudio).toHaveBeenCalledWith(expect.objectContaining({ remoteData: { environment: "staging", writable: false } }));
+        });
+
+        it("starts a Vite project's background session through the daemon, which keeps the proxy alive", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+
+            let command: string | undefined;
+
+            await startBackground({
+                cwd,
+                jsonLogs: false,
+                logger: capture().logger,
+                options: { remoteData: "staging" } as DevOptions,
+                remote: true,
+                run: (options) => {
+                    command = options.command.command;
+
+                    return Promise.resolve({ code: 0 });
+                },
+            });
+
+            expect(command).toBe(process.execPath);
+        });
+
+        it("refuses an Rsbuild project as a usage error, before anything starts", async () => {
             expect.assertions(1);
 
             vi.stubEnv("LUNORA_AGENT_MODE", "0");
-            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/rspack": "1.0.0" } }), "utf8");
 
             const outcome = await runExecute<DevOptions & { format: string }>(execute, {
                 commandName: "dev",

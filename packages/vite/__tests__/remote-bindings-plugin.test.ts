@@ -408,3 +408,102 @@ describe("remoteBindingsPlugin", () => {
         expect(calls).toBe(1);
     });
 });
+
+describe("remoteBindingsPlugin under lunora dev --remote-data", () => {
+    const PERSIST = "/proj/.lunora/remote-data/staging";
+    const VARS = { LUNORA_REMOTE_DATA_ENV: "staging", LUNORA_REMOTE_DATA_KEY: "k", LUNORA_REMOTE_DATA_PROXY: "http://127.0.0.1:4100/frame" };
+    const session = (worker: boolean): string =>
+        JSON.stringify({
+            environment: "staging",
+            origin: "https://app-staging.example.workers.dev",
+            writable: false,
+            ...(worker ? { worker: { persistDirectory: PERSIST, vars: VARS } } : {}),
+        });
+
+    /** Session options: remote bindings left off by env and config, so only the session can turn them on. */
+    const sessionOptions = (
+        value: string,
+        materialize: PlanViteRemoteOptions["materialize"] = materializeWith("/work/wrangler.remote.jsonc"),
+    ): PlanViteRemoteOptions => {
+        return { materialize, projectRoot: "/proj", readPreference: () => false, remoteDataSession: value, remoteEnv: undefined };
+    };
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("runs the worker on a temp config carrying the session vars, remote bindings on, the mirror persisted apart", () => {
+        expect.assertions(3);
+
+        let materialized: { remote: boolean; vars?: Readonly<Record<string, string>> } | undefined;
+        const options: { configPath?: string; persistState?: unknown } = {};
+        const plugin = remoteBindingsPlugin(
+            options,
+            sessionOptions(session(true), (input) => {
+                materialized = input;
+
+                return { cleanup: (): void => {}, configPath: "/work/wrangler.remote.jsonc", remoteBindings: [], withheld: [] };
+            }),
+        );
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        callConfig(plugin, "serve");
+
+        expect(materialized).toMatchObject({ remote: true, vars: VARS });
+        expect(options.configPath).toBe("/work/wrangler.remote.jsonc");
+        expect(options.persistState).toStrictEqual({ path: PERSIST });
+    });
+
+    it("says in the dev terminal where the shard rows come from", () => {
+        expect.assertions(1);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        callConfig(remoteBindingsPlugin({}, sessionOptions(session(true))), "serve");
+
+        expect(warn.mock.calls.flat().join("\n")).toMatch(/Data: LIVE from staging \(https:\/\/app-staging\.example\.workers\.dev\), read-only/u);
+    });
+
+    it.each([
+        ["the BYO path (cloudflare: false)", undefined, /cloudflare: false/u],
+        ["a user-supplied configPath", { configPath: "/user/wrangler.jsonc" }, /\/user\/wrangler\.jsonc/u],
+    ])("refuses to start rather than serve local rows on %s", (_name, options, message) => {
+        expect.assertions(1);
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        expect(() => {
+            callConfig(remoteBindingsPlugin(options, sessionOptions(session(true))), "serve");
+        }).toThrow(message);
+    });
+
+    it("refuses to start when no temp config could be written", () => {
+        expect.assertions(1);
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        expect(() => {
+            callConfig(
+                remoteBindingsPlugin(
+                    {},
+                    sessionOptions(session(true), () => {
+                        return { cleanup: (): void => {}, reason: "wrangler.jsonc not found", remoteBindings: [], withheld: [] };
+                    }),
+                ),
+                "serve",
+            );
+        }).toThrow(/wrangler\.jsonc not found/u);
+    });
+
+    it("leaves the worker alone when another process runs the shards (the framework-worker sidecar)", () => {
+        expect.assertions(2);
+
+        const options: { configPath?: string; persistState?: unknown } = {};
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        callConfig(remoteBindingsPlugin(options, sessionOptions(session(false))), "serve");
+
+        expect(options.configPath).toBeUndefined();
+        expect(options.persistState).toBeUndefined();
+    });
+});
