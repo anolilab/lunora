@@ -111,6 +111,9 @@ const KNOWN_NON_LUNORA_CODES = new Map<string, string>([
     ["BUCKET_FAILED", "apps/hostd/src/daemon/job_error.rs"],
     ["CELLD_FAILED", "apps/hostd/src/daemon/job_error.rs"],
     ["DISPATCH_FAILED", "apps/cloud/src/boxes/rollout.ts"],
+    // The dev-vars scaffold's "unreadable file" reason: a Node errno value it
+    // reports in a warning, never a `LunoraError` construction.
+    ["EISDIR", "packages/config/src/scaffold-dev-variables.ts"],
     ["FETCH_FAILED", "apps/hostd/src/daemon/job_error.rs"],
     // `verifyArtifact`'s result codes — returned as `{ ok: false, error }`
     // values by the hostd release verifier, never a `LunoraError` construction.
@@ -270,7 +273,7 @@ describe("error catalog registration", () => {
     });
 
     it("every KNOWN_NON_LUNORA_CODES entry still occurs in its expected file", () => {
-        expect.assertions(27);
+        expect.assertions(28);
 
         for (const [code, relativeFile] of KNOWN_NON_LUNORA_CODES) {
             const content = readFileSync(join(REPO_ROOT, relativeFile), "utf8");
