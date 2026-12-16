@@ -354,14 +354,21 @@ const planSidecarRemoteData = (
     session: RemoteDataSession,
 ): { args: string[]; bindings: string[]; cleanup: () => void; configPath: string; withheld: WithheldBinding[] } => {
     const materialize = options.materializeDev ?? materializeDevWranglerConfig;
-    const result = materialize({ projectRoot: cwd, remote: true, vars: session.vars, wranglerPath: join(cwd, DEV_WRANGLER_CONFIG) });
+    const result = materialize({
+        environment: session.environment,
+        projectRoot: cwd,
+        remote: true,
+        vars: session.vars,
+        wranglerPath: join(cwd, DEV_WRANGLER_CONFIG),
+    });
 
     if (result.configPath === undefined) {
         throw new Error(`--remote-data could not prepare the worker sidecar's config: ${result.reason ?? `${DEV_WRANGLER_CONFIG} could not be copied`}`);
     }
 
     return {
-        args: ["--persist-to", session.persistDirectory],
+        // As the wrangler flavor: the environment's own bindings, not the top level's, which may be another deployment's.
+        args: ["--persist-to", session.persistDirectory, ...(result.environment === undefined ? [] : ["--env", result.environment])],
         bindings: toRemotePlan(result, true).bindings,
         cleanup: result.cleanup,
         configPath: result.configPath,

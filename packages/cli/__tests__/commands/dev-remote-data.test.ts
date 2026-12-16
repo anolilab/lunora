@@ -685,6 +685,27 @@ describe("lunora dev --remote-data", () => {
             expect(JSON.parse(plan.wrangler.env?.[REMOTE_DATA_SESSION_ENV] ?? "{}")).not.toHaveProperty("worker");
         });
 
+        it("runs the framework-worker sidecar in the environment whose bindings its config copy edited", () => {
+            expect.assertions(2);
+
+            let materialized: { environment?: string } | undefined;
+            const plan = planDevCommand({
+                cwd,
+                flavor: "framework-worker",
+                logger: capture().logger,
+                materializeDev: (options) => {
+                    materialized = options;
+
+                    return { cleanup: () => {}, configPath: join(cwd, "wrangler.sidecar-tmp.jsonc"), environment: "staging", remoteBindings: [], withheld: [] };
+                },
+                remoteDataSession: fakeSession(),
+            });
+            const args = plan.sidecar?.args ?? [];
+
+            expect(materialized?.environment).toBe("staging");
+            expect(args.slice(args.indexOf("--env"), args.indexOf("--env") + 2)).toStrictEqual(["--env", "staging"]);
+        });
+
         it("leaves no service config copy behind when the sidecar cannot be pointed at the deployed shards", () => {
             expect.assertions(2);
 
