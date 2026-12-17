@@ -102,6 +102,11 @@ class MirrorShard extends ShardDO {
     /** The writes the local run made against the mirror's own writer, which the rollback discards. */
     public readonly localWrites: unknown[][] = [];
 
+    /** While set, `messages:send` holds its handler open until it settles, so a second mutation overlaps it. */
+    public hold: Promise<void> | undefined;
+    /** Settled once `messages:send`'s handler is running. */
+    public readonly started: (() => void)[] = [];
+
     /** The caller an action's `ctx.runMutation` resolved when its ctx was built, for `messages:composed`. */
     public composedCaller: TransactionCaller | undefined;
 
@@ -144,6 +149,8 @@ class MirrorShard extends ShardDO {
             return this.runInTransaction(
                 async () => {
                     this.handlerRuns += 1;
+                    this.started.shift()?.();
+                    await this.hold;
 
                     return database.insert("messages", { text: "hi" });
                 },
@@ -323,7 +330,7 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
     /** The next commit lands deployed-side, and its reply is lost on the way back. */
     let loseNextCommitReply: boolean;
 
-    const state = (database: ReturnType<typeof createSqliteExec>, name: string): ShardDOState => {
+    const state = (database: ReturnType<typeof createSqliteExec>, name: string, gated = false): ShardDOState => {
         // `transaction` rolls back on throw, as the platform's does: the capture's rollback is what is under test.
         const transaction = async <R>(closure: () => Promise<R>): Promise<R> => {
             database.raw("SAVEPOINT tx");
@@ -342,8 +349,19 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
             }
         };
 
+        // An input gate for the one test that overlaps two mutations: a second waits behind the one holding it.
+        let gate: Promise<unknown> = Promise.resolve();
+        const blockConcurrencyWhile = async <R>(closure: () => Promise<R>): Promise<R> => {
+            const run = gate.then(closure);
+
+            gate = run.catch(() => undefined);
+
+            return run;
+        };
+
         return {
             acceptWebSocket() {},
+            ...(gated ? { blockConcurrencyWhile } : {}),
             getWebSockets: () => [],
             id: { name },
             storage: {
@@ -389,8 +407,8 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         return response.ok ? Response.json(body.result) : Response.json(body, { status: response.status });
     });
 
-    const mirror = (writes = true, env: Record<string, string> = {}): MirrorShard =>
-        new MirrorShard(state(mirrorDatabase, "tenant-7"), {
+    const mirror = (writes = true, env: Record<string, string> = {}, gated = false): MirrorShard =>
+        new MirrorShard(state(mirrorDatabase, "tenant-7", gated), {
             [REMOTE_DATA_ENVIRONMENT_VAR]: "staging",
             [REMOTE_DATA_KEY_VAR]: SESSION_KEY,
             [REMOTE_DATA_PROXY_VAR]: PROXY,
@@ -729,6 +747,43 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         await shard.fetch(rpc("messages:send"));
 
         expect([shard.handlerRuns, shard.retries]).toStrictEqual([2, 1]);
+    });
+
+    it("queues a mutation that overlaps another's capture instead of failing it as nested", async () => {
+        expect.assertions(2);
+
+        const shard = mirror(true, {}, true);
+        let release: () => void = () => undefined;
+
+        shard.hold = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+
+        const firstStarted = new Promise<void>((resolve) => {
+            shard.started.push(resolve);
+        });
+        const first = shard.fetch(rpc("messages:send"));
+
+        await firstStarted;
+
+        // The second reaches the writer gate (and queues there) or fails at once; either way the hold can go.
+        const { runner } = shard as unknown as { runner: { runInTransaction: (...args: unknown[]) => Promise<unknown> } };
+        const gate = runner.runInTransaction.bind(runner);
+
+        runner.runInTransaction = async (...args) => {
+            release();
+
+            return gate(...args);
+        };
+
+        const second = shard.fetch(rpc("messages:send"));
+
+        await second.finally(release).catch(() => undefined);
+
+        const responses = await Promise.all([first, second]);
+
+        expect(responses.map((response) => response.status)).toStrictEqual([200, 200]);
+        expect(shard.handlerRuns).toBeGreaterThanOrEqual(2);
     });
 
     it("refuses an action's direct write even while a mutation's capture is open", async () => {

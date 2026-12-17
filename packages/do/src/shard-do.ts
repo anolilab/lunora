@@ -11823,7 +11823,7 @@ abstract class ShardDO {
     private async runRemoteDataTransaction<T>(
         link: RemoteDataLink,
         handler: () => Promise<T> | T,
-        options: { caller?: TransactionCaller; onRetry?: () => void } | undefined,
+        options: { caller?: TransactionCaller; independent?: true; onRetry?: () => void } | undefined,
     ): Promise<T> {
         // Read before the first await: without a caller of its own, the span runs for the request in flight, whose
         // per-request fields another dispatch may overwrite.
@@ -11841,7 +11841,7 @@ abstract class ShardDO {
             }
 
             // eslint-disable-next-line no-await-in-loop -- see above
-            const local = await this.captureOrStoredResult(link, handler, caller.replay, options?.onRetry);
+            const local = await this.captureOrStoredResult(link, handler, caller.replay, options);
 
             if ("answered" in local) {
                 return local.answered;
@@ -11886,18 +11886,18 @@ abstract class ShardDO {
     /**
      * One captured run, or the answer when the run has nothing to ship. A retry of a request whose first run committed
      * runs against a mirror that holds that commit, so it may refuse ("already exists") or write nothing where the
-     * first run wrote: the stored result answers it, and `discardRun` drops what the run buffered.
+     * first run wrote: the stored result answers it, and `onRetry` drops what the run buffered.
      */
     private async captureOrStoredResult<T>(
         link: RemoteDataLink,
         handler: () => Promise<T> | T,
         replay: TransactionCaller["replay"],
-        discardRun: (() => void) | undefined,
+        options: { independent?: true; onRetry?: () => void } | undefined,
     ): Promise<{ answered: T } | { run: RemoteWriteRun<T> }> {
         let run: RemoteWriteRun<T>;
 
         try {
-            run = await this.captureRemoteWrites(link, handler);
+            run = await this.captureRemoteWrites(link, handler, options?.independent);
         } catch (error) {
             const stored = await this.storedRemoteResult(link, replay);
 
@@ -11905,7 +11905,7 @@ abstract class ShardDO {
                 throw error;
             }
 
-            discardRun?.();
+            options?.onRetry?.();
 
             return { answered: stored.result as T };
         }
@@ -11920,7 +11920,7 @@ abstract class ShardDO {
             return { answered: run.result };
         }
 
-        discardRun?.();
+        options?.onRetry?.();
 
         return { answered: stored.result as T };
     }
@@ -11987,8 +11987,11 @@ abstract class ShardDO {
      * write does. The position is read inside the writer gate, where no replayed page can land between it and the
      * handler's reads.
      */
-    private async captureRemoteWrites<T>(link: RemoteDataLink, handler: () => Promise<T> | T): Promise<RemoteWriteRun<T>> {
+    private async captureRemoteWrites<T>(link: RemoteDataLink, handler: () => Promise<T> | T, independent: true | undefined): Promise<RemoteWriteRun<T>> {
         const rollback = new Error("remote-write capture rollback");
+        // An independent span (every generated mutation's) queues on the writer gate behind an overlapping mutation's
+        // capture; without the flag it fails NESTED_TRANSACTION while that capture is open.
+        const spanOptions = independent === undefined ? undefined : { independent };
         let captured: RemoteWriteRun<T> | undefined;
 
         try {
@@ -12016,7 +12019,7 @@ abstract class ShardDO {
                 }
 
                 throw rollback;
-            });
+            }, spanOptions);
         } catch (error) {
             if (error !== rollback) {
                 throw error;
