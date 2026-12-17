@@ -27,7 +27,6 @@ from lunora.offline import (
     is_stale_version,
     random_id,
     replay_identity_verdict,
-    token_digest,
 )
 from lunora.submit import MAX_BATCH_ENTRIES, SubmitOptions
 from lunora.wire import WireBigInt, WireBytes, WireDate
@@ -302,7 +301,7 @@ class TestIdentityGate(unittest.TestCase):
             stamped = ABSENT_IDENTITY if spec["stamped"] == "absent" else spec["stamped"]
 
             with self.subTest(spec["name"]):
-                self.assertEqual(replay_identity_verdict(stamped, spec["current"], None) == "match", spec["replays"])
+                self.assertEqual(replay_identity_verdict(stamped, spec["current"]) == "match", spec["replays"])
 
     def test_flush_rejects_a_write_stamped_under_another_identity(self):
         covers("offline_queue_identity_gate_rejects_replay")
@@ -336,8 +335,8 @@ class TestIdentityGate(unittest.TestCase):
         self.assertEqual(settled[0].error.code, case["code"])
 
 
-class TestTokenDigestIdentity(unittest.TestCase):
-    """With no ``identity`` set, the token's digest is who a write belongs to.
+class TestTokenBoundToIdentity(unittest.TestCase):
+    """A write belongs to the identity it was made under; the token is its credential.
 
     Every write goes through ``submit`` — the path that stamps it — and every
     flush is the caller's own, so nothing here depends on a socket.
@@ -350,7 +349,7 @@ class TestTokenDigestIdentity(unittest.TestCase):
             posts.append(headers.get("authorization"))
             return 200, {"result": None}
 
-        client = LunoraClient("https://app.example", auth_token=token, http_post=post)
+        client = LunoraClient("https://app.example", identity="user-1", auth_token=token, http_post=post)
         client.offline_queue = OfflineQueue(queue_before_first_connect=True)
         settled = []
         client.on_mutation_settled(settled.append)
@@ -368,10 +367,11 @@ class TestTokenDigestIdentity(unittest.TestCase):
         def post(_url, headers, body):
             calls = json.loads(body).get("calls", [])
             posts.append((headers.get("authorization"), len(calls)))
+            client.identity = "user-1"
             client.auth_token = "token-b"
             return 200, {"results": [{"body": {"commitCursor": 1, "result": None}, "id": call["id"]} for call in calls]}
 
-        client = LunoraClient("https://app.example", auth_token="token-a", http_post=post)
+        client = LunoraClient("https://app.example", identity="user-1", auth_token="token-a", http_post=post)
         client.offline_queue = OfflineQueue(max_items=MAX_BATCH_ENTRIES + 1, queue_before_first_connect=True)
 
         async def queue_and_flush():
@@ -384,7 +384,7 @@ class TestTokenDigestIdentity(unittest.TestCase):
         self.assertEqual(posts, [("Bearer token-a", MAX_BATCH_ENTRIES), ("Bearer token-a", 1)])
 
     def test_any_string_is_accepted_as_an_identity(self):
-        for identity in ("org:team:u1", "tenant:42:user", "a:b:c", token_digest("token-a")):
+        for identity in ("org:team:u1", "tenant:42:user", "a:b:c"):
             with self.subTest(identity):
                 self.assertEqual(LunoraClient("https://app.example", identity=identity).identity, identity)
                 client = LunoraClient("https://app.example")
@@ -411,66 +411,50 @@ class TestTokenDigestIdentity(unittest.TestCase):
 
         return posts
 
-    def test_an_identity_spelled_like_a_digest_never_matches_that_tokens_writes(self):
-        # A token write is stamped as a token digest, an identity as itself, so
-        # neither can be taken for the other however the identity is spelled.
-        digest = token_digest("token-a")
-
-        self.assertEqual(self._flush_after((None, "token-a"), (digest, None)), [])
-        self.assertEqual(self._flush_after((digest, None), (None, "token-a")), [])
-        self.assertEqual(replay_identity_verdict({"tokenDigest": digest}, digest, None), "mismatch")
-        self.assertEqual(replay_identity_verdict(digest, {"tokenDigest": digest}, "token-a"), "mismatch")
-
-    def test_a_token_stamp_survives_persistence(self):
-        client = LunoraClient("https://app.example", auth_token="token-a")
-        client.offline_queue = OfflineQueue(queue_before_first_connect=True)
-        asyncio.run(client.submit(SubmitOptions("messages:send", {})))
-        [item] = client.offline_queue.items()
-        stamp = {"tokenDigest": token_digest("token-a")}
-        self.assertEqual(item.identity, stamp)
-
-        restored = QueuedMutation.from_record(json.loads(json.dumps(item.to_record())))
-
-        self.assertEqual(restored.identity, stamp)
-        self.assertEqual(replay_identity_verdict(restored.identity, stamp, "token-a"), "match")
-
     def test_plain_string_and_none_stamps_are_judged_as_before(self):
         cases = [
-            # (stamped, current, token, verdict)
-            ("user-a", "user-a", None, "match"),
-            ("user-a", "user-b", None, "mismatch"),
-            ("user-a", None, None, "unknown"),
-            (None, None, None, "match"),
-            (None, "user-a", None, "mismatch"),
-            (None, {"tokenDigest": token_digest("token-b")}, "token-b", "mismatch"),
-            (ABSENT_IDENTITY, "user-a", None, "match"),
+            # (stamped, current, verdict)
+            ("user-a", "user-a", "match"),
+            ("user-a", "user-b", "mismatch"),
+            ("user-a", None, "unknown"),
+            (None, None, "match"),
+            (None, "user-a", "mismatch"),
+            (ABSENT_IDENTITY, "user-a", "match"),
         ]
 
-        for stamped, current, token, verdict in cases:
+        for stamped, current, verdict in cases:
             with self.subTest(stamped=stamped, current=current):
-                self.assertEqual(replay_identity_verdict(stamped, current, token), verdict)
+                self.assertEqual(replay_identity_verdict(stamped, current), verdict)
 
-    def test_the_digest_matches_the_reference_client(self):
-        covers("offline_unset_identity_stamps_token_digest")
+    def test_a_token_without_an_identity_is_refused(self):
+        covers("offline_token_without_identity_is_refused")
+        fixture = FIXTURES["tokenWithoutSubject"]
 
-        for spec in FIXTURES["tokenIdentity"]["digests"]:
-            with self.subTest(spec["token"]):
-                self.assertEqual(token_digest(spec["token"]), spec["digest"])
+        with self.assertRaises(ValueError):
+            LunoraClient("https://app.example", auth_token=fixture["refusedToken"])
 
-        switch = FIXTURES["tokenIdentity"]["accountSwitch"]
-        client, posts, settled = self._client(switch["queuedUnder"])
-        client.auth_token = switch["flushedUnder"]
-        asyncio.run(client.flush_offline_queue())
-        self.assertEqual(posts, [], "the previous token's write is never sent with the next one")
-        self.assertEqual(settled[0].error.code, FIXTURES["identityGate"]["code"])
+        client = LunoraClient("https://app.example")
 
-        client, posts, settled = self._client(switch["queuedUnder"])
-        asyncio.run(client.flush_offline_queue())
-        self.assertEqual(posts, [f"Bearer {switch['queuedUnder']}"])
-        self.assertEqual(settled[0].status, "committed")
+        with self.assertRaises(ValueError):
+            client.auth_token = fixture["refusedToken"]
+        self.assertIsNone(client.auth_token)
 
-    def test_a_write_queued_under_one_token_never_travels_with_another(self):
+        client.identity = "user-a"
+        client.auth_token = fixture["refusedToken"]
+
+        with self.assertRaises(ValueError):
+            client.identity = None
+        self.assertEqual(client.identity, "user-a")
+
+    def test_an_account_switch_rejects_the_previous_users_write(self):
+        switch = FIXTURES["tokenWithoutSubject"]["accountSwitch"]
+        queued = (switch["queuedUnder"], switch["queuedToken"])
+
+        self.assertEqual(self._flush_after(queued, (switch["flushedUnder"], switch["flushedToken"])), [], "the previous user's write is never sent")
+        self.assertEqual(self._flush_after(queued, queued), [f"Bearer {switch['queuedToken']}"], "replayed under its own user")
+    def test_a_write_queued_under_one_identity_never_travels_with_another(self):
         client, posts, settled = self._client("token-a")
+        client.identity = "user-2"
         client.auth_token = "token-b"
 
         report = asyncio.run(client.flush_offline_queue())
@@ -503,23 +487,25 @@ class TestTokenDigestIdentity(unittest.TestCase):
         # sent nor dropped, as the reference's "unknown" verdict holds it.
         client, posts, settled = self._client("token-a")
         client.auth_token = None
+        client.identity = None
 
         report = asyncio.run(client.flush_offline_queue())
 
         self.assertEqual((posts, settled, report.rejected), ([], [], []))
         self.assertEqual(client.pending_mutation_count, 1)
 
+        client.identity = "user-1"
+
         client.auth_token = "token-a"
         asyncio.run(client.flush_offline_queue())
         self.assertEqual(posts, ["Bearer token-a"])
 
     def test_a_record_stamped_none_by_an_earlier_build_is_not_sent_under_a_token(self):
-        # Before token digests a write queued with no identity was stamped
-        # `None` whatever token was held, so `None` no longer says whose it is.
-        # Signed in, it is a mismatch, as a `null` stamp is in the reference.
+        # A write queued with no identity (an earlier build) has no owner to match:
+        # signed in as someone else, it is a mismatch, as a `null` stamp is in the reference.
         posts = []
         client = LunoraClient(
-            "https://app.example", auth_token="token-b", http_post=lambda _url, headers, _body: posts.append(headers) or (200, {"result": None})
+            "https://app.example", identity="user-1", auth_token="token-b", http_post=lambda _url, headers, _body: posts.append(headers) or (200, {"result": None})
         )
         client.offline_queue.enqueue(QueuedMutation("messages:send", {}, mutation_id="m1", identity=None))
 

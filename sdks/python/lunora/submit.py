@@ -491,7 +491,7 @@ async def flush_queue(client: LunoraClient, shard_key: Optional[str] = None) -> 
     terminal: list = []
 
     for item in drained:
-        verdict = replay_identity_verdict(item.identity, current_identity, current_token)
+        verdict = replay_identity_verdict(item.identity, current_identity)
 
         if verdict == "unknown":
             continue

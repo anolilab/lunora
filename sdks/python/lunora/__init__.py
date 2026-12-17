@@ -37,8 +37,6 @@ from .offline import (
     is_stale_version,
     random_id,
     replay_identity_verdict,
-    token_digest,
-    token_stamp,
 )
 from .optimistic import (
     OptimisticHandle,
@@ -137,8 +135,6 @@ __all__ = [
     "rollback_all",
     "stable_stringify",
     "stable_wire_key",
-    "token_digest",
-    "token_stamp",
 ]
 
 __version__ = "0.1.0"
