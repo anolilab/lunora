@@ -1497,6 +1497,8 @@ export const mailer = () => createMailerFromEnv(env, { cloudflareSend });
             ["is", "pages/contact.vue", '<script setup>import Form from "@/lib/Form.svelte";</script>', true],
             // HTML ends a script at such a tag too.
             ["is", "pages/contact.vue", '<script setup>import Form from "@/lib/Form.svelte";</script\t\n bar>', true],
+            // A longer tag name in a string is not the script's end.
+            ["is", "pages/contact.vue", '<script setup>const tag = "</script-example>";\nimport Form from "@/lib/Form.svelte";</script>', true],
             ["is", "pages/contact.vue", '<script setup>import Form from "@/lib/Missing.vue";</script>', true],
             ["is not", "pages/contact.vue", '<script setup>import Plain from "@/lib/Plain.vue";</script>', false],
             ["is not", "src/pages/contact.astro", '---\nimport { getCollection } from "astro:content";\n---\n<p>hi</p>', false],

@@ -30,7 +30,7 @@ const parsedModules = new Map<string, { mtimeMs: number; source: ts.SourceFile }
 /** A single-file component, whose script imports modules like any other file. */
 const COMPONENT_FILE = /\.(?:astro|svelte|vue)$/u;
 
-const COMPONENT_SCRIPT = /<script\b(?:"[^"]*"|'[^']*'|[^"'>])*>([\s\S]*?)<\/script\b[^>]*>/giu;
+const COMPONENT_SCRIPT = /<script\b(?:"[^"]*"|'[^']*'|[^"'>])*>([\s\S]*?)<\/script(?:[\s/][^>]*)?>/giu;
 
 const ASTRO_FRONTMATTER = /^\s*---\r?\n([\s\S]*?)\r?\n---/u;
 
