@@ -193,6 +193,19 @@ describe("studio connections", () => {
         expect(sent.slice(settled).filter((request) => request.url.origin === ALPHA)).toHaveLength(0);
     });
 
+    it("clears the token and the shards that a studio without connections left in the tab", async () => {
+        expect.assertions(1);
+
+        sessionStorage.setItem("lunora-studio-admin-token", "s3cret");
+        sessionStorage.setItem("lunora-studio-recent-shards", JSON.stringify(["room-1"]));
+        deployments({});
+        render(<StudioApp />);
+
+        await screen.findByTestId("lunora-studio-login-token");
+
+        expect(stored()).not.toMatch(/s3cret|room-1/u);
+    });
+
     it("starts the operation tape again for the next deployment", async () => {
         expect.hasAssertions();
 

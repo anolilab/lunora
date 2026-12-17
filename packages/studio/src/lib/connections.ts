@@ -33,6 +33,9 @@ const SAVED_KEY = "lunora-studio-connections";
 /** The connection this tab was told to use. Names it without its token, so a reload cannot land on another deployment unnoticed. */
 const CHOICE_KEY = "lunora-studio-active-connection";
 
+/** Where a studio without connections kept this tab's admin token, as plain text, and its recent shards, for no deployment in particular. */
+const ABANDONED_KEYS = ["lunora-studio-admin-token", "lunora-studio-recent-shards"];
+
 interface ConnectionChoice {
     readonly id: string | undefined;
 }
@@ -147,5 +150,23 @@ const saveChoice = (choice: ConnectionChoice, basePath?: string): void => {
     saveJson(choiceKey(basePath), [choice], "session");
 };
 
-export { forgetConnection, hostUrl, loadChoice, loadSavedConnections, makeConnection, parseWorkerUrl, rememberConnection, saveChoice, urlLabel };
+/** Nothing reads these any more, so a tab left open across the upgrade would hold the token until it closes. */
+const clearAbandonedKeys = (): void => {
+    for (const key of ABANDONED_KEYS) {
+        removeJson(key, "session");
+    }
+};
+
+export {
+    clearAbandonedKeys,
+    forgetConnection,
+    hostUrl,
+    loadChoice,
+    loadSavedConnections,
+    makeConnection,
+    parseWorkerUrl,
+    rememberConnection,
+    saveChoice,
+    urlLabel,
+};
 export type { Connection, ConnectionChoice, StudioConnection };
