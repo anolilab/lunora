@@ -95,7 +95,7 @@ class DeployedShard extends ShardDO {
 class MirrorShard extends ShardDO {
     /** How many times the mutation handler ran: a conflict runs it again. */
     public handlerRuns = 0;
-    /** How many times the generated span's `onRetry` ran: once before each re-run. */
+    /** How many times the generated span's `onRetry` ran: once per abandoned run. */
     public retries = 0;
     public readonly rows = new Map<string, Record<string, unknown>>();
     public system = false;
@@ -170,15 +170,23 @@ class MirrorShard extends ShardDO {
 
         // Refuses once the mirror holds the row a first run committed, as an insert-if-missing handler would.
         if (functionPath === "messages:sendOnce") {
-            return this.runInTransaction(async () => {
-                this.handlerRuns += 1;
+            return this.runInTransaction(
+                async () => {
+                    this.handlerRuns += 1;
 
-                if (this.rows.has("n1")) {
-                    throw new Error("already sent");
-                }
+                    if (this.rows.has("n1")) {
+                        throw new Error("already sent");
+                    }
 
-                return database.insert("messages", { text: "hi" });
-            });
+                    return database.insert("messages", { text: "hi" });
+                },
+                {
+                    independent: true,
+                    onRetry: () => {
+                        this.retries += 1;
+                    },
+                },
+            );
         }
 
         // Writes nothing once the mirror holds the row a first run committed.
@@ -563,6 +571,38 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
 
         await expect(retried.json()).resolves.toStrictEqual({ result: "n1" });
         expect(deployed.replayed).toHaveLength(1);
+    });
+
+    it("drops a retried request's buffered side effects when it answers with the first run's result", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+        const send = async (): Promise<Response> => shard.fetch(new Request(rpc("messages:send"), { headers: { "x-lunora-mutation-id": "m-1" } }));
+
+        await send();
+
+        expect(shard.retries).toBe(0);
+
+        // The re-run's deferred deletes would target rows the deployed shard never saw it delete.
+        await send();
+
+        expect(shard.retries).toBe(1);
+    });
+
+    it("drops the buffered side effects of a retry whose re-run refuses before answering the stored result", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+        const send = async (): Promise<Response> => shard.fetch(new Request(rpc("messages:sendOnce"), { headers: { "x-lunora-mutation-id": "m-1" } }));
+
+        loseNextCommitReply = true;
+        await send();
+        shard.rows.set("n1", { _id: "n1", text: "hi" });
+
+        const retried = await send();
+
+        await expect(retried.json()).resolves.toStrictEqual({ result: "n1" });
+        expect(shard.retries).toBe(1);
     });
 
     it("answers a retry whose re-run writes nothing with the result the first run committed", async () => {

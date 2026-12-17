@@ -4740,8 +4740,9 @@ abstract class ShardDO {
     }
 
     /**
-     * `onRetry` runs before a `--remote-data` mirror runs `handler` again after a write conflict, so a caller that
-     * buffers per-run side effects (the generated mutation span's deferred object deletes) drops the abandoned run's.
+     * `onRetry` runs whenever a `--remote-data` mirror abandons a run of `handler`: before running it again after
+     * a write conflict, and before answering with the result an earlier run of the same request committed. A caller
+     * that buffers per-run side effects (the generated mutation span's deferred object deletes) drops the run's.
      */
     protected async runInTransaction<T>(
         handler: () => Promise<T> | T,
@@ -11840,7 +11841,7 @@ abstract class ShardDO {
             }
 
             // eslint-disable-next-line no-await-in-loop -- see above
-            const local = await this.captureOrStoredResult(link, handler, caller.replay);
+            const local = await this.captureOrStoredResult(link, handler, caller.replay, options?.onRetry);
 
             if ("answered" in local) {
                 return local.answered;
@@ -11857,8 +11858,15 @@ abstract class ShardDO {
                 // eslint-disable-next-line no-await-in-loop -- the reply waits for the mirror to hold the commit
                 await this.pullRemoteCommit(link, answer.committed, run.writes.length);
 
-                // A retry of a request whose first run committed answers what that run returned, not this re-run.
-                return answer.replayed === undefined ? run.result : (answer.replayed.result as T);
+                if (answer.replayed === undefined) {
+                    return run.result;
+                }
+
+                // A retry of a request whose first run committed answers what that run returned, not this re-run,
+                // whose own deletes target rows the deployed shard never saw it delete.
+                options?.onRetry?.();
+
+                return answer.replayed.result as T;
             }
 
             if ("error" in answer) {
@@ -11878,12 +11886,13 @@ abstract class ShardDO {
     /**
      * One captured run, or the answer when the run has nothing to ship. A retry of a request whose first run committed
      * runs against a mirror that holds that commit, so it may refuse ("already exists") or write nothing where the
-     * first run wrote: the stored result answers it.
+     * first run wrote: the stored result answers it, and `discardRun` drops what the run buffered.
      */
     private async captureOrStoredResult<T>(
         link: RemoteDataLink,
         handler: () => Promise<T> | T,
         replay: TransactionCaller["replay"],
+        discardRun: (() => void) | undefined,
     ): Promise<{ answered: T } | { run: RemoteWriteRun<T> }> {
         let run: RemoteWriteRun<T>;
 
@@ -11896,6 +11905,8 @@ abstract class ShardDO {
                 throw error;
             }
 
+            discardRun?.();
+
             return { answered: stored.result as T };
         }
 
@@ -11905,7 +11916,13 @@ abstract class ShardDO {
 
         const stored = await this.storedRemoteResult(link, replay);
 
-        return { answered: stored === undefined ? run.result : (stored.result as T) };
+        if (stored === undefined) {
+            return { answered: run.result };
+        }
+
+        discardRun?.();
+
+        return { answered: stored.result as T };
     }
 
     /** The caller of the request in flight, for a span opened without one of its own. */
