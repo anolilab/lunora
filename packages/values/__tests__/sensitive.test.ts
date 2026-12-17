@@ -314,6 +314,14 @@ describe("containsSensitive / sensitiveArgumentNames", () => {
         expect(containsSensitive(v.union(v.number(), v.sensitive(v.string())))).toBe(true);
     });
 
+    it("finds a marker on a Lunora validator v.from wraps", () => {
+        expect.assertions(3);
+
+        expect(containsSensitive(v.from(v.sensitive(v.string())))).toBe(true);
+        expect(containsSensitive(v.from(v.object({ token: v.sensitive(v.string()) })))).toBe(true);
+        expect(containsSensitive(v.from(v.string()))).toBe(false);
+    });
+
     it("is false for an unmarked tree", () => {
         expect.assertions(1);
 

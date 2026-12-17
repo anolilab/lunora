@@ -1,3 +1,7 @@
+## @lunora/testing [1.0.0-alpha.348](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.347...@lunora/testing@1.0.0-alpha.348) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
 ## @lunora/testing [1.0.0-alpha.347](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.346...@lunora/testing@1.0.0-alpha.347) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)

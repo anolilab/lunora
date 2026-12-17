@@ -13,6 +13,15 @@ Local development is `lunora dev` (see `lunora-quickstart`). If the deploy is
 blocked by a breaking schema change, stage it with `lunora-migration-helper`
 first.
 
+First deploy to a new Cloudflare account: check the prerequisites first
+(workers.dev subdomain, R2 enabled, token rights, sending domain) at
+https://lunora.sh/docs/deployment#first-deploy-to-a-new-account. A missing
+workers.dev subdomain stops `lunora deploy` (dry runs too) and fails `lunora doctor`,
+even with `workers_dev` off; the accounts of deployed services are checked too. A dry run
+checks none of the other prerequisites and logs which ones it skipped. The registered
+name is public: ask the user for it, never derive it from the account name or an email
+address.
+
 ## What `lunora deploy` does
 
 In order, stopping at the first failure:
@@ -52,8 +61,11 @@ In order, stopping at the first failure:
 8. **Services, then `wrangler deploy`** — services declared in
    `lunora.config` deploy first (`--skip-services` to skip), then the app.
 9. **After a successful deploy** — records the URL as the project link
-   (`lunora link`), optionally runs `--migrate` and `--health-check`, and only
-   then re-blesses the schema baseline.
+   (`lunora link`) and re-blesses the schema baseline, then runs `--health-check`,
+   then `--migrate`. A failed health check exits 8 with the new version live: probe
+   again with `lunora verify --health-url <url>` instead of redeploying. With
+   `--migrate` the baseline waits for the migrations, so a failed health check leaves
+   both undone: once the worker answers, run `lunora deploy --migrate` again.
 
 `lunora prepare` runs steps 1–6 without deploying (useful in CI), but it takes
 no `--env`, so it validates the top-level config only. `lunora verify` runs
@@ -62,14 +74,15 @@ take `--env`.
 
 Flags worth knowing:
 
-| Flag                   | Effect                                                                          |
-| ---------------------- | ------------------------------------------------------------------------------- |
-| `--env <name>`         | Deploy a wrangler environment; checks read that env's (non-inherited) bindings. |
-| `--dry-run`            | Run every gate and bundle without publishing; `wrangler.jsonc` edits roll back. |
-| `--health-check`       | Probe `/_lunora/health/ready` on the new version; fail if it never answers.     |
-| `--prebuilt`           | Skip codegen and the drift gate when `lunora prepare` already ran in this job.  |
-| `--migrate`            | Run every declared data migration (`up` is idempotent) against the live worker. |
-| `--allow-schema-drift` | Deploy despite blocked drift; checks nothing, the baseline is not advanced.     |
+| Flag                         | Effect                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------- |
+| `--env <name>`               | Deploy a wrangler environment; checks read that env's (non-inherited) bindings. |
+| `--dry-run`                  | Run every gate and bundle without publishing; `wrangler.jsonc` edits roll back. |
+| `--health-check`             | Probe `/_lunora/health/ready` on the new version; fail if it never answers.     |
+| `--health-check-timeout <s>` | How long that probe waits (default 10s; 120s for a custom domain).              |
+| `--prebuilt`                 | Skip codegen and the drift gate when `lunora prepare` already ran in this job.  |
+| `--migrate`                  | Run every declared data migration (`up` is idempotent) against the live worker. |
+| `--allow-schema-drift`       | Deploy despite blocked drift; checks nothing, the baseline is not advanced.     |
 
 `--migrate` is checked before wrangler runs, so a missing requirement aborts the
 whole deploy:
@@ -242,6 +255,23 @@ and commas only: put an explanation on its own comment line.
 
 `env: { optional: ["SOMETHING_PREVIOUS"] }` in `lunora.config.ts` is the same as `# lunora:optional`. A value
 that is a placeholder (`changeme`) still counts as unfilled on an optional key.
+
+Give a CI job a named admin token, not the root `LUNORA_ADMIN_TOKEN`. Ask the user
+before you create or rotate one. Write it with `--output` to a file outside the
+repository, so the secret never reaches your context, a log or a commit. Do not read
+the file: tell the user where it is, and to delete it once the CI secret is set.
+Creating, rotating and revoking need the root token. `rotate` requires `--output`;
+the old token stops after `--grace-minutes` (default 60, 0 revokes it at once), so
+tell the user the time it prints.
+
+```bash
+lunora admin-token create ci-deploy --expires-days 90 --output ~/ci-deploy.token --prod --url https://app.example.com
+lunora admin-token rotate ci-deploy --output ~/ci-deploy-2.token --prod --url https://app.example.com
+```
+
+To host the Studio for a team, put it behind Cloudflare Access with the proxy
+Worker from the docs page "Host the Studio in production". Never build the admin
+token into the page.
 
 ## Schema-drift gate
 

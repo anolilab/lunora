@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@lunora/react";
 import type { ReactElement, SyntheticEvent } from "react";
 import { useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
+import { api } from "../../lunora/_generated/api";
 import { authClient } from "./auth-client";
 import { SignIn } from "./SignIn";
 

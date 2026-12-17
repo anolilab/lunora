@@ -1,6 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 
-import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server.js";
+import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 
 /**
  * Refuse unless the signed-in caller is a member of this channel.

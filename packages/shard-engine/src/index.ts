@@ -31,7 +31,15 @@ export {
     validateImportRow,
 } from "./admin-export-import";
 export type { AdminTokenSummary } from "./admin-tokens";
-export { ADMIN_TOKEN_TABLE, adminTokenExists, createAdminTokenRecord, listAdminTokens, revokeAdminTokenRecord, verifyAdminTokenDigest } from "./admin-tokens";
+export {
+    ADMIN_TOKEN_TABLE,
+    adminTokenExists,
+    createAdminTokenRecord,
+    expireAdminTokenRecord,
+    listAdminTokens,
+    revokeAdminTokenRecord,
+    verifyAdminTokenDigest,
+} from "./admin-tokens";
 export { AGGREGATE_SQL_FUNCTION, aggregateSqlFunction, matchesStaticWhere, normalizeCountArgument, throwingScheduler } from "./aggregate-sql";
 export type { AggregateTally } from "./aggregate-tally";
 export { aggregateTableName, coerceAggregateNumber, encodeAggregateKey, foldAggregateTally, readAggregateValue } from "./aggregate-tally";
@@ -380,8 +388,10 @@ export type {
 export { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, relayCountFor, shapeRoutingKey } from "./relay";
 export type { RelayHost, RelayPokeDelivery } from "./relay-hub";
 export { createRelayLink, DEFAULT_MAX_RELAYS, OwnerRelay, RelayMember } from "./relay-hub";
+export type { RemoteDataLink, RemoteDataVerdict } from "./remote-data";
+export { createRemoteDataLink, remoteDataPollIntervalMs, remoteDataReadOnlyError, remoteDataUnavailableError, remoteDataVerdict } from "./remote-data";
 export type { ReplicaFollowerHost, ReplicaOwnerHost, ReplicaReadiness, ShardSiblingHost } from "./replica";
-export { createReplicaLink, gateReplicaDispatch, handleReplicaControl } from "./replica";
+export { createReplicaLink, gateReplicaDispatch, handleReplicaControl, serveReplicaFrame } from "./replica";
 export {
     buildReprojectionMigration,
     countLegacyRows,

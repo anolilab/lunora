@@ -2,12 +2,12 @@ import { useMutation, useQuery } from "@lunora/react";
 import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import { Column } from "./Column.js";
-import type { Command } from "./CommandPalette.js";
-import { CommandPalette } from "./CommandPalette.js";
-import type { Status, Task } from "./types.js";
-import { COLUMNS } from "./types.js";
+import { api } from "../../lunora/_generated/api";
+import { Column } from "./Column";
+import type { Command } from "./CommandPalette";
+import { CommandPalette } from "./CommandPalette";
+import type { Status, Task } from "./types";
+import { COLUMNS } from "./types";
 
 /**
  * `list` returns rows in `(status, order)` order, so grouping preserves the

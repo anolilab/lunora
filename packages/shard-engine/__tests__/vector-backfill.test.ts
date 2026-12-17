@@ -1,4 +1,4 @@
-import type { SchemaLike as VectorSchemaLike, UpsertInput, VectorSearchLike } from "@lunora/bindings/vectors";
+import type { RowVectorsLike, SchemaLike as VectorSchemaLike, VectorSearchLike } from "@lunora/bindings/vectors";
 import { createVectorBackfillSync, vectorBackfillTargets } from "@lunora/bindings/vectors";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -54,18 +54,21 @@ const embed = async (value: string): Promise<ReadonlyArray<number>> => {
 /** Rows written before the index existed: 2.5 pages' worth, so the walk crosses page boundaries. */
 const PRE_EXISTING = Math.floor(VECTOR_BACKFILL_PAGE_ROWS * 2.5);
 
-interface MemoryVectors extends VectorSearchLike {
+interface MemoryVectors extends Omit<VectorSearchLike, "upsertMany">, RowVectorsLike {
     batchCalls: number;
     down: boolean;
     store: Map<string, string>;
-    upsertMany: (index: string, inputs: ReadonlyArray<UpsertInput<string>>) => Promise<undefined>;
 }
 
 const memoryVectors = (): MemoryVectors => {
     const store = new Map<string, string>();
     const vectors: MemoryVectors = {
         batchCalls: 0,
-        deleteByIds: async (_index, ids) => {
+        deleteBareIds: async () => {},
+        deleteByIds: async () => {
+            return { skipped: [] };
+        },
+        deleteRowVectors: async (_index, ids) => {
             for (const id of ids) {
                 store.delete(id);
             }
@@ -96,8 +99,6 @@ const memoryVectors = (): MemoryVectors => {
                 await input.embed(input.input);
                 store.set(input.id, input.input);
             }
-
-            return undefined;
         },
         upsertNow: async (_index, input) => {
             if (vectors.down) {
@@ -160,7 +161,7 @@ describe("backfillVectorIndexes", () => {
 
         runShardMigrations(harness.sql, schema);
 
-        const sync = createVectorBackfillSync({ allowSharedNamespace: true, schema, upsertMany: vectors.upsertMany as never, vectors });
+        const sync = createVectorBackfillSync({ allowSharedNamespace: true, schema, vectors });
         const run = async (options: { maxPages?: number; restart?: boolean } = {}): ReturnType<typeof backfillVectorIndexes> =>
             backfillVectorIndexes(harness.sql, vectorBackfillTargets(schema), sync, { ...options, ordered: inline });
 
@@ -335,7 +336,7 @@ describe("backfillVectorIndexes", () => {
         await writer.insert("notes", { body: "fine" });
 
         const vectors = memoryVectors();
-        const sync = createVectorBackfillSync({ allowSharedNamespace: true, schema, upsertMany: vectors.upsertMany as never, vectors });
+        const sync = createVectorBackfillSync({ allowSharedNamespace: true, schema, vectors });
         const targets = vectorBackfillTargets(schema).toSorted((a, b) => b.table.localeCompare(a.table));
         const run = async (): ReturnType<typeof backfillVectorIndexes> => backfillVectorIndexes(harness.sql, targets, sync, { maxPages: 10, ordered: inline });
 

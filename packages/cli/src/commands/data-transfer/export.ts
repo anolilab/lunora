@@ -39,6 +39,12 @@ interface ExportCommandOptions {
     out?: string;
     /** Guardrail: refuse to target localhost when set. */
     prod?: boolean;
+
+    /**
+     * Non-table sections to ask for (`kv`, `storage`, `auth`). Omitted, the worker picks its default: every non-auth
+     * section for a whole-deployment export, none when `tables` names some. `[]` asks for schema tables only.
+     */
+    sections?: ReadonlyArray<string>;
     /** Comma-separated table list; omit to export every table. */
     tables?: string;
     /** Admin bearer token (or `LUNORA_ADMIN_TOKEN`). */
@@ -290,10 +296,15 @@ const resolveExportOutput = (options: ExportCommandOptions): { destination: stri
     return { destination };
 };
 
+/** The export request body: a key is sent only when set, so the worker applies its own default for the rest. */
+const exportRequestBody = (sections: ReadonlyArray<string> | undefined, tables: string[] | undefined): string =>
+    JSON.stringify({ ...(sections === undefined ? {} : { sections }), ...(tables ? { tables } : {}) });
+
 /** Where the dump is fetched from, and with what. */
 interface ExportRequest {
     fetchImpl: StreamingFetchLike;
     requestUrl: string;
+    sections: ReadonlyArray<string> | undefined;
     tables: string[] | undefined;
     token: string;
 }
@@ -335,7 +346,7 @@ const resolveExportRequest = (options: ExportCommandOptions): ExportRequest | Re
 
     const fetchImpl = options.fetchImpl ?? adminFetch;
 
-    return { fetchImpl, requestUrl: `${baseUrl}${EXPORT_ENDPOINT_PATH}`, tables: resolveTables(options.tables), token };
+    return { fetchImpl, requestUrl: `${baseUrl}${EXPORT_ENDPOINT_PATH}`, sections: options.sections, tables: resolveTables(options.tables), token };
 };
 
 /**
@@ -366,12 +377,12 @@ const runExportCommand = async (options: ExportCommandOptions): Promise<ExportCo
         return { bytes: 0, code: request.refused, error, rows: 0 };
     }
 
-    const { fetchImpl, requestUrl, tables, token } = request;
+    const { fetchImpl, requestUrl, sections, tables, token } = request;
 
     options.logger.info(`POST ${requestUrl} -> export${tables ? ` (tables: ${tables.join(",")})` : ""}`);
 
     const response = await fetchImpl(requestUrl, {
-        body: JSON.stringify(tables ? { tables } : {}),
+        body: exportRequestBody(sections, tables),
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         method: "POST",
     });

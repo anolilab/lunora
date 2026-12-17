@@ -98,6 +98,10 @@ const CELLD_CAPABILITIES: PlatformCapabilities = {
             level: "emulated",
             note: "Same sections and limits as on Cloudflare, over celld's KV and R2 bindings, which are native here; an object over 32 MiB restores through a multipart upload, which one import request starts and finishes on one node, so celld's no-resume-across-nodes gap does not apply. Vectorize is not a celld binding, so there is no index to export either way",
         },
+        events: {
+            level: "emulated",
+            note: "The same as on Cloudflare: each listener is one SchedulerDO job on cell alarms, scheduled through ctx.scheduler, so an emit inside a mutation waits in the shard's schedule outbox until the commit and inherits the scheduler row's retries and dead-letter",
+        },
         durableStreams: {
             level: "emulated",
             note: "Same shape as Cloudflare: each chunk lands in the cell's SQLite under a monotonic seq and the producer outlives the socket via `waitUntil`. celld has no streaming primitive of its own, and a cell released under memory pressure mid-flight ends the run as STREAM_INTERRUPTED",

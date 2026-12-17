@@ -339,6 +339,18 @@ const padTime = (n: number): string => String(n).padStart(TIME_PAD, "0");
  */
 const isIndexableTime = (value: number): boolean => Number.isInteger(value) && value > 0 && value <= MAX_SCHEDULED_FOR_MS;
 
+/** What a reader sees in place of each argument of a job scheduled `sensitive`. */
+const REDACTED_ARGUMENT = "[redacted]";
+
+/**
+ * A record as the SchedulerDO answers it to a reader. A job scheduled `sensitive` shows each
+ * top-level argument as {@link REDACTED_ARGUMENT}; storage keeps the args, which the dispatch posts
+ * to the job's function. The admin routes forward these answers verbatim to Studio and the admin
+ * client, so masking here covers every reader.
+ */
+const readerView = <T extends ScheduleRecord>(record: T): T =>
+    record.sensitive === true ? { ...record, args: Object.fromEntries(Object.keys(record.args).map((name) => [name, REDACTED_ARGUMENT])) } : record;
+
 interface ScheduleRequestBody {
     args: Record<string, unknown>;
 
@@ -385,6 +397,8 @@ interface ScheduleRequestBody {
     /** Per-job retry policy; overrides the DO's built-in defaults when present. */
     retry?: RetryPolicy;
     scheduledFor: number;
+    /** The args hold `v.sensitive` values: readers see them masked (see {@link readerView}). */
+    sensitive?: boolean;
     shardKey?: string;
 
     /**
@@ -1685,9 +1699,7 @@ class SchedulerDO {
         // Seed the new subscriber with the current (bounded) list so its first
         // value arrives over the same channel as later changes, in the same
         // `{ records, truncated }` shape `broadcastChange()` and `/list` use.
-        const seed = await this.listPage(HEADER_PREFIX, DEFAULT_LIST_LIMIT);
-
-        server.send(JSON.stringify({ records: seed.records, truncated: seed.truncated, type: "jobs" }));
+        server.send(await this.jobsMessage());
 
         // eslint-disable-next-line unicorn/no-null -- a 101 WebSocket-upgrade Response must have a null body
         return new Response(null, { status: 101, webSocket: client });
@@ -1706,8 +1718,7 @@ class SchedulerDO {
             return;
         }
 
-        const { records, truncated } = await this.listPage(HEADER_PREFIX, DEFAULT_LIST_LIMIT);
-        const message = JSON.stringify({ records, truncated, type: "jobs" });
+        const message = await this.jobsMessage();
 
         for (const socket of sockets) {
             try {
@@ -1716,6 +1727,13 @@ class SchedulerDO {
                 /* a closing socket — the runtime will clean it up on close */
             }
         }
+    }
+
+    /** The `/ws` push: the first page of pending jobs as readers see them. */
+    private async jobsMessage(): Promise<string> {
+        const { records, truncated } = await this.listPage(HEADER_PREFIX, DEFAULT_LIST_LIMIT);
+
+        return JSON.stringify({ records: records.map((record) => readerView(record)), truncated, type: "jobs" });
     }
 
     /**
@@ -2293,6 +2311,7 @@ class SchedulerDO {
             ...(pool === undefined ? {} : { pool }),
             ...(retry === undefined ? {} : { retry }),
             scheduledFor: body.scheduledFor,
+            ...(body.sensitive === true ? { sensitive: true as const } : {}),
             shardKey: body.shardKey,
             ...(workflow === undefined ? {} : { workflow }),
         };
@@ -2360,7 +2379,7 @@ class SchedulerDO {
     private async handleList(url: URL): Promise<Response> {
         const { cursor, records, truncated } = await this.listPage(HEADER_PREFIX, DEFAULT_LIST_LIMIT, url.searchParams.get("cursor") ?? undefined);
 
-        return SchedulerDO.json({ cursor, records, truncated });
+        return SchedulerDO.json({ cursor, records: records.map((record) => readerView(record)), truncated });
     }
 
     /**
@@ -2374,7 +2393,7 @@ class SchedulerDO {
     private async handleDeadList(url: URL): Promise<Response> {
         const { cursor, records, truncated } = await this.listPage(DEAD_PREFIX, DEFAULT_LIST_LIMIT, url.searchParams.get("cursor") ?? undefined);
 
-        return SchedulerDO.json({ cursor, records, truncated });
+        return SchedulerDO.json({ cursor, records: records.map((record) => readerView(record)), truncated });
     }
 
     /**
@@ -2486,20 +2505,20 @@ class SchedulerDO {
         const terminal = await this.readTerminal(id);
 
         if (terminal !== undefined) {
-            return SchedulerDO.json({ record: terminal });
+            return SchedulerDO.json({ record: readerView(terminal) });
         }
 
         const header = await this.state.storage.get<ScheduleRecord>(`${HEADER_PREFIX}${id}`);
 
         if (header !== undefined) {
-            const record: ScheduledJobView = { ...header, state: this.activeLeases.has(SchedulerDO.leaseOf(header)) ? "running" : "pending" };
+            const record: ScheduledJobView = { ...readerView(header), state: this.activeLeases.has(SchedulerDO.leaseOf(header)) ? "running" : "pending" };
 
             return SchedulerDO.json({ record });
         }
 
         const dead = await this.state.storage.get<ScheduleRecord>(`${DEAD_PREFIX}${id}`);
 
-        return SchedulerDO.json(dead === undefined ? {} : { record: { ...dead, state: "failed" } satisfies ScheduledJobView });
+        return SchedulerDO.json(dead === undefined ? {} : { record: { ...readerView(dead), state: "failed" } satisfies ScheduledJobView });
     }
 
     /**
@@ -2527,7 +2546,7 @@ class SchedulerDO {
             // eslint-disable-next-line no-await-in-loop -- see above
             const rows = await Promise.all(shown.map(async ([key, id]) => this.readTerminal(id, key)));
 
-            records.push(...rows.filter((row) => row !== undefined));
+            records.push(...rows.filter((row) => row !== undefined).map((row) => readerView(row)));
             startAfter = shown.at(-1)?.[0];
 
             if (page.length <= DEFAULT_LIST_LIMIT) {

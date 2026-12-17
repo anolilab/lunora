@@ -1,5 +1,5 @@
 import type { Stats } from "node:fs";
-import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, extname, join, relative, sep } from "node:path";
 
 import { matcher } from "@visulima/fs";
@@ -138,6 +138,15 @@ const configuredExcludes = (lunoraDirectory: string): ((relativePath: string) =>
 
     return isExcluded;
 };
+
+/**
+ * Whether the project declares the root module `lunora/<fileName>` (`events.ts`, `flags.ts`,
+ * `notify.ts`): present and not matched by `codegen.exclude`. The generated code imports such a
+ * module's default export, so an excluded one must not be wired, or the build imports a file
+ * the project asked codegen to ignore.
+ */
+const declaresRootModule = (lunoraDirectory: string, fileName: string): boolean =>
+    existsSync(join(lunoraDirectory, fileName)) && !configuredExcludes(lunoraDirectory)(fileName);
 
 /**
  * The top-level `lunora/schema.ts` ONLY — `discoverSchema` loads that one
@@ -921,6 +930,48 @@ const defaultExportExpression = (source: SourceFile): Expression | undefined => 
     return expression;
 };
 
+/** Whether an import or export binding is erased at runtime (`import type`, `export type`, `{ type x }`). */
+const isTypeOnlyAlias = (declaration: Node): boolean => {
+    if (Node.isExportSpecifier(declaration)) {
+        return declaration.isTypeOnly() || declaration.getExportDeclaration().isTypeOnly();
+    }
+
+    if (Node.isImportSpecifier(declaration)) {
+        return declaration.isTypeOnly() || declaration.getImportDeclaration().isTypeOnly();
+    }
+
+    if (Node.isImportClause(declaration)) {
+        return declaration.isTypeOnly();
+    }
+
+    if (Node.isNamespaceImport(declaration)) {
+        return declaration.getParentIfKindOrThrow(SyntaxKind.ImportClause).isTypeOnly();
+    }
+
+    return false;
+};
+
+/**
+ * The declaration a module's default export resolves to, however it is written: `export default x`,
+ * `export { x as default }` or a re-exported default. `undefined` for no default export or a
+ * type-only one, which no runtime import can read.
+ */
+const defaultExportDeclaration = (source: SourceFile): Node | undefined => {
+    let target = source.getDefaultExportSymbol();
+
+    // Hop by hop, since `getAliasedSymbol` jumps past an `export type` or `import type` on the
+    // way and lands on a value no runtime import of this module can reach.
+    while (target?.isAlias()) {
+        if (target.getDeclarations().some((declaration) => isTypeOnlyAlias(declaration))) {
+            return undefined;
+        }
+
+        target = target.getImmediatelyAliasedSymbol();
+    }
+
+    return target?.getDeclarations().find((declaration) => !Node.isInterfaceDeclaration(declaration) && !Node.isTypeAliasDeclaration(declaration));
+};
+
 /** The string-literal value of a call's second (`name`) argument, or `""` when it isn't one. */
 const limitNameOf = (call: CallExpression): string => {
     const argument = call.getArguments()[1];
@@ -1048,6 +1099,8 @@ export {
     collectNodeRows,
     collectSecurityCallRows,
     declarationLineOf,
+    declaresRootModule,
+    defaultExportDeclaration,
     defaultExportExpression,
     descendantsOfKind,
     findObjectProperty,

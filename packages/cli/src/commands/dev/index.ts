@@ -24,6 +24,7 @@ const devCommand: Command = {
         ["lunora dev --target node", "Serve the app on @lunora/platform-node in this process instead of wrangler dev"],
         ["lunora dev --inspector-port 9235", "Pin wrangler's devtools inspector port instead of letting it walk up from 9229"],
         ["lunora dev --remote", "Proxy D1/KV/R2 to the deployed worker (also LUNORA_REMOTE=1)"],
+        ["lunora dev --remote-data staging", "Read shard data live from the deployed staging worker, read-only (implies --remote)"],
         ["lunora dev --local", "Start no remote proxy session, e.g. in CI where a service's `ai` binding has no credentials"],
         ["lunora dev --tunnel", "Share the worker on a public *.trycloudflare.com URL (needs cloudflared ≥ 2026.9.3)"],
         ["lunora dev --tunnel --allow-mail you@example.com", "Same, but visitors must confirm an allowed email with a one-time PIN"],
@@ -89,6 +90,12 @@ const devCommand: Command = {
         { description: "Proxy D1/KV/R2 bindings to the deployed worker (or set LUNORA_REMOTE=1)", name: "remote", type: Boolean },
         {
             description:
+                "Read shard data live from this deployed environment, read-only: mutations are refused. Implies --remote; needs LUNORA_ADMIN_TOKEN, the environment's `lunora link` and .cdc() on the deployed app. production only when named",
+            name: "remote-data",
+            type: String,
+        },
+        {
+            description:
                 "Pass --local to wrangler dev: no remote proxy session, so an `ai` binding (in the app or a service) cannot stop dev from starting without Cloudflare credentials — it fails when called instead",
             name: "local",
             type: Boolean,
@@ -129,6 +136,7 @@ export type DevOptions = CreateOptions<{
     local: boolean | undefined;
     port: number | undefined;
     remote: boolean | undefined;
+    "remote-data": string | undefined;
     studio: boolean | undefined;
     target: string | undefined;
     tunnel: boolean | undefined;

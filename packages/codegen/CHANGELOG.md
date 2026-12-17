@@ -1,3 +1,26 @@
+## @lunora/codegen [1.0.0-alpha.473](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.472...@lunora/codegen@1.0.0-alpha.473) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
+## @lunora/codegen [1.0.0-alpha.472](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.471...@lunora/codegen@1.0.0-alpha.472) (2026-12-16)
+
+- fix(codegen): stop tracing listener events through getters and name their file (#1926)
+
+## @lunora/codegen [1.0.0-alpha.471](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.470...@lunora/codegen@1.0.0-alpha.471) (2026-12-16)
+
+- feat(codegen): trace listener events through const objects and warn when one cannot be traced (#1925)
+
+## @lunora/codegen [1.0.0-alpha.470](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.469...@lunora/codegen@1.0.0-alpha.470) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
+## @lunora/codegen [1.0.0-alpha.469](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.468...@lunora/codegen@1.0.0-alpha.469) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+- feat(cli)!: app secrets in the gate, `doctor --strict` replaces `env doctor`, `alchemy init` (#1881)
+- feat: explain an RLS decision from Studio, MCP and the CLI (#1895)
+- feat(runtime)!: follow declared jurisdiction in clients (#1890)
+
 ## @lunora/codegen [1.0.0-alpha.468](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.467...@lunora/codegen@1.0.0-alpha.468) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)

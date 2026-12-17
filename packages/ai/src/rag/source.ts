@@ -78,8 +78,18 @@ interface RagSourceOptions {
     /** Namespace (tenant/shard key) applied to every indexed object. */
     namespace?: string;
 
-    /** Called after each object is handled — for progress reporting. */
-    onObject?: (info: { chunks: number; key: string; status: "indexed" | "skipped" | "unchanged" }) => void;
+    /**
+     * Called after each object is handled — for progress reporting. `undeleted`
+     * lists the stale chunk ids a shrinking re-index left in the index, and
+     * `queued` those whose delete waits for the open transaction to commit.
+     */
+    onObject?: (info: {
+        chunks: number;
+        key: string;
+        queued?: ReadonlyArray<string>;
+        status: "indexed" | "skipped" | "unchanged";
+        undeleted?: ReadonlyArray<string>;
+    }) => void;
 }
 
 /** Per-pass options for {@link RagSourceSync.sync}. */
@@ -114,6 +124,20 @@ interface RagSyncReport {
     skipped: string[];
     /** Keys whose content hash matched, so nothing was embedded. */
     unchanged: string[];
+
+    /**
+     * Keys that should have been pruned, but whose removal could not be confirmed:
+     * the index has no readable record of them, or left some of their chunks in
+     * place. Keep them in `knownKeys` so the next passes try again. Once recent
+     * writes have settled (minutes, on Vectorize), the first pass can delete
+     * chunks, the second the record, and the third finds nothing: a key still here
+     * after three such passes is not in the index and can be dropped.
+     *
+     * A key that is also in `indexed` shrank, and its stale chunks may still be
+     * there. A later pass does not retry those, so delete the ids `onObject` got
+     * as `undeleted` or `queued`.
+     */
+    unconfirmed: string[];
 }
 
 /** The bound ingestion surface. */
@@ -190,7 +214,7 @@ const defineRagSource = (rag: Rag, options: RagSourceOptions = {}): RagSourceSyn
     }
 
     const sync = async (source: RagObjectSource, passOptions: RagSyncPassOptions = {}): Promise<RagSyncReport> => {
-        const report: RagSyncReport = { indexed: [], pruned: [], skipped: [], unchanged: [] };
+        const report: RagSyncReport = { indexed: [], pruned: [], skipped: [], unchanged: [], unconfirmed: [] };
 
         // The listing is consumed as capacity frees rather than drained into an
         // array first: a bucket large enough to be worth paging would otherwise
@@ -241,7 +265,17 @@ const defineRagSource = (rag: Rag, options: RagSourceOptions = {}): RagSourceSyn
                 report.indexed.push(object.key);
             }
 
-            options.onObject?.({ chunks: result.chunks, key: object.key, status: result.unchanged ? "unchanged" : "indexed" });
+            if (result.undeleted.length > 0 || result.queued !== undefined) {
+                report.unconfirmed.push(object.key);
+            }
+
+            options.onObject?.({
+                chunks: result.chunks,
+                key: object.key,
+                status: result.unchanged ? "unchanged" : "indexed",
+                ...(result.queued === undefined ? {} : { queued: result.queued }),
+                ...(result.undeleted.length === 0 ? {} : { undeleted: result.undeleted }),
+            });
         });
 
         // Prune against the caller's set of already-indexed keys, and only
@@ -252,8 +286,9 @@ const defineRagSource = (rag: Rag, options: RagSourceOptions = {}): RagSourceSyn
             const gone = [...passOptions.knownKeys].filter((key) => !currentKeys.has(key));
 
             await concurrentMap(gone, concurrency, async (key) => {
-                await rag.remove({ id: key, ...(options.namespace === undefined ? {} : { namespace: options.namespace }) });
-                report.pruned.push(key);
+                const { found, undeleted } = await rag.remove({ id: key, ...(options.namespace === undefined ? {} : { namespace: options.namespace }) });
+
+                (found && undeleted.length === 0 ? report.pruned : report.unconfirmed).push(key);
             });
         }
 
@@ -264,6 +299,7 @@ const defineRagSource = (rag: Rag, options: RagSourceOptions = {}): RagSourceSyn
             pruned: report.pruned.toSorted(byKey),
             skipped: report.skipped.toSorted(byKey),
             unchanged: report.unchanged.toSorted(byKey),
+            unconfirmed: report.unconfirmed.toSorted(byKey),
         };
     };
 

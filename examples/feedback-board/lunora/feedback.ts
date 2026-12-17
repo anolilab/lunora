@@ -1,10 +1,10 @@
 import { LunoraError } from "@lunora/errors";
 import { rateLimit } from "lunorash/ratelimit";
 
-import type { Doc as Document_, Id } from "./_generated/dataModel.js";
-import type { MutationCtx } from "./_generated/server.js";
-import { mutation, query, v } from "./_generated/server.js";
-import { makeRateLimiter } from "./ratelimit/schema.js";
+import type { Doc as Document_, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { mutation, query, v } from "./_generated/server";
+import { makeRateLimiter } from "./ratelimit/schema";
 
 /**
  * This board has no sign-in, so a deployed instance is reachable by anyone and

@@ -1,6 +1,6 @@
 import type { Dialog } from "@playwright/test";
 
-import { expect, test } from "../fixtures/lunora.js";
+import { expect, test } from "../fixtures/lunora";
 
 /**
  * Offline outbox replay E2E — deeper coverage than the single-message case in

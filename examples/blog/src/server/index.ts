@@ -10,15 +10,15 @@ import { createStorage, verifySignedUrl } from "@lunora/storage";
 import type { ExecutionContextLike, ShardNamespaceLike } from "lunorash/runtime";
 import { createWorker } from "lunorash/runtime";
 
-import { LUNORA_CRONS } from "../../lunora/_generated/crons.js";
-import { createShardDO } from "../../lunora/_generated/shard.js";
-import { LUNORA_VECTOR_INDEXES } from "../../lunora/_generated/vectors.js";
+import { LUNORA_CRONS } from "../../lunora/_generated/crons";
+import { createShardDO } from "../../lunora/_generated/shard";
+import { LUNORA_VECTOR_INDEXES } from "../../lunora/_generated/vectors";
 
 // A loader, not the document: only Studio's API route reads it, so no ordinary request evaluates it.
-const openApiSpec = (): Promise<unknown> => import("../../lunora/_generated/openapi.js").then((module) => module.openApiSpec);
+const openApiSpec = (): Promise<unknown> => import("../../lunora/_generated/openapi").then((module) => module.openApiSpec);
 
 // Records revoked named admin tokens where a restore of the shard cannot rewind them.
-export { AdminRevocationDO } from "../../lunora/_generated/adminRevocations.js";
+export { AdminRevocationDO } from "../../lunora/_generated/adminRevocations";
 
 interface Env {
     ADMIN_REVOCATIONS: ShardNamespaceLike;
@@ -40,7 +40,7 @@ interface ShardEnv {
     STORAGE_SECRET?: string;
 }
 
-export { SchedulerDO } from "./scheduler-do.js";
+export { SchedulerDO } from "./scheduler-do";
 
 export const ShardDO = createShardDO({
     scheduler: (env) => {

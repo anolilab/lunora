@@ -12,6 +12,8 @@ related:
       note: "the mask preview in the data browser"
     - to: /docs/packages/workflow
       note: "the Workflows inspector"
+    - to: /docs/concepts/host-the-studio
+      note: "behind Cloudflare Access"
     - to: /docs/architecture
 ---
 
@@ -35,7 +37,9 @@ The studio mounts in three ways, starting with the smallest setup:
    Add `@lunora/studio` to your project's deps; opt out with
    `lunora({ studio: false })`.
 2. **Standalone app.** `apps/studio` is a deployable Vite SPA that points at any
-   worker via `VITE_LUNORA_URL`, for hosting the studio separately from dev.
+   worker via `VITE_LUNORA_URL`, for hosting the studio separately from dev. To
+   put it behind Cloudflare Access with no token in the browser, see
+   [Host the Studio in production](/docs/concepts/host-the-studio).
 3. **Embed.** Mount the whole console, or compose individual panels
    under your own `<LunoraProvider>`.
 
@@ -85,6 +89,48 @@ The `<Studio>` shell takes a few host-controlled switches worth knowing:
   shows a notice; the other Advisors pages work everywhere.
 - `functions`: the descriptors that populate the function runner and API tab.
 - `initialShardKey`: the shard every shard-scoped panel targets on first load.
+
+## Connections
+
+A connection is one deployment: a name, an admin token, and a worker URL. The
+header always shows the name of the active one. Open it to switch, add or forget
+a connection, and to see what its token is: the root token, or a named token with
+its scopes and expiry date.
+
+Switching closes the old connection's sockets and drops its cached data, so one
+deployment's rows never appear under another's name. Saved queries and SQL
+history are text only and stay. Recent shard keys are kept per connection until
+you close the tab or forget the connection.
+
+A token you type is kept in memory, so a reload asks for it again. Tick
+**Remember on this device** to keep the connection in `localStorage`, where any
+script on the Studio's origin can read it. Forgetting the connection removes it.
+Under `lunora dev` the page supplies the token on every load, so a reload does not
+ask, and that token is never saved.
+
+A connection you add needs an `https://` URL, because the token travels in a
+header. Plain `http://` works only for this machine (`localhost`, `127.0.0.1`,
+`[::1]`). An empty field means the `baseUrl` passed to the Studio, or the page's own
+server when there is none. The field has to be filled in when that URL is plain `http://` on another machine.
+
+When a proxy in front of the Studio adds the credential, pass the deployments as
+`connections`, without tokens:
+
+```ts
+import { mountStudio } from "@lunora/studio/mount";
+
+mountStudio({
+    connections: [
+        { name: "production", baseUrl: "/production" },
+        { name: "staging", baseUrl: "/staging" },
+    ],
+});
+```
+
+The operator can switch between these and cannot add or forget one. `baseUrl` is
+a worker URL, or a path on the Studio's origin that the proxy strips before it
+forwards the call. Leave it out to use the origin itself. With `connections` set,
+`adminToken`, `baseUrl` and connections saved on the device are ignored.
 
 ## How the console is laid out
 
@@ -293,9 +339,10 @@ outside the shard (scheduler, storage, functions, global tables, auth).
 The two planes are **not** gated the same way, and the difference matters when
 you deploy behind an identity provider:
 
-- The **`__lunora_admin__:*` RPCs are token-only.** `ShardDO` compares a bearer
-  against `LUNORA_ADMIN_TOKEN` and nothing else, so with no token set they are
-  disabled outright — there is no second way in.
+- The **`__lunora_admin__:*` RPCs are token-only.** They accept
+  `LUNORA_ADMIN_TOKEN` or a [named token](/docs/packages/cli#lunora-admin-token),
+  which the worker verifies. Named tokens need `LUNORA_ADMIN_TOKEN` to be set too,
+  so without it these RPCs are disabled and `adminGate` does not open them.
 - The **`/_lunora/admin/*` worker endpoints** accept that same bearer _or_ a
   per-request grant from [`adminGate`](/docs/packages/cloudflare-access) — the
   seam `accessAdminGate(...)` plugs Cloudflare Access into. An Access-authorized
@@ -307,8 +354,9 @@ metrics, logs, migrations, export) dark: the worker still needs a static
 `LUNORA_ADMIN_TOKEN` to reach `ShardDO` — it is also what the cross-shard
 orchestrators mint into their forwarded calls for an Access-only request.
 
-The components issue no credentials of their own. Configure the client's auth
-token at the host.
+`<Studio>` and the single panels issue no credentials of their own: configure the
+client's auth token at the host. `mountStudio` and `<StudioApp>` manage
+[connections](#connections) for you.
 
 The following worker entry passes a single admin token, so both planes are gated by it:
 

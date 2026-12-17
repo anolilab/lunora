@@ -2,7 +2,7 @@ import { clerk } from "@lunora/jwt-auth";
 import type { ShardNamespaceLike } from "lunorash/runtime";
 import { memoizeIdentity } from "lunorash/runtime";
 
-import { defineApp } from "../../lunora/_generated/app.js";
+import { defineApp } from "../../lunora/_generated/app";
 
 interface Env {
     ADMIN_REVOCATIONS: ShardNamespaceLike;
@@ -43,7 +43,7 @@ const app = defineApp<Env>()
 
 export const { ShardDO } = app;
 // Records revoked named admin tokens where a restore of the shard cannot rewind them.
-export { AdminRevocationDO } from "../../lunora/_generated/adminRevocations.js";
+export { AdminRevocationDO } from "../../lunora/_generated/adminRevocations";
 
 // The composed app IS the module worker — see examples/chess for why it is exported wholesale.
 export default app;

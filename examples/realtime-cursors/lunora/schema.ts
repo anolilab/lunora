@@ -1,6 +1,6 @@
 import { defineSchema, defineTable, v } from "lunorash/server";
 
-import { ratelimit } from "./ratelimit/schema.js";
+import { ratelimit } from "./ratelimit/schema";
 
 /**
  * realtime-cursors — multi-user cursor positions, sharded per room.

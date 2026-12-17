@@ -27,8 +27,11 @@ const adminWriterMethod = `        /**
          * per-dispatch meter is in flight and a bulk loop is bounded by its per-call
          * row cap alone. The TTL sweep (an alarm work item, no dispatch) passes its
          * own by-value tracker explicitly instead.
+         *
+         * \`replay\` is set only by the replica / \`--remote-data\` follower: the rows it copies
+         * already hold what the source's triggers wrote, so its writer skips them.
          */
-        private adminWriter(headroom?: TransactionHeadroomTracker): DatabaseWriterLike {
+        private adminWriter(headroom?: TransactionHeadroomTracker, replay?: true): DatabaseWriterLike {
             const env = (this.env ?? {}) as Record<string, unknown>;
             const scheduler = (config.scheduler?.(env) ?? schedulerStub) as SchedulerLike;
 
@@ -43,12 +46,16 @@ const adminWriterMethod = `        /**
                 inTransaction: () => this.isInTransaction(),
                 scheduler,
                 schema: schema as unknown as SchemaLike,
+                skipTriggers: replay === true,
                 sql: this.sql as SqlExec,
             });
         }`;
 
 /** Call the generated {@link adminWriterMethod}; only `runShardWrite` needs a meter. */
 const adminWriterPrelude = (headroomExpression = ""): string => `            const writer = this.adminWriter(${headroomExpression});`;
+
+/** The writer for the two methods a follower replays through; `args.replay` is never read off the wire. */
+const replayWriterPrelude = "            const writer = this.adminWriter(undefined, args.replay);";
 
 const ADMIN_WRITE_METHODS: string = `${adminWriterMethod}
 
@@ -181,7 +188,7 @@ ${adminWriterPrelude()}
                 this.ensureMigrated();
             }
 
-${adminWriterPrelude()}
+${replayWriterPrelude}
 
             // \`importShardRows\` inserts with \`allowExplicitId\`, so a source
             // database's \`_id\`s carry across verbatim and every foreign key
@@ -251,7 +258,7 @@ ${adminWriterPrelude()}
         protected override async runShardApplyCdc(args: RunShardApplyCdcArgs): Promise<{ applied: number }> {
             this.ensureMigrated();
 
-${adminWriterPrelude()}
+${replayWriterPrelude}
 
             await applyCdcChanges(writer, args.changes);
 

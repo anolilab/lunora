@@ -22,6 +22,7 @@ import { listLunoraSourceFiles, withSourceListMemo } from "./discover/ast";
 import discoverCallEdges from "./discover/call-edges";
 import type { ErasedReturn } from "./discover/erased-returns";
 import { collectErasures, erasedReturnFindings } from "./discover/erased-returns";
+import collectEventListeners from "./discover/event-listeners";
 import { discoverFlagKeys } from "./discover/flag-keys";
 import discoverFunctions from "./discover/functions";
 import { warnUnwiredComponents } from "./discover/functions/internal/registered-type";
@@ -46,6 +47,7 @@ import { buildStudioFeatures } from "./discover/studio-features";
 import discoverTableWrites from "./discover/table-writes";
 import discoverUnreadableArguments from "./discover/unreadable-arguments";
 import discoverUnregisteredProcedures from "./discover/unregistered-procedures";
+import untracedListenerFindings from "./discover/untraced-listeners";
 import discoverWorkflowCalls from "./discover/workflow-calls";
 import discoverWorkflowEvents from "./discover/workflow-events";
 import {
@@ -446,11 +448,13 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         containers,
         crons,
         dataModelContent,
+        declaresEvents,
         dependencies,
         entryCronTriggers,
         workerEntryCrons,
         env,
         featureUsage,
+        hasEvents,
         hasFlags,
         hasNotify,
         identity,
@@ -635,6 +639,8 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
                       ...erasedReturnFindings(erased, lunoraDirectory),
                       // A wrangler.jsonc queue rename the registry cannot route as written.
                       ...queueAliasFindings(queues, options.wranglerQueueProducers),
+                      // A listener codegen wired by its type but whose payload it could not read.
+                      ...untracedListenerFindings(functions),
                   ]),
               );
 
@@ -693,6 +699,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         containerCount: containers.length,
         cronCount: crons.length,
         dependencies,
+        hasEvents,
         // Payments gates on the store tables the panel reads being declared, not on a
         // bare `@lunora/payment` dependency (which may be present only to reuse the
         // package's pure webhook helpers) — see `hasPaymentStoreTables`.
@@ -734,6 +741,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     // client-side data with no host dependency, so a user module importing `_generated/live.ts` keeps resolving. Only the shard's
     // publish check and `ctx.live` follow the verdict (`liveStreams` below).
     const liveStreams = discoverLiveStreams(project, lunoraDirectory);
+    const eventListeners = collectEventListeners(functions, declaresEvents);
     const shardContent = emitShard({
         // `_generated/shard.ts` is committed, and this finding is a fact about
         // the machine codegen ran on rather than about the app — regenerating
@@ -749,6 +757,11 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         capabilities,
         containers,
         env,
+        // Withheld with `ctx.events` on a target that rates events unsupported. No target does
+        // today; one that did would also drop the typed `defineListener` from `_generated/server`,
+        // so listener modules would stop compiling, with the gate's
+        // `platform_unsupported_feature` diagnostic naming the cause.
+        eventListeners: hasEvents ? eventListeners : undefined,
         flagKeys,
         hasFlags,
         hasNotify,

@@ -2,7 +2,7 @@ import { lunoraQueryOptions, useConnectionStatus, useMutation, useQuery } from "
 import { createFileRoute, getRouteApi } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
+import { api } from "../../lunora/_generated/api";
 
 /**
  * One text field out of a `FormData`.

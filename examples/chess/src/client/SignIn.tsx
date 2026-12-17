@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { useState } from "react";
 
-import { authClient } from "./auth-client.js";
+import { authClient } from "./auth-client";
 
 /**
  * One text field out of a `FormData`.

@@ -1,7 +1,7 @@
 import { handle } from "@astrojs/cloudflare/handler";
 import type { ShardNamespaceLike } from "lunorash/runtime";
 
-import { defineApp } from "../lunora/_generated/app.js";
+import { defineApp } from "../lunora/_generated/app";
 
 interface Env extends Record<string, unknown> {
     ADMIN_REVOCATIONS: ShardNamespaceLike;
@@ -35,6 +35,6 @@ const app = defineApp<Env>()
 
 export const ShardDO = app.ShardDO;
 // Tracks which shards hold `.shardBy()` rows, for cross-shard export / CDC sync.
-export { ShardRegistryDO } from "../lunora/_generated/shardRegistry.js";
-export { AdminRevocationDO } from "../lunora/_generated/adminRevocations.js";
+export { ShardRegistryDO } from "../lunora/_generated/shardRegistry";
+export { AdminRevocationDO } from "../lunora/_generated/adminRevocations";
 export default app;

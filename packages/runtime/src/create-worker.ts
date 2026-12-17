@@ -78,7 +78,7 @@ import type { ExplainableFunction } from "./explain-access-rpc";
 import { buildExplainAccess, EXPLAIN_ACCESS_OP } from "./explain-access-rpc";
 import type { AuthDataPort } from "./export-sections";
 import { exportSectionRows } from "./export-sections";
-import { prepareExportRows } from "./export-stream";
+import { exportReadsTable, prepareExportRows } from "./export-stream";
 import type { ExportCursorStore, ExportSink } from "./export-tap";
 import type { HealthProbe } from "./health-routes";
 import { buildHealthRoutes, d1Probe, durableObjectProbe, presenceProbe } from "./health-routes";
@@ -260,6 +260,7 @@ interface SchedulerRunOptions {
         maxAttempts?: number;
         maxMs?: number;
     };
+    sensitive?: boolean;
     shardKey?: string;
 }
 
@@ -3517,7 +3518,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     // every extracted admin-route builder. A `WeakMap` keyed by the request lets the
     // entry be collected with the request, and concurrent requests never alias.
     // A named-token grant carries the token's name; an `adminGate` grant carries none.
-    const adminGrants = new WeakMap<Request, { scopes?: ReadonlyArray<AdminTokenScope>; tokenName?: string }>();
+    const adminGrants = new WeakMap<Request, { expiresAt?: number; scopes?: ReadonlyArray<AdminTokenScope>; tokenName?: string }>();
 
     // The unified admin predicate every `/_lunora/admin/*` gate routes through: the
     // static bearer, OR a grant `handle` recorded from `options.adminGate` or a
@@ -3656,7 +3657,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         const grant = isNamedAdminBearer(request, effectiveAdminToken()) ? await adminTokenVerifier.verify(request.headers.get("authorization")) : undefined;
 
         if (grant !== undefined) {
-            adminGrants.set(request, { scopes: grant.scopes, tokenName: grant.name });
+            adminGrants.set(request, { expiresAt: grant.expiresAt, scopes: grant.scopes, tokenName: grant.name });
 
             return;
         }
@@ -4831,6 +4832,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         assertAdmin: assertAdminAuthorized,
         assertRootAdmin,
         exportCursorStore: options.exportCursorStore,
+        exportReadsTable: (table) => exportReadsTable(options, table),
         exportSinks: options.exportSinks,
         defaultShardKey: defaultShard,
         // Codegen supplies the schema's table list, so "every table" is a real list
@@ -4978,9 +4980,19 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     });
 
     const adminTokenRoutes = buildAdminTokenRoutes({
+        assertAdmin: assertAdminAuthorized,
         assertRootAdmin,
         callStore: callTokenStore,
         evict: adminTokenVerifier.evict,
+        identify: (request) => {
+            const grant = adminGrants.get(request);
+
+            if (grant?.tokenName !== undefined) {
+                return { expiresAt: grant.expiresAt, kind: "named", name: grant.tokenName, scopes: [...(grant.scopes ?? [])] };
+            }
+
+            return { kind: checkBearerToken(request, effectiveAdminToken()) ? "root" : "gate" };
+        },
         revocations: adminRevocations,
         readJsonBody: readJsonBodyWithLimit,
     });
@@ -5187,6 +5199,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 scheduledFor: Math.ceil(scheduledFor),
                 // The SchedulerDO sanitizes the policy (`normalizeRetry`), so it is forwarded as given.
                 retry: runOptions?.retry,
+                ...(runOptions?.sensitive === true ? { sensitive: true } : {}),
                 shardKey: runOptions?.shardKey,
                 ...fields,
             });
@@ -7638,7 +7651,7 @@ const defineRpcEnvelope = (envelope: RpcEnvelope): RpcEnvelope => envelope;
 export { composeWorker, createLunoraHandler, createWorker, defineRpcEnvelope, probeRelayCount, resolveLunoraOptions, withFrameworkWorker };
 export { type AiRunBinding } from "../../../shared/ai-chat";
 export { type AccessContextLike, type AccessIdentityLike, type ExecutionContextLike, NOOP_EXECUTION_CONTEXT } from "../../../shared/execution-context";
-export type { AdminTokenSummary, CreatedAdminToken } from "./admin-token-routes";
+export type { AdminTokenIdentity, AdminTokenSummary, CreatedAdminToken } from "./admin-token-routes";
 export type {
     AuthAdmin,
     AuthCapabilities,

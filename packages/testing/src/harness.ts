@@ -6,6 +6,8 @@ import type {
     ActionCtx,
     ArgsValidator,
     AuthState,
+    EventDefinition,
+    EventEmitter,
     InferArgsInput,
     MutationCtx,
     QueryCtx,
@@ -16,7 +18,7 @@ import type {
     Schema,
     TableDefinition,
 } from "@lunora/server";
-import { withDeferredSchedules } from "@lunora/server";
+import { createEvents, withDeferredSchedules } from "@lunora/server";
 import { createInProcessRuntime, registeredFunctionKind, resolveInProcessIdentity, runRegisteredFunction } from "@lunora/server/in-process";
 import type { TransactionHeadroomTracker } from "@lunora/shard-engine";
 import { decodeWire, encodeWire } from "@lunora/wire";
@@ -126,6 +128,23 @@ interface LunoraTestOptions {
      * ```
      */
     env?: Record<string, unknown>;
+
+    /**
+     * The app's `lunora/events.ts` default export. Enables `ctx.events` on mutation and
+     * action contexts, built by `@lunora/server`'s own `createEvents` over the fake
+     * scheduler: an emit schedules one job per listener, a mutation that rolls back drops
+     * its emits, and `harness.scheduler.advance` runs the listeners. A listener is found
+     * through `functions`, so register each `defineListener` export there under its
+     * function path. Left unset, `ctx.events` is absent, as on a project without
+     * `lunora/events.ts`.
+     * @example
+     * ```ts
+     * import events from "../lunora/events";
+     *
+     * const t = lunoraTest(schema, { events, functions: { "welcome:sendWelcome": sendWelcome } });
+     * ```
+     */
+    events?: Readonly<Record<string, EventDefinition>>;
 
     /**
      * Injectable `fetch` implementation for action contexts. When provided,
@@ -772,6 +791,25 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
     // the harness would tell a test the opposite of what production does.
     const scheduler = withDeferredSchedules(fakeScheduler);
 
+    // Each listener's path, by event, read off the registry the way codegen reads it off the
+    // `defineListener` exports, so a listener missing from `functions` is never scheduled. One
+    // path per registration, as codegen keeps: a listener under two paths still runs once. A Map,
+    // so an event named `constructor` or `__proto__` starts empty and stays an own key.
+    const eventListeners = new Map<string, string[]>();
+    const scheduledListeners = new Set<unknown>();
+
+    for (const [path, registered] of Object.entries(options?.functions ?? {})) {
+        const event = (registered as { listener?: { event?: unknown } }).listener?.event;
+
+        if (typeof event === "string" && !scheduledListeners.has(registered)) {
+            scheduledListeners.add(registered);
+            eventListeners.set(event, [...(eventListeners.get(event) ?? []), path]);
+        }
+    }
+
+    const eventSurfaces: { events?: EventEmitter } =
+        options?.events === undefined ? {} : { events: createEvents(options.events, Object.fromEntries(eventListeners), scheduler) };
+
     // Schema → migrations → `ctx.db` writers → mutation transactions: the
     // in-process core from `@lunora/server/in-process`, here over `node:sqlite`. Every
     // mutation entry (`t.mutation`, `t.run`, a scheduled mutation, an action's
@@ -822,6 +860,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
 
         const mutationContext: HarnessMutationContext = {
             ...notifySurfaces,
+            ...eventSurfaces,
             ...queueSurfaces,
             ...topicSurfaces,
             auth,
@@ -880,6 +919,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         // action context when `lunora.config` declares services.
         const actionContext: ActionCtx & NotifySurfaces & QueueSurface & TopicSurface & { services: Record<string, object> } = {
             ...notifySurfaces,
+            ...eventSurfaces,
             ...queueSurfaces,
             ...topicSurfaces,
             auth,

@@ -78,10 +78,23 @@ const DEV_LAUNCHER_ENV = "LUNORA_DEV_LAUNCHER_PID";
 /** How the recorded dev server runs. */
 type DevServerMode = "cli" | "vite";
 
+/** See {@link DevServerState.devVariables}. */
+interface DevServerDevVariables {
+    directory: string;
+    environment?: string;
+}
+
 /** The state record persisted to `.lunora/dev.json`. */
 interface DevServerState {
     /** Whether the server was detached into the background (`lunora dev --background`). */
     background?: boolean;
+
+    /**
+     * Where this session's worker loads its dev vars: the directory beside the wrangler config it runs, and the
+     * wrangler environment whose `.dev.vars.<env>` shadows `.dev.vars` there. Written by the process that starts the
+     * worker, so `lunora pull` sends the worker the admin token from the file the worker itself reads.
+     */
+    devVariables?: DevServerDevVariables;
 
     /**
      * ISO-8601 stamp set when a reader found this background server's process gone.
@@ -91,6 +104,16 @@ interface DevServerState {
      * stamped record never reads as live again, even once its pid is recycled.
      */
     exitedAt?: string;
+
+    /**
+     * The SQL bindings (`DB (D1)`, `PG (Hyperdrive)`) through which this session's worker reaches a database off
+     * this machine, where `.global()` tables live, and the remote ones its triggers can write deployed data through
+     * (`FILES (R2)`, `JOBS (Queue)`); `[]` when it reaches none. Written only by the process that
+     * starts the worker and knows the config it runs, so it is absent under `--no-worker`, for a worker the
+     * project's own Cloudflare plugin or a framework sidecar runs, and while the session is starting:
+     * `lunora pull` reads absent as "unknown" and refuses to write.
+     */
+    externalSql?: string[];
 
     /**
      * PID of the background launcher behind this record: the one that wrote a
@@ -161,6 +184,27 @@ const stringField = (record: Record<string, unknown>, key: string): string | und
     const value = record[key];
 
     return typeof value === "string" && value.length > 0 ? value : undefined;
+};
+
+/** Read a list of strings, returning `undefined` for an absent field or one holding anything else. */
+const stringListField = (record: Record<string, unknown>, key: string): string[] | undefined => {
+    const value = record[key];
+
+    return Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value : undefined;
+};
+
+/** Read {@link DevServerState.devVariables}, `undefined` for an absent or malformed field. */
+const devVariablesField = (record: Record<string, unknown>): DevServerDevVariables | undefined => {
+    const value = record["devVariables"];
+    const directory = isObject(value) ? stringField(value, "directory") : undefined;
+
+    if (!isObject(value) || directory === undefined) {
+        return undefined;
+    }
+
+    const environment = stringField(value, "environment");
+
+    return environment === undefined ? { directory } : { directory, environment };
 };
 
 /**
@@ -287,7 +331,9 @@ const readDevServerState = (projectRoot: string): DevServerState | undefined => 
 
     return {
         background: parsed["background"] === true,
+        devVariables: devVariablesField(parsed),
         exitedAt: stringField(parsed, "exitedAt"),
+        externalSql: stringListField(parsed, "externalSql"),
         launcherPid: typeof parsed["launcherPid"] === "number" ? parsed["launcherPid"] : undefined,
         logFile: stringField(parsed, "logFile"),
         mode: parsed["mode"] === "vite" ? "vite" : "cli",
@@ -524,7 +570,7 @@ const claimDevServerState = (projectRoot: string, state: DevServerState, options
     return { contended: true, ok: false };
 };
 
-export type { ClaimDevServerStateResult, DevServerMode, DevServerPhase, DevServerState };
+export type { ClaimDevServerStateResult, DevServerDevVariables, DevServerMode, DevServerPhase, DevServerState };
 export {
     claimDevServerState,
     clearDevServerState,

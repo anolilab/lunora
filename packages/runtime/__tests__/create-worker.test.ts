@@ -2414,6 +2414,47 @@ describe("createWorker — HTTP actions", () => {
         expect(bodies[1]?.["dedupKey"]).toBe("order-7-invoice");
     });
 
+    it("forwards sensitive to the SchedulerDO's /schedule so its job views mask the args", async () => {
+        expect.assertions(3);
+
+        const bodies: Record<string, unknown>[] = [];
+        const schedulerNamespace: ShardNamespaceLike = {
+            get: () => {
+                return {
+                    fetch: async (request: Request) => {
+                        const body: Record<string, unknown> = await request.json();
+
+                        bodies.push(body);
+
+                        return Response.json({ id: "job-1", scheduledFor: body["scheduledFor"] });
+                    },
+                };
+            },
+            idFromName: (name) => {
+                return { __name: name };
+            },
+        };
+
+        const worker = createWorker({
+            httpRouter: honoApp((app) =>
+                app.post("/jobs", async (c) => {
+                    await c.var.lunora.scheduler?.runAfter(0, { __lunoraRef: "jobs:run" }, { password: "hunter2" }, { sensitive: true });
+                    await c.var.lunora.scheduler?.runAfter(0, { __lunoraRef: "jobs:run" }, {});
+
+                    return Response.json(null);
+                }),
+            ),
+            schedulerDO: schedulerNamespace,
+            shardDO: shard.namespace,
+        });
+
+        const res = await worker.fetch(new Request("https://app.example/jobs", { method: "POST" }), {}, fakeContext);
+
+        expect(res.status).toBe(200);
+        expect(bodies[0]?.["sensitive"]).toBe(true);
+        expect(bodies[1]).not.toHaveProperty("sensitive");
+    });
+
     it("posts the scheduling user's dedupScope, never the raw user id, and none for an anonymous caller", async () => {
         expect.assertions(5);
 

@@ -7,7 +7,7 @@ import { asBucketStorage, beginDeferredDeletes, beginDeferredSchedules, createSe
 import type { FacadeEntry } from "lunorash/server";
 import { bindOrm, installTableFacades, tableFacadeDescriptors } from "lunorash/server";
 import type { SchemaLike as VectorSchemaLike, VectorBackfillSync, VectorizeIndexLike, VectorSearchLike } from "@lunora/bindings/vectors";
-import { createContextVectors, createVectorBackfillSync, createVectors, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors";
+import { createContextVectors, createRowVectors, createVectorBackfillSync, createVectors, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors";
 
 import schema from "../schema.js";
 import { LUNORA_FUNCTIONS, LUNORA_LIFECYCLE_HOOKS, LUNORA_MIGRATIONS } from "./functions.js";
@@ -765,8 +765,11 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
          * per-dispatch meter is in flight and a bulk loop is bounded by its per-call
          * row cap alone. The TTL sweep (an alarm work item, no dispatch) passes its
          * own by-value tracker explicitly instead.
+         *
+         * `replay` is set only by the replica / `--remote-data` follower: the rows it copies
+         * already hold what the source's triggers wrote, so its writer skips them.
          */
-        private adminWriter(headroom?: TransactionHeadroomTracker): DatabaseWriterLike {
+        private adminWriter(headroom?: TransactionHeadroomTracker, replay?: true): DatabaseWriterLike {
             const env = (this.env ?? {}) as Record<string, unknown>;
             const scheduler = (config.scheduler?.(env) ?? schedulerStub) as SchedulerLike;
 
@@ -781,6 +784,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 inTransaction: () => this.isInTransaction(),
                 scheduler,
                 schema: schema as unknown as SchemaLike,
+                skipTriggers: replay === true,
                 sql: this.sql as SqlExec,
             });
         }
@@ -914,7 +918,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 this.ensureMigrated();
             }
 
-            const writer = this.adminWriter();
+            const writer = this.adminWriter(undefined, args.replay);
 
             // `importShardRows` inserts with `allowExplicitId`, so a source
             // database's `_id`s carry across verbatim and every foreign key
@@ -984,7 +988,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
         protected override async runShardApplyCdc(args: RunShardApplyCdcArgs): Promise<{ applied: number }> {
             this.ensureMigrated();
 
-            const writer = this.adminWriter();
+            const writer = this.adminWriter(undefined, args.replay);
 
             await applyCdcChanges(writer, args.changes);
 
@@ -1045,10 +1049,11 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
 
             const lunora = createVectors({ indexes: config.vectors(env) });
             const vectors = createContextVectors(lunora, { deferAfterCommit: (work) => this.deferAfterCommit(work) });
+            const rowVectors = createRowVectors(lunora);
 
             return {
-                backfill: createVectorBackfillSync({ schema: schema as unknown as VectorSchemaLike, upsertMany: lunora.upsertMany, vectors }),
-                onWrite: createVectorSyncHook({ schema: schema as unknown as VectorSchemaLike, vectors }),
+                backfill: createVectorBackfillSync({ schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),
+                onWrite: createVectorSyncHook({ schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),
                 vectors,
             };
         }

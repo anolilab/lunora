@@ -180,7 +180,7 @@ Checked and found already hardened; do not spend a rule here.
 - **No error-response leakage** — `toErrorResponse` never echoes `error.message`; returns generic `INTERNAL`. runtime/errors.ts:79-90
 - **`.dev.vars`** — written `0o600`, `.example` is placeholders, `.gitignore` covers `.dev.vars*`. config/scaffold-dev-variables.ts
 - **Destructive CLI guarded** — deploy/reset/migrate/seed all gate on `--yes`/TTY/explicit `--url`+admin token.
-- **Seed → prod GUARDED** — `confirmRemoteSeedTarget` refuses non-local without `--yes`/TTY; `--reset` blocked remote; `isLocalUrl` fails safe. cli/commands/seed/handler.ts:182-205
+- **Seed → prod GUARDED** — `confirmRemoteSeedTarget` refuses non-local without `--yes`/TTY; `isLocalUrl` fails safe. cli/commands/seed/handler.ts:182-205
 - **MCP write-gating** — `allowWrites` defaults **false**; write tools omitted from ListTools and refused at dispatch; `assertRunnable` allowlists discovered public fns + enforces kind. mcp/tools.ts
 - **Scheduler DO** — `originUrl` from env not request body (anti-SSRF); `scheduledFor` bounded; HMAC/admin dispatch auth. scheduler/scheduler-do.ts:424,460-476
 - **Shard/fan-out** — runtime fails **closed** without `authorizeShard`; `validateFanOut` edge-validates the merge spec. runtime/create-worker.ts:1141-1177,1569

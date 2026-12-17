@@ -1,3 +1,7 @@
+## @lunora/queue [1.0.0-alpha.152](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.151...@lunora/queue@1.0.0-alpha.152) (2026-12-16)
+
+- feat(runtime)!: follow declared jurisdiction in clients (#1890)
+
 ## @lunora/queue [1.0.0-alpha.151](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.150...@lunora/queue@1.0.0-alpha.151) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)

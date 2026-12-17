@@ -27,8 +27,8 @@ import { APIError } from "better-auth/api";
 import type { ShardNamespaceLike } from "lunorash/runtime";
 import { createShardClient } from "lunorash/runtime";
 
-import { internal } from "../_generated/internal.js";
-import { INVITATION_EXPIRES_SECONDS } from "../seats.js";
+import { internal } from "../_generated/internal";
+import { INVITATION_EXPIRES_SECONDS } from "../seats";
 
 /**
  * The Worker env bindings this module needs. Lunora generates a richer `Env`

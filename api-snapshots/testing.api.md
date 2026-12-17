@@ -149,6 +149,7 @@ interface FakeQueueControls {
 interface FakeScheduledJob extends ScheduledJob {
     args: Record<string, unknown>;
     dedupKey?: string;
+    sensitive?: true;
 }
 ```
 
@@ -230,6 +231,7 @@ Re-exported from `@lunora/mail` — signature tracked at its source.
 interface LunoraTestOptions {
     enforceRls?: boolean;
     env?: Record<string, unknown>;
+    events?: Readonly<Record<string, EventDefinition>>;
     fetch?: typeof globalThis.fetch;
     functions?: FunctionRegistry;
     notify?: NotifyDefinition;

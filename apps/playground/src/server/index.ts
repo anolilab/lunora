@@ -14,19 +14,19 @@ import type { ExecutionContextLike, ScheduledControllerLike, ShardNamespaceLike 
 import { createShardClient } from "lunorash/runtime";
 import { serveStorageObject } from "lunorash/server";
 
-import { defineApp } from "../../lunora/_generated/app.js";
-import { internal } from "../../lunora/_generated/internal.js";
+import { defineApp } from "../../lunora/_generated/app";
+import { internal } from "../../lunora/_generated/internal";
 import { rememberIssuedJob, wasJobIssued } from "./issued-jobs";
 
 // Records revoked named admin tokens where a restore of the shard cannot rewind them.
-export { AdminRevocationDO } from "../../lunora/_generated/adminRevocations.js";
+export { AdminRevocationDO } from "../../lunora/_generated/adminRevocations";
 // The registry of which shards hold `.shardBy()` rows — `.shardRegistry(...)`
 // below points at it, and cross-shard export / CDC sync fan out to what it lists.
-export { ShardRegistryDO } from "../../lunora/_generated/shardRegistry.js";
+export { ShardRegistryDO } from "../../lunora/_generated/shardRegistry";
 // WorkflowEntrypoint class for `lunora/workflows.ts` — wrangler requires every
 // declared `workflows[].class_name` to be exported by the worker entry.
-export { ChannelWelcomeWorkflow } from "../../lunora/_generated/workflows.js";
-export { SchedulerDO } from "./scheduler-do.js";
+export { ChannelWelcomeWorkflow } from "../../lunora/_generated/workflows";
+export { SchedulerDO } from "./scheduler-do";
 
 interface Env extends Record<string, unknown> {
     ADMIN_REVOCATIONS: ShardNamespaceLike;

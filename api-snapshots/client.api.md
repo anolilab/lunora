@@ -18,6 +18,10 @@ interface ActionCallOptions {
 }
 ```
 
+### `AdminTokenIdentity` (type)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
 ### `AdminTokenSummary` (interface)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
@@ -1162,6 +1166,7 @@ interface ScheduleRecord {
     pool?: string;
     retry?: ScheduleRetryPolicy;
     scheduledFor: number;
+    sensitive?: true;
     shardKey?: string;
     workflow?: string;
 }
@@ -1915,6 +1920,7 @@ class LunoraAdminClient extends LunoraClient {
     }): Promise<VectorQueryMatch[]>;
     queryLogArchive(query?: PipelineLogQuery): Promise<PipelineLogPage>;
     listAdminTokens(): Promise<AdminTokenSummary[]>;
+    getAdminTokenIdentity(): Promise<AdminTokenIdentity>;
     createAdminToken(options: {
         expiresAt?: number;
         name: string;

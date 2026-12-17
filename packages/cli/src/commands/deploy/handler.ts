@@ -67,9 +67,11 @@ import snapshotWranglerConfig from "../../util/wrangler-snapshot";
 import { validateWrangler } from "../../util/wrangler-validator";
 import { clientBuildRefusal, clientBuildRuns, pluginBuildRuns, runClientBuild } from "../build/framework-build";
 import type { ExportTarget } from "../data-transfer/export-rows";
+import { accountPreflightError, builtAccountError } from "./account-preflight";
 import type { PreDeployCommand } from "./checks";
 import { checkD1Placeholder, resolveComposedWorkerEntry, runOpenShardGate, runPreDeployChecks, validateMigrateDeployPreflight } from "./checks";
 import applySuppliedD1Ids from "./d1-ids";
+import { healthCheckTimeoutError } from "./health-check";
 import { generatedConfigPath, hasHyperdrivePlaceholder, provisionDeployHyperdrive } from "./hyperdrive";
 import type { DeployOptions } from "./index";
 import { buildNodeContainer, readNodeDeployProject } from "./node-container";
@@ -567,8 +569,8 @@ const serviceDeploySkipReason = (options: DeployCommandOptions): string | undefi
 };
 
 /**
- * The Wrangler entrypoints of the app's own services this run publishes, for the open-shard gate to read; none when it publishes no services.
- * The companion is left out: it is generated, has no app code for the gate to read, and is written by codegen, which runs after this gate.
+ * The wrangler configs of the app's own services this run publishes, for the checks that run before any build; none when it publishes no
+ * services. The companion is left out: it is generated, has no app code to read, and is written by codegen, which runs after these checks.
  */
 const gateServicePaths = (cwd: string, options: DeployCommandOptions): string[] =>
     serviceDeploySkipReason(options) === undefined ? readServiceBindings(cwd).services.map((service) => service.wranglerPath) : [];
@@ -1109,6 +1111,7 @@ const checkServiceTarget = async (
 
 /** The read-only checks of every service's deploy config, in service order. The first refusal is returned, before any service is created or deployed. */
 const checkServiceTargets = async (
+    cwd: string,
     targets: ServiceDeployTarget[],
     options: DeployCommandOptions,
     driver: DeployDriver,
@@ -1122,7 +1125,17 @@ const checkServiceTargets = async (
         }
     }
 
-    return undefined;
+    const accountError = await builtAccountError(
+        options,
+        cwd,
+        driver.id,
+        targets.map(({ service }) => service.wranglerPath),
+        targets.map(({ config, resolved }) => {
+            return { environment: resolved ? undefined : options.env, path: config };
+        }),
+    );
+
+    return accountError === undefined ? undefined : { code: EXIT_CODE.FAILURE, error: accountError };
 };
 
 /**
@@ -1309,7 +1322,7 @@ const deployServices = async (cwd: string, options: DeployCommandOptions, driver
     const targets = serviceDeployTargets(workers, builds, frameworkBuild);
 
     // Every service's deploy config is checked before the first service is created or deployed, so a refusal leaves none of them live.
-    const checkFailure = await checkServiceTargets(targets, options, driver);
+    const checkFailure = await checkServiceTargets(cwd, targets, options, driver);
 
     if (checkFailure !== undefined) {
         return checkFailure;
@@ -1654,16 +1667,28 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
         return { code: result.code, descriptor, mintedSecretsFile, validation };
     }
 
-    const completed = await completeDeploy({ ...pipeline, cwd, descriptor, mintedSecretsFile, options, stdout: result.stdout });
+    const completed = await completeDeploy({
+        ...pipeline,
+        cwd,
+        descriptor,
+        mintedSecretsFile,
+        options,
+        servicePaths: gateServicePaths(cwd, options),
+        stdout: result.stdout,
+    });
 
     return { ...completed, logsAvailable: driver.toolchain?.tail !== undefined };
 };
 
 /**
  * The client build a deploy runs before wrangler, or the failed result it returns. A refused option is a usage error, and it is
- * reported before the build writes anything.
+ * reported before the build writes anything. An account only the built config names is checked here, before anything is uploaded.
  */
-const runDeployClientBuild = async (options: DeployCommandOptions): Promise<DeployCommandResult | undefined> => {
+const runDeployClientBuild = async (
+    options: DeployCommandOptions,
+    target: string,
+    servicePaths: ReadonlyArray<string>,
+): Promise<DeployCommandResult | undefined> => {
     const { logger } = options;
     const projectRoot = options.cwd ?? process.cwd();
 
@@ -1707,7 +1732,9 @@ const runDeployClientBuild = async (options: DeployCommandOptions): Promise<Depl
         return { code: EXIT_CODE.FAILURE, descriptor: undefined, error: clientBuildError, validation: NO_VALIDATION };
     }
 
-    return undefined;
+    const accountError = await builtAccountError(options, projectRoot, target, servicePaths);
+
+    return accountError === undefined ? undefined : { code: EXIT_CODE.FAILURE, descriptor: undefined, error: accountError, validation: NO_VALIDATION };
 };
 
 /** The `--env` a client build for this deploy runs with as `CLOUDFLARE_ENV`, or `undefined` when no client build runs for it. */
@@ -1736,6 +1763,7 @@ const CONTAINER_REFUSED_FLAGS: ReadonlyArray<[keyof DeployCommandOptions, string
     // it could use. `--no-framework-build` (false) asks for what it already does and passes.
     ["frameworkBuild", "--framework-build"],
     ["healthCheck", "--health-check"],
+    ["healthCheckTimeout", "--health-check-timeout"],
     ["migrate", "--migrate"],
     ["migrateAllowDestructive", "--migrate-allow-destructive"],
     ["migrateToken", "--migrate-token"],
@@ -1942,6 +1970,14 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
         return { code: EXIT_CODE.USAGE, descriptor: undefined, error: message, validation: NO_VALIDATION };
     }
 
+    const timeoutError = healthCheckTimeoutError(options);
+
+    if (timeoutError !== undefined) {
+        logger.error(timeoutError);
+
+        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: timeoutError, validation: NO_VALIDATION };
+    }
+
     // A refused deploy must not rewrite the project, and the client build rewrites `_generated/*` and `dist/`, so the refusals
     // that need no writes run before it.
     const preflight = preflightDeploy(options, options.commandName ?? "deploy", true);
@@ -1950,9 +1986,16 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
         return { code: preflight.code ?? EXIT_CODE.USAGE, descriptor: undefined, error: preflight.error, validation: preflight.validation };
     }
 
+    const servicePaths = gateServicePaths(projectRoot, options);
+    const accountError = await accountPreflightError(options, projectRoot, preflight.target, servicePaths);
+
+    if (accountError !== undefined) {
+        return { code: EXIT_CODE.FAILURE, descriptor: undefined, error: accountError, validation: NO_VALIDATION };
+    }
+
     // The client build comes first: wrangler bundles whatever it finds on disk, so
     // a Vite-generated worker or an `assets` directory must exist before it reads them.
-    const clientBuildFailure = await runDeployClientBuild(options);
+    const clientBuildFailure = await runDeployClientBuild(options, preflight.target, servicePaths);
 
     if (clientBuildFailure !== undefined) {
         return clientBuildFailure;
@@ -2033,6 +2076,7 @@ const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, Depl
         env: environment,
         format,
         healthCheck: options.healthCheck === true,
+        healthCheckTimeout: options.healthCheckTimeout,
         image: options.image,
         logger,
         migrate: options.migrate === true,

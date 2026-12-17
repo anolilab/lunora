@@ -1,6 +1,6 @@
 import type { Dialog, Request, Route } from "@playwright/test";
 
-import { expect, test } from "../fixtures/lunora.js";
+import { expect, test } from "../fixtures/lunora";
 
 /**
  * Optimistic update E2E — verifies `useMutation` in `@lunora/react` shows

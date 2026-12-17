@@ -1,3 +1,7 @@
+## @lunora/values [1.0.0-alpha.100](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.99...@lunora/values@1.0.0-alpha.100) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
 ## @lunora/values [1.0.0-alpha.99](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.98...@lunora/values@1.0.0-alpha.99) (2026-12-06)
 
 - fix(server): judge write policies on the row the store writes (#1865)

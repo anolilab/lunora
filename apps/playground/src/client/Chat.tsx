@@ -4,10 +4,10 @@ import { useLiveQuery } from "@tanstack/react-db";
 import type { CSSProperties, ReactElement } from "react";
 import { useEffect, useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import type { Id } from "../../lunora/_generated/dataModel.js";
-import { clearDraft, getDraftsCollection, writeDraft } from "./drafts-store.js";
-import { getMessagesStore } from "./messages-store.js";
+import { api } from "../../lunora/_generated/api";
+import type { Id } from "../../lunora/_generated/dataModel";
+import { clearDraft, getDraftsCollection, writeDraft } from "./drafts-store";
+import { getMessagesStore } from "./messages-store";
 
 /** Hoisted so the literal isn't reallocated (and re-flagged) per render. */
 const LAYOUT_STYLE: CSSProperties = { display: "grid", gap: 16, gridTemplateColumns: "240px 1fr", padding: 16 };

@@ -32,9 +32,17 @@ import type { FSWatcher } from "node:fs";
 import { existsSync, readFileSync, realpathSync, statSync, watch } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
-import { activeWranglerEnvironment, resolveLocalWorkerEnv, resolveSchemaDirectory, wranglerDotenvFiles } from "@lunora/config";
+import type { DevServerDevVariables } from "@lunora/config";
+import {
+    activeWranglerEnvironment,
+    readDevServerState,
+    resolveLocalWorkerEnv,
+    resolveSchemaDirectory,
+    updateDevServerState,
+    wranglerDotenvFiles,
+} from "@lunora/config";
 import type { WranglerConfig } from "@lunora/config/cloudflare";
-import { findWranglerFile, mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
+import { findWranglerFile, isLocalConnectionString, mergeWranglerEnvironment, readWranglerJsonc } from "@lunora/config/cloudflare";
 
 import {
     bindingNames,
@@ -539,6 +547,25 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
     };
 
     let hyperdriveWarned = false;
+    // The prepared version's Hyperdrive bindings that reach a database off this machine, as `lunora pull` reads them.
+    let preparedExternalSql: string[] = [];
+    // The dev-vars file the prepared version loaded, so `pull` sends its token from there, not from the file the
+    // `CLOUDFLARE_ENV` of the shell it runs in picks.
+    let preparedDevVariables: DevServerDevVariables | undefined;
+    // `undefined` clears it: `pull` refuses a session that does not say, which covers a version being swapped in.
+    const recordExternalSql = (externalSql: string[] | undefined): void => {
+        updateDevServerState(projectRoot, externalSql === undefined ? { externalSql } : { devVariables: preparedDevVariables, externalSql }, {
+            expectedPid: process.pid,
+        });
+    };
+    // Whether this session's record no longer vouches for the version serving now; `false` when the write did not land.
+    const withdrawExternalSql = (): boolean => {
+        recordExternalSql(undefined);
+
+        const recorded = readDevServerState(projectRoot);
+
+        return recorded?.pid !== process.pid || recorded.externalSql === undefined;
+    };
 
     // `.dev.vars` (or `.env`) over the shell, as the worker's own env has them. Read without a `secrets` block's filter, which
     // decides what reaches the worker as a plain var, not where a Secrets Store binding or `DATABASE_URL` may come from.
@@ -547,6 +574,12 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
         const source = { ...process.env, ...stringValues(local.env), ...stringValues(env) };
         let hyperdrive: Record<string, unknown> = {};
         const url = source["DATABASE_URL"];
+
+        preparedExternalSql = url === undefined || url === "" || isLocalConnectionString(url) ? [] : current.hyperdrive.map((name) => `${name} (Hyperdrive)`);
+        preparedDevVariables = {
+            directory: dirname(current.configPath),
+            ...(current.environment === undefined ? {} : { environment: current.environment }),
+        };
 
         if (current.hyperdrive.length > 0 && (url === undefined || url === "")) {
             if (!hyperdriveWarned) {
@@ -740,6 +773,7 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
 
     // After serving, not in `prepare`: a reload opens shards only once the previous version has closed them.
     running?.host.rearmPersistedAlarms();
+    recordExternalSql(preparedExternalSql);
 
     const startSequence = preparedSequence;
 
@@ -795,6 +829,13 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
             return;
         }
 
+        // Before the swap: a record left saying where the previous version writes would vouch for the new one.
+        if (!withdrawExternalSql()) {
+            logger.error("node: reload refused, still serving the previous version: could not update .lunora/dev.json, which lunora pull reads");
+
+            return;
+        }
+
         try {
             await shutdown();
         } catch (error: unknown) {
@@ -824,6 +865,7 @@ const startNodeDevWorker = async (inputs: NodeDevWorkerInputs): Promise<NodeDevW
         }
 
         host.rearmPersistedAlarms();
+        recordExternalSql(preparedExternalSql);
         logger.info("node: reloaded");
     };
 

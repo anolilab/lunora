@@ -85,6 +85,7 @@ describe("registration-type parity (anti-drift lock for the dropped-registration
             "RegisteredInternalQuery",
             "RegisteredInternalStream",
             "RegisteredLifecycleHook",
+            "RegisteredListener",
             "RegisteredMigration",
             "RegisteredMutation",
             "RegisteredMutator",

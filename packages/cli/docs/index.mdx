@@ -37,7 +37,7 @@ lunora mcp serve [--allow-writes]       # the stdio MCP server your editor spawn
             [--no-docs] [--url u] [--token t]
 lunora dev [--port n] [--worker-port n] # wrangler worker + studio + codegen watch
             [--inspector-port n]
-            [--remote | --local]
+            [--remote | --local | --remote-data <env>]
             [--no-studio] [--no-codegen] [--lazy-functions]
             [--tunnel [--allow-mail <email>…]]
 lunora codegen [--api-spec <spec>]      # one-shot codegen
@@ -49,7 +49,7 @@ lunora insights [--shard <key>]         # write-conflict / error / latency hot-s
             [--limit n] [--format json] [--prod --url <u>]
 lunora profile --target node --url <u>  # on-demand CPU / heap profile (pprof) of a Node app
             [--type cpu|heap] [--duration-ms n] [--out <file>] [--token <t>]
-lunora reset [--all] [--yes]            # clear local Miniflare state
+lunora reset [--all] [--yes]            # clear local dev data (Miniflare, Node target)
 
 # Deploy
 lunora prepare [--api-spec <spec>]      # every pre-deploy gate, without deploying — for CI
@@ -62,6 +62,7 @@ lunora deploy [--env <name>]            # codegen, validate wrangler, then wrang
               [--prebuilt] [--dry-run]  #   --dry-run validates + bundles, never publishes
               [--temporary]             #   --temporary deploys with no account (~60min, then claim)
               [--health-check]          #   --health-check probes /_lunora/health/ready after deploying
+              [--health-check-timeout n] #  seconds to wait (default 10, custom domain 120)
 lunora alchemy init [--resources-only]  # write an Alchemy 2 program (alchemy.run.ts) from wrangler.jsonc
                [--out <file>] [--force]
 lunora preview deploy <name>            # isolated copy: own Worker, Durable Objects, D1, KV, R2
@@ -97,16 +98,18 @@ lunora env <list|get|set|unset|generate|push|diff> [--format json]
 lunora export [--out <file>] [--tables <t1,t2>] [--url <u>] [--token <tok>]
               [--format json]           #   json needs --out <file>
 lunora import <file> [--table <name>] [--batch-size n] [--mode <m>] [--dry-run] [--format json]
+lunora pull --from <env> [--tables <t1,t2>] # copy a deployed environment's shard data into local dev
+            [--dry-run] [--yes] [--url <u>] [--format json]
 lunora backup <create|list|restore|pitr> [--dir <d>] [--bucket <b>] [--at <iso>]
             [--format json]
 lunora seed [--table <t>] [--count n]   # deterministic fake data from schema.ts
-            [--seed n] [--dry-run] [--reset] [--format json]
+            [--seed n] [--dry-run] [--format json]
 lunora shards prune [--tables <a,b>]    # drop empty shards from the shard registry
             [--dry-run] [--format json]
 lunora pause [status] [--reason <text>] # incident switch: refuse calls, hold jobs/crons/queues
 lunora resume                           # undo `lunora pause`; held jobs run at once
-lunora admin-token create|list|revoke   # named, revocable admin tokens (root token only)
-            [--expires-days n] [--format json]
+lunora admin-token create|rotate|list|revoke  # named, revocable admin tokens (root token only)
+            [--expires-days n] [--output <file>] [--format json]
 lunora auth seed <file> [--password-env <VAR>]  # ensure sign-in-able accounts exist on a worker
             [--dry-run] [--prod --url <u> --yes]
 lunora cloud <deploy|rollback|eject>    # managed Lunora Cloud (LUNORA_DEPLOY_KEY)
@@ -483,6 +486,9 @@ prose is not. New codes are added over time; treat an unknown one as advisory.
 | `version-counter-spread`           | info  | Same-channel `@lunora/*` pre-release counters differ (normal, worth noting).                                                 |
 | `version-skew-channels`            | warn  | `@lunora/*` packages mix release channels (stable + alpha).                                                                  |
 | `version-skew-cores`               | warn  | `@lunora/*` packages span different `major.minor.patch` versions.                                                            |
+| `workers-subdomain-missing`        | fail  | The Cloudflare account has no workers.dev subdomain, so every Worker upload to it fails.                                     |
+| `workers-subdomain-ok`             | pass  | The Cloudflare account has a workers.dev subdomain.                                                                          |
+| `workers-subdomain-unchecked`      | info  | No token / account id, or the API refused or did not answer, so the subdomain was not looked up.                             |
 | `wrangler-advisory`                | warn  | A wrangler.jsonc warning no more specific check claimed.                                                                     |
 | `wrangler-class-unexported`        | fail  | A `durable_objects` / `workflows` `class_name` is not exported by the worker entry.                                          |
 | `wrangler-invalid`                 | fail  | A wrangler.jsonc validation error no more specific check claimed.                                                            |
@@ -510,7 +516,64 @@ lunora dev --inspector-port 9235 # pin wrangler's devtools inspector port
 lunora dev --no-studio           # Worker + codegen only
 lunora dev --no-worker           # codegen watch + studio only; an external task runner owns the worker
 lunora dev --local               # no remote proxy session (CI without Cloudflare credentials)
+lunora dev --remote              # D1, KV, R2, Vectorize, queues, services and AI hit the deployed resources
+lunora dev --remote-data staging # shard reads come live from the deployed staging environment, read-only
 ```
+
+`--remote` (or `LUNORA_REMOTE=1`, or `remote: true` in `lunora.config`) runs your
+local code against the deployed D1, KV, R2, Vectorize, queue producers, services
+and AI by tagging those bindings `"remote": true` in a temp copy of
+`wrangler.jsonc`. **Writes go to the deployed resources**, and the banner says so.
+`.global()` tables live in D1, so they are deployed too. Durable Object shards,
+where Lunora keeps every other table, stay local: Cloudflare has no remote
+Durable Object binding, and one would run the deployed code instead of yours. To
+work against deployed rows, copy them into the local shards with
+[`lunora pull`](#lunora-pull), or read them live with `--remote-data` (below).
+
+#### Live deployed data: `--remote-data <env>`
+
+`--remote-data staging` runs your local functions against the rows of the deployed
+`staging` environment's shards, without copying them first. Each local shard
+follows the deployed shard of the same name: on its first read it copies that
+shard's rows, and every later read first pulls the deployed changelog, so a read
+is never older than `LUNORA_REPLICA_MAX_STALENESS_MS` (1 second by default).
+Open live queries stay live: while a socket is open the shard pulls once per
+staleness window and re-runs the queries whose tables changed. If a pull fails,
+each open live query gets `REMOTE_DATA_UNAVAILABLE` once and subscribes again.
+
+It is read-only. A mutation, a Studio write and the mutations an action runs are
+refused with [`REMOTE_DATA_READ_ONLY`](/docs/errors#remote_data_read_only), and so
+is a `defineWebSocket` route, whose frames run mutations. Queries and actions run.
+`--remote-data` implies `--remote`, so `.global()` tables and the other
+bindings are the deployed ones too: those of `env.<env>` when `wrangler.jsonc`
+declares it (the worker then runs as `wrangler dev --env <env>`), the top-level
+ones otherwise. And **an action that writes one of those
+directly is not refused**; the banner says so.
+
+The environment is resolved the way [`lunora pull --from`](#lunora-pull) resolves
+it: the worker linked with `lunora link --env <env>`, over https, and
+`production` only when you name it. The deployed admin token comes from
+`LUNORA_ADMIN_TOKEN` in the shell, never from `.dev.vars`, and stays in the
+`lunora dev` process: the local worker reaches the deployed one through a
+loopback proxy that forwards nothing but the two follow requests, and gets a key
+for that proxy, not the token. The deployed shard must record a changelog
+(`.cdc()` on `defineApp()`); a shard without one, or with more rows than the
+deployed worker's `LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS` (50,000 by default), answers
+with [`REMOTE_DATA_UNAVAILABLE`](/docs/errors#remote_data_unavailable) and the
+reason. Use `lunora pull --from <env> --tables …` for those.
+
+You can always tell which data you are looking at. The banner reads
+`Data: LIVE from staging (https://…), read-only`, each copy and each pull that
+brought changes prints a `remote-data[staging]` line, every read prints the
+changelog position it was answered at, and the deployed audit log records each
+copy (`remoteDataBootstrap`) under the token's name.
+
+The copy lives in `.lunora/remote-data/<env>`, apart from your local data, and is
+deleted when the session starts and when it ends. `lunora dev --local` and your
+local rows are untouched. It runs where `lunora dev` spawns `wrangler dev` itself:
+not in a project whose worker runs inside Vite or a framework's dev server, not
+with `--target node`, `--no-worker` or `--tunnel` (which would publish the
+deployed rows), and not for an app that configures delivery authorization.
 
 A binding with no local mode (`ai`), in the app or in a `lunora.config`
 service, makes `wrangler dev` open a remote proxy session, and in a shell with
@@ -812,6 +875,18 @@ authenticated, so drop `--temporary` once you've signed in.)
 `--dry-run` runs the full pre-deploy pipeline (codegen, the schema-drift gate,
 `wrangler.jsonc` validation, and the wrangler bundle) without publishing.
 
+Before it builds anything, a Cloudflare deploy (and a dry run) asks the API whether the
+account has a workers.dev subdomain, and stops with the fix when it has none: Cloudflare
+refuses the upload otherwise, even with `workers_dev` off. Services deployed with the app
+are covered too: each distinct `account_id` is asked once, unless `--skip-services`.
+Like Wrangler, it uses `CLOUDFLARE_ACCOUNT_ID` only for a config without an `account_id`.
+Without `CLOUDFLARE_API_TOKEN` and an account id, or when the API refuses or does not
+answer, it says the subdomain was not checked and goes on. A dry run also names what it
+did not check and a first deploy needs: the token's permissions, plus R2, the custom
+domain's DNS and certificate, and the email sending domain when the app's config or a
+service's uses them. See
+[First deploy to a new account](/docs/deployment#first-deploy-to-a-new-account).
+
 A `lunora.config` that declares services deploys them first, then the app; pass
 `--skip-services` to deploy only the app. `--root <dir>` deploys a project other
 than the working directory (`lunora build` takes it too); a Vite or Rspack plugin
@@ -821,7 +896,10 @@ target any shard, so deploy refuses until shards are gated with `authorizeShard`
 `--allow-open-shards` deploys anyway and logs a warning.
 
 A successful deploy auto-writes `.lunora/project.json` (see `lunora link`) from
-the deployed URL, so follow-up commands don't need `--url`. Every real deploy
+the deployed URL, so follow-up commands don't need `--url`. That URL is the deployed
+environment's first `custom_domain` route, else its first whole-host route
+(`app.example.com/*`), else the workers.dev URL wrangler printed. The deploy summary,
+`deployment.url` and `--health-check` use the same one. Every real deploy
 re-checks it: if the URL you just published to disagrees with the recorded one
 (a custom domain added, the worker renamed), the deploy **warns and keeps the
 recorded value** rather than rewriting an explicit `lunora link`. Run
@@ -851,17 +929,25 @@ blocks: nothing `lunora deploy` runs reads the file.
 
 After a live deploy, probe the new version's health route
 (`/_lunora/health/ready`, falling back to `/_lunora/health` on deployments
-without a readiness gate) and fail the command when it never answers. Five
-attempts, two seconds apart. A fresh version takes a moment to propagate, and a
-fixed ceiling is what a CI timeout can be set against.
+without a readiness gate) and fail the command when it never answers. It asks every
+two seconds for up to 10 seconds, or up to 120 when the deployed URL is a custom
+domain, because Cloudflare has to create the DNS record and certificate of a new one
+first. `--health-check-timeout <seconds>` sets another limit. The limit covers the
+whole check, slow requests included, so a CI timeout can be set against it.
 
 It is opt-in on purpose: a worker whose health route is admin-gated or
 unreachable from the runner must still be deployable, and a default-on network
 step would turn a good deploy into a red build for an unrelated reason.
 
-A red probe exits non-zero and says which half failed: the deploy succeeded,
-the probe did not. The probe runs **before** `--migrate`, so a worker that can't
-serve is never migrated.
+A red probe exits `8` and says which half failed: the deploy succeeded, the probe
+did not. The link, the architecture record and the schema baseline are written
+**before** the probe, since the new version is live either way. The probe runs
+**before** `--migrate`, so a worker that can't serve is never migrated.
+
+With `--migrate` the schema baseline advances only once the migrations have succeeded,
+so a red probe leaves it at the old schema. That is deliberate: the baseline records which
+migrations are accounted for, and advancing it would hide one that never ran. Fix the
+cause and run `lunora deploy --migrate` again.
 
 For a host behind Cloudflare Access, set `CF_ACCESS_CLIENT_ID` and
 `CF_ACCESS_CLIENT_SECRET` to a service token that a Service Auth policy on the
@@ -962,7 +1048,7 @@ Refused before codegen writes anything:
   advice.
 - **Flags with nothing to act on:** `--env`, `--migrate` and its
   `--migrate-url`, `--migrate-token`, `--migrate-yes` and
-  `--migrate-allow-destructive`, `--health-check`, `--preview`, `--temporary`,
+  `--migrate-allow-destructive`, `--health-check`, `--health-check-timeout`, `--preview`, `--temporary`,
   `--emit-bindings`, and `--prebuilt`, since `lunora build` and `lunora prepare`
   never generate for this target.
 - **A malformed `secrets`**: anything but `{ "required": [...] }` listing
@@ -1861,13 +1947,15 @@ Cloudflare, so the Node target must be passed with `--target node`, or set as th
 
 ### `lunora reset`
 
-Clears local Miniflare state: the simulated Durable Objects, D1, R2, and KV
-that `lunora dev` persists under `.wrangler/state`. This is the "start from an
+Clears local dev data: the simulated Durable Objects, D1, R2, and KV that
+`lunora dev` persists under `.wrangler/state`, and the shard databases
+`lunora dev --target node` keeps under `.lunora/node`. This is the "start from an
 empty database" button for local development; it never touches a deployed
-worker.
+worker. It refuses while `lunora dev` runs for the project, which keeps those
+databases open: stop the server first.
 
 ```bash
-lunora reset          # clear Miniflare state (prompts to confirm)
+lunora reset          # clear local dev data (prompts to confirm)
 lunora reset --all    # also remove .lunora-cache
 lunora reset --yes    # skip the prompt (required when stdin is not a TTY)
 ```
@@ -1994,6 +2082,98 @@ before you run a `replace`, and start them again once it reports clean. The
 worker has to support each mode; an older one is detected before any row is
 sent.
 
+### `lunora pull`
+
+Copies a deployed environment's rows into the local dev server, so your local
+functions run against real data. This project's `lunora dev` has to be running.
+
+```bash
+lunora pull --from staging                     # the worker linked with `lunora link --env staging`
+lunora pull --from production --dry-run        # what pulling production would add, overwrite and delete locally
+lunora pull --from production --tables users   # only some tables
+```
+
+It reads the deployed worker's `/_lunora/admin/export` and replays it into the
+local worker as `lunora import --mode replace`. That decides what you get:
+
+- **A snapshot, not a live view.** Local writes stay local and never reach the
+  deployed worker; run `pull` again to refresh. Transactions, write conflicts and
+  live queries behave as they do locally, because the shards are local.
+- **The deployed worker is only read.** Nothing in the command can write to it,
+  and the target is always the local dev server: there is no flag that points it
+  anywhere else.
+- **Production is read only when you name it.** `--from` has no default. It
+  resolves the worker from the `lunora link` record for that environment (or
+  `--url`; an empty one, or one carrying credentials, a query or a fragment, is
+  refused), and refuses the worker of a production link under any other name.
+  `.lunora/project.json` holds one link, so once it points at another
+  environment that check has nothing to compare against.
+- **Schema tables only.** KV and file storage are left out (`lunora dev --remote`
+  reads them live), and so are the auth tables, which hold password hashes. With
+  no `--tables`, `pull` asks the deployed worker for the tables your local
+  `schema.ts` declares (it refuses when the `lunora()` plugin's `schemaDir` is
+  computed or overridden by a later spread in the Vite config, when two `lunora()`
+  calls name different directories, or when the config loads `@lunora/vite`
+  through `require`, `import()` or a default import, since it cannot tell which
+  `schema.ts` that is), minus better-auth's credential tables (`account`,
+  `session`, `verification`, `twoFactor`, `passkey`, `apikey`, `jwks`, …), its
+  `user` table (replacing it would delete your local identities and leave their
+  accounts and sessions behind), the organization plugin's `member`, `teamMember`
+  and `invitation` (they decide what those identities may do), any table with a
+  credential field at any depth of a column (a name containing `password`,
+  `apiKey`, `privateKey`, `accessKey`, `credential`, `bearer`, `secret` or
+  `authorization`, a name ending in `header` or `headers` (`requestHeaders`), or in `token` or `tokens` unless it
+  holds a number, or a `v.sensitive(...)` value, which catches renamed auth
+  tables, an app's own invite tokens and stored request headers), any table with a column whose contents discovery cannot read
+  (`v.any()`, `v.from(...)`, an object built at runtime), any `.externallyManaged()`
+  table (an adapter or a `.source(...)` sync owns its rows), and any table an
+  `authTables(...)` spread adds; those rows never leave the deployed worker. Name
+  one with `--tables` to copy it anyway. A snapshot that holds rows of any table
+  or section `pull` did not ask for is refused before anything is written.
+- **Each pulled table ends up holding exactly the snapshot's rows**; a table with
+  no rows in the snapshot is emptied when the deployed worker has it and could
+  read it (a `.global()` table needs the worker's global export). One its
+  schema lacks (a table not deployed yet), or any table with no rows when the
+  worker is too old to say which tables it has, keeps its local rows, and
+  `pull` names it. Run `lunora reset` first to clear the
+  tables the pull leaves out too. Replacing local rows asks first; without a TTY it needs `--yes`. One
+  `pull` runs per project at a time; a second is refused while the first runs.
+- **Only into a session whose SQL is on this machine.** `.global()` tables are
+  written to D1 or behind Hyperdrive, so `pull` refuses while the running session
+  reaches a remote D1 or Hyperdrive binding (`--remote`, or `remote: true` without
+  `--local`) or a Hyperdrive database on another host. The import runs your
+  triggers, so it also refuses while a KV, R2, queue producer, service,
+  Vectorize or `send_email` binding is remote, or an AI Search or Artifacts
+  binding is bound at all (neither runs locally): a trigger, or a job it
+  schedules, could write deployed data, or send real mail, through it. The same holds for every sibling Worker the session
+  runs (each `lunora.config` service, each Vite auxiliary Worker), since the app
+  reaches it through a local service binding. The session records this
+  when it starts its worker, and `--target node` again on every reload; a session
+  that cannot say is refused too: `--no-worker`, a `wrangler dev` with no
+  `--config` beside a build's `.wrangler/deploy/config.json` (wrangler follows it
+  to the generated config), a Cloudflare plugin given a
+  `config` customizer (it can change the bindings after the file is read) or
+  whose root a later Vite plugin moved after it read its config, a
+  `vite dev` whose wrangler config changed while it started, a `lunora dev`
+  whose wrangler config was edited to drop a remote binding (wrangler may still
+  be reloading; restart `lunora dev`), a
+  worker the project's own Cloudflare plugin (`cloudflare: false`) or a
+  framework's dev server runs (Nuxt, SvelteKit), or one still starting.
+
+The deployed worker's admin token comes from `--token` (an empty one is refused) or `LUNORA_ADMIN_TOKEN`;
+the local worker's comes from the dev-vars file that worker loads, as its session
+recorded it: `.dev.vars` beside the wrangler config it runs, or `.dev.vars.<env>`
+under the environment it selected (`CLOUDFLARE_ENV`, from Vite's `--mode` too), so
+the deployed token is never sent to it. The snapshot is staged in a private temp directory and deleted when the
+run ends. Afterwards `lunora dev` prints which environments the local data came
+from and when, until `lunora reset` clears it: every source a pull has written
+stays listed (a `--tables` pull leaves the other tables as they were), and a
+pull that failed or was interrupted part-way is marked incomplete, naming its tables,
+until a later pull from that source replaces them. `reset` clears
+the embedded Hyperdrive database with the rest of `.wrangler/state`, but not a
+database of your own that a Hyperdrive binding points at: it says so, and the
+pulled `.global()` rows there are yours to clear.
+
 ### `lunora backup`
 
 Managed snapshot backups and native point-in-time recovery (PITR):
@@ -2061,8 +2241,11 @@ needs `--now <epoch-ms>` pinned alongside `--seed`.
 lunora seed                          # every table, default 10 rows each
 lunora seed --table posts --count 50 # 50 posts; FK parents seeded automatically
 lunora seed --seed 7 --dry-run       # print the NDJSON for seed 7, insert nothing
-lunora seed --reset                  # wipe local .wrangler/state, then seed
 ```
+
+To start from empty local data, stop `lunora dev`, run `lunora reset`, start
+`lunora dev` again, then run `lunora seed`. The dev server holds the local
+databases open, so they cannot be cleared under it, and seeding writes through it.
 
 Seeding respects foreign keys: naming one table with `--table` also seeds the
 tables it references. A required foreign key with no row to point at fails the
@@ -2171,7 +2354,7 @@ and custom `routes` handlers, keep serving.
 
 ### `lunora admin-token`
 
-Creates, lists and revokes named admin tokens. A named token works wherever the
+Creates, rotates, lists and revokes named admin tokens. A named token works wherever the
 admin token does, except for root-only operations: token management, admin
 WebSocket sub-tokens, storage signed URLs, `runAs`, point-in-time restore,
 exporting or importing the auth section, and most auth admin writes. Each needs the root `LUNORA_ADMIN_TOKEN`.
@@ -2180,6 +2363,7 @@ exporting or importing the auth section, and most auth admin writes. Each needs 
 lunora admin-token create ci-deploy --expires-days 90   # prints lnat.ci-deploy.<secret> once
 lunora admin-token list                                 # created / last used / expiry, never the secret
 lunora admin-token revoke ci-deploy                     # refused everywhere within 30 seconds
+lunora admin-token rotate ci-deploy --output ~/ci.token # creates ci-deploy-2; ci-deploy stops in an hour
 lunora admin-token create ci-migrate --scope migrations # may run additive SQL migrations
 ```
 
@@ -2187,6 +2371,38 @@ lunora admin-token create ci-migrate --scope migrations # may run additive SQL m
 SQL migrations (`lunora migrate apply`).
 
 The secret is shown only at creation; the store keeps its SHA-256 digest.
+
+`--output <file>`, on `create` and `rotate`, writes the token to a new file that
+only you can read (mode `0600`) and keeps it out of the terminal and out of
+`--format json`, which reports the path instead. An existing file is refused
+before a token is created. Pick a path outside the repository, so the token cannot
+be committed. If the write fails, the command revokes the new token,
+or names the `revoke` command to run when that fails too.
+
+If the worker's answer to a create is lost or unreadable, the token may exist
+without anyone holding its secret. The command then fails and revokes nothing,
+because the name could belong to someone else's token. Check `admin-token list`,
+and revoke the token if this run created it.
+
+`rotate <name>` writes the replacement to the `--output` file, then ends the old
+token. It requires `--output` and never prints the secret. The replacement gets
+the next free name (`ci-deploy`, then `ci-deploy-2`), because the old token holds
+its own name until you revoke it. It keeps the scopes, and the old token's
+lifetime counted from now unless you pass `--expires-days`.
+
+The old token keeps working for `--grace-minutes` (default `60`), so you can move
+the jobs that hold it. The worker ends it by bringing its expiry closer, never
+further away, and the command prints when it stops (`replacedExpiresAt` in
+`--format json`). `--grace-minutes 0` revokes it at once; any other value under 30
+seconds counts as 30, the time another isolate may still honour the old expiry.
+The expired token stays in `list` and keeps its name until you revoke it. Revoke it as well before you
+restore the main shard to a time before the rotation: a restore brings the old
+expiry back, but not a revoked token.
+
+If the old token cannot be ended, the command exits non-zero and still delivers
+the new one. That includes the case where someone revoked it and reused its name
+in the meantime: the worker answers 409 and leaves the other token alone.
+
 `--expires-days` must be a positive number. Revoking a token takes effect at once
 on the isolate that served the revoke and within 30 seconds on every other.
 

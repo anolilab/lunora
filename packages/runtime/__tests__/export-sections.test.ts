@@ -73,7 +73,7 @@ const exportFrom = async (worker: ReturnType<typeof workerFor>, body: unknown = 
 
     // Every export ends with its terminal frame. A restore checks it and never sends it on: a batch holds a slice of the
     // rows, so the frame's total would read as a count mismatch.
-    expect(end).toStrictEqual({ end: true, rows: lines.length - 1 });
+    expect(end).toMatchObject({ end: true, rows: lines.length - 1 });
 
     return lines.slice(0, -1);
 };

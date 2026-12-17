@@ -68,6 +68,7 @@ const COMMANDS: readonly [
     "migrate",
     "export",
     "import",
+    "pull",
     "seed",
     "auth",
     "shards",
@@ -135,6 +136,7 @@ interface DeployCommandOptions {
     format?: OutputFormat;
     frameworkBuild?: boolean;
     healthCheck?: boolean;
+    healthCheckTimeout?: number;
     healthFetch?: HealthFetch;
     healthSleep?: (ms: number) => Promise<void>;
     image?: string;
@@ -229,11 +231,14 @@ interface DevCommandOptions {
     port?: number;
     probeReady?: ReadinessProbe;
     remote?: boolean;
+    remoteData?: string;
+    remoteDataSession?: RemoteDataSession;
     remoteFromDefault?: boolean;
     startCelldSession?: typeof startCelldDevSession;
     startCodegen?: typeof startCodegenWatch;
     startHyperdrive?: typeof startLocalHyperdrive;
     startNodeWorker?: (inputs: NodeDevWorkerInputs) => Promise<NodeDevWorker>;
+    startRemoteData?: typeof startRemoteDataSession;
     startStudio?: typeof startStudioServer;
     startWorker?: WorkerSpawner;
     studio?: boolean;
@@ -256,6 +261,10 @@ interface DevCommandPlan {
     ipv4LoopbackForced: boolean;
     nodeHost?: true;
     remote: RemotePlan;
+    remoteData?: {
+        environment: string;
+        origin: string;
+    };
     runsCodegenWatch: boolean;
     serviceConfigCleanup?: () => void;
     sidecar?: SpawnDescriptor & {
@@ -317,6 +326,7 @@ interface ExportCommandOptions {
     missingUrlHint?: string;
     out?: string;
     prod?: boolean;
+    sections?: ReadonlyArray<string>;
     tables?: string;
     token?: string;
     url?: string;
@@ -362,7 +372,9 @@ interface ImportCommandOptions {
     logger: Logger;
     missingUrlHint?: string;
     mode?: ImportMode;
+    onWriteStart?: (tables: string[]) => void;
     prod?: boolean;
+    replaceTables?: ReadonlyArray<string>;
     scan?: boolean;
     storageDir?: string;
     table?: string;
@@ -1530,6 +1542,29 @@ interface RegistryPlanItem {
 }
 ```
 
+### `RemoteDataSession` (interface)
+
+```ts
+interface RemoteDataSession {
+    close: () => Promise<void>;
+    environment: string;
+    origin: string;
+    persistDirectory: string;
+    vars: Record<string, string>;
+}
+```
+
+### `RemoteDataSessionOptions` (interface)
+
+```ts
+interface RemoteDataSessionOptions {
+    cwd: string;
+    environment: string;
+    fetchImpl?: typeof fetch;
+    logger: Logger;
+}
+```
+
 ### `SecretListRunner` (type)
 
 ```ts
@@ -1577,6 +1612,7 @@ interface StudioServerHandle {
 interface StudioServerOptions {
     apiSpec?: CodegenOptions["apiSpec"];
     cwd: string;
+    environment?: string;
     host?: string;
     lazyFunctions?: CodegenOptions["lazyFunctions"];
     logger?: {
@@ -1633,6 +1669,12 @@ type WorkerSpawner = (descriptor: SpawnDescriptor & {
 
 ```ts
 const startCodegenWatch: (options: CodegenWatcherOptions) => CodegenWatcherHandle;
+```
+
+### `startRemoteDataSession` (const)
+
+```ts
+const startRemoteDataSession: (options: RemoteDataSessionOptions) => Promise<RemoteDataSession>;
 ```
 
 ### `startStudioServer` (const)

@@ -1,3 +1,15 @@
+## @lunora/do [1.0.0-alpha.317](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.316...@lunora/do@1.0.0-alpha.317) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
+## @lunora/do [1.0.0-alpha.316](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.315...@lunora/do@1.0.0-alpha.316) (2026-12-16)
+
+- feat(studio)!: switch between named deployments and host the Studio safely (#1921)
+
+## @lunora/do [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.314...@lunora/do@1.0.0-alpha.315) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+
 ## @lunora/do [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.313...@lunora/do@1.0.0-alpha.314) (2026-12-15)
 
 - fix(ci): stop type checks reading their own half-built dist (#1896)

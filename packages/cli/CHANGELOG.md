@@ -1,3 +1,28 @@
+## @lunora/cli [1.0.0-alpha.538](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.537...@lunora/cli@1.0.0-alpha.538) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
+## @lunora/cli [1.0.0-alpha.537](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.536...@lunora/cli@1.0.0-alpha.537) (2026-12-16)
+
+- fix(cli): stop a first deploy failing after it has already published (#1920)
+
+## @lunora/cli [1.0.0-alpha.536](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.535...@lunora/cli@1.0.0-alpha.536) (2026-12-16)
+
+- feat(studio)!: switch between named deployments and host the Studio safely (#1921)
+
+## @lunora/cli [1.0.0-alpha.535](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.534...@lunora/cli@1.0.0-alpha.535) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
+## @lunora/cli [1.0.0-alpha.534](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.533...@lunora/cli@1.0.0-alpha.534) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+- feat(cli)!: app secrets in the gate, `doctor --strict` replaces `env doctor`, `alchemy init` (#1881)
+- feat: explain an RLS decision from Studio, MCP and the CLI (#1895)
+- feat(mail)!: add localized email templates (#1900)
+- fix(vite): prepare .dev.vars beside the worker's wrangler config (#1902)
+
 ## @lunora/cli [1.0.0-alpha.533](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.532...@lunora/cli@1.0.0-alpha.533) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)

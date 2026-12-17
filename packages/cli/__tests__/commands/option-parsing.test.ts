@@ -8,6 +8,7 @@ import { codegenCommand } from "../../src/commands/codegen";
 import { deployCommand } from "../../src/commands/deploy";
 import { devCommand } from "../../src/commands/dev";
 import { prepareCommand } from "../../src/commands/prepare";
+import { pullCommand } from "../../src/commands/pull";
 import { verifyCommand } from "../../src/commands/verify";
 
 /**
@@ -162,6 +163,14 @@ describe("command option parsing → handler key mapping", () => {
         const parsed = await parseOptions("advisor", advisorCommand.options ?? [], ["advisor", "--write"]);
 
         expect(parsed.write).toBe(true);
+    });
+
+    it("`pull --url` with no value parses to null, which pull refuses rather than reading as no --url", async () => {
+        expect.assertions(1);
+
+        const parsed = await parseOptions("pull", pullCommand.options ?? [], ["pull", "--from", "staging", "--url"]);
+
+        expect(parsed.url).toBeNull();
     });
 
     it.each([

@@ -25,8 +25,8 @@ import { definePolicies, definePolicy, rls } from "lunorash/server";
 import type { Doc, Id, MutationCtx, QueryCtx } from "#lunora/_generated/server.js";
 import { internalMutation, mutation, query, v } from "#lunora/_generated/server.js";
 
-import { ratelimitPolicies } from "../ratelimit/policies.js";
-import { SAAS_ACTIVITY_PAGE, SAAS_ACTIVITY_TABLE, SAAS_ORGANIZATIONS_TABLE, SAAS_PROJECTS_TABLE } from "./schema.js";
+import { ratelimitPolicies } from "../ratelimit/policies";
+import { SAAS_ACTIVITY_PAGE, SAAS_ACTIVITY_TABLE, SAAS_ORGANIZATIONS_TABLE, SAAS_PROJECTS_TABLE } from "./schema";
 
 /**
  * The kit's own limit config, rather than the `limits` map in

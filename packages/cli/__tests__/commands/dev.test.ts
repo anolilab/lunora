@@ -15,6 +15,7 @@ import type { DevCommandOptions } from "../../src/commands/dev/types";
 import type { CodegenGeneration } from "../../src/util/codegen-watch";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { writePulledSnapshot } from "../../src/util/pulled-snapshot";
 
 /** When set, the next record claim reports that other starts kept claiming the file. */
 let contendNextClaim: true | undefined;
@@ -1653,7 +1654,7 @@ describe("lunora dev", () => {
         });
 
         it("records the running server in .lunora/dev.json and clears it on exit", async () => {
-            expect.assertions(4);
+            expect.assertions(5);
 
             let resolveExit: (code: number) => void = () => {};
             const exited = new Promise<number>((resolve) => {
@@ -1687,12 +1688,55 @@ describe("lunora dev", () => {
             expect(state?.pid).toBe(process.pid);
             expect(state?.url).toBe("http://localhost:8787");
             expect(state?.mode).toBe("cli");
+            // The worker it spawns runs the project's wrangler config, which reaches no database off this machine.
+            expect(state?.externalSql).toStrictEqual([]);
 
             resolveExit(0);
             await runPromise;
 
             // The record is cleared on shutdown.
             expect(readDevServerState(workdir)).toBeUndefined();
+        });
+
+        it("records the SQL of the wrangler config the startup postcodegen hook leaves, which the worker then loads", async () => {
+            expect.assertions(1);
+
+            let resolveExit: (code: number) => void = () => {};
+            const exited = new Promise<number>((resolve) => {
+                resolveExit = resolve;
+            });
+            const spawned = Promise.withResolvers<undefined>();
+
+            const runPromise = runDevCommand({
+                cwd: workdir,
+                findFreePort: async () => 8787,
+                logger: silentLogger(),
+                startCodegen: () => {
+                    // The startup hook finishes inside `ready`, and switches the D1 binding to the deployed database.
+                    const ready = (async () => {
+                        writeFileSync(join(workdir, "wrangler.json"), JSON.stringify({ d1_databases: [{ binding: "DB", remote: true }], name: "app" }), "utf8");
+                    })();
+
+                    return { close: async () => {}, ready, generation: idleGeneration, watchAvailable: true };
+                },
+                startStudio: async () => {
+                    return { close: async () => {}, url: "http://127.0.0.1:6173" };
+                },
+                startWorker: () => {
+                    spawned.resolve(undefined);
+
+                    return { exited, kill: () => {} };
+                },
+            });
+
+            await spawned.promise;
+
+            const recorded = readDevServerState(workdir)?.externalSql;
+
+            resolveExit(0);
+            await runPromise;
+
+            expect(recorded).toStrictEqual(["DB (D1)"]);
         });
 
         it("claims a provisional record for the vite flavor and hands off via env", async () => {
@@ -1737,6 +1781,30 @@ describe("lunora dev", () => {
 
             // The provisional record is cleared on shutdown.
             expect(readDevServerState(workdir)).toBeUndefined();
+        });
+
+        it("says the local data is a pulled snapshot on the vite flavor too, which prints no banner of ours", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "workspace:*" }, name: "app" }), "utf8");
+            writePulledSnapshot(workdir, { from: "staging", pulledAt: "2026-01-01T00:00:00.000Z", rows: 3, source: "https://app.example.workers.dev" });
+
+            const warnings: string[] = [];
+            const spawned = Promise.withResolvers<undefined>();
+            const runPromise = runDevCommand({
+                cwd: workdir,
+                logger: { ...silentLogger(), warn: (message) => warnings.push(message) },
+                startWorker: () => {
+                    spawned.resolve(undefined);
+
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            await spawned.promise;
+            await runPromise;
+
+            expect(warnings.some((line) => line.includes("Data:") && line.includes("snapshot of staging"))).toBe(true);
         });
 
         it("writes no placeholder in front of an Rsbuild dev server, whose plugin never replaces the record", async () => {

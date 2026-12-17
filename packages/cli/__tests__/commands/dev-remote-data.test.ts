@@ -1,0 +1,536 @@
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR } from "../../../../shared/remote-data-env";
+import daemonArguments from "../../src/commands/dev/daemon-arguments";
+import { devFlagConflict, execute, runDevCommand } from "../../src/commands/dev/handler";
+import type { DevOptions } from "../../src/commands/dev/index";
+import { planDevCommand, remoteDataRefusal } from "../../src/commands/dev/plan";
+import type { RemoteDataSession } from "../../src/commands/dev/remote-data";
+import { remoteDataPersistDirectory, startRemoteDataSession } from "../../src/commands/dev/remote-data";
+import { EXIT_CODE } from "../../src/util/exit-code";
+import type { Logger } from "../../src/util/logger";
+import { runExecute } from "../helpers/execute";
+
+/**
+ * `lunora dev --remote-data <env>` (plan 798), the CLI half: where the deployed worker is read from, the loopback
+ * proxy the local shards follow it through, and how the wrangler session is planned around it.
+ */
+
+const DEPLOYED = "https://app-staging.example.workers.dev";
+const PRODUCTION = "https://app.example.workers.dev";
+
+const capture = (): { lines: string[]; logger: Logger } => {
+    const lines: string[] = [];
+    const push = (message: string): void => {
+        lines.push(message);
+    };
+
+    return { lines, logger: { error: push, info: push, success: push, warn: push } };
+};
+
+const link = (cwd: string, record: { env?: string; workerUrl: string }): void => {
+    mkdirSync(join(cwd, ".lunora"), { recursive: true });
+    writeFileSync(join(cwd, ".lunora", "project.json"), JSON.stringify(record), "utf8");
+};
+
+/** A deployed worker double: records what reached it and answers the replicaFrame admin op. */
+const deployedWorker = (
+    answer: (body: { args: { frame: { type: string } }; functionPath: string; shardKey: string }) => Response,
+): { fetchImpl: typeof fetch; seen: { authorization: string | null; body: unknown; url: string }[] } => {
+    const seen: { authorization: string | null; body: unknown; url: string }[] = [];
+    const fetchImpl = (async (url: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+            args: { frame: { type: string } };
+            functionPath: string;
+            shardKey: string;
+        };
+
+        seen.push({ authorization: new Headers(init?.headers).get("authorization"), body, url: url instanceof Request ? url.url : url.toString() });
+
+        return answer(body);
+    }) as typeof fetch;
+
+    return { fetchImpl, seen };
+};
+
+const post = async (session: RemoteDataSession, body: unknown, key = session.vars[REMOTE_DATA_KEY_VAR]): Promise<Response> =>
+    fetch(session.vars[REMOTE_DATA_PROXY_VAR] as string, {
+        body: JSON.stringify(body),
+        headers: { authorization: `Bearer ${String(key)}`, "content-type": "application/json" },
+        method: "POST",
+    });
+
+let cwd: string;
+
+describe("lunora dev --remote-data", () => {
+    beforeEach(() => {
+        cwd = mkdtempSync(join(tmpdir(), "lunora-remote-data-"));
+        // eslint-disable-next-line no-secrets/no-secrets -- a placeholder local token, the one the deployed worker must never receive
+        writeFileSync(join(cwd, ".dev.vars"), "LUNORA_ADMIN_TOKEN=local-token\n", "utf8");
+        vi.stubEnv("LUNORA_ADMIN_TOKEN", "deployed-token");
+    });
+
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        rmSync(cwd, { force: true, recursive: true });
+    });
+
+    describe("the deployed source", () => {
+        it("refuses an environment with no link", async () => {
+            expect.assertions(1);
+
+            const { logger } = capture();
+
+            await expect(startRemoteDataSession({ cwd, environment: "staging", logger })).rejects.toThrow(/no worker is linked for "staging"/u);
+        });
+
+        it("refuses the production worker under another name", async () => {
+            expect.assertions(1);
+
+            link(cwd, { workerUrl: PRODUCTION });
+
+            const { logger } = capture();
+
+            // A link with no env is the production link, so naming it "staging" must not reach it.
+            await expect(startRemoteDataSession({ cwd, environment: "staging", logger })).rejects.toThrow(/no worker is linked|--remote-data production/u);
+        });
+
+        it("refuses a deployed worker over plain http", async () => {
+            expect.assertions(1);
+
+            // eslint-disable-next-line sonarjs/no-clear-text-protocols -- the insecure link under test, which must be refused
+            link(cwd, { env: "staging", workerUrl: "http://app-staging.example.workers.dev" });
+
+            const { logger } = capture();
+
+            await expect(startRemoteDataSession({ cwd, environment: "staging", logger })).rejects.toThrow(/unusable/u);
+        });
+
+        it("never sends the .dev.vars token to a deployed worker", async () => {
+            expect.assertions(1);
+
+            vi.stubEnv("LUNORA_ADMIN_TOKEN", "");
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const { logger } = capture();
+
+            await expect(startRemoteDataSession({ cwd, environment: "staging", logger })).rejects.toThrow(/needs its admin token/u);
+        });
+    });
+
+    describe("the proxy", () => {
+        let session: RemoteDataSession | undefined;
+
+        afterEach(async () => {
+            await session?.close();
+            session = undefined;
+        });
+
+        it("hands the worker a loopback URL and a session key, never the admin token", async () => {
+            expect.assertions(3);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+            session = await startRemoteDataSession({ cwd, environment: "staging", logger: capture().logger });
+
+            expect(session.vars[REMOTE_DATA_PROXY_VAR]).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/frame$/u);
+            expect(session.vars[REMOTE_DATA_ENVIRONMENT_VAR]).toBe("staging");
+            expect(Object.values(session.vars)).not.toContain("deployed-token");
+        });
+
+        it("forwards a follow frame as the replicaFrame admin op, with the deployed bearer", async () => {
+            expect.assertions(4);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const worker = deployedWorker(() => Response.json({ result: { cursor: 4, epoch: "e", rows: [{ doc: { _id: "a" }, table: "posts" }] } }));
+            const { lines, logger } = capture();
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger });
+
+            const response = await post(session, { frame: { type: "replica_bootstrap" }, shardKey: "tenant-7" });
+
+            await expect(response.json()).resolves.toStrictEqual({ cursor: 4, epoch: "e", rows: [{ doc: { _id: "a" }, table: "posts" }] });
+            expect(worker.seen).toStrictEqual([
+                {
+                    authorization: "Bearer deployed-token", // secret-scanner:allow -- placeholder token, not a credential
+                    body: { args: { frame: { type: "replica_bootstrap" } }, functionPath: "__lunora_admin__:replicaFrame", shardKey: "tenant-7" },
+                    url: `${DEPLOYED}/_lunora/rpc`,
+                },
+            ]);
+            expect(lines.join("\n")).toMatch(/remote-data\[staging\] shard tenant-7: copied 1 rows/u);
+            expect(lines.join("\n")).not.toContain("deployed-token");
+        });
+
+        it("refuses a caller without the session key", async () => {
+            expect.assertions(2);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const worker = deployedWorker(() => Response.json({ result: {} }));
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger: capture().logger });
+
+            const response = await post(session, { frame: { type: "replica_bootstrap" }, shardKey: "tenant-7" }, "guess");
+
+            expect(response.status).toBe(403);
+            expect(worker.seen).toHaveLength(0);
+        });
+
+        it("forwards nothing but the two follow frames", async () => {
+            expect.assertions(4);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const worker = deployedWorker(() => Response.json({ result: {} }));
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger: capture().logger });
+
+            await expect(post(session, { frame: { changes: [], type: "applyCdc" }, shardKey: "tenant-7" }).then((response) => response.status)).resolves.toBe(
+                400,
+            );
+            await expect(
+                post(session, { frame: { sinceSeq: -1, type: "replica_pull" }, shardKey: "tenant-7" }).then((response) => response.status),
+            ).resolves.toBe(400);
+            await expect(post(session, { frame: { type: "replica_bootstrap" } }).then((response) => response.status)).resolves.toBe(400);
+            expect(worker.seen).toHaveLength(0);
+        });
+
+        it("passes a deployed refusal through, and says it in the terminal", async () => {
+            expect.assertions(3);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const worker = deployedWorker(() =>
+                Response.json({ error: { code: "ADMIN_FORBIDDEN", message: "admin endpoint requires a valid admin bearer" } }, { status: 403 }),
+            );
+            const { lines, logger } = capture();
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: worker.fetchImpl, logger });
+
+            const response = await post(session, { frame: { sinceSeq: 3, type: "replica_pull" }, shardKey: "tenant-7" });
+
+            expect(response.status).toBe(403);
+            await expect(response.json()).resolves.toStrictEqual({
+                error: { code: "ADMIN_FORBIDDEN", message: "admin endpoint requires a valid admin bearer" },
+            });
+            expect(lines.join("\n")).toMatch(/remote-data\[staging\] shard tenant-7: ADMIN_FORBIDDEN/u);
+        });
+
+        it("starts from an empty mirror and deletes it when the session ends", async () => {
+            expect.assertions(3);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            const directory = remoteDataPersistDirectory(cwd, "staging");
+
+            mkdirSync(directory, { recursive: true });
+            writeFileSync(join(directory, "stale.sqlite"), "old follow position", "utf8");
+            session = await startRemoteDataSession({ cwd, environment: "staging", logger: capture().logger });
+
+            expect(session.persistDirectory).toBe(directory);
+            expect(existsSync(join(directory, "stale.sqlite"))).toBe(false);
+
+            mkdirSync(directory, { recursive: true });
+            await session.close();
+
+            expect(existsSync(directory)).toBe(false);
+        });
+
+        it("leaves a live sibling session's mirror alone and clears a dead one's", async () => {
+            expect.assertions(3);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            // The parent of this test process is alive; a PID above any kernel's pid_max is not.
+            const live = remoteDataPersistDirectory(cwd, "staging", process.ppid);
+            const dead = remoteDataPersistDirectory(cwd, "staging", 999_999_999);
+
+            mkdirSync(live, { recursive: true });
+            mkdirSync(dead, { recursive: true });
+            session = await startRemoteDataSession({ cwd, environment: "staging", logger: capture().logger });
+
+            expect(existsSync(dead)).toBe(false);
+            expect(existsSync(live)).toBe(true);
+
+            await session.close();
+
+            expect(existsSync(live)).toBe(true);
+        });
+
+        it("keeps an environment linked as .. inside remote-data/, so starting it cannot delete .lunora", async () => {
+            expect.assertions(3);
+
+            link(cwd, { env: "..", workerUrl: DEPLOYED });
+            session = await startRemoteDataSession({ cwd, environment: "..", logger: capture().logger });
+
+            expect(session.persistDirectory).toBe(join(cwd, ".lunora", "remote-data", "_.", String(process.pid)));
+            expect(existsSync(join(cwd, ".lunora", "project.json"))).toBe(true);
+
+            await session.close();
+
+            expect(existsSync(join(cwd, ".lunora", "project.json"))).toBe(true);
+        });
+
+        it("answers 504 when the deployed worker never does, so a hung request cannot hold the shard's reads", async () => {
+            expect.assertions(2);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            let reached: () => void = () => {};
+            const arrived = new Promise<void>((resolve) => {
+                reached = resolve;
+            });
+            const hanging = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+                reached();
+
+                return new Promise<Response>((_resolve, reject) => {
+                    init?.signal?.addEventListener("abort", () => {
+                        reject(new Error("aborted"));
+                    });
+                });
+            }) as typeof fetch;
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: hanging, logger: capture().logger });
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+            try {
+                const answer = post(session, { frame: { sinceSeq: 0, type: "replica_pull" }, shardKey: "tenant-7" });
+
+                await arrived;
+                await vi.advanceTimersByTimeAsync(25_000);
+
+                const response = await answer;
+
+                expect(response.status).toBe(504);
+                await expect(response.json()).resolves.toStrictEqual({
+                    error: { code: "REMOTE_DATA_UNAVAILABLE", message: `${DEPLOYED} did not answer within 25s` },
+                });
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("answers 504 when the deployed worker sends its headers and then stalls the body", async () => {
+            expect.assertions(1);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+
+            let reached: () => void = () => {};
+            const arrived = new Promise<void>((resolve) => {
+                reached = resolve;
+            });
+            const stalling = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+                const body = new ReadableStream<Uint8Array>({
+                    start: (controller) => {
+                        init?.signal?.addEventListener("abort", () => {
+                            controller.error(new Error("aborted"));
+                        });
+                        reached();
+                    },
+                });
+
+                return new Response(body, { headers: { "content-type": "application/json" }, status: 200 });
+            }) as typeof fetch;
+
+            session = await startRemoteDataSession({ cwd, environment: "staging", fetchImpl: stalling, logger: capture().logger });
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+            try {
+                const answer = post(session, { frame: { sinceSeq: 0, type: "replica_pull" }, shardKey: "tenant-7" });
+
+                await arrived;
+                await vi.advanceTimersByTimeAsync(25_000);
+
+                const response = await answer;
+
+                expect(response.status).toBe(504);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("removes the mirror before close() settles, since the dev teardown exits without awaiting it", async () => {
+            expect.assertions(1);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+            session = await startRemoteDataSession({ cwd, environment: "staging", logger: capture().logger });
+            mkdirSync(session.persistDirectory, { recursive: true });
+
+            const closing = session.close();
+
+            expect(existsSync(session.persistDirectory)).toBe(false);
+
+            await closing;
+        });
+    });
+
+    describe("the plan", () => {
+        const fakeSession = (close: RemoteDataSession["close"] = async () => {}): RemoteDataSession => {
+            return {
+                close,
+                environment: "staging",
+                origin: DEPLOYED,
+                persistDirectory: join(cwd, ".lunora", "remote-data", "staging"),
+                vars: { [REMOTE_DATA_ENVIRONMENT_VAR]: "staging", [REMOTE_DATA_KEY_VAR]: "k", [REMOTE_DATA_PROXY_VAR]: "http://127.0.0.1:1/frame" },
+            };
+        };
+
+        it("runs wrangler on a temp config carrying the vars, remote bindings on, the mirror persisted apart", () => {
+            expect.assertions(5);
+
+            const close = vi.fn<RemoteDataSession["close"]>(async () => {});
+            let materialized: { environment?: string; remote: boolean; vars?: Readonly<Record<string, string>> } | undefined;
+            const plan = planDevCommand({
+                cwd,
+                flavor: "wrangler",
+                logger: capture().logger,
+                materializeDev: (options) => {
+                    materialized = options;
+
+                    return { cleanup: () => {}, configPath: join(cwd, "wrangler.dev-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                },
+                remoteDataSession: fakeSession(close),
+            });
+            const { args } = plan.wrangler;
+
+            expect(materialized).toMatchObject({ environment: "staging", remote: true, vars: { [REMOTE_DATA_ENVIRONMENT_VAR]: "staging" } });
+            expect(args.slice(args.indexOf("--persist-to"), args.indexOf("--persist-to") + 2)).toStrictEqual([
+                "--persist-to",
+                join(cwd, ".lunora", "remote-data", "staging"),
+            ]);
+            expect(args).toContain("--config");
+            expect(plan.remoteData).toStrictEqual({ environment: "staging", origin: DEPLOYED });
+
+            plan.remote.cleanup();
+
+            expect(close).toHaveBeenCalledTimes(1);
+        });
+
+        it("refuses to plan when no wrangler config exists yet to carry the proxy vars", () => {
+            expect.assertions(1);
+
+            expect(() =>
+                planDevCommand({
+                    cwd,
+                    flavor: "wrangler",
+                    logger: capture().logger,
+                    materializeDev: () => {
+                        return { cleanup: () => {}, reason: "wrangler.jsonc not found", remoteBindings: [], withheld: [] };
+                    },
+                    remoteDataSession: fakeSession(),
+                }),
+            ).toThrow(/--remote-data staging needs a wrangler config before `lunora dev` starts \(wrangler\.jsonc not found\)/u);
+        });
+
+        it("refuses an undeclared environment while CLOUDFLARE_ENV would make wrangler run another one", () => {
+            expect.assertions(2);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "production");
+
+            const cleanup = vi.fn<() => void>();
+
+            expect(() =>
+                planDevCommand({
+                    cwd,
+                    flavor: "wrangler",
+                    logger: capture().logger,
+                    materializeDev: () => {
+                        return { cleanup, configPath: join(cwd, "wrangler.dev-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                    },
+                    remoteDataSession: fakeSession(),
+                }),
+            ).toThrow(/CLOUDFLARE_ENV=production/u);
+            expect(cleanup).toHaveBeenCalledTimes(1);
+        });
+
+        it("runs wrangler in the environment whose bindings the temp config edited", () => {
+            expect.assertions(1);
+
+            const plan = planDevCommand({
+                cwd,
+                flavor: "wrangler",
+                logger: capture().logger,
+                materializeDev: () => {
+                    return { cleanup: () => {}, configPath: join(cwd, "wrangler.dev-tmp.jsonc"), environment: "staging", remoteBindings: [], withheld: [] };
+                },
+                remoteDataSession: fakeSession(),
+            });
+            const { args } = plan.wrangler;
+
+            expect(args.slice(args.indexOf("--env"), args.indexOf("--env") + 2)).toStrictEqual(["--env", "staging"]);
+        });
+
+        it.each([
+            [{ flavor: "vite" as const }, /inside Vite/u],
+            [{ flavor: "framework-worker" as const }, /framework's dev server/u],
+            [{ flavor: "wrangler" as const, target: "node" }, /--target node/u],
+            [{ flavor: "wrangler" as const, worker: false }, /--no-worker/u],
+            [{ flavor: "wrangler" as const, tunnel: { allowMail: [] } }, /--tunnel/u],
+        ])("refuses what phase 1 cannot run: %o", ({ flavor, ...options }, message) => {
+            expect.assertions(1);
+            expect(remoteDataRefusal(options, flavor)).toMatch(message);
+        });
+
+        it("refuses a Vite project as a usage error, before anything starts", async () => {
+            expect.assertions(1);
+
+            vi.stubEnv("LUNORA_AGENT_MODE", "0");
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+
+            const outcome = await runExecute<DevOptions & { format: string }>(execute, {
+                commandName: "dev",
+                cwd,
+                options: { format: "json", remoteData: "staging" },
+            });
+
+            expect(outcome.document).toStrictEqual({ code: EXIT_CODE.USAGE });
+        });
+
+        it("refuses --local with it, and an empty environment", () => {
+            expect.assertions(2);
+
+            const base = { allowMail: undefined, local: undefined, remote: undefined, tunnel: undefined };
+
+            expect(devFlagConflict({ ...base, local: true, remoteData: "staging" })).toMatch(/--remote-data/u);
+            expect(devFlagConflict({ ...base, remoteData: "" })).toMatch(/names the deployed environment/u);
+        });
+
+        it("forwards the environment to a background daemon", () => {
+            expect.assertions(1);
+
+            const args = daemonArguments({ remoteData: "staging" } as DevOptions);
+
+            expect(args.slice(args.indexOf("--remote-data"))).toStrictEqual(["--remote-data", "staging"]);
+        });
+
+        it("says in the banner where the shard rows come from", async () => {
+            expect.assertions(2);
+
+            const warnings: string[] = [];
+            const result = await runDevCommand({
+                codegen: false,
+                cwd,
+                findFreePort: async () => 8787,
+                flavor: "wrangler",
+                logger: { ...capture().logger, warn: (line) => warnings.push(line) },
+                materializeDev: () => {
+                    return { cleanup: () => {}, configPath: join(cwd, "wrangler.dev-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                },
+                remote: true,
+                remoteData: "staging",
+                startRemoteData: async () => fakeSession(),
+                studio: false,
+                startWorker: () => {
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            expect(result.code).toBe(0);
+            expect(warnings.some((line) => line.includes("Data:") && line.includes(`LIVE from staging (${DEPLOYED}), read-only`))).toBe(true);
+        });
+    });
+});

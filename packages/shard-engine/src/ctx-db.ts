@@ -456,6 +456,16 @@ interface CtxDbOptions {
     /** Injected into the trigger context as `ctx.scheduler`; defaults to a throwing stub. */
     scheduler?: SchedulerLike;
     schema: SchemaLike;
+
+    /**
+     * Run no application triggers; index, companion, CDC and broadcast upkeep still happen.
+     *
+     * For a writer that copies rows another database already produced (a replica or
+     * `--remote-data` mirror replaying its source): the copied rows include whatever the
+     * source's triggers wrote, so firing them again duplicates those writes under fresh ids.
+     * An admin import or `applyCdc` leaves this off: there the rows are new to the app.
+     */
+    skipTriggers?: boolean;
     sql: SqlExec;
 
     /**
@@ -3414,7 +3424,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
      */
     const triggerMatchers = new Set<string>();
 
-    for (const [tableName, definition] of Object.entries(schema.tables)) {
+    for (const [tableName, definition] of options.skipTriggers === true ? [] : Object.entries(schema.tables)) {
         for (const trigger of Object.values(definition.triggerMap ?? {})) {
             triggerMatchers.add(`${tableName} ${trigger.timing} ${trigger.op}`);
         }

@@ -573,6 +573,15 @@ interface DevSecretsFillPlan {
 }
 ```
 
+### `DevServerDevVariables` (interface)
+
+```ts
+interface DevServerDevVariables {
+    directory: string;
+    environment?: string;
+}
+```
+
 ### `DevServerMode` (type)
 
 ```ts
@@ -590,7 +599,9 @@ type DevServerPhase = "launching" | "ready" | "starting";
 ```ts
 interface DevServerState {
     background?: boolean;
+    devVariables?: DevServerDevVariables;
     exitedAt?: string;
+    externalSql?: string[];
     launcherPid?: number;
     logFile?: string;
     mode: DevServerMode;
@@ -2037,6 +2048,12 @@ const readProjectRemotePreference: (projectRoot: string) => RemotePreference;
 const readProjectTarget: (projectRoot: string) => string | undefined;
 ```
 
+### `readSchemaDirectory` (const)
+
+```ts
+const readSchemaDirectory: (projectRoot: string) => string | undefined;
+```
+
 ### `releaseBindingScan` (const)
 
 ```ts
@@ -2852,6 +2869,18 @@ interface ExportGap {
 }
 ```
 
+### `ExternalSqlOptions` (interface)
+
+```ts
+interface ExternalSqlOptions {
+    configPath: string | undefined;
+    env?: NodeJS.ProcessEnv;
+    environment?: string;
+    projectRoot: string;
+    remoteProxy?: boolean;
+}
+```
+
 ### `GLOBAL_FETCH_STRICTLY_PUBLIC_FLAG` (const)
 
 ```ts
@@ -2983,9 +3012,11 @@ interface ManifestConfigShape extends WranglerConfigShape {
 
 ```ts
 interface MaterializeDevOptions {
+    environment?: string;
     hasCredentials?: () => boolean;
     projectRoot: string;
     remote: boolean;
+    vars?: Readonly<Record<string, string>>;
 }
 ```
 
@@ -2995,6 +3026,7 @@ interface MaterializeDevOptions {
 interface MaterializeDevResult {
     cleanup: () => void;
     configPath?: string;
+    environment?: string;
     reason?: string;
     remoteBindings: RemoteBindingPlan[];
     withheld: WithheldBinding[];
@@ -3188,6 +3220,7 @@ interface RemotePlan {
     cleanup: () => void;
     configPath?: string;
     enabled: boolean;
+    environment?: string;
     reason?: string;
     withheld: WithheldBinding[];
 }
@@ -3721,6 +3754,12 @@ const detectCloudflareCliConfig: (projectRoot: string) => CloudflareCliConfigFin
 const emitProjectAssetHeaders: (input: ProjectAssetHeadersInput, logger: AssetHeadersLogger) => ProjectAssetHeadersOutcome;
 ```
 
+### `externalSqlBindings` (const)
+
+```ts
+const externalSqlBindings: (options: ExternalSqlOptions) => string[] | undefined;
+```
+
 ### `findWranglerFile` (const)
 
 ```ts
@@ -3743,6 +3782,12 @@ const injectRemoteFlags: (text: string, plans: ReadonlyArray<RemoteBindingPlan>)
 
 ```ts
 const isCacheEnabled: (parsed: WranglerCacheShape | null | undefined) => boolean;
+```
+
+### `isLocalConnectionString` (const)
+
+```ts
+const isLocalConnectionString: (value: string) => boolean;
 ```
 
 ### `isOwnedStudioAssets` (const)
@@ -3919,6 +3964,12 @@ const withheldBindings: (config: RemoteOnlyBindings | undefined, hasCredentials:
 
 ```ts
 const wranglerCodegenInputs: (projectRoot: string, target?: string) => WranglerCodegenInputs;
+```
+
+### `wranglerDefaultConfig` (const)
+
+```ts
+const wranglerDefaultConfig: (projectRoot: string) => string | undefined;
 ```
 
 ### `wranglerToAlchemy` (const)
@@ -4174,7 +4225,7 @@ const consumeStudioWrite: (path: string, now?: number) => boolean;
 ### `createStudioDocumentCache` (const)
 
 ```ts
-const createStudioDocumentCache: <T>(root: string, render: () => Promise<T>, logger?: WarnLogger) => (() => Promise<T>);
+const createStudioDocumentCache: <T>(root: string, render: () => Promise<T>, logger?: WarnLogger, environment?: string) => (() => Promise<T>);
 ```
 
 ### `createStudioMiddleware` (const)

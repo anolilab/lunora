@@ -489,6 +489,7 @@ const ERROR_CATALOG = {
     SOCKET_AUTH_NOT_LITERAL: { status: 500, title: "Socket route auth is not a literal boolean" },
     SOCKET_PATH_INVALID: { status: 500, title: "Socket route path is not a plain URL path" },
     SOCKET_PATH_NOT_LITERAL: { status: 500, title: "Socket route path is not a string literal" },
+    LISTENER_EVENT_UNRESOLVED: { status: 500, title: "Listener event cannot be resolved" },
     LIVE_STREAM_DUPLICATE: { status: 500, title: "Duplicate live stream id or export name" },
     LIVE_STREAM_NOT_EXPORTED: { status: 500, title: "Live stream is not a named export" },
     LIVE_STREAM_NOT_LITERAL: { status: 500, title: "Live stream declaration is not a literal" },
@@ -593,6 +594,14 @@ const ERROR_CATALOG = {
     REPLICA_NOT_READY: { status: 421, title: "Replica not caught up" },
     /** A write reached a read replica. Same `421` routing verdict — writes belong to the owner. */
     REPLICA_READ_ONLY: { status: 421, title: "Replica is read-only" },
+
+    /**
+     * `lunora dev --remote-data <env>`: a write reached a shard that mirrors a deployed environment read-only. Not a
+     * routing verdict like `REPLICA_READ_ONLY`: there is no owner to retry against in the dev session.
+     */
+    REMOTE_DATA_READ_ONLY: { status: 403, title: "Remote data is read-only" },
+    /** `lunora dev --remote-data <env>`: the local shard could not bring its copy of the deployed shard up to date. */
+    REMOTE_DATA_UNAVAILABLE: { status: 503, title: "Remote data unavailable" },
 
     /**
      * A search index is provisioned but still covers only part of its table, so

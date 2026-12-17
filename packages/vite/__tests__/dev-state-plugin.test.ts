@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { readDevServerState, writeDevServerState } from "@lunora/config";
-import type { Plugin, ViteDevServer } from "vite";
+import type { ConfigEnv, Plugin, UserConfig, ViteDevServer } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import devStatePlugin from "../src/dev-state-plugin";
@@ -60,6 +60,8 @@ const createMockServer = (url = "http://localhost:5173/"): MockServer => {
             closedByPlugin += 1;
         },
         config: {
+            mode: "development",
+            root: process.cwd(),
             logger: {
                 error: (message: string) => {
                     errors.push(message);
@@ -92,13 +94,27 @@ const createMockServer = (url = "http://localhost:5173/"): MockServer => {
     };
 };
 
+/** Run the plugin's config hook, as Vite does while it resolves the server's config. */
+const resolveConfig = (plugin: Plugin, server: ViteDevServer): void => {
+    // The plugin's `config` is a plain, synchronous function.
+    const configHook = plugin.config as ((config: UserConfig, environment: ConfigEnv) => void) | undefined;
+
+    configHook?.call(plugin as never, { root: server.config.root }, { command: "serve", mode: server.config.mode });
+};
+
 /** Run the plugin's configureServer + its returned post hook against the mock. */
-const configure = (plugin: Plugin, server: ViteDevServer): void => {
+const configureServer = (plugin: Plugin, server: ViteDevServer): void => {
     const hook = plugin.configureServer;
     const fn = typeof hook === "function" ? hook : hook?.handler;
     const post = fn?.call(plugin as never, server) as (() => void) | undefined;
 
     post?.();
+};
+
+/** Resolve the config, then configure the server, as `vite dev` starts. */
+const configure = (plugin: Plugin, server: ViteDevServer): void => {
+    resolveConfig(plugin, server);
+    configureServer(plugin, server);
 };
 
 const options = (root: string): ResolvedLunoraPluginOptions => ({ projectRoot: root }) as ResolvedLunoraPluginOptions;
@@ -116,6 +132,135 @@ describe("devStatePlugin", () => {
     afterEach(() => {
         vi.unstubAllEnvs();
         rmSync(workdir, { force: true, recursive: true });
+    });
+
+    it("records the SQL bindings its worker reaches off this machine, and none when it cannot tell", () => {
+        expect.assertions(2);
+
+        const reporting = createMockServer();
+
+        configure(
+            devStatePlugin(options(workdir), () => {
+                return { devVariablesDirectory: workdir, externalSql: ["DB (D1)"] };
+            }),
+            reporting.server,
+        );
+        reporting.server.printUrls();
+
+        expect(readDevServerState(workdir)?.externalSql).toStrictEqual(["DB (D1)"]);
+
+        reporting.close();
+
+        const silent = createMockServer();
+
+        configure(devStatePlugin(options(workdir)), silent.server);
+        silent.server.printUrls();
+
+        expect(readDevServerState(workdir)?.externalSql).toBeUndefined();
+
+        silent.close();
+    });
+
+    it("records the SQL as unknown when the worker's config changed between startup and listening", () => {
+        expect.assertions(1);
+
+        const readings = [["DB (D1)"], []];
+        const mock = createMockServer();
+
+        configure(
+            devStatePlugin(options(workdir), () => {
+                return { devVariablesDirectory: workdir, externalSql: readings.shift() };
+            }),
+            mock.server,
+        );
+        mock.server.printUrls();
+
+        expect(readDevServerState(workdir)?.externalSql).toBeUndefined();
+
+        mock.close();
+    });
+
+    it("records the SQL as unknown when the worker's config was rewritten during startup, even back to the same bindings", () => {
+        expect.assertions(1);
+
+        const stamps = ["1", "2"];
+        const mock = createMockServer();
+
+        configure(
+            devStatePlugin(options(workdir), () => {
+                return { configStamp: stamps.shift(), devVariablesDirectory: workdir, externalSql: [] };
+            }),
+            mock.server,
+        );
+        mock.server.printUrls();
+
+        expect(readDevServerState(workdir)?.externalSql).toBeUndefined();
+
+        mock.close();
+    });
+
+    it("takes the startup reading before the Cloudflare plugin loads the config, so an edit before configureServer counts", () => {
+        expect.assertions(1);
+
+        let edited = false;
+        const mock = createMockServer();
+        const plugin = devStatePlugin(options(workdir), () => {
+            return { devVariablesDirectory: workdir, externalSql: edited ? [] : ["DB (D1)"] };
+        });
+
+        resolveConfig(plugin, mock.server);
+        // Remote when the Cloudflare plugin loaded it, local from configureServer on: the worker runs the remote binding.
+        edited = true;
+        configureServer(plugin, mock.server);
+        mock.server.printUrls();
+
+        expect(readDevServerState(workdir)?.externalSql).toBeUndefined();
+
+        mock.close();
+    });
+
+    it("records where its worker loads its dev vars, under the environment the Vite mode selects", () => {
+        expect.assertions(2);
+
+        const nested = join(workdir, "config");
+        const mock = createMockServer();
+
+        // eslint-disable-next-line no-secrets/no-secrets -- a wrangler environment name, not a secret
+        writeFileSync(join(workdir, ".env.staging"), "CLOUDFLARE_ENV=staging\n", "utf8");
+        Object.assign(mock.server.config, { mode: "staging", root: workdir });
+        configure(
+            devStatePlugin(options(workdir), ({ environment }) => {
+                return { devVariablesDirectory: nested, externalSql: environment === "staging" ? [] : undefined };
+            }),
+            mock.server,
+        );
+        mock.server.printUrls();
+
+        expect(readDevServerState(workdir)?.devVariables).toStrictEqual({ directory: nested, environment: "staging" });
+        expect(readDevServerState(workdir)?.externalSql).toStrictEqual([]);
+
+        mock.close();
+    });
+
+    it("hands the worker reader Vite's root and the config the plugin's config-path variable names", () => {
+        expect.assertions(1);
+
+        const mock = createMockServer();
+        const site = join(workdir, "site");
+        const read = vi.fn<() => { devVariablesDirectory: string; externalSql: string[] }>(() => {
+            return { devVariablesDirectory: site, externalSql: [] };
+        });
+
+        mkdirSync(site);
+        // eslint-disable-next-line no-secrets/no-secrets -- a config file name in an environment variable, not a secret
+        writeFileSync(join(site, ".env.staging"), "CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH=wrangler.staging.jsonc\n", "utf8");
+        Object.assign(mock.server.config, { mode: "staging", root: site });
+        configure(devStatePlugin(options(workdir), read), mock.server);
+        mock.server.printUrls();
+
+        expect(read).toHaveBeenCalledWith({ environment: undefined, root: site, wranglerConfigPath: "wrangler.staging.jsonc" });
+
+        mock.close();
     });
 
     it("only applies in serve mode", () => {

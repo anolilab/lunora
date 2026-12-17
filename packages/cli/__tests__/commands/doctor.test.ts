@@ -1926,6 +1926,94 @@ describe("runDoctor", () => {
         });
     });
 
+    describe("workers.dev subdomain", () => {
+        const subdomainFindings = async (wrangler: Record<string, unknown>, environment: Record<string, string>, fetchImpl: typeof globalThis.fetch) => {
+            seed(workdir, JSON.stringify({ ...(JSON.parse(CLEAN_WRANGLER) as object), ...wrangler }));
+
+            const { findings } = await runDoctor({ cwd: workdir, environment, fetch: fetchImpl, logger: makeLogger().logger });
+
+            return findings.filter((finding) => finding.code.startsWith("workers-subdomain"));
+        };
+
+        it("fails only the account that has none, and gives the fix", async () => {
+            expect.assertions(1);
+
+            const fetchImpl = vi.fn<typeof globalThis.fetch>(async (url) =>
+                (url as string).includes("/accounts/staging-acc/")
+                    ? Response.json({ errors: [{ code: 10_007, message: "no subdomain" }], success: false }, { status: 404 })
+                    : Response.json({ result: { subdomain: "acme" }, success: true }),
+            );
+
+            await expect(
+                subdomainFindings({ account_id: "top-acc", env: { staging: { account_id: "staging-acc" } } }, { CLOUDFLARE_API_TOKEN: "token" }, fetchImpl),
+            ).resolves.toMatchObject([
+                { code: "workers-subdomain-ok", level: "pass" },
+                {
+                    code: "workers-subdomain-missing",
+                    fix: expect.stringContaining("/accounts/staging-acc/workers/subdomain") as string,
+                    level: "fail",
+                    message: expect.stringContaining("account staging-acc:") as string,
+                },
+            ]);
+        });
+
+        it("checks the accounts of the app's services too", async () => {
+            expect.assertions(1);
+
+            mkdirSync(join(workdir, "services", "parser"), { recursive: true });
+            writeFileSync(join(workdir, "lunora.config.ts"), `export default { services: { parser: { dir: "./services/parser" } } };\n`, "utf8");
+            writeFileSync(
+                join(workdir, "services", "parser", "wrangler.jsonc"),
+                JSON.stringify({ account_id: "parser-acc", main: "src/index.ts", name: "parser" }),
+                "utf8",
+            );
+
+            const fetchImpl = vi.fn<typeof globalThis.fetch>(async (url) =>
+                (url as string).includes("/accounts/parser-acc/")
+                    ? Response.json({ errors: [{ code: 10_007, message: "no subdomain" }], success: false }, { status: 404 })
+                    : Response.json({ result: { subdomain: "acme" }, success: true }),
+            );
+
+            await expect(subdomainFindings({ account_id: "app-acc" }, { CLOUDFLARE_API_TOKEN: "token" }, fetchImpl)).resolves.toMatchObject([
+                { code: "workers-subdomain-ok", level: "pass" },
+                { code: "workers-subdomain-missing", level: "fail", message: expect.stringContaining("account parser-acc:") as string },
+            ]);
+        });
+
+        it("asks CLOUDFLARE_ACCOUNT_ID only for a config without a top-level account, as wrangler does", async () => {
+            expect.assertions(3);
+
+            const credentials = { CLOUDFLARE_ACCOUNT_ID: "env-acc", CLOUDFLARE_API_TOKEN: "token" };
+            const askedWith = async (wrangler: Record<string, unknown>): Promise<string[]> => {
+                const fetchImpl = vi.fn<typeof globalThis.fetch>(async () => Response.json({ result: { subdomain: "acme" }, success: true }));
+
+                await subdomainFindings(wrangler, credentials, fetchImpl);
+
+                return fetchImpl.mock.calls.map(([url]) => url as string).filter((url) => url.endsWith("/workers/subdomain"));
+            };
+
+            await expect(askedWith({ account_id: "app-acc" })).resolves.toStrictEqual([
+                "https://api.cloudflare.com/client/v4/accounts/app-acc/workers/subdomain",
+            ]);
+            await expect(askedWith({})).resolves.toStrictEqual(["https://api.cloudflare.com/client/v4/accounts/env-acc/workers/subdomain"]);
+            await expect(askedWith({ env: { staging: { account_id: "staging-acc" } } })).resolves.toStrictEqual([
+                "https://api.cloudflare.com/client/v4/accounts/env-acc/workers/subdomain",
+                "https://api.cloudflare.com/client/v4/accounts/staging-acc/workers/subdomain",
+            ]);
+        });
+
+        it("says it did not check without credentials, and does not fail", async () => {
+            expect.assertions(2);
+
+            const fetchImpl = vi.fn<typeof globalThis.fetch>();
+
+            await expect(subdomainFindings({}, {}, fetchImpl)).resolves.toMatchObject([
+                { code: "workers-subdomain-unchecked", level: "info", message: expect.stringContaining("CLOUDFLARE_API_TOKEN is not set") as string },
+            ]);
+            expect(fetchImpl).not.toHaveBeenCalled();
+        });
+    });
+
     describe("durable object class budget", () => {
         /** A Cloudflare namespaces response reporting `total` classes on the account. */
         const namespacesApi = (total: number): typeof globalThis.fetch =>

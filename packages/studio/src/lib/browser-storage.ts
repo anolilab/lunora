@@ -8,7 +8,7 @@ export type StorageKind = "local" | "session";
  * Best-effort Web Storage handle for `kind`, guarded so a missing or throwing
  * storage (SSR, sandboxed iframe, privacy mode) degrades to in-memory-only rather
  * than crashing the render. The single guarded accessor for both storage areas, so
- * every persisted-store helper (`saved-queries`, `shard-history`, `token-storage`)
+ * every persisted-store helper (`saved-queries`, `shard-history`, `connections`)
  * shares one place to fix if e.g. a poisoned value ever needs handling.
  */
 export const storageOf = (kind: StorageKind = "local"): Storage | undefined => {

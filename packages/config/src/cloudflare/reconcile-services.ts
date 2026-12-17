@@ -117,8 +117,13 @@ const readOwnedServices = (manifest: Manifest | undefined): OwnedServices => {
     );
 };
 
-/** The top-level service bindings Lunora wrote — the ones that run locally beside the app in dev. */
-const ownedServiceBindings = (manifest: Manifest | undefined): ReadonlySet<string> => new Set(readOwnedServices(manifest)[TOP_LEVEL_SCOPE]);
+/**
+ * The service bindings Lunora wrote in one config scope (`[]` for the top level, `["env", name]` for an
+ * environment) — the ones that run locally beside the app in dev. Each scope records its own ownership, since an
+ * environment's `services[]` does not inherit the top level's.
+ */
+const ownedServiceBindings = (manifest: Manifest | undefined, scope: ReadonlyArray<string> = []): ReadonlySet<string> =>
+    new Set(readOwnedServices(manifest)[[...scope, TOP_LEVEL_SCOPE].join(".")]);
 
 /**
  * Bring the top-level and every `env.<name>` `services[]` in line with

@@ -1,3 +1,7 @@
+## @lunora/container [1.0.0-alpha.114](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.113...@lunora/container@1.0.0-alpha.114) (2026-12-16)
+
+- feat(runtime)!: follow declared jurisdiction in clients (#1890)
+
 ## @lunora/container [1.0.0-alpha.113](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.112...@lunora/container@1.0.0-alpha.113) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)
