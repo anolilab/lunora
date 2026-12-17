@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.102](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.101...@lunora/errors@1.0.0-alpha.102) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
 ## @lunora/errors [1.0.0-alpha.101](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.100...@lunora/errors@1.0.0-alpha.101) (2026-12-16)
 
 - feat(server): add typed application events (#1898)

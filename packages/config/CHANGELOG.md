@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.493](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.492...@lunora/config@1.0.0-alpha.493) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
 ## @lunora/config [1.0.0-alpha.492](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.491...@lunora/config@1.0.0-alpha.492) (2026-12-16)
 
 - feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)

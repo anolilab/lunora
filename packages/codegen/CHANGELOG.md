@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.473](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.472...@lunora/codegen@1.0.0-alpha.473) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
 ## @lunora/codegen [1.0.0-alpha.472](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.471...@lunora/codegen@1.0.0-alpha.472) (2026-12-16)
 
 - fix(codegen): stop tracing listener events through getters and name their file (#1926)
