@@ -48,7 +48,7 @@ class TestSocketSession < Minitest::Test
     ConformanceManifest.covers("connect_frame_first_and_carries_session_token")
     golden = ws_fixture["clientFrames"]
 
-    client = Lunora::Client.new("https://app.example", auth_token: "rpc-bearer-1", client_id: "client-test")
+    client = Lunora::Client.new("https://app.example", identity: "user-1", auth_token: "rpc-bearer-1", client_id: "client-test")
     client.session_token = "session-token"
     client.subscribe("messages:list", { "channel" => "general" }, ->(_value) {})
 
@@ -76,7 +76,7 @@ class TestSocketSession < Minitest::Test
   def test_ws_url_carries_only_the_admin_ticket
     ConformanceManifest.covers("ws_url_carries_only_the_admin_ticket")
 
-    client = Lunora::Client.new("https://app.example", auth_token: "rpc-bearer-1")
+    client = Lunora::Client.new("https://app.example", identity: "user-1", auth_token: "rpc-bearer-1")
     client.session_token = "session-token"
 
     assert_equal "wss://app.example/_lunora/ws", client.send(:ws_url), "no ticket, no token parameter"
