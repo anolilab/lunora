@@ -291,7 +291,12 @@ describe("recordRemoteWrites", () => {
         expect.assertions(4);
 
         const writes: RemoteWrite[] = [];
-        const capture = {
+        const capture: {
+            dropped: { id: string; table: string }[];
+            inserted: Map<string, Map<string, Record<string, unknown>>>;
+            refused?: Error;
+            writes: RemoteWrite[];
+        } = {
             dropped: [],
             // The handler's own insert (`minted-1`) and the audit row its trigger inserted (`t1`).
             inserted: new Map([
@@ -304,7 +309,7 @@ describe("recordRemoteWrites", () => {
                 ],
             ]),
             writes,
-        } as { dropped: never[]; inserted: Map<string, Map<string, Record<string, unknown>>>; refused?: Error; writes: RemoteWrite[] };
+        };
         const { calls, writer } = fakeWriter();
         const database = recordRemoteWrites(writer, { ...hooks(writes), capture: () => capture });
 
