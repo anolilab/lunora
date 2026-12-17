@@ -2299,10 +2299,6 @@ const remoteDataFreshAt = async (link: RemoteDataLink, minSeq: number | undefine
     return readiness;
 };
 
-/** Bring a `--remote-data` mirror up to the deployed shard, or say why it cannot be. */
-const followRemoteData = async (link: RemoteDataLink): Promise<LunoraError | undefined> =>
-    (await link.replica.ensureFresh()) === "fresh" ? undefined : remoteDataUnavailableError(link);
-
 abstract class ShardDO {
     /**
      * Per-socket cap on concurrent stream iterators. Each in-flight stream
@@ -3518,6 +3514,12 @@ abstract class ShardDO {
 
     /** Whether the last `--remote-data` follow tick failed, so open live queries hear of an outage once. */
     private remoteDataFollowFailing = false;
+
+    /**
+     * The changelog seq of a deployed commit this session made that the mirror has not pulled yet. Every follow waits
+     * for it until it lands: the staleness window would otherwise answer the next read from rows without it.
+     */
+    private remoteDataCommitFloor: number | undefined;
 
     /**
      * The `--allow-remote-writes` capture in flight: the logical writes the handler-facing `ctx.db` recorded and the
@@ -8683,7 +8685,7 @@ abstract class ShardDO {
         // A subscription's first run reads the mirror like a query does, so it catches up first. The follow alarm is
         // armed here, on an accepted socket: one armed during the upgrade can fire before the socket counts, and stop.
         if (this.remoteData !== undefined && (envelope.type === "subscribe" || envelope.type === "shape_subscribe" || envelope.type === "stream")) {
-            const following = followRemoteData(this.remoteData);
+            const following = this.followRemoteData(this.remoteData);
 
             // The follow is a network round-trip: an unsubscribe for this id, or the socket closing, during it makes
             // the frame moot, and it must neither register nor be answered.
@@ -11411,7 +11413,7 @@ abstract class ShardDO {
         }
 
         if (verdict === "follow") {
-            const unavailable = await followRemoteData(link);
+            const unavailable = await this.followRemoteData(link);
 
             if (unavailable !== undefined) {
                 return this.errorToResponse(unavailable);
@@ -11443,7 +11445,7 @@ abstract class ShardDO {
             return;
         }
 
-        const unavailable = await followRemoteData(link);
+        const unavailable = await this.followRemoteData(link);
 
         if (unavailable === undefined) {
             this.remoteDataFollowFailing = false;
@@ -11891,8 +11893,10 @@ abstract class ShardDO {
 
         for (let attempt = 1; ; attempt += 1) {
             // eslint-disable-next-line no-await-in-loop -- each attempt must see the pull the previous conflict asked for
-            if ((await remoteDataFreshAt(link, pullTo)) !== "fresh") {
-                throw remoteDataUnavailableError(link);
+            const unavailable = await this.followRemoteData(link, pullTo);
+
+            if (unavailable !== undefined) {
+                throw unavailable;
             }
 
             // eslint-disable-next-line no-await-in-loop -- see above
@@ -12092,9 +12096,11 @@ abstract class ShardDO {
      */
     private async pullRemoteCommit(link: RemoteDataLink, cursor: number, writes: number): Promise<void> {
         // The dev terminal's record of the commit is the session proxy's log line, which every write passes through.
-        if ((await remoteDataFreshAt(link, cursor)) === "fresh") {
+        if ((await this.followRemoteData(link, cursor)) === undefined) {
             return;
         }
+
+        this.remoteDataCommitFloor = Math.max(this.remoteDataCommitFloor ?? 0, cursor);
 
         this.recordShapeError(
             "remote-data.write",
@@ -12103,6 +12109,26 @@ abstract class ShardDO {
                 `committed ${String(writes)} write(s) to ${link.environment} at changelog seq ${String(cursor)}, but the local copy could not pull them yet: ${remoteDataUnavailableError(link).message}`,
             ),
         );
+    }
+
+    /**
+     * Bring a `--remote-data` mirror up to `minSeq` and to any commit of this session it has not pulled yet, or say why
+     * it cannot be. A read refused here is one that would otherwise miss a write this session already committed.
+     */
+    private async followRemoteData(link: RemoteDataLink, minSeq?: number): Promise<LunoraError | undefined> {
+        const floor = this.remoteDataCommitFloor;
+        const target = floor === undefined ? minSeq : Math.max(floor, minSeq ?? 0);
+
+        if ((await remoteDataFreshAt(link, target)) !== "fresh") {
+            return remoteDataUnavailableError(link);
+        }
+
+        // Another follow may have raised the floor while this one waited, so only a floor the mirror now holds clears.
+        if (this.remoteDataCommitFloor !== undefined && link.replica.appliedSeq() >= this.remoteDataCommitFloor) {
+            this.remoteDataCommitFloor = undefined;
+        }
+
+        return undefined;
     }
 
     /** The span every local write opens; see {@link ShardDO.runInTransaction}. */
@@ -19625,7 +19651,7 @@ abstract class ShardDO {
         // A mirror's rows are only as fresh as its last follow, and a regional replica stamps what it copies as
         // fresh. Caught up first, or refused, so the replica answers 421 and the read falls back to this owner.
         if (this.remoteData !== undefined) {
-            const unavailable = await followRemoteData(this.remoteData);
+            const unavailable = await this.followRemoteData(this.remoteData);
 
             if (unavailable !== undefined) {
                 return new Response(unavailable.message, { status: 503 });

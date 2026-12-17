@@ -276,6 +276,10 @@ class MirrorShard extends ShardDO {
             });
         }
 
+        if (functionPath === "messages:list") {
+            return [...this.rows.keys()];
+        }
+
         // An action writing `ctx.db` directly: no mutation span, so nothing to ship the write in.
         return database.insert("messages", { text: "from an action" });
     }
@@ -295,6 +299,11 @@ class MirrorShard extends ShardDO {
     // eslint-disable-next-line class-methods-use-this -- a signed-in caller, so a mutation id has a dedup namespace
     protected override idempotencyNamespace(): string {
         return "user-1";
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- stands in for the generated LUNORA_FUNCTIONS lookup
+    protected override isQueryFunction(functionPath: string): boolean {
+        return functionPath === "messages:list";
     }
 
     protected override isSystemDispatch(): boolean {
@@ -368,6 +377,8 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
     let pullHeld: (() => void) | undefined;
     /** Called as each commit reaches the deployed shard. */
     let onCommit: (() => void) | undefined;
+    /** While set, the deployed shard cannot be reached for a pull. */
+    let pullsFail: boolean;
 
     /**
      * The workerd input gate as `runSerialized` sees it: a call from inside the gated callback runs in place, any
@@ -476,6 +487,10 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
 
             request = rpc(ADMIN_FUNCTIONS.commitRemoteWrites, frame.set ?? {}, asRoot);
         } else {
+            if (pullsFail) {
+                return Response.json({ error: { message: "connection reset" } }, { status: 502 });
+            }
+
             request = rpc(ADMIN_FUNCTIONS.replicaFrame, { frame }, asRoot);
         }
 
@@ -516,6 +531,7 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         pullHold = undefined;
         pullHeld = undefined;
         onCommit = undefined;
+        pullsFail = false;
         proxy.mockClear();
         vi.stubGlobal("fetch", proxy);
         deployed = new DeployedShard(state(deployedDatabase, "tenant-7"), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
@@ -1069,6 +1085,34 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         expect(response.status).toBe(200);
         // Read-your-writes: the commit at seq 3 is on the mirror when the reply goes out.
         expect(shard.rows.get("n1")).toStrictEqual({ _id: "n1", text: "hi" });
+    });
+
+    it("refuses a read that cannot reach a commit whose pull failed, until a pull reaches it", async () => {
+        expect.assertions(4);
+
+        const shard = mirror();
+
+        // The commit lands; the pull that follows it cannot reach the deployed shard.
+        onCommit = () => {
+            pullsFail = true;
+        };
+
+        const committed = await shard.fetch(rpc("messages:send"));
+
+        // Committed, so answered as committed: a caller told otherwise would send the write again.
+        expect(committed.status).toBe(200);
+
+        // Inside the staleness window the mirror would answer from rows without the commit.
+        const refused = await shard.fetch(rpc("messages:list"));
+
+        await expect(errorOf(refused)).resolves.toMatchObject({ code: "REMOTE_DATA_UNAVAILABLE" });
+
+        pullsFail = false;
+
+        const read = await shard.fetch(rpc("messages:list"));
+
+        expect(read.status).toBe(200);
+        await expect(read.json()).resolves.toStrictEqual({ result: ["a", "n1"] });
     });
 
     it("refuses an action's direct write even while a mutation's capture is open", async () => {
