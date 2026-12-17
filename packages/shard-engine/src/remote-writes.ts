@@ -515,6 +515,39 @@ const withStoredDocuments = async (
     );
 };
 
+/** The row ids a by-id write targets. */
+const TARGETED_IDS: Readonly<Record<string, (args: unknown[]) => ReadonlyArray<unknown>>> = {
+    delete: (args) => [args[1]],
+    deleteMany: (args) => args[1] as ReadonlyArray<unknown>,
+    patch: (args) => [args[1]],
+    patchIf: (args) => [args[1]],
+    patchMany: (args) => (args[1] as ReadonlyArray<{ id: unknown }>).map((entry) => entry.id),
+    replace: (args) => [args[1]],
+    restore: (args) => [args[1]],
+};
+
+/**
+ * The id of a row this by-id write targets that a trigger inserted during the capture. The set ships only the
+ * handler's own writes, so the deployed replay runs the trigger again and the writer mints that row a fresh id: a
+ * write naming the local one would miss it there.
+ */
+const triggerInsertedTarget = (capture: RemoteWriteCaptureLike, method: string, table: string, args: unknown[]): string | undefined => {
+    const inserted = capture.inserted?.get(table);
+
+    if (inserted === undefined || inserted.size === 0) {
+        return undefined;
+    }
+
+    const shipped = (id: string): boolean =>
+        capture.writes.some(
+            (write) =>
+                write.table === table &&
+                ((write.op === "insert" && write.id === id) || (write.op === "insertManyUnsafe" && write.docs.some((document) => document["_id"] === id))),
+        );
+
+    return (TARGETED_IDS[method]?.(args) ?? []).find((id): id is string => typeof id === "string" && inserted.has(id) && !shipped(id));
+};
+
 /**
  * Wrap a handler-facing `ctx.db` so its writes join the open capture. A write with no capture open, a write to a
  * `.global()` table and `wipeShard` are refused before they reach the mirror. The RLS middleware's unwrapped writer
@@ -522,7 +555,7 @@ const withStoredDocuments = async (
  *
  * Only calls made on this object are recorded. The writer's own derived writes (triggers, cascades, the per-row
  * calls a bulk method makes) go through its internal reference, so they are not, and the deployed writer derives
- * them again.
+ * them again. A by-id write to a row a trigger inserted is refused, as the deployed copy of that row gets another id.
  */
 const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHooks): T => {
     let unwrapped: { source: unknown; wrapped: unknown } | undefined;
@@ -558,6 +591,17 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
 
                 if (typeof table === "string" && hooks.globalTables.has(table)) {
                     throw hooks.refuse(`"${table}" is a .global() table in the deployed D1, which a remote write cannot roll back`);
+                }
+
+                const triggerRow = triggerInsertedTarget(capture, property, table, args);
+
+                if (triggerRow !== undefined) {
+                    // Refused for the whole set, not only this call: a handler that catches it must not commit without it.
+                    capture.refused ??= hooks.refuse(
+                        `a ctx.db ${property} of "${table}" row "${triggerRow}", which a trigger inserted during this mutation: the deployed replay runs the trigger again, which gives that row another id`,
+                    );
+
+                    throw capture.refused;
                 }
 
                 const droppedBefore = capture.dropped.length;

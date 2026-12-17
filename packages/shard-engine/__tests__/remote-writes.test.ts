@@ -287,6 +287,37 @@ describe("recordRemoteWrites", () => {
         expect(writes).toStrictEqual([{ doc: { _creationTime: 100, _id: "k57abc", n: 42 }, id: "k57abc", op: "insert", table: "posts" }]);
     });
 
+    it("refuses a by-id write to a row a trigger inserted, which the deployed replay mints another id for", async () => {
+        expect.assertions(4);
+
+        const writes: RemoteWrite[] = [];
+        const capture = {
+            dropped: [],
+            // The handler's own insert (`minted-1`) and the audit row its trigger inserted (`t1`).
+            inserted: new Map([
+                [
+                    "posts",
+                    new Map([
+                        ["minted-1", {}],
+                        ["t1", {}],
+                    ]),
+                ],
+            ]),
+            writes,
+        } as { dropped: never[]; inserted: Map<string, Map<string, Record<string, unknown>>>; refused?: Error; writes: RemoteWrite[] };
+        const { calls, writer } = fakeWriter();
+        const database = recordRemoteWrites(writer, { ...hooks(writes), capture: () => capture });
+
+        await database.insert("posts", { title: "a" });
+        await database.patch("posts", "minted-1", { title: "b" });
+
+        await expect(database.patch("posts", "t1", { seen: true })).rejects.toThrow(/row "t1", which a trigger inserted/u);
+        // A handler that catches it still cannot commit the set without that write.
+        expect(capture.refused?.message).toMatch(/patch of "posts"/u);
+        expect(calls.map((call) => call[0])).toStrictEqual(["insert", "patch"]);
+        expect(writes.map((write) => write.op)).toStrictEqual(["insert", "patch"]);
+    });
+
     it("records each logical write with the id the mirror minted, and expands the bulk calls", async () => {
         expect.assertions(2);
 
