@@ -35,6 +35,7 @@ import type { CloudflarePluginOptions } from "./types";
 interface RemoteCloudflareOptions {
     configPath?: string;
     persistState?: boolean | { path: string };
+    remoteBindings?: boolean;
 }
 
 /** Inputs to the Vite remote-binding decision — injectable so tests don't touch the env/fs. */
@@ -136,6 +137,11 @@ const admitSession = (session: RemoteDataSessionFacts | undefined, options: Remo
 
     if (typeof options.configPath === "string") {
         throw unwiredSession(session, `the Cloudflare plugin runs ${options.configPath} (\`cloudflare.configPath\`), which Lunora does not copy`);
+    }
+
+    // The Cloudflare plugin then ignores every `remote: true` the temp config carries, so D1 / KV / R2 stay local.
+    if (options.remoteBindings === false) {
+        throw unwiredSession(session, "the Cloudflare plugin runs with remote bindings off (`cloudflare.remoteBindings: false`)");
     }
 };
 

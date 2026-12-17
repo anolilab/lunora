@@ -522,6 +522,7 @@ describe("remoteBindingsPlugin under lunora dev --remote-data", () => {
     it.each([
         ["the BYO path (cloudflare: false)", undefined, /cloudflare: false/u],
         ["a user-supplied configPath", { configPath: "/user/wrangler.jsonc" }, /\/user\/wrangler\.jsonc/u],
+        ["remote bindings turned off", { remoteBindings: false }, /remoteBindings: false/u],
     ])("refuses to start rather than serve local rows on %s", (_name, options, message) => {
         expect.assertions(1);
 
