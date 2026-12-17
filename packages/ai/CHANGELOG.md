@@ -1,3 +1,7 @@
+## @lunora/ai [1.0.0-alpha.168](https://github.com/anolilab/lunora/compare/@lunora/ai@1.0.0-alpha.167...@lunora/ai@1.0.0-alpha.168) (2026-12-17)
+
+- fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)
+
 ## @lunora/ai [1.0.0-alpha.167](https://github.com/anolilab/lunora/compare/@lunora/ai@1.0.0-alpha.166...@lunora/ai@1.0.0-alpha.167) (2026-12-05)
 
 - fix(errors)!: use TOO_MANY_REQUESTS as the only 429 code (#1847)

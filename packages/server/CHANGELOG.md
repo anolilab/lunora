@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.302](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.301...@lunora/server@1.0.0-alpha.302) (2026-12-17)
+
+- fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)
+
 ## @lunora/server [1.0.0-alpha.301](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.300...@lunora/server@1.0.0-alpha.301) (2026-12-16)
 
 - feat(server): add typed application events (#1898)

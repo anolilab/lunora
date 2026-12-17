@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.318](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.317...@lunora/do@1.0.0-alpha.318) (2026-12-17)
+
+- fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)
+
 ## @lunora/do [1.0.0-alpha.317](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.316...@lunora/do@1.0.0-alpha.317) (2026-12-17)
 
 - feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
