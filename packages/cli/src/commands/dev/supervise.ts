@@ -353,4 +353,14 @@ const superviseWorkers = async (worker: WorkerProcess, sidecar: WorkerProcess | 
 };
 
 export type { Teardown };
-export { defaultWorkerSpawner, emitChildLine, signalChild, spawnLongLivedChild, startContainerLogStreaming, superviseWorkers, teardown, waitForInterrupt };
+export {
+    defaultWorkerSpawner,
+    emitChildLine,
+    SIGINT_GRACE_MS,
+    signalChild,
+    spawnLongLivedChild,
+    startContainerLogStreaming,
+    superviseWorkers,
+    teardown,
+    waitForInterrupt,
+};

@@ -581,6 +581,59 @@ describe("lunora dev --remote-data", () => {
             expect(lines.join("\n")).toMatch(/--remote-data staging: the dev server did not confirm .*lunora\(\)/u);
         });
 
+        it("force-kills a dev server that ignores the SIGTERM sent when the confirmation never comes", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+            const kill = vi.fn<(signal: NodeJS.Signals) => void>();
+            let terminated: () => void = () => {};
+            const termed = new Promise<void>((resolve) => {
+                terminated = resolve;
+            });
+
+            try {
+                const run = runDevCommand({
+                    codegen: false,
+                    cwd,
+                    flavor: "vite",
+                    logger: capture().logger,
+                    remoteData: "staging",
+                    startRemoteData: async () => fakeSession(undefined, false),
+                    // Exits only on SIGKILL: a dev server stuck in its shutdown.
+                    startWorker: () => {
+                        let exit: (code: number) => void = () => {};
+
+                        return {
+                            exited: new Promise<number>((resolve) => {
+                                exit = resolve;
+                            }),
+                            kill: (signal) => {
+                                kill(signal);
+
+                                if (signal === "SIGTERM") {
+                                    terminated();
+                                } else {
+                                    exit(1);
+                                }
+                            },
+                        };
+                    },
+                });
+
+                await termed;
+                await vi.runOnlyPendingTimersAsync();
+
+                const result = await run;
+
+                expect(result.code).toBe(EXIT_CODE.FAILURE);
+                expect(kill.mock.calls.map(([signal]) => signal)).toStrictEqual(["SIGTERM", "SIGKILL"]);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
         it("stops the dev server on a SIGTERM that arrives while it waits for the confirmation", async () => {
             expect.assertions(3);
 

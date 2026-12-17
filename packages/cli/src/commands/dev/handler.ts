@@ -64,7 +64,7 @@ import { startNodeDevWorker } from "./node-dev-server";
 import { resolveTargetFlavor, startCelldWorker } from "./own-dev-server";
 import { buildDevPlan, remoteDataRefusal } from "./plan";
 import type { Teardown } from "./supervise";
-import { defaultWorkerSpawner, startContainerLogStreaming, superviseWorkers, teardown, waitForInterrupt } from "./supervise";
+import { defaultWorkerSpawner, SIGINT_GRACE_MS, startContainerLogStreaming, superviseWorkers, teardown, waitForInterrupt } from "./supervise";
 import { normalizeAllowMail, printPublicWarning, startTunnelForPlan } from "./tunnel";
 import type { DevCommandOptions, DevCommandPlan, DevTunnelRequest, NodeDevWorker, WorkerProcess, WorkerSpawner } from "./types";
 
@@ -765,7 +765,18 @@ const superviseWiredWorkers = async (plan: DevCommandPlan, worker: WorkerProcess
 
     worker.kill("SIGTERM");
     sidecar?.kill("SIGTERM");
-    await supervised;
+
+    // The supervisor escalates only after a SIGINT, so a child that ignores this SIGTERM would hold the await forever.
+    const escalation = setTimeout(() => {
+        worker.kill("SIGKILL");
+        sidecar?.kill("SIGKILL");
+    }, SIGINT_GRACE_MS);
+
+    try {
+        await supervised;
+    } finally {
+        clearTimeout(escalation);
+    }
 
     return EXIT_CODE.FAILURE;
 };
