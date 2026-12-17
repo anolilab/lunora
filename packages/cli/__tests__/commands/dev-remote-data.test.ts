@@ -717,7 +717,7 @@ describe("lunora dev --remote-data", () => {
         it("runs the framework-worker sidecar on a temp copy of wrangler.dev.jsonc, the mirror persisted apart", () => {
             expect.assertions(4);
 
-            let materialized: { remote: boolean; vars?: Readonly<Record<string, string>>; wranglerPath?: string } | undefined;
+            let materialized: { remote: boolean; resourcesFrom?: string; vars?: Readonly<Record<string, string>>; wranglerPath?: string } | undefined;
             const plan = planDevCommand({
                 cwd,
                 flavor: "framework-worker",
@@ -731,7 +731,12 @@ describe("lunora dev --remote-data", () => {
             });
             const args = plan.sidecar?.args ?? [];
 
-            expect(materialized).toMatchObject({ remote: true, vars: fakeSession().vars, wranglerPath: join(cwd, "wrangler.dev.jsonc") });
+            expect(materialized).toMatchObject({
+                remote: true,
+                resourcesFrom: join(cwd, "wrangler.jsonc"),
+                vars: fakeSession().vars,
+                wranglerPath: join(cwd, "wrangler.dev.jsonc"),
+            });
             expect(args[args.indexOf("--config") + 1]).toBe(join(cwd, "wrangler.sidecar-tmp.jsonc"));
             expect(args[args.indexOf("--persist-to") + 1]).toBe(join(cwd, ".lunora", "remote-data", "staging"));
             // The framework dev server shows the banner; the sidecar, not it, runs the shards.

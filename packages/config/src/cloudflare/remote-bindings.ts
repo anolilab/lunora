@@ -27,13 +27,16 @@
  * can remove the file when dev exits.
  */
 import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
+
+import { parse as parseJsonc } from "jsonc-parser";
 
 import { applyModify } from "../jsonc-edit";
 import { hasCloudflareCredentials } from "./credentials";
 import type { WithheldBinding } from "./dev-config";
 import { noopCleanup, withheldBindings, writeDevConfig } from "./dev-config";
 import { readManifest } from "./lunora-manifest";
+import { mirrorResourceBindings, readOwnedDevResources } from "./reconcile-dev-resources";
 import { ownedServiceBindings } from "./reconcile-services";
 import { findWranglerFile, readWranglerJsonc } from "./wrangler-path";
 
@@ -219,6 +222,13 @@ interface MaterializeDevOptions {
     projectRoot: string;
     /** Proxy the eligible bindings to the deployed resources (`--remote` / `LUNORA_REMOTE`). Off, only the logged-out `ai` withholding applies. */
     remote: boolean;
+
+    /**
+     * The deployment config whose D1 / KV / R2 bindings, in the selected environment, the copy runs with in place of
+     * the ones reconcile mirrored from its top level (the framework-worker sidecar's): those may be another
+     * deployment's resources. Throws when a hand-written binding of the copy names another resource.
+     */
+    resourcesFrom?: string;
     /** Worker `vars` the session adds (`lunora dev --remote-data`); set, a temp config is always written to carry them. */
     vars?: Readonly<Record<string, string>>;
     /** The config to copy, when the worker runs another file than `projectRoot`'s `wrangler.jsonc` (the framework-worker sidecar's). */
@@ -289,6 +299,37 @@ const selectEnvironment = (
 };
 
 /**
+ * The copy's `text` and parse with its D1 / KV / R2 sections taken from the selected scope of the deployment config at
+ * `path`, or `undefined` when they already match. Refuses a hand-written entry that names another resource than the
+ * deployment's binding of that name: remoted, it would reach a resource the deployed worker does not use.
+ */
+const deploymentResources = (
+    path: string,
+    options: Pick<MaterializeDevOptions, "environment" | "projectRoot">,
+    text: string,
+    parsed: RemoteWranglerShape,
+): { parsed: RemoteWranglerShape; text: string } | undefined => {
+    const source = existsSync(path)
+        ? readWranglerJsonc<RemoteWranglerShape & { env?: Record<string, RemoteWranglerShape | null | undefined> }>(path).parsed
+        : undefined;
+
+    if (source === undefined) {
+        throw new Error(`${path} could not be read for the D1 / KV / R2 bindings the dev session's actions use`);
+    }
+
+    const selected = selectEnvironment(source, options.environment);
+    const merged = mirrorResourceBindings(text, parsed, selected.parsed, readOwnedDevResources(readManifest(options.projectRoot)));
+
+    if (merged.conflicts.length > 0) {
+        throw new Error(
+            `the dev config binds ${merged.conflicts.join(", ")} by hand to another resource than ${selected.environment === undefined ? "the top level" : `env.${selected.environment}`} of ${basename(path)}, so the session would reach a resource the deployed worker does not use; make the entry match or remove it`,
+        );
+    }
+
+    return merged.text === text ? undefined : { parsed: parseJsonc(merged.text, [], { allowTrailingComma: true }) as RemoteWranglerShape, text: merged.text };
+};
+
+/**
  * Write the temp wrangler config a dev session runs with: the user's file with any
  * eligible bindings flipped to `"remote": true` (when `remote` is set), and the
  * `ai` binding removed when the session has no Cloudflare login. See `dev-config.ts`
@@ -316,21 +357,26 @@ const materializeDevWranglerConfig = (options: MaterializeDevOptions): Materiali
     }
 
     const { environment, parsed, scope } = selectEnvironment(root, options.environment);
+    // A config's own env block is hand-written, so the session runs it as it is.
+    const resources =
+        options.resourcesFrom === undefined || environment !== undefined ? undefined : deploymentResources(options.resourcesFrom, options, text, parsed);
 
     // A Lunora-owned service binding (plan 457) runs locally beside the app in the
     // same dev session, so remoting it would call the deployed Worker instead.
     const localServices = ownedServiceBindings(readManifest(options.projectRoot), scope);
-    const plans = options.remote ? planRemoteBindings(parsed).filter((plan) => plan.section !== "services" || !localServices.has(plan.binding)) : [];
+    const plans = options.remote
+        ? planRemoteBindings(resources?.parsed ?? parsed).filter((plan) => plan.section !== "services" || !localServices.has(plan.binding))
+        : [];
     const withheld = withheldBindings(parsed, options.hasCredentials ?? (() => hasCloudflareCredentials({ projectRoot: options.projectRoot })));
     const remoteBindings = withheld.some(({ kind }) => kind === "ai") ? plans.filter((plan) => plan.section !== "ai") : plans;
 
     const variables = Object.entries(options.vars ?? {});
 
-    if (remoteBindings.length === 0 && withheld.length === 0 && variables.length === 0) {
+    if (remoteBindings.length === 0 && withheld.length === 0 && variables.length === 0 && resources === undefined) {
         return { ...unchanged(options.remote ? "no remote-eligible bindings to proxy" : undefined), ...(environment === undefined ? {} : { environment }) };
     }
 
-    let contents = text;
+    let contents = resources?.text ?? text;
 
     for (const { kind } of withheld) {
         contents = applyModify(contents, [...scope, kind], undefined);

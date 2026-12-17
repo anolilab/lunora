@@ -228,4 +228,4 @@ const recordOwnedServices = (manifest: Manifest, owned: OwnedServices): void => 
 };
 
 export type { DevConfigServicesPlan, OwnedServices };
-export { ownedServiceBindings, planDevConfigServices, readOwnedServices, reconcileServices, recordOwnedServices };
+export { DEV_CONFIG, ownedServiceBindings, planDevConfigServices, readOwnedServices, reconcileServices, recordOwnedServices };

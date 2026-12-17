@@ -290,3 +290,85 @@ describe("reconcileServices", () => {
         expect(readFileSync(join(root, "wrangler.dev.jsonc"), "utf8")).not.toBe(sidecar);
     });
 });
+
+describe("dev sidecar resource bindings", () => {
+    let root: string;
+
+    const devConfig = (): Record<string, any> => parseJsonc(readFileSync(join(root, "wrangler.dev.jsonc"), "utf8")) as Record<string, any>;
+    const lunora = (): Record<string, any> => (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { lunora?: Record<string, any> }).lunora ?? {};
+    const deployment = (resources: Record<string, unknown>): void => {
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", ...resources }), "utf8");
+    };
+    const db = { binding: "DB", database_id: "prod-db", database_name: "app" };
+    const cache = { binding: "CACHE", id: "kv1" };
+    const files = { binding: "FILES", bucket_name: "app-files" };
+
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "lunora-dev-resources-"));
+        writeFileSync(join(root, "package.json"), `{ "name": "app" }\n`, "utf8");
+        writeFileSync(
+            join(root, "wrangler.dev.jsonc"),
+            `{
+    // the sidecar's own worker
+    "name": "app-lunora-dev",
+    "main": "lunora/server.ts",
+    "durable_objects": { "bindings": [{ "name": "SHARD", "class_name": "ShardDO" }] },
+}
+`,
+            "utf8",
+        );
+    });
+
+    afterEach(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    it("mirrors the D1 / KV / R2 bindings wrangler.jsonc declares into wrangler.dev.jsonc, and removes one with its declaration", () => {
+        expect.assertions(6);
+
+        deployment({ d1_databases: [db], kv_namespaces: [cache], r2_buckets: [files] });
+        reconcileWranglerBindings(root, inferred(undefined));
+
+        expect(devConfig()).toMatchObject({ d1_databases: [db], kv_namespaces: [cache], main: "lunora/server.ts", r2_buckets: [files] });
+        expect(devConfig()["durable_objects"]).toStrictEqual({ bindings: [{ class_name: "ShardDO", name: "SHARD" }] });
+        expect(readFileSync(join(root, "wrangler.dev.jsonc"), "utf8")).toContain("// the sidecar's own worker");
+        expect(lunora()["devBindings"]).toStrictEqual({ d1_databases: ["DB"], kv_namespaces: ["CACHE"], r2_buckets: ["FILES"] });
+
+        deployment({ d1_databases: [db], r2_buckets: [files] });
+        reconcileWranglerBindings(root, inferred(undefined));
+
+        expect(devConfig()["kv_namespaces"]).toBeUndefined();
+        expect(lunora()["devBindings"]).toStrictEqual({ d1_databases: ["DB"], r2_buckets: ["FILES"] });
+    });
+
+    it("keeps a binding written into wrangler.dev.jsonc by hand, and says when it differs from wrangler.jsonc's", () => {
+        expect.assertions(3);
+
+        const localDb = { binding: "DB", database_id: "local-db", database_name: "app-local" };
+        const devOnly = { binding: "DEV_CACHE", id: "dev-kv" };
+
+        writeFileSync(
+            join(root, "wrangler.dev.jsonc"),
+            JSON.stringify({ d1_databases: [localDb], kv_namespaces: [devOnly], main: "lunora/server.ts" }),
+            "utf8",
+        );
+        deployment({ d1_databases: [db], kv_namespaces: [cache] });
+
+        const result = reconcileWranglerBindings(root, inferred(undefined));
+
+        expect(devConfig()["d1_databases"]).toStrictEqual([localDb]);
+        expect(devConfig()["kv_namespaces"]).toStrictEqual([devOnly, cache]);
+        expect(result.warnings).toContainEqual(expect.stringContaining("wrangler.dev.jsonc d1_databases/DB"));
+    });
+
+    it("leaves a project without wrangler.dev.jsonc, and its manifest, alone", () => {
+        expect.assertions(2);
+
+        rmSync(join(root, "wrangler.dev.jsonc"));
+        deployment({ d1_databases: [db] });
+        reconcileWranglerBindings(root, inferred(undefined));
+
+        expect(lunora()["devBindings"]).toBeUndefined();
+        expect(readFileSync(join(root, "package.json"), "utf8")).toBe(`{ "name": "app" }\n`);
+    });
+});
