@@ -235,10 +235,10 @@ The erasure runs in this order:
 3. Run `closeAccount` on each of those shards until it returns `done: true`, for
    example as steps of a [workflow](/docs/packages/workflow).
 4. Delete the account's rows in the other `.global()` tables. Keep the
-   `accountErasures` row: it is what refuses a `send` to a channel the erasure
-   never saw, for as long as the account can still sign in. Keep the
-   `accountChannels` rows too, for as long as you could restore one of those
-   shards to a time before step 3.
+   `accountErasures` and `accountChannels` rows for as long as you could restore
+   one of those shards to a time before step 3: together they say what to erase
+   again. Keep the `accountErasures` row longer if the account can still sign in,
+   since it is what refuses a `send` to a channel the erasure never saw.
 
 Each step closes one part of the gap:
 
@@ -260,7 +260,8 @@ restore a shard to a time before an erasure, find the `accountChannels` rows tha
 it for each account in `accountErasures`, and run step 3 on that shard again.
 [Point-in-time recovery](/docs/concepts/backups#point-in-time-recovery) reaches back
 30 days, and a snapshot for as long as you keep it. Once neither can go back to before
-the erasure, delete the account's `accountChannels` rows.
+the erasure, delete the account's `accountChannels` rows, and its `accountErasures`
+row if the account can no longer sign in.
 
 Keep the checks and the write in one **mutation**. An
 [action](/docs/concepts/actions) does not hold the shard while it waits, so a
