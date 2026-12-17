@@ -1149,6 +1149,7 @@ type OtlpSpanKind = "client" | "consumer" | "internal" | "producer" | "server";
 ```ts
 interface QueryAttribution {
     cacheHit?: boolean;
+    dataSource?: RequestLogDataSource;
     readTables?: Set<string>;
 }
 ```

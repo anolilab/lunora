@@ -630,6 +630,42 @@ describe("materializeDevWranglerConfig with session vars", () => {
 
         result.cleanup();
     });
+
+    it("copies the named config instead of wrangler.jsonc, beside it, for the framework-worker sidecar", () => {
+        expect.assertions(3);
+
+        writeFileSync(join(root, "wrangler.jsonc"), `{ "name": "deploy" }`, "utf8");
+        writeFileSync(join(root, "wrangler.dev.jsonc"), `{ "name": "sidecar", "d1_databases": [{ "binding": "DB", "database_id": "x" }] }`, "utf8");
+
+        const result = materializeDevWranglerConfig({
+            hasCredentials: () => true,
+            projectRoot: root,
+            remote: true,
+            vars: { LUNORA_REMOTE_DATA_PROXY: "http://127.0.0.1:4000/frame" },
+            wranglerPath: join(root, "wrangler.dev.jsonc"),
+        });
+        const copied = readJsonc(readFileSync(result.configPath!, "utf8")) as { d1_databases: { remote?: boolean }[]; name: string };
+
+        expect(copied.name).toBe("sidecar");
+        expect(copied.d1_databases[0]?.remote).toBe(true);
+        expect(result.configPath!.startsWith(root)).toBe(true);
+
+        result.cleanup();
+    });
+
+    it("writes nothing for a named config that does not exist", () => {
+        expect.assertions(2);
+
+        const result = materializeDevWranglerConfig({
+            hasCredentials: () => true,
+            projectRoot: root,
+            remote: true,
+            wranglerPath: join(root, "wrangler.dev.jsonc"),
+        });
+
+        expect(result.configPath).toBeUndefined();
+        expect(result.reason).toMatch(/wrangler\.dev\.jsonc not found/u);
+    });
 });
 
 describe("materializeDevWranglerConfig for a named environment", () => {
@@ -707,6 +743,179 @@ describe("materializeDevWranglerConfig for a named environment", () => {
         expect((readJsonc(readFileSync(result.configPath!, "utf8")) as { d1_databases: unknown[] }).d1_databases).toStrictEqual([
             { binding: "DB", database_id: "prod-db", database_name: "app", remote: true },
         ]);
+
+        result.cleanup();
+    });
+});
+
+describe("materializeDevWranglerConfig with the deployment config's resources", () => {
+    let root: string;
+
+    const sidecar = (resources: Record<string, unknown>): void => {
+        writeFileSync(join(root, "wrangler.dev.jsonc"), JSON.stringify({ main: "lunora/server.ts", name: "app-lunora-dev", ...resources }), "utf8");
+    };
+    const materialize = (environment?: string): ReturnType<typeof materializeDevWranglerConfig> =>
+        materializeDevWranglerConfig({
+            ...(environment === undefined ? {} : { environment }),
+            hasCredentials: () => true,
+            projectRoot: root,
+            remote: true,
+            resourcesFrom: join(root, "wrangler.jsonc"),
+            wranglerPath: join(root, "wrangler.dev.jsonc"),
+        });
+
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "lunora-sidecar-resources-"));
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({
+                d1_databases: [{ binding: "DB", database_id: "prod-db", database_name: "app" }],
+                env: { staging: { d1_databases: [{ binding: "DB", database_id: "staging-db", database_name: "app-staging" }] } },
+                name: "app",
+            }),
+            "utf8",
+        );
+        // What reconcile mirrored from the top level.
+        writeFileSync(join(root, "package.json"), `{ "lunora": { "devBindings": { "d1_databases": ["DB"] } } }`, "utf8");
+    });
+
+    afterEach(() => {
+        rmSync(root, { force: true, recursive: true });
+    });
+
+    it("runs the copy with the selected environment's binding in place of the top level's it mirrored", () => {
+        expect.assertions(3);
+
+        sidecar({ d1_databases: [{ binding: "DB", database_id: "prod-db", database_name: "app" }] });
+
+        const result = materialize("staging");
+        const copied = readJsonc(readFileSync(result.configPath!, "utf8")) as { d1_databases: unknown[]; main: string };
+
+        expect(result.environment).toBeUndefined();
+        expect(copied.d1_databases).toStrictEqual([{ binding: "DB", database_id: "staging-db", database_name: "app-staging", remote: true }]);
+        expect(copied.main).toBe("lunora/server.ts");
+
+        result.cleanup();
+    });
+
+    it("adds a binding the copy lacks, keeping a hand-written one that matches", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "package.json"), `{ "name": "app" }`, "utf8");
+        sidecar({ kv_namespaces: [{ binding: "DEV_CACHE", id: "kv-dev" }] });
+
+        const result = materialize();
+
+        expect(result.remoteBindings.map((binding) => binding.binding).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["DB", "DEV_CACHE"]);
+
+        result.cleanup();
+    });
+
+    it("keeps a service binding Lunora wrote into the sidecar config local", () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(root, "package.json"),
+            `{ "lunora": { "devBindings": { "d1_databases": ["DB"] }, "services": { "dev:services": ["CHILD"] } } }`,
+            "utf8",
+        );
+        sidecar({
+            d1_databases: [{ binding: "DB", database_id: "prod-db", database_name: "app" }],
+            services: [
+                { binding: "CHILD", service: "child" },
+                { binding: "LEGACY", service: "legacy" },
+            ],
+        });
+
+        const result = materialize();
+
+        expect(result.remoteBindings.map((binding) => binding.binding).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["DB", "LEGACY"]);
+
+        result.cleanup();
+    });
+
+    it("refuses a hand-written binding that names another resource than the environment's", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "package.json"), `{ "name": "app" }`, "utf8");
+        sidecar({ d1_databases: [{ binding: "DB", database_id: "local-db", database_name: "app-local" }] });
+
+        expect(() => materialize("staging")).toThrow(/d1_databases\/DB by hand to another resource than env\.staging/u);
+    });
+
+    it("refuses a hand-written binding whose preview database differs from the environment's", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "package.json"), `{ "name": "app" }`, "utf8");
+        sidecar({ d1_databases: [{ binding: "DB", database_id: "staging-db", preview_database_id: "local-preview" }] });
+
+        expect(() => materialize("staging")).toThrow(/d1_databases\/DB by hand to another resource than env\.staging/u);
+    });
+
+    it("accepts a hand-written binding that names the environment's resource with other local settings", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "package.json"), `{ "name": "app" }`, "utf8");
+        sidecar({ d1_databases: [{ binding: "DB", database_id: "staging-db", migrations_dir: "drizzle" }] });
+
+        const result = materialize("staging");
+
+        expect((readJsonc(readFileSync(result.configPath!, "utf8")) as { d1_databases: unknown[] }).d1_databases).toStrictEqual([
+            { binding: "DB", database_id: "staging-db", migrations_dir: "drizzle", remote: true },
+        ]);
+
+        result.cleanup();
+    });
+
+    it("refuses an entry of the copy's own environment block that names another resource than the environment's", () => {
+        expect.assertions(1);
+
+        sidecar({ env: { staging: { d1_databases: [{ binding: "DB", database_id: "own-db" }] } } });
+
+        expect(() => materialize("staging")).toThrow(/d1_databases\/DB by hand to another resource than env\.staging/u);
+    });
+
+    it("refuses a KV entry of the copy's own environment block whose preview namespace differs from the environment's", () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({ env: { staging: { kv_namespaces: [{ binding: "CACHE", id: "kv-staging", preview_id: "kv-preview" }] } }, name: "app" }),
+            "utf8",
+        );
+        sidecar({ env: { staging: { kv_namespaces: [{ binding: "CACHE", id: "kv-staging", preview_id: "kv-local" }] } } });
+
+        expect(() => materialize("staging")).toThrow(/kv_namespaces\/CACHE by hand to another resource than env\.staging/u);
+    });
+
+    it("keeps a matching entry of the copy's own environment block and adds the environment's bindings it lacks there", () => {
+        expect.assertions(4);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({
+                env: {
+                    staging: {
+                        d1_databases: [{ binding: "DB", database_id: "staging-db", database_name: "app-staging" }],
+                        r2_buckets: [{ binding: "FILES", bucket_name: "files-staging" }],
+                    },
+                },
+                name: "app",
+            }),
+            "utf8",
+        );
+        sidecar({ env: { staging: { d1_databases: [{ binding: "DB", database_id: "staging-db", migrations_dir: "drizzle" }] } } });
+
+        const result = materialize("staging");
+        const copied = readJsonc(readFileSync(result.configPath!, "utf8")) as {
+            d1_databases?: unknown;
+            env: { staging: { d1_databases: unknown[]; r2_buckets: unknown[] } };
+        };
+
+        expect(copied.env.staging.d1_databases).toStrictEqual([{ binding: "DB", database_id: "staging-db", migrations_dir: "drizzle", remote: true }]);
+        expect(copied.env.staging.r2_buckets).toStrictEqual([{ binding: "FILES", bucket_name: "files-staging", remote: true }]);
+        expect(copied.d1_databases).toBeUndefined();
+        expect(result.environment).toBe("staging");
 
         result.cleanup();
     });

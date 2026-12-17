@@ -1219,10 +1219,31 @@ interface ProjectedConfig {
 type ProjectionPurpose = "deploy" | "dev";
 ```
 
+### `REMOTE_DATA_SESSION_ENV` (const)
+
+```ts
+const REMOTE_DATA_SESSION_ENV = "LUNORA_REMOTE_DATA_SESSION";
+```
+
 ### `ROOT_SKILL_NAME` (const)
 
 ```ts
 const ROOT_SKILL_NAME = "lunora";
+```
+
+### `RemoteDataSessionFacts` (interface)
+
+```ts
+interface RemoteDataSessionFacts {
+    environment: string;
+    origin: string;
+    worker?: {
+        ackUrl: string;
+        persistDirectory: string;
+        vars: Record<string, string>;
+    };
+    writable: boolean;
+}
 ```
 
 ### `RemotePreference` (type)
@@ -1436,6 +1457,12 @@ Re-exported from `@lunora/codegen` — signature tracked at its source.
 const acceptsConnection: (port: number) => Promise<boolean>;
 ```
 
+### `acknowledgeRemoteDataSession` (const)
+
+```ts
+const acknowledgeRemoteDataSession: (session: RemoteDataSessionFacts, fetchImpl?: typeof fetch) => Promise<void>;
+```
+
 ### `activeWranglerEnvironment` (const)
 
 ```ts
@@ -1580,6 +1607,12 @@ const describeDevEnvCheck: (check: DevEnvCheck, schemaDirectory: string, { wasIn
     level: "info" | "warn";
     message: string;
 };
+```
+
+### `describeRemoteDataSession` (const)
+
+```ts
+const describeRemoteDataSession: (session: Pick<RemoteDataSessionFacts, "environment" | "origin" | "writable">) => string;
 ```
 
 ### `detectAgentRules` (const)
@@ -2046,6 +2079,12 @@ const readProjectRemotePreference: (projectRoot: string) => RemotePreference;
 
 ```ts
 const readProjectTarget: (projectRoot: string) => string | undefined;
+```
+
+### `readRemoteDataSession` (const)
+
+```ts
+const readRemoteDataSession: (value: string | undefined) => RemoteDataSessionFacts | undefined;
 ```
 
 ### `readSchemaDirectory` (const)
@@ -3016,7 +3055,9 @@ interface MaterializeDevOptions {
     hasCredentials?: () => boolean;
     projectRoot: string;
     remote: boolean;
+    resourcesFrom?: string;
     vars?: Readonly<Record<string, string>>;
+    wranglerPath?: string;
 }
 ```
 
@@ -4173,6 +4214,7 @@ interface StudioHtmlConfig {
     readonly advisorProcedures?: boolean;
     readonly basePath: string;
     readonly dataEditable?: boolean;
+    readonly remoteData?: StudioRemoteData;
     readonly rulesInstalled?: boolean;
     readonly runAsIdentity?: boolean;
     readonly schemaEditable?: boolean;
@@ -4190,6 +4232,16 @@ interface StudioMiddlewareOptions extends LocalEndpointContext {
     isNonLoopbackBind: boolean;
     logger?: WarnLogger;
     projectRoot: string;
+    remoteData?: StudioRemoteData;
+}
+```
+
+### `StudioRemoteData` (interface)
+
+```ts
+interface StudioRemoteData {
+    readonly environment: string;
+    readonly writable: boolean;
 }
 ```
 

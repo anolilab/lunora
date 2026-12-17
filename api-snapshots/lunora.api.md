@@ -3995,6 +3995,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
+### `RequestLogDataSource` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
 ### `RequestLogEntry` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.

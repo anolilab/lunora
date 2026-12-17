@@ -105,6 +105,22 @@ describe("logsPanel — requests view (default)", () => {
         expect(rows[1]?.textContent).toContain("messages:list");
     });
 
+    it("marks a row a --remote-data session answered with the environment and changelog seq it read", async () => {
+        expect.assertions(3);
+
+        const live: RequestLogEntry = { ...REQUESTS[1]!, dataSource: { changelogSeq: 41, environment: "staging" }, seq: 3 };
+
+        render(renderPanel(createClient(ENTRIES, [live, ...REQUESTS])));
+
+        const rows = await screen.findAllByTestId("lg-req-row");
+        const badge = within(rows[0]!).getByTestId("lg-req-data-source");
+
+        expect(badge.textContent).toBe("staging @41");
+        expect(badge.getAttribute("title")).toBe("Read live from staging at changelog seq 41");
+        // Local rows carry no data-source marker.
+        expect(screen.getAllByTestId("lg-req-data-source")).toHaveLength(1);
+    });
+
     it("queries getRequestLog with the correlation filters and re-reads server-side", async () => {
         expect.assertions(2);
 

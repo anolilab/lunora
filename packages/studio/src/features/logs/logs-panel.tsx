@@ -140,7 +140,9 @@ const tablesLabel = (tables: string[]): string => (tables.length === 0 ? "—" :
  * outcome, duration, and the read/written table sets.
  */
 const RequestRow = ({ entry, index, measureRef, onOpenTrace, start }: RequestRowProps): ReactElement => {
+    const t = useT();
     const style = { ...ROW_BASE_STYLE, transform: `translateY(${String(start)}px)` };
+    const { dataSource } = entry;
 
     return (
         <div
@@ -170,6 +172,16 @@ const RequestRow = ({ entry, index, measureRef, onOpenTrace, start }: RequestRow
                 {`${String(Math.round(entry.durationMs))}ms`}
             </span>
             <span className="flex-1 truncate text-muted-foreground" role="gridcell">
+                {dataSource !== undefined && (
+                    <Badge
+                        className="me-2"
+                        data-testid="lg-req-data-source"
+                        title={t("Read live from {environment} at changelog seq {seq}", { environment: dataSource.environment, seq: dataSource.changelogSeq })}
+                        variant="info"
+                    >
+                        {`${dataSource.environment} @${String(dataSource.changelogSeq)}`}
+                    </Badge>
+                )}
                 {entry.outcome === "error" && entry.errorMessage !== undefined
                     ? entry.errorMessage
                     : `r:${tablesLabel(entry.tablesRead)} · w:${tablesLabel(entry.tablesWritten)}`}

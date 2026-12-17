@@ -1,5 +1,12 @@
 /** The options `lunora dev` takes and the plan it builds — shared by the planner, the supervisor and the package API. */
-import type { ensureDevVariables, ensureDevVarsExample, fillDevSecrets, startCelldDevSession, writeCelldDevProjection } from "@lunora/config";
+import type {
+    ensureDevVariables,
+    ensureDevVarsExample,
+    fillDevSecrets,
+    RemoteDataSessionFacts,
+    startCelldDevSession,
+    writeCelldDevProjection,
+} from "@lunora/config";
 import type { materializeDevWranglerConfig, materializeServiceDevConfigs, RemotePlan, startLocalHyperdrive } from "@lunora/config/cloudflare";
 
 import type { ApiSpec } from "../../util/api-spec";
@@ -165,7 +172,7 @@ interface DevCommandOptions {
 
     /**
      * `--remote-data <env>`: shard reads come live, read-only, from that deployed environment (plan 798). Implies
-     * `remote`. Wrangler flavor only.
+     * `remote`.
      */
     remoteData?: string;
     /** The running `--remote-data` proxy the planner wires into the worker; set by `buildDevPlan`, not by a caller. */
@@ -214,6 +221,12 @@ interface DevCommandOptions {
 
 interface DevCommandPlan {
     /**
+     * Set under `--remote-data` where the spawned dev server wires the shard worker (the vite flavor): resolves `true`
+     * once `@lunora/vite` confirms the session's vars and mirror reached the worker, `false` when `deadlineMs` passes.
+     */
+    awaitRemoteDataAck?: (deadlineMs: number) => Promise<boolean>;
+
+    /**
      * `true` when the worker is a celld dev session (a target running its own
      * dev server) rather than {@link DevCommandPlan.wrangler}'s process: services
      * registered first, a service edit re-registering it and restarting the app.
@@ -249,8 +262,8 @@ interface DevCommandPlan {
 
     /** The remote-binding decision: which D1/KV/R2 bindings hit the deployed worker. */
     remote: RemotePlan;
-    /** Set under `--remote-data`: the deployed environment shard reads come from, for the banner. */
-    remoteData?: { environment: string; origin: string };
+    /** Set under `--remote-data`: the deployed environment shard reads come from, for the banner and the studio. */
+    remoteData?: Pick<RemoteDataSessionFacts, "environment" | "origin" | "writable">;
     runsCodegenWatch: boolean;
 
     /**

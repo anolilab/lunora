@@ -5,6 +5,7 @@ import type { ReactElement } from "react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 
 import { ErrorBoundary } from "../components/error-boundary";
+import type { StudioRemoteData } from "../components/remote-data-banner";
 import { OverlayThemeClassContext, ThemeProvider, useTheme } from "../components/theme-provider";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { createStudioI18n, useT } from "../i18n/i18n-context";
@@ -63,6 +64,14 @@ interface StudioAppProps {
     readonly locale?: string;
 
     /**
+     * The `lunora dev --remote-data <env>` session the studio's rows come from. Set, every page shows a banner naming
+     * the environment and whether mutations write to it. The dev hosts inject it; absent means local rows. It describes
+     * the page's own deployment, so the banner hides while the operator is switched to another connection, and is
+     * ignored with `connections`, which names no deployment as the page's own.
+     */
+    readonly remoteData?: StudioRemoteData;
+
+    /**
      * Whether the project's Lunora agent skills ("rules") are installed. When
      * explicitly `false`, the studio shows a one-line banner pointing at
      * `lunora rules install`. The loopback dev hosts inject this; a static deploy
@@ -107,6 +116,7 @@ interface StudioShellProps {
     readonly connections?: ConnectionControls;
     readonly i18n: ReturnType<typeof createStudioI18n>;
     readonly queryClient?: QueryClient;
+    readonly remoteData?: StudioRemoteData;
     readonly rulesInstalled?: boolean;
     readonly studio?: StudioAppProps["studio"];
 }
@@ -118,7 +128,7 @@ interface StudioShellProps {
  * Builds the app-owned {@link StudioChrome} (connection switcher, rules banner)
  * handed to the composed `<Studio>`.
  */
-const StudioShell = ({ basePath, client, connections, i18n, queryClient, rulesInstalled, studio }: StudioShellProps): ReactElement => {
+const StudioShell = ({ basePath, client, connections, i18n, queryClient, remoteData, rulesInstalled, studio }: StudioShellProps): ReactElement => {
     // The resolved light/dark is applied to this scoped root (not `<html>`).
     // The theme control itself (<ThemeToggle/>) reads the preference from the
     // provider directly, so chrome no longer carries theme state.
@@ -126,7 +136,7 @@ const StudioShell = ({ basePath, client, connections, i18n, queryClient, rulesIn
 
     const themeClass = resolvedTheme === "dark" ? "dark" : undefined;
 
-    const chrome = { connections, rulesInstalled };
+    const chrome = { connections, remoteData, rulesInstalled };
 
     return (
         <div
@@ -172,7 +182,7 @@ const clientKeyOf = (client: object): number => {
  * unmounts everything that belongs to the deployment being left: panels and their state, the
  * client with its sockets and timers, and the query cache.
  */
-const ConnectedStudio = ({ basePath, connection, connections, i18n, rulesInstalled, studio }: ConnectedStudioProps): ReactElement => {
+const ConnectedStudio = ({ basePath, connection, connections, i18n, remoteData, rulesInstalled, studio }: ConnectedStudioProps): ReactElement => {
     const { token, url } = connection;
 
     // react-doctor-disable-next-line react-doctor/react-compiler-no-manual-memoization -- identity is behaviour: this is the LunoraClient — a fresh one per render opens a new WebSocket
@@ -226,6 +236,9 @@ const ConnectedStudio = ({ basePath, connection, connections, i18n, rulesInstall
                 connections={connections}
                 i18n={i18n}
                 queryClient={queryClient}
+                // The session is the dev host's own worker; a deployment the operator added is not mirrored, and a fixed list
+                // gives no way to tell which of its entries the session belongs to.
+                remoteData={connection.source === "host" && !connections.fixed ? remoteData : undefined}
                 rulesInstalled={rulesInstalled}
                 studio={studio}
             />
@@ -251,6 +264,7 @@ const StudioApp = ({
     baseUrl,
     client: injectedClient,
     connections: hostConnections,
+    remoteData,
     rulesInstalled,
     studio,
     locale,
@@ -285,6 +299,7 @@ const StudioApp = ({
                 client={suppliedClient}
                 i18n={i18n}
                 key={clientKeyOf(suppliedClient)}
+                remoteData={remoteData}
                 rulesInstalled={rulesInstalled}
                 studio={studio}
             />
@@ -304,6 +319,7 @@ const StudioApp = ({
                 connections={connections}
                 i18n={i18n}
                 key={connections.active.id}
+                remoteData={remoteData}
                 rulesInstalled={rulesInstalled}
                 studio={studio}
             />

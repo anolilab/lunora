@@ -164,7 +164,11 @@ const writeDevConfig = (directory: string, kind: DevConfigKind, contents: string
 
     ensureDevConfigIgnored(configPath, projectRoot);
 
-    writeFileSync(configPath, contents, "utf8");
+    // Owner-only, and created rather than reused: a `--remote-data` copy carries the session's proxy key, which another
+    // local user could otherwise read and spend on deployed rows. A leftover under this name (a recycled pid) is removed
+    // first, since `mode` applies only to a file the write creates.
+    rmSync(configPath, { force: true });
+    writeFileSync(configPath, contents, { encoding: "utf8", flag: "wx", mode: 0o600 });
 
     return { cleanup: createCleanup(configPath), configPath };
 };

@@ -125,6 +125,9 @@ const readOwnedServices = (manifest: Manifest | undefined): OwnedServices => {
 const ownedServiceBindings = (manifest: Manifest | undefined, scope: ReadonlyArray<string> = []): ReadonlySet<string> =>
     new Set(readOwnedServices(manifest)[[...scope, TOP_LEVEL_SCOPE].join(".")]);
 
+/** The service bindings Lunora wrote into {@link DEV_CONFIG}'s top level, which run locally beside the sidecar's worker. */
+const ownedDevConfigServiceBindings = (manifest: Manifest | undefined): ReadonlySet<string> => new Set(readOwnedServices(manifest)[DEV_CONFIG_SCOPE]);
+
 /**
  * Bring the top-level and every `env.<name>` `services[]` in line with
  * `declared`. Returns the step plus the ownership to record once the config is
@@ -228,4 +231,4 @@ const recordOwnedServices = (manifest: Manifest, owned: OwnedServices): void => 
 };
 
 export type { DevConfigServicesPlan, OwnedServices };
-export { ownedServiceBindings, planDevConfigServices, readOwnedServices, reconcileServices, recordOwnedServices };
+export { DEV_CONFIG, ownedDevConfigServiceBindings, ownedServiceBindings, planDevConfigServices, readOwnedServices, reconcileServices, recordOwnedServices };

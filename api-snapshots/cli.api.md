@@ -255,16 +255,14 @@ interface DevCommandOptions {
 
 ```ts
 interface DevCommandPlan {
+    awaitRemoteDataAck?: (deadlineMs: number) => Promise<boolean>;
     celldSession?: true;
     flavor: DevFlavor;
     frameworkHint?: string;
     ipv4LoopbackForced: boolean;
     nodeHost?: true;
     remote: RemotePlan;
-    remoteData?: {
-        environment: string;
-        origin: string;
-    };
+    remoteData?: Pick<RemoteDataSessionFacts, "environment" | "origin" | "writable">;
     runsCodegenWatch: boolean;
     serviceConfigCleanup?: () => void;
     sidecar?: SpawnDescriptor & {
@@ -1546,11 +1544,13 @@ interface RegistryPlanItem {
 
 ```ts
 interface RemoteDataSession {
+    ackUrl: string;
     close: () => Promise<void>;
     environment: string;
     origin: string;
     persistDirectory: string;
     vars: Record<string, string>;
+    waitForAck: (deadlineMs: number) => Promise<boolean>;
 }
 ```
 
@@ -1620,6 +1620,7 @@ interface StudioServerOptions {
         warnOnce?: (message: string) => void;
     };
     port: number;
+    remoteData?: StudioRemoteData;
     workerOrigin: string;
 }
 ```

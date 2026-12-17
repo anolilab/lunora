@@ -408,3 +408,226 @@ describe("remoteBindingsPlugin", () => {
         expect(calls).toBe(1);
     });
 });
+
+describe("remoteBindingsPlugin under lunora dev --remote-data", () => {
+    const PERSIST = "/proj/.lunora/remote-data/staging";
+    const VARS = { LUNORA_REMOTE_DATA_ENV: "staging", LUNORA_REMOTE_DATA_KEY: "k", LUNORA_REMOTE_DATA_PROXY: "http://127.0.0.1:4100/frame" };
+    const session = (worker: boolean): string =>
+        JSON.stringify({
+            environment: "staging",
+            origin: "https://app-staging.example.workers.dev",
+            writable: false,
+            ...(worker ? { worker: { ackUrl: "http://127.0.0.1:4100/ack", persistDirectory: PERSIST, vars: VARS } } : {}),
+        });
+
+    /** Session options: remote bindings left off by env and config, so only the session can turn them on. */
+    const sessionOptions = (
+        value: string,
+        materialize: PlanViteRemoteOptions["materialize"] = materializeWith("/work/wrangler.remote.jsonc"),
+        acknowledge: PlanViteRemoteOptions["acknowledge"] = async () => {},
+    ): PlanViteRemoteOptions => {
+        return { acknowledge, materialize, projectRoot: "/proj", readPreference: () => false, remoteDataSession: value, remoteEnv: undefined };
+    };
+
+    /** Run the `configureServer` hook, where the plugin confirms the wiring to `lunora dev`. */
+    const configureServer = async (plugin: Plugin): Promise<void> => {
+        const hook = plugin.configureServer;
+        const run = typeof hook === "function" ? hook : hook?.handler;
+
+        await run?.call({} as never, {} as never);
+    };
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("runs the worker on a temp config carrying the session vars, remote bindings on, the mirror persisted apart", () => {
+        expect.assertions(3);
+
+        let materialized: { remote: boolean; vars?: Readonly<Record<string, string>> } | undefined;
+        const options: { configPath?: string; persistState?: unknown } = {};
+        const plugin = remoteBindingsPlugin(
+            options,
+            sessionOptions(session(true), (input) => {
+                materialized = input;
+
+                return { cleanup: (): void => {}, configPath: "/work/wrangler.remote.jsonc", remoteBindings: [], withheld: [] };
+            }),
+        );
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        callConfig(plugin, "serve");
+
+        expect(materialized).toMatchObject({ remote: true, vars: VARS });
+        expect(options.configPath).toBe("/work/wrangler.remote.jsonc");
+        expect(options.persistState).toStrictEqual({ path: PERSIST });
+    });
+
+    it("confirms to lunora dev, once the worker is wired, that it follows the session", async () => {
+        expect.assertions(2);
+
+        const acknowledge = vi.fn<NonNullable<PlanViteRemoteOptions["acknowledge"]>>(async () => {});
+        const plugin = remoteBindingsPlugin({}, sessionOptions(session(true), undefined, acknowledge));
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        callConfig(plugin, "serve");
+        await configureServer(plugin);
+
+        expect(acknowledge).toHaveBeenCalledTimes(1);
+        expect(acknowledge.mock.calls[0]?.[0]).toMatchObject({ environment: "staging", worker: { persistDirectory: PERSIST } });
+    });
+
+    it("fails the dev server when lunora dev does not take the confirmation", async () => {
+        expect.assertions(1);
+
+        const plugin = remoteBindingsPlugin(
+            {},
+            sessionOptions(session(true), undefined, async () => {
+                throw new Error("session ended");
+            }),
+        );
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        callConfig(plugin, "serve");
+
+        await expect(configureServer(plugin)).rejects.toThrow(/session ended/u);
+    });
+
+    it("confirms nothing when another process runs the shards, or no session runs", async () => {
+        expect.assertions(1);
+
+        const acknowledge = vi.fn<NonNullable<PlanViteRemoteOptions["acknowledge"]>>(async () => {});
+        const sidecar = remoteBindingsPlugin({}, sessionOptions(session(false), undefined, acknowledge));
+        const none = remoteBindingsPlugin({}, { acknowledge, projectRoot: "/proj", readPreference: () => false, remoteDataSession: "", remoteEnv: undefined });
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        callConfig(sidecar, "serve");
+        callConfig(none, "serve");
+        await configureServer(sidecar);
+        await configureServer(none);
+
+        expect(acknowledge).not.toHaveBeenCalled();
+    });
+
+    it("says in the dev terminal where the shard rows come from", () => {
+        expect.assertions(1);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        callConfig(remoteBindingsPlugin({}, sessionOptions(session(true))), "serve");
+
+        expect(warn.mock.calls.flat().join("\n")).toMatch(/Data: LIVE from staging \(https:\/\/app-staging\.example\.workers\.dev\), read-only/u);
+    });
+
+    it.each([
+        ["the BYO path (cloudflare: false)", undefined, /cloudflare: false/u],
+        ["a user-supplied configPath", { configPath: "/user/wrangler.jsonc" }, /\/user\/wrangler\.jsonc/u],
+        ["remote bindings turned off", { remoteBindings: false }, /remoteBindings: false/u],
+    ])("refuses to start rather than serve local rows on %s", (_name, options, message) => {
+        expect.assertions(1);
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        expect(() => {
+            callConfig(remoteBindingsPlugin(options, sessionOptions(session(true))), "serve");
+        }).toThrow(message);
+    });
+
+    it("refuses to start when no temp config could be written", () => {
+        expect.assertions(1);
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        expect(() => {
+            callConfig(
+                remoteBindingsPlugin(
+                    {},
+                    sessionOptions(session(true), () => {
+                        return { cleanup: (): void => {}, reason: "wrangler.jsonc not found", remoteBindings: [], withheld: [] };
+                    }),
+                ),
+                "serve",
+            );
+        }).toThrow(/wrangler\.jsonc not found/u);
+    });
+
+    describe("on a config that declares the session's wrangler environment", () => {
+        const materializeStaging = (input: Parameters<NonNullable<PlanViteRemoteOptions["materialize"]>>[0]) => {
+            return {
+                cleanup: (): void => {},
+                configPath: "/work/wrangler.remote.jsonc",
+                ...(input.environment === undefined ? {} : { environment: input.environment }),
+                remoteBindings: [],
+                withheld: [],
+            };
+        };
+
+        afterEach(() => {
+            vi.unstubAllEnvs();
+        });
+
+        it("edits that environment's bindings and makes the Cloudflare plugin run it", () => {
+            expect.assertions(2);
+
+            let materialized: { environment?: string } | undefined;
+
+            vi.stubEnv("CLOUDFLARE_ENV", "");
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+            callConfig(
+                remoteBindingsPlugin(
+                    {},
+                    sessionOptions(session(true), (input) => {
+                        materialized = input;
+
+                        return materializeStaging(input);
+                    }),
+                ),
+                "serve",
+            );
+
+            expect(materialized?.environment).toBe("staging");
+            expect(process.env["CLOUDFLARE_ENV"]).toBe("staging");
+        });
+
+        it("refuses to start when CLOUDFLARE_ENV selects another environment", () => {
+            expect.assertions(1);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "production");
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            expect(() => {
+                callConfig(remoteBindingsPlugin({}, sessionOptions(session(true), materializeStaging)), "serve");
+            }).toThrow(/CLOUDFLARE_ENV selects "production", but the session's vars and remote bindings are on env\.staging/u);
+        });
+
+        it("takes back its own export when a vite.config reload hands the next pass to a fresh plugin", () => {
+            expect.assertions(2);
+
+            const topLevel = (): ReturnType<NonNullable<PlanViteRemoteOptions["materialize"]>> => {
+                return { cleanup: (): void => {}, configPath: "/work/wrangler.remote.jsonc", remoteBindings: [], withheld: [] };
+            };
+
+            vi.stubEnv("CLOUDFLARE_ENV", "");
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+            callConfig(remoteBindingsPlugin({}, sessionOptions(session(true), materializeStaging)), "serve");
+
+            // The reloaded config no longer declares env.staging: the session falls back to the top level.
+            expect(() => {
+                callConfig(remoteBindingsPlugin({}, sessionOptions(session(true), topLevel)), "serve");
+            }).not.toThrow();
+            expect(process.env["CLOUDFLARE_ENV"]).toBeUndefined();
+        });
+    });
+
+    it("leaves the worker alone when another process runs the shards (the framework-worker sidecar)", () => {
+        expect.assertions(2);
+
+        const options: { configPath?: string; persistState?: unknown } = {};
+
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        callConfig(remoteBindingsPlugin(options, sessionOptions(session(false))), "serve");
+
+        expect(options.configPath).toBeUndefined();
+        expect(options.persistState).toBeUndefined();
+    });
+});

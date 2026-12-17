@@ -90,6 +90,7 @@ export type {
     LogEventInput,
     ReadIssuesOptions,
     ReadRequestLogOptions,
+    RequestLogDataSource,
     RequestLogEntry,
     RequestLogResult,
     RequestLogRowValues,

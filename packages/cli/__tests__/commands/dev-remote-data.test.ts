@@ -2,12 +2,14 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { REMOTE_DATA_SESSION_ENV, writeDevServerState } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR } from "../../../../shared/remote-data-env";
 import daemonArguments from "../../src/commands/dev/daemon-arguments";
 import { devFlagConflict, execute, runDevCommand } from "../../src/commands/dev/handler";
 import type { DevOptions } from "../../src/commands/dev/index";
+import { runDevBackground, startBackground } from "../../src/commands/dev/lifecycle";
 import { planDevCommand, remoteDataRefusal } from "../../src/commands/dev/plan";
 import type { RemoteDataSession } from "../../src/commands/dev/remote-data";
 import { remoteDataPersistDirectory, startRemoteDataSession } from "../../src/commands/dev/remote-data";
@@ -220,6 +222,24 @@ describe("lunora dev --remote-data", () => {
             expect(lines.join("\n")).toMatch(/remote-data\[staging\] shard tenant-7: ADMIN_FORBIDDEN/u);
         });
 
+        it("takes the dev server's confirmation of the wiring only with the session key", async () => {
+            expect.assertions(4);
+
+            link(cwd, { env: "staging", workerUrl: DEPLOYED });
+            session = await startRemoteDataSession({ cwd, environment: "staging", logger: capture().logger });
+
+            const confirm = async (key: string): Promise<number> => {
+                const response = await fetch(session?.ackUrl ?? "", { headers: { authorization: `Bearer ${key}` }, method: "POST" });
+
+                return response.status;
+            };
+
+            await expect(confirm("guess")).resolves.toBe(403);
+            await expect(session.waitForAck(0)).resolves.toBe(false);
+            await expect(confirm(String(session.vars[REMOTE_DATA_KEY_VAR]))).resolves.toBe(204);
+            await expect(session.waitForAck(60_000)).resolves.toBe(true);
+        });
+
         it("starts from an empty mirror and deletes it when the session ends", async () => {
             expect.assertions(3);
 
@@ -369,13 +389,15 @@ describe("lunora dev --remote-data", () => {
     });
 
     describe("the plan", () => {
-        const fakeSession = (close: RemoteDataSession["close"] = async () => {}): RemoteDataSession => {
+        const fakeSession = (close: RemoteDataSession["close"] = async () => {}, acknowledged = true): RemoteDataSession => {
             return {
+                ackUrl: "http://127.0.0.1:1/ack",
                 close,
                 environment: "staging",
                 origin: DEPLOYED,
                 persistDirectory: join(cwd, ".lunora", "remote-data", "staging"),
                 vars: { [REMOTE_DATA_ENVIRONMENT_VAR]: "staging", [REMOTE_DATA_KEY_VAR]: "k", [REMOTE_DATA_PROXY_VAR]: "http://127.0.0.1:1/frame" },
+                waitForAck: async () => acknowledged,
             };
         };
 
@@ -403,7 +425,7 @@ describe("lunora dev --remote-data", () => {
                 join(cwd, ".lunora", "remote-data", "staging"),
             ]);
             expect(args).toContain("--config");
-            expect(plan.remoteData).toStrictEqual({ environment: "staging", origin: DEPLOYED });
+            expect(plan.remoteData).toStrictEqual({ environment: "staging", origin: DEPLOYED, writable: false });
 
             plan.remote.cleanup();
 
@@ -465,21 +487,487 @@ describe("lunora dev --remote-data", () => {
         });
 
         it.each([
-            [{ flavor: "vite" as const }, /inside Vite/u],
-            [{ flavor: "framework-worker" as const }, /framework's dev server/u],
+            [{ flavor: "vite" as const }, /@lunora\/rspack/u],
             [{ flavor: "wrangler" as const, target: "node" }, /--target node/u],
             [{ flavor: "wrangler" as const, worker: false }, /--no-worker/u],
+            [{ flavor: "framework-worker" as const, tunnel: { allowMail: [] } }, /--tunnel/u],
             [{ flavor: "wrangler" as const, tunnel: { allowMail: [] } }, /--tunnel/u],
-        ])("refuses what phase 1 cannot run: %o", ({ flavor, ...options }, message) => {
+        ])("refuses what it cannot run: %o", ({ flavor, ...options }, message) => {
             expect.assertions(1);
-            expect(remoteDataRefusal(options, flavor)).toMatch(message);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/rspack": "1.0.0" } }), "utf8");
+
+            expect(remoteDataRefusal(options, flavor, cwd)).toMatch(message);
         });
 
-        it("refuses a Vite project as a usage error, before anything starts", async () => {
+        it("runs where @lunora/vite or the framework-worker sidecar owns the shard worker", () => {
+            expect.assertions(3);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+
+            expect(remoteDataRefusal({}, "vite", cwd)).toBeUndefined();
+            // `--no-worker` names nothing to drop where the framework dev server owns the worker.
+            expect(remoteDataRefusal({ worker: false }, "vite", cwd)).toBeUndefined();
+            expect(remoteDataRefusal({}, "framework-worker", cwd)).toBeUndefined();
+        });
+
+        it("hands the Vite dev server the session: worker vars and the mirror directory, remote on, closed with dev", () => {
+            expect.assertions(4);
+
+            const close = vi.fn<RemoteDataSession["close"]>(async () => {});
+            const plan = planDevCommand({ cwd, flavor: "vite", logger: capture().logger, remoteDataSession: fakeSession(close) });
+            const handed = JSON.parse(plan.wrangler.env?.[REMOTE_DATA_SESSION_ENV] ?? "{}") as unknown;
+
+            expect(handed).toStrictEqual({
+                environment: "staging",
+                origin: DEPLOYED,
+                worker: { ackUrl: "http://127.0.0.1:1/ack", persistDirectory: join(cwd, ".lunora", "remote-data", "staging"), vars: fakeSession().vars },
+                writable: false,
+            });
+            expect(plan.remote.enabled).toBe(true);
+            expect(plan.remoteData).toStrictEqual({ environment: "staging", origin: DEPLOYED, writable: false });
+
+            plan.remote.cleanup();
+
+            expect(close).toHaveBeenCalledTimes(1);
+        });
+
+        it("waits for the confirmation only where the dev server wires the shard worker", () => {
+            expect.assertions(3);
+
+            const materializeDev = (): ReturnType<NonNullable<Parameters<typeof planDevCommand>[0]["materializeDev"]>> => {
+                return { cleanup: () => {}, configPath: join(cwd, "wrangler.tmp.jsonc"), remoteBindings: [], withheld: [] };
+            };
+            const planned = (flavor: "framework-worker" | "vite" | "wrangler") =>
+                planDevCommand({ cwd, flavor, logger: capture().logger, materializeDev, remoteDataSession: fakeSession() });
+
+            expect(planned("vite").awaitRemoteDataAck).toBeTypeOf("function");
+            expect(planned("wrangler").awaitRemoteDataAck).toBeUndefined();
+            expect(planned("framework-worker").awaitRemoteDataAck).toBeUndefined();
+        });
+
+        it("stops a Vite session whose dev server never confirms it wired the worker", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+
+            const { lines, logger } = capture();
+            const kill = vi.fn<(signal: NodeJS.Signals) => void>();
+            const result = await runDevCommand({
+                codegen: false,
+                cwd,
+                flavor: "vite",
+                logger,
+                remoteData: "staging",
+                startRemoteData: async () => fakeSession(undefined, false),
+                // Exits only once killed: a dev server that would have kept serving local rows.
+                startWorker: () => {
+                    let exit: (code: number) => void = () => {};
+
+                    return {
+                        exited: new Promise<number>((resolve) => {
+                            exit = resolve;
+                        }),
+                        kill: (signal) => {
+                            kill(signal);
+                            exit(0);
+                        },
+                    };
+                },
+            });
+
+            expect(result.code).toBe(EXIT_CODE.FAILURE);
+            expect(kill).toHaveBeenCalledWith("SIGTERM");
+            expect(lines.join("\n")).toMatch(/--remote-data staging: the dev server did not confirm .*lunora\(\)/u);
+        });
+
+        it("force-kills a dev server that ignores the SIGTERM sent when the confirmation never comes", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+            const kill = vi.fn<(signal: NodeJS.Signals) => void>();
+            let terminated: () => void = () => {};
+            const termed = new Promise<void>((resolve) => {
+                terminated = resolve;
+            });
+
+            try {
+                const run = runDevCommand({
+                    codegen: false,
+                    cwd,
+                    flavor: "vite",
+                    logger: capture().logger,
+                    remoteData: "staging",
+                    startRemoteData: async () => fakeSession(undefined, false),
+                    // Exits only on SIGKILL: a dev server stuck in its shutdown.
+                    startWorker: () => {
+                        let exit: (code: number) => void = () => {};
+
+                        return {
+                            exited: new Promise<number>((resolve) => {
+                                exit = resolve;
+                            }),
+                            kill: (signal) => {
+                                kill(signal);
+
+                                if (signal === "SIGTERM") {
+                                    terminated();
+                                } else {
+                                    exit(1);
+                                }
+                            },
+                        };
+                    },
+                });
+
+                await termed;
+                await vi.runOnlyPendingTimersAsync();
+
+                const result = await run;
+
+                expect(result.code).toBe(EXIT_CODE.FAILURE);
+                expect(kill.mock.calls.map(([signal]) => signal)).toStrictEqual(["SIGTERM", "SIGKILL"]);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("stops the dev server on a SIGTERM that arrives while it waits for the confirmation", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+
+            const close = vi.fn<RemoteDataSession["close"]>(async () => {});
+            const kill = vi.fn<(signal: NodeJS.Signals) => void>();
+            let waiting: () => void = () => {};
+            const inWait = new Promise<void>((resolve) => {
+                waiting = resolve;
+            });
+            let answer: (wired: boolean) => void = () => {};
+            const run = runDevCommand({
+                codegen: false,
+                cwd,
+                flavor: "vite",
+                logger: capture().logger,
+                remoteData: "staging",
+                startRemoteData: async () => {
+                    return {
+                        ...fakeSession(close),
+                        waitForAck: async () => {
+                            waiting();
+
+                            return await new Promise<boolean>((resolve) => {
+                                answer = resolve;
+                            });
+                        },
+                    };
+                },
+                startWorker: () => {
+                    let exit: (code: number) => void = () => {};
+
+                    return {
+                        exited: new Promise<number>((resolve) => {
+                            exit = resolve;
+                        }),
+                        kill: (signal) => {
+                            kill(signal);
+                            exit(0);
+                        },
+                    };
+                },
+            });
+
+            await inWait;
+            process.emit("SIGTERM");
+
+            const killedBySignal = kill.mock.calls.length;
+
+            // Ends a run the signal did not reach, so a regression fails the assertions rather than hanging.
+            answer(false);
+
+            const result = await run;
+
+            expect(killedBySignal).toBe(1);
+            expect(result.code).toBe(0);
+            expect(close).toHaveBeenCalledTimes(1);
+        });
+
+        it("runs a Vite session once its dev server confirms the wiring", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+
+            const result = await runDevCommand({
+                codegen: false,
+                cwd,
+                flavor: "vite",
+                logger: capture().logger,
+                remoteData: "staging",
+                startRemoteData: async () => fakeSession(),
+                startWorker: () => {
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            expect(result.code).toBe(0);
+        });
+
+        it("runs the framework-worker sidecar on a temp copy of wrangler.dev.jsonc, the mirror persisted apart", () => {
+            expect.assertions(4);
+
+            let materialized: { remote: boolean; resourcesFrom?: string; vars?: Readonly<Record<string, string>>; wranglerPath?: string } | undefined;
+            const plan = planDevCommand({
+                cwd,
+                flavor: "framework-worker",
+                logger: capture().logger,
+                materializeDev: (options) => {
+                    materialized = options;
+
+                    return { cleanup: () => {}, configPath: join(cwd, "wrangler.sidecar-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                },
+                remoteDataSession: fakeSession(),
+            });
+            const args = plan.sidecar?.args ?? [];
+
+            expect(materialized).toMatchObject({
+                remote: true,
+                resourcesFrom: join(cwd, "wrangler.jsonc"),
+                vars: fakeSession().vars,
+                wranglerPath: join(cwd, "wrangler.dev.jsonc"),
+            });
+            expect(args[args.indexOf("--config") + 1]).toBe(join(cwd, "wrangler.sidecar-tmp.jsonc"));
+            expect(args[args.indexOf("--persist-to") + 1]).toBe(join(cwd, ".lunora", "remote-data", "staging"));
+            // The framework dev server shows the banner; the sidecar, not it, runs the shards.
+            expect(JSON.parse(plan.wrangler.env?.[REMOTE_DATA_SESSION_ENV] ?? "{}")).not.toHaveProperty("worker");
+        });
+
+        it("refuses to run the framework-worker sidecar on an undeclared environment while CLOUDFLARE_ENV names another", () => {
+            expect.assertions(2);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "production");
+
+            const cleanup = vi.fn<() => void>();
+
+            expect(() =>
+                planDevCommand({
+                    cwd,
+                    flavor: "framework-worker",
+                    logger: capture().logger,
+                    materializeDev: () => {
+                        return { cleanup, configPath: join(cwd, "wrangler.sidecar-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                    },
+                    remoteDataSession: fakeSession(),
+                }),
+            ).toThrow(/CLOUDFLARE_ENV=production/u);
+            expect(cleanup).toHaveBeenCalledTimes(1);
+        });
+
+        it("runs the framework-worker sidecar in the environment whose bindings its config copy edited", () => {
+            expect.assertions(2);
+
+            let materialized: { environment?: string } | undefined;
+            const plan = planDevCommand({
+                cwd,
+                flavor: "framework-worker",
+                logger: capture().logger,
+                materializeDev: (options) => {
+                    materialized = options;
+
+                    return { cleanup: () => {}, configPath: join(cwd, "wrangler.sidecar-tmp.jsonc"), environment: "staging", remoteBindings: [], withheld: [] };
+                },
+                remoteDataSession: fakeSession(),
+            });
+            const args = plan.sidecar?.args ?? [];
+
+            expect(materialized?.environment).toBe("staging");
+            expect(args.slice(args.indexOf("--env"), args.indexOf("--env") + 2)).toStrictEqual(["--env", "staging"]);
+        });
+
+        it("leaves no service config copy behind when the sidecar cannot be pointed at the deployed shards", () => {
+            expect.assertions(2);
+
+            const cleanup = vi.fn<() => void>();
+            const materializeServiceConfigs = vi.fn<NonNullable<Parameters<typeof planDevCommand>[0]["materializeServiceConfigs"]>>(() => {
+                return { cleanup, configPaths: [join(cwd, "svc", ".wrangler.lunora-service.1.1.jsonc")], withheld: [] };
+            });
+
+            expect(() =>
+                planDevCommand({
+                    cwd,
+                    flavor: "framework-worker",
+                    logger: capture().logger,
+                    materializeDev: () => {
+                        return { cleanup: () => {}, reason: "wrangler.dev.jsonc not found", remoteBindings: [], withheld: [] };
+                    },
+                    materializeServiceConfigs,
+                    remoteDataSession: fakeSession(),
+                }),
+            ).toThrow(/wrangler\.dev\.jsonc not found/u);
+            expect(cleanup).toHaveBeenCalledTimes(materializeServiceConfigs.mock.calls.length);
+        });
+
+        it("removes the sidecar's config copy when the service configs cannot be planned", () => {
+            expect.assertions(2);
+
+            const cleanup = vi.fn<() => void>();
+
+            expect(() =>
+                planDevCommand({
+                    cwd,
+                    flavor: "framework-worker",
+                    logger: capture().logger,
+                    materializeDev: () => {
+                        return { cleanup, configPath: join(cwd, "wrangler.sidecar-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                    },
+                    materializeServiceConfigs: () => {
+                        throw new Error("service config unreadable");
+                    },
+                    remoteDataSession: fakeSession(),
+                }),
+            ).toThrow(/service config unreadable/u);
+            expect(cleanup).toHaveBeenCalledTimes(1);
+        });
+
+        it("names the sidecar's deployed bindings, and that an action can write them, in the terminal", async () => {
+            expect.assertions(3);
+
+            const { lines, logger } = capture();
+            const result = await runDevCommand({
+                codegen: false,
+                cwd,
+                flavor: "framework-worker",
+                logger,
+                materializeDev: () => {
+                    return {
+                        cleanup: () => {},
+                        configPath: join(cwd, "wrangler.sidecar-tmp.jsonc"),
+                        remoteBindings: [{ binding: "DB", kind: "D1", path: [0], section: "d1_databases" }],
+                        withheld: [],
+                    };
+                },
+                remoteData: "staging",
+                startRemoteData: async () => fakeSession(),
+                startWorker: () => {
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            expect(result.plan.remote.bindings).toStrictEqual(["DB (D1)"]);
+            expect(lines).toContain("  ➜  Remote:     DB (D1) → deployed worker");
+            expect(lines.join("\n")).toMatch(/an action that writes one directly is not refused/u);
+        });
+
+        it("refuses to plan a sidecar it cannot point at the deployed shards", () => {
+            expect.assertions(1);
+
+            expect(() =>
+                planDevCommand({
+                    cwd,
+                    flavor: "framework-worker",
+                    logger: capture().logger,
+                    materializeDev: () => {
+                        return { cleanup: () => {}, reason: "wrangler.dev.jsonc not found", remoteBindings: [], withheld: [] };
+                    },
+                    remoteDataSession: fakeSession(),
+                }),
+            ).toThrow(/wrangler\.dev\.jsonc not found/u);
+        });
+
+        it("tells the studio server about the session", async () => {
+            expect.assertions(1);
+
+            const startStudio = vi.fn<NonNullable<Parameters<typeof runDevCommand>[0]["startStudio"]>>(async () => {
+                return { close: async () => {}, url: "http://127.0.0.1:5174" };
+            });
+
+            await runDevCommand({
+                codegen: false,
+                cwd,
+                findFreePort: async () => 8787,
+                flavor: "wrangler",
+                logger: capture().logger,
+                materializeDev: () => {
+                    return { cleanup: () => {}, configPath: join(cwd, "wrangler.dev-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                },
+                remoteData: "staging",
+                startRemoteData: async () => fakeSession(),
+                startStudio,
+                startWorker: () => {
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            expect(startStudio).toHaveBeenCalledWith(expect.objectContaining({ remoteData: { environment: "staging", writable: false } }));
+        });
+
+        it("starts a Vite project's background session through the daemon, which keeps the proxy alive", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+
+            let command: string | undefined;
+
+            await startBackground({
+                cwd,
+                jsonLogs: false,
+                logger: capture().logger,
+                options: { remoteData: "staging" } as DevOptions,
+                remote: true,
+                run: (options) => {
+                    command = options.command.command;
+
+                    return Promise.resolve({ code: 0 });
+                },
+            });
+
+            expect(command).toBe(process.execPath);
+        });
+
+        it("waits on a Vite background session's daemon record, whose guessed URL answers before lunora() confirms the wiring", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+
+            let background: Parameters<NonNullable<Parameters<typeof startBackground>[0]["run"]>>[0] | undefined;
+
+            await startBackground({
+                cwd,
+                jsonLogs: false,
+                logger: capture().logger,
+                options: { remoteData: "staging" } as DevOptions,
+                remote: true,
+                run: (options) => {
+                    background = options;
+
+                    return Promise.resolve({ code: 0 });
+                },
+            });
+
+            const result = await runDevBackground({
+                ...(background as NonNullable<typeof background>),
+                pollIntervalMs: 1,
+                probe: async () => true,
+                readyTimeoutMs: 2000,
+                spawnDetached: () => {
+                    // The daemon's placeholder, which only the dev-state plugin of a wired Vite server replaces.
+                    writeDevServerState(cwd, { launcherPid: process.pid, mode: "cli", pid: process.ppid, provisional: true, url: "http://localhost:5173" });
+
+                    // It stops the server once the confirmation deadline passes.
+                    return { exited: Promise.resolve(1), pid: process.ppid };
+                },
+            });
+
+            expect(background?.requireServerRecord).toBe(true);
+            expect(result.code).toBe(1);
+        });
+
+        it("refuses an Rsbuild project as a usage error, before anything starts", async () => {
             expect.assertions(1);
 
             vi.stubEnv("LUNORA_AGENT_MODE", "0");
-            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/rspack": "1.0.0" } }), "utf8");
 
             const outcome = await runExecute<DevOptions & { format: string }>(execute, {
                 commandName: "dev",

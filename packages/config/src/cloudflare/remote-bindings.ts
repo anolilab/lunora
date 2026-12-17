@@ -26,12 +26,18 @@
  * user's checked-in `wrangler.jsonc`. It returns a `cleanup` disposer so the caller
  * can remove the file when dev exits.
  */
+import { existsSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
+
+import { parse as parseJsonc } from "jsonc-parser";
+
 import { applyModify } from "../jsonc-edit";
 import { hasCloudflareCredentials } from "./credentials";
 import type { WithheldBinding } from "./dev-config";
 import { noopCleanup, withheldBindings, writeDevConfig } from "./dev-config";
 import { readManifest } from "./lunora-manifest";
-import { ownedServiceBindings } from "./reconcile-services";
+import { mirrorResourceBindings, readOwnedDevResources } from "./reconcile-dev-resources";
+import { DEV_CONFIG, ownedDevConfigServiceBindings, ownedServiceBindings } from "./reconcile-services";
 import { findWranglerFile, readWranglerJsonc } from "./wrangler-path";
 
 /**
@@ -216,8 +222,17 @@ interface MaterializeDevOptions {
     projectRoot: string;
     /** Proxy the eligible bindings to the deployed resources (`--remote` / `LUNORA_REMOTE`). Off, only the logged-out `ai` withholding applies. */
     remote: boolean;
+
+    /**
+     * The deployment config whose D1 / KV / R2 bindings, in the selected environment, the copy runs with in place of
+     * the ones reconcile mirrored from its top level (the framework-worker sidecar's): those may be another
+     * deployment's resources. Throws when a hand-written binding of the copy names another resource.
+     */
+    resourcesFrom?: string;
     /** Worker `vars` the session adds (`lunora dev --remote-data`); set, a temp config is always written to carry them. */
     vars?: Readonly<Record<string, string>>;
+    /** The config to copy, when the worker runs another file than `projectRoot`'s `wrangler.jsonc` (the framework-worker sidecar's). */
+    wranglerPath?: string;
 }
 
 interface MaterializeDevResult {
@@ -284,6 +299,60 @@ const selectEnvironment = (
 };
 
 /**
+ * The copy's `text` and the parse of its `scope` with the D1 / KV / R2 sections taken from the selected scope of the
+ * deployment config at `path`, or `undefined` when they already match. Refuses a hand-written entry that names another
+ * resource than the deployment's binding of that name: remoted, it would reach a resource the deployed worker does not use.
+ */
+const deploymentResources = (
+    path: string,
+    options: Pick<MaterializeDevOptions, "environment" | "projectRoot">,
+    text: string,
+    parsed: RemoteWranglerShape,
+    scope: ReadonlyArray<string>,
+): { parsed: RemoteWranglerShape; text: string } | undefined => {
+    const source = existsSync(path)
+        ? readWranglerJsonc<RemoteWranglerShape & { env?: Record<string, RemoteWranglerShape | null | undefined> }>(path).parsed
+        : undefined;
+
+    if (source === undefined) {
+        throw new Error(`${path} could not be read for the D1 / KV / R2 bindings the dev session's actions use`);
+    }
+
+    const selected = selectEnvironment(source, options.environment);
+    // The recorded ownership covers the copy's top level only; every entry of an env block of it is hand-written.
+    const owned = scope.length === 0 ? readOwnedDevResources(readManifest(options.projectRoot)) : {};
+    const merged = mirrorResourceBindings(text, parsed, selected.parsed, owned, scope);
+
+    if (merged.conflicts.length > 0) {
+        throw new Error(
+            `the dev config binds ${merged.conflicts.join(", ")} by hand to another resource than ${selected.environment === undefined ? "the top level" : `env.${selected.environment}`} of ${basename(path)}, so the session would reach a resource the deployed worker does not use; make the entry match or remove it`,
+        );
+    }
+
+    if (merged.text === text) {
+        return undefined;
+    }
+
+    const root = parseJsonc(merged.text, [], { allowTrailingComma: true }) as RemoteWranglerShape & { env?: Record<string, RemoteWranglerShape> };
+
+    return { parsed: selectEnvironment(root, scope.length === 0 ? undefined : options.environment).parsed, text: merged.text };
+};
+
+/**
+ * The service bindings Lunora wrote into `scope` of the config at `wranglerPath`. The sidecar's config records its
+ * ownership apart from `wrangler.jsonc`'s, and only for its top level: an env block of it is hand-written.
+ */
+const localServiceBindings = (wranglerPath: string, projectRoot: string, scope: ReadonlyArray<string>): ReadonlySet<string> => {
+    const manifest = readManifest(projectRoot);
+
+    if (resolve(wranglerPath) !== resolve(projectRoot, DEV_CONFIG)) {
+        return ownedServiceBindings(manifest, scope);
+    }
+
+    return scope.length === 0 ? ownedDevConfigServiceBindings(manifest) : new Set();
+};
+
+/**
  * Write the temp wrangler config a dev session runs with: the user's file with any
  * eligible bindings flipped to `"remote": true` (when `remote` is set), and the
  * `ai` binding removed when the session has no Cloudflare login. See `dev-config.ts`
@@ -298,10 +367,10 @@ const materializeDevWranglerConfig = (options: MaterializeDevOptions): Materiali
     const unchanged = (reason?: string): MaterializeDevResult => {
         return { cleanup: noopCleanup, reason, remoteBindings: [], withheld: [] };
     };
-    const wranglerPath = findWranglerFile(options.projectRoot);
+    const wranglerPath = options.wranglerPath ?? findWranglerFile(options.projectRoot);
 
-    if (!wranglerPath) {
-        return unchanged("wrangler.jsonc not found");
+    if (wranglerPath === undefined || !existsSync(wranglerPath)) {
+        return unchanged(`${wranglerPath ?? "wrangler.jsonc"} not found`);
     }
 
     const { parsed: root, text } = readWranglerJsonc<RemoteWranglerShape & { env?: Record<string, RemoteWranglerShape | null | undefined> }>(wranglerPath);
@@ -311,21 +380,25 @@ const materializeDevWranglerConfig = (options: MaterializeDevOptions): Materiali
     }
 
     const { environment, parsed, scope } = selectEnvironment(root, options.environment);
+    // An env block of the copy is checked too: remoted as written, a mismatched entry would read another deployment's data.
+    const resources = options.resourcesFrom === undefined ? undefined : deploymentResources(options.resourcesFrom, options, text, parsed, scope);
 
     // A Lunora-owned service binding (plan 457) runs locally beside the app in the
     // same dev session, so remoting it would call the deployed Worker instead.
-    const localServices = ownedServiceBindings(readManifest(options.projectRoot), scope);
-    const plans = options.remote ? planRemoteBindings(parsed).filter((plan) => plan.section !== "services" || !localServices.has(plan.binding)) : [];
+    const localServices = localServiceBindings(wranglerPath, options.projectRoot, scope);
+    const plans = options.remote
+        ? planRemoteBindings(resources?.parsed ?? parsed).filter((plan) => plan.section !== "services" || !localServices.has(plan.binding))
+        : [];
     const withheld = withheldBindings(parsed, options.hasCredentials ?? (() => hasCloudflareCredentials({ projectRoot: options.projectRoot })));
     const remoteBindings = withheld.some(({ kind }) => kind === "ai") ? plans.filter((plan) => plan.section !== "ai") : plans;
 
     const variables = Object.entries(options.vars ?? {});
 
-    if (remoteBindings.length === 0 && withheld.length === 0 && variables.length === 0) {
+    if (remoteBindings.length === 0 && withheld.length === 0 && variables.length === 0 && resources === undefined) {
         return { ...unchanged(options.remote ? "no remote-eligible bindings to proxy" : undefined), ...(environment === undefined ? {} : { environment }) };
     }
 
-    let contents = text;
+    let contents = resources?.text ?? text;
 
     for (const { kind } of withheld) {
         contents = applyModify(contents, [...scope, kind], undefined);
@@ -339,7 +412,8 @@ const materializeDevWranglerConfig = (options: MaterializeDevOptions): Materiali
         contents = applyModify(contents, [...scope, "vars", key], value);
     }
 
-    const written = writeDevConfig(options.projectRoot, "dev", contents, options.projectRoot);
+    // Beside the copied file: wrangler resolves the config's relative `main`/`assets` paths against its directory.
+    const written = writeDevConfig(dirname(wranglerPath), "dev", contents, options.projectRoot);
 
     return { cleanup: written.cleanup, configPath: written.configPath, environment, remoteBindings, withheld };
 };

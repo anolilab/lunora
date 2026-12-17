@@ -343,6 +343,34 @@ describe("studioPlugin", () => {
         expect((end.mock.calls[0] as [string])[0]).not.toContain(PROJECT_ROOT_TOKEN);
     });
 
+    it("tells the studio about a lunora dev --remote-data session, and nothing without one", async () => {
+        expect.assertions(2);
+
+        vi.stubEnv(
+            "LUNORA_REMOTE_DATA_SESSION",
+            JSON.stringify({ environment: "staging", origin: "https://app-staging.example.workers.dev", writable: false }),
+        );
+
+        try {
+            const live = makeResponse();
+
+            installMiddleware("localhost")({ url: STUDIO_PATH }, live.response, vi.fn<() => void>());
+            await live.ended;
+
+            // eslint-disable-next-line no-secrets/no-secrets -- the injected session global, not a credential
+            expect((live.end.mock.calls[0] as [string])[0]).toContain('window.__LUNORA_REMOTE_DATA__={"environment":"staging","writable":false};');
+        } finally {
+            vi.unstubAllEnvs();
+        }
+
+        const local = makeResponse();
+
+        installMiddleware("localhost")({ url: STUDIO_PATH }, local.response, vi.fn<() => void>());
+        await local.ended;
+
+        expect((local.end.mock.calls[0] as [string])[0]).not.toContain("__LUNORA_REMOTE_DATA__");
+    });
+
     it("serves the token-bearing document with no-store and no ETag", async () => {
         expect.assertions(3);
 

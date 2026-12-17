@@ -17,6 +17,7 @@ import type {
     LogEventInput,
     MetricHistoryOptions,
     QueryStatEntry,
+    RequestLogDataSource,
     RequestLogRowValues,
     RequestLogWriteOptions,
     SpanCollection,
@@ -1232,6 +1233,8 @@ interface RequestScope {
  */
 interface QueryAttribution {
     cacheHit?: boolean;
+    /** The deployed rows a `--remote-data` dispatch ran against, fixed when it passed the gate. */
+    dataSource?: RequestLogDataSource;
     readTables?: Set<string>;
 }
 
@@ -8652,12 +8655,16 @@ abstract class ShardDO {
         // and only once it has caught up far enough to answer them. A
         // `--remote-data` follower is asked by the local runtime like an owner,
         // so it classifies the call itself.
-        if (this.remoteData !== undefined) {
-            const refusal = await this.remoteDataRefusal(this.remoteData, payload.functionPath);
+        let dataSource: RequestLogDataSource | undefined;
 
-            if (refusal !== undefined) {
-                return refusal;
+        if (this.remoteData !== undefined) {
+            const gate = await this.remoteDataGate(this.remoteData, payload.functionPath);
+
+            if (gate instanceof Response) {
+                return gate;
             }
+
+            dataSource = gate;
         } else if (this.replica !== undefined) {
             const refusal = await gateReplicaDispatch(this.replica, request, payload.functionPath);
 
@@ -8679,6 +8686,8 @@ abstract class ShardDO {
             request,
             payload.functionPath,
         );
+
+        dispatchAttribution.dataSource = dataSource;
 
         this.recordSchedulerLag(request, payload.functionPath, dispatchStartedAt);
 
@@ -11191,9 +11200,9 @@ abstract class ShardDO {
     /**
      * The `--remote-data` gate (plan 798): a write is refused, and a read of rows first brings the mirror up to the
      * deployed shard. Actions run after the same catch-up: a mutation they compose is refused by `runInTransaction`.
-     * @returns the refusal, or `undefined` when the dispatch may run
+     * @returns the refusal, or the data source the request log files the dispatch under
      */
-    private async remoteDataRefusal(link: RemoteDataLink, functionPath: string): Promise<Response | undefined> {
+    private async remoteDataGate(link: RemoteDataLink, functionPath: string): Promise<RequestLogDataSource | Response> {
         const verdict = remoteDataVerdict(functionPath, this.functionKind(functionPath));
 
         if (verdict === "refuse") {
@@ -11215,7 +11224,9 @@ abstract class ShardDO {
             }
         }
 
-        return undefined;
+        // Taken here, before the handler awaits anything: a follow another dispatch drives meanwhile moves the mirror on,
+        // and the entry should name the position this dispatch started from. An action's own queries follow again.
+        return { changelogSeq: link.replica.appliedSeq(), environment: link.environment };
     }
 
     /**
@@ -13370,6 +13381,7 @@ abstract class ShardDO {
         // (unless `captureRaw` in dev), so the two stay byte-consistent.
         const entry: AppendRequestLogEntry = {
             cacheHit: attribution.cacheHit,
+            dataSource: attribution.dataSource,
             durationMs,
             errorMessage,
             functionPath,

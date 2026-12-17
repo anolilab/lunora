@@ -546,8 +546,9 @@ refused with [`REMOTE_DATA_READ_ONLY`](/docs/errors#remote_data_read_only), and 
 is a `defineWebSocket` route, whose frames run mutations. Queries and actions run.
 `--remote-data` implies `--remote`, so `.global()` tables and the other
 bindings are the deployed ones too: those of `env.<env>` when `wrangler.jsonc`
-declares it (the worker then runs as `wrangler dev --env <env>`), the top-level
-ones otherwise. And **an action that writes one of those
+declares it (the worker then runs as `wrangler dev --env <env>`, or under Vite
+with `CLOUDFLARE_ENV=<env>`, and a `CLOUDFLARE_ENV` naming another environment
+refuses the start), the top-level ones otherwise. And **an action that writes one of those
 directly is not refused**; the banner says so.
 
 The environment is resolved the way [`lunora pull --from`](#lunora-pull) resolves
@@ -566,14 +567,35 @@ You can always tell which data you are looking at. The banner reads
 `Data: LIVE from staging (https://…), read-only`, each copy and each pull that
 brought changes prints a `remote-data[staging]` line, every read prints the
 changelog position it was answered at, and the deployed audit log records each
-copy (`remoteDataBootstrap`) under the token's name.
+copy (`remoteDataBootstrap`) under the token's name. Studio shows a
+"LIVE from staging, read-only" banner on every page, and each entry in its
+request log carries the environment and the changelog position the dispatch read
+at (`staging @41`); the same `dataSource` field rides the request event
+`LUNORA_REQUEST_LOG_EMIT` streams.
 
 The copy lives in `.lunora/remote-data/<env>`, apart from your local data, and is
 deleted when the session starts and when it ends. `lunora dev --local` and your
-local rows are untouched. It runs where `lunora dev` spawns `wrangler dev` itself:
-not in a project whose worker runs inside Vite or a framework's dev server, not
-with `--target node`, `--no-worker` or `--tunnel` (which would publish the
-deployed rows), and not for an app that configures delivery authorization.
+local rows are untouched.
+
+It runs on every flavor where `lunora dev` owns the shard worker's config. In a
+plain wrangler project that is `wrangler dev` itself. In a Vite project
+(`@lunora/vite`) `lunora dev` hands the session to the dev server it spawns in
+the `LUNORA_REMOTE_DATA_SESSION` variable, and the plugin runs the worker on a
+temp config carrying it, with `persistState` pointed at the copy; a
+`vite.config` that sets `cloudflare.configPath` or `cloudflare: false` stops the
+dev server with the reason instead of serving local rows. The plugin then
+confirms the wiring to `lunora dev`, which stops the session when that
+confirmation does not arrive within 60 seconds (a `vite.config` that never
+calls `lunora()`, say). In SvelteKit and Nuxt
+the `wrangler dev` sidecar that owns the shards runs on a temp copy of
+`wrangler.dev.jsonc`. With `--background` the session runs in the `lunora dev`
+daemon, which keeps the proxy alive. Plain `vite dev` without `lunora dev`
+never follows a deployed environment.
+
+It is refused with `--target node` and other targets with their own dev server,
+in an Rsbuild project (`@lunora/rspack`), with `--no-worker` on a wrangler
+project, with `--tunnel` (which would publish the deployed rows), and for an app
+that configures delivery authorization.
 
 A binding with no local mode (`ai`), in the app or in a `lunora.config`
 service, makes `wrangler dev` open a remote proxy session, and in a shell with

@@ -46,6 +46,7 @@ interface AiRunBinding {
 ```ts
 interface AppendRequestLogEntry {
     cacheHit?: boolean;
+    dataSource?: RequestLogDataSource;
     deploymentId?: string;
     durationMs: number;
     errorMessage?: string;
@@ -703,11 +704,21 @@ interface RecordFunctionMetricInput {
 }
 ```
 
+### `RequestLogDataSource` (interface)
+
+```ts
+interface RequestLogDataSource {
+    changelogSeq: number;
+    environment: string;
+}
+```
+
 ### `RequestLogEntry` (interface)
 
 ```ts
 interface RequestLogEntry {
     cacheHit?: boolean;
+    dataSource?: RequestLogDataSource;
     deploymentId?: string;
     durationMs: number;
     errorMessage?: string;
