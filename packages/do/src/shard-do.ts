@@ -17544,6 +17544,14 @@ abstract class ShardDO {
         // would push stale mirror rows as a good result over the refusal its subscriber was sent. The global shapes
         // are polled apart from this, so they keep going.
         if (this.remoteData !== undefined && this.remoteDataFollowFailing) {
+            // This tick already moved the poll cursor past these changes, so no later tick names them again: a cached
+            // read of a moved table has to go now, or it is served stale after the follow recovers.
+            if (poll.visible) {
+                for (const table of poll.tables ?? this.polledGlobalTables()) {
+                    this.reactiveCache?.invalidateTable(table);
+                }
+            }
+
             return;
         }
 

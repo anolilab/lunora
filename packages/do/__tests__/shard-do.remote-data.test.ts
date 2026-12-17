@@ -571,13 +571,19 @@ describe("shardDO --remote-data", () => {
         expect(refused).toStrictEqual(["shape_1"]);
     });
 
-    it("re-runs no live query off the global poll while the follow is failing", async () => {
-        expect.assertions(1);
+    it("re-runs no live query off the global poll while the follow is failing, and drops the moved tables' cached reads", async () => {
+        expect.assertions(2);
 
         const shard = mirror("tenant-7");
         const refresh = vi.fn<() => Promise<void>>(async () => {});
+        const invalidateTable = vi.fn<(table: string) => void>();
 
-        Object.assign(shard, { polledGlobalTables: () => new Set(["rates"]), remoteDataFollowFailing: true, startSubscriptionRefresh: refresh });
+        Object.assign(shard, {
+            polledGlobalTables: () => new Set(["rates"]),
+            reactiveCache: { invalidateTable },
+            remoteDataFollowFailing: true,
+            startSubscriptionRefresh: refresh,
+        });
 
         await (shard as unknown as { refreshFromGlobalPoll: (poll: unknown) => Promise<void> }).refreshFromGlobalPoll({
             tables: new Set(["rates"]),
@@ -585,6 +591,7 @@ describe("shardDO --remote-data", () => {
         });
 
         expect(refresh).not.toHaveBeenCalled();
+        expect(invalidateTable.mock.calls).toStrictEqual([["rates"]]);
     });
 
     it("catches up before serving a regional replica, and refuses it when the follow fails", async () => {
