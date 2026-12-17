@@ -49,11 +49,23 @@ const suppliesPlainValue = (name: string, value: unknown, credentials: ReadonlyS
 };
 
 /**
+ * Whether a generated copy records another environment than the one asked for. The Vite plugin writes `definedEnvironments` and, for a named
+ * environment, `targetEnvironment`; a copy without that record is taken to be the right one. Without `--env` wrangler reads `CLOUDFLARE_ENV`.
+ */
+const isForAnotherEnvironment = (copy: string, environment: string | undefined): boolean => {
+    const { parsed } = readWranglerJsonc<{ definedEnvironments?: unknown; targetEnvironment?: unknown }>(copy);
+    const requested = environment ?? (process.env["CLOUDFLARE_ENV"] === "" ? undefined : process.env["CLOUDFLARE_ENV"]);
+
+    return Array.isArray(parsed?.definedEnvironments) && (parsed.targetEnvironment ?? undefined) !== requested;
+};
+
+/**
  * The config wrangler deploys. A framework build leaves a redirect at `.wrangler/deploy/config.json` to the generated config it wrote,
  * and wrangler follows it, so the source config is not what a deploy ships: a `vars` entry added to the source after the build is not
- * in the Worker. With no readable redirect, the source is what it deploys.
+ * in the Worker. With no readable redirect, the source is what it deploys. A copy built for another environment is stale, since wrangler
+ * refuses to deploy it: the build still to come writes a new one from the source.
  */
-const deployedWranglerPath = (projectRoot: string, wranglerPath: string): { path: string; resolved: boolean } => {
+const deployedWranglerPath = (projectRoot: string, wranglerPath: string, environment: string | undefined): { path: string; resolved: boolean } => {
     try {
         const redirect = join(projectRoot, ".wrangler", "deploy", "config.json");
         const { configPath } = readWranglerJsonc<{ configPath?: unknown }>(redirect).parsed ?? {};
@@ -61,7 +73,7 @@ const deployedWranglerPath = (projectRoot: string, wranglerPath: string): { path
         if (typeof configPath === "string") {
             const copy = resolve(projectRoot, ".wrangler", "deploy", configPath);
 
-            if (existsSync(copy)) {
+            if (existsSync(copy) && !isForAnotherEnvironment(copy, environment)) {
                 return { path: copy, resolved: true };
             }
         }
@@ -72,26 +84,39 @@ const deployedWranglerPath = (projectRoot: string, wranglerPath: string): { path
     return { path: wranglerPath, resolved: false };
 };
 
-/** What the active wrangler scope declares: the `secrets.required` names (non-empty strings only) and the names of its `vars`. */
-const readWranglerScope = (projectRoot: string, environment: string | undefined, credentials: ReadonlySet<string>): { required: string[]; vars: string[] } => {
+/** The active scope of the config wrangler deploys; empty when there is none, or it cannot be read. */
+const readDeployedScope = (projectRoot: string, environment: string | undefined): ReturnType<typeof activeScope> => {
     const wranglerPath = findWranglerFile(projectRoot);
 
     if (wranglerPath === undefined) {
-        return { required: [], vars: [] };
+        return {};
     }
 
-    const deployed = deployedWranglerPath(projectRoot, wranglerPath);
+    const deployed = deployedWranglerPath(projectRoot, wranglerPath, environment);
     let parsed: ReturnType<typeof readWranglerJsonc<LocalWorkerEnvOptions["config"]>>["parsed"];
 
     try {
         ({ parsed } = readWranglerJsonc<LocalWorkerEnvOptions["config"]>(deployed.path));
     } catch {
         // A config that cannot be read is the validator's to report; the gate falls back to the package-derived keys.
-        return { required: [], vars: [] };
+        return {};
     }
 
     // A generated copy is already resolved for the one environment it was built for: its top level is that environment's scope.
-    const scope = activeScope(parsed, deployed.resolved ? undefined : environment);
+    return activeScope(parsed, deployed.resolved ? undefined : environment);
+};
+
+/** The names of the active scope's `send_email` bindings. */
+const readSendEmailBindings = (projectRoot: string, environment: string | undefined): ReadonlySet<string> => {
+    const { send_email: entries } = readDeployedScope(projectRoot, environment);
+    const names = Array.isArray(entries) ? entries.map((entry: { name?: unknown } | null) => entry?.name) : [];
+
+    return new Set(names.filter((name): name is string => typeof name === "string" && name !== ""));
+};
+
+/** What the active wrangler scope declares: the `secrets.required` names (non-empty strings only) and the names of its `vars`. */
+const readWranglerScope = (projectRoot: string, environment: string | undefined, credentials: ReadonlySet<string>): { required: string[]; vars: string[] } => {
+    const scope = readDeployedScope(projectRoot, environment);
     const { required } = scope.secrets ?? {};
 
     return {
@@ -145,4 +170,4 @@ const isUnfilledValue = (key: string, value: string, optional: ReadonlySet<strin
     isPlaceholderValue(value) && !(optional.has(key) && value.trim() === "");
 
 export type { AppSecretDeclarations };
-export { isUnfilledValue, readAppSecretDeclarations };
+export { isUnfilledValue, readAppSecretDeclarations, readSendEmailBindings };

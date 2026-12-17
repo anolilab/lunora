@@ -24,11 +24,19 @@ import { admin, defaultActiveOrganization, organization, uiConfig } from "@lunor
 import { isLunoraError } from "@lunora/errors";
 import { createAuthEmails, createMailerFromEnv, negotiateLocale } from "@lunora/mail";
 import { APIError } from "better-auth/api";
+import { env as workerEnv } from "cloudflare:workers";
 import type { ShardNamespaceLike } from "lunorash/runtime";
 import { createShardClient } from "lunorash/runtime";
 
 import { internal } from "../_generated/internal";
+import type { CloudflareBindings } from "../_generated/server";
 import { INVITATION_EXPIRES_SECONDS } from "../seats";
+
+/**
+ * The Worker's own bindings. `SEND_EMAIL` is read here rather than off a passed `env`, so `lunora deploy` can tell that
+ * mail goes through the binding and does not ask for `RESEND_API_KEY`.
+ */
+const bindings = workerEnv as CloudflareBindings;
 
 /**
  * The Worker env bindings this module needs. Lunora generates a richer `Env`
@@ -86,11 +94,7 @@ const sendAuthEmail = async (env: AuthEnv, message: { html?: string; subject: st
 
     const cloudflareSend = async (from: string, to: string, raw: string): Promise<void> => {
         const { EmailMessage } = await import("cloudflare:email");
-        const binding = fullEnv["SEND_EMAIL"] as { send: (m: InstanceType<typeof EmailMessage>) => Promise<void> } | undefined;
-
-        if (binding === undefined) {
-            throw new Error("auth: no SEND_EMAIL binding to deliver mail — run `lunora add email` or set RESEND_API_KEY.");
-        }
+        const binding = bindings["SEND_EMAIL"] as { send: (m: InstanceType<typeof EmailMessage>) => Promise<void> };
 
         await binding.send(new EmailMessage(from, to, raw));
     };
@@ -99,7 +103,7 @@ const sendAuthEmail = async (env: AuthEnv, message: { html?: string; subject: st
     // prefers it over `RESEND_API_KEY` whenever it is supplied, so passing it
     // unconditionally would make a Resend-only deployment (no `SEND_EMAIL`
     // binding) throw inside `cloudflareSend` instead of falling back to Resend.
-    await createMailerFromEnv(fullEnv, fullEnv["SEND_EMAIL"] === undefined ? {} : { cloudflareSend }).send(message);
+    await createMailerFromEnv(fullEnv, bindings["SEND_EMAIL"] === undefined ? {} : { cloudflareSend }).send(message);
 };
 
 /**

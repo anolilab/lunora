@@ -102,7 +102,7 @@ const isInteractive = (options: DeployCommandOptions): boolean => {
  */
 const buildContainerImages = async (cwd: string, options: DeployCommandOptions): Promise<string | undefined> => {
     // A dry run publishes nothing, and this pushes to the Cloudflare Registry —
-    // the same reason `offerMissingSecrets` skips. The comment at the call site
+    // which a dry run must never do. The comment at the call site
     // called this "deploy-only" while nothing enforced it, so `lunora build` and
     // `deploy --dry-run` both shipped an image. The read-only container checks
     // (missing build dir / Dockerfile) still run in `runPreDeployChecks`, so a
@@ -1626,11 +1626,9 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
     // which limit (plan 462). Online only with credentials; silent otherwise.
     await warnDurableObjectBudget(validation.wranglerPath, pipeline.target, options.env, options.logger);
 
-    // Detect required secrets not yet set on the target. Interactive: offer to
-    // generate + push the mintable ones (provider keys flagged to set by hand).
-    // Non-interactive (CI): a missing required secret aborts rather than shipping
-    // a worker that will crash. Best-effort detection — skips dry-run/preview and
-    // stays quiet when the worker can't be queried yet (first deploy / not authed).
+    // A missing required secret aborts rather than shipping a worker that will
+    // crash; a terminal deploy first offers to generate + push the mintable ones.
+    // Runs on `--dry-run` too, read-only, for the reason the Artifacts lookup does.
     const { error: secretAbort, mintedSecretsFile } = await offerMissingSecrets(cwd, options, interactive, driver);
 
     if (secretAbort !== undefined) {
@@ -2021,6 +2019,7 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
                 environment: options.env,
                 logger,
                 projectRoot: options.cwd ?? process.cwd(),
+                target: options.target,
             });
 
             if (error !== undefined) {

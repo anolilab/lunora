@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
@@ -16,6 +16,7 @@ import { validateWranglerProject } from "../src/cloudflare/wrangler-project";
 import type { InferredBindings } from "../src/infer-bindings";
 import { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings } from "../src/infer-bindings";
 import { mintableSecretKeysFor, secretsForPackages, SHARD_RELAY_HOST_PLACEHOLDER } from "../src/package-secrets-registry";
+import { parseModule } from "../src/replica-export-graph";
 
 const SCHEMA_WITH_GLOBAL = `import { defineSchema, defineTable, v } from "@lunora/server";
 
@@ -114,6 +115,21 @@ describe("inferLunoraBindings", () => {
             parses.mockRestore();
             releaseBindingScan();
         }
+    });
+
+    it("releases the parse of every module the scan followed", () => {
+        expect.assertions(2);
+
+        write("src/mailer.ts", "export const mailer = 1;\n");
+
+        const file = join(root, "src/mailer.ts");
+        const parsed = parseModule(file);
+
+        expect(parseModule(file)).toBe(parsed);
+
+        releaseBindingScan();
+
+        expect(parseModule(file)).not.toBe(parsed);
     });
 
     describe("inferExportedClasses", () => {
@@ -1070,6 +1086,554 @@ export { SupportAgentWorkflow } from "../../lunora/_generated/agents.js";
         const packages = secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root }));
 
         expect(packages.filter((name) => name.startsWith("@lunora/payment/"))).toStrictEqual(["@lunora/payment/dev"]);
+    });
+
+    it.each([
+        ["an import nothing uses", `import { createCreemAdapter } from "@lunora/payment/creem";\nexport const payment = undefined;`, []],
+        [
+            "an import used only as a type",
+            `import { createCreemAdapter } from "@lunora/payment/creem";\nexport type Adapter = ReturnType<typeof createCreemAdapter>;`,
+            [],
+        ],
+        [
+            "an adapter built on a runtime condition",
+            `import { createCreemAdapter } from "@lunora/payment/creem";\nexport const payment = (env) => (env.BILLING === "on" ? createCreemAdapter({}) : undefined);`,
+            ["@lunora/payment/creem"],
+        ],
+        ["an import handed on", `import { createCreemAdapter } from "@lunora/payment/creem";\nexport { createCreemAdapter };`, ["@lunora/payment/creem"]],
+        ["a type-only export", `import { createCreemAdapter } from "@lunora/payment/creem";\nexport type { createCreemAdapter };`, []],
+        ["an export marked as a type", `import { createCreemAdapter } from "@lunora/payment/creem";\nexport { type createCreemAdapter };`, []],
+        ["a re-export", `export { createCreemAdapter } from "@lunora/payment/creem";`, ["@lunora/payment/creem"]],
+        [
+            "a re-export of a type beside an unused import",
+            `import { createCreemAdapter } from "@lunora/payment/creem";\nexport { type CreemAdapterOptions } from "@lunora/payment/creem";`,
+            [],
+        ],
+        [
+            "an unused import beside a module loaded by a computed name",
+            `import { createCreemAdapter } from "@lunora/payment/creem";\nexport const load = (name) => import(name);`,
+            ["@lunora/payment/creem"],
+        ],
+        ["a namespace import", `import * as creem from "@lunora/payment/creem";\nexport const names = [];`, ["@lunora/payment/creem"]],
+        ["a lazy import", `export const load = () => import("@lunora/payment/creem");`, ["@lunora/payment/creem"]],
+        [
+            "a class that extends what the adapter builds",
+            `import { createCreemAdapter } from "@lunora/payment/creem";\nexport class Billing extends createCreemAdapter({}) {}`,
+            ["@lunora/payment/creem"],
+        ],
+        [
+            "an import whose name only a property and a parameter share",
+            `import { createCreemAdapter } from "@lunora/payment/creem";\nexport const build = (registry, createCreemAdapter) => [registry.createCreemAdapter, createCreemAdapter()];`,
+            [],
+        ],
+    ])("reports a payment adapter's secrets for %s only when a provider may be built", async (_label, code, expected) => {
+        expect.assertions(1);
+
+        write("wrangler.jsonc", WRANGLER);
+        write("src/server/index.ts", ENTRY_SHARD_ONLY);
+        write("lunora/billing.ts", code);
+
+        const packages = secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root }));
+
+        expect(packages.filter((name) => name.startsWith("@lunora/payment/"))).toStrictEqual(expected);
+    });
+
+    it("still reports an adapter one file leaves unused and another, outside the scanned directories, builds", async () => {
+        expect.assertions(1);
+
+        write("wrangler.jsonc", WRANGLER.replace("src/server/index.ts", "worker.ts"));
+        write("worker.ts", `import { createCreemAdapter } from "@lunora/payment/creem";\n${ENTRY_SHARD_ONLY}\nexport const payment = createCreemAdapter({});`);
+        write("lunora/billing.ts", `import { createCreemAdapter } from "@lunora/payment/creem";\nexport const unused = 1;`);
+
+        expect(secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root }))).toContain("@lunora/payment/creem");
+    });
+
+    it.each([
+        ["a helper", `import { createCreemAdapter } from "@lunora/payment/creem";\nexport const payment = createCreemAdapter({});`],
+        ["a barrel", `export { createCreemAdapter } from "@lunora/payment/creem";`],
+    ])("still reports an adapter a scanned file leaves unused and reaches through %s outside the scanned directories", async (_label, code) => {
+        expect.assertions(1);
+
+        write("wrangler.jsonc", WRANGLER);
+        write("src/server/index.ts", ENTRY_SHARD_ONLY);
+        write("server/payment.ts", code);
+        write("lunora/billing.ts", `import { createCreemAdapter } from "@lunora/payment/creem";\nexport * from "../server/payment";`);
+
+        expect(secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root }))).toContain("@lunora/payment/creem");
+    });
+
+    it.each([
+        ["only a framework route", "app/api/billing/route.ts", ["@lunora/payment/creem"]],
+        ["only a module a component imports", "lib/billing.ts", ["@lunora/payment/creem"]],
+        ["only a test", "lunora/billing.test.ts", []],
+    ])("reports a payment adapter's secrets when %s builds it", async (_label, path, expected) => {
+        expect.assertions(1);
+
+        write("wrangler.jsonc", WRANGLER);
+        write("src/server/index.ts", ENTRY_SHARD_ONLY);
+        write("pages/pricing.vue", `<script setup lang="ts">\nimport "../lib/billing";\n</script>`);
+        write("lib/billing.ts", "export const price = 1;");
+        write(path, `import { createCreemAdapter } from "@lunora/payment/creem";\nexport const payment = createCreemAdapter({});`);
+
+        const packages = secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root }));
+
+        expect(packages.filter((name) => name.startsWith("@lunora/payment/"))).toStrictEqual(expected);
+    });
+
+    // Root reads every directory, whatever its mode.
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+        "fails on a source directory it cannot read, rather than leaving its code out",
+        async () => {
+            expect.assertions(1);
+
+            write("wrangler.jsonc", WRANGLER);
+            write("src/server/index.ts", ENTRY_SHARD_ONLY);
+            write("lunora/billing/adapter.ts", `import { createCreemAdapter } from "@lunora/payment/creem";\nexport const payment = createCreemAdapter({});`);
+            chmodSync(join(root, "lunora/billing"), 0o000);
+
+            try {
+                await expect(inferLunoraBindings({ projectRoot: root })).rejects.toThrow("EACCES");
+            } finally {
+                chmodSync(join(root, "lunora/billing"), 0o755);
+            }
+        },
+    );
+
+    describe("the Resend key of an app that sends mail", () => {
+        const WRANGLER_WITH_EMAIL = JSON.stringify({
+            compatibility_date: "2026-04-07",
+            env: { production: { name: "app-production" } },
+            main: "src/server/index.ts",
+            name: "app",
+            send_email: [{ name: "SEND_EMAIL" }],
+        });
+        // The form `lunora add mail` and `lunora add auth` scaffold.
+        const GUARDED = `import { env as workerEnv } from "cloudflare:workers";
+import { createMailerFromEnv } from "@lunora/mail";
+// Delivers through RESEND_API_KEY without the binding.
+const env = workerEnv as CloudflareBindings;
+const cloudflareSend = async (from: string, to: string, raw: string): Promise<void> => {};
+export const mailer = () => createMailerFromEnv(env, env["SEND_EMAIL"] === undefined ? {} : { cloudflareSend });
+`;
+        const needsResend = async (options: { environment?: string; target?: string } = {}): Promise<boolean> =>
+            secretSourcesFromBindings(await inferLunoraBindings({ projectRoot: root, ...options })).includes("@lunora/mail");
+
+        beforeEach(() => {
+            write("wrangler.jsonc", WRANGLER_WITH_EMAIL);
+            write("src/server/index.ts", ENTRY_SHARD_ONLY);
+        });
+
+        it("is not needed when every mailer sends through a configured send_email binding", async () => {
+            expect.assertions(3);
+
+            write("lunora/mail.ts", GUARDED);
+
+            const result = await inferLunoraBindings({ projectRoot: root });
+
+            expect(result.usesMail).toBe(true);
+            expect(secretSourcesFromBindings(result)).not.toContain("@lunora/mail");
+            expect(result.signals.some((signal) => signal.includes("RESEND_API_KEY"))).toBe(false);
+        });
+
+        it.each([
+            "registry/mail/mail.ts",
+            "registry/auth/index.ts",
+            "registry/auth-otp/otp.ts",
+            "registry/auth-magic-link/magic-link.ts",
+            "templates/saas/lunora/auth/index.ts",
+        ])("is not needed for the mailer %s scaffolds", async (scaffold) => {
+            expect.assertions(1);
+
+            write("node_modules/better-auth/package.json", JSON.stringify({ exports: { "./api": "./api.js" }, name: "better-auth" }));
+            write("node_modules/better-auth/api.js", "");
+            // What the saas template imports from beside its `auth` folder.
+            write("seats.ts", "export const INVITATION_EXPIRES_SECONDS = 1;");
+            write("lunora/mail.ts", readFileSync(join(__dirname, "../../..", scaffold), "utf8"));
+
+            await expect(needsResend()).resolves.toBe(false);
+        });
+
+        it("is needed in a wrangler environment that has no send_email binding, which none inherits", async () => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", GUARDED);
+
+            await expect(needsResend({ environment: "production" })).resolves.toBe(true);
+        });
+
+        it("is needed on a target without send_email bindings", async () => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", GUARDED);
+
+            await expect(needsResend({ target: "node" })).resolves.toBe(true);
+        });
+
+        it("is needed when the configured binding is not the one the code checks", async () => {
+            expect.assertions(1);
+
+            write("wrangler.jsonc", WRANGLER_WITH_EMAIL.replace("SEND_EMAIL", "OTHER"));
+            write("lunora/mail.ts", GUARDED);
+
+            await expect(needsResend()).resolves.toBe(true);
+        });
+
+        it.each([
+            ["is not", `createMailerFromEnv(env, { cloudflareSend })`, false],
+            ["is not", `createMailerFromEnv(env, { ...(env.SEND_EMAIL ? { cloudflareSend } : {}), queue: env.MAIL_QUEUE })`, false],
+            ["is not", `createMailerFromEnv(env, !env.SEND_EMAIL ? undefined : { cloudflareSend: () => {} })`, false],
+            ["is not", `createMailerFromEnv(env, undefined !== env.SEND_EMAIL ? { cloudflareSend } : {})`, false],
+            ["is", `createMailerFromEnv(env, undefined === env.SEND_EMAIL ? { cloudflareSend } : {})`, true],
+            ["is", `((undefined) => createMailerFromEnv(env, undefined !== env.SEND_EMAIL ? { cloudflareSend } : {}))(1)`, true],
+            ["is", `((env) => createMailerFromEnv(env, env.SEND_EMAIL ? { cloudflareSend } : {}))({})`, true],
+            ["is", `createMailerFromEnv(env, process.env.SEND_EMAIL ? { cloudflareSend } : {})`, true],
+            ["is", `((undefined) => createMailerFromEnv(env, env.SEND_EMAIL === undefined ? {} : { cloudflareSend }))(env.SEND_EMAIL)`, true],
+            ["is", `createMailerFromEnv(env)`, true],
+            ["is", `createMailerFromEnv(env, {})`, true],
+            ["is", `createMailerFromEnv(env, env.SEND_EMAIL ? {} : { cloudflareSend })`, true],
+            ["is", `createMailerFromEnv(env, env.MODE === "x" ? { cloudflareSend } : { cloudflareSend })`, true],
+            ["is", `createMailerFromEnv(env, { cloudflareSend, ...options() })`, true],
+            ["is", `createMailerFromEnv(env, { cloudflareSend, ...{ cloudflareSend: undefined } })`, true],
+            ["is", `createMailerFromEnv(env, { cloudflareSend: maybe })`, true],
+            ["is", `createMailerFromEnv(env, { cloudflareSend, [key]: undefined })`, true],
+            ["is", `[createMailerFromEnv(env, { cloudflareSend }), createMailerFromEnv(env)]`, true],
+            ["is", `[createMailerFromEnv(env, { cloudflareSend }), createMailerFromEnv]`, true],
+            ["is", `[createMailerFromEnv(env, { cloudflareSend }), env.RESEND_API_KEY]`, true],
+            ["is", `[createMailerFromEnv(env, { cloudflareSend }), import("@lunora/mail")]`, true],
+            ["is", `[createMailerFromEnv(env, { cloudflareSend }), createResendTransport(env.MAIL_KEY, "a@b.c")]`, true],
+            ["is", `[createMailerFromEnv(env, { cloudflareSend }), createMailer({ apiKey: env.MAIL_KEY, from: "a@b.c" })]`, true],
+        ])("%s needed for %s", async (_label, expression, expected) => {
+            expect.assertions(1);
+
+            const names = ["createMailer", "createMailerFromEnv", "createResendTransport"].filter((name) => expression.includes(`${name}(`));
+
+            write(
+                "lunora/mail.ts",
+                `import { env } from "cloudflare:workers";
+import { ${names.join(", ")} } from "@lunora/mail";
+const cloudflareSend = async () => {};
+declare const key: string;
+declare const maybe: undefined | typeof cloudflareSend;
+declare const options: () => object;
+export const mailer = () => ${expression};
+`,
+            );
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it.each([
+            ["is not", "", false],
+            ["is not", "void cloudflareSend();", false],
+            ["is", "cloudflareSend = undefined;", true],
+            ["is", "({ cloudflareSend } = options());", true],
+            ["is", "for (cloudflareSend of [undefined]);", true],
+        ])("%s needed for a sender declared as a function, followed by %j", async (_label, statement, expected) => {
+            expect.assertions(1);
+
+            write(
+                "lunora/mail.ts",
+                `import { env } from "cloudflare:workers";
+import { createMailerFromEnv } from "@lunora/mail";
+declare const options: () => any;
+async function cloudflareSend() {}
+${statement}
+export const mailer = () => createMailerFromEnv(env, { cloudflareSend });
+`,
+            );
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it("is needed when a module the worker entry reaches outside the scanned directories builds a Resend mailer", async () => {
+            expect.assertions(1);
+
+            write("wrangler.jsonc", WRANGLER_WITH_EMAIL.replace("src/server/index.ts", "worker.ts"));
+            write("worker.ts", `import "./server/mail";\n${ENTRY_SHARD_ONLY}`);
+            write("server/mail.ts", `import { createMailerFromEnv } from "@lunora/mail";\nexport const mailer = (env) => createMailerFromEnv(env);`);
+            write("lunora/mail.ts", GUARDED);
+
+            await expect(needsResend()).resolves.toBe(true);
+        });
+
+        it("is needed when a scanned module imports a Resend mailer from outside the scanned directories", async () => {
+            expect.assertions(1);
+
+            write("server/mail.ts", `import { createMailerFromEnv } from "@lunora/mail";\nexport const mailer = (env) => createMailerFromEnv(env);`);
+            write("lunora/mail.ts", `import "../server/mail";\n${GUARDED}`);
+
+            await expect(needsResend()).resolves.toBe(true);
+        });
+
+        it("is needed when a module imports another package of the workspace, which may build its own mailer", async () => {
+            expect.assertions(2);
+
+            write("lunora/mail.ts", GUARDED);
+            write("packages/emails/package.json", JSON.stringify({ exports: "./index.ts", name: "@acme/emails" }));
+            write("packages/emails/index.ts", "export const send = 1;");
+
+            await expect(needsResend()).resolves.toBe(false);
+
+            write("lunora/mail.ts", `import "@acme/emails";\n${GUARDED}`);
+            mkdirSync(join(root, "node_modules/@acme"), { recursive: true });
+            symlinkSync(join(root, "packages/emails"), join(root, "node_modules/@acme/emails"), "junction");
+
+            await expect(needsResend()).resolves.toBe(true);
+        });
+
+        it.each([
+            ["is", { "@lunora/mail": "*" }, true],
+            ["is not", { react: "*" }, false],
+        ])("%s needed when a module imports an installed package that depends on %j", async (_label, dependencies, expected) => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", `import "acme-emails";\n${GUARDED}`);
+            write("node_modules/acme-emails/package.json", JSON.stringify({ dependencies, main: "./index.js", name: "acme-emails" }));
+            write("node_modules/acme-emails/index.js", "");
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it.each([
+            ["is", { "@lunora/mail": "*" }, true],
+            ["is not", { "acme-emails": "*", "acme-missing": "*" }, false],
+        ])("%s needed when an installed package depends on one that depends on %j", async (_label, dependencies, expected) => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", `import "acme-emails";\n${GUARDED}`);
+            write("node_modules/acme-emails/package.json", JSON.stringify({ dependencies: { "acme-sender": "*" }, main: "./index.js", name: "acme-emails" }));
+            write("node_modules/acme-emails/index.js", "");
+            // As pnpm lays it out: the link's target has the dependencies beside it, not above the app.
+            write("store/acme-sender/node_modules/acme-sender/package.json", JSON.stringify({ dependencies: { "acme-core": "*" }, name: "acme-sender" }));
+            write("store/acme-sender/node_modules/acme-core/package.json", JSON.stringify({ dependencies, name: "acme-core" }));
+            symlinkSync(join(root, "store/acme-sender/node_modules/acme-sender"), join(root, "node_modules/acme-sender"), "junction");
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it.each([
+            ["is not", { dependencies: { "acme-emails": "^1.0.0" } }, "acme-emails/send", false],
+            ["is not", { devDependencies: { "@acme/emails": "catalog:web" } }, "@acme/emails", false],
+            ["is", { dependencies: { "acme-other": "^1.0.0" } }, "acme-emails", true],
+            ["is", { dependencies: { "acme-emails": "workspace:*" } }, "acme-emails", true],
+            ["is", { dependencies: { "acme-emails": "npm:@lunora/mail@*" } }, "acme-emails", true],
+            ["is", { dependencies: { "acme-emails": "github:acme/emails" } }, "acme-emails", true],
+            ["is", { dependencies: { "acme-emails": "acme/emails" } }, "acme-emails", true],
+        ])("%s needed with %j when a module imports %s, which is not installed", async (_label, manifest, specifier, expected) => {
+            expect.assertions(1);
+
+            write("package.json", JSON.stringify(manifest));
+            write("lunora/mail.ts", `import "${specifier}";\n${GUARDED}`);
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it.each([
+            ["is", { "@lunora/mail": "*" }, true],
+            ["is not", {}, false],
+        ])("%s needed when a module imports a path its package does not have, and the package depends on %j", async (_label, dependencies, expected) => {
+            expect.assertions(1);
+
+            write("package.json", JSON.stringify({ dependencies: { "acme-emails": "^1.0.0" } }));
+            write("node_modules/acme-emails/package.json", JSON.stringify({ dependencies, name: "acme-emails" }));
+            write("lunora/mail.ts", `import "acme-emails/generated";\n${GUARDED}`);
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it("is needed when an installed package depends on the mail package under an npm alias", async () => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", `import "acme-emails";\n${GUARDED}`);
+            write(
+                "node_modules/acme-emails/package.json",
+                JSON.stringify({ dependencies: { mailer: "npm:@lunora/mail@*" }, main: "./index.js", name: "acme-emails" }),
+            );
+            write("node_modules/acme-emails/index.js", "");
+            write("node_modules/mailer/package.json", JSON.stringify({ name: "@lunora/mail" }));
+
+            await expect(needsResend()).resolves.toBe(true);
+        });
+
+        it.each(["(name) => import('../mailers/' + name)", "(name) => require(name)", "() => import.meta.glob('../mailers/*.ts')"])(
+            "is needed when a module loads others by a name it does not spell out (%s)",
+            async (load) => {
+                expect.assertions(1);
+
+                write("lunora/mail.ts", `${GUARDED}export const load = ${load};\n`);
+
+                await expect(needsResend()).resolves.toBe(true);
+            },
+        );
+
+        it.each([
+            ["is", "app/api/send/route.ts", true],
+            ["is", "pages/api/send.ts", true],
+            ["is", "plugins/mail.ts", true],
+            ["is", "server/api/send.post.ts", true],
+            ["is", "middleware.ts", true],
+            ["is", "proxy.js", true],
+            ["is", "instrumentation.ts", true],
+            ["is", "app.vue", true],
+            ["is", "pages/contact.vue", true],
+            ["is", "src/pages/contact.astro", true],
+            ["is not", "app/api/send/route.test.ts", false],
+            ["is not", "server/__tests__/send.ts", false],
+            ["is not", "lunora/mail.spec.ts", false],
+            ["is not", "scripts/send.ts", false],
+            ["is not", "vite.config.ts", false],
+        ])("%s needed when only %s, which nothing imports, builds a Resend mailer", async (_label, path, expected) => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", GUARDED);
+            write(path, `import { createMailer } from "@lunora/mail";\nexport const mailer = (apiKey) => createMailer({ apiKey, from: "a@b.c" });\n`);
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it.each([
+            ["is", "src/pages/contact.astro", '---\nimport { mailer } from "../../lib/email";\n---\n<p>hi</p>', true],
+            ["is", "pages/contact.vue", '<script setup lang="ts" generic="T extends Array<string>">\nimport { mailer } from "../lib/email";\n</script>', true],
+            ["is", "pages/contact.vue", '<script setup>import Form from "@/lib/Form.svelte";</script>', true],
+            // HTML ends a script at such a tag too.
+            ["is", "pages/contact.vue", '<script setup>import Form from "@/lib/Form.svelte";</script\t\n bar>', true],
+            // A longer tag name in a string is not the script's end.
+            ["is", "pages/contact.vue", '<script setup>const tag = "</script-example>";\nimport Form from "@/lib/Form.svelte";</script>', true],
+            ["is", "pages/contact.vue", '<script setup>import Form from "@/lib/Missing.vue";</script>', true],
+            ["is not", "pages/contact.vue", '<script setup>import Plain from "@/lib/Plain.vue";</script>', false],
+            ["is not", "src/pages/contact.astro", '---\nimport { getCollection } from "astro:content";\n---\n<p>hi</p>', false],
+        ])("%s needed when only %s, which holds %j, leads to a Resend mailer", async (_label, path, code, expected) => {
+            expect.assertions(1);
+
+            write("tsconfig.json", JSON.stringify({ compilerOptions: { paths: { "@/*": ["./*"] } } }));
+            write("lib/email.ts", `import { createMailerFromEnv } from "@lunora/mail";\nexport const mailer = (env) => createMailerFromEnv(env);`);
+            write("lib/Form.svelte", `<script>import { mailer } from "./email";</script>`);
+            write("lib/Plain.vue", "<template><p>hi</p></template>");
+            write("lunora/mail.ts", GUARDED);
+            write(path, code);
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it("is needed when only a framework route sends mail, and no send_email binding exists", async () => {
+            expect.assertions(1);
+
+            write("wrangler.jsonc", WRANGLER);
+            write("app/api/send/route.ts", `import { createMailerFromEnv } from "@lunora/mail";\nexport const mailer = (env) => createMailerFromEnv(env);`);
+
+            await expect(needsResend()).resolves.toBe(true);
+        });
+
+        it.each(["...[env, {}], { cloudflareSend }", "...[env], { cloudflareSend }", "env, ...[{}], { cloudflareSend }"])(
+            "is needed when a spread hides which argument holds the options (%s)",
+            async (parameters) => {
+                expect.assertions(1);
+
+                write(
+                    "lunora/mail.ts",
+                    `import { env } from "cloudflare:workers";\nimport { createMailerFromEnv } from "@lunora/mail";\nconst cloudflareSend = async () => {};\nexport const mailer = () => createMailerFromEnv(${parameters});\n`,
+                );
+
+                await expect(needsResend()).resolves.toBe(true);
+            },
+        );
+
+        it("is not needed for an app that itself sits below a __tests__ folder", async () => {
+            expect.assertions(1);
+
+            const projectRoot = join(root, "__tests__/app");
+
+            write("__tests__/app/wrangler.jsonc", WRANGLER_WITH_EMAIL);
+            write("__tests__/app/src/server/index.ts", ENTRY_SHARD_ONLY);
+            write("__tests__/app/lunora/mail.ts", GUARDED);
+
+            expect(secretSourcesFromBindings(await inferLunoraBindings({ projectRoot }))).not.toContain("@lunora/mail");
+        });
+
+        it("is not needed because of a component that does not name the mail package", async () => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", GUARDED);
+            write("app.vue", `<script setup>import { useQuery } from "@lunora/vue";</script>`);
+            write("src/widgets/node_modules/acme/Form.vue", `<script setup>import { createMailer } from "@lunora/mail";</script>`);
+
+            await expect(needsResend()).resolves.toBe(false);
+        });
+
+        it.each([
+            ["is", "import mailers = require", true],
+            ["is not", "import type mailers = require", false],
+        ])("%s needed when a module reaches a Resend mailer through `%s`", async (_label, load, expected) => {
+            expect.assertions(1);
+
+            write(
+                "lib/mailers.ts",
+                `import { createMailer } from "@lunora/mail";\nexport const mailer = (apiKey: string) => createMailer({ apiKey, from: "a@b.c" });\n`,
+            );
+            write("lunora/mail.ts", `${load}("../lib/mailers");\n${GUARDED}export type Mailers = typeof mailers;\n`);
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it.each([
+            ["is", "../lib/Form.svelte", true],
+            ["is", "../app/missing", true],
+            ["is not", "../app/welcome.html?raw", false],
+            ["is not", "./_generated/server", false],
+        ])("%s needed when a module imports %s, which no file it can read resolves", async (_label, specifier, expected) => {
+            expect.assertions(1);
+
+            write("lib/Form.svelte", `<script>import { createMailer } from "@lunora/mail";</script>`);
+            write("app/welcome.html", "<p>hi</p>");
+            write("lunora/mail.ts", `import "${specifier}";\n${GUARDED}`);
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
+
+        it("is not needed when the factory that takes the key is imported only for its type", async () => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", `import { createMailer } from "@lunora/mail";\n${GUARDED}export type Mailer = ReturnType<typeof createMailer>;\n`);
+
+            await expect(needsResend()).resolves.toBe(false);
+        });
+
+        it.each(["delete env.SEND_EMAIL;", "env.SEND_EMAIL = undefined;", "Object.assign(env, { SEND_EMAIL: undefined });"])(
+            "is needed when the app changes the binding through a name for the imported env (%s)",
+            async (change) => {
+                expect.assertions(1);
+
+                write("lunora/mail.ts", `${GUARDED}${change}\n`);
+
+                await expect(needsResend()).resolves.toBe(true);
+            },
+        );
+
+        it("reads the source config when the built copy is for another environment", async () => {
+            expect.assertions(2);
+
+            write("lunora/mail.ts", GUARDED);
+            write(".wrangler/deploy/config.json", JSON.stringify({ configPath: "../../dist/wrangler.json" }));
+            write("dist/wrangler.json", JSON.stringify({ definedEnvironments: ["production"], name: "app-production", targetEnvironment: "production" }));
+
+            await expect(needsResend()).resolves.toBe(false);
+            await expect(needsResend({ environment: "production" })).resolves.toBe(true);
+        });
+
+        it.each([
+            ["is", "@/server/mail", true],
+            ["is", "@app/mail", true],
+            ["is", "$lib/mail", true],
+            ["is not", "@/styles/app.css?url", false],
+            ["is not", "node:crypto", false],
+            ["is not", "$app/environment", false],
+        ])("%s needed when a module imports %s through an alias no tsconfig maps", async (_label, specifier, expected) => {
+            expect.assertions(1);
+
+            write("lunora/mail.ts", `import "${specifier}";\n${GUARDED}`);
+
+            await expect(needsResend()).resolves.toBe(expected);
+        });
     });
 
     it("does not infer payment for a project that does not import @lunora/payment", async () => {

@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { accessSync, appendFileSync, constants, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** Split a `.gitignore` on either line ending, so a CRLF file's patterns still match. */
@@ -19,9 +19,11 @@ const GITIGNORE_LINE = /\r?\n/u;
  * twice, which git reads the same as once.
  * @param directory The directory whose `.gitignore` is ensured; the patterns are relative to it.
  * @param patterns The `.gitignore` lines the directory must carry.
- * @returns The patterns appended, empty when the file already covered them all.
+ * @param options Options for the call.
+ * @param options.dryRun Append nothing, but still throw when the patterns could not be appended.
+ * @returns The patterns appended (on a dry run, the ones it lacks), empty when the file already covered them all.
  */
-const ensureGitignoreEntries = (directory: string, patterns: ReadonlyArray<string>): string[] => {
+const ensureGitignoreEntries = (directory: string, patterns: ReadonlyArray<string>, options: { dryRun?: boolean } = {}): string[] => {
     const gitignorePath = join(directory, ".gitignore");
     const existing = existsSync(gitignorePath) ? readFileSync(gitignorePath, "utf8") : "";
     const lines = existing.split(GITIGNORE_LINE).map((line) => line.trim());
@@ -39,6 +41,12 @@ const ensureGitignoreEntries = (directory: string, patterns: ReadonlyArray<strin
 
     if (missing.length === 0) {
         return [];
+    }
+
+    if (options.dryRun === true) {
+        accessSync(existsSync(gitignorePath) ? gitignorePath : directory, constants.W_OK);
+
+        return missing;
     }
 
     const additions = missing.some((pattern) => !pattern.startsWith("!"))

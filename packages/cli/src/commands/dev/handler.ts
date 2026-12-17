@@ -1,6 +1,7 @@
 import { runCodegen } from "@lunora/codegen";
 import type { ClaimDevServerStateResult, ContainerLogStreamHandle, DiscoveryCache } from "@lunora/config";
 import {
+    activeWranglerEnvironment,
     AGENT_RULES_HINT,
     checkDevEnv,
     claimAgentRulesHint,
@@ -48,6 +49,7 @@ import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { resolveDevTargetOrError, servesDevInProcess } from "../../util/deploy-target-resolve";
 import type { ReadinessProbe } from "../../util/dev-probe";
+import effectiveEnvironment from "../../util/effective-environment";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import { forceJsonLogging } from "../../util/logger";
@@ -397,6 +399,10 @@ const answerLostClaim = async (claim: ClaimDevServerStateResult, logger: Logger,
 
     return undefined;
 };
+
+/** The environment the dev worker runs as. Wrangler also reads its name from `.env`; Lunora's own dev servers do not. */
+const devEnvironment = (cwd: string, target: string): string | undefined =>
+    target === "cloudflare" ? effectiveEnvironment(undefined, cwd) : activeWranglerEnvironment();
 
 /**
  * Write the binding manifest describing what this Worker needs and where it
@@ -922,7 +928,7 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
 
         // The manifest's list of secrets is one more scan, and one made after the release below would keep its parse in this process
         // beside the watcher's. The manifest itself is written later, since the watcher's first pass is what finishes the config it describes.
-        const secrets = await resolveManifestSecrets(cwd);
+        const secrets = await resolveManifestSecrets(cwd, { environment: devEnvironment(cwd, target), target });
 
         // Binding inference is done for this session (provisioning and the scaffold above), and its parse is gigabytes on a
         // large backend: kept, it shares this process with the watcher's codegen program and the two exceed the default heap.

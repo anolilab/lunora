@@ -878,10 +878,12 @@ type HookSpawner = (descriptor: HookSpawnDescriptor) => Promise<{
 ```ts
 interface InferOptions {
     cache?: DiscoveryCache;
+    environment?: string;
     projectRoot: string;
     scanDirs?: ReadonlyArray<string>;
     schemaDir?: string;
     skipCompanion?: boolean;
+    target?: string;
 }
 ```
 
@@ -937,6 +939,7 @@ interface InferredBindings {
     usesPipelines: boolean;
     usesR2sql: boolean;
     usesRequestSecretTool: boolean;
+    usesResend: boolean;
     usesScheduler: boolean;
     usesStorage: boolean;
     usesWorkerLoader: boolean;
@@ -1708,7 +1711,9 @@ const ensureDevWorkerEnv: (projectRoot: string, info: (message: string) => void,
 ### `ensureGitignoreEntries` (const)
 
 ```ts
-const ensureGitignoreEntries: (directory: string, patterns: ReadonlyArray<string>) => string[];
+const ensureGitignoreEntries: (directory: string, patterns: ReadonlyArray<string>, options?: {
+    dryRun?: boolean;
+}) => string[];
 ```
 
 ### `escapeRegExp` (const)
@@ -4628,6 +4633,7 @@ interface WorkerEnvScope {
     secrets?: {
         required?: unknown;
     } | null;
+    send_email?: unknown;
     vars?: Record<string, unknown> | null;
 }
 ```

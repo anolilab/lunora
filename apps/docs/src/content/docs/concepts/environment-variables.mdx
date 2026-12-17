@@ -254,6 +254,30 @@ kind of fact:
     for it.
     A key marked both `optional` and `generate` is minted.
 
+    Two more keys follow what the app configures, not just what it imports:
+
+    - `RESEND_API_KEY` is not asked for when mail goes through a `send_email` binding. That holds when the
+      wrangler environment has the binding and every mailer comes from a direct
+      `createMailerFromEnv(env, options)` call that passes a `cloudflareSend` function, outright or when
+      `env.SEND_EMAIL` exists, as the `mail` and `auth` registry items write it. That condition counts only on the
+      `env` imported from `cloudflare:workers`: a helper's `env` parameter may hold anything, so the key stays
+      required. `createMailer`, `createResendTransport`, options built elsewhere, or `RESEND_API_KEY` named in code
+      or a string keep it too. If your app never uses Resend, as with an `auth` item copied before it read
+      `SEND_EMAIL` from the imported `env`, mark the key `lunora:optional`.
+    - A payment provider's keys are not asked for when its adapter (`@lunora/payment/stripe`, …) is imported by
+      name but never used. A namespace import (`import * as`) always keeps them. An adapter built only on a runtime condition may still be needed, so its keys stay required:
+      mark them `lunora:optional` while billing is off.
+
+    Both follow the app's imports out of `lunora/` and `src/`, and also start from the files a framework loads
+    by path: `app/`, `pages/`, `plugins/` and `server/`, and a root `middleware`, `proxy` or
+    `instrumentation` file. Test files do not count. The imports in the script of a `.vue`, `.svelte` or
+    `.astro` file are followed too, and one that names `@lunora/mail` or `@lunora/payment` keeps every such
+    key. A module can lead to code Lunora does not
+    read: another package of your workspace, an installed package that depends on `@lunora/mail` or
+    `@lunora/payment`, or an import that does not resolve, such as a path alias missing from your
+    `tsconfig.json`. Every such key then stays required. A registry package your `package.json` lists but that
+    is not installed does not count, so the check also works before an install.
+
     The marker is the whole comment line, names and commas only
     (`# lunora:optional, generate`). Put an explanation on its own comment line: a
     description comment may sit between the marker and the key, and a blank line ends

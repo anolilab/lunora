@@ -364,7 +364,7 @@ const previewSecrets = async (
         values.set(key, value);
     }
 
-    const { fromApp, fromLocal, fromPackages, mintableKeys } = await resolveRequiredSecretKeys(cwd, undefined, options.env);
+    const { fromApp, fromLocal, fromPackages, mintableKeys } = await resolveRequiredSecretKeys(cwd, { environment: options.env, target: "cloudflare" });
 
     for (const key of [...fromPackages, ...fromApp, ...fromLocal, ADMIN_TOKEN_KEY]) {
         if (!values.has(key) && (mintableKeys.has(key) || key === ADMIN_TOKEN_KEY)) {

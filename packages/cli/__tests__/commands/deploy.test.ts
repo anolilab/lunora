@@ -266,6 +266,35 @@ describe("lunora deploy", () => {
                 expect(result.code).toBe(0);
             });
 
+            // `send_email` bindings exist only on Cloudflare, so the project's own target would ask for a Resend key here.
+            it("writes the binding manifest for the --target it deploys to", async () => {
+                expect.assertions(2);
+
+                writeFileSync(join(workdir, "wrangler.jsonc"), JSON.stringify({ ...JSON.parse(VALID_WRANGLER), send_email: [{ name: "SEND_EMAIL" }] }), "utf8");
+                writeFileSync(join(workdir, "lunora.config.ts"), `export default { target: "node" };\n`, "utf8");
+                writeFileSync(
+                    join(workdir, "lunora", "mail.ts"),
+                    'import { createMailerFromEnv } from "@lunora/mail";\nconst mailer = (env) => createMailerFromEnv(env, { cloudflareSend: () => {} });\n',
+                    "utf8",
+                );
+
+                const { spawner } = createRecordingSpawner();
+                const { logger } = silentLogger();
+
+                const result = await runDeployCommand({
+                    cwd: workdir,
+                    dryRun: true,
+                    emitBindings: "bindings.json",
+                    logger,
+                    secretLister: noRemoteSecrets,
+                    spawner,
+                    target: "cloudflare",
+                });
+
+                expect(result.code).toBe(0);
+                expect((JSON.parse(readFileSync(join(workdir, "bindings.json"), "utf8")) as { secrets: string[] }).secrets).not.toContain("RESEND_API_KEY");
+            });
+
             // celld refuses the Cloudflare-only keys the reconciler writes (it
             // always adds `observability`), so the deploy must hand celld the
             // projection — and run the `celld` binary itself, never through
@@ -4258,10 +4287,12 @@ export default defineNotify({ fcm: ${fcmValue}, webPush: (env) => webPushFromEnv
                 // An unscoped `env generate --set` mints every generatable key and `env push` uploads them all,
                 // rotating the ones already live on the target.
                 expect(result.error).not.toMatch(/env generate --set|env push/u);
-                expect(result.error).toContain("wrangler secret put STRIPE_API_KEY --env staging");
-                expect(result.error).toContain("for LUNORA_ADMIN_TOKEN, run `lunora deploy --env staging` from a terminal");
-                // A provider-issued key cannot be generated, so it is never sent down the deploy path.
-                expect(result.error).not.toMatch(/for [^;]*STRIPE_API_KEY/u);
+                expect(result.error).toContain(
+                    `\`wrangler secret bulk --env staging < secrets.json\`, where secrets.json is ${JSON.stringify({ LUNORA_ADMIN_TOKEN: "<value>", STRIPE_API_KEY: "<value>" })}`,
+                );
+                expect(result.error).toContain("LUNORA_ADMIN_TOKEN can be any random value");
+                // A provider-issued key cannot be generated, so a random value is never suggested for it.
+                expect(result.error).not.toMatch(/STRIPE_API_KEY can be/u);
             });
 
             it("refuses to mint for an environment whose values cannot be recorded locally, before asking or pushing", async () => {
@@ -4349,7 +4380,7 @@ export default defineNotify({ fcm: ${fcmValue}, webPush: (env) => webPushFromEnv
                 });
 
                 expect(result.code).toBe(EXIT_CODE.USAGE);
-                expect(errors.some((line) => line.includes("lunora deploy --env staging") && !line.includes("--prod"))).toBe(true);
+                expect(errors.some((line) => line.includes("wrangler secret bulk --env staging") && !line.includes("--prod"))).toBe(true);
             });
         });
 
