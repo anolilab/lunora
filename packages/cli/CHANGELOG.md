@@ -1,3 +1,8 @@
+## @lunora/cli [1.0.0-alpha.540](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.539...@lunora/cli@1.0.0-alpha.540) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+- fix(cli)!: stop the secrets gate asking for keys the app does not use (#1919)
+
 ## @lunora/cli [1.0.0-alpha.539](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.538...@lunora/cli@1.0.0-alpha.539) (2026-12-17)
 
 - feat(studio): show remote-data sessions in Studio and run them under vite (#1928)

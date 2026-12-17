@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.299](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.298...@lunora/mcp@1.0.0-alpha.299) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+
 ## @lunora/mcp [1.0.0-alpha.298](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.297...@lunora/mcp@1.0.0-alpha.298) (2026-12-16)
 
 - feat: explain an RLS decision from Studio, MCP and the CLI (#1895)

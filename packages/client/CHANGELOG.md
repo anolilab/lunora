@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.317](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.316...@lunora/client@1.0.0-alpha.317) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+
 ## @lunora/client [1.0.0-alpha.316](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.315...@lunora/client@1.0.0-alpha.316) (2026-12-17)
 
 - feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)

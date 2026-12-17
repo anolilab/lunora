@@ -1,6 +1,6 @@
 {
     "name": "@lunora/nuxt",
-    "version": "1.0.0-alpha.306",
+    "version": "1.0.0-alpha.307",
     "description": "Nuxt module for Lunora — single-worker composition (mounts /_lunora/* into Nitro) plus reactive-loader server helpers",
     "keywords": [
         "cloudflare",
@@ -63,9 +63,9 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/client": "^1.0.0-alpha.297",
-        "@lunora/config": "^1.0.0-alpha.470",
-        "@lunora/runtime": "^1.0.0-alpha.294",
+        "@lunora/client": "^1.0.0-alpha.317",
+        "@lunora/config": "^1.0.0-alpha.496",
+        "@lunora/runtime": "^1.0.0-alpha.317",
         "@nuxt/kit": "catalog:frontend"
     },
     "devDependencies": {

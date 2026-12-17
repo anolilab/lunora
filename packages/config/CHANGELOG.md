@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.496](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.495...@lunora/config@1.0.0-alpha.496) (2026-12-17)
+
+- fix(cli)!: stop the secrets gate asking for keys the app does not use (#1919)
+
 ## @lunora/config [1.0.0-alpha.495](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.494...@lunora/config@1.0.0-alpha.495) (2026-12-17)
 
 - fix(config): check the config a configPath names (#1931)

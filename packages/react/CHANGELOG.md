@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.312](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.311...@lunora/react@1.0.0-alpha.312) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+
 ## @lunora/react [1.0.0-alpha.311](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.310...@lunora/react@1.0.0-alpha.311) (2026-12-06)
 
 - feat(flags): validate object flags against a schema (#1861)
