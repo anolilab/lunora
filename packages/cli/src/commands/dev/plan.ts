@@ -91,6 +91,16 @@ const resolveRemotePlan = (options: DevCommandOptions, cwd: string): { args: str
         return { args: configArgs, plan };
     }
 
+    // The proxy vars reach the worker only through the temp config. Without one the shards would follow nothing and
+    // write locally, and a `postcodegen` hook that writes the config later runs after this plan, too late to carry them.
+    if (plan.configPath === undefined) {
+        plan.cleanup();
+
+        throw new Error(
+            `--remote-data ${session.environment} needs a wrangler config before \`lunora dev\` starts (${plan.reason ?? "no temp config was written"}); run \`lunora codegen\` first`,
+        );
+    }
+
     // With no `--env`, wrangler takes the shell's CLOUDFLARE_ENV, and that environment's vars do not inherit the proxy
     // vars written at the top level: the shards would read and write local rows with no sign of it.
     const shellEnvironment = activeWranglerEnvironment();

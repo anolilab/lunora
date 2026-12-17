@@ -410,6 +410,22 @@ describe("lunora dev --remote-data", () => {
             expect(close).toHaveBeenCalledTimes(1);
         });
 
+        it("refuses to plan when no wrangler config exists yet to carry the proxy vars", () => {
+            expect.assertions(1);
+
+            expect(() =>
+                planDevCommand({
+                    cwd,
+                    flavor: "wrangler",
+                    logger: capture().logger,
+                    materializeDev: () => {
+                        return { cleanup: () => {}, reason: "wrangler.jsonc not found", remoteBindings: [], withheld: [] };
+                    },
+                    remoteDataSession: fakeSession(),
+                }),
+            ).toThrow(/--remote-data staging needs a wrangler config before `lunora dev` starts \(wrangler\.jsonc not found\)/u);
+        });
+
         it("refuses an undeclared environment while CLOUDFLARE_ENV would make wrangler run another one", () => {
             expect.assertions(2);
 
