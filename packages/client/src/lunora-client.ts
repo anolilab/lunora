@@ -1090,20 +1090,6 @@ class LunoraClient {
     private bearerSubject: string | undefined = undefined;
 
     /**
-     * The bearer token `authSubject` was last asserted against. A subject
-     * is a claim about WHO a specific credential belongs to; once the token
-     * rotates, the sticky label is carried forward on the assumption it is the
-     * same user — but nothing has confirmed that yet, and the alternative (an
-     * account switch) would replay one user's queued writes as another. While
-     * this is out of step with `authToken` the identity counts as unconfirmed
-     * and every replay verdict is `"unknown"` (hold), until the next session
-     * resolve re-asserts the subject. Only used when a subject is established;
-     * a token-hash identity is self-confirming.
-     */
-    // eslint-disable-next-line unicorn/no-null -- mirrors `authToken`'s "no credential" sentinel
-    private subjectToken: string | null = null;
-
-    /**
      * How many `getCurrentUser()` round trips are in flight.
      *
      * The identity gates need to tell two `null` fingerprints apart. For an app
@@ -1619,12 +1605,6 @@ class LunoraClient {
         // raw token, so a same-subject refresh doesn't trip the identity-change
         // drain. Capture the old fingerprint before mutating the inputs.
         const previousIdentity = this.identityFingerprint();
-        // Was the outgoing subject established against the token being replaced?
-        // Only then is a relabel provably the SAME credential, which is what makes
-        // migrating (rather than dropping) the queue safe. An unestablished
-        // subject is the first-resolve case and equally safe.
-        const subjectWasConfirmed = this.authSubject === undefined || this.subjectToken === this.authToken;
-        const wasAwaitingReconfirm = this.subjectAwaitingReconfirm();
         // A cookie session the server has answered "nobody" for — see
         // `adoptCookieSubject`. Distinct from a subject not known YET
         // (`undefined`): leaving "nobody" for a user is a change of session.
@@ -1636,7 +1616,7 @@ class LunoraClient {
         // subject, or a write would look same-user when the account may have changed.
         this.bearerSubject = typeof subject === "string" ? subject : undefined;
 
-        this.applySubject(token, subject);
+        this.applySubject(subject);
 
         const newIdentity = this.identityFingerprint();
 
@@ -1649,7 +1629,7 @@ class LunoraClient {
         // outgoing user's included — sits at `authToken === null`, so treating
         // two absent tokens as one hands the outgoing user's queued writes to
         // the incoming one, relabelled as theirs.
-        const sameCredential = !tokenChanged && token !== null && subjectWasConfirmed;
+        const sameCredential = !tokenChanged && token !== null;
         // The one null-token relabel that carries no authorship: a cookie
         // session being NAMED for the first time. `adoptResolvedSubject` lands
         // here as `setAuthToken(null, id)` with nothing established before it,
@@ -1662,7 +1642,7 @@ class LunoraClient {
         // Only out of NOT KNOWN: a session the server already said is nobody's
         // was that — its socket and rows are anonymous, and a user signing in
         // on it is a new session, not the same one getting a name.
-        const subjectFirstNamed = !tokenChanged && token === null && previousIdentity === null && subjectWasConfirmed && !wasKnownNobody;
+        const subjectFirstNamed = !tokenChanged && token === null && previousIdentity === null && !wasKnownNobody;
 
         const identityChanged = newIdentity !== previousIdentity;
         let evicted = false;
@@ -1715,8 +1695,6 @@ class LunoraClient {
             this.restartTabCoordinatorForIdentity();
         }
 
-        this.syncReadCacheToCredential(wasAwaitingReconfirm);
-
         // Notify token listeners only on an actual token change (useAuth refetch).
         if (tokenChanged) {
             this.authTokenListeners.emit(token);
@@ -1731,12 +1709,12 @@ class LunoraClient {
         // the client deliberately holds while offline.
         //
         // Only when something the replay gate reads changed: the identity, the
-        // credential, or a subject re-confirmed. A re-assertion of the same
+        // credential. A re-assertion of the same
         // subject changes no verdict — and re-flushing on it looped: a write
         // the worker refuses (`IDENTITY_MISMATCH`) probes the session, whose
         // unchanged answer landed here and replayed the write straight into
         // the same refusal.
-        const verdictInputsChanged = newIdentity !== previousIdentity || tokenChanged || wasAwaitingReconfirm;
+        const verdictInputsChanged = newIdentity !== previousIdentity || tokenChanged;
 
         if (verdictInputsChanged && this.offlineQueue.size > 0 && isLiveStatus(this.computeStatus())) {
             this.flushAllOfflineQueues();
@@ -4872,7 +4850,7 @@ class LunoraClient {
 
         // Second half of the ordering barrier above, for the case the barrier
         // cannot cover: a queued write can be HELD at flush time (its identity
-        // isn't re-confirmed yet — see `replayGateVerdict`), and a held queue
+        // isn't known yet — see `replayGateVerdict`), and a held queue
         // publishes no `offlineFlushes` entry to wait on. This write would then
         // go out live over the open socket and land BEFORE the older queued one;
         // last-writer-wins silently resurrects the older value. So while the
@@ -5520,22 +5498,6 @@ class LunoraClient {
     }
 
     /**
-     * Move the durable read cache in or out of view as the CREDENTIAL changes —
-     * which the identity fingerprint does not track: a sticky subject rides
-     * across a token change (the account-switch shape), leaving the label
-     * unmoved, so `setAuthToken`'s identity-change block never runs for it.
-     * Revoke while that pairing is unchecked, and hand the values back once the
-     * next session resolve confirms the credential really is that subject's.
-     */
-    private syncReadCacheToCredential(wasAwaitingReconfirm: boolean): void {
-        if (this.subjectAwaitingReconfirm()) {
-            this.revokeCacheSeededValues();
-        } else if (wasAwaitingReconfirm) {
-            this.reseedFromHydratedCache();
-        }
-    }
-
-    /**
      * A server frame owns this key now, so the read cache may neither take its
      * seeded value back ({@link revokeCacheSeededValues}) nor hold an entry for
      * a later `subscribe()` of the same key to replay a stale session over.
@@ -5580,7 +5542,7 @@ class LunoraClient {
      * screen, and return its entry to {@link hydratedQueryCache} so the identity
      * gate — not this call — decides whether it is ever shown again. A
      * same-credential refresh gets its offline-first value back the moment the
-     * next session resolve re-confirms the subject; a genuine account switch
+     * next session resolve confirms the subject; a genuine account switch
      * never does, and {@link clearQueryCacheForIdentityChange} wipes it.
      *
      * Only cache-seeded values: a server frame has been delivered under a socket
@@ -5714,10 +5676,7 @@ class LunoraClient {
             // Only stamp the credential when the delivering identity IS the one
             // this client holds a token for — a frame from a previous user's
             // still-open socket must not be labelled with the current bearer.
-            // Nor while the subject awaits re-confirmation: the label and the
-            // token in hand are the pairing nothing has checked, so stamping
-            // would file this user's rows under the NEXT user's credential.
-            ...(identity === this.identityFingerprint() && !this.subjectAwaitingReconfirm() ? this.credentialStamp() : {}),
+            ...(identity === this.identityFingerprint() ? this.credentialStamp() : {}),
             ...(state.serverEpoch === undefined ? {} : { serverEpoch: state.serverEpoch }),
             ...(this.persistenceVersion === undefined ? {} : { version: this.persistenceVersion }),
         });
@@ -9333,15 +9292,6 @@ class LunoraClient {
      * later mismatch does not repair it: that check can only run once
      * connectivity returns, which is exactly the state where the offline seed
      * was not needed. Offline-first reads require a bearer token.
-     *
-     * Case 1 is suspended while the subject awaits re-confirmation
-     * ({@link subjectAwaitingReconfirm}): the fingerprint then labels a
-     * credential nothing has checked it against, which is precisely the
-     * account-switch shape — `setAuthToken(otherAccountsToken, otherUserId)`,
-     * what every adapter does on a reload, still reading `subj:<previous user>`.
-     * Matching on that label alone hands the new account the previous account's
-     * cached rows. Cases 2 and 3 both PROVE the credential, so the reload this
-     * gate exists for still seeds.
      */
     private cachedQueryMatchesIdentity(entry: CachedQuery): boolean {
         // A `null` fingerprint with a session resolve still in flight is not an
@@ -9361,7 +9311,7 @@ class LunoraClient {
             return false;
         }
 
-        if (!this.subjectAwaitingReconfirm() && entry.identity === this.identityFingerprint()) {
+        if (entry.identity === this.identityFingerprint()) {
             return true;
         }
 
@@ -9512,12 +9462,9 @@ class LunoraClient {
      * stays a re-flush of a live connection rather than a reason to replay an
      * offline queue.
      *
-     * Only for a `null` fingerprint, which is the ONLY hold this probe owns:
+     * Only for a `null` fingerprint, which is the hold this probe owns:
      * {@link replayIdentityVerdict}'s unresolved-identity hold tests
-     * `current === null`, while its other hold — a sticky subject awaiting
-     * re-confirmation — requires an established subject and so a
-     * `subj:<id>` fingerprint. That one is already on the `noteHeldRetryDelay`
-     * backoff and must stay there.
+     * `current === null`.
      *
      * Re-flushing it from here instead was an unbounded loop, not a slow
      * backoff: `drainOfflineQueue` answers a subject-awaiting hold by probing
@@ -9733,9 +9680,8 @@ class LunoraClient {
     /**
      * The subject half of {@link setAuthToken}: the subject the token belongs to.
      */
-    private applySubject(token: string | null, subject: string | null): void {
+    private applySubject(subject: string | null): void {
         this.authSubject = subject;
-        this.subjectToken = token;
     }
 
     /**
@@ -9745,17 +9691,6 @@ class LunoraClient {
      */
     private isKnownNobody(): boolean {
         return this.authSubject === null && this.authToken === null;
-    }
-
-    /**
-     * True while an established subject labels a credential it was never checked
-     * against — see the `subjectToken` field. Every replay verdict is
-     * `"unknown"` (hold) until the next session resolve re-asserts the subject.
-     */
-    private subjectAwaitingReconfirm(): boolean {
-        // An unestablished (`undefined`) or explicitly cleared (`null`) subject
-        // has nothing to re-confirm: identity falls back to the token itself.
-        return this.authSubject !== undefined && this.authSubject !== null && this.subjectToken !== this.authToken;
     }
 
     /**
@@ -10551,22 +10486,6 @@ class LunoraClient {
 
         this.offlineQueue.requeue(held);
 
-        if (held.length > 0 && this.subjectAwaitingReconfirm()) {
-            // Held because a token refresh hasn't been re-attributed to a user
-            // yet. The app's own session resolve may already have failed (it
-            // fires on the token change, which is typically while offline), so
-            // ask again from here — nothing else would, and the writes would
-            // stay held for the life of the session.
-            this.getCurrentUser().catch(() => undefined);
-            // ...and ask AGAIN later if that probe fails too. One probe is not a
-            // retry policy: over a socket that stays up there is no reconnect to
-            // re-flush, so a `/get-session` that keeps failing wedged the queue
-            // for the whole session. Held for any other reason (nobody signed in
-            // at all) schedules nothing — `setAuthToken` is that hold's only
-            // exit, and it re-flushes on its own.
-            this.noteHeldRetryDelay(shardKey);
-        }
-
         if (sendable.length === 0) {
             this.scheduleRateLimitedRetry(shardKey);
 
@@ -10625,7 +10544,7 @@ class LunoraClient {
 
     /**
      * Ask for another flush of this shard after a backoff, because every entry it
-     * drained was HELD for an identity that is not re-confirmed yet.
+     * drained was HELD for an identity that is not known yet.
      *
      * Same state and same timer as a rate-limited replay
      * ({@link LunoraClient.noteReplayRetryDelay}) — one pending flush per shard
@@ -10754,10 +10673,6 @@ class LunoraClient {
      * there), without a credential: the built-in queue sends with its own pinned token.
      */
     private identityVerdict(stamp: null | string | undefined): "match" | "mismatch" | "unknown" {
-        if (this.subjectAwaitingReconfirm()) {
-            return "unknown";
-        }
-
         if (stamp !== null && stamp !== undefined && this.retiredProvisionalStamps.has(stamp)) {
             return "mismatch";
         }
