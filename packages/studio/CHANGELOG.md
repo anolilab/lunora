@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.400](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.399...@lunora/studio@1.0.0-alpha.400) (2026-12-17)
+
+- fix(runtime): keep a rotated admin token ended after a restore (#1933)
+
 ## @lunora/studio [1.0.0-alpha.399](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.398...@lunora/studio@1.0.0-alpha.399) (2026-12-17)
 
 - fix(do): run a client's mutations on a shard in the order it sent them (#1923)
