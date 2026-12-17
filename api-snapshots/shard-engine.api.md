@@ -608,6 +608,7 @@ interface CtxDbOptions {
     relationExistsPushDown?: "always" | "auto" | "never";
     scheduler?: SchedulerLike;
     schema: SchemaLike;
+    skipTriggers?: boolean;
     sql: SqlExec;
     storage?: SystemReaderStorageLike;
 }

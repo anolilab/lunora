@@ -744,8 +744,11 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
          * per-dispatch meter is in flight and a bulk loop is bounded by its per-call
          * row cap alone. The TTL sweep (an alarm work item, no dispatch) passes its
          * own by-value tracker explicitly instead.
+         *
+         * `replay` is set only by the replica / `--remote-data` follower: the rows it copies
+         * already hold what the source's triggers wrote, so its writer skips them.
          */
-        private adminWriter(headroom?: TransactionHeadroomTracker): DatabaseWriterLike {
+        private adminWriter(headroom?: TransactionHeadroomTracker, replay?: true): DatabaseWriterLike {
             const env = (this.env ?? {}) as Record<string, unknown>;
             const scheduler = (config.scheduler?.(env) ?? schedulerStub) as SchedulerLike;
 
@@ -760,6 +763,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 inTransaction: () => this.isInTransaction(),
                 scheduler,
                 schema: schema as unknown as SchemaLike,
+                skipTriggers: replay === true,
                 sql: this.sql as SqlExec,
             });
         }
@@ -893,7 +897,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                 this.ensureMigrated();
             }
 
-            const writer = this.adminWriter();
+            const writer = this.adminWriter(undefined, args.replay);
 
             // `importShardRows` inserts with `allowExplicitId`, so a source
             // database's `_id`s carry across verbatim and every foreign key
@@ -963,7 +967,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
         protected override async runShardApplyCdc(args: RunShardApplyCdcArgs): Promise<{ applied: number }> {
             this.ensureMigrated();
 
-            const writer = this.adminWriter();
+            const writer = this.adminWriter(undefined, args.replay);
 
             await applyCdcChanges(writer, args.changes);
 

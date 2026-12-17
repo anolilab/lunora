@@ -60,6 +60,8 @@ class MirrorShard extends ShardDO {
 
     public readonly reactorsRan: string[] = [];
 
+    public readonly replayFlags: { op: "applyCdc" | "import"; replay: true | undefined }[] = [];
+
     public override async handleRpc(functionPath: string): Promise<unknown> {
         this.ran.push(functionPath);
 
@@ -107,6 +109,8 @@ class MirrorShard extends ShardDO {
     }
 
     protected override async runShardApplyCdc(args: RunShardApplyCdcArgs): Promise<RunShardApplyCdcResult> {
+        this.replayFlags.push({ op: "applyCdc", replay: args.replay });
+
         for (const entry of args.changes as CdcChange[]) {
             if (entry.op === "delete") {
                 this.rows.delete(entry.id);
@@ -119,6 +123,8 @@ class MirrorShard extends ShardDO {
     }
 
     protected override async runShardImport(args: RunShardImportArgs): Promise<ImportShardResult> {
+        this.replayFlags.push({ op: "import", replay: args.replay });
+
         for (const row of args.rows) {
             this.rows.set(String(row.doc["_id"]), row.doc);
         }
@@ -307,6 +313,22 @@ describe("shardDO --remote-data", () => {
         expect(response.status).toBe(403);
         await expect(errorOf(response)).resolves.toMatchObject({ code: "REMOTE_DATA_READ_ONLY", message: expect.stringMatching(/staging/u) });
         expect(shard.rows.has("composed")).toBe(false);
+    });
+
+    it("marks the bootstrap import and the changelog apply as replays, so the writer fires no app trigger", async () => {
+        expect.assertions(1);
+
+        const shard = mirror("tenant-7");
+
+        await shard.fetch(rpc("messages:list"));
+        deployed.changes.push(message(3, "c"));
+        mirrorDatabase.sql.exec("UPDATE __replica_state SET synced_at = 0");
+        await shard.fetch(rpc("messages:list"));
+
+        expect(shard.replayFlags).toStrictEqual([
+            { op: "import", replay: true },
+            { op: "applyCdc", replay: true },
+        ]);
     });
 
     it("runs no local reactor over replayed rows", async () => {

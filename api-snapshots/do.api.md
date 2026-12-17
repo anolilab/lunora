@@ -225,6 +225,7 @@ interface RoleNamespaceTarget {
 ```ts
 interface RunShardApplyCdcArgs {
     changes: ReadonlyArray<CdcChange>;
+    replay?: true;
 }
 ```
 
@@ -289,6 +290,7 @@ interface RunShardImportArgs {
     keepIds?: ReadonlySet<string>;
     onConflict?: ImportConflictMode;
     replaceTables?: ReadonlyArray<string>;
+    replay?: true;
     rows: ReadonlyArray<ImportRow>;
     startLine?: number;
 }
