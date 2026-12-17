@@ -20,6 +20,7 @@
  */
 import { LunoraError } from "@lunora/errors";
 
+import { isValidClientId } from "./ctx-db";
 import { RLS_UNWRAP_SYMBOL } from "./rls-guard";
 import type { DatabaseWriterLike } from "./schema-types";
 import type { WhereInput } from "./where-types";
@@ -252,9 +253,6 @@ const parseRemoteWriteSet = (args: Record<string, unknown>): RemoteWriteSet => {
     };
 };
 
-/** A UUID, which `insert`'s `clientId` accepts; any other id is replayed as a trusted import id. */
-const UUID_RE = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/iu;
-
 const unsupported = (op: string): LunoraError => new LunoraError("NOT_IMPLEMENTED", `remote write: this shard's writer has no ${op}`);
 
 type Replayers = { [Op in RemoteWrite["op"]]: (writer: DatabaseWriterLike, write: Extract<RemoteWrite, { op: Op }>) => Promise<unknown> };
@@ -281,7 +279,9 @@ const REPLAYERS: Replayers = {
         return writer.deleteWhere(write.table, write.where, write.limit === undefined ? undefined : { limit: write.limit });
     },
     insert: async (writer, write) =>
-        UUID_RE.test(write.id)
+        // The deployed writer's own `clientId` rule: an id it would refuse there (a nil or version-0 UUID an import
+        // supplied) replays as a trusted import id instead.
+        isValidClientId(write.id)
             ? writer.insert(write.table, write.doc, { clientId: write.id })
             : writer.insert(write.table, { ...write.doc, _id: write.id }, { allowExplicitId: true }),
     insertManyUnsafe: async (writer, write) => {
@@ -506,7 +506,7 @@ const withStoredDocuments = async (
 
     return Promise.all(
         writes.map(async (write) => {
-            if (write.op === "insert" && !UUID_RE.test(write.id)) {
+            if (write.op === "insert" && !isValidClientId(write.id)) {
                 return { ...write, doc: await stored(write.table, write.id, write.doc) };
             }
 

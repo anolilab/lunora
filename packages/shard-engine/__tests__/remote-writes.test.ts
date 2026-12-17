@@ -155,6 +155,9 @@ describe("parseRemoteWriteSet", () => {
     });
 });
 
+/** UUID-shaped, but neither a version nor a variant the writer's `clientId` check accepts. */
+const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+
 describe("replayRemoteWrites", () => {
     it("replays in order, keeping each insert's id: a UUID as clientId, any other as a trusted explicit id", async () => {
         expect.assertions(1);
@@ -169,6 +172,7 @@ describe("replayRemoteWrites", () => {
             { hard: true, id: "k57abc", op: "delete", table: "posts" },
             { limit: 2, op: "patchWhere", patch: { done: true }, table: "todos", where: { done: false } },
             { docs: [{ _id: "u1" }], limit: 5000, op: "insertManyUnsafe", table: "posts" },
+            { doc: { title: "d" }, id: NIL_UUID, op: "insert", table: "posts" },
         ]);
 
         expect(calls).toStrictEqual([
@@ -179,6 +183,8 @@ describe("replayRemoteWrites", () => {
             ["patchWhere", "todos", { patch: { done: true }, where: { done: false } }, { limit: 2 }],
             // The cap the local call raised: without it a batch over the default limit fails deployed-side.
             ["insertManyUnsafe", "posts", [{ _id: "u1" }], { allowExplicitId: true, limit: 5000 }],
+            // UUID-shaped, but not an id the deployed `clientId` check accepts.
+            ["insert", "posts", { _id: NIL_UUID, title: "d" }, { allowExplicitId: true }],
         ]);
     });
 
@@ -218,12 +224,15 @@ describe("recordRemoteWrites", () => {
         await database.insertManyUnsafe?.("posts", [{ n: "42" }]);
         await database.insert("posts", { n: "42" });
         await database.insert("posts", { n: "42" }, { clientId: uuid });
+        await database.insert("posts", { n: "42" }, { clientId: NIL_UUID });
 
         expect(writes).toStrictEqual([
             { docs: [{ _creationTime: 100, _id: "u0", n: 42 }], op: "insertManyUnsafe", table: "posts" },
             { doc: { _creationTime: 100, _id: "k57abc", n: 42 }, id: "k57abc", op: "insert", table: "posts" },
             // A UUID replays through `clientId`, whose validated path runs the transforms deployed-side.
             { doc: { n: "42" }, id: uuid, op: "insert", table: "posts" },
+            // Replayed as a trusted id, so it ships the stored row as the other trusted ids do.
+            { doc: { _creationTime: 100, _id: NIL_UUID, n: 42 }, id: NIL_UUID, op: "insert", table: "posts" },
         ]);
     });
 

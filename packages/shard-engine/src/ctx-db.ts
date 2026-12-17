@@ -231,8 +231,10 @@ const CLIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a
  * unguessable and fixed-shape; the primary-key constraint still enforces actual
  * uniqueness at insert time — this only gates the *shape*.
  */
+const isValidClientId = (clientId: string): boolean => CLIENT_ID_PATTERN.test(clientId);
+
 const assertValidClientId = (clientId: string): void => {
-    if (!CLIENT_ID_PATTERN.test(clientId)) {
+    if (!isValidClientId(clientId)) {
         throw new LunoraError("INTERNAL", `invalid clientId ${JSON.stringify(clientId)}: a client-supplied row id must be a UUID`);
     }
 };
@@ -5874,7 +5876,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         : writer;
 };
 
-export { assertStorableRowId, assertValidClientId, createShardCtxDb, meterReadBytes, normalizeIdStructurally, NotUniqueError };
+export { assertStorableRowId, assertValidClientId, createShardCtxDb, isValidClientId, meterReadBytes, normalizeIdStructurally, NotUniqueError };
 export type { SearchBackfillProgress } from "./ctx-db-backfill";
 export { backfillAggregateIndexes, backfillRankIndexes, backfillSearchIndexes } from "./ctx-db-backfill";
 export type { CdcChange, CdcChangeKey } from "./ctx-db-cdc";
