@@ -5,7 +5,7 @@
 import { lunoraTest } from "@lunora/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { expire, feed, flush, list, strokes } from "../lunora/cursors";
+import { expire, feed, flush, list, strokePage, strokes } from "../lunora/cursors";
 import schema from "../lunora/schema";
 
 const ROOM = "room-1";
@@ -165,6 +165,50 @@ describe("cursors", () => {
         expect(result.rows.map((row) => row.client)).toEqual(["a", "b"]);
         expect(result.strokes.map((stroke) => stroke.client)).toEqual(["b"]);
         expect(result.strokes[0]?.strokeAt).toBe(T0 + 30_000);
+    });
+
+    it("gives two strokes of one visitor that finish in the same mutation distinct ids, though they share a clock time", async () => {
+        expect.hasAssertions();
+
+        await t.mutation(flush, { room: ROOM, moves: [move("a", false, pts(3), 0), move("a", false, pts(3, 10), 0)] });
+
+        const stored = await t.query(strokes, { room: ROOM });
+        const { strokes: feedStrokes } = await t.query(feed, { room: ROOM });
+
+        expect(feedStrokes).toHaveLength(2);
+        expect(feedStrokes[0]?.strokeAt).toBe(feedStrokes[1]?.strokeAt);
+        expect(stored).toHaveLength(2);
+        expect(new Set(feedStrokes.map((stroke) => stroke.strokeId)).size).toBe(2);
+    });
+
+    it("pages through a backlog larger than the feed, so every retained stroke can be read", async () => {
+        expect.hasAssertions();
+
+        for (let i = 0; i < 600; i += 1) {
+            // Each flush lands before the next is sent, so each one finishes its own stroke.
+            // eslint-disable-next-line no-await-in-loop -- each flush reads the row the flush before it wrote
+            await t.mutation(flush, { room: ROOM, moves: [move("a", false, pts(2, i), i)] });
+        }
+
+        const fed = await t.query(feed, { room: ROOM });
+        const ids = new Set<string>();
+        let cursor: string | undefined;
+        let isDone = false;
+
+        while (!isDone) {
+            // eslint-disable-next-line no-await-in-loop -- each page's cursor is the one the page before returned
+            const page = await t.query(strokePage, { room: ROOM, cursor });
+
+            for (const stroke of page.strokes) {
+                ids.add(stroke.strokeId);
+            }
+
+            isDone = page.isDone;
+            cursor = page.continueCursor ?? undefined;
+        }
+
+        expect(fed.strokes).toHaveLength(512);
+        expect(ids.size).toBe(600);
     });
 
     it("removes finished strokes older than the stroke lifetime and keeps the newer ones", async () => {

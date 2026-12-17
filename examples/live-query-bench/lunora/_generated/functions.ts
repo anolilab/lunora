@@ -72,6 +72,7 @@ export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = presen
     "cursors:feed": lunora_cursors_0.feed as unknown as RegisteredLunoraFunction,
     "cursors:flush": lunora_cursors_0.flush as unknown as RegisteredLunoraFunction,
     "cursors:list": lunora_cursors_0.list as unknown as RegisteredLunoraFunction,
+    "cursors:strokePage": lunora_cursors_0.strokePage as unknown as RegisteredLunoraFunction,
     "cursors:strokes": lunora_cursors_0.strokes as unknown as RegisteredLunoraFunction,
     "diagnostics:noop": lunora_diagnostics_1.noop as unknown as RegisteredLunoraFunction,
     "diagnostics:touchOne": lunora_diagnostics_1.touchOne as unknown as RegisteredLunoraFunction,
@@ -175,6 +176,20 @@ if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(
 if (typeof source["room"] !== "string") return DEFER;
 if (source["room"].length > 128) return DEFER;
 return { "room": source["room"] };
+});
+if (lunora_cursors_0.strokePage !== undefined) installCompiledValidatorMap(lunora_cursors_0.strokePage.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["room"] !== "string") return DEFER;
+if (source["room"].length > 128) return DEFER;
+let __has1 = false;
+let __val1;
+if (source["cursor"] !== undefined) {
+if (typeof source["cursor"] !== "string") return DEFER;
+__val1 = source["cursor"];
+__has1 = true;
+}
+return { "room": source["room"], ...(__has1 ? { "cursor": __val1 } : {}) };
 });
 if (lunora_cursors_0.strokes !== undefined) installCompiledValidatorMap(lunora_cursors_0.strokes.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
@@ -292,9 +307,10 @@ export type CallerCtx = ActionCtx | MutationCtx | QueryCtx;
 export interface Caller {
     cursors: {
         expire: (args: { room: string }) => Promise<number>;
-        feed: (args: { room: string }) => Promise<{ rows: { client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { t?: number; x: number; y: number }[]; strokeAt: number }[]; strokes: { id: import("#lunora/_generated/server.js").Id<"strokes">; client: string; strokeAt: number; color: string; width: number; points: { x: number; y: number; t?: number; }[]; }[] }>;
+        feed: (args: { room: string }) => Promise<{ rows: { client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { t?: number; x: number; y: number }[]; strokeAt: number; strokeId: string }[]; strokes: { id: string; client: string; color: string; points: { t?: number; x: number; y: number }[]; strokeAt: number; strokeId: string; width: number }[] }>;
         flush: (args: { room: string; moves: Array<{ client: string; op: string; seq: number; x: number; y: number; down: boolean; t?: number; color?: string; width?: number; points?: Array<{ x: number; y: number; t?: number }> }> }) => Promise<number>;
-        list: (args: { room: string }) => Promise<{ client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { t?: number; x: number; y: number }[]; strokeAt: number }[]>;
+        list: (args: { room: string }) => Promise<{ client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { t?: number; x: number; y: number }[]; strokeAt: number; strokeId: string }[]>;
+        strokePage: (args: { room: string; cursor?: string }) => Promise<{ continueCursor: null | string; isDone: boolean; strokes: { id: string; client: string; color: string; points: { t?: number; x: number; y: number }[]; strokeAt: number; strokeId: string; width: number }[] }>;
         strokes: (args: { room: string }) => Promise<{ client: string; color: string; width: number; points: { x: number; y: number; t?: number; }[]; }[]>;
     };
     diagnostics: {
@@ -350,6 +366,7 @@ export const createCaller = (context: CallerCtx): Caller => ({
         feed: (args) => callRegistered(context, "cursors:feed", args),
         flush: (args) => callRegistered(context, "cursors:flush", args),
         list: (args) => callRegistered(context, "cursors:list", args),
+        strokePage: (args) => callRegistered(context, "cursors:strokePage", args),
         strokes: (args) => callRegistered(context, "cursors:strokes", args),
     },
     diagnostics: {

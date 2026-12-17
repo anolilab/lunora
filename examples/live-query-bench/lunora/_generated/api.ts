@@ -6,9 +6,10 @@ import type { FunctionReference } from "lunorash/client";
 export interface ApiTypes {
     cursors: {
         expire: FunctionReference<"mutation", { room: string }, number>;
-        feed: FunctionReference<"query", { room: string }, { rows: { client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { t?: number; x: number; y: number }[]; strokeAt: number }[]; strokes: { id: import("#lunora/_generated/server.js").Id<"strokes">; client: string; strokeAt: number; color: string; width: number; points: { x: number; y: number; t?: number; }[]; }[] }>;
+        feed: FunctionReference<"query", { room: string }, { rows: { client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { t?: number; x: number; y: number }[]; strokeAt: number; strokeId: string }[]; strokes: { id: string; client: string; color: string; points: { t?: number; x: number; y: number }[]; strokeAt: number; strokeId: string; width: number }[] }>;
         flush: FunctionReference<"mutation", { room: string; moves: Array<{ client: string; op: string; seq: number; x: number; y: number; down: boolean; t?: number; color?: string; width?: number; points?: Array<{ x: number; y: number; t?: number }> }> }, number>;
-        list: FunctionReference<"query", { room: string }, { client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { t?: number; x: number; y: number }[]; strokeAt: number }[]>;
+        list: FunctionReference<"query", { room: string }, { client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { t?: number; x: number; y: number }[]; strokeAt: number; strokeId: string }[]>;
+        strokePage: FunctionReference<"query", { room: string; cursor?: string }, { continueCursor: null | string; isDone: boolean; strokes: { id: string; client: string; color: string; points: { t?: number; x: number; y: number }[]; strokeAt: number; strokeId: string; width: number }[] }>;
         strokes: FunctionReference<"query", { room: string }, { client: string; color: string; width: number; points: { x: number; y: number; t?: number; }[]; }[]>;
     };
     diagnostics: {
@@ -28,6 +29,7 @@ export const api: ApiTypes = {
         feed: { __lunoraRef: "cursors:feed" },
         flush: { __lunoraRef: "cursors:flush" },
         list: { __lunoraRef: "cursors:list" },
+        strokePage: { __lunoraRef: "cursors:strokePage" },
         strokes: { __lunoraRef: "cursors:strokes" },
     },
     diagnostics: {

@@ -24,7 +24,7 @@
       "file": "cursors",
       "hasEmailArg": false,
       "kind": "query",
-      "line": 109,
+      "line": 120,
       "visibility": "public"
     },
     {
@@ -51,7 +51,34 @@
       "file": "cursors",
       "hasEmailArg": false,
       "kind": "query",
-      "line": 122,
+      "line": 133,
+      "visibility": "public"
+    },
+    {
+      "callsMail": false,
+      "emitsEvent": false,
+      "fanOut": false,
+      "handlesErrors": false,
+      "reachesOutbound": false,
+      "runsAiGeneration": false,
+      "throwsBareError": false,
+      "unboundedAiGeneration": false,
+      "usesInsertManyUnsafe": false,
+      "writesUserTable": false,
+      "exempt": false,
+      "exemptReason": "",
+      "usesAuthorize": false,
+      "usesCaptcha": false,
+      "usesEmailGate": false,
+      "usesMask": false,
+      "usesRateLimit": false,
+      "usesRls": false,
+      "analyzableBody": true,
+      "exportName": "strokePage",
+      "file": "cursors",
+      "hasEmailArg": false,
+      "kind": "query",
+      "line": 154,
       "visibility": "public"
     },
     {
@@ -78,7 +105,7 @@
       "file": "cursors",
       "hasEmailArg": false,
       "kind": "query",
-      "line": 142,
+      "line": 170,
       "visibility": "public"
     },
     {
@@ -105,7 +132,7 @@
       "file": "cursors",
       "hasEmailArg": false,
       "kind": "mutation",
-      "line": 159,
+      "line": 187,
       "visibility": "public"
     },
     {
@@ -132,7 +159,7 @@
       "file": "cursors",
       "hasEmailArg": false,
       "kind": "mutation",
-      "line": 229,
+      "line": 267,
       "visibility": "public"
     },
     {

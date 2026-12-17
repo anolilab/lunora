@@ -327,23 +327,33 @@ const flush = async () => {
 const drawnEvent = (type, client, data, t) => ({ type, client, data, t });
 
 /**
- * Identifies a stroke: its visitor and the start its cursor row carried. A stored stroke and its live row share it.
+ * Identifies a stroke: its visitor and the id its cursor row carried. A stored stroke and its live row share it, and two
+ * strokes of one visitor that share a clock time do not.
  * @param {string} client the visitor
- * @param {number} strokeAt the start the stroke's row carried
+ * @param {string} strokeId the stroke's id
  * @returns {string} the key
  */
-const strokeKey = (client, strokeAt) => JSON.stringify([client, strokeAt]);
+const strokeKey = (client, strokeId) => JSON.stringify([client, strokeId]);
+
+/**
+ * Orders one visitor's strokes by start. At the same clock time a finished stroke comes first, since an open one there is
+ * the newer of the two.
+ * @param {{ strokeAt: number, finished: boolean }} a one stroke
+ * @param {{ strokeAt: number, finished: boolean }} b another stroke
+ * @returns {number} the order
+ */
+const byStart = (a, b) => a.strokeAt - b.strokeAt || Number(b.finished) - Number(a.finished);
 
 /**
  * Draws the points of one stroke the page has not seen yet, then the stroke's end once it has finished. `progress` keeps
  * what each stroke has sent, so a stroke that a later update delivers again draws nothing twice.
  * @param {Map<string, object>} progress what each stroke has already sent, updated in place
  * @param {Array<object>} drawn the drawing events, appended to
- * @param {{ client: string, strokeAt: number, color: string, width: number, points: Array<{ x: number, y: number, t?: number }>, finished: boolean }} stroke the stroke as the feed has it
+ * @param {{ client: string, strokeId: string, strokeAt: number, color: string, width: number, points: Array<{ x: number, y: number, t?: number }>, finished: boolean }} stroke the stroke as the feed has it
  * @param {number} now the time of this result
  */
 const drawStroke = (progress, drawn, stroke, now) => {
-    const key = strokeKey(stroke.client, stroke.strokeAt);
+    const key = strokeKey(stroke.client, stroke.strokeId);
     const sent = progress.get(key) ?? { count: 0, ended: false, last: undefined, touched: now };
 
     for (const p of stroke.points.slice(sent.count)) {
@@ -365,11 +375,60 @@ const drawStroke = (progress, drawn, stroke, now) => {
 };
 
 /**
- * Turns one `cursors.feed` result into the drawing events the page needs, and the cursors it shows. A visitor's strokes are
- * drawn in the order they started, because the page draws each `drag_moved` into the stroke its visitor opened last. A
- * stroke that finished between two updates arrives in `feed.strokes`, so no point of it is lost. `state` keeps each
- * visitor's cursor freshness and each stroke's progress, and is updated here.
- * @param {{ rows: Array<object>, strokes: Array<object> }} feed the visitors' rows, and the strokes finished in the last minute
+ * Draws a set of strokes, each visitor's in start order, because the page draws each `drag_moved` into the stroke its
+ * visitor opened last.
+ * @param {Array<object>} strokes the strokes to draw, from any visitors
+ * @param {Array<object>} drawn the drawing events, appended to
+ * @param {{ seen: Map<string, object>, progress: Map<string, object> }} state what the adapter has already sent, updated in place
+ * @param {number} now the time of this result
+ */
+const drawStrokes = (strokes, drawn, state, now) => {
+    const byClient = new Map();
+
+    for (const stroke of strokes) {
+        byClient.set(stroke.client, [...(byClient.get(stroke.client) ?? []), stroke]);
+    }
+
+    for (const list of byClient.values()) {
+        list.sort(byStart);
+
+        for (const stroke of list) {
+            drawStroke(state.progress, drawn, stroke, now);
+        }
+    }
+};
+
+/**
+ * A stored stroke, as the stroke the page draws.
+ * @param {{ client: string, strokeId: string, strokeAt: number, color: string, width: number, points: Array<{ x: number, y: number, t?: number }> }} stored one stored stroke
+ * @returns {object} the stroke, finished
+ */
+const finishedStroke = (stored) => {
+    return {
+        client: stored.client,
+        color: stored.color,
+        finished: true,
+        points: stored.points,
+        strokeAt: stored.strokeAt,
+        strokeId: stored.strokeId,
+        width: stored.width,
+    };
+};
+
+/**
+ * A visitor's live row, as the stroke it is drawing: finished once its pen has lifted.
+ * @param {{ client: string, strokeId: string, strokeAt: number, color: string, width: number, stroke: Array<{ x: number, y: number, t?: number }>, down: boolean }} row one row of the feed
+ * @returns {object} the stroke
+ */
+const liveStroke = (row) => {
+    return { client: row.client, color: row.color, finished: !row.down, points: row.stroke, strokeAt: row.strokeAt, strokeId: row.strokeId, width: row.width };
+};
+
+/**
+ * Turns one `cursors.feed` result into the drawing events the page needs, and the cursors it shows. A stroke that finished
+ * between two updates arrives in `feed.strokes`, so no point of it is lost. `state` keeps each visitor's cursor freshness
+ * and each stroke's progress, and is updated here.
+ * @param {{ rows: Array<object>, strokes: Array<object> }} feed the visitors' rows, and the newest strokes finished in the last minute
  * @param {{ seen: Map<string, object>, progress: Map<string, object> }} state what the adapter has already sent, updated in place
  * @param {number} now the time of this result
  * @returns {{ drawn: Array<{ type: string, client: string, data: Record<string, number | string>, t?: number }>, cursors: unknown[][] }} the drawing events to send and the cursors to show
@@ -378,32 +437,19 @@ export const diffFeed = (feed, state, now) => {
     const drawn = [];
     const cursors = [];
     const present = new Set();
-    const stored = new Set(feed.strokes.map((s) => strokeKey(s.client, s.strokeAt)));
-    const byClient = new Map();
-    const add = (stroke) => {
-        byClient.set(stroke.client, [...(byClient.get(stroke.client) ?? []), stroke]);
-    };
-
-    for (const s of feed.strokes) {
-        add({ client: s.client, strokeAt: s.strokeAt, color: s.color, width: s.width, points: s.points, finished: true });
-    }
+    const stored = new Set(feed.strokes.map((s) => strokeKey(s.client, s.strokeId)));
+    const strokes = feed.strokes.map((s) => finishedStroke(s));
 
     for (const row of feed.rows) {
         present.add(row.client);
 
         // The store holds the whole stroke of a finished row, so the row adds nothing to it.
-        if (!stored.has(strokeKey(row.client, row.strokeAt))) {
-            add({ client: row.client, strokeAt: row.strokeAt, color: row.color, width: row.width, points: row.stroke, finished: !row.down });
+        if (!stored.has(strokeKey(row.client, row.strokeId))) {
+            strokes.push(liveStroke(row));
         }
     }
 
-    for (const strokes of byClient.values()) {
-        strokes.sort((a, b) => a.strokeAt - b.strokeAt);
-
-        for (const stroke of strokes) {
-            drawStroke(state.progress, drawn, stroke, now);
-        }
-    }
+    drawStrokes(strokes, drawn, state, now);
 
     for (const row of feed.rows) {
         const before = state.seen.get(row.client) ?? { seq: undefined, changed: now };
@@ -435,10 +481,41 @@ export const diffFeed = (feed, state, now) => {
     return { drawn, cursors };
 };
 
-const onFeed = (feed) => {
-    const now = Date.now();
-    const { drawn, cursors } = diffFeed(feed, feedState, now);
+/**
+ * Draws every stroke the room retains. `cursors.feed` carries only the newest of them, so a fresh subscription reads the
+ * rest of the window page by page first. A stroke that a page and the feed both carry draws once, since `progress` is
+ * keyed by the stroke.
+ * @param {(cursor: string | undefined) => Promise<{ strokes: Array<object>, continueCursor: string | null, isDone: boolean }>} fetchPage reads one page of stored strokes
+ * @param {{ seen: Map<string, object>, progress: Map<string, object> }} state what the adapter has already sent, updated in place
+ * @param {number} now the time of this result
+ * @returns {Promise<Array<{ type: string, client: string, data: Record<string, number | string>, t?: number }>>} the drawing events to send
+ */
+export const catchUp = async (fetchPage, state, now) => {
+    const strokes = [];
+    let cursor;
+    let isDone = false;
 
+    while (!isDone) {
+        const page = await fetchPage(cursor);
+
+        strokes.push(...page.strokes.map((s) => finishedStroke(s)));
+        isDone = page.isDone;
+        cursor = page.continueCursor ?? undefined;
+    }
+
+    const drawn = [];
+
+    drawStrokes(strokes, drawn, state, now);
+
+    return drawn;
+};
+
+/**
+ * Stores drawing events in the log and sends them to every stream.
+ * @param {Array<{ type: string, client: string, data: object, t?: number }>} drawn the events, in order
+ * @param {number} now the time they were drawn
+ */
+const publish = (drawn, now) => {
     for (const d of drawn) {
         events.push({ id: ++lastId, type: d.type, data: d.data, client: d.client, at: now, ...(d.t === undefined ? {} : { t: d.t }) });
     }
@@ -446,7 +523,13 @@ const onFeed = (feed) => {
     if (drawn.length > 0) {
         broadcast({ kind: "batch", now, sent: {}, events: events.slice(-drawn.length) });
     }
+};
 
+const onFeed = (feed) => {
+    const now = Date.now();
+    const { drawn, cursors } = diffFeed(feed, feedState, now);
+
+    publish(drawn, now);
     broadcast({ kind: "cursors", now, cursors });
 };
 
@@ -604,10 +687,46 @@ export const start = () => {
     const server = createServer(handle);
 
     attachSockets(server);
-    lunora.subscribe(api.cursors.feed, { room: ROOM }, onFeed, {
-        shardKey: ROOM,
-        onError: (error) => console.error("subscription failed:", error.message ?? error),
-    });
+
+    // The feed carries only the newest strokes, so the first snapshots wait until the rest of the retained window is drawn.
+    // Otherwise an older stroke of a visitor could be drawn after a newer one.
+    let ready = false;
+    let latest;
+
+    lunora.subscribe(
+        api.cursors.feed,
+        { room: ROOM },
+        (feed) => {
+            if (ready) {
+                onFeed(feed);
+            } else {
+                latest = feed;
+            }
+        },
+        {
+            shardKey: ROOM,
+            onError: (error) => console.error("subscription failed:", error.message ?? error),
+        },
+    );
+
+    const restore = async () => {
+        try {
+            publish(
+                await catchUp((cursor) => lunora.query(api.cursors.strokePage, { room: ROOM, cursor }, { shardKey: ROOM }), feedState, Date.now()),
+                Date.now(),
+            );
+        } catch (error) {
+            console.error("catch-up failed:", error.message ?? error);
+        }
+
+        ready = true;
+
+        if (latest !== undefined) {
+            onFeed(latest);
+        }
+    };
+
+    void restore();
 
     setInterval(() => {
         for (const res of streams) {

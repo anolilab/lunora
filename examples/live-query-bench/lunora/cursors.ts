@@ -21,12 +21,17 @@ const STROKES_SHOWN = 150;
 /** Finished strokes one `feed` read returns: the room's strokes of the last minute, newest first. */
 const FEED_STROKES = 512;
 
+/** Finished strokes one `strokePage` read returns. */
+const STROKE_PAGE = 200;
+
 /** The draw page forgets a stroke this long after it ends, so a stored stroke older than this is removed. */
 const STROKE_TTL_MS = 60_000;
 
 const point = v.object({ x: v.number(), y: v.number(), t: v.optional(v.number()) });
 
 type Point = { t?: number; x: number; y: number };
+
+type StrokeRow = { _id: string; client: string; color: string; points: Point[]; strokeAt: number; strokeId: string; width: number };
 
 type VisitorRow = {
     client: string;
@@ -35,6 +40,7 @@ type VisitorRow = {
     seq: number;
     stroke?: Point[];
     strokeAt?: number;
+    strokeId?: string;
     t?: number;
     width?: number;
     x: number;
@@ -46,37 +52,41 @@ type VisitorRow = {
  * open stroke. When the pen lifts, or the stroke reaches `MAX_STROKE_POINTS`, the row keeps the finished stroke until the
  * next one starts, so a subscriber still sees the points of the flush that ended it. `strokeAt` tells one stroke from the
  * next. A full stroke on a row whose pen is still down is already stored, so the row's next points start a new stroke.
+ *
+ * `strokeId` is the op of the move that started the stroke. A move starts at most one stroke and an op is unique to its
+ * write, so the id tells two strokes apart even when they share a clock time, and it is the same on retry.
  */
 const strokeAfter = (
-    row: { down: boolean; stroke?: Point[]; strokeAt?: number } | null,
+    row: { down: boolean; stroke?: Point[]; strokeAt?: number; strokeId?: string } | null,
     down: boolean,
     points: Point[],
     now: number,
-): { finished?: Point[]; stroke: Point[]; strokeAt?: number } => {
+    op: string,
+): { finished?: Point[]; stroke: Point[]; strokeAt?: number; strokeId?: string } => {
     if (row?.down && (row.stroke?.length ?? 0) < MAX_STROKE_POINTS) {
         const stroke = [...(row.stroke ?? []), ...points];
 
         if (!down || stroke.length >= MAX_STROKE_POINTS) {
-            return { finished: stroke, stroke, strokeAt: row.strokeAt };
+            return { finished: stroke, stroke, strokeAt: row.strokeAt, strokeId: row.strokeId };
         }
 
-        return { stroke, strokeAt: row.strokeAt };
+        return { stroke, strokeAt: row.strokeAt, strokeId: row.strokeId };
     }
 
     if (down) {
-        return { stroke: [...points], strokeAt: now };
+        return { stroke: [...points], strokeAt: now, strokeId: op };
     }
 
     // The pen was up. Points that arrive with a pen-up start and end a stroke inside this one flush.
     if (points.length > 0) {
-        return { finished: [...points], stroke: [...points], strokeAt: now };
+        return { finished: [...points], stroke: [...points], strokeAt: now, strokeId: op };
     }
 
-    return { stroke: row?.stroke ?? [], strokeAt: row?.strokeAt };
+    return { stroke: row?.stroke ?? [], strokeAt: row?.strokeAt, strokeId: row?.strokeId };
 };
 
 /** A visitor's row as the page reads it, with the defaults a row written before a field existed takes. */
-const visitor = ({ client, seq, x, y, down, t, color, width, stroke, strokeAt }: VisitorRow) => {
+const visitor = ({ client, seq, x, y, down, t, color, width, stroke, strokeAt, strokeId }: VisitorRow) => {
     return {
         client,
         seq,
@@ -88,6 +98,7 @@ const visitor = ({ client, seq, x, y, down, t, color, width, stroke, strokeAt }:
         width: width ?? 8,
         stroke: stroke ?? [],
         strokeAt: strokeAt ?? 0,
+        strokeId: strokeId ?? "",
     };
 };
 
@@ -115,6 +126,11 @@ export const list = query.input({ room: v.string().max(128) }).query(async ({ ar
     return rows.map((row) => visitor(row));
 });
 
+/** A stored stroke as the draw adapter reads it. */
+const storedStroke = ({ _id, client, strokeAt, strokeId, color, width, points }: StrokeRow) => {
+    return { id: _id, client, color, points, strokeAt, strokeId, width };
+};
+
 /**
  * What the draw adapter draws, in one read: every visitor's row and every stroke that finished in the last
  * `STROKE_TTL_MS`. One read keeps the two consistent, so a stroke that finished between two updates still arrives.
@@ -132,10 +148,22 @@ export const feed = query.input({ room: v.string().max(128) }).query(async ({ ar
 
     return {
         rows: rows.map((row) => visitor(row)),
-        strokes: strokes.map(({ _id, client, strokeAt, color, width, points }) => {
-            return { id: _id, client, strokeAt, color, width, points };
-        }),
+        strokes: strokes.map((row) => storedStroke(row)),
     };
+});
+
+/**
+ * One page of the room's strokes finished in the last `STROKE_TTL_MS`, newest first. `feed` carries only the newest
+ * `FEED_STROKES`, so the adapter's catch-up walks the rest of the window through this query, page by page.
+ */
+export const strokePage = query.input({ room: v.string().max(128), cursor: v.optional(v.string()) }).query(async ({ args, ctx }) => {
+    const page = await ctx.db
+        .query("strokes")
+        .withIndex("by_room_at", (q) => q.eq("room", args.room).gte("at", ctx.now - STROKE_TTL_MS))
+        .order("desc")
+        .paginate({ cursor: args.cursor ?? null, numItems: STROKE_PAGE });
+
+    return { continueCursor: page.continueCursor, isDone: page.isDone, strokes: page.page.map((row) => storedStroke(row)) };
 });
 
 /** The room's finished strokes, newest first. */
@@ -187,7 +215,7 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
 
         const color = next.color ?? row?.color ?? "purple";
         const width = next.width ?? row?.width ?? 8;
-        const { finished, stroke, strokeAt } = strokeAfter(row, next.down, points, ctx.now);
+        const { finished, stroke, strokeAt, strokeId } = strokeAfter(row, next.down, points, ctx.now, next.op);
 
         if (finished && finished.length >= 2) {
             // eslint-disable-next-line no-await-in-loop -- each move's writes commit before the next move reads the room
@@ -199,6 +227,7 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
                 points: finished,
                 at: ctx.now,
                 strokeAt: strokeAt ?? ctx.now,
+                strokeId: strokeId ?? next.op,
             });
         }
 
@@ -212,7 +241,7 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
             color,
             width,
             stroke,
-            ...(strokeAt === undefined ? {} : { strokeAt }),
+            ...(strokeAt === undefined ? {} : { strokeAt, strokeId }),
             updated: ctx.now,
         };
 

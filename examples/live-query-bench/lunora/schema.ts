@@ -34,6 +34,7 @@ export default defineSchema({
         width: v.optional(v.number()),
         stroke: v.optional(v.array(point)),
         strokeAt: v.optional(v.number()),
+        strokeId: v.optional(v.string()),
         updated: v.optional(v.number()),
     })
         .shardBy("room")
@@ -51,6 +52,7 @@ export default defineSchema({
         points: v.array(point),
         at: v.number(),
         strokeAt: v.number(),
+        strokeId: v.string(),
     })
         .shardBy("room")
         .index("by_room_at", ["room", "at"]),

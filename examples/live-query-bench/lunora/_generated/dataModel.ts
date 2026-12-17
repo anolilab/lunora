@@ -44,6 +44,7 @@ export interface Doc_cursors {
     width?: number;
     stroke?: Array<{ x: number; y: number; t?: number }>;
     strokeAt?: number;
+    strokeId?: string;
     updated?: number;
 }
 
@@ -57,6 +58,7 @@ export interface Doc_strokes {
     points: Array<{ x: number; y: number; t?: number }>;
     at: number;
     strokeAt: number;
+    strokeId: string;
 }
 
 export interface Doc_receipts {
@@ -144,6 +146,7 @@ export interface Insert_cursors {
     width?: number;
     stroke?: Array<{ x: number; y: number; t?: number }>;
     strokeAt?: number;
+    strokeId?: string;
     updated?: number;
 }
 
@@ -157,6 +160,7 @@ export interface Insert_strokes {
     points: Array<{ x: number; y: number; t?: number }>;
     at: number;
     strokeAt: number;
+    strokeId: string;
 }
 
 export interface Insert_receipts {

@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 
 import { describe, expect, it } from "vitest";
 
-import { attachSockets, diffFeed, evictIdle, flushPens, handle, ingest, prune } from "../bench/kyber-draw/adapter.mjs";
+import { attachSockets, catchUp, diffFeed, evictIdle, flushPens, handle, ingest, prune } from "../bench/kyber-draw/adapter.mjs";
 
 type Pt = { t?: number; x: number; y: number };
 type Move = { client: string; down: boolean; op: string; points: Pt[]; seq: number };
@@ -29,6 +29,7 @@ const row = (strokeAt: number, down: boolean, stroke: Pt[], seq = 1) => {
         down,
         seq,
         strokeAt,
+        strokeId: String(strokeAt),
         stroke,
         t: null,
         width: 8,
@@ -205,8 +206,8 @@ const feedOf = (rows: object[], strokes: object[] = []) => {
 };
 
 /** A finished stroke as the store holds it, with the start its cursor row carried. */
-const stored = (client: string, strokeAt: number, points: Pt[], color = "red") => {
-    return { at: strokeAt, client, color, id: `${client}-${String(strokeAt)}`, points, strokeAt, width: 8 };
+const stored = (client: string, strokeAt: number, points: Pt[], color = "red", strokeId = String(strokeAt)) => {
+    return { at: strokeAt, client, color, points, strokeAt, strokeId, width: 8 };
 };
 
 /**
@@ -320,6 +321,25 @@ describe("diffFeed", () => {
         const { drawn } = diffFeed(feedOf([row(5, false, points)], [stored("v", 5, points)]), state, 100);
 
         expect(drawn.map((d) => d.type)).toEqual(["drag_started", "drag_moved", "drag_ended"]);
+    });
+
+    it("draws two strokes of one visitor that share a clock time, each in full", () => {
+        expect.hasAssertions();
+
+        const state = freshState();
+        const strokes = [stored("v", 5, [pt(1, 1), pt(2, 2)], "red", "op-a"), stored("v", 5, [pt(7, 7), pt(8, 8)], "red", "op-b")];
+        const { drawn } = diffFeed(feedOf([], strokes), state, 150);
+
+        expect(pageStrokes(drawn)).toEqual([
+            [
+                [1, 1],
+                [2, 2],
+            ],
+            [
+                [7, 7],
+                [8, 8],
+            ],
+        ]);
     });
 
     it("reports the cursors of visitors that moved recently, and forgets a visitor that left", () => {
@@ -452,5 +472,31 @@ describe("socket events", () => {
             server.closeAllConnections();
             server.close();
         }
+    });
+});
+
+describe("catch-up", () => {
+    it("draws a backlog larger than one feed, each stroke once, and the feed afterwards draws nothing new", async () => {
+        expect.hasAssertions();
+
+        // Newest first, as `cursors.strokePage` pages them, 600 strokes against a 200-stroke page.
+        const newestFirst = Array.from({ length: 600 }, (_, i) => stored("v", i + 1, [pt(i, 0), pt(i, 1)], "red", `op-${String(i)}`)).toReversed();
+        const fetchPage = (cursor: string | undefined) => {
+            const start = cursor === undefined ? 0 : Number(cursor);
+            const next = start + 200;
+
+            return Promise.resolve({
+                continueCursor: next < newestFirst.length ? String(next) : null,
+                isDone: next >= newestFirst.length,
+                strokes: newestFirst.slice(start, next),
+            });
+        };
+        const state = freshState();
+        const drawn = await catchUp(fetchPage, state, 1000);
+
+        expect(drawn.filter((d) => d.type === "drag_ended")).toHaveLength(600);
+
+        // The feed then carries the newest 512 of the same strokes, all drawn already.
+        expect(diffFeed(feedOf([], newestFirst.slice(0, 512)), state, 1100).drawn).toEqual([]);
     });
 });
