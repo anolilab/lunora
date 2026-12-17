@@ -263,7 +263,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     ];
 
     if (resolved.studio) {
-        plugins.push(studioPlugin(resolved));
+        plugins.push(studioPlugin(resolved, onCelld));
     }
 
     if (resolved.validateWrangler) {

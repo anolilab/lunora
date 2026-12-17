@@ -1306,6 +1306,37 @@ export const schema = defineSchema({
             expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not in the running worker yet"));
         });
 
+        it("gives the drift hint on a celld dev session, which runs the project's own config over a named one", async () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+
+            const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "wrangler.custom.jsonc" } }, undefined, () => true);
+            const { server } = makeStubServer();
+
+            Object.assign(server.config, { root: workdir });
+            const warn = vi.fn<(message: string) => void>();
+
+            server.config.logger.warn = warn;
+            vi.mocked(pendingBindingChanges).mockResolvedValue(["DB (D1 database)"]);
+
+            (plugin.config as (userConfig: unknown, env: { command: "build" | "serve"; isPreview: boolean }) => void)(undefined, {
+                command: "serve",
+                isPreview: false,
+            });
+            wireServer(plugin, server);
+
+            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
+                if (event === "change") {
+                    listener(join(workdir, "src", "worker.ts"));
+                }
+            }
+
+            await vi.runAllTimersAsync();
+
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
+        });
+
         it("says nothing about binding drift for a cloudflare: false worker that runs a custom wranglerConfigPath", async () => {
             expect.assertions(1);
 

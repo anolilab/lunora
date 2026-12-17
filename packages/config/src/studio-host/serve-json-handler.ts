@@ -32,6 +32,8 @@ interface LocalEndpointContext {
     readonly lazyFunctions?: CodegenOptions["lazyFunctions"];
     /** Override the lunora subdirectory name. Defaults to `"lunora"`. */
     readonly schemaDirectory?: string;
+    /** The wrangler config (absolute) the dev worker runs, whose queues and assets a studio edit regenerates from. */
+    readonly workerConfigPath?: string;
 }
 
 /** A request adapted from a host transport, passed to a local-dev handler. */

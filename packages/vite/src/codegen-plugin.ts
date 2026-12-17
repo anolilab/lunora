@@ -409,14 +409,6 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             return path;
         }
     };
-    const runsCustomWorkerConfig = (viteRoot: string): boolean => {
-        const workerConfigPath = cloudflareConfigPath(options, viteRoot);
-
-        return (
-            workerConfigPath !== undefined &&
-            canonical(workerConfigPath) !== canonical(resolve(findWranglerFile(options.projectRoot) ?? join(options.projectRoot, WRANGLER_FILES[0])))
-        );
-    };
 
     // Read once, at construction: the env cannot change under a running server,
     // and both consumers below (the dev-only `buildStart` skip and the watcher
@@ -495,6 +487,14 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
         const onCelld = command === "serve" && !isPreview && runsOnCelld?.() === true;
 
         return { ...options, workerConfigPath: onCelld ? undefined : cloudflareConfigPath(options, viteRoot) };
+    };
+    const runsCustomWorkerConfig = (): boolean => {
+        const { workerConfigPath } = codegenOptions();
+
+        return (
+            workerConfigPath !== undefined &&
+            canonical(workerConfigPath) !== canonical(resolve(findWranglerFile(options.projectRoot) ?? join(options.projectRoot, WRANGLER_FILES[0])))
+        );
     };
 
     // `configResolved`'s codegen run, handed to `buildStart` so it escalates and
@@ -872,7 +872,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
 
                     // The scan plans against the project's own wrangler config, which a
                     // custom `configPath` worker does not run: it would say the wrong thing.
-                    return restartInFlight || closed || runsCustomWorkerConfig(server.config.root);
+                    return restartInFlight || closed || runsCustomWorkerConfig();
                 },
                 project: options,
                 warn: serverLogger.warn,

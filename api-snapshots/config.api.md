@@ -4053,6 +4053,7 @@ interface LocalEndpointContext {
     readonly apiSpec?: CodegenOptions["apiSpec"];
     readonly lazyFunctions?: CodegenOptions["lazyFunctions"];
     readonly schemaDirectory?: string;
+    readonly workerConfigPath?: string;
 }
 ```
 
@@ -4103,6 +4104,7 @@ interface PolicyScaffoldRequest {
     readonly method: string;
     readonly projectRoot: string;
     readonly schemaDirectory?: string;
+    readonly workerConfigPath?: string;
 }
 ```
 
@@ -4161,6 +4163,7 @@ interface SchemaEditRequest {
     readonly method: string;
     readonly projectRoot: string;
     readonly schemaDirectory?: string;
+    readonly workerConfigPath?: string;
 }
 ```
 

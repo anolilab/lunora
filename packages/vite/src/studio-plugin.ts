@@ -70,8 +70,11 @@ const triggerHintLines = (options: ResolvedLunoraPluginOptions, studioUrl: strin
  * Because `lunora dev` spawns Vite, this makes the studio available on
  * `lunora dev` and on a plain `vite` with no per-project files. The studio
  * is served as a prebuilt static bundle, independent of the host app.
+ *
+ * `runsOnCelld` answers whether this dev session runs on celld, which reads the project's own wrangler config, so a
+ * named `cloudflare({ configPath })` is not the dev worker's there.
  */
-const studioPlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
+const studioPlugin = (options: ResolvedLunoraPluginOptions, runsOnCelld?: () => boolean): Plugin => {
     return {
         apply: "serve",
         configureServer(server: ViteDevServer) {
@@ -79,7 +82,7 @@ const studioPlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
             // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- defensive against partial ViteDevServer objects
             const isNonLoopbackBind = isNonLoopbackHost(server.config.server?.host);
             // Vite's root, as the Cloudflare plugin resolves a relative `configPath` against it.
-            const workerConfigPath = cloudflareConfigPath(options, server.config.root);
+            const workerConfigPath = runsOnCelld?.() === true ? undefined : cloudflareConfigPath(options, server.config.root);
             // Set by `lunora dev --remote-data` on the dev server it spawns, whichever process runs the shards.
             const session = readRemoteDataSession(process.env[REMOTE_DATA_SESSION_ENV]);
 
@@ -101,6 +104,7 @@ const studioPlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
                     projectRoot: options.projectRoot,
                     ...(session === undefined ? {} : { remoteData: { environment: session.environment, writable: session.writable } }),
                     schemaDirectory: options.schemaDir,
+                    workerConfigPath,
                 }),
             );
 

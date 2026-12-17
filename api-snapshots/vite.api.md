@@ -319,7 +319,7 @@ const resolveOverlayOption: (overlay: LunoraPluginOptions["overlay"]) => false |
 ### `studioPlugin` (const)
 
 ```ts
-const studioPlugin: (options: ResolvedLunoraPluginOptions) => Plugin;
+const studioPlugin: (options: ResolvedLunoraPluginOptions, runsOnCelld?: () => boolean) => Plugin;
 ```
 
 ### `withRemoteBindings` (const)

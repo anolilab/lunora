@@ -238,6 +238,7 @@ const createStudioMiddleware = (options: StudioMiddlewareOptions): ((request: In
                 apiSpec: options.apiSpec,
                 lazyFunctions: options.lazyFunctions,
                 schemaDirectory: options.schemaDirectory,
+                workerConfigPath: options.workerConfigPath,
             });
 
             return;
