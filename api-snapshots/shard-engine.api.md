@@ -2726,7 +2726,9 @@ type RemoteWriteConflict = "below-floor" | "changed" | "forked";
 interface RemoteWriteHooks {
     capture: () => RemoteWriteCaptureLike | undefined;
     globalTables: ReadonlySet<string>;
+    memoryTables: ReadonlySet<string>;
     refuse: (reason: string) => Error;
+    rowChanges: () => number;
 }
 ```
 
@@ -6042,6 +6044,15 @@ const touchImportManifest: (sql: SqlExec, session: string, touch: ManifestTouch,
 const touchShardImportSession: (sql: SqlExec, session: string, now: number) => void;
 ```
 
+### `triggerInsertedIdIn` (const)
+
+```ts
+const triggerInsertedIdIn: (capture: RemoteWriteCaptureLike, result: unknown) => {
+    id: string;
+    table: string;
+} | undefined;
+```
+
 ### `trimCdcChanges` (const)
 
 ```ts
@@ -6782,6 +6793,7 @@ class ShardReplica {
         appliedSeq: number;
         epoch: string;
     };
+    expire(): void;
     isDivergent(): boolean;
 }
 ```

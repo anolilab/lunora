@@ -707,6 +707,7 @@ abstract class ShardDO {
     } | undefined>;
     protected polledGlobalTables(): ReadonlySet<string>;
     protected globalTables(): ReadonlySet<string>;
+    protected memoryTables(): ReadonlySet<string>;
 }
 ```
 
