@@ -298,13 +298,15 @@ All answer `REMOTE_DATA_READ_ONLY` with the reason.
 Unbuffered I/O that a conflict re-run would repeat, or that the capture rollback cannot undo, answers
 `REMOTE_DATA_SIDE_EFFECT` (403):
 
-| Call                                                                                               | Where                           | Why                                                         |
-| -------------------------------------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------- |
-| `ctx.storage` store/upload/delete/multipart (`deleteAfterCommit` allowed)                          | a mutation on a writable mirror | runs again on each retry; not undone by the rollback        |
-| `ctx.kv.put` / `delete`; every call on queues, topics, workflows, agents, containers, notify, push | a mutation on a writable mirror | same                                                        |
-| `ctx.vectors` deleteByIds/upsert/upsertMany/upsertNow                                              | any function on any mirror      | the deployed shard syncs Vectorize from the rows it commits |
+| Call                                                                                                | Where                           | Why                                                         |
+| --------------------------------------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------- |
+| `ctx.storage` store/upload/delete/multipart (`deleteAfterCommit` allowed)                           | a mutation on a writable mirror | runs again on each retry; not undone by the rollback        |
+| `ctx.kv.put` / `delete`; every call on any surface not known safe (payments, queues, notify, x402…) | a mutation on a writable mirror | same                                                        |
+| `ctx.vectors` deleteByIds/upsert/upsertMany/upsertNow                                               | any function on any mirror      | the deployed shard syncs Vectorize from the rows it commits |
 
-Analytics writes are allowed (fire-and-forget telemetry, harmless if repeated). RLS stays local-only (§8).
+The guard is an allow-list (`remoteWriteRefusals`): `db`, reads, telemetry and the buffered `scheduler` / `events` pass, so a
+surface added later is refused until it is judged safe. Analytics writes are allowed (fire-and-forget telemetry,
+harmless if repeated). RLS stays local-only (§8).
 
 ### 7.5 Authorization, confirmation, audit
 

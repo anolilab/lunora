@@ -672,24 +672,53 @@ type RefusedCalls = ReadonlySet<string> | "every call";
 const VECTOR_WRITE_METHODS: ReadonlySet<string> = new Set(["deleteByIds", "upsert", "upsertMany", "upsertNow"]);
 
 /**
- * The `ctx` surfaces a mutation reaches outside the shard's transaction, and the calls on each that do I/O a
- * remote-write capture cannot hold back: a conflict runs the handler again, so each would run once per attempt, and
- * the capture's rollback undoes none of it. Buffered surfaces are absent: `ctx.scheduler` (refused through its
- * outbox), `ctx.storage.deleteAfterCommit` (dropped on a retry, run once after the commit) and `ctx.events` (which
- * schedules). `ctx.analytics` is absent too: a retried data point is sampled telemetry, not state. `ctx.vectors` writes
- * are refused on every mirror, mutation or not ({@link VECTOR_WRITE_METHODS}).
+ * The `ctx` fields a remote-write mutation keeps whole: the shard's own transaction (`db`, `orm`), reads, telemetry,
+ * and the surfaces that buffer their writes until the commit (`scheduler` through its outbox, and `events`, which
+ * schedules). `ctx.analytics` is here too: a retried data point is sampled telemetry, not state. `ctx.vectors` writes
+ * are refused on every mirror, mutation or not ({@link VECTOR_WRITE_METHODS}). A field that is not an object (an id
+ * factory, a clock, `fetch`, which a mutation refuses itself) carries no facade to guard.
+ */
+const REMOTE_WRITE_SAFE_SURFACES: ReadonlySet<string> = new Set([
+    "access",
+    "agentSecrets",
+    "analytics",
+    "auth",
+    "db",
+    "env",
+    "events",
+    "flags",
+    "ip",
+    "log",
+    "metrics",
+    "orm",
+    "scheduler",
+    "secrets",
+    "span",
+    "trace",
+    "vectors",
+]);
+
+/**
+ * The surfaces a remote-write mutation keeps with some calls refused: the reads pass, the writes would land outside
+ * the capture. `ctx.storage.deleteAfterCommit` passes, as it is dropped on a retry and run once after the commit.
  */
 const REMOTE_WRITE_SIDE_EFFECTS: Readonly<Record<string, RefusedCalls>> = {
-    agents: "every call",
-    containers: "every call",
     kv: new Set(["delete", "put"]),
-    notify: "every call",
-    push: "every call",
-    queues: "every call",
     storage: new Set(["createMultipartUpload", "delete", "resumeMultipartUpload", "store", "upload"]),
-    topics: "every call",
-    workflows: "every call",
 };
+
+/**
+ * What a remote-write mutation's `ctx` refuses, field by field. A conflict runs the handler again, so a call that does
+ * I/O the capture cannot hold back would run once per attempt, and the rollback undoes none of it. Every field
+ * outside {@link REMOTE_WRITE_SAFE_SURFACES} is refused whole, so a surface added later (or one an action's ctx lends
+ * a composed mutation, as `payments`, `x402` or `services`) is refused until someone decides it is safe.
+ */
+const remoteWriteRefusals = (ctx: object): Record<string, RefusedCalls> =>
+    Object.fromEntries(
+        Object.keys(ctx)
+            .filter((field) => !REMOTE_WRITE_SAFE_SURFACES.has(field))
+            .map((field) => [field, REMOTE_WRITE_SIDE_EFFECTS[field] ?? "every call"]),
+    );
 
 /** A synchronous result or member worth guarding: a facade object, not an array of rows or a pending promise. */
 const isFacade = (value: unknown): value is object =>
@@ -739,14 +768,25 @@ const refuseCalls = <T extends object>(value: T, refused: RefusedCalls, refuse: 
 
 /**
  * Replace each of `surfaces`' fields on a handler `ctx` with a view that refuses the listed calls (see
- * {@link refuseCalls}); `refuse` gets the call's path, as `ctx.storage.store`. A field the ctx lacks, or exposes
- * through a getter, is left alone.
+ * {@link refuseCalls}); `refuse` gets the call's path, as `ctx.storage.store`. A field the ctx lacks is left alone.
+ * A getter (`ctx.payments`, built on first read) keeps its receiver and has what it returns wrapped.
  */
 const refuseRemoteSideEffects = (ctx: Record<string, unknown>, surfaces: Readonly<Record<string, RefusedCalls>>, refuse: (call: string) => Error): void => {
     for (const [surface, refused] of Object.entries(surfaces)) {
         const descriptor = Object.getOwnPropertyDescriptor(ctx, surface);
 
-        if (descriptor !== undefined && "value" in descriptor && typeof descriptor.value === "object" && descriptor.value !== null) {
+        if (descriptor?.get !== undefined) {
+            const { get: read } = descriptor as { get: (this: unknown) => unknown };
+
+            Object.defineProperty(ctx, surface, {
+                ...descriptor,
+                get(this: unknown): unknown {
+                    const value: unknown = read.call(this);
+
+                    return isFacade(value) ? refuseCalls(value, refused, refuse, `ctx.${surface}`) : value;
+                },
+            });
+        } else if (descriptor !== undefined && "value" in descriptor && typeof descriptor.value === "object" && descriptor.value !== null) {
             Object.defineProperty(ctx, surface, { ...descriptor, value: refuseCalls(descriptor.value as object, refused, refuse, `ctx.${surface}`) });
         }
     }
@@ -760,6 +800,7 @@ export {
     refuseRemoteWrites,
     REMOTE_WRITE_SIDE_EFFECTS,
     remoteWriteConflictError,
+    remoteWriteRefusals,
     replayRemoteWrites,
     validateRemoteWriteSet,
     VECTOR_WRITE_METHODS,

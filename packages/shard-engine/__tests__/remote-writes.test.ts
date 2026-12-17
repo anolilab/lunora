@@ -8,6 +8,7 @@ import {
     refuseRemoteWrites,
     REMOTE_WRITE_SIDE_EFFECTS,
     remoteWriteConflictError,
+    remoteWriteRefusals,
     replayRemoteWrites,
     validateRemoteWriteSet,
 } from "../src/remote-writes";
@@ -491,7 +492,7 @@ describe("refuseRemoteSideEffects", () => {
             storage,
         };
 
-        refuseRemoteSideEffects(ctx, REMOTE_WRITE_SIDE_EFFECTS, refuse);
+        refuseRemoteSideEffects(ctx, remoteWriteRefusals(ctx), refuse);
 
         const view = ctx as {
             kv: { get: () => Promise<string>; put: () => Promise<void> };
@@ -507,18 +508,50 @@ describe("refuseRemoteSideEffects", () => {
         await expect(view.kv.get()).resolves.toBe("v");
     });
 
-    it("leaves a getter field and an absent surface alone", () => {
-        expect.assertions(1);
+    it("refuses through a getter field, reading it on the receiver", () => {
+        expect.assertions(2);
 
-        const ctx: Record<string, unknown> = Object.defineProperty({}, "notify", {
+        const ctx: Record<string, unknown> = Object.defineProperty({ provider: "stripe" }, "payments", {
+            configurable: true,
             enumerable: true,
-            get: () => {
-                return { send: () => "sent" };
+            get(this: { provider: string }) {
+                return { createCheckout: () => "charged", provider: this.provider };
             },
         });
 
+        refuseRemoteSideEffects(ctx, { payments: new Set(["createCheckout"]) }, refuse);
+
+        const payments = ctx["payments"] as { createCheckout: () => string; provider: string };
+
+        expect(() => payments.createCheckout()).toThrow("refused ctx.payments.createCheckout");
+        expect(payments.provider).toBe("stripe");
+    });
+
+    it("leaves an absent surface alone", () => {
+        expect.assertions(1);
+
+        const ctx: Record<string, unknown> = {};
+
         refuseRemoteSideEffects(ctx, REMOTE_WRITE_SIDE_EFFECTS, refuse);
 
-        expect((ctx["notify"] as { send: () => string }).send()).toBe("sent");
+        expect(ctx).toStrictEqual({});
+    });
+});
+
+describe("remoteWriteRefusals", () => {
+    it("refuses every surface it does not know to be safe, and only the writes of kv and storage", () => {
+        expect.assertions(1);
+
+        const ctx = { db: {}, events: {}, flags: {}, kv: {}, payments: {}, pipelines: {}, queues: {}, services: {}, storage: {}, x402: {} };
+
+        expect(remoteWriteRefusals(ctx)).toStrictEqual({
+            kv: REMOTE_WRITE_SIDE_EFFECTS["kv"],
+            payments: "every call",
+            pipelines: "every call",
+            queues: "every call",
+            services: "every call",
+            storage: REMOTE_WRITE_SIDE_EFFECTS["storage"],
+            x402: "every call",
+        });
     });
 });

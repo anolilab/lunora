@@ -415,6 +415,7 @@ export {
     refuseRemoteWrites,
     REMOTE_WRITE_SIDE_EFFECTS,
     remoteWriteConflictError,
+    remoteWriteRefusals,
     replayRemoteWrites,
     validateRemoteWriteSet,
     VECTOR_WRITE_METHODS,

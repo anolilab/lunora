@@ -770,6 +770,44 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         expect(actionCtx.vectors.query()).toStrictEqual([]);
     });
 
+    it("refuses payments and the action-only surfaces an action's ctx lends its composed mutation", () => {
+        expect.assertions(5);
+
+        const shard = mirror();
+        const providerCalls: string[] = [];
+        // An action's ctx: `payments` is a getter built on first read, as the generated ctx literal has it.
+        const actionCtx: Record<string, unknown> = Object.defineProperties(
+            {},
+            {
+                auth: { configurable: true, enumerable: true, value: { getIdentity: async () => null } },
+                flags: { configurable: true, enumerable: true, value: { get: () => true } },
+                payments: {
+                    configurable: true,
+                    enumerable: true,
+                    get: () => {
+                        return { createCheckout: async () => providerCalls.push("checkout") };
+                    },
+                },
+                x402: { configurable: true, enumerable: true, value: { fetch: async () => providerCalls.push("x402") } },
+            },
+        );
+        // `ctx.runMutation` from that action copies its descriptors, as the generated `buildCtx` does.
+        const composed = shard.guard(Object.defineProperties({}, Object.getOwnPropertyDescriptors(actionCtx)), "mutation") as {
+            auth: { getIdentity: () => Promise<null> };
+            flags: { get: () => boolean };
+            payments: { createCheckout: () => Promise<number> };
+            x402: { fetch: () => Promise<number> };
+        };
+
+        expect(() => composed.payments.createCheckout()).toThrow(
+            expect.objectContaining({ code: "REMOTE_DATA_SIDE_EFFECT", message: expect.stringMatching(/ctx\.payments\.createCheckout/u) }),
+        );
+        expect(() => composed.x402.fetch()).toThrow(expect.objectContaining({ code: "REMOTE_DATA_SIDE_EFFECT" }));
+        expect(providerCalls).toStrictEqual([]);
+        expect(composed.flags.get()).toBe(true);
+        expect(composed.auth.getIdentity()).toBeInstanceOf(Promise);
+    });
+
     it("leaves a handler ctx alone off a mirror", () => {
         expect.assertions(1);
 

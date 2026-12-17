@@ -239,13 +239,13 @@ import {
     RELATION_FUNCTION_PREFIX,
     RELAY_SIGNATURE_HEADER,
     RelayMember,
-    REMOTE_WRITE_SIDE_EFFECTS,
     remoteDataPollIntervalMs,
     remoteDataReadOnlyError,
     remoteDataSideEffectError,
     remoteDataUnavailableError,
     remoteDataVerdict,
     remoteWriteConflictError,
+    remoteWriteRefusals,
     remoteWriteRefusedError,
     replayRemoteWrites,
     revokeAdminTokenRecord,
@@ -8196,7 +8196,7 @@ abstract class ShardDO {
      * Refuse, on a handler `ctx` of `kind`, the calls a `--remote-data` mirror cannot let through. On any mirror,
      * `ctx.vectors` writes: the deployed replay syncs the deployed index from the rows it commits, and a direct write
      * would land in that index beside it. In a mutation with `--allow-remote-writes`, the unbuffered I/O a write
-     * conflict would repeat (see `REMOTE_WRITE_SIDE_EFFECTS`). Elsewhere it changes nothing.
+     * conflict would repeat (see `remoteWriteRefusals`). Elsewhere it changes nothing.
      */
     protected guardRemoteSideEffects(context: Record<string, unknown>, kind: string | undefined): void {
         const link = this.remoteData;
@@ -8214,7 +8214,7 @@ abstract class ShardDO {
         );
 
         if (link.writes && kind === "mutation") {
-            refuseRemoteSideEffects(context, REMOTE_WRITE_SIDE_EFFECTS, (call) =>
+            refuseRemoteSideEffects(context, remoteWriteRefusals(context), (call) =>
                 remoteDataSideEffectError(
                     link.environment,
                     call,
