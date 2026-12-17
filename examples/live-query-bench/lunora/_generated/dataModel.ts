@@ -56,6 +56,7 @@ export interface Doc_strokes {
     width: number;
     points: Array<{ x: number; y: number; t?: number }>;
     at: number;
+    strokeAt: number;
 }
 
 export interface Doc_receipts {
@@ -155,6 +156,7 @@ export interface Insert_strokes {
     width: number;
     points: Array<{ x: number; y: number; t?: number }>;
     at: number;
+    strokeAt: number;
 }
 
 export interface Insert_receipts {

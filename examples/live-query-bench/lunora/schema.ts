@@ -39,7 +39,10 @@ export default defineSchema({
         .shardBy("room")
         .index("by_room_client", ["room", "client"], { unique: true }),
 
-    /** One row per finished stroke, newest last by `at`. `cursors.expire` removes the ones older than the draw page keeps them. */
+    /**
+     * One row per finished stroke, newest last by `at`. `strokeAt` is the start the stroke's cursor row carried, so the draw
+     * adapter can match the stored stroke to the row it drew live. `cursors.expire` removes the ones older than the draw page keeps them.
+     */
     strokes: defineTable({
         room: v.string(),
         client: v.string(),
@@ -47,6 +50,7 @@ export default defineSchema({
         width: v.number(),
         points: v.array(point),
         at: v.number(),
+        strokeAt: v.number(),
     })
         .shardBy("room")
         .index("by_room_at", ["room", "at"]),

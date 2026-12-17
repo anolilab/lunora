@@ -42,6 +42,7 @@ export const strokes = sqliteTable("strokes", {
     width: real("width").notNull(),
     points: text("points", { mode: "json" }).$type<Array<{ x: number; y: number; t?: number }>>().notNull(),
     at: real("at").notNull(),
+    strokeAt: real("strokeAt").notNull(),
 }, (t) => ({
     by_room_at: index("by_room_at").on(t.room, t.at),
 }));

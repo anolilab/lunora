@@ -126,6 +126,67 @@
         "x-lunora-function-kind": "mutation"
       }
     },
+    "/_lunora/rpc#cursors:feed": {
+      "post": {
+        "description": "Invoke the `query` `cursors:feed` over the Lunora RPC envelope (POST /_lunora/rpc).",
+        "operationId": "cursors:feed",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "args": {
+                    "properties": {
+                      "room": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "room"
+                    ],
+                    "type": "object"
+                  },
+                  "functionPath": {
+                    "const": "cursors:feed",
+                    "type": "string"
+                  },
+                  "shardKey": {
+                    "description": "Optional shard key; omitted routes to the default shard.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "functionPath"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Return shape is TS-inferred (no `.output()` declared); best-effort — any JSON."
+                }
+              }
+            },
+            "description": "Successful response. The return shape is TypeScript-inferred and not declared via `.output()`, so it is documented best-effort."
+          },
+          "default": {
+            "$ref": "#/components/responses/LunoraError"
+          }
+        },
+        "summary": "query: cursors:feed",
+        "tags": [
+          "cursors"
+        ],
+        "x-lunora-function-kind": "query"
+      }
+    },
     "/_lunora/rpc#cursors:flush": {
       "post": {
         "description": "Invoke the `mutation` `cursors:flush` over the Lunora RPC envelope (POST /_lunora/rpc).",

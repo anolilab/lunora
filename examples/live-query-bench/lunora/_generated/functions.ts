@@ -69,6 +69,7 @@ const presentFunctions = (table: Record<string, RegisteredLunoraFunction>): Reco
  */
 export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = presentFunctions({
     "cursors:expire": lunora_cursors_0.expire as unknown as RegisteredLunoraFunction,
+    "cursors:feed": lunora_cursors_0.feed as unknown as RegisteredLunoraFunction,
     "cursors:flush": lunora_cursors_0.flush as unknown as RegisteredLunoraFunction,
     "cursors:list": lunora_cursors_0.list as unknown as RegisteredLunoraFunction,
     "cursors:strokes": lunora_cursors_0.strokes as unknown as RegisteredLunoraFunction,
@@ -85,6 +86,13 @@ export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = presen
  * parser as a zero-allocation fast path; anything it can't model is deferred.
  */
 if (lunora_cursors_0.expire !== undefined) installCompiledValidatorMap(lunora_cursors_0.expire.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["room"] !== "string") return DEFER;
+if (source["room"].length > 128) return DEFER;
+return { "room": source["room"] };
+});
+if (lunora_cursors_0.feed !== undefined) installCompiledValidatorMap(lunora_cursors_0.feed.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["room"] !== "string") return DEFER;
@@ -284,8 +292,9 @@ export type CallerCtx = ActionCtx | MutationCtx | QueryCtx;
 export interface Caller {
     cursors: {
         expire: (args: { room: string }) => Promise<number>;
+        feed: (args: { room: string }) => Promise<{ rows: { client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { t?: number; x: number; y: number }[]; strokeAt: number }[]; strokes: { id: import("#lunora/_generated/server.js").Id<"strokes">; client: string; strokeAt: number; color: string; width: number; points: { x: number; y: number; t?: number; }[]; }[] }>;
         flush: (args: { room: string; moves: Array<{ client: string; op: string; seq: number; x: number; y: number; down: boolean; t?: number; color?: string; width?: number; points?: Array<{ x: number; y: number; t?: number }> }> }) => Promise<number>;
-        list: (args: { room: string }) => Promise<{ client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { x: number; y: number; t?: number; }[]; strokeAt: number; }[]>;
+        list: (args: { room: string }) => Promise<{ client: string; seq: number; x: number; y: number; down: boolean; t: null | number; color: string; width: number; stroke: { t?: number; x: number; y: number }[]; strokeAt: number }[]>;
         strokes: (args: { room: string }) => Promise<{ client: string; color: string; width: number; points: { x: number; y: number; t?: number; }[]; }[]>;
     };
     diagnostics: {
@@ -338,6 +347,7 @@ const callRegistered = async <R>(context: CallerCtx, functionPath: string, args:
 export const createCaller = (context: CallerCtx): Caller => ({
     cursors: {
         expire: (args) => callRegistered(context, "cursors:expire", args),
+        feed: (args) => callRegistered(context, "cursors:feed", args),
         flush: (args) => callRegistered(context, "cursors:flush", args),
         list: (args) => callRegistered(context, "cursors:list", args),
         strokes: (args) => callRegistered(context, "cursors:strokes", args),

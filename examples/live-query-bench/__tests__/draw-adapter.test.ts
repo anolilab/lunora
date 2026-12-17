@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 
 import { describe, expect, it } from "vitest";
 
-import { attachSockets, diffRows, evictIdle, flushPens, handle, ingest, prune } from "../bench/kyber-draw/adapter.mjs";
+import { attachSockets, diffFeed, evictIdle, flushPens, handle, ingest, prune } from "../bench/kyber-draw/adapter.mjs";
 
 type Pt = { t?: number; x: number; y: number };
 type Move = { client: string; down: boolean; op: string; points: Pt[]; seq: number };
@@ -21,7 +21,7 @@ const started = (x: number, y: number, t?: number) => {
     return { data: { color: "red", t, width: 8, x, y }, type: "drag_started" };
 };
 
-/** A row as `cursors.list` returns it. */
+/** A row as `cursors.feed` returns it. */
 const row = (strokeAt: number, down: boolean, stroke: Pt[], seq = 1) => {
     return {
         client: "v",
@@ -193,12 +193,54 @@ describe("flushPens", () => {
     });
 });
 
-describe("diffRows", () => {
+type Drawn = { client: string; data: Record<string, number | string>; t?: number; type: string };
+
+const freshState = () => {
+    return { progress: new Map<string, object>(), seen: new Map<string, object>() };
+};
+
+/** A feed, as `cursors.feed` returns it: the visitors' rows and the strokes finished in the last minute. */
+const feedOf = (rows: object[], strokes: object[] = []) => {
+    return { rows, strokes };
+};
+
+/** A finished stroke as the store holds it, with the start its cursor row carried. */
+const stored = (client: string, strokeAt: number, points: Pt[], color = "red") => {
+    return { at: strokeAt, client, color, id: `${client}-${String(strokeAt)}`, points, strokeAt, width: 8 };
+};
+
+/**
+ * The strokes the page draws from these events. The page keeps one open stroke per visitor: `drag_started` opens one,
+ * `drag_moved` extends it, and `drag_ended` closes it, and an event with no open stroke is dropped.
+ */
+const pageStrokes = (events: Drawn[]) => {
+    const open = new Map<string, number[][]>();
+    const done: number[][][] = [];
+
+    for (const e of events) {
+        const at = [Number(e.data.x), Number(e.data.y)];
+
+        if (e.type === "drag_started") {
+            open.set(e.client, [at]);
+        } else if (e.type === "drag_moved") {
+            open.get(e.client)?.push(at);
+        } else if (e.type === "drag_ended" && open.has(e.client)) {
+            const points = open.get(e.client)!;
+
+            done.push(points);
+            open.delete(e.client);
+        }
+    }
+
+    return done;
+};
+
+describe("diffFeed", () => {
     it("draws a stroke that started and ended between two observations, from its first point to its last", () => {
         expect.hasAssertions();
 
-        const seen = new Map<string, object>();
-        const { drawn } = diffRows([row(5, false, [pt(1, 1), pt(2, 2), pt(3, 3)])], seen, 100);
+        const state = freshState();
+        const { drawn } = diffFeed(feedOf([row(5, false, [pt(1, 1), pt(2, 2), pt(3, 3)])]), state, 100);
 
         expect(drawn.map((d) => d.type)).toEqual(["drag_started", "drag_moved", "drag_moved", "drag_ended"]);
         expect(drawn.at(-1)?.data).toEqual({ x: 3, y: 3 });
@@ -207,11 +249,11 @@ describe("diffRows", () => {
     it("draws the points of the flush that lifts the pen, and ends the stroke at the last one", () => {
         expect.hasAssertions();
 
-        const seen = new Map<string, object>();
+        const state = freshState();
 
-        diffRows([row(5, true, [pt(1, 1)])], seen, 100);
+        diffFeed(feedOf([row(5, true, [pt(1, 1)])]), state, 100);
 
-        const { drawn } = diffRows([row(5, false, [pt(1, 1), pt(2, 2), pt(3, 3)])], seen, 150);
+        const { drawn } = diffFeed(feedOf([row(5, false, [pt(1, 1), pt(2, 2), pt(3, 3)])]), state, 150);
 
         expect(drawn.map((d) => [d.type, d.data.x])).toEqual([
             ["drag_moved", 2],
@@ -223,41 +265,76 @@ describe("diffRows", () => {
     it("does not draw a finished stroke again on the next update", () => {
         expect.hasAssertions();
 
-        const seen = new Map<string, object>();
+        const state = freshState();
 
-        diffRows([row(5, false, [pt(1, 1), pt(2, 2)])], seen, 100);
+        diffFeed(feedOf([row(5, false, [pt(1, 1), pt(2, 2)])]), state, 100);
 
-        expect(diffRows([row(5, false, [pt(1, 1), pt(2, 2)], 2)], seen, 200).drawn).toEqual([]);
+        expect(diffFeed(feedOf([row(5, false, [pt(1, 1), pt(2, 2)], 2)]), state, 200).drawn).toEqual([]);
     });
 
-    it("closes a stroke whose end went unseen before it draws the next one", () => {
+    it("delivers two strokes that start and finish between two updates, both in full", () => {
         expect.hasAssertions();
 
-        const seen = new Map<string, object>();
+        const state = freshState();
 
-        diffRows([row(5, true, [pt(1, 1), pt(2, 2)])], seen, 100);
+        diffFeed(feedOf([]), state, 100);
 
-        const { drawn } = diffRows([row(9, true, [pt(7, 7)], 3)], seen, 150);
+        const strokes = [stored("v", 5, [pt(1, 1), pt(2, 2)]), stored("v", 9, [pt(7, 7), pt(8, 8)])];
+        const { drawn } = diffFeed(feedOf([row(9, false, [pt(7, 7), pt(8, 8)], 2)], strokes), state, 150);
+
+        expect(pageStrokes(drawn)).toEqual([
+            [
+                [1, 1],
+                [2, 2],
+            ],
+            [
+                [7, 7],
+                [8, 8],
+            ],
+        ]);
+    });
+
+    it("delivers the tail of a stroke that was open at the last update, and its end before the next stroke", () => {
+        expect.hasAssertions();
+
+        const state = freshState();
+
+        diffFeed(feedOf([row(5, true, [pt(1, 1), pt(2, 2)])]), state, 100);
+
+        const strokes = [stored("v", 5, [pt(1, 1), pt(2, 2), pt(3, 3), pt(4, 4)])];
+        const { drawn } = diffFeed(feedOf([row(9, true, [pt(7, 7)], 2)], strokes), state, 150);
 
         expect(drawn.map((d) => [d.type, d.data.x])).toEqual([
-            ["drag_ended", 2],
+            ["drag_moved", 3],
+            ["drag_moved", 4],
+            ["drag_ended", 4],
             ["drag_started", 7],
         ]);
+    });
+
+    it("does not draw a row's stroke twice when the store holds the same stroke", () => {
+        expect.hasAssertions();
+
+        const state = freshState();
+        const points = [pt(1, 1), pt(2, 2)];
+        const { drawn } = diffFeed(feedOf([row(5, false, points)], [stored("v", 5, points)]), state, 100);
+
+        expect(drawn.map((d) => d.type)).toEqual(["drag_started", "drag_moved", "drag_ended"]);
     });
 
     it("reports the cursors of visitors that moved recently, and forgets a visitor that left", () => {
         expect.hasAssertions();
 
-        const seen = new Map<string, object>();
+        const state = freshState();
 
-        diffRows([row(5, false, [], 1), { ...row(0, false, [], 1), client: "b" }], seen, 100);
+        diffFeed(feedOf([row(5, false, [], 1), { ...row(0, false, [], 1), client: "b" }]), state, 100);
 
-        expect(seen.size).toBe(2);
+        expect(state.seen.size).toBe(2);
 
-        const { cursors } = diffRows([row(5, false, [], 1)], seen, 100 + 20_000);
+        const { cursors } = diffFeed(feedOf([row(5, false, [], 1)]), state, 100 + 20_000);
 
         expect(cursors).toEqual([]);
-        expect(seen.has("b")).toBe(false);
+        expect(state.seen.has("b")).toBe(false);
     });
 });
 

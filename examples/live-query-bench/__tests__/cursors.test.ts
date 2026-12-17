@@ -5,7 +5,7 @@
 import { lunoraTest } from "@lunora/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { expire, flush, list, strokes } from "../lunora/cursors";
+import { expire, feed, flush, list, strokes } from "../lunora/cursors";
 import schema from "../lunora/schema";
 
 const ROOM = "room-1";
@@ -150,6 +150,21 @@ describe("cursors", () => {
         expect(next?.stroke).toEqual(pts(2, 900));
         expect(next?.strokeAt).not.toBe(row?.strokeAt);
         expect(stored).toHaveLength(1);
+    });
+
+    it("feeds every visitor's row and the strokes that finished in the last minute, with their start times", async () => {
+        expect.hasAssertions();
+
+        await t.mutation(flush, { room: ROOM, moves: [move("a", false, pts(3), 0)] });
+        await t.mutation(flush, { room: ROOM, moves: [move("b", false, pts(3, 10), 30_000)] });
+
+        vi.setSystemTime(T0 + 61_000);
+
+        const result = await t.query(feed, { room: ROOM });
+
+        expect(result.rows.map((row) => row.client)).toEqual(["a", "b"]);
+        expect(result.strokes.map((stroke) => stroke.client)).toEqual(["b"]);
+        expect(result.strokes[0]?.strokeAt).toBe(T0 + 30_000);
     });
 
     it("removes finished strokes older than the stroke lifetime and keeps the newer ones", async () => {

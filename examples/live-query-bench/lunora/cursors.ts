@@ -18,12 +18,28 @@ const CURSOR_TTL_MS = 10_000;
 /** Finished strokes one room returns, newest first. */
 const STROKES_SHOWN = 150;
 
+/** Finished strokes one `feed` read returns: the room's strokes of the last minute, newest first. */
+const FEED_STROKES = 512;
+
 /** The draw page forgets a stroke this long after it ends, so a stored stroke older than this is removed. */
 const STROKE_TTL_MS = 60_000;
 
 const point = v.object({ x: v.number(), y: v.number(), t: v.optional(v.number()) });
 
 type Point = { t?: number; x: number; y: number };
+
+type VisitorRow = {
+    client: string;
+    color?: string;
+    down: boolean;
+    seq: number;
+    stroke?: Point[];
+    strokeAt?: number;
+    t?: number;
+    width?: number;
+    x: number;
+    y: number;
+};
 
 /**
  * What one flush leaves a visitor's row with, and the stroke it finishes, if any. While the pen is down the row holds the
@@ -59,6 +75,22 @@ const strokeAfter = (
     return { stroke: row?.stroke ?? [], strokeAt: row?.strokeAt };
 };
 
+/** A visitor's row as the page reads it, with the defaults a row written before a field existed takes. */
+const visitor = ({ client, seq, x, y, down, t, color, width, stroke, strokeAt }: VisitorRow) => {
+    return {
+        client,
+        seq,
+        x,
+        y,
+        down,
+        t: t ?? null,
+        color: color ?? "purple",
+        width: width ?? 8,
+        stroke: stroke ?? [],
+        strokeAt: strokeAt ?? 0,
+    };
+};
+
 const move = v.object({
     client: v.string().max(64),
     // Stable for one write: a retry after a lost reply sends the same op, and the server applies it once.
@@ -80,20 +112,30 @@ export const list = query.input({ room: v.string().max(128) }).query(async ({ ar
         .withIndex("by_room_client", (q) => q.eq("room", args.room))
         .take(MAX_VISITORS);
 
-    return rows.map(({ client, seq, x, y, down, t, color, width, stroke, strokeAt }) => {
-        return {
-            client,
-            seq,
-            x,
-            y,
-            down,
-            t: t ?? null,
-            color: color ?? "purple",
-            width: width ?? 8,
-            stroke: stroke ?? [],
-            strokeAt: strokeAt ?? 0,
-        };
-    });
+    return rows.map((row) => visitor(row));
+});
+
+/**
+ * What the draw adapter draws, in one read: every visitor's row and every stroke that finished in the last
+ * `STROKE_TTL_MS`. One read keeps the two consistent, so a stroke that finished between two updates still arrives.
+ */
+export const feed = query.input({ room: v.string().max(128) }).query(async ({ args, ctx }) => {
+    const rows = await ctx.db
+        .query("cursors")
+        .withIndex("by_room_client", (q) => q.eq("room", args.room))
+        .take(MAX_VISITORS);
+    const strokes = await ctx.db
+        .query("strokes")
+        .withIndex("by_room_at", (q) => q.eq("room", args.room).gte("at", ctx.now - STROKE_TTL_MS))
+        .order("desc")
+        .take(FEED_STROKES);
+
+    return {
+        rows: rows.map((row) => visitor(row)),
+        strokes: strokes.map(({ _id, client, strokeAt, color, width, points }) => {
+            return { id: _id, client, strokeAt, color, width, points };
+        }),
+    };
 });
 
 /** The room's finished strokes, newest first. */
@@ -149,7 +191,15 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
 
         if (finished && finished.length >= 2) {
             // eslint-disable-next-line no-await-in-loop -- each move's writes commit before the next move reads the room
-            await ctx.db.insert("strokes", { room: args.room, client: next.client, color, width, points: finished, at: ctx.now });
+            await ctx.db.insert("strokes", {
+                room: args.room,
+                client: next.client,
+                color,
+                width,
+                points: finished,
+                at: ctx.now,
+                strokeAt: strokeAt ?? ctx.now,
+            });
         }
 
         const time = next.t ?? row?.t;
