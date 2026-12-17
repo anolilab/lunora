@@ -66,7 +66,7 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
         "This `lunora dev` session runs your local code against a deployed environment's shard rows (`--remote-data <env>`), and the call named in the message reaches past the local copy:",
         "",
         "- *`ctx.vectors` writes* (any function): the deployed shard keeps its Vectorize index in sync from the rows it commits, so a vector written here would land in the deployed index beside that sync. Let the row write sync the vector, or run the write without `--remote-data`.",
-        "- *storage, KV, queue, topic, workflow, agent, container and notification calls inside a mutation* (`--allow-remote-writes`): the mutation runs against the local copy and is run again on a write conflict, and none of these calls can be rolled back, so each retry would repeat it. Move the call into an action that runs the mutation with `ctx.runMutation` and then does the I/O, or use `ctx.storage.deleteAfterCommit`, which waits for the commit.",
+        "- *storage and KV writes, and any call on a queue, topic, workflow, agent, container, notification, payment or other external surface inside a mutation* (`--allow-remote-writes`, an action's `ctx.runMutation` included): the mutation runs against the local copy and is run again on a write conflict, and none of these calls can be rolled back, so each retry would repeat it. Move the call into an action that runs the mutation with `ctx.runMutation` and then does the I/O, or use `ctx.storage.deleteAfterCommit`, which waits for the commit.",
     ],
     REMOTE_DATA_UNAVAILABLE: [
         "The local shard could not bring its copy of the deployed shard up to date, so it will not answer from a copy it cannot vouch for. The message says why.",
