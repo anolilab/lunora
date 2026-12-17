@@ -336,6 +336,7 @@ export type {
     TriggerTiming,
     TriggerUpdateEvent,
     TtlDefinition,
+    VectorDeleteResult,
     VectorEmbedder,
     VectorIndexDefinition,
     VectorMatch,

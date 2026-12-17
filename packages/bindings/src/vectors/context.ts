@@ -2,6 +2,7 @@ import { LunoraError } from "@lunora/errors";
 
 import { resolveDocumentPath } from "../../../../shared/document-path";
 import { concurrentMap, UPSERT_EMBED_CONCURRENCY } from "./concurrent";
+import { createStoredIds, requireStoredId, withStoredIds } from "./stored-ids";
 import type { LunoraVectors, VectorizeVector } from "./types";
 
 /**
@@ -26,6 +27,22 @@ interface VectorRecordLike {
     metadata?: Record<string, unknown>;
     namespace?: string;
     values: ReadonlyArray<number>;
+}
+
+/** What a `deleteByIds` call removed, told by what it did not. */
+interface VectorDeleteResultLike {
+    /**
+     * Set when the delete is still queued behind the commit, so `skipped` is not
+     * known yet and comes back empty; ids skipped later are logged instead.
+     */
+    deferred?: true;
+
+    /**
+     * Ids left alone because they could not be read back under the resolved
+     * namespace: no such vector, another namespace's, or one written moments ago
+     * that Vectorize does not serve yet. Always empty when no namespace applies.
+     */
+    skipped: ReadonlyArray<string>;
 }
 
 interface VectorQueryInputLike {
@@ -66,7 +83,13 @@ interface VectorUpsertInputLike {
 interface VectorSearchLike {
     /** Set when `deleteByIds` honours its `operation` and `afterDelete` arguments. */
     deferredDelete?: boolean;
-    deleteByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string, operation?: object, afterDelete?: () => Promise<void>) => Promise<void>;
+    deleteByIds: (
+        indexName: string,
+        ids: ReadonlyArray<string>,
+        namespace?: string,
+        operation?: object,
+        afterDelete?: () => Promise<void>,
+    ) => Promise<VectorDeleteResultLike>;
     getByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string) => Promise<ReadonlyArray<VectorRecordLike>>;
     query: (indexName: string, input: VectorQueryInputLike) => Promise<VectorMatchesLike>;
     upsert: (indexName: string, input: VectorUpsertInputLike, operation?: object) => Promise<void>;
@@ -139,6 +162,32 @@ interface CreateContextVectorsOptions {
     shardedIndexNames?: ReadonlyArray<string>;
 }
 
+/** The namespace rule both facades below share; {@link createContextVectors} documents it. */
+const createNamespaceResolver = (
+    options: Pick<CreateContextVectorsOptions, "namespace" | "shardedIndexNames"> | undefined,
+): ((indexName: string, explicit: string | undefined) => string | undefined) => {
+    const defaultNamespace = options?.namespace;
+    const shardedIndexNames = new Set(options?.shardedIndexNames);
+
+    return (indexName, explicit) => {
+        if (explicit !== undefined) {
+            return explicit;
+        }
+
+        if (!shardedIndexNames.has(indexName)) {
+            return undefined;
+        }
+
+        if (defaultNamespace !== undefined) {
+            return defaultNamespace;
+        }
+
+        throw new Error(
+            `@lunora/bindings/vectors: index "${indexName}" belongs to a sharded table, but this DO instance has no shard key (it is the root/default DO) and no explicit namespace was given. A namespace-less operation here would reach every tenant's vectors — Vectorize indexes are account-global. Pass an explicit namespace, or issue this call from the sharded DO instance that owns the tenant.`,
+        );
+    };
+};
+
 /**
  * Bridge `LunoraVectors` (returns Vectorize mutation receipts) to the server's
  * `VectorSearch` contract (void mutations, server match/record shapes).
@@ -147,9 +196,9 @@ interface CreateContextVectorsOptions {
  * (codegen wires the shard host's), `upsert` holds the remote write until the
  * caller's transaction has committed and `upsertNow` writes inline, which is
  * what `MutationCtx`'s contract documents. Without it both write inline: a
- * caller with no transaction open has nothing to wait for. The NAMESPACE is
- * resolved eagerly either way — before the deferral, not inside it — so a
- * misconfiguration (the root-instance throw below) still reaches the handler
+ * caller with no transaction open has nothing to wait for. The NAMESPACE and the
+ * stored id are resolved eagerly either way — before the deferral, not inside it — so
+ * a misconfiguration (the root-instance throw below) still reaches the handler
  * that made the call instead of a post-commit log line nobody is holding.
  *
  * Tenant isolation (read side) — IMPORTANT: an explicit `namespace` argument
@@ -187,31 +236,15 @@ interface CreateContextVectorsOptions {
  * isolation is enforced client-side: `getByIds` drops any returned record
  * whose `namespace` doesn't match (fail closed: a record with no `namespace`
  * field is treated as a mismatch, never as "belongs to everyone"), and
- * `deleteByIds` resolves ids via `getByIds` first and only deletes the subset
- * that belongs to the resolved namespace — silently, by design (see the
- * `deleteByIds` implementation for the no-signal tradeoff this makes).
+ * `deleteByIds` resolves ids via `getByIds` first, deletes only the subset that
+ * belongs to the resolved namespace, and returns the rest as `skipped`. It
+ * cannot tell "another tenant's" from "not readable yet", and its ids may be
+ * untrusted, so an unreadable id is never deleted. {@link createRowVectors} makes
+ * the opposite choice because its ids come from rows this shard owns.
  */
 const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVectorsOptions): VectorSearchLike => {
-    const defaultNamespace = options?.namespace;
-    const shardedIndexNames = new Set(options?.shardedIndexNames);
-
-    const resolveNamespace = (indexName: string, explicit: string | undefined): string | undefined => {
-        if (explicit !== undefined) {
-            return explicit;
-        }
-
-        if (!shardedIndexNames.has(indexName)) {
-            return undefined;
-        }
-
-        if (defaultNamespace !== undefined) {
-            return defaultNamespace;
-        }
-
-        throw new Error(
-            `@lunora/bindings/vectors: index "${indexName}" belongs to a sharded table, but this DO instance has no shard key (it is the root/default DO) and no explicit namespace was given. A namespace-less operation here would reach every tenant's vectors — Vectorize indexes are account-global. Pass an explicit namespace, or issue this call from the sharded DO instance that owns the tenant.`,
-        );
-    };
+    const resolveNamespace = createNamespaceResolver(options);
+    const storedIdsFor = createStoredIds(options?.shardedIndexNames);
 
     const deferAfterCommit = options?.deferAfterCommit;
 
@@ -243,40 +276,42 @@ const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVect
         }
     };
 
-    const write = async (indexName: string, input: VectorUpsertInputLike, namespace: string | undefined): Promise<void> => {
-        await lunora.upsert(indexName, {
-            embed: input.embed,
-            id: input.id,
-            input: input.input,
-            metadata: input.metadata,
-            namespace,
-        });
+    const write = async (indexName: string, input: VectorUpsertInputLike, { id, namespace }: { id: string; namespace: string | undefined }): Promise<void> => {
+        await lunora.upsert(indexName, { embed: input.embed, id, input: input.input, metadata: input.metadata, namespace });
+    };
+
+    /** Where a vector goes. Throws for a namespace that cannot be resolved and for an id that does not fit. */
+    const resolveTarget = async (indexName: string, input: VectorUpsertInputLike): Promise<{ id: string; namespace: string | undefined }> => {
+        const namespace = resolveNamespace(indexName, input.namespace);
+
+        return { id: requireStoredId(await storedIdsFor(indexName, namespace), input.id), namespace };
     };
 
     const upsertNow = async (indexName: string, input: VectorUpsertInputLike): Promise<void> => {
-        await write(indexName, input, resolveNamespace(indexName, input.namespace));
+        await write(indexName, input, await resolveTarget(indexName, input));
     };
 
     const upsert =
         deferAfterCommit === undefined
             ? upsertNow
             : async (indexName: string, input: VectorUpsertInputLike, operation?: object): Promise<void> => {
-                  // Resolved HERE, not in the deferred closure: `resolveNamespace`
-                  // throws for a sharded index reached from the root instance, and
-                  // that error belongs to the handler that made the call — thrown
-                  // after the commit it is only a log line.
-                  const namespace = resolveNamespace(indexName, input.namespace);
+                  // Resolved HERE, not in the deferred closure: it throws for a
+                  // sharded index reached from the root instance and for an id that
+                  // is too long, and that error belongs to the handler that made the
+                  // call — thrown after the commit it is only a log line.
+                  const target = await resolveTarget(indexName, input);
 
-                  await deferAfterCommit(guardDeferred(async () => write(indexName, input, namespace), operation));
+                  await deferAfterCommit(guardDeferred(async () => write(indexName, input, target), operation));
               };
 
     const upsertMany = async (indexName: string, inputs: ReadonlyArray<VectorUpsertInputLike>, operation?: object): Promise<void> => {
-        // Resolved up front, like `upsert`: a root-instance error must reach the caller.
+        // Resolved up front, like `upsert`: a root-instance or id-length error must reach the caller.
         const resolved = inputs.map((input) => {
             return { embed: input.embed, id: input.id, input: input.input, metadata: input.metadata, namespace: resolveNamespace(indexName, input.namespace) };
         });
+        const stored = await withStoredIds(storedIdsFor, indexName, resolved);
         const send = async (): Promise<void> => {
-            await lunora.upsertMany(indexName, resolved);
+            await lunora.upsertMany(indexName, stored);
         };
 
         await (deferAfterCommit === undefined ? send() : deferAfterCommit(guardDeferred(send, operation)));
@@ -293,13 +328,17 @@ const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVect
         ids: ReadonlyArray<string>,
         namespace: string | undefined,
     ): Promise<ReadonlyArray<VectorizeVector>> => {
-        const records = await lunora.getByIds(indexName, ids);
+        const { fromStored, toStored } = await storedIdsFor(indexName, namespace);
+        const records = await lunora.getByIds(
+            indexName,
+            ids.flatMap((id) => toStored(id) ?? []),
+        );
 
-        if (namespace === undefined) {
-            return records;
-        }
+        return records.flatMap((record) => {
+            const id = fromStored(record.id);
 
-        return records.filter((record) => record.namespace === namespace);
+            return id === undefined || (namespace !== undefined && record.namespace !== namespace) ? [] : [{ ...record, id }];
+        });
     };
 
     return {
@@ -310,28 +349,60 @@ const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVect
             namespace?: string,
             operation?: object,
             afterDelete?: () => Promise<void>,
-        ): Promise<void> => {
+        ): Promise<VectorDeleteResultLike> => {
             const resolved = resolveNamespace(indexName, namespace);
-            const remove = async (): Promise<void> => {
-                const matching = resolved === undefined ? undefined : await getMatchingRecords(indexName, ids, resolved);
+            const remove = async (): Promise<ReadonlyArray<string>> => {
+                let skipped: ReadonlyArray<string> = [];
 
-                if (matching === undefined) {
+                if (resolved === undefined) {
                     await lunora.deleteByIds(indexName, ids);
-                } else if (matching.length > 0) {
-                    await lunora.deleteByIds(
-                        indexName,
-                        matching.map((record) => record.id),
-                    );
+                } else {
+                    const records = await getMatchingRecords(indexName, ids, resolved);
+                    const owned = new Set(records.map((record) => record.id));
+                    const { toStored } = await storedIdsFor(indexName, resolved);
+
+                    skipped = ids.filter((id) => !owned.has(id));
+
+                    if (owned.size > 0) {
+                        await lunora.deleteByIds(
+                            indexName,
+                            [...owned].flatMap((id) => toStored(id) ?? []),
+                        );
+                    }
                 }
 
                 // Runs inside the same guarded closure, so it is skipped with the delete.
                 await afterDelete?.();
+
+                return skipped;
             };
 
+            if (operation === undefined || deferAfterCommit === undefined) {
+                return { skipped: await remove() };
+            }
+
             // With an `operation` token the delete joins that operation's deferred
-            // writes (after the ones queued so far, skipped if one failed);
-            // without one it runs inline, as before.
-            await (operation !== undefined && deferAfterCommit !== undefined ? deferAfterCommit(guardDeferred(remove, operation)) : remove());
+            // writes (after the ones queued so far, skipped if one failed). With no
+            // transaction open the host runs it before `deferAfterCommit` resolves,
+            // and the caller still gets the real answer.
+            let skipped: ReadonlyArray<string> | undefined;
+            let returned = false;
+
+            await deferAfterCommit(
+                guardDeferred(async () => {
+                    skipped = await remove();
+
+                    if (returned && skipped.length > 0) {
+                        // eslint-disable-next-line no-console -- the caller has returned, so a log line is the only signal left
+                        console.warn(
+                            `[@lunora/bindings/vectors] deferred delete on index "${indexName}" skipped ${String(skipped.length)} id(s) it could not read back under its namespace: ${skipped.slice(0, 20).join(", ")}`,
+                        );
+                    }
+                }, operation),
+            );
+            returned = true;
+
+            return skipped === undefined ? { deferred: true, skipped: [] } : { skipped };
         },
         getByIds: async (indexName: string, ids: ReadonlyArray<string>, namespace?: string): Promise<ReadonlyArray<VectorRecordLike>> => {
             const resolved = resolveNamespace(indexName, namespace);
@@ -345,11 +416,13 @@ const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVect
             });
         },
         query: async (indexName: string, input: VectorQueryInputLike): Promise<VectorMatchesLike> => {
+            const namespace = resolveNamespace(indexName, input.namespace);
+            const { fromStored } = await storedIdsFor(indexName, namespace);
             const result = await lunora.query(indexName, {
                 embed: input.embed,
                 filter: input.filter,
                 input: input.input,
-                namespace: resolveNamespace(indexName, input.namespace),
+                namespace,
                 // Default to "indexed" rather than "all": returning every
                 // metadata field by default leaks whatever was stored on the
                 // vector (potentially cross-tenant if namespaces aren't wired).
@@ -359,16 +432,101 @@ const createContextVectors = (lunora: LunoraVectors, options?: CreateContextVect
                 vector: input.vector,
             });
 
-            return {
-                count: result.count,
-                matches: result.matches.map((match) => {
-                    return { id: match.id, metadata: match.metadata, score: match.score };
-                }),
-            };
+            const matches = result.matches.flatMap((match) => {
+                const id = fromStored(match.id);
+
+                return id === undefined ? [] : [{ id, metadata: match.metadata, score: match.score }];
+            });
+
+            return { count: result.count - (result.matches.length - matches.length), matches };
         },
         upsert,
         upsertMany,
         upsertNow,
+    };
+};
+
+/** The writes the sync hook and the backfill make for rows this shard owns. */
+interface RowVectorsLike {
+    /** Removes what these rows stored before their ids carried the shard. The backfill runs it before it writes them. */
+    deleteBareIds: (indexName: string, ids: ReadonlyArray<string>) => Promise<void>;
+    /** Unlike `deleteByIds`, also deletes an id that cannot be read back. */
+    deleteRowVectors: (indexName: string, ids: ReadonlyArray<string>) => Promise<void>;
+    /** The backfill's batch write. */
+    upsertMany: (indexName: string, inputs: ReadonlyArray<VectorUpsertInputLike>) => Promise<void>;
+    upsertNow: VectorSearchLike["upsertNow"];
+}
+
+/**
+ * The facade for {@link createVectorSyncHook} and {@link createVectorBackfillSync}.
+ * Kept apart from `ctx.vectors` because `deleteRowVectors` trusts its ids: given
+ * one an app was handed, it could delete a vector that has no row.
+ */
+const createRowVectors = (lunora: LunoraVectors, options?: Pick<CreateContextVectorsOptions, "namespace" | "shardedIndexNames">): RowVectorsLike => {
+    const resolveNamespace = createNamespaceResolver(options);
+    const storedIdsFor = createStoredIds(options?.shardedIndexNames);
+
+    /**
+     * Delete the vectors these rows stored under their bare id, from before ids carried the shard. Another shard may
+     * have stored the same bare id, so only a record read back is deleted: as this shard's, or with no namespace,
+     * which predates sharding.
+     */
+    const deleteBareIds = async (indexName: string, ids: ReadonlyArray<string>): Promise<void> => {
+        const namespace = resolveNamespace(indexName, undefined);
+
+        if (namespace === undefined) {
+            return;
+        }
+
+        // A row id that reads as a stored id names a vector in the current form, maybe another row's.
+        const { fromStored } = await storedIdsFor(indexName, namespace);
+        const bare = ids.filter((id) => fromStored(id) === undefined);
+
+        if (bare.length === 0) {
+            return;
+        }
+
+        const records = await lunora.getByIds(indexName, bare);
+        const owned = records.filter((record) => record.namespace === undefined || record.namespace === namespace).map((record) => record.id);
+
+        if (owned.length > 0) {
+            await lunora.deleteByIds(indexName, owned);
+        }
+    };
+
+    return {
+        deleteBareIds,
+        deleteRowVectors: async (indexName: string, ids: ReadonlyArray<string>): Promise<void> => {
+            const resolved = resolveNamespace(indexName, undefined);
+
+            if (resolved === undefined) {
+                await lunora.deleteByIds(indexName, ids);
+
+                return;
+            }
+
+            // Vectorize serves a write only once its asynchronous job has applied it,
+            // so the vector of a row deleted soon after its insert is not readable
+            // yet. Its writes apply in order of arrival, so deleting the id anyway
+            // wins over the pending upsert; skipping it would strand the vector.
+            // The stored id carries the shard, so it cannot be another shard's.
+            const { toStored } = await storedIdsFor(indexName, resolved);
+            const stored = ids.flatMap((id) => toStored(id) ?? []);
+
+            if (stored.length > 0) {
+                await lunora.deleteByIds(indexName, stored);
+            }
+
+            await deleteBareIds(indexName, ids);
+        },
+        upsertMany: async (indexName: string, inputs: ReadonlyArray<VectorUpsertInputLike>): Promise<void> => {
+            const resolved = inputs.map((input) => {
+                return { ...input, namespace: resolveNamespace(indexName, input.namespace) };
+            });
+
+            await lunora.upsertMany(indexName, await withStoredIds(storedIdsFor, indexName, resolved));
+        },
+        upsertNow: createContextVectors(lunora, options).upsertNow,
     };
 };
 
@@ -395,6 +553,8 @@ interface TableVectorIndexLike {
 }
 
 interface TableDefinitionLike {
+    /** `.shardBy()` gives `kind: "shardBy"`: the table's vectors are stored under ids that carry the shard. */
+    shardMode?: { kind: "global" | "root" | "shardBy" };
     /** `.softDelete()` marker column. A row whose marker is set is hidden from `ctx.db`, so it must have no vector. */
     softDeleteMode?: { field: string };
     vectorIndexes?: ReadonlyArray<TableVectorIndexLike>;
@@ -607,17 +767,14 @@ const planRowSync = (schema: SchemaLike, event: WriteEvent): RowSyncPlan | undef
  * suppresses it with `allowSharedNamespace: true`.
  *
  * Since plan 255, codegen satisfies the query-side requirement automatically
- * for a `.shardBy()`'d vectorized table: the `vectors` instance passed in
- * `options` here is the SAME `createContextVectors(...)` instance exposed as
- * `ctx.vectors`, constructed with the identical shard-key `namespace` default
+ * for a `.shardBy()`'d vectorized table: the {@link createRowVectors} facade
+ * passed in `options` here and the `createContextVectors(...)` one exposed as
+ * `ctx.vectors` are constructed with the identical shard-key `namespace` default
  * AND the identical `shardedIndexNames` — so `ctx.vectors.query`/`getByIds`/
- * `deleteByIds` are scoped without any app code changes. One consequence of
- * sharing that instance: this hook's own internal `deleteByIds` calls (on row
- * delete and on a cleared inline field) now also go through the
- * namespace-verifying path described on
- * {@link createContextVectors} — an extra `getByIds` subrequest per
- * delete-shaped write, not a behavior change (the row being deleted was
- * written under this same shard's namespace, so the verification passes).
+ * `deleteByIds` are scoped without any app code changes. This hook's own
+ * deletes (a deleted or soft-deleted row, a cleared or blank source) cost an
+ * extra `getByIds` subrequest on a sharded index. They go through `deleteRowVectors`, not `deleteByIds`: the row
+ * is this shard's, so a vector that is not readable yet must still be deleted.
  * This never hits {@link createContextVectors}'s root-instance throw: a write
  * event only ever fires for a table THIS DO instance owns, so if this hook
  * processes a write for a sharded index, this instance IS a real per-tenant
@@ -642,7 +799,7 @@ const planRowSync = (schema: SchemaLike, event: WriteEvent): RowSyncPlan | undef
  * indexed row into an unsearchable one. Upserts and deletes are idempotent
  * (keyed by row id), so re-running the same write converges.
  */
-const createVectorSyncHook = (options: { allowSharedNamespace?: boolean; namespace?: string; schema: SchemaLike; vectors: VectorSearchLike }): WriteHook => {
+const createVectorSyncHook = (options: { allowSharedNamespace?: boolean; namespace?: string; schema: SchemaLike; vectors: RowVectorsLike }): WriteHook => {
     const { allowSharedNamespace, namespace, schema, vectors } = options;
 
     return async (event: WriteEvent): Promise<void> => {
@@ -657,7 +814,7 @@ const createVectorSyncHook = (options: { allowSharedNamespace?: boolean; namespa
         // A partial failure is left partial (see the docblock).
         const operations: (() => Promise<void>)[] = [
             ...plan.deletes.map((name) => async (): Promise<void> => {
-                await vectors.deleteByIds(name, [event.id]);
+                await vectors.deleteRowVectors(name, [event.id]);
             }),
             ...plan.upserts.map((upsert) => async (): Promise<void> => {
                 if (!allowSharedNamespace && namespace === undefined) {
@@ -787,7 +944,7 @@ const settleEach = async <T, U>(
  * The backfill's counterpart to {@link createVectorSyncHook}: the same
  * {@link planRowSync} decision for a whole page of rows, with the remote calls
  * batched — every row is embedded (bounded concurrency), then each index takes
- * ONE `upsertMany` and ONE `deleteByIds` per 1000 rows instead of a call per row.
+ * ONE `upsertMany` and ONE `deleteRowVectors` per 1000 rows instead of a call per row.
  * That is what keeps a page short enough to hold the shard's write-hook chain.
  *
  * Failures are split in two, because they need opposite handling.
@@ -801,21 +958,19 @@ const settleEach = async <T, U>(
  * call rejects, so the page is retried. It is recognised by the error where the
  * error says (an HTTP 5xx/408/429 status, a timeout — see {@link classifyFailure};
  * these reject as `SERVICE_UNAVAILABLE`), and otherwise as every attempt in a
- * group of two or more failing, and as a failed `deleteByIds` (which has no row
+ * group of two or more failing, and as a failed `deleteRowVectors` (which has no row
  * content to blame). A batch `upsertMany` that fails is retried one row at a
  * time to tell the two apart. A group that fails whole on every retry — each
  * row refused for the same reason, with no status to show it — rejects each
  * time too; the backfill writes such a page off after a few consecutive tries.
  *
- * `upsertMany` is the raw binding call, so the namespace is passed explicitly —
- * the same `namespace` the live hook scopes by.
+ * The namespace is passed explicitly — the same `namespace` the live hook scopes by.
  */
 type BackfillSyncOptions = {
     allowSharedNamespace?: boolean;
     namespace?: string;
     schema: SchemaLike;
-    upsertMany: LunoraVectors["upsertMany"];
-    vectors: VectorSearchLike;
+    vectors: RowVectorsLike;
 };
 
 /** Plan every row of a page; a row whose plan throws is recorded in `failed` and contributes nothing. */
@@ -861,7 +1016,7 @@ const writeIndex = async (
     entries: ReadonlyArray<{ id: string; upsert: PlannedUpsert; values: ReadonlyArray<number> }>,
     failed: Map<string, unknown>,
 ): Promise<void> => {
-    const { allowSharedNamespace, namespace, upsertMany, vectors } = options;
+    const { allowSharedNamespace, namespace, vectors } = options;
 
     if (!allowSharedNamespace && namespace === undefined) {
         warnSharedNamespace(name);
@@ -874,9 +1029,16 @@ const writeIndex = async (
     });
 
     for (const batch of chunk(inputs, MAX_BATCH)) {
+        // Outside the `try`: the row by row fallback would hide its failure, and the page would pass with the old vectors left.
+        // eslint-disable-next-line no-await-in-loop -- one batch call per index at a time keeps the subrequest count flat
+        await vectors.deleteBareIds(
+            name,
+            batch.map((input) => input.id),
+        );
+
         try {
             // eslint-disable-next-line no-await-in-loop -- one batch call per index at a time keeps the subrequest count flat
-            await upsertMany(name, batch);
+            await vectors.upsertMany(name, batch);
         } catch {
             // eslint-disable-next-line no-await-in-loop -- the fallback for one refused batch
             const single = await settleEach(batch, async (input) => vectors.upsertNow(name, input));
@@ -909,7 +1071,7 @@ const syncPage = async (
     for (const [name, ids] of deletes) {
         for (const batch of chunk(ids, MAX_BATCH)) {
             // eslint-disable-next-line no-await-in-loop -- one batch call per index at a time keeps the subrequest count flat
-            await options.vectors.deleteByIds(name, batch);
+            await options.vectors.deleteRowVectors(name, batch);
         }
     }
 
@@ -957,7 +1119,8 @@ const createVectorBackfillSync =
  *
  * `model` joins a descriptor only when declared, and the soft-delete field only
  * when the table has one, so an index without either keeps the fingerprint it
- * was recorded under and is not re-embedded for it.
+ * was recorded under and is not re-embedded for it. A `.shardBy()` table has one
+ * more, because its stored ids carry the shard: adding `.shardBy()` moves them.
  */
 const vectorBackfillTargets = (schema: SchemaLike): { profile: string; table: string }[] => {
     const byTable = new Map<string, string[]>();
@@ -979,7 +1142,12 @@ const vectorBackfillTargets = (schema: SchemaLike): { profile: string; table: st
 
     return [...byTable].map(([table, descriptors]) => {
         const softDeleteField = schema.tables[table]?.softDeleteMode?.field;
-        const described = softDeleteField === undefined ? descriptors : [...descriptors, JSON.stringify(["(softDelete)", softDeleteField])];
+        const described = [
+            ...descriptors,
+            ...(softDeleteField === undefined ? [] : [JSON.stringify(["(softDelete)", softDeleteField])]),
+            // Moves a table indexed under bare row ids to ids that carry the shard.
+            ...(schema.tables[table]?.shardMode?.kind === "shardBy" ? [JSON.stringify(["(ids)", "shard"])] : []),
+        ];
 
         return { profile: described.toSorted((a, b) => a.localeCompare(b)).join("|"), table };
     });
@@ -987,11 +1155,13 @@ const vectorBackfillTargets = (schema: SchemaLike): { profile: string; table: st
 
 export type {
     CreateContextVectorsOptions,
+    RowVectorsLike,
     SchemaLike,
     TableDefinitionLike,
     TableVectorIndexLike,
     VectorBackfillFailure,
     VectorBackfillSync,
+    VectorDeleteResultLike,
     VectorEmbedderLike,
     VectorIndexDefinitionLike,
     VectorMatchesLike,
@@ -1003,4 +1173,4 @@ export type {
     WriteEvent,
     WriteHook,
 };
-export { createContextVectors, createVectorBackfillSync, createVectorSyncHook, vectorBackfillTargets };
+export { createContextVectors, createRowVectors, createVectorBackfillSync, createVectorSyncHook, vectorBackfillTargets };

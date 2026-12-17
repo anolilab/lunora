@@ -83,6 +83,7 @@ export interface RagVectorUpsertInput {
 export interface RagVectors {
     /** Set by a facade whose `deleteByIds` honours `operation` and `afterDelete`; see `RagVectorStoreCapabilities.deferredDelete`. */
     deferredDelete?: boolean;
+    /** May resolve `{ skipped }`, the ids it left alone, or `{ deferred: true }`; see `RagVectorStore.deleteByIds`. */
     deleteByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string, operation?: object, afterDelete?: () => Promise<void>) => Promise<unknown>;
     getByIds: (indexName: string, ids: ReadonlyArray<string>, namespace?: string) => Promise<ReadonlyArray<RagVectorRecord>>;
     query: (indexName: string, input: RagVectorQueryInput) => Promise<RagVectorMatches>;
@@ -646,6 +647,12 @@ export interface IndexResult {
     ids: ReadonlyArray<string>;
 
     /**
+     * Stale trailing chunk ids whose delete waits for the open transaction to
+     * commit, so this call cannot say whether it worked. Absent otherwise.
+     */
+    queued?: ReadonlyArray<string>;
+
+    /**
      * True when the source's identity hash — its `text`, `metadata` and
      * `importance` together — matched the previously indexed one, so
      * chunking/embedding/upserts were skipped entirely (a no-op re-sync).
@@ -653,6 +660,13 @@ export interface IndexResult {
      * re-indexes: the old values are what `rlsFilter` scopes retrieval on.
      */
     unchanged: boolean;
+
+    /**
+     * Stale trailing chunk ids a shrinking re-index could not delete, because the
+     * store could not read them back in this namespace. Empty when there was
+     * nothing to trim, and when the delete is still `queued`.
+     */
+    undeleted: ReadonlyArray<string>;
 }
 
 /**
@@ -663,6 +677,29 @@ export interface RemoveInput {
     /** The source document id whose chunks are removed. */
     id: string;
     namespace?: string;
+}
+
+/**
+ * `RemoveResult` is part of the experimental `@lunora/ai` API and may change without a major version bump.
+ * @experimental
+ */
+export interface RemoveResult {
+    /**
+     * False when the source's chunk #0, which records how many chunks there are,
+     * could not be read. Either the source was never indexed, or it was indexed
+     * moments ago and the store does not serve it yet; in that case its chunks are
+     * still there, so call `remove()` again once the write has settled, also before
+     * indexing the source anew. Only chunk #0 has left the text and lexical stores.
+     */
+    found: boolean;
+
+    /**
+     * Chunk ids the store left alone because it could not read them back in this
+     * namespace. With chunk #0 among them the source is still indexed, so call
+     * `remove()` again. Without it the source's record is gone, and the ids are
+     * most likely ones an earlier `remove()` had deleted.
+     */
+    undeleted: ReadonlyArray<string>;
 }
 
 /**
@@ -798,8 +835,13 @@ export interface Rag {
      * hash, and stale chunks beyond the new count are deleted automatically.
      */
     index: (input: IndexInput) => Promise<IndexResult>;
-    /** Delete every chunk of a previously indexed source. */
-    remove: (input: RemoveInput) => Promise<void>;
+
+    /**
+     * Delete every chunk of a previously indexed source. Check the result: a source indexed moments ago may not be removable yet.
+     * Do not run it at the same time as `index()` for the same source: a vector store has no lock, so the two can leave
+     * chunks that a later `remove()` does not find.
+     */
+    remove: (input: RemoveInput) => Promise<RemoveResult>;
     /** Embed the query and return ranked chunks + prompt-ready context. */
     retrieve: (query: string, options?: RetrieveOptions) => Promise<RetrieveResult>;
 }

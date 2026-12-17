@@ -1357,6 +1357,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 
 Re-exported from `@lunora/values` — signature tracked at its source.
 
+### `VectorDeleteResult` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `VectorEmbedder` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -7231,6 +7235,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 
 Re-exported from `@lunora/values` — signature tracked at its source.
 
+### `VectorDeleteResult` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `VectorEmbedder` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -9498,6 +9506,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `TtlDefinition` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `VectorDeleteResult` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

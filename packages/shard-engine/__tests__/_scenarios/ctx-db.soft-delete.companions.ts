@@ -1,4 +1,4 @@
-import type { SchemaLike as VectorSchemaLike, VectorSearchLike } from "@lunora/bindings/vectors";
+import type { RowVectorsLike, SchemaLike as VectorSchemaLike, VectorSearchLike } from "@lunora/bindings/vectors";
 import { createVectorSyncHook } from "@lunora/bindings/vectors";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -429,12 +429,16 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
             vectorIndexes: {},
         };
 
-        const fakeVectors = (): VectorSearchLike & { deletes: [string, ReadonlyArray<string>][]; upserts: [string, unknown][] } => {
+        const fakeVectors = (): RowVectorsLike & VectorSearchLike & { deletes: [string, ReadonlyArray<string>][]; upserts: [string, unknown][] } => {
             const upserts: [string, unknown][] = [];
             const deletes: [string, ReadonlyArray<string>][] = [];
 
             return {
-                deleteByIds: vi.fn<VectorSearchLike["deleteByIds"]>(async (indexName, indexIds) => {
+                deleteBareIds: async () => {},
+                deleteByIds: vi.fn<VectorSearchLike["deleteByIds"]>(async () => {
+                    return { skipped: [] };
+                }),
+                deleteRowVectors: vi.fn<RowVectorsLike["deleteRowVectors"]>(async (indexName, indexIds) => {
                     deletes.push([indexName, indexIds]);
                 }),
                 deletes,
@@ -444,6 +448,9 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
                 }),
                 upsert: vi.fn<VectorSearchLike["upsert"]>(async (indexName, input) => {
                     upserts.push([indexName, input]);
+                }),
+                upsertMany: vi.fn<RowVectorsLike["upsertMany"]>(async (indexName, inputs) => {
+                    upserts.push(...inputs.map((input): [string, unknown] => [indexName, input]));
                 }),
                 upsertNow: vi.fn<VectorSearchLike["upsertNow"]>(async (indexName, input) => {
                     upserts.push([indexName, input]);
@@ -500,8 +507,12 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
 
             // Stateful double: what is in the index right now, not what was called.
             const stored = new Map<string, unknown>();
-            const vectors: VectorSearchLike = {
-                deleteByIds: async (_index, ids) => {
+            const vectors: RowVectorsLike & VectorSearchLike = {
+                deleteBareIds: async () => {},
+                deleteByIds: async () => {
+                    return { skipped: [] };
+                },
+                deleteRowVectors: async (_index, ids) => {
                     for (const id of ids) {
                         stored.delete(id);
                     }
@@ -518,6 +529,7 @@ const runSoftDeleteCompanionScenarios = (factory: () => SqlHarness): void => {
                 upsert: async (_index, input) => {
                     stored.set(input.id, input.input);
                 },
+                upsertMany: async () => {},
                 upsertNow: async (_index, input) => {
                     stored.set(input.id, input.input);
                 },

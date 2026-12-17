@@ -488,7 +488,9 @@ interface RagSourceOptions {
     onObject?: (info: {
         chunks: number;
         key: string;
+        queued?: ReadonlyArray<string>;
         status: "indexed" | "skipped" | "unchanged";
+        undeleted?: ReadonlyArray<string>;
     }) => void;
 }
 ```
@@ -556,6 +558,7 @@ interface RagSyncReport {
     pruned: string[];
     skipped: string[];
     unchanged: string[];
+    unconfirmed: string[];
 }
 ```
 
@@ -618,6 +621,10 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
 ### `RemoveInput` (interface)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `RemoveResult` (interface)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 

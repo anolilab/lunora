@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.538](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.537...@lunora/cli@1.0.0-alpha.538) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
 ## @lunora/cli [1.0.0-alpha.537](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.536...@lunora/cli@1.0.0-alpha.537) (2026-12-16)
 
 - fix(cli): stop a first deploy failing after it has already published (#1920)
