@@ -36,18 +36,18 @@ export interface ShardOrderRequest {
     identity: string;
     /** This client instance's ordering incarnation. A reload gets a new one, so its counter is not held behind the last instance's. */
     incarnation: string;
-    /** The shard a call that names none reaches, once learned: the server's default, or where the app reroutes such calls. */
+    /** The shard a call that names none reaches, or undefined while unknown: the server's default, or where the app reroutes such calls. */
     omittedShard: string | undefined;
     /** The shard the call named, or undefined when it named none. */
     shardKey: string | undefined;
 }
 
 /**
- * Whether a call takes a position at all. A call that names a shard before the default's name is known might be the
+ * Whether a call to `shardKey` takes a position at all. A call that names a shard before the default's name is known might be the
  * default, whose counter an omitted call may already be using; sending it on its own counter would give two calls the
  * same position. Such a call is sent without a position until the name is learned.
  */
-export const isOrdered = (request: ShardOrderRequest): boolean => request.shardKey === undefined || request.omittedShard !== undefined;
+export const isOrdered = (shardKey: string | undefined, defaultShard: string | undefined): boolean => shardKey === undefined || defaultShard !== undefined;
 
 /**
  * The stream's place among this client's streams. Omitted calls and calls that name the shard those reach share one stream.
@@ -64,7 +64,7 @@ export class ShardOrderStreams {
     private readonly streams = new Map<string, Map<string, Stream>>();
 
     /**
-     * Takes the next position in the stream `request` addresses. Call it only for a request that {@link isOrdered}.
+     * Takes the next position in the stream `request` addresses. Call it only for a call that {@link isOrdered}.
      *
      * A named stream goes out under an instance name of its own. Until an answer tells where omitted calls go, both streams
      * may reach one shard, which would otherwise take the second one's positions for ones it has already passed.

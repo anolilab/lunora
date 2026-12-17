@@ -110,9 +110,9 @@ describe("shard order streams", () => {
 
         // The name is unknown, so the call might be the default. Sent on a counter of its own, it could take a position an
         // omitted call also holds.
-        expect(isOrdered(request({ omittedShard: undefined, shardKey: "__root__" }))).toBe(false);
-        expect(isOrdered(request({ omittedShard: undefined }))).toBe(true);
-        expect(isOrdered(request({ shardKey: "league-7" }))).toBe(true);
+        expect(isOrdered("__root__", undefined)).toBe(false);
+        expect(isOrdered(undefined, undefined)).toBe(true);
+        expect(isOrdered("league-7", "__root__")).toBe(true);
     });
 
     it("keeps separate counters for separate replay client ids", () => {

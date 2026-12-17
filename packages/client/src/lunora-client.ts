@@ -881,9 +881,10 @@ class LunoraClient {
 
     /**
      * The shard the last call that named none reached, once an app was seen to send such calls somewhere other than the
-     * default, as one that gives each user a shard does. Undefined while they reach the default.
+     * default, as one that gives each user a shard does. Undefined while they reach the default. It holds for the session
+     * (`epoch`) that saw it: another user's calls may go elsewhere. `varies` says this session saw more than one.
      */
-    private reroutedShardKey: string | undefined;
+    private rerouted: { epoch: number; shard: string; varies: boolean } | undefined;
 
     /** Direct mutations sent without a shard name that have not answered yet; a probe waits for them. */
     private readonly omittedSends = new Set<Promise<unknown>>();
@@ -6719,7 +6720,7 @@ class LunoraClient {
             shardKey: options.shardKey,
         };
 
-        if (!isOrdered(request)) {
+        if (!isOrdered(options.shardKey, this.defaultShardKey)) {
             return { clientOrder: undefined, settle: () => {} };
         }
 
@@ -6857,6 +6858,7 @@ class LunoraClient {
         // `ArrayBuffer`/typed arrays, `NaN`/±Infinity); a pure-JSON `args`
         // encodes byte-identically, so a pre-codec server still interops.
         const requestBody = JSON.stringify({ args: encodeCallArgs(args, `args for '${functionPath}'`), functionPath, shardKey });
+        const issuedEpoch = this.orderEpoch;
 
         // The deadline covers the body read as well as the connection: a stalled
         // response holds the shard's whole write chain just as a stalled connect does.
@@ -6875,7 +6877,7 @@ class LunoraClient {
         );
 
         // Read before any error is raised: a probe that fails with a coded error still teaches the default's name.
-        this.learnDefaultShardKey(response, shardKey);
+        const reachedShard = this.learnDefaultShardKey(response, shardKey, issuedEpoch);
 
         if (flags.captureBookmark) {
             const value = response.headers.get("x-d1-bookmark");
@@ -6929,14 +6931,9 @@ class LunoraClient {
         this.noteCredentialAccepted(sentToken);
 
         // Remember how far this shard had committed, so a later read can demand
-        // at least this much from a replica — filed under the one key both an
-        // implicit call and an explicit default-shard call resolve to.
-        this.recordShardCursor(shardKey, body.commitCursor);
-
-        if (shardKey === undefined && this.reroutedShardKey !== undefined) {
-            // Where the call really went, so a later read that names that shard sees this write.
-            this.recordShardCursor(this.reroutedShardKey, body.commitCursor);
-        }
+        // at least this much from a replica — filed under the shard the call
+        // really reached, so a later read sees it however it names that shard.
+        this.recordShardCursor(reachedShard, body.commitCursor);
 
         try {
             return decodeWire(body.result);
@@ -10863,23 +10860,31 @@ class LunoraClient {
      * entry.
      */
     private cursorKeyFor(shardKey: string | undefined): string {
-        return shardKey ?? (this.reroutedShardKey === undefined ? this.defaultShardKey : undefined) ?? "";
+        return shardKey ?? this.omittedShardKey() ?? "";
     }
 
     /**
-     * The cursor a call to `shardKey` must see. A rerouted call that names no shard also needs the writes that named the
-     * shard such calls reach.
+     * The cursor a call to `shardKey` must see. Where a rerouted call that names no shard goes is unknown until this
+     * session's first answer, so it asks for the highest cursor of any shard: the owner then answers, rather than a replica
+     * that may be missing this client's write.
      */
     private shardCursorFor(shardKey: string | undefined): number | undefined {
-        const cursor = this.shardCursors.get(this.cursorKeyFor(shardKey));
-        const rerouted = shardKey === undefined && this.reroutedShardKey !== undefined ? this.shardCursors.get(this.reroutedShardKey) : undefined;
+        const destinationUnknown = this.rerouted !== undefined && (this.rerouted.varies || this.rerouted.epoch !== this.orderEpoch);
 
-        return cursor === undefined || rerouted === undefined ? (cursor ?? rerouted) : Math.max(cursor, rerouted);
+        if (shardKey === undefined && destinationUnknown) {
+            return this.shardCursors.size === 0 ? undefined : Math.max(...this.shardCursors.values());
+        }
+
+        return this.shardCursors.get(this.cursorKeyFor(shardKey));
     }
 
-    /** The shard a call that names none reaches, or undefined until an answer has told it. */
+    /** The shard a call that names none reaches, or undefined until an answer to this session has told it. */
     private omittedShardKey(): string | undefined {
-        return this.reroutedShardKey ?? this.defaultShardKey;
+        if (this.rerouted === undefined) {
+            return this.defaultShardKey;
+        }
+
+        return this.rerouted.epoch === this.orderEpoch ? this.rerouted.shard : undefined;
     }
 
     /**
@@ -10890,30 +10895,38 @@ class LunoraClient {
      * The name is the worker's configured default. An app may reroute omitted
      * calls before the worker sees them; the answer to one then names another
      * shard in `x-lunora-shard-key`, and from there on the client treats that
-     * shard, not the default, as the one omitted calls reach.
+     * shard, not the default, as the one omitted calls reach. Returns the shard
+     * this call reached.
      *
      * Any cursor recorded before the name was known sits under the placeholder
      * entry, so it is folded in rather than stranded — otherwise the requirement
      * from a client's first write would be lost exactly once, which is the kind
      * of gap that only shows up as a stale read under load.
      */
-    private learnDefaultShardKey(response: { headers: { get: (name: string) => null | string } }, shardKey: string | undefined): void {
+    private learnDefaultShardKey(
+        response: { headers: { get: (name: string) => null | string } },
+        shardKey: string | undefined,
+        issuedEpoch: number,
+    ): string | undefined {
         const encoded = response.headers.get("x-lunora-default-shard");
 
         if (encoded === null) {
-            return;
+            return shardKey;
         }
 
         const canonical = decodeURIComponent(encoded);
+        const reached = shardKey ?? decodeURIComponent(response.headers.get("x-lunora-shard-key") ?? encoded);
 
-        const reached = shardKey === undefined ? (response.headers.get("x-lunora-shard-key") ?? undefined) : undefined;
+        // An answer to the previous session's call says nothing about where this session's calls go.
+        if (shardKey === undefined && issuedEpoch === this.orderEpoch && (this.rerouted !== undefined || reached !== canonical)) {
+            const seen = this.rerouted?.epoch === issuedEpoch ? this.rerouted : undefined;
 
-        if (reached !== undefined && (this.reroutedShardKey !== undefined || reached !== encoded)) {
-            this.reroutedShardKey = decodeURIComponent(reached);
+            this.rerouted = { epoch: issuedEpoch, shard: reached, varies: seen !== undefined && (seen.varies || seen.shard !== reached) };
+            this.foldPlaceholderCursor(reached);
         }
 
         if (this.defaultShardKey === canonical) {
-            return;
+            return reached;
         }
 
         this.defaultShardKey = canonical;
@@ -10921,11 +10934,20 @@ class LunoraClient {
         // The name is known, so the sends held for other shards go out now, rather than when the probe that asked for it answers.
         this.releaseHeldOffProbeShard();
 
-        const pending = this.reroutedShardKey === undefined ? this.shardCursors.get("") : undefined;
+        if (this.rerouted === undefined) {
+            this.foldPlaceholderCursor(canonical);
+        }
 
-        if (pending !== undefined) {
-            this.shardCursors.set(canonical, Math.max(this.shardCursors.get(canonical) ?? 0, pending));
+        return reached;
+    }
+
+    /** Moves a cursor recorded before the shard of omitted calls was known to that shard. */
+    private foldPlaceholderCursor(shard: string): void {
+        const pending = this.shardCursors.get("");
+
+        if (pending !== undefined && shard !== "") {
             this.shardCursors.delete("");
+            this.recordShardCursor(shard, pending);
         }
     }
 
