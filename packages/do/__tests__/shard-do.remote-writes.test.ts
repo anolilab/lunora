@@ -1216,6 +1216,35 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         await expect(read.json()).resolves.toStrictEqual({ result: ["a", "n1"] });
     });
 
+    it("still refuses a read after a restart when the pull after a commit failed", async () => {
+        expect.assertions(3);
+
+        const shard = mirror();
+
+        await shard.fetch(rpc("messages:list"));
+
+        onCommit = () => {
+            pullsFail = true;
+        };
+
+        const committed = await shard.fetch(rpc("messages:send"));
+
+        expect(committed.status).toBe(200);
+
+        // A fresh instance over the same storage: the in-memory floor is gone, the replica's saved position is not.
+        const restarted = mirror();
+        const refused = await restarted.fetch(rpc("messages:list"));
+
+        await expect(errorOf(refused)).resolves.toMatchObject({ code: "REMOTE_DATA_UNAVAILABLE" });
+
+        pullsFail = false;
+
+        const read = await restarted.fetch(rpc("messages:list"));
+
+        // The double keeps its rows in memory, so the restarted instance lists only what it pulled.
+        await expect(read.json()).resolves.toStrictEqual({ result: ["n1"] });
+    });
+
     it("refuses an action's direct write even while a mutation's capture is open", async () => {
         expect.assertions(3);
 

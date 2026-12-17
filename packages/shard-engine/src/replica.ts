@@ -658,6 +658,18 @@ class ShardReplica {
         return state === undefined ? undefined : { appliedSeq: state.appliedSeq, epoch: state.epoch };
     }
 
+    /**
+     * Forget when this replica last matched its owner, so the next read without a cursor pulls before it answers. The
+     * mark is durable: a caller's own record of a cursor it needs dies with the instance, and this outlives a restart.
+     */
+    public expire(): void {
+        const state = readReplicaState(this.host.sql());
+
+        if (state !== undefined) {
+            writeReplicaState(this.host.sql(), { ...state, syncedAtMs: 0 });
+        }
+    }
+
     /** Whether this replica has given up on following its owner. */
     public isDivergent(): boolean {
         return this.divergent;

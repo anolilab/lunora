@@ -12127,6 +12127,14 @@ abstract class ShardDO {
             return;
         }
 
+        // The floor lives on this instance only: a restarted mirror would answer from its saved rows inside the
+        // staleness window, so the window goes too, and the next read pulls past the commit or is refused.
+        try {
+            link.replica.expire();
+        } catch {
+            // The same SQLite that failed the pull may fail this; the in-memory floor still holds this instance's reads.
+        }
+
         this.recordShapeError(
             "remote-data.write",
             new LunoraError(
