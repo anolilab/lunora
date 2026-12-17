@@ -820,6 +820,15 @@ describe("materializeDevWranglerConfig with the deployment config's resources", 
         expect(() => materialize("staging")).toThrow(/d1_databases\/DB by hand to another resource than env\.staging/u);
     });
 
+    it("refuses a hand-written binding whose preview database differs from the environment's", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "package.json"), `{ "name": "app" }`, "utf8");
+        sidecar({ d1_databases: [{ binding: "DB", database_id: "staging-db", preview_database_id: "local-preview" }] });
+
+        expect(() => materialize("staging")).toThrow(/d1_databases\/DB by hand to another resource than env\.staging/u);
+    });
+
     it("accepts a hand-written binding that names the environment's resource with other local settings", () => {
         expect.assertions(1);
 

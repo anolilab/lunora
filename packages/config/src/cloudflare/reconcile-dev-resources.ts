@@ -49,18 +49,23 @@ const bindingOf = (entry: unknown): string =>
     typeof entry === "object" && entry !== null && typeof (entry as { binding?: unknown }).binding === "string" ? (entry as { binding: string }).binding : "";
 
 /**
- * The fields that pick the Cloudflare resource an entry reaches. Everything else (`migrations_dir`,
- * `remote`, …) is local to the config, so a hand-written entry differing only there is no conflict.
+ * The fields that pick the Cloudflare resource an entry reaches, the preview one wrangler's dev session
+ * uses included. Everything else (`migrations_dir`, `remote`, …) is local to the config, so a
+ * hand-written entry differing only there is no conflict.
  */
 const resourceOf = (section: DevResourceSection, entry: unknown): unknown => {
     const fields = (typeof entry === "object" && entry !== null ? entry : {}) as Record<string, unknown>;
 
     if (section === "d1_databases") {
         // wrangler resolves a D1 binding by name only when it has no id.
-        return fields.database_id === undefined ? { database_name: fields.database_name } : { database_id: fields.database_id };
+        return fields.database_id === undefined
+            ? { database_name: fields.database_name, preview_database_id: fields.preview_database_id }
+            : { database_id: fields.database_id, preview_database_id: fields.preview_database_id };
     }
 
-    return section === "kv_namespaces" ? { id: fields.id } : { bucket_name: fields.bucket_name, jurisdiction: fields.jurisdiction };
+    return section === "kv_namespaces"
+        ? { id: fields.id, preview_id: fields.preview_id }
+        : { bucket_name: fields.bucket_name, jurisdiction: fields.jurisdiction, preview_bucket_name: fields.preview_bucket_name };
 };
 
 /**
