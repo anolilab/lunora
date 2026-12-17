@@ -10,17 +10,20 @@ export const controlledFetch = (
     options: { failFirst?: boolean } = {},
 ): {
     answers: ((response: Response) => void)[];
+    bodies: string[];
     fetchImpl: ReturnType<typeof vi.fn<typeof fetch>>;
     requested: (count: number) => Promise<void>;
     requests: Headers[];
 } => {
     const requests: Headers[] = [];
+    const bodies: string[] = [];
     const answers: ((response: Response) => void)[] = [];
     let arrivals: { count: number; resolve: () => void }[] = [];
     let failNext = options.failFirst === true;
 
     const fetchImpl = vi.fn<typeof fetch>((_url, init) => {
         requests.push(new Headers(init?.headers));
+        bodies.push(typeof init?.body === "string" ? init.body : "");
 
         const due = arrivals.filter((arrival) => requests.length >= arrival.count);
 
@@ -53,7 +56,7 @@ export const controlledFetch = (
             arrivals.push({ count, resolve });
         });
 
-    return { answers, fetchImpl, requested, requests };
+    return { answers, bodies, fetchImpl, requested, requests };
 };
 
 /** A mutation's answer, naming `defaultShard` as the worker's default the way the worker percent-encodes it. */

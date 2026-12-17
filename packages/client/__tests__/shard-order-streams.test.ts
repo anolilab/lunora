@@ -105,7 +105,7 @@ describe("shard order streams", () => {
 
         const afterSwitch = streams.take(request({ identity: '"subj:b"' }));
 
-        expect(afterSwitch).toMatchObject({ base: 3, seq: 3 });
+        expect(afterSwitch).toMatchObject({ base: 1, seq: 1 });
     });
 
     it("settling a position from before an identity change leaves the new identity's positions alone", () => {
@@ -117,7 +117,7 @@ describe("shard order streams", () => {
 
         before.settle();
 
-        expect(streams.take(request({ identity: '"subj:b"' }))).toMatchObject({ base: after.base, seq: 3 });
+        expect(streams.take(request({ identity: '"subj:b"' }))).toMatchObject({ base: after.base, seq: 2 });
     });
 
     it("a returning identity keeps the positions it left in flight, so its next write waits for them", () => {
@@ -129,7 +129,8 @@ describe("shard order streams", () => {
         streams.take(request());
         streams.take(request({ identity: '"subj:b"' }));
 
-        expect(streams.take(request())).toMatchObject({ base: 1, seq: 3 });
+        // Its own numbers run on with no gap: the other identity's position is not in this stream.
+        expect(streams.take(request())).toMatchObject({ base: 1, seq: 2 });
     });
 
     it("a relabel of the same account moves the positions in flight to the new label, and settling clears them", () => {

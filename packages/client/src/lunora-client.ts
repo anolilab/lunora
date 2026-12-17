@@ -859,8 +859,11 @@ class LunoraClient {
      */
     private defaultShardKey: string | undefined;
 
-    /** Set while the probe that teaches the default's name is out; direct mutations issued meanwhile wait for it. */
-    private defaultShardProbe: Promise<void> | undefined;
+    /** Set while the probe that teaches the default's name is out. */
+    private defaultShardProbing = false;
+
+    /** Direct mutations held behind the probe, resumed in the order they were issued once it answers. */
+    private readonly heldBehindProbe: (() => Promise<void>)[] = [];
 
     /** Direct mutations sent without a shard name that have not answered yet; a probe waits for them. */
     private readonly omittedSends = new Set<Promise<unknown>>();
@@ -4921,8 +4924,8 @@ class LunoraClient {
         try {
             const result = (await this.sendAfterDefaultShardProbe(
                 options.shardKey,
-                { bearer: this.authToken, epoch: this.orderEpoch, subject: this.bearerSubject },
-                (answerProbe, bearer) => {
+                { bearer: this.authToken, cookieSubject: this.authSubject, epoch: this.orderEpoch, subject: this.bearerSubject },
+                (answerProbe, bearer, expectSubject) => {
                     const order = this.takeOrder(options);
 
                     return this.rpc(function_.__lunoraRef, argsRecord, options.shardKey, {
@@ -4930,6 +4933,7 @@ class LunoraClient {
                         baselineSeq: composedBaselineSeq,
                         captureBookmark: true,
                         clientId: options.replayClientId,
+                        expectSubject,
                         clientOrder: order.clientOrder,
                         ...replay?.flags,
                         mutationId,
@@ -6598,15 +6602,24 @@ class LunoraClient {
      */
     private sendAfterDefaultShardProbe<T>(
         shardKey: string | undefined,
-        issued: { bearer: null | string; epoch: number; subject: string | undefined },
-        send: (answerProbe: () => void, bearer: null | string) => Promise<T>,
+        issued: { bearer: null | string; cookieSubject: null | string | undefined; epoch: number; subject: string | undefined },
+        send: (answerProbe: () => void, bearer: null | string, expectSubject: null | string | undefined) => Promise<T>,
     ): Promise<T> {
-        // Only while the default's name is unknown: a named mutation may be the default until then, and nothing else can be
-        // ordered against an unknown default. Once the name is known, a probe still out holds nothing.
-        const probeOut = this.defaultShardKey === undefined ? this.defaultShardProbe : undefined;
-
-        if (probeOut !== undefined) {
-            return probeOut.then(() => this.sendAfterDefaultShardProbe(shardKey, issued, send));
+        // While the probe is out, a mutation waits if the default's name is unknown, since it may be the default. It also
+        // waits behind any mutation already held, so the order they were issued in holds. Once the name is known and nothing
+        // is held, a probe still out holds nothing.
+        if (this.defaultShardProbing && (this.defaultShardKey === undefined || this.heldBehindProbe.length > 0)) {
+            return new Promise<T>((resolve, reject) => {
+                this.heldBehindProbe.push(async () => {
+                    // The send runs synchronously here, so it is issued in its turn. A refusal thrown on dispatch rejects this
+                    // send, rather than escaping the loop that resumes the others.
+                    try {
+                        resolve(await this.sendAfterDefaultShardProbe(shardKey, issued, send));
+                    } catch (error: unknown) {
+                        reject(error instanceof Error ? error : new Error(String(error)));
+                    }
+                });
+            });
         }
 
         const answerProbe = this.claimDefaultShardProbe(shardKey);
@@ -6625,7 +6638,11 @@ class LunoraClient {
             // it. Otherwise the write goes out under the bearer it was issued under, as a replay does: a token installed
             // without a named subject cannot send it as another account.
             const sameSubject = issued.subject !== undefined && this.bearerSubject === issued.subject;
-            const sent = send(answer, sameSubject ? this.authToken : issued.bearer);
+            const bearer = sameSubject ? this.authToken : issued.bearer;
+            // A cookie session names the user the write was issued under, so the worker refuses it if another user holds the
+            // cookie by the time it arrives. A held write may wait across that switch before this client hears of it.
+            const expectSubject = bearer === null && issued.cookieSubject !== undefined ? issued.cookieSubject : undefined;
+            const sent = send(answer, bearer, expectSubject);
 
             if (shardKey === undefined) {
                 this.trackOmittedSend(sent);
@@ -6672,25 +6689,24 @@ class LunoraClient {
             return undefined;
         }
 
-        let release = () => {};
-
-        this.defaultShardProbe = new Promise<void>((resolve) => {
-            release = () => {
-                resolve();
-            };
-        });
+        this.defaultShardProbing = true;
 
         let answered = false;
 
-        // The first call settles the probe; a later one, from the probe's own error path, is ignored.
+        // The first call settles the probe; a later one, from the probe's own error path, is ignored. Held mutations resume
+        // here, synchronously and in the order they were issued, so nothing can be issued between this answer and theirs.
+        // One that finds the name still unknown claims the next probe, and the rest wait behind it.
         return () => {
             if (answered) {
                 return;
             }
 
             answered = true;
-            this.defaultShardProbe = undefined;
-            release();
+            this.defaultShardProbing = false;
+
+            for (const resume of this.heldBehindProbe.splice(0)) {
+                resume().catch(() => undefined);
+            }
         };
     }
 

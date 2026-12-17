@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { encodeExpectedSubjectHeader } from "../../../shared/identity-header";
 import { LunoraClient } from "../src/lunora-client";
 import { answerWith, controlledFetch, drain, failWith } from "./lib/controlled-fetch";
 import { fnRef } from "./lib/harness";
@@ -235,6 +236,76 @@ describe("default shard probe guards", () => {
 
         answers[0]?.(answerWith("__root__"));
         await probe;
+
+        client.close();
+    });
+
+    it("a mutation issued after the name is learned waits behind an earlier held mutation to the same shard", async () => {
+        expect.hasAssertions();
+
+        const { answers, bodies, fetchImpl, requested, requests } = controlledFetch();
+        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
+
+        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" }).catch(() => undefined);
+
+        await requested(1);
+
+        const older = client.mutation(fnRef("cursors.older"), {}, { shardKey: "tenant-b" }).catch(() => undefined);
+        const read = client.query(fnRef("posts:list"), {});
+
+        await requested(2);
+
+        // The name is learned while the probe is still out; the older mutation stays held behind the probe.
+        answers[1]?.(answerWith("__root__"));
+        await read;
+
+        const newer = client.mutation(fnRef("cursors.newer"), {}, { shardKey: "tenant-b" }).catch(() => undefined);
+
+        answers[0]?.(answerWith("__root__"));
+        await probe;
+
+        await requested(4);
+
+        expect(bodies[2]).toContain("cursors.older");
+        expect(requests[2]?.get("x-lunora-client-order")).toBe("1");
+        expect(bodies[3]).toContain("cursors.newer");
+        expect(requests[3]?.get("x-lunora-client-order")).toBe("2");
+
+        answers[2]?.(answerWith("__root__"));
+        answers[3]?.(answerWith("__root__"));
+        await Promise.all([older, newer]);
+
+        client.close();
+    });
+
+    it("a held cookie-session mutation names the subject it was issued under, so the worker refuses it after a switch", async () => {
+        expect.hasAssertions();
+
+        const { answers, fetchImpl, requested, requests } = controlledFetch();
+        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
+
+        client.setAuthToken(null, "user-a");
+
+        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" }).catch(() => undefined);
+
+        await requested(1);
+
+        const held = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "__root__" }).catch(() => undefined);
+
+        // The cookie now belongs to user-b, and this client's lookup of it is still in flight.
+        client.getCurrentUser().catch(() => undefined);
+
+        await requested(2);
+
+        answers[0]?.(answerWith("__root__"));
+        await probe;
+
+        await requested(3);
+
+        expect(requests[2]?.get("x-lunora-expect-subject")).toBe(encodeExpectedSubjectHeader("user-a"));
+
+        answers[2]?.(answerWith("__root__"));
+        await held;
 
         client.close();
     });

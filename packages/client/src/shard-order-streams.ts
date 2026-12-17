@@ -1,17 +1,21 @@
 /**
  * This client's direct-mutation positions in each shard's stream, which the shard holds each mutation to. The shard
  * keeps one stream per verified identity, client id and client instance, and the default shard is one stream however
- * the call named it. So this keeps one counter per client id, instance and shard, and one counter for the default shard.
+ * the call named it. So this keeps one counter per client id, instance, shard and identity, and the positions of each
+ * such stream run 1, 2, 3 with no gap: a gap is a position the shard would wait for and never receive.
  *
- * The counter runs on across identities, and the positions still in flight are kept per identity: an identity that
- * returns to a prior state finds the positions it left open, and a new identity starts from none of them.
+ * A relabel of the same account moves its stream to the new label, since the shard's stream does not change.
  */
 
 interface Stream {
+    /** The stream this one was merged into by a relabel; settling a position follows it there. */
+    forwardedTo?: Stream;
     next: number;
-    /** The positions still in flight, by identity. Positions are unique within a stream, so one settle clears every identity. */
-    open: Map<string, Set<number>>;
+    /** The positions still in flight. */
+    open: Set<number>;
 }
+
+const streamOf = (stream: Stream): Stream => (stream.forwardedTo === undefined ? stream : streamOf(stream.forwardedTo));
 
 /** A position taken in a stream: the position itself, the lowest one still open, and the call that finishes it. */
 export interface ShardOrderPosition {
@@ -41,8 +45,8 @@ export interface ShardOrderRequest {
 export const isOrdered = (request: ShardOrderRequest): boolean => request.shardKey === undefined || request.defaultShard !== undefined;
 
 /**
- * The stream key. Omitted and explicitly named default-shard calls share one stream once the default's name is known.
- * The default is keyed apart from a named shard, so an empty name is not mistaken for the default.
+ * The stream's place among this client's streams. Omitted and explicitly named default-shard calls share one stream once the
+ * default's name is known. The default is keyed apart from a named shard, so an empty name is not mistaken for the default.
  */
 export const shardOrderKey = (request: ShardOrderRequest): string => {
     const target = request.shardKey === undefined || request.shardKey === request.defaultShard ? "default" : `named\u0000${request.shardKey}`;
@@ -51,28 +55,29 @@ export const shardOrderKey = (request: ShardOrderRequest): string => {
 };
 
 export class ShardOrderStreams {
-    private readonly streams = new Map<string, Stream>();
+    /** The streams by place, then by identity. */
+    private readonly streams = new Map<string, Map<string, Stream>>();
 
     /** Takes the next position in the stream `request` addresses. Call it only for a request that {@link isOrdered}. */
     public take(request: ShardOrderRequest): ShardOrderPosition {
         const key = shardOrderKey(request);
-        const stream = this.streams.get(key) ?? { next: 1, open: new Map<string, Set<number>>() };
+        const byIdentity = this.streams.get(key) ?? new Map<string, Stream>();
 
-        this.streams.set(key, stream);
+        this.streams.set(key, byIdentity);
+
+        const stream = byIdentity.get(request.identity) ?? { next: 1, open: new Set<number>() };
+
+        byIdentity.set(request.identity, stream);
 
         const seq = stream.next;
 
         stream.next += 1;
-
-        const open = stream.open.get(request.identity) ?? new Set<number>();
-
-        stream.open.set(request.identity, open);
-        open.add(seq);
+        stream.open.add(seq);
 
         let base = seq;
 
-        for (const position of open) {
-            base = Math.min(base, position);
+        for (const open of stream.open) {
+            base = Math.min(base, open);
         }
 
         let settled = false;
@@ -81,44 +86,42 @@ export class ShardOrderStreams {
             base,
             seq,
             settle: () => {
-                if (settled) {
-                    return;
-                }
-
-                settled = true;
-
-                for (const [identity, positions] of stream.open) {
-                    positions.delete(seq);
-
-                    if (positions.size === 0) {
-                        stream.open.delete(identity);
-                    }
+                if (!settled) {
+                    settled = true;
+                    streamOf(stream).open.delete(seq);
                 }
             },
         };
     }
 
     /**
-     * Moves the positions in flight under `from` to `to`, for a change of label that is the same account: the shard's
-     * stream does not change, so neither may the positions still waiting on it.
+     * Moves the stream of `from` to `to`, in every place this client has one: the counter and the positions in flight go
+     * with it. Where `to` already has a stream, the two are merged and the counter runs on from the larger one.
      */
     public relabel(from: string, to: string): void {
-        for (const stream of this.streams.values()) {
-            const moving = stream.open.get(from);
+        for (const byIdentity of this.streams.values()) {
+            const moving = byIdentity.get(from);
 
             if (moving === undefined) {
                 continue;
             }
 
-            stream.open.delete(from);
+            byIdentity.delete(from);
 
-            const target = stream.open.get(to) ?? new Set<number>();
+            const existing = byIdentity.get(to);
 
-            for (const position of moving) {
-                target.add(position);
+            if (existing === undefined) {
+                byIdentity.set(to, moving);
+
+                continue;
             }
 
-            stream.open.set(to, target);
+            for (const seq of moving.open) {
+                existing.open.add(seq);
+            }
+
+            existing.next = Math.max(existing.next, moving.next);
+            moving.forwardedTo = existing;
         }
     }
 }

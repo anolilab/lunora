@@ -29,8 +29,8 @@ describe("shard order positions across identity changes", () => {
 
         await requested(3);
 
-        // Position 1 is still open for user-1: the shard holds the new write behind it, not ahead of it.
-        expect(requests[2]?.get("x-lunora-client-order")).toBe("3");
+        // Position 1 is still open for user-1, and user-1's own numbers run on with no gap: the shard holds this write behind it.
+        expect(requests[2]?.get("x-lunora-client-order")).toBe("2");
         expect(requests[2]?.get("x-lunora-client-order-base")).toBe("1");
 
         answers[0]?.(answerWith("__root__"));
