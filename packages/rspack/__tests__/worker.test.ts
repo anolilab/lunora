@@ -114,6 +114,17 @@ describe(resolveWorkerPort, () => {
         expect(resolveWorkerPort(root, undefined, ["--config=wrangler.alt.jsonc"])).toBe(9123);
     });
 
+    it("reads wrangler.json before wrangler.jsonc, as `wrangler dev` without a --config does", () => {
+        expect.assertions(1);
+
+        const root = createFixture({ wranglerDevPort: 8799 });
+
+        roots.push(root);
+        writeFileSync(join(root, "wrangler.json"), '{ "name": "app", "dev": { "port": 9123 } }\n', "utf8");
+
+        expect(resolveWorkerPort(root)).toBe(9123);
+    });
+
     it("leaves a --config that names a missing file for wrangler to report", () => {
         expect.assertions(1);
 

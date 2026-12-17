@@ -713,6 +713,24 @@ describe("rspack watch (real compiler)", () => {
     );
 
     it(
+        "does not fail on an environment block of a wrangler.jsonc the worker does not run",
+        async () => {
+            expect.assertions(1);
+
+            const root = fixture();
+
+            // With both files and no `--config`, wrangler runs `wrangler.json`, whose block is fine.
+            writeFileSync(join(root, "wrangler.jsonc"), WRANGLER.replace("{", '{ "env": { "staging": null },'), "utf8");
+            writeFileSync(join(root, "wrangler.json"), WRANGLER.replace("{", '{ "env": { "staging": {} },'), "utf8");
+
+            const { builds } = await watchRun(root, () => {}, { expectedBuilds: 1, settleMs: 500, wranglerArgs: ["--env", "staging"] });
+
+            expect(builds.at(-1)).toStrictEqual([]);
+        },
+        TEST_TIMEOUT_MS,
+    );
+
+    it(
         "watches the files beside a --config it cannot read, so repairing that config reruns the pass",
         async () => {
             expect.assertions(1);

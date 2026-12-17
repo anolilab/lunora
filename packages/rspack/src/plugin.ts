@@ -199,7 +199,9 @@ const prepareDevSession = async (options: ResolvedLunoraRspackOptions, wranglerA
 
     // The worker reads its dev-vars file beside the config `--config` selects, for the environment `--env` selects. A
     // target that runs its own dev server (celld) is started without those flags and reads the project's own files.
-    const { env: environment, path: configPath } = resolveWranglerTarget(options.projectRoot, targetRunsOwnDevServer(options.target) ? [] : wranglerArgs);
+    const { env: environment, path: configPath } = targetRunsOwnDevServer(options.target)
+        ? { env: undefined, path: findWranglerFile(options.projectRoot) }
+        : resolveWranglerTarget(options.projectRoot, wranglerArgs);
     const target = { configPath, cwd: configPath === undefined ? options.projectRoot : dirname(configPath), environment, projectRoot: options.projectRoot };
     const scaffold = await ensureDevVariables({ ...target, confirm: createConfirm("[lunora] "), info, warn });
 
