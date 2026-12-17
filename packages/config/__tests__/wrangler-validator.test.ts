@@ -1128,6 +1128,22 @@ describe("wrangler-validator", () => {
                 ]);
             });
 
+            it("accepts a malformed environment block when the dev worker runs another config", () => {
+                expect.assertions(1);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                writeMainEntry();
+                writeFileSync(join(workdir, "wrangler.jsonc"), JSON.stringify({ ...JSON.parse(VALID_WRANGLER), env: { staging: null } }), "utf8");
+
+                const localConfigPath = join(workdir, "wrangler.dev.jsonc");
+
+                writeFileSync(localConfigPath, JSON.stringify({ ...JSON.parse(VALID_WRANGLER), env: { staging: {} } }), "utf8");
+
+                expect(
+                    validateWranglerProject({ includeLocalEnv: true, localConfigPath, localEnvironment: "staging", projectRoot: workdir }).problems,
+                ).toStrictEqual([]);
+            });
+
             it("reports a configPath naming a directory instead of throwing", () => {
                 expect.assertions(2);
 

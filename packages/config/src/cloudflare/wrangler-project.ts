@@ -473,12 +473,19 @@ const readLocalEnv = (
 
 /**
  * Whether `env` has its own `<name>` key; an inherited one (`constructor`) or a `null` map has none. A `null` or string block
- * counts, so the merge reports it instead of the top level being validated in its place.
+ * counts in the config the worker runs, so the merge reports it instead of the top level being validated in its place. It does
+ * not in one the worker never loads.
  */
-const declaresEnvironment = (wrangler: WranglerConfig, name: string): boolean => {
+const declaresEnvironment = (wrangler: WranglerConfig, name: string, runs: boolean): boolean => {
     const { env } = wrangler as { env?: unknown };
 
-    return typeof env === "object" && env !== null && Object.hasOwn(env, name);
+    if (typeof env !== "object" || env === null || !Object.hasOwn(env, name)) {
+        return false;
+    }
+
+    const block = (env as Record<string, unknown>)[name];
+
+    return runs || (typeof block === "object" && block !== null);
 };
 
 /** Whether `wranglerPath` is the project's own config, which a `configPath` can name too. */
@@ -538,7 +545,10 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // while the local files keep that name, since wrangler still reads `.dev.vars.<name>` for it.
     const devEnvironment =
         options.includeLocalEnv === true ? (options.localEnvironment ?? options.environment ?? activeWranglerEnvironment()) : options.localEnvironment;
-    const environment = options.environment ?? (devEnvironment !== undefined && declaresEnvironment(wrangler, devEnvironment) ? devEnvironment : undefined);
+    // A dev worker can run another config than the one checked here (`localConfigPath`).
+    const runs = options.localConfigPath === undefined || resolve(options.localConfigPath) === resolve(wranglerPath);
+    const environment =
+        options.environment ?? (devEnvironment !== undefined && declaresEnvironment(wrangler, devEnvironment, runs) ? devEnvironment : undefined);
 
     // Resolved ONCE for the FS-aware checks below, straight from the raw
     // `wrangler` — kept independent of `validateWranglerConfig`'s own
