@@ -404,7 +404,7 @@ const remoteDataChildEnv = (session: RemoteDataSession | undefined, runsWorker: 
     const facts = {
         environment: session.environment,
         origin: session.origin,
-        writable: false,
+        writable: session.writes,
         ...(runsWorker ? { worker: { ackUrl: session.ackUrl, persistDirectory: session.persistDirectory, vars: session.vars } } : {}),
     };
 
@@ -425,7 +425,7 @@ const remoteDataPlan = (
 
     return {
         ...(flavor === "vite" ? { awaitRemoteDataAck: session.waitForAck } : {}),
-        remoteData: { environment: session.environment, origin: session.origin, writable: false },
+        remoteData: { environment: session.environment, origin: session.origin, writable: session.writes },
     };
 };
 
@@ -635,7 +635,13 @@ const planDevCommand = (options: DevCommandOptions): DevCommandPlan => {
         remote: { ...remote.plan, withheld: [...remote.plan.withheld, ...services.withheld] },
         ...(options.remoteDataSession === undefined
             ? {}
-            : { remoteData: { environment: options.remoteDataSession.environment, origin: options.remoteDataSession.origin, writable: false } }),
+            : {
+                  remoteData: {
+                      environment: options.remoteDataSession.environment,
+                      origin: options.remoteDataSession.origin,
+                      writable: options.remoteDataSession.writes,
+                  },
+              }),
         serviceConfigCleanup: services.cleanup,
         studioEnabled: options.studio !== false,
         studioPort: options.port ?? DEFAULT_STUDIO_PORT,
@@ -685,7 +691,12 @@ const planRemoteDataDev = async (options: DevCommandOptions & { cwd: string }, e
     // As `buildDevPlan`: only the wrangler flavor pre-picks the ports its own `wrangler dev` argv carries.
     const workerPort = flavor === "wrangler" ? await resolveWorkerPort(options, options.cwd) : options.workerPort;
     const inspectorPort = flavor === "wrangler" ? resolveInspectorPort(options, options.cwd) : options.inspectorPort;
-    const session = await (options.startRemoteData ?? startRemoteDataSession)({ cwd: options.cwd, environment, logger: options.logger });
+    const session = await (options.startRemoteData ?? startRemoteDataSession)({
+        cwd: options.cwd,
+        environment,
+        logger: options.logger,
+        writes: options.remoteDataWrites === true,
+    });
 
     try {
         return planDevCommand({ ...options, flavor, inspectorPort, remoteDataSession: session, workerPort });

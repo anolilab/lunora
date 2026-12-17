@@ -81,14 +81,19 @@ interface DeleteQueue {
 }
 
 /**
- * Per-facade queues, keyed on the facade itself.
+ * The facade's queue, under a module-private symbol in a non-enumerable slot.
  *
- * A `WeakMap` rather than a property on the object: `ctx.storage` is handed to
- * user code, and a queue stamped onto it would show up in anything that walks or
- * serializes the context. Keying externally also means the facade a handler sees
- * is exactly the storage surface and nothing else.
+ * Not a `WeakMap` keyed on the facade: the dispatch may swap `ctx.storage` for a
+ * forwarding view after wrapping it (a `--remote-data` mirror refuses unbuffered
+ * storage I/O that way), and a lookup by identity misses the queue through that
+ * view, so queued keys were never deleted. A property read goes through the view
+ * to the facade. Non-enumerable and symbol-keyed, so a spread, `Object.keys` or
+ * JSON of the context does not show it.
  */
-const queues = new WeakMap<object, DeleteQueue>();
+const QUEUE: unique symbol = Symbol("lunora.deferredDeletes");
+
+const queueOf = (storage: unknown): DeleteQueue | undefined =>
+    typeof storage === "object" && storage !== null ? (storage as { [QUEUE]?: DeleteQueue })[QUEUE] : undefined;
 
 /**
  * The nearest window up the chain that has not settled yet, if any.
@@ -144,7 +149,14 @@ export const withDeferredDeletes = (storage: unknown): unknown => {
                 //
                 // Into the window that is innermost RIGHT NOW, so the key is
                 // dropped if — and only if — THAT transaction rolls back.
-                (queue.innermost?.pending ?? queue.flushable).push({ key, storage: inner as PendingDelete["storage"] });
+                //
+                // Read through the symbol slot, the path `beginDeferredDeletes`
+                // writes through, not the `queue` binding: Rollup does not count the
+                // descriptor's `value` below as an escape, so it took `queue.innermost`
+                // to be always `undefined` and shipped this without windows.
+                const owner = queueOf(facade) ?? queue;
+
+                (owner.innermost?.pending ?? owner.flushable).push({ key, storage: inner as PendingDelete["storage"] });
             },
         };
 
@@ -160,7 +172,7 @@ export const withDeferredDeletes = (storage: unknown): unknown => {
             facade.bucket = (name: string): unknown => wrap(inner.bucket?.(name));
         }
 
-        queues.set(facade, queue);
+        Object.defineProperty(facade, QUEUE, { value: queue });
 
         return facade;
     };
@@ -190,8 +202,7 @@ export const withDeferredDeletes = (storage: unknown): unknown => {
  * @param context the dispatch context whose `storage` carries the queue
  */
 export const beginDeferredDeletes = (context: unknown): ((committed: boolean) => void) => {
-    const { storage } = (context ?? {}) as DeferredDeleteContext;
-    const queue = typeof storage === "object" && storage !== null ? queues.get(storage) : undefined;
+    const queue = queueOf((context as DeferredDeleteContext | undefined)?.storage);
 
     if (!queue) {
         return (): void => {};
@@ -251,7 +262,7 @@ export interface DeferredDeleteFlushResult {
  */
 export const flushDeferredDeletes = async (context: unknown): Promise<DeferredDeleteFlushResult> => {
     const { log, storage } = (context ?? {}) as DeferredDeleteContext;
-    const queue = typeof storage === "object" && storage !== null ? queues.get(storage) : undefined;
+    const queue = queueOf(storage);
 
     if (!queue || queue.flushable.length === 0) {
         return { attempted: 0, failures: [] };

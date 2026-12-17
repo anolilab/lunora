@@ -130,6 +130,10 @@ Writes to the same row do **not** race each other: one mutation's sync completes
 before the next mutation's begins, so the last commit is the one the index ends
 up reflecting.
 
+Admin writes sync the same way: a row edited in Studio, a data migration's
+writes and a `lunora dev --allow-remote-writes` mutation replayed on the deployed
+shard update the index once they commit. A bulk import does not (see below).
+
 ### Indexing existing rows
 
 Run the `backfillVectors` admin operation on each shard after deploying a new
@@ -195,9 +199,8 @@ the change:
 - a different model behind `embed` with no `model` declared, or with `model` left
   unchanged;
 - a change to a `defineVectorIndex` `select` or `metadata` function;
-- rows written through the admin writer, such as a bulk import with
-  `lunora import`. That path skips write sync, so those rows have no vectors
-  until a backfill walks them.
+- rows written by a bulk import with `lunora import`. An import skips write
+  sync, so those rows have no vectors until a backfill walks them.
 
 A backfill never overwrites a newer write, from a mutation or an action. Each
 page is read inside the shard's single-writer gate and synced in commit order

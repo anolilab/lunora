@@ -13,6 +13,7 @@ const adminTokenCommand: Command = {
         ["lunora admin-token create ci-deploy --prod --url https://app.example.com", "Create a token; the secret is printed once"],
         ["lunora admin-token create nightly --expires-days 30", "Create a token that stops working after 30 days"],
         ["lunora admin-token create ci-migrate --scope migrations", "Create a token that can run additive SQL migrations, and nothing else root-only"],
+        ["lunora admin-token create dev-laptop --scope remote-dev:write", "Create a token `lunora dev --allow-remote-writes` can commit with"],
         ["lunora admin-token create ci-deploy --output ./ci-deploy.token", "Write the secret to a new file only you can read, instead of printing it"],
         ["lunora admin-token list", "List tokens with created / last-used / expiry"],
         [
@@ -33,7 +34,12 @@ const adminTokenCommand: Command = {
             name: "expires-days",
             type: Number,
         },
-        { description: "For `create` — a scope the token gets, comma-separated: `migrations` runs additive SQL migrations", name: "scope", type: String },
+        {
+            description:
+                "For `create` — a scope the token gets, comma-separated: `migrations` runs additive SQL migrations; `remote-dev:write` lets `lunora dev --remote-data --allow-remote-writes` commit mutations",
+            name: "scope",
+            type: String,
+        },
         {
             description: "For `create` and `rotate` — write the token to this new file (mode 0600) instead of printing it; `rotate` requires it",
             name: "output",

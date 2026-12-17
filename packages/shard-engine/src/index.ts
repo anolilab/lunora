@@ -388,8 +388,40 @@ export type {
 export { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, relayCountFor, shapeRoutingKey } from "./relay";
 export type { RelayHost, RelayPokeDelivery } from "./relay-hub";
 export { createRelayLink, DEFAULT_MAX_RELAYS, OwnerRelay, RelayMember } from "./relay-hub";
-export type { RemoteDataLink, RemoteDataVerdict } from "./remote-data";
-export { createRemoteDataLink, remoteDataPollIntervalMs, remoteDataReadOnlyError, remoteDataUnavailableError, remoteDataVerdict } from "./remote-data";
+export type { RemoteCommitAnswer, RemoteDataLink, RemoteDataVerdict } from "./remote-data";
+export {
+    createRemoteDataLink,
+    remoteDataPollIntervalMs,
+    remoteDataReadOnlyError,
+    remoteDataSideEffectError,
+    remoteDataUnavailableError,
+    remoteDataVerdict,
+    remoteWriteRefusedError,
+    remoteWriteRetries,
+} from "./remote-data";
+export type {
+    RefusedCalls,
+    RemoteWrite,
+    RemoteWriteCaptureLike,
+    RemoteWriteConflict,
+    RemoteWriteHooks,
+    RemoteWriteOwnerView,
+    RemoteWriteSet,
+} from "./remote-writes";
+export {
+    applicationRowChanges,
+    parseRemoteWriteSet,
+    recordRemoteWrites,
+    refuseRemoteSideEffects,
+    refuseRemoteWrites,
+    REMOTE_WRITE_SIDE_EFFECTS,
+    remoteWriteConflictError,
+    remoteWriteRefusals,
+    replayRemoteWrites,
+    triggerInsertedIdIn,
+    validateRemoteWriteSet,
+    VECTOR_WRITE_METHODS,
+} from "./remote-writes";
 export type { ReplicaFollowerHost, ReplicaOwnerHost, ReplicaReadiness, ShardSiblingHost } from "./replica";
 export { createReplicaLink, gateReplicaDispatch, handleReplicaControl, serveReplicaFrame } from "./replica";
 export {

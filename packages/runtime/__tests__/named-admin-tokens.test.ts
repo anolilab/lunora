@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ADMIN_SIGNAL_HEADER, verifyAdminSignal } from "../../../shared/admin-token";
+import { ADMIN_SIGNAL_HEADER, verifyAdminSignal, verifyAdminSignalGrant } from "../../../shared/admin-token";
 import { createAuthAuditReader, createAuthAuditWriter } from "../../auth/src/audit";
 import type { SqlExecutor } from "../../auth/src/sql-store";
 import type { AdminTokenLookup } from "../src/admin-token-verifier";
@@ -1005,6 +1005,26 @@ describe("named admin tokens", () => {
         expect(forwarded.headers.authorization).toBeUndefined();
         await expect(verifyAdminSignal(ROOT, forwarded.headers[ADMIN_SIGNAL_HEADER] ?? "")).resolves.toBe("ci");
         expect(JSON.stringify(seen)).not.toContain(token.split(".")[2]);
+    });
+
+    it("signs a token's scopes into the signal, so the shard enforces them itself", async () => {
+        expect.assertions(2);
+
+        const { namespace, seen } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        const created = await call(worker, TOKENS, ROOT, { body: JSON.stringify({ name: "dev-laptop", scopes: ["remote-dev:write"] }), method: "POST" });
+        const { token } = await created.json<{ token: string }>();
+
+        await call(worker, `${ORIGIN}/_lunora/rpc`, token, {
+            body: JSON.stringify({ args: {}, functionPath: "__lunora_admin__:commitRemoteWrites" }),
+            method: "POST",
+        });
+
+        const signal = seen.at(-1)?.headers[ADMIN_SIGNAL_HEADER] ?? "";
+
+        await expect(verifyAdminSignalGrant(ROOT, signal)).resolves.toStrictEqual({ name: "dev-laptop", scopes: ["remote-dev:write"] });
+        // A scope cannot be added on the way: the signature covers it.
+        await expect(verifyAdminSignalGrant(ROOT, signal.replace("remote-dev:write", "migrations,remote-dev:write"))).resolves.toBeUndefined();
     });
 
     it("forwards neither secret nor signal for an unverified named token", async () => {

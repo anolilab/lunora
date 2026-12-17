@@ -74,6 +74,7 @@ const ADMIN_FUNCTIONS = {
     clearCapturedMail: "__lunora_admin__:clearCapturedMail",
     clearQueueMessages: "__lunora_admin__:clearQueueMessages",
     clearTable: "__lunora_admin__:clearTable",
+    commitRemoteWrites: "__lunora_admin__:commitRemoteWrites",
     createAdminToken: "__lunora_admin__:createAdminToken",
     createWorkflowInstance: "__lunora_admin__:createWorkflowInstance",
     deleteRows: "__lunora_admin__:deleteRows",

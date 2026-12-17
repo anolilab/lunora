@@ -6,8 +6,13 @@
  * zero-dependency.
  */
 
-/** `migrations`: run the SQL migration files, but only their additive statements (see `@lunora/d1`'s `additiveOnly`). */
-const ADMIN_TOKEN_SCOPES = ["migrations"] as const;
+/**
+ * - `migrations`: run the SQL migration files, but only their additive statements (see `@lunora/d1`'s `additiveOnly`).
+ * - `remote-dev:write`: commit the writes of a `lunora dev --remote-data <env> --allow-remote-writes` session to the
+ *   deployed shards (plan 798). Reading a deployed shard needs no scope; writing to one through a laptop's mutation
+ *   code is granted only by name, so a token minted for CI or a dashboard cannot be reused for it.
+ */
+const ADMIN_TOKEN_SCOPES = ["migrations", "remote-dev:write"] as const;
 
 type AdminTokenScope = (typeof ADMIN_TOKEN_SCOPES)[number];
 

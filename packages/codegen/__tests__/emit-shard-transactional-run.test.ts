@@ -55,7 +55,7 @@ describe("emitShard — transactional ctx.runMutation", () => {
         expect(methodBody(emitted, "public override async handleRpc(")).toContain("await this.runMutationTransaction(ctx, async () => {");
         expect(methodBody(emitted, "protected override async runReactor(")).toContain("await this.runMutationTransaction(ctx, async () =>");
         expect(emitted).toContain(
-            'dispatchRun("mutation", reference.__lunoraRef, fnArgs, mutationCtx, kind, async (work) => this.runMutationTransaction(mutationCtx, work))',
+            'dispatchRun("mutation", reference.__lunoraRef, fnArgs, mutationCtx, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller))',
         );
     });
 

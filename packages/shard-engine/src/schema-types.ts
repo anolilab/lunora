@@ -945,7 +945,13 @@ export interface DatabaseWriterLike {
     insert: (
         tableName: string,
         document: Record<string, unknown>,
-        options?: { allowExplicitId?: boolean; clientId?: string; verify?: InsertVerifier },
+        options?: {
+            allowExplicitId?: boolean;
+            /** Check `v.id` references under `allowExplicitId` too, which skips them for an import's out-of-order rows. */
+            checkForeignKeys?: boolean;
+            clientId?: string;
+            verify?: InsertVerifier;
+        },
     ) => Promise<string>;
 
     /**

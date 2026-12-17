@@ -415,6 +415,12 @@ interface CtxDbOptions {
      */
     maxRelationKeys?: number;
 
+    /**
+     * Notified of the parent table a foreign-key check looks up. Kept apart from `onRead`: a reactor or live query
+     * that reported it would re-run on every write to a parent it never read, while a `--allow-remote-writes`
+     * capture must conflict when that parent changes deployed-side.
+     */
+    onForeignKeyRead?: (table: string) => void;
     onIndexUse?: IndexUseHook;
     onRead?: ReadHook;
 
@@ -429,9 +435,10 @@ interface CtxDbOptions {
      * Notified when `.dropStalePatches()` discards a write. The drop is otherwise
      * invisible by design — no row change, no CDC entry, no broadcast — and a
      * silent data loss with no trace is the worst of both worlds, so the shard
-     * logs it through this seam.
+     * logs it through this seam. `triggered` marks a drop made by a trigger's write rather than by the
+     * call that fired it, which a remote-write capture must not mistake for a drop of that call's own patch.
      */
-    onStalePatchDropped?: (event: { fields: string[]; id: string; table: string }) => void;
+    onStalePatchDropped?: (event: { fields: string[]; id: string; table: string; triggered?: true }) => void;
     onWrite?: WriteHook;
 
     /**
@@ -2623,6 +2630,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 continue;
             }
 
+            options.onForeignKeyRead?.(edge.targetTable);
+
             const parent = runDrizzle(sql, dsql`SELECT 1 FROM ${dsql.identifier(edge.targetTable)} WHERE id = ${value} LIMIT 1`).toArray();
 
             if (parent.length === 0) {
@@ -3456,6 +3465,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         }
     };
 
+    const staleDropEvent = (table: string, id: string, patch: Record<string, unknown>): { fields: string[]; id: string; table: string; triggered?: true } => {
+        return { fields: Object.keys(stripReservedPatchFields(patch)), id, table, ...(triggerDepth.value > 0 ? { triggered: true as const } : {}) };
+    };
+
     // Companion-index maintenance (aggregate counters, rank companions, FTS
     // shadow tables) is a cohesive cluster on the hot write path; it lives in
     // `./ctx-db-companions`, built per ctx-db instance with the writer locals it
@@ -3878,7 +3891,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             return false;
         }
 
-        onStalePatchDropped?.({ fields: Object.keys(stripReservedPatchFields(patch)), id, table: tableName });
+        onStalePatchDropped?.(staleDropEvent(tableName, id, patch));
 
         return true;
     };
@@ -4861,7 +4874,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             // After the `before` trigger, so one that creates the referenced parent
             // through its own db context can still save the child.
-            if (!trusted) {
+            if (!trusted || insertOptions.checkForeignKeys === true) {
                 assertForeignKeysExist(tableName, documentWithMeta);
             }
 
@@ -5172,7 +5185,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // broadcast, no triggers — so nothing downstream can tell it apart
             // from a patch that was never issued, which is the intent.
             if (isStalePatch(tableName, id, patch, existing)) {
-                onStalePatchDropped?.({ fields: Object.keys(stripReservedPatchFields(patch)), id, table: tableName });
+                onStalePatchDropped?.(staleDropEvent(tableName, id, patch));
 
                 return;
             }

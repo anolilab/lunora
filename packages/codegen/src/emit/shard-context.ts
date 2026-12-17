@@ -294,11 +294,12 @@ ${globalDatabaseLine}            // \`ctx.db\`, wrapped in automatic instrumenta
             // \`instrumentDatabase\` for the \`"spans"\` / \`"off"\` levels.
             // Schema triggers close over this DB's scheduler, so a composed
             // mutation must rebuild its DB and table/ORM views with its own queue.
-            const makeDatabaseContext = (scheduler: SchedulerLike) => {
-                const db: DatabaseWriterLike = this.instrumentDb(createShardCtxDb(${databaseOptions}), logFunctionPath, traceAnchor, observability, options.sensitive);
+            // \`kind\` is the function the db writes for: an action's composed mutation writes as a mutation.
+            const makeDatabaseContext = (scheduler: SchedulerLike, kind: string | undefined) => {
+                const db: DatabaseWriterLike = this.handlerDb(this.instrumentDb(createShardCtxDb(${databaseOptions}), logFunctionPath, traceAnchor, observability, options.sensitive), logFunctionPath, kind);
 ${facadeBlock}                return ${databaseContextReturn};
             };
-            const databaseContext = makeDatabaseContext(scheduler);
+            const databaseContext = makeDatabaseContext(scheduler, contextKind);
             const db = databaseContext.db;
 ${paymentsBuild}
 
@@ -342,6 +343,26 @@ ${notifyBuild}
             // One sequence for every mutation this run composes: their ids share one counter (the copied \`newId\`), so their draws must too.
             // Created on the first composed mutation that gets a ctx of its own; most dispatches compose none.
             let composedRandom: (() => number) | undefined;
+            // The caller a composed mutation's span runs for, resolved now: by the time an action's
+            // \`ctx.runMutation\` opens its span a sibling dispatch may own the per-request fields. Its replay key is
+            // the action's and the call's position among the mutations it composed, so an action retried with the
+            // same key, composing the same calls in order, is answered by the deployed dedup row of a
+            // \`lunora dev --allow-remote-writes\` session instead of committing twice.
+            const callerSystem = options.identity === undefined && this.isSystemDispatch();
+            const replayNamespace = stableKey === undefined ? undefined : this.idempotencyNamespace();
+            let composedCalls = 0;
+            const composedCaller = (): TransactionCaller => {
+                const call = composedCalls;
+
+                composedCalls += 1;
+
+                return {
+                    ...(caller.identity === undefined ? {} : { identity: caller.identity }),
+                    ...(stableKey === undefined || replayNamespace === undefined ? {} : { replay: { mutationId: \`\${stableKey}/runMutation/\${String(call)}\`, namespace: replayNamespace } }),
+                    system: callerSystem,
+                    ...(caller.userId === undefined ? {} : { userId: caller.userId }),
+                };
+            };
 
             const ctx: Record<string, unknown> = {
                 auth: {
@@ -421,14 +442,14 @@ ${
                         ? target
                         : (() => {
                             const mutationScheduler = withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId);
-                            const mutationDatabase = makeDatabaseContext(mutationScheduler);
+                            const mutationDatabase = makeDatabaseContext(mutationScheduler, "mutation");
                             // The composed mutation's ids come from the action's replay key and counter, so its draws do too; a
                             // fresh factory per call would repeat the same draws across sibling mutations.
                             const mutationRandom = (composedRandom ??= scoped((scope) => createStableRandomFactory(stableKey, scope)));
 
                             // Copied from an action's ctx, which carries the real \`fetch\`; a mutation
                             // refuses network I/O wherever it runs, so its \`fetch\` is overridden here.
-                            return Object.defineProperties({}, {
+                            const composed: Record<string, unknown> = Object.defineProperties({}, {
                                 ...Object.getOwnPropertyDescriptors(target),
                                 db: { configurable: true, enumerable: true, value: mutationDatabase.db, writable: true },${mutationOrmDescriptor}
                                 fetch: { configurable: true, enumerable: true, value: refuseFetch, writable: true },
@@ -436,13 +457,19 @@ ${
                                 scheduler: { configurable: true, enumerable: true, value: mutationScheduler, writable: true },
                                 storage: { configurable: true, enumerable: true, value: withDeferredDeletes(storage), writable: true },${composedEventsDescriptor}
                             });
+
+                            this.guardRemoteSideEffects(composed, "mutation");
+
+                            return composed;
                         })();
+                    // A nested call rides its caller's span, which already has one.
+                    const spanCaller = mutationCtx === target ? undefined : composedCaller();
 
                     if (mutationCtx !== target) {
                         installRun(mutationCtx, kind);
                     }
 
-                    return dispatchRun("mutation", reference.__lunoraRef, fnArgs, mutationCtx, kind, async (work) => this.runMutationTransaction(mutationCtx, work)${lazyFunctions ? ", captureScope" : ""});
+                    return dispatchRun("mutation", reference.__lunoraRef, fnArgs, mutationCtx, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller)${lazyFunctions ? ", captureScope" : ""});
                 };
                 // \`ctx.runQuery(ref, args, { untracked: true })\` runs the sub-query on
                 // its OWN query context, built without the subscription's read-footprint
@@ -509,6 +536,8 @@ ${actionOnlyFields.map((field) => `                    delete descriptors.${fiel
                 return queryView;
             };
 
+            // On a \`--remote-data\` mirror, the calls a rolled-back capture cannot hold back are refused here.
+            this.guardRemoteSideEffects(ctx, contextKind);
             installRun(ctx, contextKind);
 
             return ctx;

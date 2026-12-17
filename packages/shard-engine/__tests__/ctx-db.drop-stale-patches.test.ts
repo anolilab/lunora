@@ -97,6 +97,50 @@ describe("ctx-db .dropStalePatches()", () => {
         expect(dropped[0]).toEqual({ fields: ["title"], id, table: "documents" });
     });
 
+    it("marks a drop made by a trigger's patch, so it is not taken for the drop of the call that fired it", async () => {
+        expect.assertions(3);
+
+        runShardMigrations(harness.sql, schema, { cdc: true });
+
+        let baseline: number | undefined;
+        const dropped: Harness["dropped"] = [];
+        const { documents } = schema.tables;
+        const writer = createShardContextDatabase({
+            baselineSeq: () => baseline,
+            broadcast: () => undefined,
+            cdc: true,
+            clock: () => 1_700_000_000_000,
+            onStalePatchDropped: (event) => dropped.push(event),
+            schema: {
+                tables: {
+                    ...schema.tables,
+                    documents: {
+                        ...documents!,
+                        triggerMap: {
+                            // Writes the field the firing patch just moved past the caller's baseline: stale.
+                            echo: {
+                                handler: async (context, event) => {
+                                    await context.db.patch("documents", event.id, { title: "trigger" });
+                                },
+                                op: "update",
+                                timing: "after",
+                            },
+                        },
+                    },
+                },
+            },
+            sql: harness.sql,
+        });
+        const id = await writer.insert("documents", { body: "b", title: "original", views: 0 });
+
+        baseline = readCdcCursor(harness.sql);
+        await writer.patch("documents", id, { title: "mine" });
+
+        await expect(writer.get("documents", id)).resolves.toMatchObject({ title: "mine" });
+        expect(dropped).toHaveLength(1);
+        expect(dropped[0]).toStrictEqual({ fields: ["title"], id, table: "documents", triggered: true });
+    });
+
     it("reports a stale conditional patch as not applied and leaves the row alone", async () => {
         expect.assertions(3);
 

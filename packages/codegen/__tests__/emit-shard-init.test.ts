@@ -80,4 +80,13 @@ describe("emitShard — runShardInit override", () => {
 
         expect(shardFor([table({ name: "orders" }), table({ memory: true, name: "presence" })])).toContain("clearMemoryTables,");
     });
+
+    it("names the memory tables to the base class, which a remote write refuses, and only with one", () => {
+        expect.assertions(2);
+
+        expect(shardFor([table({ name: "orders" }), table({ memory: true, name: "presence" })])).toContain(
+            'private readonly memoryTableSet: ReadonlySet<string> = new Set<string>(["presence"]);',
+        );
+        expect(shardFor([table({ name: "orders" })])).not.toContain("memoryTables()");
+    });
 });

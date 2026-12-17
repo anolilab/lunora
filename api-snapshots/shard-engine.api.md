@@ -28,6 +28,7 @@ const ADMIN_FUNCTIONS: {
     readonly clearCapturedMail: "__lunora_admin__:clearCapturedMail";
     readonly clearQueueMessages: "__lunora_admin__:clearQueueMessages";
     readonly clearTable: "__lunora_admin__:clearTable";
+    readonly commitRemoteWrites: "__lunora_admin__:commitRemoteWrites";
     readonly createAdminToken: "__lunora_admin__:createAdminToken";
     readonly createWorkflowInstance: "__lunora_admin__:createWorkflowInstance";
     readonly deleteRows: "__lunora_admin__:deleteRows";
@@ -596,6 +597,7 @@ interface CtxDbOptions {
     idGenerator?: IdGenerator;
     inTransaction?: () => boolean;
     maxRelationKeys?: number;
+    onForeignKeyRead?: (table: string) => void;
     onIndexUse?: IndexUseHook;
     onRead?: ReadHook;
     onReadRange?: (range: KeyRange) => void;
@@ -603,6 +605,7 @@ interface CtxDbOptions {
         fields: string[];
         id: string;
         table: string;
+        triggered?: true;
     }) => void;
     onWrite?: WriteHook;
     relationExistsPushDown?: "always" | "auto" | "never";
@@ -735,6 +738,7 @@ interface DatabaseWriterLike {
     groupBy: (tableName: string, options: GroupByOptions) => Promise<ReadonlyArray<GroupByEntry>>;
     insert: (tableName: string, document: Record<string, unknown>, options?: {
         allowExplicitId?: boolean;
+        checkForeignKeys?: boolean;
         clientId?: string;
         verify?: InsertVerifier;
     }) => Promise<string>;
@@ -2004,6 +2008,12 @@ const RELATION_FUNCTION_PREFIX = "__lunora_relation__:";
 const RELAY_SIGNATURE_HEADER = "x-lunora-relay-sig";
 ```
 
+### `REMOTE_WRITE_SIDE_EFFECTS` (const)
+
+```ts
+const REMOTE_WRITE_SIDE_EFFECTS: Readonly<Record<string, RefusedCalls>>;
+```
+
 ### `REPROJECTION_MIGRATION_PREFIX` (const)
 
 ```ts
@@ -2305,6 +2315,12 @@ interface RecordQueueMessageInput {
 }
 ```
 
+### `RefusedCalls` (type)
+
+```ts
+type RefusedCalls = ReadonlySet<string> | "every call";
+```
+
 ### `RelatedDirection` (type)
 
 ```ts
@@ -2598,13 +2614,32 @@ interface RelayShapeUnsubscribe {
 }
 ```
 
+### `RemoteCommitAnswer` (type)
+
+```ts
+type RemoteCommitAnswer = {
+    committed: number;
+    replayed?: {
+        result: unknown;
+    };
+} | {
+    conflict: string;
+    cursor?: number;
+} | {
+    error: LunoraError;
+};
+```
+
 ### `RemoteDataLink` (interface)
 
 ```ts
 interface RemoteDataLink {
+    commit: (set: RemoteWriteSet) => Promise<RemoteCommitAnswer>;
     environment: string;
     failure: () => string | undefined;
     replica: ShardReplica;
+    retries: number;
+    writes: boolean;
 }
 ```
 
@@ -2612,6 +2647,121 @@ interface RemoteDataLink {
 
 ```ts
 type RemoteDataVerdict = "follow" | "refuse" | "serve";
+```
+
+### `RemoteWrite` (type)
+
+```ts
+type RemoteWrite = {
+    doc: Record<string, unknown>;
+    id: string;
+    op: "insert";
+    table: string;
+} | {
+    doc: Record<string, unknown>;
+    id: string;
+    op: "replace";
+    table: string;
+} | {
+    docs: Record<string, unknown>[];
+    limit?: number;
+    op: "insertManyUnsafe";
+    table: string;
+} | {
+    hard?: boolean;
+    id: string;
+    op: "delete";
+    skipOnDelete?: boolean;
+    table: string;
+} | {
+    hard?: boolean;
+    op: "deleteAll";
+    table: string;
+} | {
+    id: string;
+    op: "patch";
+    patch: Record<string, unknown>;
+    table: string;
+} | {
+    id: string;
+    op: "restore";
+    table: string;
+} | {
+    limit?: number;
+    op: "deleteWhere";
+    table: string;
+    where: WhereInput;
+} | {
+    limit?: number;
+    op: "patchWhere";
+    patch: Record<string, unknown>;
+    table: string;
+    where: WhereInput;
+};
+```
+
+### `RemoteWriteCaptureLike` (interface)
+
+```ts
+interface RemoteWriteCaptureLike {
+    dropped: {
+        id: string;
+        table: string;
+    }[];
+    inserted?: ReadonlyMap<string, ReadonlyMap<string, Record<string, unknown>>>;
+    refused?: Error;
+    writes: RemoteWrite[];
+}
+```
+
+### `RemoteWriteConflict` (type)
+
+```ts
+type RemoteWriteConflict = "below-floor" | "changed" | "forked";
+```
+
+### `RemoteWriteHooks` (interface)
+
+```ts
+interface RemoteWriteHooks {
+    capture: () => RemoteWriteCaptureLike | undefined;
+    globalTables: ReadonlySet<string>;
+    memoryTables: ReadonlySet<string>;
+    refuse: (reason: string) => Error;
+    rowChanges: () => number;
+}
+```
+
+### `RemoteWriteOwnerView` (interface)
+
+```ts
+interface RemoteWriteOwnerView {
+    cursor: () => number;
+    epoch: () => string;
+    keyFloor: () => number | undefined;
+    touches: (sinceSeq: number, tables: ReadonlySet<string>) => boolean;
+}
+```
+
+### `RemoteWriteSet` (interface)
+
+```ts
+interface RemoteWriteSet {
+    baseSeq: number;
+    epoch: string;
+    functionPath?: string;
+    identity?: {
+        identity?: Record<string, unknown>;
+        userId?: string;
+    };
+    replay?: {
+        mutationId: string;
+        namespace: string;
+        result: unknown;
+    };
+    tables: string[];
+    writes: RemoteWrite[];
+}
 ```
 
 ### `RenderedSql` (interface)
@@ -3768,6 +3918,12 @@ const UNVOUCHABLE_DEP = "!unvouchable";
 const VECTOR_BACKFILL_MAX_PAGES = 20;
 ```
 
+### `VECTOR_WRITE_METHODS` (const)
+
+```ts
+const VECTOR_WRITE_METHODS: ReadonlySet<string>;
+```
+
 ### `ValidatorLike` (interface)
 
 ```ts
@@ -3945,6 +4101,12 @@ const appendCdcChange: (sql: SqlExec, ts: number, table: string, id: string, op:
 
 ```ts
 const appendStreamChunk: (sql: SqlExec, runKey: string, seq: number, dataJson: string) => void;
+```
+
+### `applicationRowChanges` (const)
+
+```ts
+const applicationRowChanges: (sql: SqlExec) => number;
 ```
 
 ### `applyCdcChanges` (const)
@@ -5052,6 +5214,12 @@ const parseExportShardArgs: (args: Record<string, unknown>) => ExportShardAdminA
 const parseImportShardArgs: (args: Record<string, unknown>) => ImportShardAdminArgs;
 ```
 
+### `parseRemoteWriteSet` (const)
+
+```ts
+const parseRemoteWriteSet: (args: Record<string, unknown>) => RemoteWriteSet;
+```
+
 ### `patchDependsOnRow` (const)
 
 ```ts
@@ -5409,6 +5577,12 @@ const recordQueueMessages: (sql: SqlExec, inputs: ReadonlyArray<RecordQueueMessa
 };
 ```
 
+### `recordRemoteWrites` (const)
+
+```ts
+const recordRemoteWrites: <T extends object>(database: T, hooks: RemoteWriteHooks) => T;
+```
+
 ### `recordScheduleOutbox` (const)
 
 ```ts
@@ -5425,6 +5599,18 @@ const recordSchemaVersion: (sql: SqlExec, hash: string, snapshotJson: string, no
 
 ```ts
 const recordShapeProbePass: (counters: ShapeProbeCounters, run: number, served: number) => ShapeProbeCounters;
+```
+
+### `refuseRemoteSideEffects` (const)
+
+```ts
+const refuseRemoteSideEffects: (ctx: Record<string, unknown>, surfaces: Readonly<Record<string, RefusedCalls>>, refuse: (call: string) => Error) => void;
+```
+
+### `refuseRemoteWrites` (const)
+
+```ts
+const refuseRemoteWrites: <T extends object>(database: T, refuse: (reason: string) => Error) => T;
 ```
 
 ### `relationHooks` (const)
@@ -5451,6 +5637,12 @@ const remoteDataPollIntervalMs: (env: unknown) => number;
 const remoteDataReadOnlyError: (environment: string, functionPath?: string) => LunoraError;
 ```
 
+### `remoteDataSideEffectError` (const)
+
+```ts
+const remoteDataSideEffectError: (environment: string, call: string, why: string) => LunoraError;
+```
+
 ### `remoteDataUnavailableError` (const)
 
 ```ts
@@ -5460,13 +5652,43 @@ const remoteDataUnavailableError: (link: RemoteDataLink) => LunoraError;
 ### `remoteDataVerdict` (const)
 
 ```ts
-const remoteDataVerdict: (functionPath: string, kind: "action" | "mutation" | "query") => RemoteDataVerdict;
+const remoteDataVerdict: (functionPath: string, kind: "action" | "mutation" | "query", writes: boolean) => RemoteDataVerdict;
+```
+
+### `remoteWriteConflictError` (const)
+
+```ts
+const remoteWriteConflictError: (conflict: RemoteWriteConflict, cursor: number) => LunoraError;
+```
+
+### `remoteWriteRefusals` (const)
+
+```ts
+const remoteWriteRefusals: (ctx: object) => Record<string, RefusedCalls>;
+```
+
+### `remoteWriteRefusedError` (const)
+
+```ts
+const remoteWriteRefusedError: (environment: string, what: string) => LunoraError;
+```
+
+### `remoteWriteRetries` (const)
+
+```ts
+const remoteWriteRetries: (env: unknown) => number;
 ```
 
 ### `replaceRefusal` (const)
 
 ```ts
 const replaceRefusal: (scope: ReadonlySet<string>, row: ExportRow) => string | undefined;
+```
+
+### `replayRemoteWrites` (const)
+
+```ts
+const replayRemoteWrites: (writer: DatabaseWriterLike, writes: ReadonlyArray<RemoteWrite>) => Promise<void>;
 ```
 
 ### `reprojectableFields` (const)
@@ -5828,6 +6050,15 @@ const touchImportManifest: (sql: SqlExec, session: string, touch: ManifestTouch,
 const touchShardImportSession: (sql: SqlExec, session: string, now: number) => void;
 ```
 
+### `triggerInsertedIdIn` (const)
+
+```ts
+const triggerInsertedIdIn: (capture: RemoteWriteCaptureLike, result: unknown) => {
+    id: string;
+    table: string;
+} | undefined;
+```
+
 ### `trimCdcChanges` (const)
 
 ```ts
@@ -5877,6 +6108,12 @@ const uniqueIndexFields: (indexes: ReadonlyArray<{
 
 ```ts
 const validateImportRow: (schema: SchemaLike, table: string, record: Record<string, unknown>) => string | undefined;
+```
+
+### `validateRemoteWriteSet` (const)
+
+```ts
+const validateRemoteWriteSet: (owner: RemoteWriteOwnerView, set: Pick<RemoteWriteSet, "baseSeq" | "epoch" | "tables">) => RemoteWriteConflict | undefined;
 ```
 
 ### `verifyAdminTokenDigest` (const)
@@ -6148,7 +6385,8 @@ public API and is gated as one. Listed once per package, sorted by name.
 
 ```ts
 const ADMIN_TOKEN_SCOPES: readonly [
-    "migrations"
+    "migrations",
+    "remote-dev:write"
 ];
 ```
 
@@ -6557,6 +6795,11 @@ class ShardReplica {
     constructor(host: ReplicaFollowerHost, ownerKey: string, region: RegionHint | undefined, transport?: ReplicaTransport);
     ensureFresh(minSeq?: number): Promise<ReplicaReadiness>;
     appliedSeq(): number;
+    position(): undefined | {
+        appliedSeq: number;
+        epoch: string;
+    };
+    expire(): void;
     isDivergent(): boolean;
 }
 ```

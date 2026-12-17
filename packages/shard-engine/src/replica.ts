@@ -648,6 +648,28 @@ class ShardReplica {
         return readReplicaState(this.host.sql())?.appliedSeq ?? 0;
     }
 
+    /**
+     * The owner timeline position this replica has applied: its cursor and the owner's changelog epoch. A remote
+     * write set (plan 798) is validated against exactly this pair. `undefined` before the first bootstrap.
+     */
+    public position(): undefined | { appliedSeq: number; epoch: string } {
+        const state = readReplicaState(this.host.sql());
+
+        return state === undefined ? undefined : { appliedSeq: state.appliedSeq, epoch: state.epoch };
+    }
+
+    /**
+     * Forget when this replica last matched its owner, so the next read without a cursor pulls before it answers. The
+     * mark is durable: a caller's own record of a cursor it needs dies with the instance, and this outlives a restart.
+     */
+    public expire(): void {
+        const state = readReplicaState(this.host.sql());
+
+        if (state !== undefined) {
+            writeReplicaState(this.host.sql(), { ...state, syncedAtMs: 0 });
+        }
+    }
+
     /** Whether this replica has given up on following its owner. */
     public isDivergent(): boolean {
         return this.divergent;

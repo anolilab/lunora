@@ -27,7 +27,7 @@ import { isShardByTable, plainQueues } from "../ir";
 import renderJsonData from "../json-data";
 import renderLazyJsonData from "../lazy-json-data";
 import splitAdvisoryRules from "./advisory-rules";
-import ADMIN_WRITE_METHODS from "./shard-admin";
+import adminWriteMethods from "./shard-admin";
 import {
     emitCapabilityShardWiring,
     emitEnvFragments,
@@ -608,9 +608,13 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
                         this.recordChangedTable(delta.table, delta.indexKeys);
                     }`
         : "                    this.recordChangedTable(delta.table, delta.indexKeys);";
+    // `recordRemoteWriteDelta` sees each insert before its `after` triggers run, a trigger's own included: a
+    // `--allow-remote-writes` capture ships that image, and refuses a by-id write to a row a trigger inserted and a
+    // `.memory()` write a trigger or cascade made.
     const databaseOptions = `{
                 ...this.ctxDbTuning(),${authField}
                 broadcast: (delta) => {
+                    this.recordRemoteWriteDelta(delta);
 ${broadcastBody}
                 },
                 // Read at call time, not captured: the baseline belongs to the
@@ -728,7 +732,7 @@ ${broadcastBody}
                 get userId(): string | undefined {
                     return readUserId();
                 },
-            };\n            const globalDb: DatabaseWriterLike = ${globalDatabaseThunk}?.(env, globalRequest) ?? globalDbStub;\n`
+            };\n            const globalDb: DatabaseWriterLike = this.handlerGlobalDb(${globalDatabaseThunk}?.(env, globalRequest) ?? globalDbStub);\n`
         : "";
 
     const globalShapeReaderOverride =
@@ -785,7 +789,18 @@ ${broadcastBody}
     // So the clear still runs, the hooks are deferred, and the `ensureShardInit` override
     // (awaited at every runtime entry point, like the base) runs them once the migration
     // finds nothing blocked, before that entry's own dispatch proceeds.
-    const shardInitOverride = `
+    // A remote write (`lunora dev --allow-remote-writes`) refuses a memory table: its writes skip the changelog, so a
+    // deployed commit of one would never reach the local mirror.
+    const memoryTablesOverride = hasMemoryTables
+        ? `
+        private readonly memoryTableSet: ReadonlySet<string> = new Set<string>(${JSON.stringify(schema.tables.filter((table) => table.memory === true).map((table) => table.name))});
+
+        protected override memoryTables(): ReadonlySet<string> {
+            return this.memoryTableSet;
+        }
+`
+        : "";
+    const shardInitOverride = `${memoryTablesOverride}
         private shardInitDeferred = false;
         private deferredShardInit?: Promise<void>;
 
@@ -1246,7 +1261,7 @@ ${flagsOverrides.evaluateOverride}${flagsOverrides.subscriptionOverride}${workfl
             return LUNORA_ADVISORIES();
         }
 
-${ADMIN_WRITE_METHODS}
+${adminWriteMethods(hasVectorIndexes)}
 
         /**
          * Migrate the base schema. A UNIQUE index that existing duplicate rows block

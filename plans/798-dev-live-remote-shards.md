@@ -2,7 +2,8 @@
 
 **Baseline:** `a3bd46aa23` (2026-12-16), branch `feat/dev-remote-shards`
 **Status:** Phase 1 (read-only) and phase 1b (decisions 5, 6, 8: request-log data source, vite / framework-worker
-flavors, Studio banner) implemented; phase 2 (writes) decided 2026-12-16 (§8), built separately
+flavors, Studio banner) implemented; phase 2 (opt-in writes with OCC) implemented on `feat/dev-remote-writes` (§7),
+on the decisions taken 2026-12-16 (§8)
 
 ## 0. Headline
 
@@ -14,8 +15,9 @@ plane instead of a sibling Durable Object stub. Handlers keep running on local S
 API, the reader, indexes, relations, search and live queries all behave exactly as they do locally; only where the
 rows come from changes.
 
-Writes stay refused. A write path needs a row-version contract on the deployed side that does not exist and cannot
-be built cleanly from what this branch has (§7), so phase 2 is designed here and not built.
+Writes are refused unless the session opts in with `--allow-remote-writes` (phase 2, §7): a mutation then runs
+against the mirror, is rolled back, and its logical writes are committed on the deployed shard under optimistic
+concurrency control keyed on the deployed changelog position.
 
 ## 1. Why not a per-call remote reader
 
@@ -77,7 +79,7 @@ local handler ──ctx.db──▶ local ShardDO (SQLite mirror)
   every later read fails with `REMOTE_DATA_UNAVAILABLE` until `lunora dev` restarts. The mirror lives in its own
   wrangler persistence directory (`.lunora/remote-data/<env>/`), wiped when the session starts and when it ends,
   so a restart always bootstraps and local dev data in `.wrangler/state` is never touched or mixed in.
-- Not available: read-your-writes (there are no writes), and a bookmark across shards.
+- Read-your-writes holds within a shard for a phase-2 commit (§7.3); there is no bookmark across shards.
 
 ### 2.3 Reactivity
 
@@ -100,7 +102,7 @@ diverge from the deployed rows:
 | Entry                                                                                          | Result                                                                                          |
 | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `query` RPC                                                                                    | runs on the mirror after `ensureFresh()`; `REMOTE_DATA_UNAVAILABLE` (503) when it cannot follow |
-| `mutation` RPC (client, scheduler, cron, queue, action's `runMutation`, `/rpc-batch` entry)    | `REMOTE_DATA_READ_ONLY` (403)                                                                   |
+| `mutation` RPC (client, scheduler, cron, queue, action's `runMutation`, `/rpc-batch` entry)    | `REMOTE_DATA_READ_ONLY` (403); with `--allow-remote-writes`, see §7.4                           |
 | `action` RPC                                                                                   | runs (its own `runQuery`/`runMutation` calls take the rows above)                               |
 | `__lunora_admin__:*` read ops (data browser, logs, metrics)                                    | allowed, against the mirror                                                                     |
 | every other admin op (row edits, import, apply, migrations, `runAs`, `runSql`, `replicaFrame`) | `REMOTE_DATA_READ_ONLY`                                                                         |
@@ -141,9 +143,8 @@ Visibility:
   the row `<env> @<seq>` (decision 5);
 - Studio shows a fixed "LIVE from <env>, read-only" banner (decision 8). The dev host passes
   `{environment, writable}` as `window.__LUNORA_REMOTE_DATA__` (CLI studio server and the Vite `/__lunora`
-  route alike); `writable: true` renders "LIVE from <env>, writes enabled". `writable` is hard-coded `false` in
-  `packages/cli/src/commands/dev/plan.ts` (`remoteDataChildEnv` and the wrangler plan's `remoteData`) until
-  phase 2 sets it.
+  route alike); `writable: true` renders "LIVE from <env>, writes enabled". `plan.ts` sets `writable` from
+  the session's `writes` (`--allow-remote-writes`, §7.5) for every flavor.
 
 ### 2.6 Flavors
 
@@ -204,56 +205,178 @@ host that serves `/_lunora/rpc` admin envelopes and has CDC (`.cdc()` on the app
 
 ## 6. Phasing
 
-| Phase | Work                              | Gate                      |
-| ----- | --------------------------------- | ------------------------- |
-| 1     | read-only follower (this branch)  | §5                        |
-| 1b    | vite / framework-worker flavors,  | built (decisions 5, 6, 8) |
-|       | request-log source, Studio banner |                           |
-| 2     | writes with remote OCC            | decided 2026-12-16 (§8)   |
+| Phase | Work                              | Gate                               |
+| ----- | --------------------------------- | ---------------------------------- |
+| 1     | read-only follower (this branch)  | §5                                 |
+| 1b    | vite / framework-worker flavors,  | built (decisions 5, 6, 8)          |
+|       | request-log source, Studio banner |                                    |
+| 2     | writes with remote OCC            | built (§7); `test:workerd` pending |
 
-## 7. Phase 2: writes (designed, not built — STOP)
+## 7. Phase 2: writes (built)
 
-**Why it stops here.** Remote OCC needs the deployed shard to answer "has anything this mutation read changed
-since version V?". There is no row-version contract (`plans/README.md`: "No row-version contract exists"), and the
-candidates available on this branch do not make one cleanly:
+Built on decisions 1–3 (§8). Packages with storage, SQL or Durable Object changes: `@lunora/shard-engine`,
+`@lunora/do`, `@lunora/runtime` (signal format), `@lunora/codegen` (the emitted `adminWriter`) and every
+generated `_generated/shard.ts`.
 
-- the CDC `seq` of a row's last change is the obvious version, but the log is compacted (key floor and payload
-  floor, `ctx-db-cdc.ts`), so "no entry since V" cannot be told apart from "entry compacted away"; and a
-  `(table, id, seq)` index exists only for `.dropStalePatches()` tables;
-- mutations read **ranges** (index scans, `.collect()`), so validation needs phantom protection over index ranges,
-  not point versions; the local range algebra (`read-write-set.ts`) is built for invalidation, where a false
-  positive costs a re-run, while validation needs the opposite guarantee;
-- a mutation's write set is not just rows: triggers, aggregate/rank/search companions, scheduled-function outbox
-  rows and CDC entries are produced by the **writer**, so committing a write set remotely means replaying the
-  local writer's decisions on the owner or running the writer there, which is the deployed code again.
+### 7.1 Version: the changelog position
 
-**Design if it goes ahead.**
+No `_v` column (decision 1). A write set carries the deployed changelog position (`appliedSeq`, epoch) the mirror
+stood at when the mutation ran. The deployed shard refuses it (`REMOTE_WRITE_CONFLICT`, 409, `data: {conflict,
+cursor}`) when:
 
-1. Contract: every shard row carries a durable version (`_v`, the commit seq that last wrote it), maintained by the
-   writer, independent of CDC retention; index ranges carry a range version (max `_v` over the range plus a
-   tombstone floor for deletes).
-2. Local mutation runs against the mirror inside a local transaction that records its read set (point reads with
-   `_v`, ranges with their range version) and its **logical** write set (the `insert/patch/replace/delete` calls,
-   not the writer's derived rows), then rolls back.
-3. `__lunora_admin__:commitRemoteWriteSet` on the deployed shard validates the read set under its write gate and,
-   if unchanged, replays the logical writes through its own writer (so triggers and companions run deployed-side),
-   returning the new cursor; on conflict the local mutation retries after a pull, as a local OCC retry does.
-4. Envelope (plan 797 §8): read-only by default; `--allow-remote-writes` plus an interactive confirmation naming the
-   environment; production refused unless named; every remote write logged by the deployed worker with the token
-   name; banner, Studio and the deployed request log all show it.
+- `forked`: the epoch differs, or the position is past the deployed cursor (the shard was reset or restored);
+- `below-floor`: the oldest retained changelog **key** is past `position + 1`, so "no entry since" cannot be told
+  from "entry compacted away" (the key floor, not the payload floor: validation asks whether an entry touched a
+  table, which a compacted payload still answers);
+- `changed`: any entry after the position belongs to a table the mutation read or wrote
+  (`cdcTouchesTables`).
 
-## 8. Decisions (user, 2026-12-16)
+Validation is **table-grained**, which is sound and coarse: a deployed write to any row of a table the mutation
+touched is a conflict. The mirror pulls right before each attempt, so the collision window is one round trip, and a
+collision costs a retry, never a lost update. Reads the changelog cannot see (`.global()` and `.memory()`
+tables, storage, the scheduler) are not validated, as such reads are not transactional with a shard write in
+production either.
 
-1. **Row version:** the changelog position (`.cdc()`) is the version; validation below the compaction floor is
-   refused. No `_v` column.
-2. **Write shape:** logical writes, replayed through the deployed writer.
-3. **Write auth:** a new named admin-token scope (e.g. `remote-dev:write`) granted explicitly, plus
-   `--allow-remote-writes` and an interactive confirmation naming the env. Production only when named. Every
-   remote-dev write is audit-logged on the deployed worker with the token name.
-4. **Live queries:** keep polling (`LUNORA_REPLICA_MAX_STALENESS_MS`).
-5. **Data source:** both the console line and a data-source field (env + changelog position) on Studio
-   request-log entries. Built (§2.5).
-6. **Vite / framework dev servers:** support `--remote-data` there via `remote-bindings-plugin.ts` (session vars
+### 7.2 Write shape: logical writes, replayed deployed-side
+
+Decision 2. The handler-facing `ctx.db` on a mirror is wrapped (`recordRemoteWrites`, installed by
+`ShardDO.instrumentDb`, and through `RLS_UNWRAP_SYMBOL` for policied procedures) so each `insert` / `insertMany`
+/ `insertManyUnsafe` / `patch` / `patchIf` / `patchMany` / `patchWhere` / `replace` / `delete` /
+`deleteMany` / `deleteWhere` / `deleteAll` / `restore` call is recorded after it ran on the mirror, with the id
+the mirror minted. The writer's own derived writes (triggers, cascades, companions) go through its internal
+reference and are not recorded; the deployed writer derives them again. `patchIf` is recorded as a `patch` only
+when it applied (validation keeps its condition's row unchanged until the replay). Each recorded write is a copy
+taken when the call returns, so a handler that reuses one document object across writes ships each write's own
+state. Only a `ctx.db` built for a mutation records (`ShardDO.handlerDb`, given the function kind by the
+generated `buildCtx`); an action's `ctx.db` refuses even while a mutation's capture is open beside it.
+
+`__lunora_admin__:commitRemoteWrites` validates and replays in **one** transaction under the deployed writer gate,
+through the generated `adminWriter(headroom, auth)` (now `protected override`, with an `auth` parameter so
+`.serverDefault()` columns stamp the dev caller's user). An insert replays the row the mirror stored, before its
+`after` triggers, through `allowExplicitId` with `checkForeignKeys`, so its id, defaults and `_creationTime` are the
+ones the handler saw. A foreign-key check is reported as a read of the parent's table. Then `flushChangedTables()`
+re-runs deployed live queries.
+
+### 7.3 The local transaction
+
+`ShardDO.runInTransaction` on a mirror routes every mutation span (RPC, `ctx.runMutation`, `independent` callers)
+to `runRemoteDataTransaction`: `ensureFresh(pullTo)`, run the handler inside a local transaction that is always
+rolled back (capture by rollback), ship the set through the proxy, and on commit `ensureFresh(cursor)` before
+answering, so the caller reads its own write. A conflict pulls to the cursor the refusal named and runs the handler
+again, up to `LUNORA_REMOTE_WRITE_RETRIES` re-runs (positive integer, default 3, so 4 attempts; read from the
+local worker env by `envPositiveInt` like `LUNORA_REPLICA_MAX_STALENESS_MS`), then `REMOTE_WRITE_CONFLICT`. Before each re-run `runInTransaction` calls the generated
+span's `onRetry`, which drops the abandoned run's deferred object deletes.
+
+A set from a called mutation carries the request's replay key (`x-lunora-mutation-id` under its dedup namespace)
+and the local result. The deployed shard checks `__idempotency` under `remote-dev:<namespace>` before validating
+and records the key in the replay's transaction, so a retried request answers the first run's result instead of
+committing twice. When a re-run refuses or writes nothing, the mirror sends a probe (an empty set carrying only the
+replay key): the deployed shard answers the stored result if the key exists, so a commit whose reply was lost is
+not reported as a failure. A mutation an action composed carries its own `TransactionCaller` (the ctx's identity,
+the system-dispatch check and a key derived as `<action key>/runMutation/<n>`), passed into the span rather than
+read from the shard's per-request fields, which a sibling request may have overwritten. Patches that
+`.dropStalePatches()` dropped locally are left out of the set (`patchWhere` excludes them by id). Inserts that
+skip the `v.from` transform (trusted ids, `insertManyUnsafe`) ship the stored row. The validation epoch is read
+live, not from the view's construction. The follower's own replay calls `runLocalTransaction`
+directly. A commit whose pull-back fails is reported (`recordShapeError`), not thrown: the write stands, and a
+client told "failed" would retry it.
+
+### 7.4 What stays refused with writes on
+
+| Write                                                            | Why                                                                 |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------- |
+| scheduled, cron and lifecycle-hook mutations (system dispatches) | the deployed environment runs its own; a local one would run twice  |
+| `ctx.scheduler` inside a mutation (outbox custody throws)        | the replay drops the schedule, and the local scheduler would run it |
+| an action's direct `ctx.db` write (no capture open)              | it commits on its own, outside any span to ship                     |
+| a `.global()` table write, a cascade's or trigger's included     | the deployed D1, which the capture rollback cannot undo             |
+| `wipeShard`                                                      | not replayed                                                        |
+| admin row edits, imports, `runSql`, `runAs` on the mirror        | unchanged from phase 1                                              |
+| `defineWebSocket` routes                                         | unchanged from phase 1                                              |
+
+All answer `REMOTE_DATA_READ_ONLY` with the reason.
+
+Unbuffered I/O that a conflict re-run would repeat, or that the capture rollback cannot undo, answers
+`REMOTE_DATA_SIDE_EFFECT` (403):
+
+| Call                                                                                                | Where                           | Why                                                         |
+| --------------------------------------------------------------------------------------------------- | ------------------------------- | ----------------------------------------------------------- |
+| `ctx.storage` store/upload/delete/multipart (`deleteAfterCommit` allowed)                           | a mutation on a writable mirror | runs again on each retry; not undone by the rollback        |
+| `ctx.kv.put` / `delete`; every call on any surface not known safe (payments, queues, notify, x402…) | a mutation on a writable mirror | same                                                        |
+| `ctx.vectors` deleteByIds/upsert/upsertMany/upsertNow                                               | any function on any mirror      | the deployed shard syncs Vectorize from the rows it commits |
+
+The guard is an allow-list (`remoteWriteRefusals`): `db`, reads, telemetry and the buffered `scheduler` / `events` pass, so a
+surface added later is refused until it is judged safe. Analytics writes are allowed (fire-and-forget telemetry,
+harmless if repeated). RLS stays local-only (§8).
+
+### 7.5 Authorization, confirmation, audit
+
+- Scope `remote-dev:write` (`shared/admin-token-scope.ts`), granted only explicitly at `lunora admin-token create
+--scope`. The worker now signs a named token's scopes into the admin signal
+  (`as1.<exp>.<name>.<scopes>.<sig>`; an unscoped signal keeps the 4-part shape), so the shard enforces the scope
+  itself: `authorizeAdminCall` refuses `commitRemoteWrites` from a named token without it
+  (`ADMIN_SCOPE_REQUIRED`, 403). **Root keeps full power**, as for every other admin op.
+- CLI: `--allow-remote-writes` needs `--remote-data`; before anything starts, `lunora dev` asks the user to type the
+  environment's name. Without a TTY it refuses unless `--yes` is given; `--yes` without `--allow-remote-writes`
+  is a usage error. A `--background` daemon gets the confirmation as `--allow-remote-writes --yes`. Production
+  only when named, by the phase-1 source rules.
+- The write decision lives in the proxy: a read-only proxy refuses `remote_write` frames even if the worker sets
+  `LUNORA_REMOTE_DATA_WRITES` itself. Write frames may be up to 1 MiB (follow frames 16 KiB).
+- Every attempt is audited on the deployed shard: `remoteDevWrite` / `remoteDevWriteConflict` /
+  `remoteDevWriteReplayed` / `remoteDevWriteFailed` with `token` (the named token, or `root`), the
+  `functionPath` whose `ctx.db` wrote, `baseSeq`, `cursor`, the ops, the conflict and the dev caller's `asUserId`.
+- Banner: `Data: LIVE from <env> (<origin>), writes enabled — mutations write deployed data`. The proxy prints one
+  line per commit with its changelog position, and a warning per conflict.
+
+### 7.6 Tests
+
+- `packages/shard-engine/__tests__/remote-writes.test.ts`: validation (each conflict), parsing, replay order and id
+  handling, the recording proxy (expansions, no-capture / `wipeShard` / `.global()` refusals, RLS unwrap).
+- `packages/shard-engine/__tests__/remote-data.test.ts`: the commit transport (wire encoding, conflict data,
+  errors), the writes verdict and env flag.
+- `packages/do/__tests__/shard-do.remote-writes.test.ts`: mirror → proxy → deployed commit end to end with
+  read-your-writes, the rollback, conflict retry and give-up, read-only, system dispatch, action direct write and
+  scheduler refusals; deployed side: scope refusal and named-token audit, below-floor, malformed set.
+- `packages/runtime/__tests__/named-admin-tokens.test.ts`: the forwarded signal carries the signed scopes.
+- `packages/cli/__tests__/commands/dev-remote-data.test.ts`: proxy forwarding only in a writes session, conflict
+  data pass-through, the confirmation, flag conflicts, daemon args, banner.
+- Follow-up (2026-12-16): the probe after a refusing or empty re-run, `LUNORA_REMOTE_WRITE_RETRIES`, dropped stale
+  patches, stored rows for trusted-id inserts, the composed caller, the side-effect and vector guards, malformed-set
+  audit, the live epoch; codegen: `adminWriter` vector sync (off for CDC apply and import), composed caller emit.
+- Not run here: `pnpm run test:workerd` (the orchestrator runs it).
+
+## 8. Decisions
+
+Taken by the user on 2026-12-16:
+
+1. **Row version:** the changelog position (CDC seq); refuse validation below the compaction floor. No `_v` column.
+   Built (§7.1).
+2. **Write shape:** logical writes replayed through the deployed writer. Built (§7.2).
+3. **Write auth:** a new named-token scope granted explicitly, plus `--allow-remote-writes` and an interactive
+   confirmation naming the environment; production only when named; every remote-dev write audit-logged with the
+   token name. Built (§7.5). Root keeps full power.
+4. **Push invalidation:** keep polling (`LUNORA_REPLICA_MAX_STALENESS_MS`). No change.
+5. **Request log:** both the console line and a data-source field (env + changelog position) on Studio request-log
+   entries. Built (§2.5).
+6. **Vite / framework-worker flavors:** support `--remote-data` through `remote-bindings-plugin.ts` (session vars
    plus a separate storage dir). Built (§2.6).
-7. **`.cdc()`:** keep requiring it (`REMOTE_DATA_UNAVAILABLE` otherwise).
-8. **Studio:** a banner "LIVE from <env>, read-only" (or "writes enabled") while a session runs. Built (§2.5).
+7. **CDC prerequisite:** keep requiring `.cdc()`.
+8. **Studio indicator:** a banner "LIVE from <env>, read-only" (or "writes enabled"). Built (§2.5).
+
+Open after phase 2:
+
+1. **Validation grain.** Table-grained conflicts retry on any deployed write to a touched table; a busy table can
+   exhaust the retries. Row/range-grained validation needs the `(table, id, seq)` index (`.dropStalePatches()`
+   tables only today) or the range versions of the old §7 design.
+
+Resolved by the user on 2026-12-16 (built in the phase-2 follow-up):
+
+2. **RLS on the deployed replay:** keep it local-only. A `remote-dev:write` holder can send any write set to
+   `commitRemoteWrites` directly, so a deployed re-check is no boundary against them; it would only catch policy
+   drift. Documented in the CLI docs.
+3. **Retry budget:** `LUNORA_REMOTE_WRITE_RETRIES` (positive integer, default 3) (§7.3).
+4. **Vector sync on admin writes:** the generated `adminWriter` syncs Vectorize after commit like the normal writer
+   (Studio row edits included); CDC apply (the owner already synced) and bulk import (`backfillVectors`) opt out.
+   `ctx.vectors` writes on a mirror are refused (§7.4).
+5. **`.dropStalePatches()` tables:** only applied patches are recorded (§7.3).
+6. **Caller fields on a composed mutation:** threaded through `TransactionCaller` (§7.3).
+7. **Side effects of a re-run:** refused with `REMOTE_DATA_SIDE_EFFECT` (§7.4).

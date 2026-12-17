@@ -115,6 +115,7 @@ describe("lunora dev and the deploy handler", () => {
                     persistDirectory: join(workdir, ".lunora", "remote-data", "staging"),
                     vars: {},
                     waitForAck: async () => true,
+                    writes: false,
                 };
             },
             startWorker: () => {

@@ -5,7 +5,10 @@
  * A local shard posts follow frames (`replica_bootstrap`, `replica_pull`) here with the per-session key; this
  * process adds the deployed admin bearer and posts them as `__lunora_admin__:replicaFrame` to the deployed worker's
  * `/_lunora/rpc`. The token therefore stays in this process: the worker, its temp config and `.dev.vars` never
- * hold it. The proxy forwards those two frames and nothing else, so it cannot be used to write.
+ * hold it. The proxy forwards those two frames and nothing else, so it cannot be used to write, unless the session
+ * was started with `--allow-remote-writes` and confirmed: then it also forwards a mutation's write set
+ * (`remote_write`) to `__lunora_admin__:commitRemoteWrites`. That decision lives here, not in the worker's vars,
+ * so a worker that set its own writes var still could not write.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
@@ -15,15 +18,20 @@ import { createServer } from "node:http";
 import { isProcessAlive } from "@lunora/config";
 import { join } from "@visulima/path";
 
-import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR } from "../../../../../shared/remote-data-env";
+import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR, REMOTE_DATA_WRITES_VAR } from "../../../../../shared/remote-data-env";
 import type { DeployedSource } from "../../util/deployed-source";
 import { resolveDeployedSource } from "../../util/deployed-source";
 import type { Logger } from "../../util/logger";
 
-/** Largest frame request a shard sends: a type, a cursor and a shard key. */
+/** Largest follow frame a shard sends: a type, a cursor and a shard key. */
 const MAX_FRAME_BYTES = 16 * 1024;
 
+/** Largest write set a writes session forwards: one mutation's documents, well under the worker's own body cap. */
+const MAX_WRITE_BYTES = 1024 * 1024;
+
 const REPLICA_FRAME_OP = "__lunora_admin__:replicaFrame";
+
+const COMMIT_REMOTE_WRITES_OP = "__lunora_admin__:commitRemoteWrites";
 
 /**
  * How long the deployed worker gets to answer one frame. Shorter than the shard's own limit on the whole hop
@@ -45,6 +53,8 @@ interface RemoteDataSession {
     vars: Record<string, string>;
     /** Resolves `true` once a dev server confirmed the wiring at `ackUrl`, `false` when `deadlineMs` passes first. */
     waitForAck: (deadlineMs: number) => Promise<boolean>;
+    /** Whether the proxy forwards write sets. */
+    writes: boolean;
 }
 
 interface RemoteDataSessionOptions {
@@ -53,13 +63,22 @@ interface RemoteDataSessionOptions {
     /** Injection seam for tests — the request to the deployed worker. */
     fetchImpl?: typeof fetch;
     logger: Logger;
+    /** `--allow-remote-writes`, already confirmed: forward write sets as well as follow frames. */
+    writes?: boolean;
 }
 
-type ProxyFrame = { sinceSeq: number; type: "replica_pull" } | { type: "replica_bootstrap" };
+type ProxyFrame = { set: Record<string, unknown>; type: "remote_write" } | { sinceSeq: number; type: "replica_pull" } | { type: "replica_bootstrap" };
 
-/** A follow frame, from untrusted JSON, or `undefined` for anything else. */
-const parseFrame = (raw: unknown): ProxyFrame | undefined => {
-    const frame = raw as { sinceSeq?: unknown; type?: unknown } | null | undefined;
+/**
+ * A frame from untrusted JSON, or `undefined` for anything else. The write set itself is the deployed shard's to
+ * validate; here it only has to be an object, and only a writes session accepts one at all.
+ */
+const parseFrame = (raw: unknown, writes: boolean): ProxyFrame | undefined => {
+    const frame = raw as { set?: unknown; sinceSeq?: unknown; type?: unknown } | null | undefined;
+
+    if (writes && frame?.type === "remote_write" && typeof frame.set === "object" && frame.set !== null && !Array.isArray(frame.set)) {
+        return { set: frame.set as Record<string, unknown>, type: "remote_write" };
+    }
 
     if (frame?.type === "replica_bootstrap") {
         return { type: "replica_bootstrap" };
@@ -81,14 +100,14 @@ const refuse = (response: ServerResponse, status: number, message: string): void
     sendJson(response, status, { error: { code: status === 403 ? "FORBIDDEN" : "BAD_REQUEST", message } });
 };
 
-const readBody = async (request: IncomingMessage): Promise<string | undefined> => {
+const readBody = async (request: IncomingMessage, limit: number): Promise<string | undefined> => {
     const chunks: Buffer[] = [];
     let size = 0;
 
     for await (const chunk of request) {
         size += (chunk as Buffer).length;
 
-        if (size > MAX_FRAME_BYTES) {
+        if (size > limit) {
             return undefined;
         }
 
@@ -103,6 +122,42 @@ const keyMatches = (header: string | undefined, key: string): boolean => {
     const given = Buffer.from(header ?? "");
 
     return given.length === expected.length && timingSafeEqual(given, expected);
+};
+
+interface RemoteWritesConsent {
+    environment: string;
+    /** Injection seam for tests — whether stdin can answer a prompt. */
+    interactive: boolean;
+    logger: Logger;
+    /** Asks one line and answers what was typed (`undefined` for nothing). */
+    prompt: (message: string) => Promise<string | undefined>;
+    /** `--yes`: the caller confirmed up front, so nothing is asked. */
+    yes: boolean;
+}
+
+/**
+ * Confirm `--allow-remote-writes` before any proxy starts: a refusal message, or `undefined` once the user has typed
+ * the environment's name. A name, not y/N, so a session pointed at production cannot be waved through by habit.
+ * Without a terminal to ask, only `--yes` confirms: a CI job or an agent must say so in its own command line.
+ */
+const confirmRemoteWrites = async (consent: RemoteWritesConsent): Promise<string | undefined> => {
+    const { environment, interactive, logger, prompt, yes } = consent;
+
+    if (yes) {
+        logger.warn(`dev: --allow-remote-writes --yes: mutations in this session write ${environment}'s deployed data`);
+
+        return undefined;
+    }
+
+    if (!interactive) {
+        return `--allow-remote-writes writes ${environment}'s deployed data and needs a confirmation; no terminal can answer one here, so pass --yes to confirm in the command line`;
+    }
+
+    logger.warn(`dev: --allow-remote-writes: every mutation this session runs commits to ${environment}'s deployed shards, where it cannot be undone.`);
+
+    const answer = await prompt(`Type "${environment}" to let this dev session write ${environment}: `);
+
+    return answer === environment ? undefined : `--allow-remote-writes was not confirmed (expected "${environment}"); nothing was started`;
 };
 
 const UNSAFE_DIRECTORY_CHARACTER = /[^\w.-]/gu;
@@ -142,7 +197,18 @@ const removeOrphanedMirrors = (cwd: string, environment: string): void => {
 
 /** Count what a frame's answer carried, for the terminal line. The answer is wire-encoded, which leaves array lengths alone. */
 const describeAnswer = (frame: ProxyFrame, result: unknown): string | undefined => {
-    const body = result as { changes?: unknown[]; rows?: unknown[]; truncated?: boolean } | undefined;
+    const body = result as { changes?: unknown[]; cursor?: unknown; replayed?: unknown; rows?: unknown[]; truncated?: boolean } | undefined;
+
+    if (frame.type === "remote_write") {
+        const writes = Array.isArray(frame.set["writes"]) ? frame.set["writes"].length : 0;
+
+        // A retry of a committed mutation is answered from that commit; an empty set that found none (a probe) is silent.
+        if (body?.replayed === true) {
+            return `answered a retried mutation from its earlier commit (changelog seq ${String(body.cursor)})`;
+        }
+
+        return writes === 0 ? undefined : `committed ${String(writes)} write(s) (changelog seq ${String(body?.cursor)})`;
+    }
 
     if (frame.type === "replica_bootstrap") {
         return body?.truncated === true ? "too large to copy" : `copied ${String(body?.rows?.length ?? 0)} rows`;
@@ -156,7 +222,11 @@ const describeAnswer = (frame: ProxyFrame, result: unknown): string | undefined 
 const FOREIGN_CALLER = "this proxy serves only the lunora dev session that started it";
 
 /** The frame a request asks to forward, or the refusal to answer it with. */
-const acceptFrame = async (request: IncomingMessage, key: string): Promise<{ frame: ProxyFrame; shardKey: string } | { message: string; status: number }> => {
+const acceptFrame = async (
+    request: IncomingMessage,
+    key: string,
+    writes: boolean,
+): Promise<{ frame: ProxyFrame; shardKey: string } | { message: string; status: number }> => {
     if (request.method !== "POST" || request.url !== "/frame") {
         return { message: "not found", status: 404 };
     }
@@ -165,7 +235,7 @@ const acceptFrame = async (request: IncomingMessage, key: string): Promise<{ fra
         return { message: FOREIGN_CALLER, status: 403 };
     }
 
-    const text = await readBody(request);
+    const text = await readBody(request, writes ? MAX_WRITE_BYTES : MAX_FRAME_BYTES);
     let parsed: { frame?: unknown; shardKey?: unknown } | undefined;
 
     try {
@@ -174,11 +244,16 @@ const acceptFrame = async (request: IncomingMessage, key: string): Promise<{ fra
         parsed = undefined;
     }
 
-    const frame = parseFrame(parsed?.frame);
+    const frame = parseFrame(parsed?.frame, writes);
     const shardKey = parsed?.shardKey;
 
     if (frame === undefined || typeof shardKey !== "string" || shardKey === "" || shardKey.length > 512) {
-        return { message: "expected { frame: replica_bootstrap | replica_pull, shardKey }", status: 400 };
+        return {
+            message: writes
+                ? "expected { frame: replica_bootstrap | replica_pull | remote_write, shardKey }"
+                : "expected { frame: replica_bootstrap | replica_pull, shardKey }; restart lunora dev with --allow-remote-writes to write",
+            status: 400,
+        };
     }
 
     return { frame, shardKey };
@@ -201,7 +276,7 @@ const answeredAck = (request: IncomingMessage, response: ServerResponse, context
     return true;
 };
 
-type UpstreamBody = { error?: { code?: unknown; message?: unknown }; result?: unknown };
+type UpstreamBody = { error?: { code?: unknown; data?: unknown; message?: unknown }; result?: unknown };
 
 /** Post one frame to the deployed worker and read its answer, or say why it got none. */
 const forwardFrame = async (
@@ -218,7 +293,12 @@ const forwardFrame = async (
 
     try {
         const upstream = await fetchImpl(`${source.baseUrl}/_lunora/rpc`, {
-            body: JSON.stringify({ args: { frame }, functionPath: REPLICA_FRAME_OP, shardKey }),
+            // A write set travels as the shard wire-encoded it; the admin plane decodes args on arrival.
+            body: JSON.stringify(
+                frame.type === "remote_write"
+                    ? { args: frame.set, functionPath: COMMIT_REMOTE_WRITES_OP, shardKey }
+                    : { args: { frame }, functionPath: REPLICA_FRAME_OP, shardKey },
+            ),
             headers: { authorization: `Bearer ${source.token}`, "content-type": "application/json" },
             method: "POST",
             signal: controller.signal,
@@ -244,15 +324,23 @@ const forwardFrame = async (
 };
 
 const createProxyHandler =
-    (context: { acknowledge: () => void; environment: string; fetchImpl: typeof fetch; key: string; logger: Logger; source: DeployedSource }) =>
+    (context: {
+        acknowledge: () => void;
+        environment: string;
+        fetchImpl: typeof fetch;
+        key: string;
+        logger: Logger;
+        source: DeployedSource;
+        writes: boolean;
+    }) =>
     async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-        const { environment, fetchImpl, key, logger, source } = context;
+        const { environment, fetchImpl, key, logger, source, writes } = context;
 
         if (answeredAck(request, response, context)) {
             return;
         }
 
-        const accepted = await acceptFrame(request, key);
+        const accepted = await acceptFrame(request, key, writes);
 
         if ("status" in accepted) {
             refuse(response, accepted.status, accepted.message);
@@ -277,7 +365,10 @@ const createProxyHandler =
             const message = typeof body?.error?.message === "string" ? body.error.message : `HTTP ${String(upstream.status)}`;
 
             logger.warn(`remote-data[${environment}] shard ${shardKey}: ${code}: ${message}`);
-            sendJson(response, upstream.ok ? 502 : upstream.status, { error: { code, message } });
+            // `data` carries a write conflict's deployed cursor, which the shard pulls to before it retries.
+            sendJson(response, upstream.ok ? 502 : upstream.status, {
+                error: { code, message, ...(body?.error?.data === undefined ? {} : { data: body.error.data }) },
+            });
 
             return;
         }
@@ -297,6 +388,7 @@ const createProxyHandler =
  */
 const startRemoteDataSession = async (options: RemoteDataSessionOptions): Promise<RemoteDataSession> => {
     const { cwd, environment, logger } = options;
+    const writes = options.writes === true;
     const source = resolveDeployedSource({ command: "dev", cwd, environment, flag: "--remote-data", logger });
 
     if ("error" in source) {
@@ -317,7 +409,7 @@ const startRemoteDataSession = async (options: RemoteDataSessionOptions): Promis
             resolve(true);
         };
     });
-    const handler = createProxyHandler({ acknowledge, environment, fetchImpl: options.fetchImpl ?? fetch, key, logger, source });
+    const handler = createProxyHandler({ acknowledge, environment, fetchImpl: options.fetchImpl ?? fetch, key, logger, source, writes });
     const server = createServer((request, response) => {
         handler(request, response).catch((error: unknown) => {
             sendJson(response, 500, { error: { code: "REMOTE_DATA_UNAVAILABLE", message: error instanceof Error ? error.message : String(error) } });
@@ -361,6 +453,7 @@ const startRemoteDataSession = async (options: RemoteDataSessionOptions): Promis
             [REMOTE_DATA_ENVIRONMENT_VAR]: environment,
             [REMOTE_DATA_KEY_VAR]: key,
             [REMOTE_DATA_PROXY_VAR]: `${origin}/frame`,
+            ...(writes ? { [REMOTE_DATA_WRITES_VAR]: "1" } : {}),
         },
         waitForAck: async (deadlineMs) => {
             let timer: NodeJS.Timeout | undefined;
@@ -378,8 +471,9 @@ const startRemoteDataSession = async (options: RemoteDataSessionOptions): Promis
                 clearTimeout(timer);
             }
         },
+        writes,
     };
 };
 
-export type { RemoteDataSession, RemoteDataSessionOptions };
-export { remoteDataPersistDirectory, startRemoteDataSession };
+export type { RemoteDataSession, RemoteDataSessionOptions, RemoteWritesConsent };
+export { confirmRemoteWrites, remoteDataPersistDirectory, startRemoteDataSession };

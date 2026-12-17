@@ -250,8 +250,9 @@ While `lunora dev --remote-data <env>` runs, the studio shows a fixed
 "LIVE from <env>, read-only" banner above every tab: shard rows are the deployed
 environment's, and mutations are refused. The dev host passes the session as
 `window.__LUNORA_REMOTE_DATA__` (`remoteData` on `StudioApp`); its `writable`
-flag switches the banner to "LIVE from <env>, writes enabled", but `lunora dev`
-does not start write-enabled sessions yet.
+flag, set when the session was started with `--allow-remote-writes`, switches the
+banner to "LIVE from <env>, writes enabled": mutations then commit to the deployed
+environment.
 
 ## Observability
 

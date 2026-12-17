@@ -1880,7 +1880,7 @@ export default app.extend(() => ({ backupCron: "0 4 * * *" })).build();
             // Bound on first read, not once per table on every dispatch.
             expect(result.generated.shard).not.toContain("bindTableFacade(");
             expect(result.generated.shard).toContain("return { db, orm: bindOrm(facade) };");
-            expect(result.generated.shard).toContain("const databaseContext = makeDatabaseContext(scheduler);");
+            expect(result.generated.shard).toContain("const databaseContext = makeDatabaseContext(scheduler, contextKind);");
             expect(result.generated.shard).toContain("orm: databaseContext.orm,");
             expect(result.generated.shard).toContain("value: mutationDatabase.orm, writable: true },");
         });
@@ -4732,6 +4732,52 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(output).toContain("ordered: async (read, work) => this.runOrderedAfterWrites(read, work),");
         });
 
+        it("keeps Vectorize in sync through the admin writer, except for a changelog replay", () => {
+            expect.assertions(4);
+
+            const vectorTable = { field: "body", name: "by_body", table: "docs" };
+            const output = emitShard({
+                schema: {
+                    tables: [
+                        {
+                            indexes: [],
+                            name: "docs",
+                            rankIndexes: [],
+                            relations: [],
+                            searchIndexes: [],
+                            shape: { body: { kind: "string" } },
+                            shardMode: "root",
+                            vectorIndexes: [vectorTable],
+                        },
+                    ],
+                    vectorIndexes: [vectorTable],
+                },
+            });
+            const adminWriter = output.slice(
+                output.indexOf("protected override adminWriter("),
+                output.indexOf("protected override async runShardDataMigration("),
+            );
+
+            // A Studio row edit or a replayed remote-dev write syncs the index as a mutation's write does.
+            expect(adminWriter).toContain("const onWrite = options?.vectorSync === false ? undefined : this.vectorSync(env)?.onWrite;");
+            expect(adminWriter).toContain("...(onWrite === undefined ? {} : { onWrite: (event) => this.deferAfterCommit(() => onWrite(event)) }),");
+            // A follower replaying its owner's changelog leaves the owner's index alone, and an import is left to
+            // `backfillVectors`: the changelog replay and the import are the two writers built without the sync.
+            expect(output.split("const writer = this.adminWriter(undefined, undefined, { replay: args.replay === true, vectorSync: false });")).toHaveLength(3);
+            // Without a vector index the writer has neither.
+            expect(emitShard({ schema: { tables: [], vectorIndexes: [] } })).not.toContain("vectorSync: false");
+        });
+
+        it("routes a composed mutation's caller into its span and guards every handler ctx on a mirror", () => {
+            expect.assertions(3);
+
+            const output = emitShard({ schema: { tables: [], vectorIndexes: [] } });
+
+            expect(output).toContain("this.runMutationTransaction(mutationCtx, work, spanCaller)");
+            expect(output).toContain('this.guardRemoteSideEffects(composed, "mutation");');
+            expect(output).toContain("this.guardRemoteSideEffects(ctx, contextKind);");
+        });
+
         it("emits the bare (namespace-less) createVectorSyncHook call for an unsharded (root) vectorized table", () => {
             expect.assertions(5);
 
@@ -4759,7 +4805,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(output).toContain("onWrite: createVectorSyncHook({ schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),");
             // The read side (`ctx.vectors`) must stay just as bare as the write side.
             expect(output).toContain("vectors = createContextVectors(lunora, { deferAfterCommit: (work) => this.deferAfterCommit(work) });");
-            expect(output).not.toContain("namespace:");
+            expect(output).not.toContain("namespace: vectorShardKey");
             expect(output).not.toContain("ROOT_SHARD_NAME");
             // `ctx.newId()` reads the shard key to scope its ids (the only shard read a
             // root-mode shard makes); the vector wiring itself must stay shard-free.
