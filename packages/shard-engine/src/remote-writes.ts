@@ -326,7 +326,10 @@ const replayRemoteWrites = async (writer: DatabaseWriterLike, writes: ReadonlyAr
 
 /** The writes one capture has recorded, and the patches `.dropStalePatches()` dropped while it ran. */
 interface RemoteWriteCaptureLike {
-    /** Filled by the shard's stale-patch hook: a dropped patch changed nothing on the mirror, so it must not ship. */
+    /**
+     * Filled by the shard's stale-patch hook: a dropped patch changed nothing on the mirror, so it must not ship. A
+     * trigger's drop is left out, as it says nothing of the patch of the handler call that fired the trigger.
+     */
     dropped: { id: string; table: string }[];
 
     /**

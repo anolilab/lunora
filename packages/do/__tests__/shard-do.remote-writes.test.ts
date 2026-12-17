@@ -54,7 +54,11 @@ class DeployedShard extends ShardDO {
             return id;
         };
 
-        return { insert } as never;
+        const patch = async (table: string, id: string, fields: Record<string, unknown>): Promise<void> => {
+            this.replayed.push({ auth, call: ["patch", table, id, fields] });
+        };
+
+        return { insert, patch } as never;
     }
 
     protected override currentCdcCursor(): number {
@@ -144,10 +148,15 @@ class MirrorShard extends ShardDO {
 
                             throw new Error("the second chunk failed");
                         },
-                        // `.dropStalePatches()` drops the patch of a row named "stale", reporting it as the writer does.
+                        // `.dropStalePatches()` drops the patch of a row named "stale", reporting it as the writer does. A
+                        // row named "triggered" takes the patch, and then an `after` trigger's own stale patch of it drops.
                         patch: async (table: string, id: string, _patch: Record<string, unknown>) => {
                             if (id === "stale") {
                                 this.recordStalePatchDropped({ fields: ["text"], id, table });
+                            }
+
+                            if (id === "triggered") {
+                                this.recordStalePatchDropped({ fields: ["text"], id, table, triggered: true });
                             }
                         },
                     },
@@ -237,6 +246,14 @@ class MirrorShard extends ShardDO {
             });
         }
 
+        if (functionPath === "messages:patchTriggered") {
+            return this.runInTransaction(async () => {
+                await database.patch("messages", "triggered", { text: "new" });
+
+                return "patched";
+            });
+        }
+
         // An action's `ctx.runMutation`: the span runs for the caller its ctx resolved, not the request fields.
         if (functionPath === "messages:composed") {
             const mutationDatabase = databaseFor("mutation");
@@ -287,6 +304,7 @@ class MirrorShard extends ShardDO {
         return [
             "messages:bulkCaught",
             "messages:patchStale",
+            "messages:patchTriggered",
             "messages:schedule",
             "messages:send",
             "messages:sendBesideAction",
@@ -684,9 +702,18 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         const shard = mirror();
         const response = await shard.fetch(rpc("messages:patchStale"));
 
-        // The deployed writer double has no `patch`: a shipped stale patch would fail the replay.
         expect(response.status).toBe(200);
         expect(deployed.replayed.map((entry) => entry.call[0])).toStrictEqual(["insert"]);
+    });
+
+    it("ships a patch whose after trigger dropped its own stale patch of the same row", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+        const response = await shard.fetch(rpc("messages:patchTriggered"));
+
+        expect(response.status).toBe(200);
+        expect(deployed.replayed.map((entry) => entry.call.slice(0, 3))).toStrictEqual([["patch", "messages", "triggered"]]);
     });
 
     it("runs an action's composed mutation for the caller its ctx resolved, not the request fields", async () => {

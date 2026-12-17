@@ -4844,8 +4844,12 @@ abstract class ShardDO {
      * both worlds. This is the trace: table, row and the fields the caller tried
      * to write, on the request log the studio and `ctx.log` readers already show.
      */
-    protected recordStalePatchDropped(event: { fields: string[]; id: string; table: string }): void {
-        this.remoteWriteCapture?.dropped.push({ id: event.id, table: event.table });
+    protected recordStalePatchDropped(event: { fields: string[]; id: string; table: string; triggered?: true }): void {
+        // A trigger's drop is not the handler's: the handler's own patch of that row still changed it and must ship.
+        if (event.triggered !== true) {
+            this.remoteWriteCapture?.dropped.push({ id: event.id, table: event.table });
+        }
+
         this.logs.push({
             level: "warn",
             message: `dropStalePatches: discarded a stale patch on "${event.table}" row ${event.id} (fields: ${event.fields.join(", ")}) — those fields changed after the caller's baseline`,
