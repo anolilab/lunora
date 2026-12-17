@@ -598,6 +598,24 @@ describe("remoteBindingsPlugin under lunora dev --remote-data", () => {
                 callConfig(remoteBindingsPlugin({}, sessionOptions(session(true), materializeStaging)), "serve");
             }).toThrow(/CLOUDFLARE_ENV selects "production", but the session's vars and remote bindings are on env\.staging/u);
         });
+
+        it("takes back its own export when a vite.config reload hands the next pass to a fresh plugin", () => {
+            expect.assertions(2);
+
+            const topLevel = (): ReturnType<NonNullable<PlanViteRemoteOptions["materialize"]>> => {
+                return { cleanup: (): void => {}, configPath: "/work/wrangler.remote.jsonc", remoteBindings: [], withheld: [] };
+            };
+
+            vi.stubEnv("CLOUDFLARE_ENV", "");
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+            callConfig(remoteBindingsPlugin({}, sessionOptions(session(true), materializeStaging)), "serve");
+
+            // The reloaded config no longer declares env.staging: the session falls back to the top level.
+            expect(() => {
+                callConfig(remoteBindingsPlugin({}, sessionOptions(session(true), topLevel)), "serve");
+            }).not.toThrow();
+            expect(process.env["CLOUDFLARE_ENV"]).toBeUndefined();
+        });
     });
 
     it("leaves the worker alone when another process runs the shards (the framework-worker sidecar)", () => {

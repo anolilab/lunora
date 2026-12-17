@@ -55,6 +55,12 @@ interface PlanViteRemoteOptions {
 
 const noopCleanup = (): void => {};
 
+/**
+ * The `CLOUDFLARE_ENV` this module exported, so a later `config` pass can tell it from the developer's own. Module
+ * state, not the plugin instance's: `process.env` outlives the instance, and a `vite.config` reload builds fresh ones.
+ */
+let exportedEnvironment: string | undefined;
+
 /** The `lunora dev --remote-data` session this dev server was started under, or `undefined`. Throws on an unreadable one. */
 const sessionOf = (options: PlanViteRemoteOptions): RemoteDataSessionFacts | undefined =>
     readRemoteDataSession(options.remoteDataSession ?? process.env[REMOTE_DATA_SESSION_ENV]);
@@ -275,8 +281,6 @@ const remoteBindingsPlugin = (
     let injected: string | undefined;
     /** The `--remote-data` session whose vars and mirror the last `config` pass wired into the worker. */
     let wired: RemoteDataSessionFacts | undefined;
-    /** The `CLOUDFLARE_ENV` THIS plugin exported, so a re-entrant `config` can tell it from the developer's own. */
-    let exported: string | undefined;
 
     const dispose = (): void => {
         plan.cleanup();
@@ -306,11 +310,11 @@ const remoteBindingsPlugin = (
                 delete supplied.configPath;
             }
 
-            if (exported !== undefined && process.env["CLOUDFLARE_ENV"] === exported) {
+            if (exportedEnvironment !== undefined && process.env["CLOUDFLARE_ENV"] === exportedEnvironment) {
                 delete process.env["CLOUDFLARE_ENV"];
             }
 
-            exported = undefined;
+            exportedEnvironment = undefined;
 
             admitSession(session, supplied);
 
@@ -356,7 +360,7 @@ const remoteBindingsPlugin = (
                 // Read as the Cloudflare plugin reads it: `process.env` first, then the mode's `.env*` files.
                 const ambient = loadEnv(env.mode, userConfig.root ?? process.cwd(), "CLOUDFLARE_")["CLOUDFLARE_ENV"];
 
-                exported = followSessionEnvironment(wired, plan, ambient);
+                exportedEnvironment = followSessionEnvironment(wired, plan, ambient);
             }
 
             if (injecting) {
