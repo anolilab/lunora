@@ -76,9 +76,15 @@ const resourceOf = (section: DevResourceSection, entry: unknown): unknown => {
 
 /**
  * Bring `current`'s D1 / KV / R2 sections in line with `source`'s, keeping every entry not in
- * `owned`. Pure: `text` is `current`'s file text, returned rewritten.
+ * `owned`. Pure: `text` is the file text `current` sits at `scope` of (`[]` for the top level), returned rewritten.
  */
-const mirrorResourceBindings = (text: string, current: ResourceShape, source: ResourceShape, owned: OwnedDevResources): MirrorResult => {
+const mirrorResourceBindings = (
+    text: string,
+    current: ResourceShape,
+    source: ResourceShape,
+    owned: OwnedDevResources,
+    scope: ReadonlyArray<string> = [],
+): MirrorResult => {
     const result: MirrorResult = { added: [], conflicts: [], owned: {}, text, updated: [] };
     // What stays whatever is mirrored: every section but the D1 / KV / R2 entries Lunora wrote.
     const kept: Record<string, unknown> = { ...current };
@@ -131,7 +137,7 @@ const mirrorResourceBindings = (text: string, current: ResourceShape, source: Re
             const next = [...handWritten, ...ours.map(([, entry]) => entry)];
 
             // An emptied list goes rather than lingering as `[]`.
-            result.text = applyModify(result.text, [section], next.length === 0 ? undefined : next);
+            result.text = applyModify(result.text, [...scope, section], next.length === 0 ? undefined : next);
         }
 
         result.added.push(...added);

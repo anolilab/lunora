@@ -867,16 +867,55 @@ describe("materializeDevWranglerConfig with the deployment config's resources", 
         result.cleanup();
     });
 
-    it("runs a copy that declares the environment itself as it is", () => {
-        expect.assertions(2);
+    it("refuses an entry of the copy's own environment block that names another resource than the environment's", () => {
+        expect.assertions(1);
 
         sidecar({ env: { staging: { d1_databases: [{ binding: "DB", database_id: "own-db" }] } } });
 
-        const result = materialize("staging");
-        const copied = readJsonc(readFileSync(result.configPath!, "utf8")) as { d1_databases?: unknown; env: { staging: { d1_databases: unknown[] } } };
+        expect(() => materialize("staging")).toThrow(/d1_databases\/DB by hand to another resource than env\.staging/u);
+    });
 
-        expect(copied.env.staging.d1_databases).toStrictEqual([{ binding: "DB", database_id: "own-db", remote: true }]);
+    it("refuses a KV entry of the copy's own environment block whose preview namespace differs from the environment's", () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({ env: { staging: { kv_namespaces: [{ binding: "CACHE", id: "kv-staging", preview_id: "kv-preview" }] } }, name: "app" }),
+            "utf8",
+        );
+        sidecar({ env: { staging: { kv_namespaces: [{ binding: "CACHE", id: "kv-staging", preview_id: "kv-local" }] } } });
+
+        expect(() => materialize("staging")).toThrow(/kv_namespaces\/CACHE by hand to another resource than env\.staging/u);
+    });
+
+    it("keeps a matching entry of the copy's own environment block and adds the environment's bindings it lacks there", () => {
+        expect.assertions(4);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({
+                env: {
+                    staging: {
+                        d1_databases: [{ binding: "DB", database_id: "staging-db", database_name: "app-staging" }],
+                        r2_buckets: [{ binding: "FILES", bucket_name: "files-staging" }],
+                    },
+                },
+                name: "app",
+            }),
+            "utf8",
+        );
+        sidecar({ env: { staging: { d1_databases: [{ binding: "DB", database_id: "staging-db", migrations_dir: "drizzle" }] } } });
+
+        const result = materialize("staging");
+        const copied = readJsonc(readFileSync(result.configPath!, "utf8")) as {
+            d1_databases?: unknown;
+            env: { staging: { d1_databases: unknown[]; r2_buckets: unknown[] } };
+        };
+
+        expect(copied.env.staging.d1_databases).toStrictEqual([{ binding: "DB", database_id: "staging-db", migrations_dir: "drizzle", remote: true }]);
+        expect(copied.env.staging.r2_buckets).toStrictEqual([{ binding: "FILES", bucket_name: "files-staging", remote: true }]);
         expect(copied.d1_databases).toBeUndefined();
+        expect(result.environment).toBe("staging");
 
         result.cleanup();
     });

@@ -299,15 +299,16 @@ const selectEnvironment = (
 };
 
 /**
- * The copy's `text` and parse with its D1 / KV / R2 sections taken from the selected scope of the deployment config at
- * `path`, or `undefined` when they already match. Refuses a hand-written entry that names another resource than the
- * deployment's binding of that name: remoted, it would reach a resource the deployed worker does not use.
+ * The copy's `text` and the parse of its `scope` with the D1 / KV / R2 sections taken from the selected scope of the
+ * deployment config at `path`, or `undefined` when they already match. Refuses a hand-written entry that names another
+ * resource than the deployment's binding of that name: remoted, it would reach a resource the deployed worker does not use.
  */
 const deploymentResources = (
     path: string,
     options: Pick<MaterializeDevOptions, "environment" | "projectRoot">,
     text: string,
     parsed: RemoteWranglerShape,
+    scope: ReadonlyArray<string>,
 ): { parsed: RemoteWranglerShape; text: string } | undefined => {
     const source = existsSync(path)
         ? readWranglerJsonc<RemoteWranglerShape & { env?: Record<string, RemoteWranglerShape | null | undefined> }>(path).parsed
@@ -318,7 +319,9 @@ const deploymentResources = (
     }
 
     const selected = selectEnvironment(source, options.environment);
-    const merged = mirrorResourceBindings(text, parsed, selected.parsed, readOwnedDevResources(readManifest(options.projectRoot)));
+    // The recorded ownership covers the copy's top level only; every entry of an env block of it is hand-written.
+    const owned = scope.length === 0 ? readOwnedDevResources(readManifest(options.projectRoot)) : {};
+    const merged = mirrorResourceBindings(text, parsed, selected.parsed, owned, scope);
 
     if (merged.conflicts.length > 0) {
         throw new Error(
@@ -326,7 +329,13 @@ const deploymentResources = (
         );
     }
 
-    return merged.text === text ? undefined : { parsed: parseJsonc(merged.text, [], { allowTrailingComma: true }) as RemoteWranglerShape, text: merged.text };
+    if (merged.text === text) {
+        return undefined;
+    }
+
+    const root = parseJsonc(merged.text, [], { allowTrailingComma: true }) as RemoteWranglerShape & { env?: Record<string, RemoteWranglerShape> };
+
+    return { parsed: selectEnvironment(root, scope.length === 0 ? undefined : options.environment).parsed, text: merged.text };
 };
 
 /**
@@ -371,9 +380,8 @@ const materializeDevWranglerConfig = (options: MaterializeDevOptions): Materiali
     }
 
     const { environment, parsed, scope } = selectEnvironment(root, options.environment);
-    // A config's own env block is hand-written, so the session runs it as it is.
-    const resources =
-        options.resourcesFrom === undefined || environment !== undefined ? undefined : deploymentResources(options.resourcesFrom, options, text, parsed);
+    // An env block of the copy is checked too: remoted as written, a mismatched entry would read another deployment's data.
+    const resources = options.resourcesFrom === undefined ? undefined : deploymentResources(options.resourcesFrom, options, text, parsed, scope);
 
     // A Lunora-owned service binding (plan 457) runs locally beside the app in the
     // same dev session, so remoting it would call the deployed Worker instead.
