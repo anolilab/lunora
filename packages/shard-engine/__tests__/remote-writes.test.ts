@@ -540,7 +540,7 @@ describe("recordRemoteWrites", () => {
     });
 
     it("finds a trigger-inserted id in the result or a write, and ignores the rows the set ships", () => {
-        expect.assertions(4);
+        expect.assertions(6);
 
         const capture = {
             dropped: [],
@@ -561,6 +561,14 @@ describe("recordRemoteWrites", () => {
             table: "audit",
         });
         expect(triggerInsertedIdIn({ ...capture, inserted: new Map() }, "t1")).toBeUndefined();
+        // A predicate or a stored reference names the local id just as a by-id target does.
+        expect(
+            triggerInsertedIdIn({ ...capture, writes: [...capture.writes, { op: "deleteWhere", table: "audit", where: { _id: "t1" } }] }, "ok"),
+        ).toStrictEqual({ id: "t1", table: "audit" });
+        expect(triggerInsertedIdIn({ ...capture, writes: [{ doc: { auditIds: ["t1"] }, id: "p1", op: "insert", table: "posts" }] }, "ok")).toStrictEqual({
+            id: "t1",
+            table: "audit",
+        });
     });
 
     it("refuses a write that starts while another is in flight, as the set replays them in the order they finished", async () => {
