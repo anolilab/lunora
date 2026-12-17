@@ -12111,18 +12111,27 @@ abstract class ShardDO {
      * retry a write that stands.
      */
     private async pullRemoteCommit(link: RemoteDataLink, cursor: number, writes: number): Promise<void> {
-        // The dev terminal's record of the commit is the session proxy's log line, which every write passes through.
-        if ((await this.followRemoteData(link, cursor)) === undefined) {
-            return;
+        // Before the pull, which clears it once the mirror holds the commit: a pull that throws must leave it standing.
+        this.remoteDataCommitFloor = Math.max(this.remoteDataCommitFloor ?? 0, cursor);
+
+        let unavailable: Error | undefined;
+
+        try {
+            // The dev terminal's record of the commit is the session proxy's log line, which every write passes through.
+            unavailable = await this.followRemoteData(link, cursor);
+        } catch (error) {
+            unavailable = error instanceof Error ? error : remoteDataUnavailableError(link);
         }
 
-        this.remoteDataCommitFloor = Math.max(this.remoteDataCommitFloor ?? 0, cursor);
+        if (unavailable === undefined) {
+            return;
+        }
 
         this.recordShapeError(
             "remote-data.write",
             new LunoraError(
                 "REMOTE_DATA_UNAVAILABLE",
-                `committed ${String(writes)} write(s) to ${link.environment} at changelog seq ${String(cursor)}, but the local copy could not pull them yet: ${remoteDataUnavailableError(link).message}`,
+                `committed ${String(writes)} write(s) to ${link.environment} at changelog seq ${String(cursor)}, but the local copy could not pull them yet: ${unavailable.message}`,
             ),
         );
     }

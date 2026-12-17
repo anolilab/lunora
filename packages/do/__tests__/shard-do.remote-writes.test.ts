@@ -1181,6 +1181,41 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         await expect(read.json()).resolves.toStrictEqual({ result: ["a", "n1"] });
     });
 
+    it("answers a commit as committed when the pull after it throws, and holds reads until one reaches it", async () => {
+        expect.assertions(3);
+
+        const shard = mirror();
+        const { replica } = (shard as unknown as { remoteData: { replica: { ensureFresh: (minSeq?: number) => Promise<string> } } }).remoteData;
+        const ensureFresh = replica.ensureFresh.bind(replica);
+
+        // Settles the mirror first, so the read below would sit inside the staleness window.
+        await shard.fetch(rpc("messages:list"));
+
+        // The commit lands; the pull that follows it throws (a SQLite error reading the replica's state, say).
+        onCommit = () => {
+            replica.ensureFresh = async () => {
+                throw new Error("SQLITE_BUSY");
+            };
+        };
+
+        const committed = await shard.fetch(rpc("messages:send"));
+
+        expect(committed.status).toBe(200);
+
+        replica.ensureFresh = ensureFresh;
+        pullsFail = true;
+
+        const refused = await shard.fetch(rpc("messages:list"));
+
+        await expect(errorOf(refused)).resolves.toMatchObject({ code: "REMOTE_DATA_UNAVAILABLE" });
+
+        pullsFail = false;
+
+        const read = await shard.fetch(rpc("messages:list"));
+
+        await expect(read.json()).resolves.toStrictEqual({ result: ["a", "n1"] });
+    });
+
     it("refuses an action's direct write even while a mutation's capture is open", async () => {
         expect.assertions(3);
 
