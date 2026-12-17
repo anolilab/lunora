@@ -582,7 +582,7 @@ at (`staging @41`); the same `dataSource` field rides the request event
 reads. Before anything starts, `lunora dev` asks you to type the environment's name;
 without a terminal (CI, an agent, `--background` started from a script) it refuses
 unless you pass `--yes`. The banner then reads `Data: LIVE from staging (…), writes
-ENABLED`.
+enabled`, and Studio's banner reads "LIVE from staging, writes enabled".
 
 A mutation runs locally against the copy, inside a transaction that is always
 rolled back, while `ctx.db` records the writes it makes (`insert`, `patch`,

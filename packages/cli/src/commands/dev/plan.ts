@@ -404,7 +404,7 @@ const remoteDataChildEnv = (session: RemoteDataSession | undefined, runsWorker: 
     const facts = {
         environment: session.environment,
         origin: session.origin,
-        writable: false,
+        writable: session.writes,
         ...(runsWorker ? { worker: { ackUrl: session.ackUrl, persistDirectory: session.persistDirectory, vars: session.vars } } : {}),
     };
 
@@ -425,7 +425,7 @@ const remoteDataPlan = (
 
     return {
         ...(flavor === "vite" ? { awaitRemoteDataAck: session.waitForAck } : {}),
-        remoteData: { environment: session.environment, origin: session.origin, writable: false },
+        remoteData: { environment: session.environment, origin: session.origin, writable: session.writes },
     };
 };
 

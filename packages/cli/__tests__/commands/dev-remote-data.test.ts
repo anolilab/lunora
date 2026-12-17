@@ -622,6 +622,31 @@ describe("lunora dev --remote-data", () => {
             expect(planned("framework-worker").awaitRemoteDataAck).toBeUndefined();
         });
 
+        it.each(["framework-worker", "vite", "wrangler"] as const)(
+            "marks a %s session started with --allow-remote-writes writable for the banners",
+            (flavor) => {
+                expect.assertions(2);
+
+                const plan = planDevCommand({
+                    cwd,
+                    flavor,
+                    logger: capture().logger,
+                    materializeDev: () => {
+                        return { cleanup: () => {}, configPath: join(cwd, "wrangler.tmp.jsonc"), remoteBindings: [], withheld: [] };
+                    },
+                    remoteDataSession: fakeSession(undefined, true, true),
+                });
+                // The wrangler flavor's studio is the CLI's own server, which reads `plan.remoteData`; the Vite
+                // flavors' studio runs in the dev server and reads the session facts from its env.
+                const handed = plan.wrangler.env?.[REMOTE_DATA_SESSION_ENV];
+
+                expect(plan.remoteData?.writable).toBe(true);
+                expect(handed === undefined ? undefined : (JSON.parse(handed) as { writable: boolean }).writable).toBe(
+                    flavor === "wrangler" ? undefined : true,
+                );
+            },
+        );
+
         it("stops a Vite session whose dev server never confirms it wired the worker", async () => {
             expect.assertions(3);
 
@@ -976,6 +1001,34 @@ describe("lunora dev --remote-data", () => {
             });
 
             expect(startStudio).toHaveBeenCalledWith(expect.objectContaining({ remoteData: { environment: "staging", writable: false } }));
+        });
+
+        it("tells the studio server a session started with --allow-remote-writes is writable", async () => {
+            expect.assertions(1);
+
+            const startStudio = vi.fn<NonNullable<Parameters<typeof runDevCommand>[0]["startStudio"]>>(async () => {
+                return { close: async () => {}, url: "http://127.0.0.1:5174" };
+            });
+
+            await runDevCommand({
+                codegen: false,
+                cwd,
+                findFreePort: async () => 8787,
+                flavor: "wrangler",
+                logger: capture().logger,
+                materializeDev: () => {
+                    return { cleanup: () => {}, configPath: join(cwd, "wrangler.dev-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                },
+                remoteData: "staging",
+                remoteDataWrites: true,
+                startRemoteData: async (options) => fakeSession(undefined, true, options.writes === true),
+                startStudio,
+                startWorker: () => {
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            expect(startStudio).toHaveBeenCalledWith(expect.objectContaining({ remoteData: { environment: "staging", writable: true } }));
         });
 
         it("starts a Vite project's background session through the daemon, which keeps the proxy alive", async () => {

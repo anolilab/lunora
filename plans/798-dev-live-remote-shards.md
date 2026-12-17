@@ -143,9 +143,8 @@ Visibility:
   the row `<env> @<seq>` (decision 5);
 - Studio shows a fixed "LIVE from <env>, read-only" banner (decision 8). The dev host passes
   `{environment, writable}` as `window.__LUNORA_REMOTE_DATA__` (CLI studio server and the Vite `/__lunora`
-  route alike); `writable: true` renders "LIVE from <env>, writes enabled". `writable` is hard-coded `false` in
-  `packages/cli/src/commands/dev/plan.ts` (`remoteDataChildEnv` and the wrangler plan's `remoteData`) until
-  phase 2 sets it.
+  route alike); `writable: true` renders "LIVE from <env>, writes enabled". `plan.ts` sets `writable` from
+  the session's `writes` (`--allow-remote-writes`, §7.5) for every flavor.
 
 ### 2.6 Flavors
 
