@@ -233,6 +233,7 @@ interface DevCommandOptions {
     remote?: boolean;
     remoteData?: string;
     remoteDataSession?: RemoteDataSession;
+    remoteDataWrites?: boolean;
     remoteFromDefault?: boolean;
     startCelldSession?: typeof startCelldDevSession;
     startCodegen?: typeof startCodegenWatch;
@@ -1551,6 +1552,7 @@ interface RemoteDataSession {
     persistDirectory: string;
     vars: Record<string, string>;
     waitForAck: (deadlineMs: number) => Promise<boolean>;
+    writes: boolean;
 }
 ```
 
@@ -1562,6 +1564,7 @@ interface RemoteDataSessionOptions {
     environment: string;
     fetchImpl?: typeof fetch;
     logger: Logger;
+    writes?: boolean;
 }
 ```
 
