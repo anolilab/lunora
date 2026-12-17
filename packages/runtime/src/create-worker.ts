@@ -54,7 +54,7 @@ import { CLAIMS_FINGERPRINT_PATH, SOCKET_REAUTH_PATH } from "../../../shared/soc
 import { buildSystemDispatchHeaders, readForwardedDispatchIdentity } from "../../../shared/system-dispatch-headers";
 import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
 import { mintWsAdminToken, verifyWsAdminToken } from "../../../shared/ws-admin-token";
-import { createAdminRevocations } from "./admin-revocations";
+import { createAdminRevocations, earlierExpiry } from "./admin-revocations";
 import { buildAdminTokenRoutes } from "./admin-token-routes";
 import { createAdminTokenVerifier } from "./admin-token-verifier";
 import type { AiChatRpcDeps } from "./ai-chat-rpc";
@@ -3612,20 +3612,23 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                     return { live: false, nameKnown: answer.known !== false };
                 }
 
-                // Either store saying "revoked" wins, so a restored row cannot revive a token.
+                // Either store saying "revoked" wins, and the earlier expiry, so a restored row cannot revive a token.
                 // Without the outside store, or its answer, a named token fails closed.
                 if (adminRevocations === undefined || typeof answer.createdAt !== "number") {
                     throw new LunoraError("the admin revocation store is not available", { code: "ADMIN_TOKEN_NOT_CONFIGURED", status: 400 });
                 }
 
-                if (await adminRevocations.isRevoked(name, answer.createdAt)) {
+                const recorded = await adminRevocations.lookup(name, answer.createdAt);
+                const expiresAt = earlierExpiry(typeof answer.expiresAt === "number" ? answer.expiresAt : undefined, recorded.expiresAt);
+
+                if (recorded.revoked || (expiresAt !== undefined && expiresAt <= Date.now())) {
                     return { live: false, nameKnown: true };
                 }
 
                 // Scopes are read from the store's answer and kept only if recognised, so an unknown one grants nothing.
                 const scopes = Array.isArray(answer.scopes) ? answer.scopes.filter(isAdminTokenScope) : [];
 
-                return typeof answer.expiresAt === "number" ? { expiresAt: answer.expiresAt, live: true, scopes } : { live: true, scopes };
+                return expiresAt === undefined ? { live: true, scopes } : { expiresAt, live: true, scopes };
             } catch (error) {
                 // An unreachable store refuses rather than 500s (the root token still
                 // works), uncached so the token recovers with the store. Logged, or an

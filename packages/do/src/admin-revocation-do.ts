@@ -16,8 +16,12 @@
  * `fetch`, which answers only the root `LUNORA_ADMIN_TOKEN`, compared in
  * constant time. A DO without that token refuses everything.
  *
- * Routes: `POST /revoke` with `{ name, createdAt }`; `GET /revoked?name=&createdAt=` answering
- * `{ revoked }` for that one issuance; `GET /latest?name=` answering `{ latest }`, the highest
+ * A rotation ends a token later instead of now. That cutoff is recorded here too, because the restore
+ * that brings a row back also brings back the expiry it had before the rotation.
+ *
+ * Routes: `POST /revoke` with `{ name, createdAt }`; `POST /expire` with `{ name, createdAt, expiresAt }`,
+ * answering the `{ expiresAt }` now in force; `GET /revoked?name=&createdAt=` answering `{ revoked, expiresAt? }`
+ * for that one issuance; `GET /latest?name=` answering `{ latest }`, the highest
  * `createdAt` revoked for the name or `null`. Every read is a direct `get` of an exact key and the
  * latest is kept in a key of its own, so no answer depends on a storage listing being complete, however
  * many revocations a name has accumulated.
@@ -28,6 +32,8 @@ import { jsonResponse } from "../../../shared/json-response";
 import { readBodyTextCapped } from "../../../shared/read-body-text-capped";
 
 const ENTRY_PREFIX = "r:";
+
+const EXPIRY_PREFIX = "e:";
 
 const LATEST_PREFIX = "m:";
 
@@ -50,10 +56,28 @@ interface AdminRevocationDOState {
 
 const entryKey = (name: string, createdAt: number): string => `${ENTRY_PREFIX}${name}${KEY_SEPARATOR}${String(createdAt)}`;
 
+/** The key holding when a rotation ends one issuance. */
+const expiryKey = (name: string, createdAt: number): string => `${EXPIRY_PREFIX}${name}${KEY_SEPARATOR}${String(createdAt)}`;
+
 /** The key holding the highest `createdAt` revoked for a name. */
 const latestKey = (name: string): string => `${LATEST_PREFIX}${name}`;
 
 const refusal = (code: string, message: string, status: number): Response => jsonResponse({ error: { code, message } }, status);
+
+const isTokenName = (value: unknown): value is string => typeof value === "string" && NAME_RE.test(value);
+
+const isEpochMs = (value: unknown): value is number => Number.isSafeInteger(value);
+
+/** The request's JSON body, or an empty one when it is missing, too large or malformed, which the caller's validation refuses. */
+const readBody = async (request: Request): Promise<{ createdAt?: unknown; expiresAt?: unknown; name?: unknown }> => {
+    const raw = await readBodyTextCapped(request, MAX_REQUEST_BYTES);
+
+    try {
+        return raw === null ? {} : ((JSON.parse(raw) as null | Record<string, unknown>) ?? {});
+    } catch {
+        return {};
+    }
+};
 
 class AdminRevocationDO {
     private readonly env: unknown;
@@ -79,6 +103,10 @@ class AdminRevocationDO {
             return this.revoke(request);
         }
 
+        if (request.method === "POST" && url.pathname === "/expire") {
+            return this.expire(request);
+        }
+
         if (request.method === "GET" && url.pathname === "/revoked") {
             return this.isRevoked(url.searchParams.get("name"), url.searchParams.get("createdAt"));
         }
@@ -90,6 +118,22 @@ class AdminRevocationDO {
         return refusal("NOT_FOUND", `unknown admin-revocation route ${request.method} ${url.pathname}`, 404);
     }
 
+    private async expire(request: Request): Promise<Response> {
+        const { createdAt, expiresAt, name } = await readBody(request);
+
+        if (!isTokenName(name) || !isEpochMs(createdAt) || !isEpochMs(expiresAt)) {
+            return refusal("BAD_REQUEST", "expected { name: <admin token name>, createdAt: <epoch ms>, expiresAt: <epoch ms> }", 400);
+        }
+
+        const key = expiryKey(name, createdAt);
+        // Only ever closer: a second rotation with a longer grace period must not extend the token.
+        const next = Math.min(expiresAt, (await this.state.storage.get<number>(key)) ?? expiresAt);
+
+        await this.state.storage.put({ [key]: next });
+
+        return jsonResponse({ expiresAt: next }, 200);
+    }
+
     private async isRevoked(name: null | string, createdAt: null | string): Promise<Response> {
         const at = createdAt === null ? Number.NaN : Number(createdAt);
 
@@ -97,7 +141,9 @@ class AdminRevocationDO {
             return refusal("BAD_REQUEST", "expected ?name=<admin token name>&createdAt=<epoch ms>", 400);
         }
 
-        return jsonResponse({ revoked: (await this.state.storage.get(entryKey(name, at))) !== undefined }, 200);
+        const [entry, expiresAt] = await Promise.all([this.state.storage.get(entryKey(name, at)), this.state.storage.get<number>(expiryKey(name, at))]);
+
+        return jsonResponse({ revoked: entry !== undefined, ...(expiresAt === undefined ? {} : { expiresAt }) }, 200);
     }
 
     private async latest(name: null | string): Promise<Response> {
@@ -112,18 +158,9 @@ class AdminRevocationDO {
     }
 
     private async revoke(request: Request): Promise<Response> {
-        const raw = await readBodyTextCapped(request, MAX_REQUEST_BYTES);
-        let body: { createdAt?: unknown; name?: unknown } = {};
+        const { createdAt, name } = await readBody(request);
 
-        try {
-            body = raw === null ? {} : (JSON.parse(raw) as typeof body);
-        } catch {
-            // Falls through to the validation below.
-        }
-
-        const { createdAt, name } = body;
-
-        if (typeof name !== "string" || !NAME_RE.test(name) || typeof createdAt !== "number" || !Number.isSafeInteger(createdAt)) {
+        if (!isTokenName(name) || !isEpochMs(createdAt)) {
             return refusal("BAD_REQUEST", "expected { name: <admin token name>, createdAt: <epoch ms> }", 400);
         }
 

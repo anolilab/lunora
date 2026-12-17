@@ -316,7 +316,7 @@ import them from
 | Export                                                             | Purpose                                                                                                                                      |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mergeDurableObjects(...)`, `MERGED_ROLES`                         | Combines the framework roles listed in `MERGED_ROLES` (`adminRevocations`, `scheduler`, `shardRegistry`) into one Durable Object class.      |
-| `AdminRevocationDO`, `ADMIN_REVOCATION_DO_NAME`                    | Durable Object that records revoked admin tokens outside shard storage, so a point-in-time restore cannot bring a revoked token back.        |
+| `AdminRevocationDO`, `ADMIN_REVOCATION_DO_NAME`                    | Durable Object that records revoked and rotated admin tokens outside shard storage, so a point-in-time restore cannot bring one back.        |
 | `ShardRegistryDO`, `hostedShardRegistry`, `SHARD_REGISTRY_DO_NAME` | Durable Object that holds the live set of shard keys per sharded table. The query coordinator reads it to fan out cross-shard reads.         |
 | `createStableIdFactory(mutationId, scope)`                         | Returns the `ctx.newId()` generator. A replay of the same mutation issues the same ids, so a retried insert does not create a duplicate row. |
 | `createStableRandomFactory(mutationId, scope)`                     | Returns the `ctx.random` generator, replay-stable under the same rules as `createStableIdFactory`.                                           |

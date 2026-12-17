@@ -177,6 +177,7 @@ const isSameOrigin = (request: Request, upgrade: boolean): boolean => {
     const sentOrigin = request.headers.get("origin");
 
     // Every browser sends Origin on a WebSocket handshake, and CORS does not cover one, so it must match.
+    // Do not ask for Sec-Fetch-Site here as well: Chrome and Edge leave it out of a handshake.
     if (upgrade) {
         return sentOrigin === origin;
     }

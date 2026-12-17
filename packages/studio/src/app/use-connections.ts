@@ -1,8 +1,9 @@
 import { LunoraError } from "@lunora/errors";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { Connection, StudioConnection } from "../lib/connections";
 import {
+    clearAbandonedKeys,
     forgetConnection,
     hostUrl,
     loadChoice,
@@ -99,6 +100,8 @@ const useConnections = (options: UseConnectionsOptions): ConnectionControls => {
     });
     // A studio moved to another path takes that path's choice, not the one made at the old path.
     const { choice } = chosen.basePath === basePath ? chosen : { choice: loadChoice(basePath) };
+
+    useEffect(clearAbandonedKeys, []);
 
     const hosts = hostConnections(options);
     const list = [...hosts, ...own];
