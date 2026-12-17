@@ -604,6 +604,7 @@ interface CtxDbOptions {
         fields: string[];
         id: string;
         table: string;
+        triggered?: true;
     }) => void;
     onWrite?: WriteHook;
     relationExistsPushDown?: "always" | "auto" | "never";
@@ -5648,6 +5649,12 @@ const remoteDataVerdict: (functionPath: string, kind: "action" | "mutation" | "q
 
 ```ts
 const remoteWriteConflictError: (conflict: RemoteWriteConflict, cursor: number) => LunoraError;
+```
+
+### `remoteWriteRefusals` (const)
+
+```ts
+const remoteWriteRefusals: (ctx: object) => Record<string, RefusedCalls>;
 ```
 
 ### `remoteWriteRefusedError` (const)

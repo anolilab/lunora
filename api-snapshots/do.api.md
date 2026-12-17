@@ -495,6 +495,7 @@ abstract class ShardDO {
         fields: string[];
         id: string;
         table: string;
+        triggered?: true;
     }): void;
     protected recordRemoteWriteDelta(delta: MutationDelta): void;
     protected getCurrentTraceparent(): string | undefined;
