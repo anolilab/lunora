@@ -101,13 +101,6 @@ const keyMatches = (header: string | undefined, key: string): boolean => {
     return given.length === expected.length && timingSafeEqual(given, expected);
 };
 
-/**
- * The directory a session's mirror persists in: per environment and per `lunora dev` process, under the gitignored
- * `.lunora/`. Per process, because a second launch that loses the race for the checkout has already started its
- * session by then, and a shared directory would be deleted under the winner's running worker. It is deleted
- * recursively, so the environment's name must stay one child of `remote-data/`: a leading dot is replaced too, or an
- * environment linked as `..` would name `.lunora` itself.
- */
 const UNSAFE_DIRECTORY_CHARACTER = /[^\w.-]/gu;
 const LEADING_DOT = /^\./u;
 const PROCESS_DIRECTORY = /^\d+$/u;
@@ -115,6 +108,13 @@ const PROCESS_DIRECTORY = /^\d+$/u;
 const remoteDataEnvironmentDirectory = (cwd: string, environment: string): string =>
     join(cwd, ".lunora", "remote-data", environment.replaceAll(UNSAFE_DIRECTORY_CHARACTER, "_").replace(LEADING_DOT, "_"));
 
+/**
+ * The directory a session's mirror persists in: per environment and per `lunora dev` process, under the gitignored
+ * `.lunora/`. Per process, because a second launch that loses the race for the checkout has already started its
+ * session by then, and a shared directory would be deleted under the winner's running worker. It is deleted
+ * recursively, so the environment's name must stay one child of `remote-data/`: a leading dot is replaced too, or an
+ * environment linked as `..` would name `.lunora` itself.
+ */
 const remoteDataPersistDirectory = (cwd: string, environment: string, pid: number = process.pid): string =>
     join(remoteDataEnvironmentDirectory(cwd, environment), String(pid));
 
