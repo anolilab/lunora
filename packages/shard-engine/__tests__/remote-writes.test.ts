@@ -571,6 +571,20 @@ describe("recordRemoteWrites", () => {
         });
     });
 
+    it("finds a trigger-inserted id among a Set's members and a Map's keys and values", () => {
+        expect.assertions(4);
+
+        const capture = { dropped: [], inserted: new Map([["audit", new Map([["t1", {}]])]]), writes: [] as RemoteWrite[] };
+        const cyclic = new Map<unknown, unknown>([["self", undefined]]);
+
+        cyclic.set("self", cyclic);
+
+        expect(triggerInsertedIdIn(capture, new Set(["t1"]))).toStrictEqual({ id: "t1", table: "audit" });
+        expect(triggerInsertedIdIn(capture, new Map([["t1", true]]))).toStrictEqual({ id: "t1", table: "audit" });
+        expect(triggerInsertedIdIn(capture, new Map([["k", "t1"]]))).toStrictEqual({ id: "t1", table: "audit" });
+        expect(triggerInsertedIdIn(capture, cyclic)).toBeUndefined();
+    });
+
     it("refuses a write that starts while another is in flight, as the set replays them in the order they finished", async () => {
         expect.assertions(3);
 

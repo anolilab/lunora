@@ -607,7 +607,16 @@ const triggerInsertedIdIn = (capture: RemoteWriteCaptureLike, result: unknown): 
 
         seen.add(value);
 
-        for (const member of value instanceof Map ? value.values() : Object.values(value)) {
+        let members: Iterable<unknown> = Object.values(value);
+
+        // A Map's keys and a Set's members reach the caller as its values do: the wire codec carries both.
+        if (value instanceof Map) {
+            members = [...value.keys(), ...value.values()];
+        } else if (value instanceof Set) {
+            members = value.values();
+        }
+
+        for (const member of members) {
             const id = find(member);
 
             if (id !== undefined) {
