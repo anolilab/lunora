@@ -4709,7 +4709,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             // Vectors variant: pull the adapters + the Vectorize binding type.
             expect(output).toContain(
-                'import { createContextVectors, createVectorBackfillSync, createVectors, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors"',
+                'import { createContextVectors, createRowVectors, createVectorBackfillSync, createVectors, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors"',
             );
             expect(output).toContain("VectorizeIndexLike");
             expect(output).toContain("WriteHook");
@@ -4756,7 +4756,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             // A `root`-mode vectorized table has exactly one canonical copy — no
             // shard key to scope by — so the emit must stay byte-identical to
             // today: no `namespace`, no `ROOT_SHARD_NAME` import, no shard-key read.
-            expect(output).toContain("onWrite: createVectorSyncHook({ schema: schema as unknown as VectorSchemaLike, vectors }),");
+            expect(output).toContain("onWrite: createVectorSyncHook({ schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),");
             // The read side (`ctx.vectors`) must stay just as bare as the write side.
             expect(output).toContain("vectors = createContextVectors(lunora, { deferAfterCommit: (work) => this.deferAfterCommit(work) });");
             expect(output).not.toContain("namespace:");
@@ -4767,7 +4767,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
         });
 
         it("scopes the createVectorSyncHook auto-sync by the DO's shard key when the vectorized table is .shardBy()'d", () => {
-            expect.assertions(6);
+            expect.assertions(7);
 
             const schema: SchemaIR = {
                 tables: [
@@ -4796,7 +4796,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(output).toContain("ROOT_SHARD_NAME, ");
             expect(output).toContain("const vectorShardKey = this.currentShardKey();");
             expect(output).toContain(
-                "onWrite: createVectorSyncHook({ namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, schema: schema as unknown as VectorSchemaLike, vectors }),",
+                "onWrite: createVectorSyncHook({ namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),",
             );
             // The read side gets the same sentinel-mapped namespace default,
             // PLUS the set of index names it's actually valid for — the
@@ -4807,6 +4807,9 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             // any other listed index stays namespace-less, unaffected).
             expect(output).toContain(
                 'const vectors = createContextVectors(lunora, { deferAfterCommit: (work) => this.deferAfterCommit(work), namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, shardedIndexNames: ["by_body"] });',
+            );
+            expect(output).toContain(
+                'const rowVectors = createRowVectors(lunora, { namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, shardedIndexNames: ["by_body"] });',
             );
             expect(output).toContain("vectors,");
             expect(output).toContain("...(onWrite === undefined ? {} : { onWrite: (event) => this.deferAfterCommit(() => onWrite(event)) }),");
@@ -4844,7 +4847,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(output).toContain("ROOT_SHARD_NAME, ");
             expect(output).toContain("const vectorShardKey = this.currentShardKey();");
             expect(output).toContain(
-                "onWrite: createVectorSyncHook({ namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, schema: schema as unknown as VectorSchemaLike, vectors }),",
+                "onWrite: createVectorSyncHook({ namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),",
             );
             expect(output).toContain(
                 'const vectors = createContextVectors(lunora, { deferAfterCommit: (work) => this.deferAfterCommit(work), namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, shardedIndexNames: ["by_body"] });',
