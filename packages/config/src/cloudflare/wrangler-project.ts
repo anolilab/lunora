@@ -586,9 +586,8 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // exited 0 on a tree `lunora build` rejects.
     // `undefined` means the entry cannot be decided (no resolvable file, or one
     // that does not parse), and the export check then reports nothing.
-    // A named config (Vite's `configPath`) runs its own `main`: the composed `src/worker.ts` that `lunora deploy`
-    // passes wrangler overrides only the project's own config, and a conventional source file may be another worker's.
     const entryLocation = locateWorkerEntry(resolvedWrangler.main, options.projectRoot, wranglerPath, {
+        deployed: options.configPath === undefined,
         projectConfig: isProjectConfig(wranglerPath, options.projectRoot),
     });
     const workerEntry = readWorkerEntry(entryLocation, options.projectRoot, schemaDirectory);

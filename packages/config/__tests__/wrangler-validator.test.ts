@@ -1088,13 +1088,24 @@ describe("wrangler-validator", () => {
                 expect(validateWranglerProject({ configPath: custom, projectRoot: workdir }).report.errors).toStrictEqual([]);
             });
 
-            it("checks the project's own entry when configPath names the default config", () => {
+            it("checks the main of the default config when configPath names it, not the composed src/worker.ts", () => {
+                expect.assertions(1);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                writeMainEntry();
+                writeFileSync(join(workdir, "src", "worker.ts"), "export default { fetch() {} };\n", "utf8");
+                writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
+
+                expect(validateWranglerProject({ configPath: join(workdir, "wrangler.jsonc"), projectRoot: workdir }).report.errors).toStrictEqual([]);
+            });
+
+            it("checks the project's own entry when configPath names the default config and its main is build output", () => {
                 expect.assertions(2);
 
                 writeSchema(SCHEMA_WITH_GLOBAL);
                 mkdirSync(join(workdir, "src"), { recursive: true });
-                writeFileSync(join(workdir, "src", "worker.ts"), "export default { fetch() {} };\n", "utf8");
-                writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
+                writeFileSync(join(workdir, "src", "index.ts"), "export default { fetch() {} };\n", "utf8");
+                writeFileSync(join(workdir, "wrangler.jsonc"), JSON.stringify({ ...JSON.parse(VALID_WRANGLER), main: "dist/server/index.js" }), "utf8");
 
                 const { errors } = validateWranglerProject({ configPath: join(workdir, "wrangler.jsonc"), projectRoot: workdir }).report;
 
