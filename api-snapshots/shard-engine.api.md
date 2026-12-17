@@ -4103,6 +4103,12 @@ const appendCdcChange: (sql: SqlExec, ts: number, table: string, id: string, op:
 const appendStreamChunk: (sql: SqlExec, runKey: string, seq: number, dataJson: string) => void;
 ```
 
+### `applicationRowChanges` (const)
+
+```ts
+const applicationRowChanges: (sql: SqlExec) => number;
+```
+
 ### `applyCdcChanges` (const)
 
 ```ts
