@@ -1,3 +1,7 @@
+## @lunora/vite [1.0.0-alpha.441](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.440...@lunora/vite@1.0.0-alpha.441) (2026-12-17)
+
+- feat(studio): show remote-data sessions in Studio and run them under vite (#1928)
+
 ## @lunora/vite [1.0.0-alpha.440](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.439...@lunora/vite@1.0.0-alpha.440) (2026-12-16)
 
 - feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)

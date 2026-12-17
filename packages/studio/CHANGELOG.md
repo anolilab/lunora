@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.398](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.397...@lunora/studio@1.0.0-alpha.398) (2026-12-17)
+
+- feat(studio): show remote-data sessions in Studio and run them under vite (#1928)
+
 ## @lunora/studio [1.0.0-alpha.397](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.396...@lunora/studio@1.0.0-alpha.397) (2026-12-16)
 
 - feat(studio)!: switch between named deployments and host the Studio safely (#1921)

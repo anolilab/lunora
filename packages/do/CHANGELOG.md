@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.319](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.318...@lunora/do@1.0.0-alpha.319) (2026-12-17)
+
+- feat(studio): show remote-data sessions in Studio and run them under vite (#1928)
+
 ## @lunora/do [1.0.0-alpha.318](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.317...@lunora/do@1.0.0-alpha.318) (2026-12-17)
 
 - fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)
