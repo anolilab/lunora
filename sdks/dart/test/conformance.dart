@@ -196,7 +196,7 @@ Future<void> main() async {
   await run(caseOnlineOnlyLeavesNormalWritesQueued);
   await run(caseHydrateRestoresAheadOfThisSession);
   await run(caseIdentityChangeDiscardsQueuedWrites);
-  await run(caseTokenDigestMatchesTheReferenceClient);
+  await run(caseTokenWithoutIdentityIsRefused);
   await run(caseReconnectDuringAFlushIsNotLost);
   await run(caseCloseRejectsPendingWrites);
 

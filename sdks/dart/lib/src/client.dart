@@ -149,17 +149,16 @@ class LunoraClient {
   /// The bearer token sent on every RPC. Rotate it at any time; the next call
   /// picks it up, and queued writes a stale token was refused for replay.
   ///
-  /// With an [authSubject] set, set it again after the new token to say whose
-  /// token it is:
+  /// The subject is set first: a token is refused without one (a [StateError]),
+  /// and the subject is not cleared under a token. Set it before the token:
   ///
   /// ```dart
   /// client
-  ///   ..authToken = refreshed
-  ///   ..authSubject = userId; // the same id for a refresh, the new one for a switch
+  ///   ..authSubject = userId // the same id for a refresh, the new one for a switch
+  ///   ..authToken = refreshed;
   /// ```
   ///
-  /// Until it is, queued writes are held rather than sent under a subject the
-  /// new token may not belong to; setting it re-flushes them.
+  /// Setting a new identity or token re-flushes the queued writes.
   String? get authToken => transport.authToken;
 
   set authToken(String? value) => _changeIdentity(() => transport.authToken = value);
@@ -172,8 +171,8 @@ class LunoraClient {
 
   /// Apply a credential change, and retire the previous identity's session when
   /// it changed the identity FROM a set one — a sign-out, or another user
-  /// signing in. The identity is [identityFingerprint]: the subject when set,
-  /// else a digest of the token, so a token refresh with no subject is a change.
+  /// signing in. The identity is [identityFingerprint]: the subject, so a token
+  /// refresh for the same subject is not a change.
   ///
   /// Every resume cursor and epoch was that identity's position in the
   /// changelog, and every shape row was a row IT could see; resuming from them
@@ -189,18 +188,16 @@ class LunoraClient {
   /// when anything the replay gate reads changed — the token, the identity, or
   /// a subject re-set for a new token — every connected shard with writes queued
   /// flushes. In a microtask, so `authToken` and `authSubject` set one after the
-  /// other are judged together: the gate holds a write while a new token's
-  /// subject is unconfirmed, and never sends it as the previous user.
+  /// other are judged together, and a queued write is never sent as another user.
   void _changeIdentity(void Function() change) {
     final previous = transport.identityFingerprint();
     final previousToken = transport.authToken;
-    final wasAwaitingReconfirm = transport.subjectAwaitingReconfirm;
 
     change();
 
     final identityChanged = previous != transport.identityFingerprint();
 
-    if ((identityChanged || previousToken != transport.authToken || wasAwaitingReconfirm) && _queue.size > 0) {
+    if ((identityChanged || previousToken != transport.authToken) && _queue.size > 0) {
       scheduleMicrotask(_flushConnectedShards);
     }
 
