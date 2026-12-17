@@ -3012,9 +3012,11 @@ interface ManifestConfigShape extends WranglerConfigShape {
 
 ```ts
 interface MaterializeDevOptions {
+    environment?: string;
     hasCredentials?: () => boolean;
     projectRoot: string;
     remote: boolean;
+    vars?: Readonly<Record<string, string>>;
 }
 ```
 
@@ -3024,6 +3026,7 @@ interface MaterializeDevOptions {
 interface MaterializeDevResult {
     cleanup: () => void;
     configPath?: string;
+    environment?: string;
     reason?: string;
     remoteBindings: RemoteBindingPlan[];
     withheld: WithheldBinding[];
@@ -3217,6 +3220,7 @@ interface RemotePlan {
     cleanup: () => void;
     configPath?: string;
     enabled: boolean;
+    environment?: string;
     reason?: string;
     withheld: WithheldBinding[];
 }
@@ -4221,7 +4225,7 @@ const consumeStudioWrite: (path: string, now?: number) => boolean;
 ### `createStudioDocumentCache` (const)
 
 ```ts
-const createStudioDocumentCache: <T>(root: string, render: () => Promise<T>, logger?: WarnLogger) => (() => Promise<T>);
+const createStudioDocumentCache: <T>(root: string, render: () => Promise<T>, logger?: WarnLogger, environment?: string) => (() => Promise<T>);
 ```
 
 ### `createStudioMiddleware` (const)

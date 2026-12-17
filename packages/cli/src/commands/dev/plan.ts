@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { readDevServiceBindings } from "@lunora/codegen";
 import {
+    activeWranglerEnvironment,
     detectFramework,
     DEV_VARS_FILE,
     readDevVariablesRecord,
@@ -24,9 +25,11 @@ import { detectPackageManager, execArgsFor, runScriptCommand, toolchainExecArgs 
 import { findAvailablePort } from "../../util/free-port";
 import { hasIpv6Loopback } from "../../util/loopback";
 import type { SpawnDescriptor } from "../../util/spawn";
+import type { DevFlavor } from "./lifecycle";
 import { codegenRequested, detectDevFlavor, viteDevCommand, withViteChildEnv } from "./lifecycle";
 import { planNodeDevServer } from "./node-dev-server";
 import { planOwnDevServer } from "./own-dev-server";
+import { startRemoteDataSession } from "./remote-data";
 import type { DevCommandOptions, DevCommandPlan } from "./types";
 
 /**
@@ -62,16 +65,66 @@ const noopCleanup = (): void => {};
  * would otherwise stop `wrangler dev` from booting.
  */
 const resolveRemotePlan = (options: DevCommandOptions, cwd: string): { args: string[]; plan: RemotePlan } => {
+    const session = options.remoteDataSession;
+
     // `--local` starts wrangler with no remote proxy session, so the `ai` binding
     // can't take the session down and no temp config is needed.
-    if (!options.remote && options.local === true) {
+    if (!options.remote && options.local === true && session === undefined) {
         return { args: [], plan: { bindings: [], cleanup: noopCleanup, enabled: false, withheld: [] } };
     }
 
+    // `--remote-data` implies `--remote`: shard rows from the deployed shard beside `.global()` rows from a local D1
+    // would be a view of the data that exists nowhere.
+    const remote = options.remote === true || session !== undefined;
     const materialize = options.materializeDev ?? materializeDevWranglerConfig;
-    const plan = toRemotePlan(materialize({ projectRoot: cwd, remote: options.remote === true }), options.remote === true);
+    const plan = toRemotePlan(
+        materialize({ projectRoot: cwd, remote, ...(session === undefined ? {} : { environment: session.environment, vars: session.vars }) }),
+        remote,
+    );
+    // The environment's own bindings, not the top level's, which may be another deployment's resources.
+    const configArgs = [
+        ...(plan.configPath === undefined ? [] : ["--config", plan.configPath]),
+        ...(plan.environment === undefined ? [] : ["--env", plan.environment]),
+    ];
 
-    return { args: plan.configPath === undefined ? [] : ["--config", plan.configPath], plan };
+    if (session === undefined) {
+        return { args: configArgs, plan };
+    }
+
+    // The proxy vars reach the worker only through the temp config. Without one the shards would follow nothing and
+    // write locally, and a `postcodegen` hook that writes the config later runs after this plan, too late to carry them.
+    if (plan.configPath === undefined) {
+        plan.cleanup();
+
+        throw new Error(
+            `--remote-data ${session.environment} needs a wrangler config before \`lunora dev\` starts (${plan.reason ?? "no temp config was written"}); run \`lunora codegen\` first`,
+        );
+    }
+
+    // With no `--env`, wrangler takes the shell's CLOUDFLARE_ENV, and that environment's vars do not inherit the proxy
+    // vars written at the top level: the shards would read and write local rows with no sign of it.
+    const shellEnvironment = activeWranglerEnvironment();
+
+    if (plan.environment === undefined && shellEnvironment !== undefined && shellEnvironment !== session.environment) {
+        plan.cleanup();
+
+        throw new Error(
+            `--remote-data ${session.environment} runs the top level of the wrangler config, which declares no env.${session.environment}, but CLOUDFLARE_ENV=${shellEnvironment} would make wrangler run env.${shellEnvironment} instead; unset CLOUDFLARE_ENV`,
+        );
+    }
+
+    return {
+        // The mirror persists apart from `.wrangler/state`, so local dev data is neither read nor overwritten by it.
+        args: [...configArgs, "--persist-to", session.persistDirectory],
+        plan: {
+            ...plan,
+            cleanup: () => {
+                plan.cleanup();
+                // eslint-disable-next-line @typescript-eslint/no-floating-promises -- teardown is synchronous by contract; the proxy close and the mirror removal finish on their own
+                session.close();
+            },
+        },
+    };
 };
 
 /**
@@ -454,6 +507,9 @@ const planDevCommand = (options: DevCommandOptions): DevCommandPlan => {
         frameworkHint,
         ipv4LoopbackForced: loopbackArgs.length > 0,
         remote: { ...remote.plan, withheld: [...remote.plan.withheld, ...services.withheld] },
+        ...(options.remoteDataSession === undefined
+            ? {}
+            : { remoteData: { environment: options.remoteDataSession.environment, origin: options.remoteDataSession.origin } }),
         serviceConfigCleanup: services.cleanup,
         studioEnabled: options.studio !== false,
         studioPort: options.port ?? DEFAULT_STUDIO_PORT,
@@ -465,6 +521,53 @@ const planDevCommand = (options: DevCommandOptions): DevCommandPlan => {
 };
 
 /**
+ * Why this session cannot run `--remote-data`, or `undefined`. Phase 1 (plan 798) owns the worker's config and
+ * persistence only on the wrangler flavor; everywhere else the flag is refused by name rather than ignored, since a
+ * session that silently ran local would print data it did not read from the deployed environment.
+ */
+const remoteDataRefusal = (options: Pick<DevCommandOptions, "target" | "tunnel" | "worker">, flavor: DevFlavor): string | undefined => {
+    if (options.target !== undefined && (targetRunsOwnDevServer(options.target) || servesDevInProcess(options.target))) {
+        return `--remote-data needs a \`wrangler dev\` session, and --target ${options.target} runs its own dev server`;
+    }
+
+    if (flavor !== "wrangler") {
+        return `--remote-data runs only where \`lunora dev\` spawns \`wrangler dev\` itself; this project runs its worker inside ${flavor === "vite" ? "Vite" : "the framework's dev server"}`;
+    }
+
+    if (options.worker === false) {
+        return "--remote-data needs the worker this command spawns; drop --no-worker";
+    }
+
+    if (options.tunnel !== undefined) {
+        return "--remote-data cannot be combined with --tunnel: the tunnel would publish the deployed environment's rows";
+    }
+
+    return undefined;
+};
+
+/** Plan a `--remote-data` session: refuse what phase 1 cannot run, then start the proxy and plan around it. */
+const planRemoteDataDev = async (options: DevCommandOptions & { cwd: string }, environment: string): Promise<DevCommandPlan> => {
+    const flavor = options.flavor ?? detectDevFlavor(options.cwd);
+    const refusal = remoteDataRefusal(options, flavor);
+
+    if (refusal !== undefined) {
+        throw new Error(refusal);
+    }
+
+    const workerPort = await resolveWorkerPort(options, options.cwd);
+    const inspectorPort = resolveInspectorPort(options, options.cwd);
+    const session = await (options.startRemoteData ?? startRemoteDataSession)({ cwd: options.cwd, environment, logger: options.logger });
+
+    try {
+        return planDevCommand({ ...options, flavor, inspectorPort, remoteDataSession: session, workerPort });
+    } catch (error) {
+        await session.close();
+
+        throw error;
+    }
+};
+
+/**
  * Resolve the worker port (a free-port probe for the wrangler flavor, so the
  * origin stays deterministic without pinning a busy 8787) and build the dev
  * plan. Extracted from `runDevCommand` so its startup orchestration stays
@@ -472,6 +575,10 @@ const planDevCommand = (options: DevCommandOptions): DevCommandPlan => {
  */
 const buildDevPlan = async (options: DevCommandOptions): Promise<DevCommandPlan> => {
     const cwd = options.cwd ?? process.cwd();
+
+    if (options.remoteData !== undefined) {
+        return planRemoteDataDev({ ...options, cwd }, options.remoteData);
+    }
 
     // A host with its own dev server (celld) runs the standalone flavor
     // `resolveTargetFlavor` already picked, but none of the `wrangler dev`
@@ -502,4 +609,4 @@ const buildDevPlan = async (options: DevCommandOptions): Promise<DevCommandPlan>
     return planDevCommand({ ...options, cwd, flavor, inspectorPort, workerPort });
 };
 
-export { buildDevPlan, planDevCommand, resolveInspectorPort, resolveWorkerPort };
+export { buildDevPlan, planDevCommand, remoteDataRefusal, resolveInspectorPort, resolveWorkerPort };

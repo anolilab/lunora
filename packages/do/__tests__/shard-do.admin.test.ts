@@ -3767,12 +3767,16 @@ describe("shardDO admin filters over a bigint column", () => {
 
 /** Mirrors the codegen subclass: overrides runShardApplyCdc with a real writer. */
 class ApplyShard extends ShardDO {
+    public readonly replayFlags: (true | undefined)[] = [];
+
     // eslint-disable-next-line class-methods-use-this -- override stub; admin RPCs never dispatch through it
     public override async handleRpc(): Promise<unknown> {
         throw new Error("handleRpc must not run for admin RPCs");
     }
 
     protected override async runShardApplyCdc(args: RunShardApplyCdcArgs): Promise<RunShardApplyCdcResult> {
+        this.replayFlags.push(args.replay);
+
         const writer = createShardContextDatabase({
             broadcast: (delta) => {
                 this.recordChangedTable(delta.table);
@@ -3813,7 +3817,7 @@ describe("shardDO admin applyCdc", () => {
     const rowCount = (): number => Number(database.raw(`SELECT COUNT(*) AS c FROM "users"`)[0]?.["c"] ?? 0);
 
     it("replays an insert + a delete through the writer", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const shard = new ApplyShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
@@ -3834,6 +3838,8 @@ describe("shardDO admin applyCdc", () => {
         expect(body.result.applied).toBe(2);
         // The seeded row was deleted and the replayed row inserted — net one row.
         expect(rowCount()).toBe(1);
+        // An admin apply is new to this app, so its writer keeps firing triggers.
+        expect(shard.replayFlags).toStrictEqual([undefined]);
     });
 
     it("rejects a malformed changes payload (400)", async () => {

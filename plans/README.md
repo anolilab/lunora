@@ -30,6 +30,7 @@ When a plan ships: delete its file and remove its row here in the same change.
 | [458](./458-cloud-celld-vps-target.md)                      | Lunora Cloud manages a customer VPS (`celld-vps` target)        | Control plane, hostd and install path landed on PR #85; live-box gates open                                                                                                |
 | [365](./365-cloud-spend-guardrails-and-anomaly-research.md) | Cloud spend guardrails, anomaly alerting, recursion protection  | W0–W8 shipped (code); live checks in §4b open                                                                                                                              |
 | [797](./797-dev-remote-durable-objects.md)                  | Local function code against deployed Durable Object data        | A (`lunora pull` snapshot) shipped; Studio indicator and live remote data need decisions (§9)                                                                              |
+| [798](./798-dev-live-remote-shards.md)                      | Live remote shard data for `lunora dev` (797 workstream C)      | Phase 1 (read-only follower, `--remote-data <env>`) on `feat/dev-remote-shards`; writes STOPPED on a row-version contract (§7–8)                                           |
 
 ## Open (TODO)
 

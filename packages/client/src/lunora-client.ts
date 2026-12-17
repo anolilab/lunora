@@ -3814,6 +3814,7 @@ class LunoraClient {
 
         return () => {
             this.shapeSubscriptions.delete(id);
+            this.cancelSubscriptionRetry(id);
             this.sendOrQueueUnsubscribe(state.shardKey, id, "shape_unsubscribe");
             this.releaseIdleShard(state.shardKey);
             this.emitSyncStatus();
@@ -7892,6 +7893,8 @@ class LunoraClient {
                 this.emitSyncStatus();
             }
 
+            // Armed before fanning, as for a query: a callback that unsubscribes the shape cancels it.
+            this.scheduleShapeRetry(shapeState, (message.error as { retryAfterMs?: unknown } | undefined)?.retryAfterMs);
             fanSubscriptionError(shapeState.errorCallbacks, buildSubscriptionError(message));
 
             return;
@@ -8106,6 +8109,38 @@ class LunoraClient {
             if (!this.closed && this.subscriptions.getById(state.id) === state && this.resnapshotSubscription(state)) {
                 // eslint-disable-next-line no-param-reassign -- the flag is the shared subscription's own state
                 state.awaitingSnapshot = true;
+            }
+        }, retryAfterMs);
+
+        this.pendingSubscriptionRetries.set(state.id, timer);
+    }
+
+    /**
+     * Re-send a refused `shape_subscribe` once after the server's retry hint. A refused shape is not registered on
+     * the server, so nothing there brings it back once the cause clears (a `--remote-data` follow that failed, say).
+     * Shares the query retries' timer map: shape ids are `shape_*`, so the two never collide, and close clears both.
+     */
+    private scheduleShapeRetry(state: ShapeSubscriptionState, retryAfterMs: unknown): void {
+        this.cancelSubscriptionRetry(state.id);
+
+        if (this.closed || typeof retryAfterMs !== "number" || !Number.isFinite(retryAfterMs) || retryAfterMs < 0) {
+            return;
+        }
+
+        const timer = setTimeout(() => {
+            this.pendingSubscriptionRetries.delete(state.id);
+
+            if (!this.closed && this.shapeSubscriptions.get(state.id) === state) {
+                // The refusal counted as an answer; the retry is a new subscribe, pending until the server answers it.
+                // eslint-disable-next-line no-param-reassign -- the flag is the shared shape subscription's own state
+                state.answered = false;
+                this.emitSyncStatus();
+
+                // A status listener runs synchronously and may have unsubscribed the shape; a close only stops the
+                // send, which needs an open socket.
+                if (this.shapeSubscriptions.get(state.id) === state) {
+                    this.sendShapeSubscribeIfOpen(state);
+                }
             }
         }, retryAfterMs);
 

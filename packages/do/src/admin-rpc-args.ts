@@ -101,6 +101,8 @@ interface RunShardImportArgs {
     onConflict?: ImportConflictMode;
     /** Replace mode: rows of these tables overwrite by `_id` (see `@lunora/shard-engine`'s `ImportShardArgs`). */
     replaceTables?: ReadonlyArray<string>;
+    /** A follower copying its source's rows: the writer skips app triggers (see `skipTriggers` in `@lunora/shard-engine`). */
+    replay?: true;
     rows: ReadonlyArray<ImportRow>;
     startLine?: number;
 }
@@ -1473,6 +1475,8 @@ interface RunShardCdcSyncArgs {
 /** Arguments accepted by the `__lunora_admin__:applyCdc` admin RPC. */
 interface RunShardApplyCdcArgs {
     changes: ReadonlyArray<CdcChange>;
+    /** A follower replaying its source's changelog: the writer skips app triggers (see `skipTriggers` in `@lunora/shard-engine`). */
+    replay?: true;
 }
 
 /** Result of an `applyCdc` replay batch. */

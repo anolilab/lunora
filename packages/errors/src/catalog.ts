@@ -596,6 +596,14 @@ const ERROR_CATALOG = {
     REPLICA_READ_ONLY: { status: 421, title: "Replica is read-only" },
 
     /**
+     * `lunora dev --remote-data <env>`: a write reached a shard that mirrors a deployed environment read-only. Not a
+     * routing verdict like `REPLICA_READ_ONLY`: there is no owner to retry against in the dev session.
+     */
+    REMOTE_DATA_READ_ONLY: { status: 403, title: "Remote data is read-only" },
+    /** `lunora dev --remote-data <env>`: the local shard could not bring its copy of the deployed shard up to date. */
+    REMOTE_DATA_UNAVAILABLE: { status: 503, title: "Remote data unavailable" },
+
+    /**
      * A search index is provisioned but still covers only part of its table, so
      * the read refuses rather than answering from the indexed prefix.
      *

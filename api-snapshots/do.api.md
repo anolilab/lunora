@@ -225,6 +225,7 @@ interface RoleNamespaceTarget {
 ```ts
 interface RunShardApplyCdcArgs {
     changes: ReadonlyArray<CdcChange>;
+    replay?: true;
 }
 ```
 
@@ -289,6 +290,7 @@ interface RunShardImportArgs {
     keepIds?: ReadonlySet<string>;
     onConflict?: ImportConflictMode;
     replaceTables?: ReadonlyArray<string>;
+    replay?: true;
     rows: ReadonlyArray<ImportRow>;
     startLine?: number;
 }
@@ -480,6 +482,7 @@ abstract class ShardDO {
     protected deferAfterCommit(work: () => Promise<void> | void): Promise<void>;
     protected runInTransaction<T>(handler: () => Promise<T> | T, options?: {
         independent: true;
+        replay?: true;
     }): Promise<T>;
     protected getInboundBookmark(): string | undefined;
     protected getCurrentUserId(): string | undefined;

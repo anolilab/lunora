@@ -25,21 +25,19 @@ import { join } from "@visulima/path";
 import { Project } from "ts-morph";
 
 import { exportEndTables } from "../../../../../shared/export-end";
-import { isLoopbackTarget, readDevVariablesToken, resolveAdminBearer } from "../../util/admin-token";
+import { isLoopbackTarget, readDevVariablesToken } from "../../util/admin-token";
 import { normalizeAdminBaseUrl, resolveAdminBaseUrl } from "../../util/admin-url";
 import { acquirePidLock } from "../../util/checkout-lock";
+import { resolveDeployedSource } from "../../util/deployed-source";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { CommandResult, OutputFormat } from "../../util/output-format";
 import { unrepairedTables, writePulledSnapshot } from "../../util/pulled-snapshot";
-import { resolveProductionWorkerUrl, resolveWorkerUrl } from "../../util/resolve-target";
 import guardCleanup from "../../util/termination-guard";
 import { runExportCommand } from "./export";
 import type { ImportCommandData } from "./import";
 import { runImportCommand } from "./import";
 import type { StreamingFetchLike } from "./shared";
-
-const PRODUCTION = "production";
 
 /**
  * better-auth's tables that hold credentials: password hashes (`account`), session and verification tokens, second
@@ -308,72 +306,16 @@ const readSnapshot = async (snapshot: string, tables: string): Promise<{ covered
     return { covered, withRows };
 };
 
-/** `URL` lowercases the host and drops a default port, as the request itself does, so two spellings of one worker match. */
-const canonicalUrl = (url: string): string => {
-    try {
-        return normalizeAdminBaseUrl(new URL(url).href);
-    } catch {
-        return normalizeAdminBaseUrl(url);
-    }
-};
-
-/** The production link's worker, when `url` is it, so a production URL cannot be pulled under another name. */
-const isLinkedProduction = (cwd: string, url: string): boolean => {
-    const production = resolveProductionWorkerUrl({ cwd, prod: true });
-
-    return production !== undefined && canonicalUrl(production) === canonicalUrl(url);
-};
-
-const resolveSource = (options: PullCommandOptions, from: string): CommandResult<PullCommandData> | Source => {
-    const { cwd, logger } = options;
-    const url =
-        from === PRODUCTION
-            ? resolveProductionWorkerUrl({ cwd, prod: true, url: options.url ?? undefined })
-            : resolveWorkerUrl({ cwd, env: from, url: options.url ?? undefined });
-
-    if (url === undefined) {
-        return fail(logger, EXIT_CODE.USAGE, `pull: no worker is linked for "${from}" — run \`lunora link --url <url> --env ${from}\`, or pass --url`);
-    }
-
-    // The URL is logged and kept in the pull record the dev banner prints, so it must not carry a credential; the
-    // admin paths are appended to it, so a query or fragment would not reach the worker as meant either.
-    if (URL.canParse(url)) {
-        const { hash, password, search, username } = new URL(url);
-
-        if (username !== "" || password !== "" || search !== "" || hash !== "") {
-            return fail(
-                logger,
-                EXIT_CODE.USAGE,
-                "pull: the source URL carries credentials, a query or a fragment; give its origin and pass the token with --token",
-            );
-        }
-    }
-
-    // Enforces https for the deployed host, so the bearer never crosses the network in cleartext.
-    const baseUrl = resolveAdminBaseUrl(url, logger);
-
-    if (baseUrl === undefined) {
-        return { code: EXIT_CODE.USAGE, error: `pull: unusable --url ${url}` };
-    }
-
-    // Checked on the URL the export is sent to, so no resolution step can turn it into a local listener.
-    if (isLoopbackTarget(baseUrl)) {
-        return fail(logger, EXIT_CODE.USAGE, `pull: ${url} is the local machine; --from names a deployed environment to copy from`);
-    }
-
-    if (from !== PRODUCTION && isLinkedProduction(cwd, url)) {
-        return fail(logger, EXIT_CODE.USAGE, `pull: ${url} is this project's production worker; name it with --from production`);
-    }
-
-    // A remote target skips the `.dev.vars` fallback, so a dev secret is never sent to the deployed worker.
-    const { token } = resolveAdminBearer({ cwd, token: options.token ?? undefined, url: baseUrl });
-
-    if (token === undefined) {
-        return fail(logger, EXIT_CODE.AUTH, `pull: reading ${from} needs its admin token — set LUNORA_ADMIN_TOKEN (or pass --token)`);
-    }
-
-    return { baseUrl, token };
-};
+const resolveSource = (options: PullCommandOptions, from: string): CommandResult<PullCommandData> | Source =>
+    resolveDeployedSource({
+        command: "pull",
+        cwd: options.cwd,
+        environment: from,
+        flag: "--from",
+        logger: options.logger,
+        token: options.token ?? undefined,
+        url: options.url ?? undefined,
+    });
 
 /** Read the deployed worker's export of `tables` into `snapshot`, refusing one that holds anything else. */
 const exportSnapshot = async (

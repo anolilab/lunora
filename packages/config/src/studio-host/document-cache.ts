@@ -16,13 +16,16 @@ import type { WarnLogger } from "./types";
  * (or `console.error` without one) once per render, since the requests that
  * shared it are answered with a bare `500`. Not `warnOnce`: Vite's drops a
  * message it has logged before, so a retry failing the same way would log nothing.
+ *
+ * `environment` is the wrangler environment the worker runs, when the host knows it; unset, the shell's
+ * `CLOUDFLARE_ENV` decides which dev-vars file is watched.
  */
-const createStudioDocumentCache = <T>(root: string, render: () => Promise<T>, logger?: WarnLogger): (() => Promise<T>) => {
+const createStudioDocumentCache = <T>(root: string, render: () => Promise<T>, logger?: WarnLogger, environment?: string): (() => Promise<T>) => {
     let document: Promise<T> | undefined;
     let documentStamp: string | undefined;
 
     return (): Promise<T> => {
-        const stamp = devVariablesStamp(root);
+        const stamp = devVariablesStamp(root, environment);
 
         if (document === undefined || stamp !== documentStamp) {
             // A renderer that throws before returning its promise still answers as a rejection.

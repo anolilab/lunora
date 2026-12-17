@@ -872,6 +872,14 @@ const ERROR_CATALOG: {
         readonly status: 421;
         readonly title: "Replica is read-only";
     };
+    readonly REMOTE_DATA_READ_ONLY: {
+        readonly status: 403;
+        readonly title: "Remote data is read-only";
+    };
+    readonly REMOTE_DATA_UNAVAILABLE: {
+        readonly status: 503;
+        readonly title: "Remote data unavailable";
+    };
     readonly SEARCH_INDEX_BUILDING: {
         readonly status: 503;
         readonly title: "Search index is still building";
