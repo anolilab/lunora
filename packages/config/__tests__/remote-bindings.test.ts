@@ -811,6 +811,29 @@ describe("materializeDevWranglerConfig with the deployment config's resources", 
         result.cleanup();
     });
 
+    it("keeps a service binding Lunora wrote into the sidecar config local", () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(root, "package.json"),
+            `{ "lunora": { "devBindings": { "d1_databases": ["DB"] }, "services": { "dev:services": ["CHILD"] } } }`,
+            "utf8",
+        );
+        sidecar({
+            d1_databases: [{ binding: "DB", database_id: "prod-db", database_name: "app" }],
+            services: [
+                { binding: "CHILD", service: "child" },
+                { binding: "LEGACY", service: "legacy" },
+            ],
+        });
+
+        const result = materialize();
+
+        expect(result.remoteBindings.map((binding) => binding.binding).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["DB", "LEGACY"]);
+
+        result.cleanup();
+    });
+
     it("refuses a hand-written binding that names another resource than the environment's", () => {
         expect.assertions(1);
 

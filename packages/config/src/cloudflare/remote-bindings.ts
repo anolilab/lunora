@@ -27,7 +27,7 @@
  * can remove the file when dev exits.
  */
 import { existsSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 
 import { parse as parseJsonc } from "jsonc-parser";
 
@@ -37,7 +37,7 @@ import type { WithheldBinding } from "./dev-config";
 import { noopCleanup, withheldBindings, writeDevConfig } from "./dev-config";
 import { readManifest } from "./lunora-manifest";
 import { mirrorResourceBindings, readOwnedDevResources } from "./reconcile-dev-resources";
-import { ownedServiceBindings } from "./reconcile-services";
+import { DEV_CONFIG, ownedDevConfigServiceBindings, ownedServiceBindings } from "./reconcile-services";
 import { findWranglerFile, readWranglerJsonc } from "./wrangler-path";
 
 /**
@@ -330,6 +330,20 @@ const deploymentResources = (
 };
 
 /**
+ * The service bindings Lunora wrote into `scope` of the config at `wranglerPath`. The sidecar's config records its
+ * ownership apart from `wrangler.jsonc`'s, and only for its top level: an env block of it is hand-written.
+ */
+const localServiceBindings = (wranglerPath: string, projectRoot: string, scope: ReadonlyArray<string>): ReadonlySet<string> => {
+    const manifest = readManifest(projectRoot);
+
+    if (resolve(wranglerPath) !== resolve(projectRoot, DEV_CONFIG)) {
+        return ownedServiceBindings(manifest, scope);
+    }
+
+    return scope.length === 0 ? ownedDevConfigServiceBindings(manifest) : new Set();
+};
+
+/**
  * Write the temp wrangler config a dev session runs with: the user's file with any
  * eligible bindings flipped to `"remote": true` (when `remote` is set), and the
  * `ai` binding removed when the session has no Cloudflare login. See `dev-config.ts`
@@ -363,7 +377,7 @@ const materializeDevWranglerConfig = (options: MaterializeDevOptions): Materiali
 
     // A Lunora-owned service binding (plan 457) runs locally beside the app in the
     // same dev session, so remoting it would call the deployed Worker instead.
-    const localServices = ownedServiceBindings(readManifest(options.projectRoot), scope);
+    const localServices = localServiceBindings(wranglerPath, options.projectRoot, scope);
     const plans = options.remote
         ? planRemoteBindings(resources?.parsed ?? parsed).filter((plan) => plan.section !== "services" || !localServices.has(plan.binding))
         : [];
