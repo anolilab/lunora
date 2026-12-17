@@ -113,6 +113,8 @@ class MirrorShard extends ShardDO {
     public cdcCursor: number | undefined;
     /** An `after` trigger on `messages` that throws once the row is stored. */
     public afterTriggerThrows = false;
+    /** An `after` trigger on `messages` that updates a `.memory()` row, past the handler-facing `ctx.db`. */
+    public afterTriggerTouchesPresence = false;
 
     /** While set, `messages:send` holds its handler open until it settles, so a second mutation overlaps it. */
     public hold: Promise<void> | undefined;
@@ -140,6 +142,10 @@ class MirrorShard extends ShardDO {
 
                             if (this.afterTriggerThrows) {
                                 throw new Error("the after trigger failed");
+                            }
+
+                            if (this.afterTriggerTouchesPresence) {
+                                this.recordRemoteWriteDelta({ key: "u1", op: "update", row: { _id: "u1" }, table: "presence" });
                             }
 
                             if (this.afterTrigger) {
@@ -1356,6 +1362,22 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
             message: expect.stringMatching(/"presence" is a \.memory\(\) table/u),
         });
         expect(shard.localWrites).toStrictEqual([]);
+        expect(commits).toBe(0);
+    });
+
+    it("refuses a .memory() table write a trigger made, which the handler-facing ctx.db never saw", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+
+        shard.afterTriggerTouchesPresence = true;
+
+        const response = await shard.fetch(rpc("messages:send"));
+
+        await expect(errorOf(response)).resolves.toMatchObject({
+            code: "REMOTE_DATA_READ_ONLY",
+            message: expect.stringMatching(/trigger or cascade wrote the \.memory\(\) table "presence"/u),
+        });
         expect(commits).toBe(0);
     });
 

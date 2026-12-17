@@ -2201,6 +2201,8 @@ interface RemoteWriteCapture {
     functionPath?: string;
     /** Every row an insert stored during the run, a trigger's included, as stored before its `after` triggers ran. */
     inserted: Map<string, Map<string, Record<string, unknown>>>;
+    /** A `.memory()` table a trigger or cascade wrote during the run, which the handler-facing `ctx.db` cannot see. */
+    memoryWrite?: string;
     /** Why the set must not commit though the handler returned: a bulk write it caught had partly applied. */
     refused?: Error;
     tables: Set<string>;
@@ -4888,7 +4890,17 @@ abstract class ShardDO {
     protected recordRemoteWriteDelta(delta: MutationDelta): void {
         const capture = this.remoteWriteCapture;
 
-        if (capture === undefined || delta.op !== "insert" || delta.row === undefined) {
+        if (capture === undefined) {
+            return;
+        }
+
+        // A derived write bypasses the handler-facing refusal, and the deployed replay derives it again into a row
+        // that emits no changelog entry, so the mirror would never see it.
+        if (this.memoryTables().has(delta.table)) {
+            capture.memoryWrite ??= delta.table;
+        }
+
+        if (delta.op !== "insert" || delta.row === undefined) {
             return;
         }
 
@@ -12095,6 +12107,13 @@ abstract class ShardDO {
 
                     if (capture.refused !== undefined) {
                         throw capture.refused;
+                    }
+
+                    if (capture.memoryWrite !== undefined) {
+                        throw this.remoteDataRefusedError(
+                            link,
+                            `a trigger or cascade wrote the .memory() table "${capture.memoryWrite}", whose deployed commit the changelog never brings back to the mirror`,
+                        );
                     }
 
                     const triggerRow = triggerInsertedIdIn(capture, result);
