@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.303](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.302...@lunora/server@1.0.0-alpha.303) (2026-12-17)
+
+- feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)
+
 ## @lunora/server [1.0.0-alpha.302](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.301...@lunora/server@1.0.0-alpha.302) (2026-12-17)
 
 - fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)

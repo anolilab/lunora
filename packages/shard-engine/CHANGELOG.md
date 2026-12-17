@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.229](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.228...@lunora/shard-engine@1.0.0-alpha.229) (2026-12-17)
+
+- feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)
+
 ## @lunora/shard-engine [1.0.0-alpha.228](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.227...@lunora/shard-engine@1.0.0-alpha.228) (2026-12-17)
 
 - fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)

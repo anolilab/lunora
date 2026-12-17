@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.322](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.321...@lunora/do@1.0.0-alpha.322) (2026-12-17)
+
+- feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)
+
 ## @lunora/do [1.0.0-alpha.321](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.320...@lunora/do@1.0.0-alpha.321) (2026-12-17)
 
 - fix(runtime): keep a rotated admin token ended after a restore (#1933)
