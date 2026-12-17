@@ -421,6 +421,22 @@ describe("lunoraClient — retry hint on a refused shape", () => {
         expect(client.syncStatus().pendingSubscriptions).toBe(1);
     });
 
+    it("does not re-send a shape a sync-status listener unsubscribes when the retry marks it pending", () => {
+        expect.assertions(1);
+
+        const { client, id, shapeSubscribes, socket, unsubscribe } = openShape();
+
+        socket.receive({ error: { code: "REMOTE_DATA_UNAVAILABLE", message: "x", retryAfterMs: 1000 }, id, type: "error" });
+        client.onSyncStatus((status) => {
+            if (status.pendingSubscriptions > 0) {
+                unsubscribe();
+            }
+        });
+        vi.advanceTimersByTime(1000);
+
+        expect(shapeSubscribes()).toHaveLength(1);
+    });
+
     it("does not re-send a shape unsubscribed before the hint elapsed", () => {
         expect.assertions(1);
 

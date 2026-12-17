@@ -8135,7 +8135,12 @@ class LunoraClient {
                 // eslint-disable-next-line no-param-reassign -- the flag is the shared shape subscription's own state
                 state.answered = false;
                 this.emitSyncStatus();
-                this.sendShapeSubscribeIfOpen(state);
+
+                // A status listener runs synchronously and may have unsubscribed the shape; a close only stops the
+                // send, which needs an open socket.
+                if (this.shapeSubscriptions.get(state.id) === state) {
+                    this.sendShapeSubscribeIfOpen(state);
+                }
             }
         }, retryAfterMs);
 
