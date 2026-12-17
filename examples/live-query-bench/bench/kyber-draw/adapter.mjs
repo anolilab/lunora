@@ -537,6 +537,9 @@ export const attachSockets = (server) => {
         }
 
         sockets.handleUpgrade(req, socket, head, (ws) => {
+            // An oversized frame emits an error on this socket. Without a listener it is thrown, and that stops the adapter for
+            // every visitor; the socket itself is already closed with 1009.
+            ws.on("error", () => {});
             ws.on("message", (data) => {
                 try {
                     ingest(JSON.parse(String(data)), pens);

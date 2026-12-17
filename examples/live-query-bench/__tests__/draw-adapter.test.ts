@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 
 import { describe, expect, it } from "vitest";
 
-import { diffRows, evictIdle, flushPens, handle, ingest, prune } from "../bench/kyber-draw/adapter.mjs";
+import { attachSockets, diffRows, evictIdle, flushPens, handle, ingest, prune } from "../bench/kyber-draw/adapter.mjs";
 
 type Pt = { t?: number; x: number; y: number };
 type Move = { client: string; down: boolean; op: string; points: Pt[]; seq: number };
@@ -342,5 +342,38 @@ describe("events route", () => {
 
             expect(res.status).toBe(413);
         });
+    });
+});
+
+describe("socket events", () => {
+    it("closes the connection that sends an oversized frame and keeps accepting others", async () => {
+        expect.hasAssertions();
+
+        const server = createServer();
+
+        attachSockets(server);
+        server.listen(0, "127.0.0.1");
+        await once(server, "listening");
+
+        try {
+            const url = `ws://127.0.0.1:${String((server.address() as AddressInfo).port)}/api/demo/events`;
+            const big = new WebSocket(url);
+            const closed = once(big, "close");
+
+            await once(big, "open");
+            big.send("x".repeat(70 * 1024));
+
+            const [event] = await closed;
+
+            expect(event.code).toBe(1009);
+
+            const next = new WebSocket(url);
+
+            await once(next, "open");
+            next.close();
+        } finally {
+            server.closeAllConnections();
+            server.close();
+        }
     });
 });

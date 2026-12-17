@@ -18,14 +18,18 @@ const CURSOR_TTL_MS = 10_000;
 /** Finished strokes one room returns, newest first. */
 const STROKES_SHOWN = 150;
 
+/** The draw page forgets a stroke this long after it ends, so a stored stroke older than this is removed. */
+const STROKE_TTL_MS = 60_000;
+
 const point = v.object({ x: v.number(), y: v.number(), t: v.optional(v.number()) });
 
 type Point = { t?: number; x: number; y: number };
 
 /**
  * What one flush leaves a visitor's row with, and the stroke it finishes, if any. While the pen is down the row holds the
- * open stroke. When the pen lifts, the row keeps the finished stroke until the next one starts, so a subscriber still sees
- * the points of the flush that ended it. `strokeAt` tells one stroke from the next.
+ * open stroke. When the pen lifts, or the stroke reaches `MAX_STROKE_POINTS`, the row keeps the finished stroke until the
+ * next one starts, so a subscriber still sees the points of the flush that ended it. `strokeAt` tells one stroke from the
+ * next. A full stroke on a row whose pen is still down is already stored, so the row's next points start a new stroke.
  */
 const strokeAfter = (
     row: { down: boolean; stroke?: Point[]; strokeAt?: number } | null,
@@ -33,16 +37,11 @@ const strokeAfter = (
     points: Point[],
     now: number,
 ): { finished?: Point[]; stroke: Point[]; strokeAt?: number } => {
-    if (row?.down) {
+    if (row?.down && (row.stroke?.length ?? 0) < MAX_STROKE_POINTS) {
         const stroke = [...(row.stroke ?? []), ...points];
 
-        if (!down) {
+        if (!down || stroke.length >= MAX_STROKE_POINTS) {
             return { finished: stroke, stroke, strokeAt: row.strokeAt };
-        }
-
-        // A full stroke is stored, and the pen's next points start a new one.
-        if (stroke.length >= MAX_STROKE_POINTS) {
-            return { finished: stroke, stroke: [], strokeAt: now };
         }
 
         return { stroke, strokeAt: row.strokeAt };
@@ -149,7 +148,7 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
         const { finished, stroke, strokeAt } = strokeAfter(row, next.down, points, ctx.now);
 
         if (finished && finished.length >= 2) {
-            // eslint-disable-next-line no-await-in-loop
+            // eslint-disable-next-line no-await-in-loop -- each move's writes commit before the next move reads the room
             await ctx.db.insert("strokes", { room: args.room, client: next.client, color, width, points: finished, at: ctx.now });
         }
 
@@ -167,11 +166,11 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
             updated: ctx.now,
         };
 
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- each move's writes commit before the next move reads the room
         await (row ? ctx.db.patch("cursors", row._id, fields) : ctx.db.insert("cursors", { room: args.room, client: next.client, ...fields }));
 
         // The receipt is written in the same commit as the points, so a retry can never see one without the other.
-        // eslint-disable-next-line no-await-in-loop
+        // eslint-disable-next-line no-await-in-loop -- each move's writes commit before the next move reads the room
         await (receipt
             ? ctx.db.patch("receipts", receipt._id, { op: next.op })
             : ctx.db.insert("receipts", { room: args.room, client: next.client, op: next.op }));
@@ -182,17 +181,24 @@ export const flush = mutation.input({ room: v.string().max(128), moves: v.array(
 
 /**
  * Removes the room's visitors that have not flushed for `CURSOR_TTL_MS`, so the rows a live `list` returns are the room's
- * current visitors and new ones are not hidden behind abandoned rows. Returns how many rows it removed.
+ * current visitors and new ones are not hidden behind abandoned rows. Also removes the room's finished strokes older than
+ * `STROKE_TTL_MS`, so storage stays bounded while a scene draws forever. Returns how many rows it removed.
  */
 export const expire = mutation.input({ room: v.string().max(128) }).mutation(async ({ args, ctx }) => {
-    const cutoff = ctx.now - CURSOR_TTL_MS;
+    const cursorCutoff = ctx.now - CURSOR_TTL_MS;
     const rows = await ctx.db
         .query("cursors")
         .withIndex("by_room_client", (q) => q.eq("room", args.room))
         .take(MAX_ROOM_ROWS);
-    const stale = rows.filter((row) => (row.updated ?? 0) < cutoff);
+    const stale = rows.filter((row) => (row.updated ?? 0) < cursorCutoff);
 
-    await Promise.all(stale.map(async (row) => ctx.db.delete("cursors", row._id)));
+    const strokeCutoff = ctx.now - STROKE_TTL_MS;
+    const old = await ctx.db
+        .query("strokes")
+        .withIndex("by_room_at", (q) => q.eq("room", args.room).lt("at", strokeCutoff))
+        .take(MAX_ROOM_ROWS);
 
-    return stale.length;
+    await Promise.all([...stale.map(async (row) => ctx.db.delete("cursors", row._id)), ...old.map(async (row) => ctx.db.delete("strokes", row._id))]);
+
+    return stale.length + old.length;
 });

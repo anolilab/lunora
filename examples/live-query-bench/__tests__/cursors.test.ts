@@ -127,20 +127,44 @@ describe("cursors", () => {
         expect(second?.strokeAt).not.toBe(first?.strokeAt);
     });
 
-    it("finishes a stroke at the point limit and starts the pen's next points as a new one", async () => {
+    it("stores a full stroke once and keeps it on the row until the pen's next points start a new one", async () => {
         expect.hasAssertions();
 
         for (let i = 0; i < 7; i += 1) {
-            // eslint-disable-next-line no-await-in-loop
+            // Each flush must land before the next is sent, so the row it reads is the one the last flush wrote.
+            // eslint-disable-next-line no-await-in-loop -- each flush reads the row the flush before it wrote
             await t.mutation(flush, { room: ROOM, moves: [move("a", true, pts(64, i * 64), i * 10)] });
         }
 
-        const [stored] = await t.query(strokes, { room: ROOM });
         const [row] = await t.query(list, { room: ROOM });
 
-        expect(stored?.points).toHaveLength(448);
+        expect(await t.query(strokes, { room: ROOM })).toHaveLength(1);
         expect(row).toMatchObject({ down: true });
-        expect(row?.stroke).toEqual([]);
+        expect(row?.stroke).toHaveLength(448);
+
+        await t.mutation(flush, { room: ROOM, moves: [move("a", true, pts(2, 900), 100)] });
+
+        const [next] = await t.query(list, { room: ROOM });
+        const stored = await t.query(strokes, { room: ROOM });
+
+        expect(next?.stroke).toEqual(pts(2, 900));
+        expect(next?.strokeAt).not.toBe(row?.strokeAt);
+        expect(stored).toHaveLength(1);
+    });
+
+    it("removes finished strokes older than the stroke lifetime and keeps the newer ones", async () => {
+        expect.hasAssertions();
+
+        await t.mutation(flush, { room: ROOM, moves: [move("a", false, pts(3), 0)] });
+        await t.mutation(flush, { room: ROOM, moves: [move("b", false, pts(3, 10), 30_000)] });
+
+        vi.setSystemTime(T0 + 61_000);
+        await t.mutation(expire, { room: ROOM });
+
+        const stored = await t.query(strokes, { room: ROOM });
+
+        expect(stored).toHaveLength(1);
+        expect(stored[0]?.client).toBe("b");
     });
 
     it("expires a visitor that has not flushed for the TTL, and leaves the others", async () => {

@@ -12,7 +12,7 @@ const mulberry32 = (seed) => {
 
     return () => {
         // The 32-bit wrap-around is the point of this generator.
-        // eslint-disable-next-line unicorn/prefer-math-trunc
+        // eslint-disable-next-line unicorn/prefer-math-trunc -- the 32-bit wrap of `| 0` is the PRNG's state, not a truncation
         state = (state + 0x6d2b79f5) | 0;
 
         let t = Math.imul(state ^ (state >>> 15), 1 | state);

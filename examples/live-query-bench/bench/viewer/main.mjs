@@ -121,7 +121,7 @@ const render = () => {
 
 const renderTable = () => {
     // Every value interpolated here passes through esc().
-    // eslint-disable-next-line no-unsanitized/property
+    // eslint-disable-next-line no-unsanitized/property -- every value is passed through esc() above
     rowsEl.innerHTML = cursors
         .map(
             (row) =>
@@ -165,6 +165,8 @@ const flush = async () => {
         await client.mutation(api.cursors.flush, { room, moves: [inflight.move] }, { shardKey: room });
         pending.splice(0, inflight.count);
         inflight = undefined;
+        // A move takes at most 64 points and stops at a pen-up, so the rest is sent by the next interval.
+        changed ||= pending.length > 0;
     } catch (error) {
         changed = true;
         status.textContent = `write failed: ${error.message ?? error}`;
@@ -263,7 +265,7 @@ WIDTHS.forEach((w) => {
     button.setAttribute("aria-label", `width ${w}`);
     button.setAttribute("aria-pressed", String(w === width));
     // The only values here are numbers from WIDTHS.
-    // eslint-disable-next-line no-unsanitized/property
+    // eslint-disable-next-line no-unsanitized/property -- the only interpolated values are numbers
     button.innerHTML = `<span class="dot" style="width:${w + 4}px;height:${w + 4}px"></span>`;
     button.addEventListener("click", () => {
         width = w;

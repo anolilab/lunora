@@ -1,6 +1,6 @@
 import type { ExecutionContextLike, ScheduledControllerLike, ShardNamespaceLike } from "lunorash/runtime";
 
-import { defineApp } from "../lunora/_generated/app.js";
+import { defineApp } from "../lunora/_generated/app";
 
 interface Env extends Record<string, unknown> {
     ADMIN_REVOCATIONS: ShardNamespaceLike;
@@ -35,8 +35,8 @@ const app = defineApp<Env>()
     .build();
 
 export const { ShardDO } = app;
-export { AdminRevocationDO } from "../lunora/_generated/adminRevocations.js";
-export { ShardRegistryDO } from "../lunora/_generated/shardRegistry.js";
+export { AdminRevocationDO } from "../lunora/_generated/adminRevocations";
+export { ShardRegistryDO } from "../lunora/_generated/shardRegistry";
 
 export default {
     email(message: unknown, env: Env, context: ExecutionContextLike): Promise<void> {

@@ -39,7 +39,7 @@ export default defineSchema({
         .shardBy("room")
         .index("by_room_client", ["room", "client"], { unique: true }),
 
-    /** One row per finished stroke, newest last by `at`. */
+    /** One row per finished stroke, newest last by `at`. `cursors.expire` removes the ones older than the draw page keeps them. */
     strokes: defineTable({
         room: v.string(),
         client: v.string(),
