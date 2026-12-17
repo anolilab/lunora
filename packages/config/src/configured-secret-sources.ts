@@ -110,24 +110,31 @@ const valueUses = (checker: ts.TypeChecker, file: ts.SourceFile, binding: ts.Imp
     return uses;
 };
 
-/** Whether the app may build a provider with the adapter it imports. Only an import that every file leaves unused says no. */
-const usesAdapter = (files: Iterable<ts.SourceFile>, specifier: string): boolean => {
-    let importedUnused = false;
+const mayName = (file: ts.SourceFile, specifier: string): boolean => file.text.includes(specifier) || ESCAPED_CHARACTER.test(file.text);
 
-    for (const file of files) {
-        if (file.text.includes(specifier) || ESCAPED_CHARACTER.test(file.text)) {
-            const { named, opaque } = packageUse(file, specifier);
-
-            if (opaque || named.some((binding) => valueUses(checkerOf(file), file, binding).length > 0)) {
-                return true;
-            }
-
-            importedUnused ||= named.length > 0;
+/** Whether any of `files` imports a package at run time. */
+const importsPackage = (files: ReadonlyArray<ts.SourceFile>, specifier: string): boolean =>
+    files.some((file) => {
+        if (!mayName(file, specifier)) {
+            return false;
         }
-    }
 
-    return !importedUnused;
-};
+        const { named, opaque } = packageUse(file, specifier);
+
+        return opaque || named.length > 0;
+    });
+
+/** Whether any of `files` may build a provider with an adapter. An import that a file leaves unused does not. */
+const usesAdapter = (files: ReadonlyArray<ts.SourceFile>, specifier: string): boolean =>
+    files.some((file) => {
+        if (!mayName(file, specifier)) {
+            return false;
+        }
+
+        const { named, opaque } = packageUse(file, specifier);
+
+        return opaque || named.some((binding) => valueUses(checkerOf(file), file, binding).length > 0);
+    });
 
 /** A condition on one binding of `env`, and the branch taken when the Worker has it. */
 interface BindingGuard {
@@ -294,7 +301,11 @@ const deliveryOf = (checker: ts.TypeChecker, expression: ts.Expression): Deliver
 const mailerBindings = (checker: ts.TypeChecker, use: ts.Identifier): string[] | undefined => {
     const callee = wrapped(use);
     const call = callee.parent;
-    const options = ts.isCallExpression(call) && call.expression === callee ? call.arguments[1] : undefined;
+    // A spread before the options moves them to a place the syntax does not show.
+    const options =
+        ts.isCallExpression(call) && call.expression === callee && !call.arguments.slice(0, 2).some((argument) => ts.isSpreadElement(argument))
+            ? call.arguments[1]
+            : undefined;
     const delivery = options === undefined ? undefined : deliveryOf(checker, options);
 
     return delivery?.sends === true ? delivery.guards : undefined;
@@ -358,4 +369,4 @@ const mailDeliveryBindings = (files: Iterable<ts.SourceFile>): ReadonlySet<strin
     return builds ? bindings : undefined;
 };
 
-export { mailDeliveryBindings, usesAdapter };
+export { importsPackage, mailDeliveryBindings, usesAdapter };

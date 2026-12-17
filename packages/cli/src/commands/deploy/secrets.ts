@@ -34,7 +34,6 @@ import {
     refuseUnsafeSecretFile,
     removeUnconfirmedMint,
     UNCONFIRMED_MINT_MARKER,
-    unsafeSecretFileReason,
 } from "../../util/dev-variables-file";
 import type { Logger } from "../../util/logger";
 import shellWord from "../../util/shell-word";
@@ -132,6 +131,8 @@ const resolveRequiredSecretKeys = async (
     fromLocal: string[];
     fromPackages: string[];
     mintableKeys: ReadonlySet<string>;
+    /** Every name in `secrets.required`, also one a package needs too. */
+    requiredByWrangler: ReadonlySet<string>;
     /** Why the packages' secrets are missing from the result. */
     scanError?: string;
     suppliedByVars: ReadonlySet<string>;
@@ -177,6 +178,7 @@ const resolveRequiredSecretKeys = async (
         fromLocal: [...fromLocal].filter((key) => !fromPackages.includes(key) && !fromApp.includes(key)),
         fromPackages,
         mintableKeys: new Set([...mintableSecretKeysFor(packages), ...declared.generate]),
+        requiredByWrangler: new Set(declared.required),
         scanError,
         suppliedByVars: declared.vars,
     };
@@ -422,6 +424,10 @@ interface MissingSecretsOutcome {
 /** An angle-bracket template such as `<your-value>`: a placeholder the operator has not replaced. */
 const ANGLE_TEMPLATE = /^<[^>]+>$/u;
 
+const warnPackagesUnchecked = (logger: Logger, scanError: string): void => {
+    logger.warn(`dry run: the secrets of the packages the app uses were not checked, its code could not be read: ${scanError}`);
+};
+
 /**
  * The secrets check for a target with no secret store: its only channel is the
  * `vars` of the config projection the deploy ships (for a Vite virtual entry,
@@ -459,11 +465,16 @@ const checkVariablesForSecrets = async (cwd: string, options: DeployCommandOptio
         return isSecretKeyName(key) && isPlaceholderValue(value);
     };
     const describe = (key: string): string => (Object.hasOwn(deployed, key) ? `${key} (empty or a placeholder)` : key);
-    const { fromApp, fromLocal, fromPackages } = await resolveRequiredSecretKeys(cwd, {
+    const { fromApp, fromLocal, fromPackages, scanError } = await resolveRequiredSecretKeys(cwd, {
         cache: options.discoveryCache,
         environment: options.env,
         target: driver.id,
     });
+
+    if (options.dryRun === true && scanError !== undefined) {
+        warnPackagesUnchecked(options.logger, scanError);
+    }
+
     const appUnset = fromApp.filter((key) => isUnset(key));
 
     if (appUnset.length > 0) {
@@ -517,10 +528,9 @@ const failedPushOutcome = (logger: Logger, uncertain: ReadonlyArray<string>, min
 /**
  * Why minted values for `mintable` could not be recorded locally, or `undefined` when they can. Cloudflare secrets are
  * write-only, so a value pushed without a local copy is lost: the refusal must come before anything is asked or pushed.
- * A dry run leaves `.gitignore` as it is, so it does not see a refusal that only updating that file would bring up.
  */
 const unrecordableMintError = (cwd: string, options: DeployCommandOptions, mintable: ReadonlyArray<string>): string | undefined => {
-    const { dryRun, env: environment, logger } = options;
+    const { env: environment, logger } = options;
     const environmentFlag = environment === undefined ? "" : ` --env ${environment}`;
     const targetFile = devVariablesFileFor(environment);
 
@@ -531,7 +541,7 @@ const unrecordableMintError = (cwd: string, options: DeployCommandOptions, minta
         );
     }
 
-    const refusal = dryRun === true ? unsafeSecretFileReason(cwd, targetFile) : refuseUnsafeSecretFile(cwd, targetFile, logger);
+    const refusal = refuseUnsafeSecretFile(cwd, targetFile, logger, options.dryRun);
 
     return refusal === undefined
         ? undefined
@@ -554,12 +564,12 @@ const gateOnVariables = async (cwd: string, options: DeployCommandOptions, drive
     return {};
 };
 
-/** A deploy's missing secrets, split by who can supply each, and the names only `secrets.required` asks for. */
+/** A deploy's missing secrets, split by who can supply each, and the names `secrets.required` lists. */
 interface MissingSecrets {
-    fromApp: ReadonlyArray<string>;
     mintable: ReadonlyArray<string>;
     names: ReadonlyArray<string>;
     providerIssued: ReadonlyArray<string>;
+    requiredByWrangler: ReadonlyArray<string>;
 }
 
 /**
@@ -567,7 +577,7 @@ interface MissingSecrets {
  * mint the generatable ones on a re-run, while a pipeline has no terminal to go to, so it gets one command that sets them all.
  */
 const missingOnTargetAbort = (missing: MissingSecrets, options: DeployCommandOptions, interactive: boolean): MissingSecretsOutcome => {
-    const { fromApp, mintable, names, providerIssued } = missing;
+    const { mintable, names, providerIssued, requiredByWrangler } = missing;
     const flags = `${options.env === undefined ? "" : ` --env ${shellWord(options.env)}`}${options.temporary === true ? " --temporary" : ""}`;
     // Not in `flags`: wrangler has no `--target`.
     const target = options.target === undefined ? "" : ` --target ${shellWord(options.target)}`;
@@ -594,7 +604,7 @@ const missingOnTargetAbort = (missing: MissingSecrets, options: DeployCommandOpt
         }
     }
 
-    const excusable = names.filter((key) => !fromApp.includes(key));
+    const excusable = names.filter((key) => !requiredByWrangler.includes(key));
 
     if (excusable.length > 0) {
         sentences.push(
@@ -603,8 +613,10 @@ const missingOnTargetAbort = (missing: MissingSecrets, options: DeployCommandOpt
     }
 
     // Wrangler itself refuses a deploy without these, so the marker cannot excuse them.
-    if (fromApp.length > 0) {
-        sentences.push(`${fromApp.join(", ")}: required by \`secrets.required\` in the wrangler config; remove the name there if the app does not read it.`);
+    if (requiredByWrangler.length > 0) {
+        sentences.push(
+            `${requiredByWrangler.join(", ")}: required by \`secrets.required\` in the wrangler config; remove the name there if the app does not read it.`,
+        );
     }
 
     return { error: `${sentences.join(" ")} Then re-deploy.` };
@@ -636,7 +648,7 @@ const listTargetSecrets = async (cwd: string, options: DeployCommandOptions, dri
 /** Says how far a dry run's check got. After a failed scan `missing` lacks the packages' secrets, so an empty list proves nothing. */
 const reportDryRunCheck = (logger: Logger, missing: ReadonlyArray<string>, scanError: string | undefined): void => {
     if (scanError !== undefined) {
-        logger.warn(`dry run: the secrets of the packages the app uses were not checked, its code could not be read: ${scanError}`);
+        warnPackagesUnchecked(logger, scanError);
     } else if (missing.length === 0) {
         logger.info("dry run: every required secret is set on the target");
     }
@@ -686,7 +698,7 @@ const offerMissingSecrets = async (cwd: string, options: DeployCommandOptions, i
     }
 
     const remoteNames = new Set(remote.names);
-    const { fromApp, fromLocal, fromPackages, mintableKeys, scanError, suppliedByVars } = await resolveRequiredSecretKeys(cwd, {
+    const { fromApp, fromLocal, fromPackages, mintableKeys, requiredByWrangler, scanError, suppliedByVars } = await resolveRequiredSecretKeys(cwd, {
         cache: options.discoveryCache,
         environment: options.env,
         target: driver.id,
@@ -705,10 +717,10 @@ const offerMissingSecrets = async (cwd: string, options: DeployCommandOptions, i
 
     const mintable = names.filter((key) => mintableKeys.has(key));
     const missing: MissingSecrets = {
-        fromApp: fromApp.filter((key) => isMissing(key)),
         mintable,
         names,
         providerIssued: names.filter((key) => !mintableKeys.has(key)),
+        requiredByWrangler: names.filter((key) => requiredByWrangler.has(key)),
     };
 
     // A terminal can mint the rest, but not a key only its provider issues.

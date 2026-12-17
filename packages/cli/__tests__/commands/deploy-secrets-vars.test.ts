@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -62,6 +62,21 @@ describe("celld secrets gate", () => {
             offerMissingSecrets(root, { dryRun: true, logger: { ...logger, warn: (message) => warnings.push(message) } }, false, resolveDeployDriver("celld")),
         ).resolves.toStrictEqual({});
         expect(warnings.join("\n")).toMatch(/^dry run: missing required secret\(s\) in the wrangler vars: LUNORA_ADMIN_TOKEN/u);
+    });
+
+    it("says on a dry run that the packages' secrets were not checked when the app's code could not be read", async () => {
+        expect.assertions(2);
+
+        writeBuildConfig({ LUNORA_ADMIN_TOKEN: "a-real-token-value" });
+        mkdirSync(join(root, "lunora"), { recursive: true });
+        symlinkSync(join(root, "gone.ts"), join(root, "lunora", "broken.ts"));
+
+        const warnings: string[] = [];
+
+        await expect(
+            offerMissingSecrets(root, { dryRun: true, logger: { ...logger, warn: (message) => warnings.push(message) } }, false, resolveDeployDriver("celld")),
+        ).resolves.toStrictEqual({});
+        expect(warnings.join("\n")).toContain("were not checked, its code could not be read");
     });
 
     // A real URL that happens to contain a placeholder word is a value: the token heuristic judges secret-shaped keys only.
@@ -380,6 +395,17 @@ describe("secrets gate and the app's own declarations", () => {
         await expect(gate(core)).resolves.toStrictEqual({ error: expect.stringContaining("WEBHOOK_SECRET") });
     });
 
+    it("does not offer an optional marker for a package's key that secrets.required also lists", async () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), JSON.stringify({ name: "app", secrets: { required: core } }), "utf8");
+
+        const { error } = await gate([]);
+
+        expect(error).toContain(`${core.join(", ")}: required by \`secrets.required\``);
+        expect(error).not.toContain("lunora:optional");
+    });
+
     it("offers a required name the example marks # lunora:generate for minting, and leaves an unmarked one to wrangler", async () => {
         expect.assertions(2);
 
@@ -539,6 +565,19 @@ describe("secrets gate and the app's own declarations", () => {
             expect(outcome.error).toContain("git rm --cached .dev.vars");
             expect(acted).toStrictEqual([]);
             expect(existsSync(join(root, ".gitignore"))).toBe(false);
+        });
+
+        it("fails from a terminal where a deploy would refuse because git does not read .gitignore", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(root, "ignore-rules"), "", "utf8");
+            symlinkSync(join(root, "ignore-rules"), join(root, ".gitignore"));
+
+            const { acted, outcome } = await dryGate(true);
+
+            expect(outcome.error).toContain(".gitignore is a symlink, which git does not read");
+            expect(acted).toStrictEqual([]);
+            expect(readFileSync(join(root, "ignore-rules"), "utf8")).toBe("");
         });
 
         it("does not claim every secret is set when the app's code could not be read", async () => {

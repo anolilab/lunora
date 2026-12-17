@@ -2174,6 +2174,33 @@ describe("lunora dev", () => {
             expect((JSON.parse(readFileSync(destination, "utf8")) as { secrets: string[] }).secrets).not.toContain("RESEND_API_KEY");
         });
 
+        it("lists the secrets of the wrangler environment CLOUDFLARE_ENV names", async () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                JSON.stringify({
+                    compatibility_date: "2026-01-01",
+                    env: { staging: { secrets: { required: ["STAGING_SIGNING_KEY"] } } },
+                    main: "src/index.ts",
+                    name: "app",
+                }),
+                "utf8",
+            );
+
+            const destination = join(workdir, "dev-manifest.json");
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+            try {
+                await runWithManifest(destination);
+            } finally {
+                vi.unstubAllEnvs();
+            }
+
+            expect((JSON.parse(readFileSync(destination, "utf8")) as { secrets: string[] }).secrets).toContain("STAGING_SIGNING_KEY");
+        });
+
         it("omits the origin on the vite flavor rather than publishing a guess", async () => {
             expect.assertions(2);
 

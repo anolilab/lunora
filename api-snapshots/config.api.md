@@ -1678,7 +1678,9 @@ const ensureDevWorkerEnv: (projectRoot: string, info: (message: string) => void,
 ### `ensureGitignoreEntries` (const)
 
 ```ts
-const ensureGitignoreEntries: (directory: string, patterns: ReadonlyArray<string>) => string[];
+const ensureGitignoreEntries: (directory: string, patterns: ReadonlyArray<string>, options?: {
+    dryRun?: boolean;
+}) => string[];
 ```
 
 ### `escapeRegExp` (const)

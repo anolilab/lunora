@@ -27,6 +27,18 @@ const BARREL_SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", 
 /** Barrel files parsed so far, keyed by path. An entry is reused while the file keeps its modification time. */
 const parsedModules = new Map<string, { mtimeMs: number; source: ts.SourceFile }>();
 
+/** A single-file component, whose script imports modules like any other file. */
+const COMPONENT_FILE = /\.(?:astro|svelte|vue)$/u;
+
+const COMPONENT_SCRIPT = /<script\b(?:"[^"]*"|'[^']*'|[^"'>])*>([\s\S]*?)<\/script\s*>/giu;
+
+const ASTRO_FRONTMATTER = /^\s*---\r?\n([\s\S]*?)\r?\n---/u;
+
+/** The script of a component: an Astro file's frontmatter, and the body of every `<script>`. */
+const componentScript = (code: string): string =>
+    [ASTRO_FRONTMATTER.exec(code)?.[1] ?? "", ...Array.from(code.matchAll(COMPONENT_SCRIPT), ([, body]) => body ?? "")].join("\n");
+
+/** The parse of a module, or of a component's script. */
 const parseModule = (modulePath: string): ts.SourceFile => {
     const { mtimeMs } = statSync(modulePath);
     const cached = parsedModules.get(modulePath);
@@ -35,7 +47,8 @@ const parseModule = (modulePath: string): ts.SourceFile => {
         return cached.source;
     }
 
-    const source = ts.createSourceFile(modulePath, readFileSync(modulePath, "utf8"), ts.ScriptTarget.Latest, true);
+    const code = readFileSync(modulePath, "utf8");
+    const source = ts.createSourceFile(modulePath, COMPONENT_FILE.test(modulePath) ? componentScript(code) : code, ts.ScriptTarget.Latest, true);
     parsedModules.set(modulePath, { mtimeMs, source });
 
     return source;
@@ -173,8 +186,29 @@ const resolveBarrel = (fromFile: string, specifier: string): string | undefined 
     return [...files, ...indexes].find((candidate) => existsSync(candidate));
 };
 
+/** TypeScript's file system, which also finds `Form.vue` when TypeScript probes for `Form.vue.ts`: it resolves no component itself. */
+const COMPONENT_HOST: ts.ModuleResolutionHost = {
+    ...ts.sys,
+    fileExists: (path) => ts.sys.fileExists(path) || (COMPONENT_FILE.test(path.slice(0, -".ts".length)) && ts.sys.fileExists(path.slice(0, -".ts".length))),
+};
+
+/** The component of the app a specifier names, also through a tsconfig alias. */
+const resolveComponent = (fromFile: string, specifier: string): string | undefined => {
+    if (!COMPONENT_FILE.test(specifier)) {
+        return undefined;
+    }
+
+    const options: ts.CompilerOptions = { moduleResolution: ts.ModuleResolutionKind.Bundler, ...compilerOptionsFor(fromFile) };
+    const resolved = ts.resolveModuleName(specifier, fromFile, options, COMPONENT_HOST).resolvedModule;
+
+    return resolved === undefined || resolved.isExternalLibraryImport === true ? undefined : resolved.resolvedFileName.slice(0, -".ts".length);
+};
+
+/** The file of the app a specifier loads: a component, or what {@link resolveBarrel} finds. */
+const resolveModule = (fromFile: string, specifier: string): string | undefined => resolveComponent(fromFile, specifier) ?? resolveBarrel(fromFile, specifier);
+
 /** Modules a runtime or a framework's bundler plugin supplies, so no file resolves them. Not `$lib`, which is the app's own code. */
-const PROVIDED_MODULE = /^(?:cloudflare:|virtual:|\$app\/|\$env\/|\$service-worker$)/u;
+const PROVIDED_MODULE = /^(?:astro:|cloudflare:|virtual:|#app(?:\/|$)|\$app\/|\$env\/|\$service-worker$)/u;
 
 /** Files a bundler loads as assets, which import nothing. */
 const ASSET_EXTENSIONS = new Set([
@@ -318,7 +352,7 @@ const isUnresolvedSource = (fromFile: string, specifier: string, inspected: Set<
 };
 
 /**
- * Whether a specifier names code {@link resolveBarrel} does not follow and that may build a mailer or a payment adapter: another package of
+ * Whether a specifier names code {@link resolveModule} does not follow and that may build a mailer or a payment adapter: another package of
  * the workspace, an installed package that reaches Lunora's, or a name or path that resolves to nothing, such as an alias only the bundler maps.
  * Pass one `inspected` set to every call of a walk that stops at the first `true`.
  */
@@ -328,7 +362,11 @@ const isUnfollowedSource = (fromFile: string, specifier: string, inspected: Set<
         return false;
     }
 
-    // A relative module only a bundler reads, such as a `.svelte` file, or one that is not there.
+    if (resolveComponent(fromFile, specifier) !== undefined) {
+        return false;
+    }
+
+    // A relative module only a bundler reads, or one that is not there.
     if (specifier.startsWith("./") || specifier.startsWith("../")) {
         return resolveBarrel(fromFile, specifier) === undefined;
     }
@@ -847,6 +885,7 @@ const runtimeSpecifiersOf = (source: ts.SourceFile): string[] => {
 };
 
 export {
+    COMPONENT_FILE,
     constructsEventLogClient,
     EVENT_LOG_CLIENT,
     EVENT_LOG_PACKAGE,
@@ -856,6 +895,7 @@ export {
     parseModule,
     releaseParsedModules,
     resolveBarrel,
+    resolveModule,
     runtimeSpecifiersOf,
     withModuleResolutionCache,
 };

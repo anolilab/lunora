@@ -32,17 +32,20 @@ const DEV_VARS_IGNORE_PATTERNS = [".dev.vars", ".dev.vars.*", "!.dev.vars.exampl
  */
 const devVariablesFileFor = (environment: string | undefined): string | undefined => devVariablesFileForEnvironment(environment);
 
-/** Add the ignore patterns, returning why that failed, or `undefined` once `.gitignore` covers every `.dev.vars` file. */
-const addDevVariablesIgnorePatterns = (cwd: string, logger: Logger): string | undefined => {
+/**
+ * Add the ignore patterns, returning why that failed, or `undefined` once `.gitignore` covers every `.dev.vars` file.
+ * A dry run returns the same without adding them.
+ */
+const addDevVariablesIgnorePatterns = (cwd: string, logger: Logger, dryRun = false): string | undefined => {
     // Git does not read a `.gitignore` that is a symlink, so patterns written through one ignore nothing.
     if (lstatSync(join(cwd, ".gitignore"), { throwIfNoEntry: false })?.isSymbolicLink() === true) {
         return ".gitignore is a symlink, which git does not read";
     }
 
     try {
-        const missing = ensureGitignoreEntries(cwd, DEV_VARS_IGNORE_PATTERNS);
+        const missing = ensureGitignoreEntries(cwd, DEV_VARS_IGNORE_PATTERNS, { dryRun });
 
-        if (missing.length > 0) {
+        if (missing.length > 0 && !dryRun) {
             logger.info(`.gitignore: added ${missing.join(", ")} so the recorded secret cannot be committed`);
         }
 
@@ -156,16 +159,16 @@ const unsafeSecretFileReason = (cwd: string, file: string): string | undefined =
 /**
  * Why `file` must not receive a secret, or `undefined` once it is safe and git-ignored. Checked before
  * anything is written, minted or pushed: beyond {@link unsafeSecretFileReason}, a file `.gitignore`
- * cannot cover is one `git add -A` from the repository.
+ * cannot cover is one `git add -A` from the repository. A dry run answers the same and leaves `.gitignore` as it is.
  */
-const refuseUnsafeSecretFile = (cwd: string, file: string, logger: Logger): string | undefined => {
+const refuseUnsafeSecretFile = (cwd: string, file: string, logger: Logger, dryRun = false): string | undefined => {
     const reason = unsafeSecretFileReason(cwd, file);
 
     if (reason !== undefined) {
         return reason;
     }
 
-    const failure = addDevVariablesIgnorePatterns(cwd, logger);
+    const failure = addDevVariablesIgnorePatterns(cwd, logger, dryRun);
 
     return failure === undefined
         ? undefined
@@ -207,5 +210,4 @@ export {
     removeUnconfirmedMint,
     UNCONFIRMED_MINT_MARKER,
     unconfirmedMintKeys,
-    unsafeSecretFileReason,
 };

@@ -52,7 +52,7 @@ import { discoverAgentInfo } from "./agent-info";
 import { readSendEmailBindings } from "./app-secrets";
 import type { AuthEnvKeys } from "./auth-env-keys";
 import { authEnvKeys } from "./auth-env-keys";
-import { mailDeliveryBindings, usesAdapter } from "./configured-secret-sources";
+import { importsPackage, mailDeliveryBindings, usesAdapter } from "./configured-secret-sources";
 import type { ContainerIR } from "./container-info";
 import { discoverContainerInfo } from "./container-info";
 import { escapeRegExp } from "./dev-variables-format";
@@ -65,6 +65,7 @@ import join from "./path";
 import type { QueueIR } from "./queue-info";
 import { discoverQueueInfo } from "./queue-info";
 import {
+    COMPONENT_FILE,
     constructsEventLogClient,
     EVENT_LOG_CLIENT,
     EVENT_LOG_PACKAGE,
@@ -73,7 +74,7 @@ import {
     loadsUnnamedModule,
     parseModule,
     releaseParsedModules,
-    resolveBarrel,
+    resolveModule,
     runtimeSpecifiersOf,
     withModuleResolutionCache,
 } from "./replica-export-graph";
@@ -107,9 +108,9 @@ const DEFAULT_SCAN_DIRECTORIES = ["lunora", "src"] as const;
  */
 const FRAMEWORK_DIRECTORIES = ["app", "pages", "plugins", "server"] as const;
 
-const FRAMEWORK_ROOT_FILE = /^(?:instrumentation|middleware|proxy)\.[cm]?[jt]s$/u;
+const FRAMEWORK_ROOT_FILE = /^(?:(?:instrumentation|middleware|proxy)\.[cm]?[jt]s|(?:app|error)\.vue)$/u;
 
-/** Components, whose script the TypeScript parse cannot read. */
+/** Single-file components, which the capability scan does not read. */
 const COMPONENT_EXTENSIONS = new Set([".astro", ".svelte", ".vue"]);
 
 const SECRET_PACKAGE_PATTERN = /["'](?:@lunora|lunorash)\/(?:mail|payment)["'/]/u;
@@ -540,8 +541,15 @@ const collectSourceFiles = (directory: string, accumulator: string[], extensions
 
     try {
         entries = readdirSync(directory, { withFileTypes: true });
-    } catch {
-        return;
+    } catch (error) {
+        const { code } = error as NodeJS.ErrnoException;
+
+        if (code === "ENOENT" || code === "ENOTDIR") {
+            return;
+        }
+
+        // The code in a directory that cannot be read may need a binding or a secret, so the scan fails as it does for a file.
+        throw error;
     }
 
     for (const entry of entries) {
@@ -900,7 +908,7 @@ function* reachableModules(roots: Iterable<string>, leaves: ReadonlySet<string>,
         yield source;
 
         for (const specifier of runtimeSpecifiersOf(source)) {
-            const target = resolveBarrel(file, specifier);
+            const target = resolveModule(file, specifier);
 
             if (target !== undefined && !leaves.has(target) && !isWithinDirectory(target, generatedRoot)) {
                 pending.push(target);
@@ -928,35 +936,24 @@ const entryConstructsEventLogClient = (modules: Iterable<ts.SourceFile>): boolea
     return false;
 };
 
-/** Every module of the app the Worker may load, or `undefined` when one of them loads code this cannot follow. */
-const workerModules = (roots: Iterable<string>, generatedRoot: string): ts.SourceFile[] | undefined => {
-    const modules = [...reachableModules(roots, new Set(), generatedRoot)];
+/** Whether a component names the mail or the payment package. Its template may use what the script imports, so what it does with it cannot be told. */
+const isSecretComponent = ({ fileName }: ts.SourceFile): boolean =>
+    COMPONENT_FILE.test(fileName) && SECRET_PACKAGE_PATTERN.test(readFileSync(fileName, "utf8"));
 
+/** Whether `modules` are all the code the Worker may load, and this can read every one of them. */
+const isWholeApp = (modules: ReadonlyArray<ts.SourceFile>): boolean => {
     const inspected = new Set<string>();
 
-    return modules.some(
-        (source) => loadsUnnamedModule(source) || runtimeSpecifiersOf(source).some((specifier) => isUnfollowedSource(source.fileName, specifier, inspected)),
-    )
-        ? undefined
-        : modules;
+    return !modules.some(
+        (source) =>
+            isSecretComponent(source) ||
+            loadsUnnamedModule(source) ||
+            runtimeSpecifiersOf(source).some((specifier) => isUnfollowedSource(source.fileName, specifier, inspected)),
+    );
 };
 
-/**
- * Whether a component of the app names the mail or the payment package. What it does with it cannot be told, so no key may be dropped.
- * Nuxt keeps `app.vue` and `error.vue` at the project root.
- */
-const componentNamesSecretPackage = (projectRoot: string, scanDirectories: ReadonlyArray<string>): boolean => {
-    const components = ["app.vue", "error.vue"].map((name) => join(projectRoot, name)).filter((file) => existsSync(file));
-
-    for (const directory of new Set([...scanDirectories, ...FRAMEWORK_DIRECTORIES])) {
-        collectSourceFiles(join(projectRoot, directory), components, COMPONENT_EXTENSIONS);
-    }
-
-    return components.some((file) => SECRET_PACKAGE_PATTERN.test(readFileSync(file, "utf8")));
-};
-
-/** The files a framework loads by their path, outside the scanned directories. */
-const frameworkFiles = (projectRoot: string): string[] => {
+/** The files a framework loads by their path: those outside the scanned directories, and every component. */
+const frameworkFiles = (projectRoot: string, scanDirectories: ReadonlyArray<string>): string[] => {
     const files = readdirSync(projectRoot)
         .filter((name) => FRAMEWORK_ROOT_FILE.test(name))
         .map((name) => join(projectRoot, name));
@@ -965,35 +962,48 @@ const frameworkFiles = (projectRoot: string): string[] => {
         collectSourceFiles(join(projectRoot, directory), files);
     }
 
+    for (const directory of new Set([...scanDirectories, ...FRAMEWORK_DIRECTORIES])) {
+        collectSourceFiles(join(projectRoot, directory), files, COMPONENT_EXTENSIONS);
+    }
+
     return files;
 };
 
-/** The flags an import alone sets too widely, narrowed to what the code and the wrangler config of this run select. */
+/** The flags for the secrets an import alone does not settle, from the code the app deploys and the wrangler config of this run. */
 const configuredSecretFlags = (
     scanned: Omit<CapabilityScan, "scannedFiles">,
-    roots: Iterable<string>,
+    roots: ReadonlyArray<string>,
     generatedRoot: string,
     options: InferOptions,
 ): Pick<Capabilities, "usesResend" | (typeof PAYMENT_ADAPTERS)[number][0]> => {
-    // Only Cloudflare has `send_email` bindings: on any other host a mailer falls back to Resend whatever the config lists.
-    const onCloudflare = (options.target ?? readProjectTarget(options.projectRoot) ?? DEFAULT_TARGET) === "cloudflare";
-    const configured = scanned.usesMail && onCloudflare ? readSendEmailBindings(options.projectRoot, options.environment) : new Set<string>();
-    // Walked only for an app with a key to drop.
+    const { projectRoot } = options;
+    const framework = frameworkFiles(projectRoot, options.scanDirs ?? DEFAULT_SCAN_DIRECTORIES);
+    // Walked only for an app with a key to drop, or with files the scan did not read.
     const modules =
-        (configured.size > 0 || PAYMENT_ADAPTERS.some(([flag]) => scanned[flag])) &&
-        !componentNamesSecretPackage(options.projectRoot, options.scanDirs ?? DEFAULT_SCAN_DIRECTORIES)
-            ? workerModules(
-                  [...roots, ...frameworkFiles(options.projectRoot)].filter((file) => !TEST_FILE.test(file.slice(options.projectRoot.length))),
-                  generatedRoot,
-              )
-            : undefined;
-    const needed = configured.size > 0 && modules !== undefined ? mailDeliveryBindings(modules) : undefined;
+        framework.length > 0 || scanned.usesMail || PAYMENT_ADAPTERS.some(([flag]) => scanned[flag])
+            ? [
+                  ...reachableModules(
+                      [...roots, ...framework].filter((file) => !TEST_FILE.test(file.slice(projectRoot.length))),
+                      new Set(),
+                      generatedRoot,
+                  ),
+              ]
+            : [];
+    const adapters = new Set(PAYMENT_ADAPTERS.map(([, source]) => source).filter((source) => importsPackage(modules, source)));
+    const usesMail = importsPackage(modules, "@lunora/mail");
+    // Only Cloudflare has `send_email` bindings: on any other host a mailer falls back to Resend whatever the config lists.
+    const onCloudflare = (options.target ?? readProjectTarget(projectRoot) ?? DEFAULT_TARGET) === "cloudflare";
+    const configured = usesMail && onCloudflare ? readSendEmailBindings(projectRoot, options.environment) : new Set<string>();
+    // Inspects the installed packages too, so only for an app with a key to drop.
+    const wholeApp = (adapters.size > 0 || configured.size > 0) && isWholeApp(modules);
+    const needed = configured.size > 0 && wholeApp ? mailDeliveryBindings(modules) : undefined;
 
     return {
-        ...(Object.fromEntries(
-            PAYMENT_ADAPTERS.map(([flag, source]) => [flag, scanned[flag] && (modules === undefined || usesAdapter(modules, source))]),
-        ) as Pick<Capabilities, (typeof PAYMENT_ADAPTERS)[number][0]>),
-        usesResend: scanned.usesMail && !(needed !== undefined && [...needed].every((name) => configured.has(name))),
+        ...(Object.fromEntries(PAYMENT_ADAPTERS.map(([flag, source]) => [flag, adapters.has(source) && (!wholeApp || usesAdapter(modules, source))])) as Pick<
+            Capabilities,
+            (typeof PAYMENT_ADAPTERS)[number][0]
+        >),
+        usesResend: usesMail && !(needed !== undefined && [...needed].every((name) => configured.has(name))),
     };
 };
 
