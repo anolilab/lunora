@@ -5962,29 +5962,7 @@ abstract class ShardDO {
                 this.deliveryFence.recordReceipt(namespace, this.currentRequestMutationId, this.currentDeliveryPermit, now);
             }
 
-            // Throttled GC: drop dedup rows past the retention window at most once
-            // per interval per warm instance.
-            if (now - this.lastIdempotencyTrimAt > IDEMPOTENCY_GC_INTERVAL_MS) {
-                // Stamp BEFORE the sweep, not after: the throttle guard is the
-                // only thing that stops this running again, so a trim that
-                // throws must still push the next attempt out by a full
-                // interval. Stamping after left a persistently failing
-                // full-scan DELETE re-running inside every subsequent
-                // mutation's write transaction, swallowed by the catch below
-                // and getting more expensive each time. Both siblings
-                // (`durable-stream-runner.trim`, `cdc-retention`) stamp first.
-                this.lastIdempotencyTrimAt = now;
-                try {
-                    if (this.deliveryAuthorization) {
-                        this.deliveryFence.trimReceipts(now - IDEMPOTENCY_RETENTION_MS);
-                    }
-                    // Keep the authority marker and native result in lockstep: a
-                    // failed receipt delete must leave the corresponding result row.
-                    trimIdempotent(this.sql as SqlExec, now - IDEMPOTENCY_RETENTION_MS);
-                } catch {
-                    // Retention is best-effort; receipt writes above still fail the mutation atomically.
-                }
-            }
+            this.trimIdempotencyThrottled(now);
         } catch (error) {
             if (this.deliveryAuthorization) {
                 throw error;
@@ -11883,6 +11861,38 @@ abstract class ShardDO {
     }
 
     /**
+     * Drop dedup rows past the retention window, at most once per interval per warm instance. Run inside the write
+     * transaction that stored a row, by every path that stores one.
+     */
+    private trimIdempotencyThrottled(now: number): void {
+        if (now - this.lastIdempotencyTrimAt <= IDEMPOTENCY_GC_INTERVAL_MS) {
+            return;
+        }
+
+        // Stamp BEFORE the sweep, not after: the throttle guard is the
+        // only thing that stops this running again, so a trim that
+        // throws must still push the next attempt out by a full
+        // interval. Stamping after left a persistently failing
+        // full-scan DELETE re-running inside every subsequent
+        // mutation's write transaction, swallowed by the catch below
+        // and getting more expensive each time. Both siblings
+        // (`durable-stream-runner.trim`, `cdc-retention`) stamp first.
+        this.lastIdempotencyTrimAt = now;
+
+        try {
+            if (this.deliveryAuthorization) {
+                this.deliveryFence.trimReceipts(now - IDEMPOTENCY_RETENTION_MS);
+            }
+
+            // Keep the authority marker and native result in lockstep: a
+            // failed receipt delete must leave the corresponding result row.
+            trimIdempotent(this.sql as SqlExec, now - IDEMPOTENCY_RETENTION_MS);
+        } catch {
+            // Retention is best-effort; receipt writes still fail the mutation atomically.
+        }
+    }
+
+    /**
      * A mutation on a `--remote-data` mirror: refused in a read-only session; with `--allow-remote-writes`, run
      * against the mirror, rolled back, committed to the deployed shard, and answered only once the mirror has pulled
      * the commit back (plan 798 phase 2). A conflict pulls and runs the handler again, a bounded number of times.
@@ -12420,7 +12430,11 @@ abstract class ShardDO {
                 await replayRemoteWrites(this.adminWriter(undefined, auth), set.writes);
 
                 if (set.replay !== undefined && replayIdentity !== undefined) {
-                    writeIdempotent(sql, replayIdentity, set.replay.mutationId, JSON.stringify(encodeWire(set.replay.result)), Date.now());
+                    const now = Date.now();
+
+                    writeIdempotent(sql, replayIdentity, set.replay.mutationId, JSON.stringify(encodeWire(set.replay.result)), now);
+                    // A shard that only ever takes remote-dev commits runs no keyed dispatch, the other caller of the sweep.
+                    this.trimIdempotencyThrottled(now);
                 }
 
                 return undefined;

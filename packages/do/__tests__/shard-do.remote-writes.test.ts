@@ -1437,6 +1437,32 @@ describe("shardDO __lunora_admin__:commitRemoteWrites (deployed side)", () => {
         error.mockRestore();
     });
 
+    it("sweeps replay keys past the retention window when it stores one", async () => {
+        expect.assertions(1);
+
+        const keyed = (mutationId: string) => {
+            return { ...set, replay: { mutationId, namespace: "user-1", result: "n1" } };
+        };
+
+        await shard.fetch(rpc(ADMIN_FUNCTIONS.commitRemoteWrites, keyed("m-old"), asRoot));
+        // Two days old: past the one-day window.
+        database.sql.exec("UPDATE __idempotency SET ts = ts - 172800000");
+        // A later deploy of the shard: a fresh instance, whose sweep is due.
+        shard = new DeployedShard(
+            { acceptWebSocket() {}, getWebSockets: () => [], id: { name: "tenant-7" }, storage: { sql: database.sql } } as unknown as ShardDOState,
+            { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN },
+        );
+        shard.changes = [message(1, "a")];
+        await shard.fetch(rpc(ADMIN_FUNCTIONS.commitRemoteWrites, keyed("m-new"), asRoot));
+
+        expect(
+            database.sql
+                .exec("SELECT mutation_id FROM __idempotency ORDER BY mutation_id")
+                .toArray()
+                .map((row) => row["mutation_id"]),
+        ).toStrictEqual(["m-new"]);
+    });
+
     it("refuses a set below the changelog floor, naming the deployed cursor", async () => {
         expect.assertions(2);
 
