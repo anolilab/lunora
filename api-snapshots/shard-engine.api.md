@@ -605,7 +605,6 @@ interface CtxDbOptions {
         fields: string[];
         id: string;
         table: string;
-        triggered?: true;
     }) => void;
     onWrite?: WriteHook;
     relationExistsPushDown?: "always" | "auto" | "never";
@@ -797,6 +796,8 @@ interface DatabaseWriterLike {
     relationWrites?: RelationWriteMap;
     replace: (table: string, id: string, document: Record<string, unknown>, options?: {
         allowExplicitId?: boolean;
+        asStored?: boolean;
+        checkForeignKeys?: boolean;
         verify?: PatchVerifier;
     }) => Promise<void>;
     restore?: (table: string, id: string, options?: {
@@ -1651,6 +1652,7 @@ interface MutationDelta {
     op: "insert" | "update" | "delete";
     row?: Record<string, unknown>;
     table: string;
+    triggered?: true;
 }
 ```
 
@@ -2678,23 +2680,8 @@ type RemoteWrite = {
     op: "deleteAll";
     table: string;
 } | {
-    id: string;
-    op: "patch";
-    patch: Record<string, unknown>;
-    table: string;
-} | {
-    id: string;
-    op: "restore";
-    table: string;
-} | {
     limit?: number;
     op: "deleteWhere";
-    table: string;
-    where: WhereInput;
-} | {
-    limit?: number;
-    op: "patchWhere";
-    patch: Record<string, unknown>;
     table: string;
     where: WhereInput;
 };
@@ -2704,12 +2691,9 @@ type RemoteWrite = {
 
 ```ts
 interface RemoteWriteCaptureLike {
-    dropped: {
-        id: string;
-        table: string;
-    }[];
     inserted?: ReadonlyMap<string, ReadonlyMap<string, Record<string, unknown>>>;
     refused?: Error;
+    updated?: ReadonlyArray<StoredUpdate>;
     writes: RemoteWrite[];
 }
 ```
@@ -3486,6 +3470,16 @@ interface StorageRuleMetadata {
 ```ts
 interface StorageRulesResult {
     rules: StorageRuleMetadata[];
+}
+```
+
+### `StoredUpdate` (interface)
+
+```ts
+interface StoredUpdate {
+    id: string;
+    row: Record<string, unknown>;
+    table: string;
 }
 ```
 

@@ -407,6 +407,7 @@ export type {
     RemoteWriteHooks,
     RemoteWriteOwnerView,
     RemoteWriteSet,
+    StoredUpdate,
 } from "./remote-writes";
 export {
     applicationRowChanges,

@@ -130,6 +130,7 @@ import type {
     SocketAttachment,
     SqlExec,
     StorageRulesResult,
+    StoredUpdate,
     StudioFeaturesResult,
     SubscriptionEnvelope,
     SubscriptionIdentity,
@@ -2195,8 +2196,6 @@ const assertRemoteWritable = (link: RemoteDataLink, system: boolean): void => {
 
 /** One mutation run's `--allow-remote-writes` capture: what its `ctx.db` wrote and the tables it read. */
 interface RemoteWriteCapture {
-    /** The patches `.dropStalePatches()` dropped during the run, which must not ship. */
-    dropped: { id: string; table: string }[];
     /** The function whose `ctx.db` made the first write, named in the deployed audit entry. */
     functionPath?: string;
     /** Every row an insert stored during the run, a trigger's included, as stored before its `after` triggers ran. */
@@ -2206,6 +2205,8 @@ interface RemoteWriteCapture {
     /** Why the set must not commit though the handler returned: a bulk write it caught had partly applied. */
     refused?: Error;
     tables: Set<string>;
+    /** Every row an update stored outside a trigger during the run, in order, as stored before its `after` triggers ran. */
+    updated: StoredUpdate[];
     writes: RemoteWrite[];
 }
 
@@ -4869,12 +4870,7 @@ abstract class ShardDO {
      * both worlds. This is the trace: table, row and the fields the caller tried
      * to write, on the request log the studio and `ctx.log` readers already show.
      */
-    protected recordStalePatchDropped(event: { fields: string[]; id: string; table: string; triggered?: true }): void {
-        // A trigger's drop is not the handler's: the handler's own patch of that row still changed it and must ship.
-        if (event.triggered !== true) {
-            this.remoteWriteCapture?.dropped.push({ id: event.id, table: event.table });
-        }
-
+    protected recordStalePatchDropped(event: { fields: string[]; id: string; table: string }): void {
         this.logs.push({
             level: "warn",
             message: `dropStalePatches: discarded a stale patch on "${event.table}" row ${event.id} (fields: ${event.fields.join(", ")}) — those fields changed after the caller's baseline`,
@@ -4884,8 +4880,8 @@ abstract class ShardDO {
 
     /**
      * Note a row write while a remote-write capture is open. The generated handler ctx calls it from the writer's
-     * `broadcast`, which reports an insert after the row is stored and before its `after` triggers run: that image is
-     * what a trusted replay must store, since the deployed writer runs those triggers again.
+     * `broadcast`, which reports an insert or update after the row is stored and before its `after` triggers run:
+     * that image is what a trusted replay must store, since the deployed writer runs those triggers again.
      */
     protected recordRemoteWriteDelta(delta: MutationDelta): void {
         const capture = this.remoteWriteCapture;
@@ -4900,7 +4896,21 @@ abstract class ShardDO {
             capture.memoryWrite ??= delta.table;
         }
 
-        if (delta.op !== "insert" || delta.row === undefined) {
+        if (delta.row === undefined) {
+            return;
+        }
+
+        // A trigger's update is derived again by the deployed replay; only an image a handler call stored ships.
+        if (delta.op === "update") {
+            if (delta.triggered !== true) {
+                // Copied: the `after` triggers receive this same object and may change it in place.
+                capture.updated.push({ id: delta.key, row: structuredClone(delta.row), table: delta.table });
+            }
+
+            return;
+        }
+
+        if (delta.op !== "insert") {
             return;
         }
 
@@ -12098,7 +12108,7 @@ abstract class ShardDO {
                     throw remoteDataUnavailableError(link);
                 }
 
-                const capture: RemoteWriteCapture = { dropped: [], inserted: new Map(), tables: new Set<string>(), writes: [] };
+                const capture: RemoteWriteCapture = { inserted: new Map(), tables: new Set<string>(), updated: [], writes: [] };
 
                 this.remoteWriteCapture = capture;
 

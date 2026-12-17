@@ -435,10 +435,9 @@ interface CtxDbOptions {
      * Notified when `.dropStalePatches()` discards a write. The drop is otherwise
      * invisible by design — no row change, no CDC entry, no broadcast — and a
      * silent data loss with no trace is the worst of both worlds, so the shard
-     * logs it through this seam. `triggered` marks a drop made by a trigger's write rather than by the
-     * call that fired it, which a remote-write capture must not mistake for a drop of that call's own patch.
+     * logs it through this seam.
      */
-    onStalePatchDropped?: (event: { fields: string[]; id: string; table: string; triggered?: true }) => void;
+    onStalePatchDropped?: (event: { fields: string[]; id: string; table: string }) => void;
     onWrite?: WriteHook;
 
     /**
@@ -2551,6 +2550,16 @@ const meterGlobalDatabase = (global: DatabaseWriterLike | undefined, headroom: T
 /** A writer and its unmetered twin allocate from one commit sequence, keyed by the twin's options. */
 const commitSequences = new WeakMap<CtxDbOptions, { value: number | undefined }>();
 
+/**
+ * The writer's `broadcast`, tagging each delta a trigger's write reports: a consumer that keeps a call's own row
+ * images (a remote-write capture) must not take the trigger's for them.
+ */
+const markTriggerWrites =
+    (report: BroadcastDelta | undefined, depth: { value: number }): BroadcastDelta =>
+    (delta) => {
+        report?.(depth.value > 0 ? { ...delta, triggered: true } : delta);
+    };
+
 /** ...and count one trigger-recursion depth, so an erase started inside a trigger does not reset the guard. */
 const triggerDepths = new WeakMap<CtxDbOptions, { value: number }>();
 
@@ -2597,7 +2606,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     };
     const sql = meterReadBytes(options.sql, headroom, options.schema);
     const { schema } = options;
-    const broadcast = options.broadcast ?? (() => undefined);
+    const broadcast = markTriggerWrites(options.broadcast, triggerDepth);
 
     /**
      * Both by-id arguments are `string`, so the compiler cannot tell a swapped `(id, table)` call from a valid one.
@@ -3465,8 +3474,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         }
     };
 
-    const staleDropEvent = (table: string, id: string, patch: Record<string, unknown>): { fields: string[]; id: string; table: string; triggered?: true } => {
-        return { fields: Object.keys(stripReservedPatchFields(patch)), id, table, ...(triggerDepth.value > 0 ? { triggered: true as const } : {}) };
+    const staleDropEvent = (table: string, id: string, patch: Record<string, unknown>): { fields: string[]; id: string; table: string } => {
+        return { fields: Object.keys(stripReservedPatchFields(patch)), id, table };
     };
 
     // Companion-index maintenance (aggregate counters, rank companions, FTS
@@ -5758,20 +5767,26 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // timestamp; the `??` chain keeps it unevaluated on the normal paths.
             const creationTime = replayed ?? stored ?? clock();
             const replacement: Record<string, unknown> = { ...document, ...commitSeqFields(tableName), _creationTime: creationTime, _id: id };
+            const trusted = replaceOptions?.allowExplicitId === true;
+            const asStored = trusted && replaceOptions.asStored === true;
 
-            applyOnUpdate(tableDefinition, document, replacement, auth);
+            // A stored image already holds what its update hooks and server defaults produced; running them again
+            // would restamp a server default to this caller where the write that stored it left the column alone.
+            if (!asStored) {
+                applyOnUpdate(tableDefinition, document, replacement, auth);
+            }
 
             // Refinement checks fire on the post-onUpdate row so a defaulted
             // field still has to satisfy its `.check()` predicate. A `v.from` column
             // the caller wrote is stored as its parsed output; an update hook's value
             // is already that output, and so is a trusted replay's document.
-            const trusted = replaceOptions?.allowExplicitId === true;
             // `replace` takes an insert document, so a column it leaves out takes its schema's default as on insert,
             // except on a trusted replay, which restores a stored row as it was.
             const replaced = runRowValidators(tableDefinition, trusted ? replacement : applySchemaDefaults(tableDefinition, replacement), {
                 previous: () => previous,
                 supplied: document,
                 table: tableName,
+                ...(asStored ? { tolerateStoredNull: true } : {}),
                 trusted,
             });
 
@@ -5783,7 +5798,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             }
 
             // After the `before` trigger, which may create the referenced parent.
-            if (!trusted) {
+            if (!trusted || replaceOptions.checkForeignKeys === true) {
                 assertForeignKeysExist(tableName, replaced, previous);
             }
 

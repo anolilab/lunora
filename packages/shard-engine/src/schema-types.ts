@@ -811,6 +811,8 @@ export interface MutationDelta {
     op: "insert" | "update" | "delete";
     row?: Record<string, unknown>;
     table: string;
+    /** A trigger's write: the call that fired the trigger did not store this row image itself. */
+    triggered?: true;
 }
 
 /** Structural surface the RLS guard wraps. */
@@ -1100,7 +1102,25 @@ export interface DatabaseWriterLike {
     relationWrites?: RelationWriteMap;
 
     /** `verify` is taken on the row the replace writes, after defaults and update hooks; `false` raises FORBIDDEN. */
-    replace: (table: string, id: string, document: Record<string, unknown>, options?: { allowExplicitId?: boolean; verify?: PatchVerifier }) => Promise<void>;
+    replace: (
+        table: string,
+        id: string,
+        document: Record<string, unknown>,
+        options?: {
+            allowExplicitId?: boolean;
+
+            /**
+             * Under `allowExplicitId`: `document` is a row image this writer's schema stored, its update hooks' and
+             * server defaults' values included, so neither runs again and an optional field's stored `null` passes as
+             * on `patch`.
+             */
+            asStored?: boolean;
+
+            /** Check `v.id` references under `allowExplicitId` too, which skips them for an import's rows. */
+            checkForeignKeys?: boolean;
+            verify?: PatchVerifier;
+        },
+    ) => Promise<void>;
     /** `verify` is taken on the restored row, after update hooks, as `patch`'s is; `false` raises FORBIDDEN. */
     restore?: (table: string, id: string, options?: { verify?: PatchVerifier }) => Promise<void>;
 

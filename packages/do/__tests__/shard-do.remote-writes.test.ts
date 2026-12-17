@@ -56,11 +56,11 @@ class DeployedShard extends ShardDO {
             return id;
         };
 
-        const patch = async (table: string, id: string, fields: Record<string, unknown>): Promise<void> => {
-            this.replayed.push({ auth, call: ["patch", table, id, fields] });
+        const replace = async (table: string, id: string, document: Record<string, unknown>, options?: Record<string, unknown>): Promise<void> => {
+            this.replayed.push({ auth, call: ["replace", table, id, document, options] });
         };
 
-        return { insert, patch } as never;
+        return { insert, replace } as never;
     }
 
     protected override currentCdcCursor(): number {
@@ -164,15 +164,26 @@ class MirrorShard extends ShardDO {
 
                             throw new Error("the second chunk failed");
                         },
-                        // `.dropStalePatches()` drops the patch of a row named "stale", reporting it as the writer does. A
-                        // row named "triggered" takes the patch, and then an `after` trigger's own stale patch of it drops.
-                        patch: async (table: string, id: string, _patch: Record<string, unknown>) => {
+                        // `.dropStalePatches()` drops the patch of a row named "stale", reporting it as the writer does and
+                        // storing nothing. Any other row is stored and reported; a row named "triggered" is then updated
+                        // again by an `after` trigger.
+                        patch: async (table: string, id: string, patch: Record<string, unknown>) => {
                             if (id === "stale") {
                                 this.recordStalePatchDropped({ fields: ["text"], id, table });
+
+                                return;
                             }
 
+                            this.recordRemoteWriteDelta({ key: id, op: "update", row: { _commitSeq: 3, _creationTime: 1, _id: id, ...patch }, table });
+
                             if (id === "triggered") {
-                                this.recordStalePatchDropped({ fields: ["text"], id, table, triggered: true });
+                                this.recordRemoteWriteDelta({
+                                    key: id,
+                                    op: "update",
+                                    row: { _creationTime: 1, _id: id, ...patch, views: 1 },
+                                    table,
+                                    triggered: true,
+                                });
                             }
                         },
                     },
@@ -861,14 +872,23 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         expect(deployed.replayed.map((entry) => entry.call[0])).toStrictEqual(["insert"]);
     });
 
-    it("ships a patch whose after trigger dropped its own stale patch of the same row", async () => {
+    it("ships a patch as the row it stored, not as the row its after trigger then left", async () => {
         expect.assertions(2);
 
         const shard = mirror();
         const response = await shard.fetch(rpc("messages:patchTriggered"));
 
         expect(response.status).toBe(200);
-        expect(deployed.replayed.map((entry) => entry.call.slice(0, 3))).toStrictEqual([["patch", "messages", "triggered"]]);
+        // The deployed replay runs the trigger again; the mirror's `_commitSeq` is the deployed writer's to stamp.
+        expect(deployed.replayed.map((entry) => entry.call)).toStrictEqual([
+            [
+                "replace",
+                "messages",
+                "triggered",
+                { _creationTime: 1, _id: "triggered", text: "new" },
+                { allowExplicitId: true, asStored: true, checkForeignKeys: true },
+            ],
+        ]);
     });
 
     it("runs an action's composed mutation for the caller its ctx resolved, not the request fields", async () => {
