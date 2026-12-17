@@ -605,6 +605,22 @@ describe("shardDO --remote-data", () => {
         expect(frames).toStrictEqual([{ shardKey: "tenant-7", type: "replica_bootstrap" }]);
     });
 
+    it("keeps every socket on the owner, whose follow alarm stops when the owner holds none", async () => {
+        expect.assertions(1);
+
+        sockets = [{} as WebSocket, {} as WebSocket];
+
+        const shard = new MirrorShard(state(mirrorDatabase, "tenant-7"), {
+            LUNORA_RELAY_THRESHOLD: "1",
+            [REMOTE_DATA_ENVIRONMENT_VAR]: "staging",
+            [REMOTE_DATA_KEY_VAR]: SESSION_KEY,
+            [REMOTE_DATA_PROXY_VAR]: PROXY,
+        });
+        const response = await shard.fetch(new Request("https://shard.internal/_lunora/route", { method: "GET" }));
+
+        await expect(response.json()).resolves.toStrictEqual({ relayCount: 0 });
+    });
+
     it("keeps pulling on the alarm while a socket is open, and stops when none is", async () => {
         expect.assertions(4);
 

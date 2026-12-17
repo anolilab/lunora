@@ -18874,7 +18874,9 @@ abstract class ShardDO {
         // relays to spread new connections across before a WS upgrade. Internal —
         // reachable only via the runtime's worker-side forward, returns just a count.
         if (url.pathname === "/_lunora/route" && request.method === "GET") {
-            return jsonResponse({ relayCount: this.relay?.relayCount() ?? 0 });
+            // A mirror keeps every socket: its follow alarm runs only while the owner holds one, so a shape held on a
+            // relay would stop hearing deployed changes once the owner's last socket closed.
+            return jsonResponse({ relayCount: this.remoteData === undefined ? (this.relay?.relayCount() ?? 0) : 0 });
         }
 
         // Batch dispatch (plan 088): each entry replays through the single-call
