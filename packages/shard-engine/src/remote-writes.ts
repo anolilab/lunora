@@ -121,8 +121,9 @@ const optionalLimit = (value: unknown): { limit?: number } => {
         return {};
     }
 
-    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
-        throw new LunoraError("BAD_REQUEST", "remote write: `limit` must be a positive integer");
+    // The writer's own rule (`resolveBatchCap`): `Infinity` lifts the cap, and `0` is a cap a call may pass.
+    if (typeof value !== "number" || (value !== Number.POSITIVE_INFINITY && (!Number.isSafeInteger(value) || value < 0))) {
+        throw new LunoraError("BAD_REQUEST", "remote write: `limit` must be a non-negative integer or Infinity");
     }
 
     return { limit: value };

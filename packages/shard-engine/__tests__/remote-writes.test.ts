@@ -118,6 +118,18 @@ describe("parseRemoteWriteSet", () => {
         expect(parseRemoteWriteSet({ ...valid, writes }).writes).toStrictEqual(writes);
     });
 
+    it("keeps every limit the local writer accepts, Infinity and 0 included", () => {
+        expect.assertions(1);
+
+        const writes = [
+            { docs: [{ _id: "u1" }], limit: Number.POSITIVE_INFINITY, op: "insertManyUnsafe", table: "posts" },
+            { limit: 0, op: "deleteWhere", table: "posts", where: {} },
+            { limit: 0, op: "patchWhere", patch: { done: true }, table: "posts", where: {} },
+        ];
+
+        expect(parseRemoteWriteSet({ ...valid, writes }).writes).toStrictEqual(writes);
+    });
+
     it.each([
         [{ ...valid, baseSeq: -1 }, /baseSeq/u],
         [{ ...valid, writes: [] }, /non-empty/u],
@@ -125,7 +137,8 @@ describe("parseRemoteWriteSet", () => {
         [{ ...valid, epoch: "" }, /epoch/u],
         [{ ...valid, writes: [{ op: "wipeShard", table: "posts" }] }, /unknown op/u],
         [{ ...valid, writes: [{ id: "p1", op: "patch", patch: "x", table: "posts" }] }, /patch/u],
-        [{ ...valid, writes: [{ limit: 0, op: "deleteWhere", table: "posts", where: {} }] }, /limit/u],
+        [{ ...valid, writes: [{ limit: -1, op: "deleteWhere", table: "posts", where: {} }] }, /limit/u],
+        [{ ...valid, writes: [{ limit: 1.5, op: "deleteWhere", table: "posts", where: {} }] }, /limit/u],
     ])("refuses a malformed set: %o", (args, message) => {
         expect.assertions(2);
 
