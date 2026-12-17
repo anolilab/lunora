@@ -1,3 +1,7 @@
+## @lunora/rspack [1.0.0-alpha.158](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.157...@lunora/rspack@1.0.0-alpha.158) (2026-12-17)
+
+- fix(config): check the config a configPath names (#1931)
+
 ## @lunora/rspack [1.0.0-alpha.157](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.156...@lunora/rspack@1.0.0-alpha.157) (2026-12-16)
 
 - fix(config): harden dev-vars scaffolding against pipes, links and stale state (#1914)

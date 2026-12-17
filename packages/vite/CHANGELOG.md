@@ -1,3 +1,7 @@
+## @lunora/vite [1.0.0-alpha.442](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.441...@lunora/vite@1.0.0-alpha.442) (2026-12-17)
+
+- fix(config): check the config a configPath names (#1931)
+
 ## @lunora/vite [1.0.0-alpha.441](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.440...@lunora/vite@1.0.0-alpha.441) (2026-12-17)
 
 - feat(studio): show remote-data sessions in Studio and run them under vite (#1928)
