@@ -14,10 +14,12 @@ import { parse as parseJsonc } from "jsonc-parser";
 
 import { applyModify } from "../jsonc-edit";
 import join from "../path";
+import bindingNameOwner from "./binding-name-owner";
 import type { Manifest } from "./lunora-manifest";
 import { canonical, recordManifestKey } from "./lunora-manifest";
 import { DEV_CONFIG } from "./reconcile-services";
 import { readWranglerJsonc } from "./wrangler-path";
+import type { WranglerShape } from "./wrangler-shape";
 
 const DEV_RESOURCES_RECORD = "devBindings";
 
@@ -32,7 +34,11 @@ type ResourceShape = Partial<Record<DevResourceSection, unknown>>;
 
 interface MirrorResult {
     added: string[];
-    /** `section/BINDING` of each hand-written entry that names another resource than the deployment entry of that binding. */
+
+    /**
+     * `section/BINDING` of each hand-written entry that names another resource than the deployment entry of that binding,
+     * in the same section or, under the same name, in another one.
+     */
     conflicts: string[];
     owned: OwnedDevResources;
     text: string;
@@ -74,6 +80,12 @@ const resourceOf = (section: DevResourceSection, entry: unknown): unknown => {
  */
 const mirrorResourceBindings = (text: string, current: ResourceShape, source: ResourceShape, owned: OwnedDevResources): MirrorResult => {
     const result: MirrorResult = { added: [], conflicts: [], owned: {}, text, updated: [] };
+    // What stays whatever is mirrored: every section but the D1 / KV / R2 entries Lunora wrote.
+    const kept: Record<string, unknown> = { ...current };
+
+    for (const section of DEV_RESOURCE_SECTIONS) {
+        kept[section] = entriesOf(current, section).filter((entry) => !new Set(owned[section]).has(bindingOf(entry)));
+    }
 
     for (const section of DEV_RESOURCE_SECTIONS) {
         const ownedNames = new Set(owned[section]);
@@ -91,14 +103,21 @@ const mirrorResourceBindings = (text: string, current: ResourceShape, source: Re
             }
         }
 
-        const ours = [...desired].filter(([name]) => !handWrittenNames.has(name));
+        // wrangler rejects a name bound twice in one worker, so another section's entry keeps the name.
+        const elsewhere = { ...kept, [section]: undefined } as WranglerShape;
+        const taken = new Map(
+            [...desired.keys()].filter((name) => !handWrittenNames.has(name)).map((name) => [name, bindingNameOwner(elsewhere, name)] as const),
+        );
+        const ours = [...desired].filter(([name]) => !handWrittenNames.has(name) && taken.get(name) === undefined);
+        const oursNames = new Set(ours.map(([name]) => name));
         const added = ours.filter(([name]) => !previous.has(name)).map(([name]) => `${section}/${name}`);
         const updated = [
             ...ours.filter(([name, entry]) => previous.has(name) && canonical(previous.get(name)) !== canonical(entry)).map(([name]) => `${section}/${name}`),
-            ...[...previous.keys()].filter((name) => !desired.has(name)).map((name) => `${section}/${name} (removed)`),
+            ...[...previous.keys()].filter((name) => !oursNames.has(name)).map((name) => `${section}/${name} (removed)`),
         ];
 
         result.conflicts.push(
+            ...[...taken].flatMap(([name, owner]) => (owner === undefined ? [] : [`${owner}/${name}`])),
             ...handWritten
                 .filter(
                     (entry) =>
@@ -189,7 +208,10 @@ const planDevConfigResources = (
         return unchanged;
     }
 
-    const step = mirrorResourceBindings(base?.original === text ? base.text : text, parsed, source, recorded);
+    const start = base?.original === text ? base.text : text;
+    // Parsed from the planned text, so a service binding planned this pass holds its name too.
+    const current = start === text ? parsed : (parseJsonc(start, [], { allowTrailingComma: true }) as ResourceShape);
+    const step = mirrorResourceBindings(start, current, source, recorded);
 
     return {
         added: step.added,

@@ -375,6 +375,57 @@ describe("dev sidecar resource bindings", () => {
         expect(result.warnings.filter((warning) => warning.includes("wrangler.dev.jsonc d1_databases/DB"))).toStrictEqual([]);
     });
 
+    it("leaves a deployment binding out when wrangler.dev.jsonc binds its name in another section by hand", () => {
+        expect.assertions(3);
+
+        const localCache = { binding: "CACHE", id: "dev-kv" };
+
+        writeFileSync(join(root, "wrangler.dev.jsonc"), JSON.stringify({ kv_namespaces: [localCache], main: "lunora/server.ts" }), "utf8");
+        deployment({ d1_databases: [{ ...db, binding: "CACHE" }] });
+
+        const result = reconcileWranglerBindings(root, inferred(undefined));
+
+        expect(devConfig()["d1_databases"]).toBeUndefined();
+        expect(devConfig()["kv_namespaces"]).toStrictEqual([localCache]);
+        expect(result.warnings).toContainEqual(expect.stringContaining("wrangler.dev.jsonc kv_namespaces/CACHE"));
+    });
+
+    it("drops a binding it mirrored once wrangler.dev.jsonc binds its name in another section by hand", () => {
+        expect.assertions(2);
+
+        deployment({ d1_databases: [db] });
+        reconcileWranglerBindings(root, inferred(undefined));
+
+        const config = devConfig();
+
+        writeFileSync(join(root, "wrangler.dev.jsonc"), JSON.stringify({ ...config, r2_buckets: [{ binding: "DB", bucket_name: "dev-files" }] }), "utf8");
+        reconcileWranglerBindings(root, inferred(undefined));
+
+        expect(devConfig()["d1_databases"]).toBeUndefined();
+        expect(lunora()["devBindings"]).toBeUndefined();
+    });
+
+    it("leaves a deployment binding out when a service binding planned for wrangler.dev.jsonc takes its name", () => {
+        expect.assertions(2);
+
+        const parser: ServiceBindingIR = {
+            binding: "PARSER",
+            envWorkers: {},
+            main: join(root, "services", "parser", "src/index.ts"),
+            name: "parser",
+            publicScopes: [],
+            worker: "parser",
+            wranglerPath: join(root, "services", "parser", "wrangler.jsonc"),
+        };
+
+        deployment({ kv_namespaces: [{ binding: "PARSER", id: "kv1" }] });
+
+        const result = reconcileWranglerBindings(root, inferred([parser]));
+
+        expect(devConfig()["kv_namespaces"]).toBeUndefined();
+        expect(result.warnings).toContainEqual(expect.stringContaining("wrangler.dev.jsonc services/PARSER"));
+    });
+
     it("leaves a project without wrangler.dev.jsonc, and its manifest, alone", () => {
         expect.assertions(2);
 
