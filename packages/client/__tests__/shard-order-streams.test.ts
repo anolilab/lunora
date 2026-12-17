@@ -4,7 +4,15 @@ import type { ShardOrderRequest } from "../src/shard-order-streams";
 import { isOrdered, ShardOrderStreams } from "../src/shard-order-streams";
 
 const request = (overrides: Partial<ShardOrderRequest> = {}): ShardOrderRequest => {
-    return { clientId: "", defaultShard: "__root__", identity: '"subj:a"', incarnation: "instance-1", shardKey: undefined, ...overrides };
+    return {
+        clientId: "",
+        defaultShard: "__root__",
+        identity: '"subj:a"',
+        incarnation: "instance-1",
+        omittedCallsRerouted: false,
+        shardKey: undefined,
+        ...overrides,
+    };
 };
 
 describe("shard order streams", () => {
@@ -43,6 +51,16 @@ describe("shard order streams", () => {
         const named = streams.take(request({ shardKey: "__root__" }));
 
         expect([omitted.seq, named.seq]).toEqual([1, 2]);
+    });
+
+    it("keeps the default on its own counter when the app reroutes omitted calls", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+        const omitted = streams.take(request({ omittedCallsRerouted: true }));
+        const named = streams.take(request({ omittedCallsRerouted: true, shardKey: "__root__" }));
+
+        expect([omitted.seq, named.seq]).toEqual([1, 1]);
     });
 
     it("keeps a named non-default shard on its own counter", () => {

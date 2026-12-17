@@ -486,7 +486,8 @@ public final class Client {
         synchronized (lock) {
             if (next == null && authToken != null) {
                 throw new IllegalStateException(
-                        "the identity cannot be cleared while a token is set: call authToken(null) first");
+                        "the identity cannot be cleared while a token is set: call authToken(null)"
+                                + " first");
             }
 
             String previous = identity;

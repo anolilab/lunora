@@ -158,7 +158,8 @@ class LunoraClient {
   ///   ..authToken = refreshed;
   /// ```
   ///
-  /// Setting a new identity or token re-flushes the queued writes.
+  /// Between the two, writes queued under the new subject are held: the token is
+  /// still the previous user's. Setting a new identity or token re-flushes them.
   String? get authToken => transport.authToken;
 
   set authToken(String? value) => _changeIdentity(() => transport.authToken = value);
@@ -192,12 +193,15 @@ class LunoraClient {
   void _changeIdentity(void Function() change) {
     final previous = transport.identityFingerprint();
     final previousToken = transport.authToken;
+    final previouslyMatched = transport.tokenMatchesSubject;
 
     change();
 
     final identityChanged = previous != transport.identityFingerprint();
 
-    if ((identityChanged || previousToken != transport.authToken) && _queue.size > 0) {
+    final credentialChanged = previousToken != transport.authToken || previouslyMatched != transport.tokenMatchesSubject;
+
+    if ((identityChanged || credentialChanged) && _queue.size > 0) {
       scheduleMicrotask(_flushConnectedShards);
     }
 

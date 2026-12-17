@@ -10,9 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 
 use crate::delta::{resolve_delta, Resolved};
-use crate::offline::{
-    random_id, same_shard, Identity, OfflineQueue, SettledHandler, CODE_PAYLOAD_TOO_LARGE, CODE_WIRE_DECODE_FAILED, MAX_RETRY_AFTER_MS,
-};
+use crate::offline::{random_id, same_shard, Identity, OfflineQueue, SettledHandler, CODE_PAYLOAD_TOO_LARGE, CODE_WIRE_DECODE_FAILED, MAX_RETRY_AFTER_MS};
 use crate::optimistic::{drop_confirmed_layers, fold, OptimisticState};
 pub use crate::submit::MutationSettled;
 use crate::submit::{args_key, matches};
@@ -572,10 +570,9 @@ pub struct Client {
     /// An opaque, stable, NON-SECRET stamp for whoever is signed in — a user id,
     /// not a bearer token. It is persisted alongside every queued write and
     /// re-checked before that write replays, so a restart cannot push one user's
-    /// queued writes as another. Left `None`, a write is stamped with a digest
-    /// of the bearer token instead ([`crate::offline::token_stamp`]; signed out
-    /// with no token either), so a new token is a new identity. Set through
-    /// [`Client::set_identity`], which evicts the previous session on a change.
+    /// queued writes as another. `None` is signed out, and is refused while a
+    /// token is set. Set through [`Client::set_identity`], which evicts the
+    /// previous session on a change.
     identity: Option<String>,
     /// The durable write queue backing [`Client::submit`].
     pub offline_queue: OfflineQueue,
@@ -1020,7 +1017,9 @@ impl Client {
     /// while a token is set is refused (`Err`, the identity is unchanged).
     pub fn set_identity(&mut self, identity: Option<String>) -> Result<(), ClientError> {
         if identity.is_none() && self.auth_token.is_some() {
-            return Err(ClientError::Refused("the identity cannot be cleared while a token is set: call set_auth_token(None) first"));
+            return Err(ClientError::Refused(
+                "the identity cannot be cleared while a token is set: call set_auth_token(None) first",
+            ));
         }
 
         let previous = std::mem::replace(&mut self.identity, identity);

@@ -222,7 +222,7 @@ import { api } from "../../lunora/_generated/api";
 
 export default defineEventHandler(async () => {
     // Per request — never reuse a client across requests (token leakage).
-    const client = createServerClient({ url: process.env.LUNORA_URL!, token });
+    const client = createServerClient({ url: process.env.LUNORA_URL!, token, subject: userId });
 
     return { preloaded: await preloadQuery(client, api.posts.list, {}) };
 });

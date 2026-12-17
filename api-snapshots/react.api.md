@@ -1335,7 +1335,7 @@ interface ServerCallOptions {
 }
 ```
 
-### `ServerClientOptions` (interface)
+### `ServerClientOptions` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 

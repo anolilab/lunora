@@ -1,7 +1,7 @@
 import { LunoraClient } from "../lunora-client";
 
-/** Options accepted by {@link createServerClient}. */
-export interface ServerClientOptions {
+/** The `createServerClient` options that do not depend on who is signed in. */
+interface ServerClientBaseOptions {
     /**
      * `fetch` implementation used for HTTP RPC. Defaults to the ambient global
      * `fetch` (present in Node 18+, Workers, and meta-framework SSR runtimes).
@@ -10,8 +10,14 @@ export interface ServerClientOptions {
      */
     fetch?: typeof fetch;
 
-    /** The user id the `token` belongs to: the identity its ordering and queued writes are kept under. Required with `token`. */
-    subject?: string;
+    /** Base URL of the deployed Lunora worker, e.g. `https://app.example.workers.dev`. */
+    url: string;
+}
+
+/** A signed-in request: the bearer token and the user it belongs to, always together. */
+interface ServerClientCredentials {
+    /** The user id the `token` belongs to. */
+    subject: string;
 
     /**
      * Bearer token sent as `Authorization: Bearer <token>` on every RPC. In an
@@ -20,11 +26,11 @@ export interface ServerClientOptions {
      * load runs as the signed-in user — and so the client subscription that
      * resumes after hydration carries the same identity.
      */
-    token?: string;
-
-    /** Base URL of the deployed Lunora worker, e.g. `https://app.example.workers.dev`. */
-    url: string;
+    token: string;
 }
+
+/** Options accepted by {@link createServerClient}. A `token` needs its `subject`; a loader that forwards cookies passes neither. */
+export type ServerClientOptions = ServerClientBaseOptions & (ServerClientCredentials | { subject?: never; token?: never });
 
 /**
  * Build a request-scoped {@link LunoraClient} for use inside an SSR loader. SSR
@@ -46,9 +52,7 @@ export const createServerClient = (options: ServerClientOptions): LunoraClient =
     const client = new LunoraClient({ fetch: options.fetch, url: options.url });
 
     if (options.token !== undefined) {
-        // A token without its subject is refused by the client; `null` makes that refusal explicit.
-        // eslint-disable-next-line unicorn/no-null -- `null` is the signed-out subject; the client refuses a token without one
-        client.setAuthToken(options.token, options.subject ?? null);
+        client.setAuthToken(options.token, options.subject);
     }
 
     return client;

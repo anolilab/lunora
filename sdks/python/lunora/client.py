@@ -532,6 +532,8 @@ class LunoraClient:
         self.ws_url = ws_url if ws_url is not None else _join(_derive_ws_url(url), WS_PATH)
         #: See :attr:`auth_token`. Set directly here: a first token flushes nothing.
         self._auth_token = auth_token
+        #: The identity in place when the token was set: whose token it is.
+        self._token_identity: Identity = identity
         #: Run when :attr:`auth_token` changes; ``connect_and_run`` registers one
         #: that re-flushes its shard while the socket is up.
         self._token_listeners: list[Callable[[], None]] = []
@@ -1453,18 +1455,28 @@ class LunoraClient:
             # the reference's setAuthToken takes the subject with the token.
             if value is not None and self._identity is None:
                 raise ValueError(
-                    "a token needs its identity: set `identity` (the user id the token belongs to) before the token, "
-                    "or set the token to None when signed out"
+                    "a token needs its identity: set `identity` (the user id the token belongs to) before the token, or set the token to None when signed out"
                 )
 
             previous = self._identity_fingerprint()
-            changed, self._auth_token = value != self._auth_token, value
+            # The same token set again under a new identity is news to the replay gate too.
+            changed = value != self._auth_token or self._token_identity != self._identity
+            self._auth_token, self._token_identity = value, self._identity
             listeners = list(self._token_listeners) if value is not None else []
             if previous is not None and previous != self._identity_fingerprint():
                 self._evict_session(deferred)
         _run_callbacks(deferred, "subscription callback")
         if changed:
             _run_callbacks(listeners, "token listener")
+
+    def _token_matches_identity(self) -> bool:
+        """Whether the current token, if any, was set under the current identity; call with the lock held.
+
+        False between the two halves of an account switch, once the new
+        :attr:`identity` is set and its token is not.
+        """
+
+        return self._auth_token is None or self._token_identity == self._identity
 
     def _identity_fingerprint(self) -> Identity:
         """Who a write queued now belongs to; call with the lock held.

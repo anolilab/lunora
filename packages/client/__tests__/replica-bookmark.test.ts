@@ -102,6 +102,32 @@ describe("replica read-your-writes bookmark", () => {
         expect(minSeqOf(fetchMock, 2)).toBe("21");
     });
 
+    it("keeps omitted calls apart from the default when the app reroutes them to another shard", async () => {
+        expect.assertions(3);
+
+        // The app sends an omitted call to the caller's own shard before the worker sees it, so the worker's default is not
+        // where that call went.
+        const fetchMock = vi.fn<typeof fetch>(async (_url, init) => {
+            const { shardKey = "user-1" } = JSON.parse(init?.body as string) as { shardKey?: string };
+
+            return Response.json({ commitCursor: 21, result: null }, { headers: { "x-lunora-default-shard": "__root__", "x-lunora-shard-key": shardKey } });
+        });
+        const instance = client(fetchMock);
+
+        await instance.mutation(fnRef("posts:add"), {});
+        await instance.query(fnRef("posts:list"), {}, { shardKey: "__root__" });
+
+        expect(minSeqOf(fetchMock, 1)).toBeUndefined();
+
+        await instance.query(fnRef("posts:list"), {}, { shardKey: "user-1" });
+
+        expect(minSeqOf(fetchMock, 2)).toBe("21");
+
+        await instance.query(fnRef("posts:list"), {});
+
+        expect(minSeqOf(fetchMock, 3)).toBe("21");
+    });
+
     it("keeps the cursor per shard", async () => {
         expect.assertions(2);
 

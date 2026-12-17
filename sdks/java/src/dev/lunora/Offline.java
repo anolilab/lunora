@@ -2,6 +2,7 @@ package dev.lunora;
 
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -32,8 +33,8 @@ import java.util.function.Supplier;
  * consumer here injects whatever it likes and owns its own threading, exactly as it does for the
  * HTTP poster and the frame sender); the identity stamp is the consumer's own {@code
  * Client.identity} (a stable, non-secret subject such as a user id), stored as given. A bearer
- * token is never stamped: the client refuses a token without an identity; and there is no
- * multi-tab leader election, because there are no tabs.
+ * token is never stamped: the client refuses a token without an identity; and there is no multi-tab
+ * leader election, because there are no tabs.
  */
 public final class Offline {
     private Offline() {}
@@ -194,9 +195,12 @@ public final class Offline {
             return new Identity(true, subject, null);
         }
 
-        /** A stamp this build does not know: it matches no identity, and is written back as it was. */
+        /**
+         * A stamp this build does not know: it matches no identity, and is written back as it was.
+         */
         public static Identity unrecognised(Map<String, Object> stamp) {
-            return new Identity(true, null, Map.copyOf(stamp));
+            return new Identity(
+                    true, null, Collections.unmodifiableMap(new LinkedHashMap<>(stamp)));
         }
 
         /** True for the signed-out stamp: nobody named. */
@@ -361,7 +365,9 @@ public final class Offline {
             if (identity != null && identity.present()) {
                 record.put(
                         "identity",
-                        identity.unrecognised() != null ? identity.unrecognised() : identity.subject());
+                        identity.unrecognised() != null
+                                ? identity.unrecognised()
+                                : identity.subject());
             }
 
             if (shardKey != null) {

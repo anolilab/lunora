@@ -1872,8 +1872,7 @@ final class OptimisticOfflineTest {
                             : Identity.of(spec.get("current").toString());
 
             check(
-                    (Offline.replayIdentityVerdict(stamped, current)
-                                    == Offline.ReplayVerdict.MATCH)
+                    (Offline.replayIdentityVerdict(stamped, current) == Offline.ReplayVerdict.MATCH)
                             == Boolean.TRUE.equals(spec.get("replays")),
                     "identity gate: " + spec.get("name"));
         }
@@ -2642,18 +2641,30 @@ final class OptimisticOfflineTest {
         check(clearedUnderToken, "the identity cannot be cleared under a token");
 
         List<String> forward = new ArrayList<>();
-        Client switched = tokenClient((String) switchCase.get("queuedUnder"), (String) switchCase.get("queuedToken"), forward);
+        Client switched =
+                tokenClient(
+                        (String) switchCase.get("queuedUnder"),
+                        (String) switchCase.get("queuedToken"),
+                        forward);
         queueOne(switched);
         switched.identity((String) switchCase.get("flushedUnder"));
         token(switched, (String) switchCase.get("flushedToken"));
         switched.flushOfflineQueue(null);
-        check(forward.isEmpty(), "the previous user's write is never sent with the next user's bearer");
+        check(
+                forward.isEmpty(),
+                "the previous user's write is never sent with the next user's bearer");
 
         List<String> replayed = new ArrayList<>();
-        Client same = tokenClient((String) switchCase.get("queuedUnder"), (String) switchCase.get("queuedToken"), replayed);
+        Client same =
+                tokenClient(
+                        (String) switchCase.get("queuedUnder"),
+                        (String) switchCase.get("queuedToken"),
+                        replayed);
         queueOne(same);
         same.flushOfflineQueue(null);
-        check(replayed.equals(List.of("Bearer " + switchCase.get("queuedToken"))), "replayed under its own user");
+        check(
+                replayed.equals(List.of("Bearer " + switchCase.get("queuedToken"))),
+                "replayed under its own user");
     }
 
     /** A stamp this build does not know matches no identity, and is written back as it was. */
@@ -2662,14 +2673,29 @@ final class OptimisticOfflineTest {
         Identity unknown = Identity.unrecognised(stamp);
 
         check(
-                Offline.replayIdentityVerdict(unknown, Identity.of("user-1")) == Offline.ReplayVerdict.MISMATCH,
+                Offline.replayIdentityVerdict(unknown, Identity.of("user-1"))
+                        == Offline.ReplayVerdict.MISMATCH,
                 "someone else is signed in");
         check(
-                Offline.replayIdentityVerdict(unknown, Identity.signedOut()) == Offline.ReplayVerdict.UNKNOWN,
+                Offline.replayIdentityVerdict(unknown, Identity.signedOut())
+                        == Offline.ReplayVerdict.UNKNOWN,
                 "nobody is signed in: held");
         check(
-                Offline.replayIdentityVerdict(Identity.of("user-1"), Identity.of("user-1")) == Offline.ReplayVerdict.MATCH,
+                Offline.replayIdentityVerdict(Identity.of("user-1"), Identity.of("user-1"))
+                        == Offline.ReplayVerdict.MATCH,
                 "the same identity replays");
+
+        Map<String, Object> nullValued = new LinkedHashMap<>();
+        nullValued.put("legacy", null);
+        Map<String, Object> record = new LinkedHashMap<>();
+        record.put("args", new LinkedHashMap<>());
+        record.put("functionPath", "messages:send");
+        record.put("id", "m1");
+        record.put("identity", nullValued);
+        check(
+                nullValued.equals(
+                        Offline.QueuedMutation.fromRecord(record).record(null).get("identity")),
+                "a stamp holding a null is kept, not dropped as undecodable");
     }
 
     /**
@@ -2771,7 +2797,8 @@ final class OptimisticOfflineTest {
      * identity keeps it, and a first sign-in evicts nothing.
      */
     @SuppressWarnings("unchecked")
-    private static void aChangeOfIdentityOrSignedInStateEvictsThePreviousSession() throws IOException {
+    private static void aChangeOfIdentityOrSignedInStateEvictsThePreviousSession()
+            throws IOException {
         Map<String, Object> document = fixture("ws-frames.json");
         Map<String, Object> testCase = (Map<String, Object>) document.get("identityChange");
         Map<String, Object> shape = (Map<String, Object>) document.get("shape");
@@ -2785,7 +2812,8 @@ final class OptimisticOfflineTest {
         };
 
         for (Object[] transition : transitions) {
-            String label = transition[0] + " -> " + transition[2] + " (token " + transition[3] + ")";
+            String label =
+                    transition[0] + " -> " + transition[2] + " (token " + transition[3] + ")";
             Client client = new Client("https://app.example", null);
             List<Map<String, Object>> sent = new ArrayList<>();
             List<List<Object>> delivered = new ArrayList<>();

@@ -128,7 +128,7 @@ public enum LunoraIdentity: Equatable {
         switch (lhs, rhs) {
         case (.absent, .absent), (.signedOut, .signedOut):
             return true
-        case let (.subject(left), .subject(right)):
+        case (.subject(let left), .subject(let right)):
             return left == right
         default:
             return false

@@ -114,9 +114,7 @@ module Lunora
     def to_record(version = nil)
       record = { "args" => Lunora.encode_wire(args.nil? ? {} : args), "functionPath" => function_path, "id" => id }
       record["clientId"] = client_id unless client_id.nil?
-      unless identity == Lunora::ABSENT_IDENTITY
-        record["identity"] = identity
-      end
+      record["identity"] = identity unless identity == Lunora::ABSENT_IDENTITY
       record["shardKey"] = shard_key unless shard_key.nil?
       record["version"] = version unless version.nil?
       record

@@ -452,6 +452,23 @@ class TestTokenBoundToIdentity(unittest.TestCase):
 
         self.assertEqual(self._flush_after(queued, (switch["flushedUnder"], switch["flushedToken"])), [], "the previous user's write is never sent")
         self.assertEqual(self._flush_after(queued, queued), [f"Bearer {switch['queuedToken']}"], "replayed under its own user")
+
+    def test_a_write_waits_while_the_token_is_the_previous_users(self):
+        client, posts, _ = self._client("token-a")
+        asyncio.run(client.flush_offline_queue())
+        client.identity = "user-2"
+        asyncio.run(client.submit(SubmitOptions("messages:send", {})))
+
+        report = asyncio.run(client.flush_offline_queue())
+
+        self.assertEqual((posts, report.rejected), (["Bearer token-a"], []), "user 2's write is not sent with user 1's bearer")
+        self.assertEqual(client.pending_mutation_count, 1)
+
+        client.auth_token = "token-b"
+        asyncio.run(client.flush_offline_queue())
+
+        self.assertEqual(posts, ["Bearer token-a", "Bearer token-b"])
+
     def test_a_write_queued_under_one_identity_never_travels_with_another(self):
         client, posts, settled = self._client("token-a")
         client.identity = "user-2"
@@ -505,7 +522,10 @@ class TestTokenBoundToIdentity(unittest.TestCase):
         # signed in as someone else, it is a mismatch, as a `null` stamp is in the reference.
         posts = []
         client = LunoraClient(
-            "https://app.example", identity="user-1", auth_token="token-b", http_post=lambda _url, headers, _body: posts.append(headers) or (200, {"result": None})
+            "https://app.example",
+            identity="user-1",
+            auth_token="token-b",
+            http_post=lambda _url, headers, _body: posts.append(headers) or (200, {"result": None}),
         )
         client.offline_queue.enqueue(QueuedMutation("messages:send", {}, mutation_id="m1", identity=None))
 

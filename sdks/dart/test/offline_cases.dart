@@ -1541,7 +1541,8 @@ Future<void> caseRetryFlushIsGatedOnTheToken() async {
     final client = LunoraClient(
       url: 'https://app.example',
       post: post,
-      authSubject: 'user-1', authToken: 'token-a',
+      authSubject: 'user-1',
+      authToken: 'token-a',
       offlineQueue: OfflineQueue(persistence: MemoryPersistence(), queueBeforeFirstConnect: true),
     );
     final pending = Settled(client.mutation('messages:send', mutationId: 'm-retry-gate'));

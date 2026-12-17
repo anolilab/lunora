@@ -261,9 +261,10 @@ flush on their own when a socket connects — dart (`setConnected`) and python's
 reference's `setAuthToken` does; before, the held write waited for a reconnect
 that a healthy socket never makes. The other six (➖) never flush on their own at
 all, so there is no flush to be missing: the app that refreshes the token calls
-the flush, as it does on every reconnect. Dart gates that flush the way the
-reference does, because its identity is a subject kept apart from the token: a
-a token needs its identity. The client refuses a token set with no identity, and
+the flush, as it does on every reconnect. Those two also hold a
+write while the token was set under another identity, which is the state between
+the two setters of an account switch: their own flush could otherwise send the
+new user's write with the previous user's token. The client refuses a token set with no identity, and
 refuses clearing the identity while a token is set, so a token refresh for the same
 identity keeps the writes queued under it, and a switch to another identity rejects
 them, as the reference does. The refusal is the required case

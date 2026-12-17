@@ -41,6 +41,7 @@ async def main():
     client = LunoraClient(
         url="https://my-app.example.com",
         auth_token="…",  # bearer for HTTP RPC (optional)
+        identity=user_id,  # who the bearer belongs to, required with it
         ws_token=lambda: session_token(),  # session credential, sent in `connect`; never in the URL
         ws_ticket=lambda: mint_ticket(),  # admin ticket for `?token=` (POST /_lunora/admin/ws-token)
         timeout=30,  # seconds; the default transport's `urlopen` timeout, raise for slow actions
@@ -226,8 +227,8 @@ How a replayed write settles, on the single-call and the batch path alike:
   otherwise call `flush_offline_queue` after setting it, as on a reconnect. The
   identity gate keeps that flush from sending one user's write with another's
   token: with `client.identity` set the write replays under the new token while
-  the identity is unchanged (on an account switch set the new identity first),
-  and with none set the new token is a new identity, so the write is rejected.
+  the identity is unchanged. On an account switch set the new identity first:
+  until its token is set, the new user's queued writes are held.
   One flush runs per shard: a flush asked for while one runs makes it pass over
   the queue again); every other code — a coded 500 and
   a server-sent `WIRE_DECODE_FAILED` included — settles `rejected`. An envelope

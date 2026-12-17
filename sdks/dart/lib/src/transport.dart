@@ -84,9 +84,18 @@ class LunoraTransport {
     }
 
     _authToken = value;
+    _tokenSubject = _authSubject;
   }
 
   String? _authToken;
+
+  /// The [authSubject] in place when [authToken] was last set: whose token it is.
+  String? _tokenSubject;
+
+  /// Whether the current token, if any, was set under the current [authSubject].
+  /// False between the two halves of an account switch, once the new subject is
+  /// set and its token is not.
+  bool get tokenMatchesSubject => _authToken == null || _tokenSubject == _authSubject;
 
   /// A stable subject — a user id — identifying who the client is acting as: the
   /// identity a queued write is stamped with. It is required while a token is
@@ -226,9 +235,11 @@ class LunoraTransport {
   }
 
   /// The headers every request carries.
-  Map<String, String> requestHeaders({String? mutationId, String? issuedBy}) {
+  ///
+  /// [token] is the bearer to send; a replay passes the one its pass was gated
+  /// on, every other call passes the live [authToken].
+  Map<String, String> requestHeaders({required String? token, String? mutationId, String? issuedBy}) {
     final headers = <String, String>{'content-type': 'application/json', 'x-lunora-client-id': issuedBy ?? clientId};
-    final token = authToken;
 
     if (token != null) {
       headers['authorization'] = 'Bearer $token';
@@ -245,7 +256,7 @@ class LunoraTransport {
   /// Make one RPC. [issuedBy] overrides the client id, which a REPLAY needs: a
   /// restored write must land in the namespace that issued it.
   Future<LunoraRpcOutcome> rpc(String functionPath, {Object? args, String? shardKey, String? mutationId, String? issuedBy}) async {
-    final outcome = await rpcUndecoded(functionPath, args: args, shardKey: shardKey, mutationId: mutationId, issuedBy: issuedBy);
+    final outcome = await rpcUndecoded(functionPath, token: authToken, args: args, shardKey: shardKey, mutationId: mutationId, issuedBy: issuedBy);
 
     return (result: decodeResult(outcome.result), commitCursor: outcome.commitCursor);
   }
@@ -253,7 +264,8 @@ class LunoraTransport {
   /// [rpc] with the result left in its WIRE form, so a replay can decide what a
   /// committed write whose result does not decode means for it (it is still
   /// committed) instead of meeting the decode failure as an exception.
-  Future<LunoraRpcOutcome> rpcUndecoded(String functionPath, {Object? args, String? shardKey, String? mutationId, String? issuedBy}) async {
+  Future<LunoraRpcOutcome> rpcUndecoded(String functionPath,
+      {required String? token, Object? args, String? shardKey, String? mutationId, String? issuedBy}) async {
     final poster = post;
 
     if (poster == null) {
@@ -262,7 +274,7 @@ class LunoraTransport {
 
     final response = await poster(
       join(lunoraRpcPath),
-      requestHeaders(mutationId: mutationId, issuedBy: issuedBy),
+      requestHeaders(token: token, mutationId: mutationId, issuedBy: issuedBy),
       jsonEncode(buildRpcBody(functionPath, args, shardKey: shardKey)),
     );
     final body = readBody(response.body);

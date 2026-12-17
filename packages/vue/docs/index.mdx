@@ -283,7 +283,7 @@ import { createServerClient, preloadQuery } from "@lunora/vue/server";
 import { api } from "./lunora/_generated/api";
 
 // Per request — never reuse a client across requests (token leakage).
-const client = createServerClient({ url: process.env.LUNORA_URL!, token });
+const client = createServerClient({ url: process.env.LUNORA_URL!, token, subject: userId });
 const preloaded = await preloadQuery(client, api.posts.list, {});
 // → pass `preloaded` to the component, hand it to hydratePreloaded on the client.
 ```

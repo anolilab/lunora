@@ -2605,15 +2605,13 @@ Re-exported from `@lunora/client` — signature tracked in that section.
 
 Re-exported from `@lunora/client` — signature tracked in that section.
 
-### `ServerClientOptions` (interface)
+### `ServerClientOptions` (type)
 
 ```ts
-interface ServerClientOptions {
-    fetch?: typeof fetch;
-    subject?: string;
-    token?: string;
-    url: string;
-}
+type ServerClientOptions = ServerClientBaseOptions & (ServerClientCredentials | {
+    subject?: never;
+    token?: never;
+});
 ```
 
 ### `ServerSession` (interface)
@@ -2990,6 +2988,24 @@ interface ServerChunkMessage {
     id: string;
     seq?: number;
     type: "chunk";
+}
+```
+
+### `ServerClientBaseOptions` (interface)
+
+```ts
+interface ServerClientBaseOptions {
+    fetch?: typeof fetch;
+    url: string;
+}
+```
+
+### `ServerClientCredentials` (interface)
+
+```ts
+interface ServerClientCredentials {
+    subject: string;
+    token: string;
 }
 ```
 

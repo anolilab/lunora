@@ -282,7 +282,7 @@ func TestATokenSwitchedMidFlushDoesNotCarryTheRestOfIt(t *testing.T) {
 // Only a change of identity FROM a set one evicts the previous session. A token
 // change under the same identity is a refresh, and a first sign-in has no session
 // to evict.
-func TestAnIdentityChangeEvictsThePreviousSession(t *testing.T) {
+func TestATokenRefreshKeepsThePreviousSession(t *testing.T) {
 	block, _ := loadFixture(t, "ws-frames.json")["identityChange"].(map[string]any)
 	sequence, _ := shapeFixture(t)["pokeSequence"].([]any)
 

@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use lunora::client::{Client, ClientError, TransportError};
 use lunora::offline::{
-    is_stale_version, random_id, replay_identity_verdict, same_shard, Identity, OfflineQueue, PersistenceAdapter, QueuedMutation,
-    ReplayVerdict, CODE_CLIENT_CLOSED, CODE_OFFLINE_IDENTITY_CHANGED, CODE_OFFLINE_NOT_QUEUED, CODE_OFFLINE_PRECONDITION_FAILED, CODE_OFFLINE_QUEUE_OVERFLOW,
+    is_stale_version, random_id, replay_identity_verdict, same_shard, Identity, OfflineQueue, PersistenceAdapter, QueuedMutation, ReplayVerdict,
+    CODE_CLIENT_CLOSED, CODE_OFFLINE_IDENTITY_CHANGED, CODE_OFFLINE_NOT_QUEUED, CODE_OFFLINE_PRECONDITION_FAILED, CODE_OFFLINE_QUEUE_OVERFLOW,
     CODE_OFFLINE_WRITE_UNDECODABLE, CODE_OFFLINE_WRITE_UNENCODABLE, MAX_BATCH_ENTRIES, MAX_RETRY_AFTER_MS,
 };
 use lunora::submit::{MutationStatus, SubmitOptions};
@@ -2025,7 +2025,11 @@ pub fn offline_token_without_identity_is_refused() {
 
     let report = client.flush_offline_queue(None);
 
-    assert!(sent(&bearers).is_empty(), "user A's write must not be sent with user B's bearer: {:?}", sent(&bearers));
+    assert!(
+        sent(&bearers).is_empty(),
+        "user A's write must not be sent with user B's bearer: {:?}",
+        sent(&bearers)
+    );
     assert_eq!(report.rejected.len(), 1, "the switched write is rejected");
     assert_eq!(settled_codes(&settled, &report.rejected), vec![Some(code)]);
     assert_eq!(client.pending_mutation_count(), 0);
@@ -2055,7 +2059,10 @@ fn unrecognised_stamp_matches_no_identity() {
     let record = QueuedMutation::from_record(&json!({ "id": "m1", "functionPath": "messages:send", "identity": stamp }), wire(&json!({})));
 
     assert_eq!(record.identity, Identity::Unrecognised(stamp.clone()));
-    assert_eq!(replay_identity_verdict(&record.identity, &Identity::Subject("user-1".into())), ReplayVerdict::Mismatch);
+    assert_eq!(
+        replay_identity_verdict(&record.identity, &Identity::Subject("user-1".into())),
+        ReplayVerdict::Mismatch
+    );
     assert_eq!(replay_identity_verdict(&record.identity, &Identity::SignedOut), ReplayVerdict::Unknown);
 }
 

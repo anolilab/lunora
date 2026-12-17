@@ -30,8 +30,8 @@ retries and socket library:
 
 ```rust
 let mut client = Client::new("https://my-app.example.com", Some(my_poster));
-client.set_auth_token(Some("…".into())); // redacted from the client's `{:?}`
-client.set_identity(Some(current_user_id));
+client.set_identity(Some(current_user_id))?; // first: a token without its identity is refused
+client.set_auth_token(Some("…".into()))?; // redacted from the client's `{:?}`
 // `client_id` is minted per instance. Pin a stable per-device one only when the
 // offline queue is durable — a replayed write is namespaced server-side under
 // the id that issued it.

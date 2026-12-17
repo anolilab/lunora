@@ -439,7 +439,12 @@ module Lunora
     # Pin one when the queue is DURABLE: a write replays under the id that issued
     # it, which is persisted with the record, and a stable per-device id is what
     # keeps a restarted client's de-duplication namespace the one it wrote under.
+    #
+    # A token needs its identity here too: +auth_token+ without +identity+ raises
+    # ArgumentError, as the setter does.
     def initialize(url, http_post: nil, auth_token: nil, client_id: nil, offline_queue: nil, identity: nil)
+      raise ArgumentError, "a token needs its identity: pass identity with auth_token" if !auth_token.nil? && identity.nil?
+
       @url = url
       @http_post = http_post
       @auth_token = auth_token
@@ -1086,7 +1091,7 @@ module Lunora
       held = []
 
       begin
-        gated = gate_identity(queue, drained, current_identity, current_token, report, held)
+        gated = gate_identity(queue, drained, current_identity, report, held)
 
         replay(queue, encodable(queue, gated, report), report, current_token)
       ensure
@@ -2697,7 +2702,7 @@ module Lunora
     #
     # Gated against ONE identity snapshot: a flush is a single authenticated
     # burst, so every write in it necessarily runs under one identity.
-    def gate_identity(queue, drained, current_identity, current_token, report, held)
+    def gate_identity(queue, drained, current_identity, report, held)
       drained.select do |item|
         verdict = Lunora.replay_identity_verdict(item.identity, current_identity)
         next true if verdict == :match

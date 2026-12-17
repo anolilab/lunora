@@ -33,6 +33,8 @@ export interface ShardOrderRequest {
     identity: string;
     /** This client instance's ordering incarnation. A reload gets a new one, so its counter is not held behind the last instance's. */
     incarnation: string;
+    /** Whether the app sends omitted calls somewhere other than the default, so the two are separate streams. */
+    omittedCallsRerouted: boolean;
     /** The shard the call named, or undefined for the default. */
     shardKey: string | undefined;
 }
@@ -46,10 +48,12 @@ export const isOrdered = (request: ShardOrderRequest): boolean => request.shardK
 
 /**
  * The stream's place among this client's streams. Omitted and explicitly named default-shard calls share one stream once the
- * default's name is known. The default is keyed apart from a named shard, so an empty name is not mistaken for the default.
+ * default's name is known, unless the app reroutes omitted calls. The default is keyed apart from a named shard, so an empty
+ * name is not mistaken for the default.
  */
 export const shardOrderKey = (request: ShardOrderRequest): string => {
-    const target = request.shardKey === undefined || request.shardKey === request.defaultShard ? "default" : `named\u0000${request.shardKey}`;
+    const named = request.omittedCallsRerouted || request.shardKey !== request.defaultShard ? request.shardKey : undefined;
+    const target = named === undefined ? "default" : `named\u0000${named}`;
 
     return `${request.clientId}\u0000${request.incarnation}\u0000${target}`;
 };

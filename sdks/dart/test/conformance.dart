@@ -163,6 +163,7 @@ Future<void> main() async {
   await run(caseBatchSplitsOnEnvelopelessPayloadTooLarge);
   await run(caseHeldWriteReplaysAfterTokenRefresh);
   await run(caseTokenChangeGatesHeldWrites);
+  await run(caseTokenSwappedMidFlushDoesNotCarryTheRest);
   await run(caseHeldWritesAreReported);
   await run(caseUnexpectedFailureRequeuesUnsettledWrites);
   await run(caseShapePokeWithUndecodableRowIsRefusedWhole);
