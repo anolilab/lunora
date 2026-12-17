@@ -14,6 +14,7 @@ import { digestAdminTokenSecret, generateAdminToken, isValidAdminTokenName } fro
 import type { AdminTokenScope } from "../../../shared/admin-token-scope";
 import { ADMIN_TOKEN_SCOPES, isAdminTokenScope } from "../../../shared/admin-token-scope";
 import type { AdminRevocations } from "./admin-revocations";
+import { earlierExpiry } from "./admin-revocations";
 import { ADMIN_TOKEN_CACHE_TTL_MS } from "./admin-token-verifier";
 import { LunoraError } from "./errors";
 
@@ -41,8 +42,8 @@ interface AdminTokenRouteDeps {
     readJsonBody: (request: Request) => Promise<Record<string, unknown>>;
 
     /**
-     * Where a revocation is recorded outside the token store, so restoring that store cannot revive
-     * the token. Absent when the app binds none, in which case no token can be created.
+     * Where a revocation, and the time a rotation ends a token, is recorded outside the token store, so
+     * restoring that store cannot revive the token. Absent when the app binds none, in which case no token can be created.
      */
     revocations: AdminRevocations | undefined;
 }
@@ -232,9 +233,10 @@ const buildAdminTokenRoutes = (deps: AdminTokenRouteDeps): Record<string, (reque
         const { tokens } = (await deps.callStore(LIST_ADMIN_TOKENS_OP, {})) as { tokens: AdminTokenSummary[] };
         const checked = await Promise.all(
             tokens.map(async (token): Promise<AdminTokenSummary> => {
-                const revoked = await revocations.isRevoked(token.name, token.createdAt);
+                const recorded = await revocations.lookup(token.name, token.createdAt);
+                const expiresAt = earlierExpiry(token.expiresAt, recorded.expiresAt);
 
-                return revoked ? { ...token, revoked: true } : token;
+                return { ...token, ...(expiresAt === undefined ? {} : { expiresAt }), ...(recorded.revoked ? { revoked: true } : {}) };
             }),
         );
 
@@ -266,19 +268,24 @@ const buildAdminTokenRoutes = (deps: AdminTokenRouteDeps): Record<string, (reque
         if (graceMs > 0) {
             // Another isolate may have cached the token with its old expiry just before this, and honours that for one cache lifetime.
             const expiresAtMost = now() + Math.max(graceMs, ADMIN_TOKEN_CACHE_TTL_MS);
-            const { expiresAt } = (await deps.callStore(EXPIRE_ADMIN_TOKEN_OP, { createdAt: issued.createdAt, expiresAt: expiresAtMost, name })) as {
-                expiresAt?: number;
-            };
 
-            // The name changed hands after the list above.
-            if (expiresAt === undefined) {
-                throw nameMoved(name);
+            try {
+                // First, as for a revocation below: a restore brings the row's old expiry back, and only this record still ends the token.
+                const recorded = await deps.revocations.expire(name, issued.createdAt, expiresAtMost);
+                const { expiresAt } = (await deps.callStore(EXPIRE_ADMIN_TOKEN_OP, { createdAt: issued.createdAt, expiresAt: recorded, name })) as {
+                    expiresAt?: number;
+                };
+
+                // The name changed hands after the list above.
+                if (expiresAt === undefined) {
+                    throw nameMoved(name);
+                }
+
+                return Response.json({ expiresAt, revoked: false }, { headers: NO_STORE });
+            } finally {
+                // A cached grant still carries the old expiry, and the outside record may have landed even if the row's update failed.
+                deps.evict(name);
             }
-
-            // A cached grant still carries the old expiry.
-            deps.evict(name);
-
-            return Response.json({ expiresAt, revoked: false }, { headers: NO_STORE });
         }
 
         try {

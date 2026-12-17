@@ -2422,9 +2422,9 @@ the jobs that hold it. The worker ends it by bringing its expiry closer, never
 further away, and the command prints when it stops (`replacedExpiresAt` in
 `--format json`). `--grace-minutes 0` revokes it at once; any other value under 30
 seconds counts as 30, the time another isolate may still honour the old expiry.
-The expired token stays in `list` and keeps its name until you revoke it. Revoke it as well before you
-restore the main shard to a time before the rotation: a restore brings the old
-expiry back, but not a revoked token.
+The expired token stays in `list` and keeps its name until you revoke it. The
+worker also records the end time outside the main shard, so a restore to a time
+before the rotation does not bring the old token back.
 
 If the old token cannot be ended, the command exits non-zero and still delivers
 the new one. That includes the case where someone revoked it and reused its name

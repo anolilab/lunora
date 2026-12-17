@@ -18,10 +18,10 @@ const TOKENS = `${ORIGIN}/_lunora/admin/tokens`;
 const REGISTRY: FunctionRegistryLike = { "messages:list": { kind: "query" } };
 
 /**
- * The admin revocation Durable Object: serves the same two routes, answers only the root bearer,
+ * The admin revocation Durable Object: serves the same routes, answers only the root bearer,
  * and can be made to refuse writes. Shared by the worker wrapper below so a test can inspect it.
  */
-const revocationStore = { failReads: false, failWrites: false, revoked: new Map<string, number[]>() };
+const revocationStore = { expiries: new Map<string, number>(), failReads: false, failWrites: false, revoked: new Map<string, number[]>() };
 
 const fakeRevocations = (): ShardNamespaceLike => {
     const fetch = async (request: Request): Promise<Response> => {
@@ -43,6 +43,20 @@ const fakeRevocations = (): ShardNamespaceLike => {
             return Response.json({ revoked: true });
         }
 
+        if (url.pathname === "/expire") {
+            if (revocationStore.failWrites) {
+                return new Response("down", { status: 503 });
+            }
+
+            const { createdAt, expiresAt, name } = await request.json<{ createdAt: number; expiresAt: number; name: string }>();
+            const key = `${name}:${String(createdAt)}`;
+            const next = Math.min(expiresAt, revocationStore.expiries.get(key) ?? expiresAt);
+
+            revocationStore.expiries.set(key, next);
+
+            return Response.json({ expiresAt: next });
+        }
+
         if (revocationStore.failReads) {
             return new Response("down", { status: 503 });
         }
@@ -59,7 +73,12 @@ const fakeRevocations = (): ShardNamespaceLike => {
             return Response.json({ latest: highest ?? null });
         }
 
-        return Response.json({ revoked: revoked.includes(Number(url.searchParams.get("createdAt"))) });
+        const createdAt = Number(url.searchParams.get("createdAt"));
+
+        return Response.json({
+            expiresAt: revocationStore.expiries.get(`${url.searchParams.get("name") ?? ""}:${String(createdAt)}`),
+            revoked: revoked.includes(createdAt),
+        });
     };
 
     return {
@@ -125,6 +144,7 @@ const fakeShards = (
     revocationStore.failReads = false;
     revocationStore.failWrites = false;
     revocationStore.revoked.clear();
+    revocationStore.expiries.clear();
 
     const store = new Map<string, { createdAt: number; digest: string; expiresAt?: number; scopes?: string[] }>();
     const seen: SeenRequest[] = [];
@@ -1042,6 +1062,60 @@ describe("ending a token for a rotation", () => {
         vi.setSystemTime(65_000);
 
         await expect(signalled()).resolves.toBe(false);
+    });
+
+    it("ends the token on time after a restore brought its row back with no expiry", async () => {
+        expect.assertions(5);
+
+        const { namespace, seen, store } = fakeShards();
+        const options = { adminToken: ROOT, functions: REGISTRY, shardDO: namespace };
+        const worker = createWorker(options);
+        const created = await call(worker, TOKENS, ROOT, { body: JSON.stringify({ name: "ci" }), method: "POST" });
+        const { token } = await created.json<{ token: string }>();
+        const row = { ...(store.get("ci") as NonNullable<ReturnType<typeof store.get>>) };
+        // A fresh isolate each time, so only the stores decide.
+        const honoured = async (): Promise<boolean> => {
+            seen.length = 0;
+            await call(createWorker(options), `${ORIGIN}/_lunora/rpc`, token, listTables);
+
+            return seen.some((request) => request.headers[ADMIN_SIGNAL_HEADER] !== undefined);
+        };
+
+        await call(worker, `${TOKENS}?name=ci&createdAt=5000&graceMs=60000`, ROOT, { method: "DELETE" });
+        // A point-in-time restore of the default shard to before the rotation.
+        store.set("ci", row);
+
+        expect(row).not.toHaveProperty("expiresAt");
+
+        const listed = await call(worker, TOKENS, ROOT);
+
+        await expect(listed.json()).resolves.toStrictEqual({ tokens: [{ createdAt: 5000, expiresAt: 65_000, name: "ci", scopes: [] }] });
+
+        vi.setSystemTime(64_999);
+
+        await expect(honoured()).resolves.toBe(true);
+
+        vi.setSystemTime(65_000);
+
+        await expect(honoured()).resolves.toBe(false);
+
+        // A second rotation after the restore cannot give the token more time than the first left it.
+        const again = await call(worker, `${TOKENS}?name=ci&createdAt=5000&graceMs=60000`, ROOT, { method: "DELETE" });
+
+        await expect(again.json()).resolves.toStrictEqual({ expiresAt: 65_000, revoked: false });
+    });
+
+    it("fails the rotation, and leaves the token row alone, when the outside write fails", async () => {
+        expect.assertions(2);
+
+        const { namespace, store } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+
+        await call(worker, TOKENS, ROOT, { body: JSON.stringify({ name: "ci" }), method: "POST" });
+        revocationStore.failWrites = true;
+
+        await expect(status(call(worker, `${TOKENS}?name=ci&graceMs=60000`, ROOT, { method: "DELETE" }))).resolves.toBe(503);
+        expect(store.get("ci")).not.toHaveProperty("expiresAt");
     });
 
     it("gives a shorter grace period one cache lifetime, so no other isolate honours the token past the time it answers", async () => {
