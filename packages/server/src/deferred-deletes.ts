@@ -149,7 +149,14 @@ export const withDeferredDeletes = (storage: unknown): unknown => {
                 //
                 // Into the window that is innermost RIGHT NOW, so the key is
                 // dropped if — and only if — THAT transaction rolls back.
-                (queue.innermost?.pending ?? queue.flushable).push({ key, storage: inner as PendingDelete["storage"] });
+                //
+                // Read through the symbol slot, the path `beginDeferredDeletes`
+                // writes through, not the `queue` binding: Rollup does not count the
+                // descriptor's `value` below as an escape, so it took `queue.innermost`
+                // to be always `undefined` and shipped this without windows.
+                const owner = queueOf(facade) ?? queue;
+
+                (owner.innermost?.pending ?? owner.flushable).push({ key, storage: inner as PendingDelete["storage"] });
             },
         };
 
