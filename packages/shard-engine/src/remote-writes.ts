@@ -553,6 +553,13 @@ const TARGETED_IDS: Readonly<Record<string, (args: unknown[]) => ReadonlyArray<u
     restore: (args) => [args[1]],
 };
 
+const isShippedInsert = (capture: RemoteWriteCaptureLike, table: string, id: string): boolean =>
+    capture.writes.some(
+        (write) =>
+            write.table === table &&
+            ((write.op === "insert" && write.id === id) || (write.op === "insertManyUnsafe" && write.docs.some((document) => document["_id"] === id))),
+    );
+
 /**
  * The id of a row this by-id write targets that a trigger inserted during the capture. The set ships only the
  * handler's own writes, so the deployed replay runs the trigger again and the writer mints that row a fresh id: a
@@ -565,14 +572,54 @@ const triggerInsertedTarget = (capture: RemoteWriteCaptureLike, method: string, 
         return undefined;
     }
 
-    const shipped = (id: string): boolean =>
-        capture.writes.some(
-            (write) =>
-                write.table === table &&
-                ((write.op === "insert" && write.id === id) || (write.op === "insertManyUnsafe" && write.docs.some((document) => document["_id"] === id))),
-        );
+    return (TARGETED_IDS[method]?.(args) ?? []).find((id): id is string => typeof id === "string" && inserted.has(id) && !isShippedInsert(capture, table, id));
+};
 
-    return (TARGETED_IDS[method]?.(args) ?? []).find((id): id is string => typeof id === "string" && inserted.has(id) && !shipped(id));
+/**
+ * The id of a row a trigger inserted during the capture that the handler's result or one of the set's writes carries.
+ * The deployed replay runs the trigger again and mints that row another id, so a client handed the local one, or a
+ * row that stores it, would name a row the deployed shard does not have.
+ */
+const triggerInsertedIdIn = (capture: RemoteWriteCaptureLike, result: unknown): { id: string; table: string } | undefined => {
+    const unshipped = new Map<string, string>();
+
+    for (const [table, rows] of capture.inserted ?? []) {
+        for (const id of rows.keys()) {
+            if (!isShippedInsert(capture, table, id)) {
+                unshipped.set(id, table);
+            }
+        }
+    }
+
+    if (unshipped.size === 0) {
+        return undefined;
+    }
+
+    const seen = new WeakSet<object>();
+    const find = (value: unknown): string | undefined => {
+        if (typeof value === "string") {
+            return unshipped.has(value) ? value : undefined;
+        }
+
+        if (typeof value !== "object" || value === null || seen.has(value)) {
+            return undefined;
+        }
+
+        seen.add(value);
+
+        for (const member of value instanceof Map ? value.values() : Object.values(value)) {
+            const id = find(member);
+
+            if (id !== undefined) {
+                return id;
+            }
+        }
+
+        return undefined;
+    };
+    const id = find([result, capture.writes]);
+
+    return id === undefined ? undefined : { id, table: unshipped.get(id) as string };
 };
 
 /**
@@ -847,6 +894,7 @@ export {
     remoteWriteConflictError,
     remoteWriteRefusals,
     replayRemoteWrites,
+    triggerInsertedIdIn,
     validateRemoteWriteSet,
     VECTOR_WRITE_METHODS,
 };

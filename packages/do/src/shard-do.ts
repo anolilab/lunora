@@ -264,6 +264,7 @@ import {
     summarizeFanoutTopics,
     summarizeSubscriptions,
     TransactionHeadroomTracker,
+    triggerInsertedIdIn,
     trimIdempotent,
     trySendFrame,
     UNVOUCHABLE_DEP,
@@ -12076,6 +12077,15 @@ abstract class ShardDO {
 
                     if (capture.refused !== undefined) {
                         throw capture.refused;
+                    }
+
+                    const triggerRow = triggerInsertedIdIn(capture, result);
+
+                    if (triggerRow !== undefined) {
+                        throw this.remoteDataRefusedError(
+                            link,
+                            `the mutation returned or wrote the id of "${triggerRow.table}" row "${triggerRow.id}", which a trigger inserted during this mutation: the deployed replay runs the trigger again, which gives that row another id`,
+                        );
                     }
 
                     captured = { position, result, ...capture };

@@ -12,6 +12,7 @@ import {
     remoteWriteConflictError,
     remoteWriteRefusals,
     replayRemoteWrites,
+    triggerInsertedIdIn,
     validateRemoteWriteSet,
 } from "../src/remote-writes";
 import { RLS_UNWRAP_SYMBOL } from "../src/rls-guard";
@@ -536,6 +537,30 @@ describe("recordRemoteWrites", () => {
         expect(capture.refused?.message).toMatch(/patch of "posts"/u);
         expect(calls.map((call) => call[0])).toStrictEqual(["insert", "patch"]);
         expect(writes.map((write) => write.op)).toStrictEqual(["insert", "patch"]);
+    });
+
+    it("finds a trigger-inserted id in the result or a write, and ignores the rows the set ships", () => {
+        expect.assertions(4);
+
+        const capture = {
+            dropped: [],
+            // The handler's own insert (`p1`) and the audit row its trigger inserted (`t1`).
+            inserted: new Map([
+                ["audit", new Map([["t1", {}]])],
+                ["posts", new Map([["p1", {}]])],
+            ]),
+            writes: [{ doc: {}, id: "p1", op: "insert", table: "posts" }] as RemoteWrite[],
+        };
+
+        expect(triggerInsertedIdIn(capture, { auditId: "t1", postId: "p1" })).toStrictEqual({ id: "t1", table: "audit" });
+        expect(triggerInsertedIdIn(capture, ["p1"])).toBeUndefined();
+        expect(
+            triggerInsertedIdIn({ ...capture, writes: [...capture.writes, { id: "p1", op: "patch", patch: { auditId: "t1" }, table: "posts" }] }, "ok"),
+        ).toStrictEqual({
+            id: "t1",
+            table: "audit",
+        });
+        expect(triggerInsertedIdIn({ ...capture, inserted: new Map() }, "t1")).toBeUndefined();
     });
 
     it("records each logical write with the id the mirror minted, and expands the bulk calls", async () => {

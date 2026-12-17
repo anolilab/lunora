@@ -245,6 +245,17 @@ class MirrorShard extends ShardDO {
             });
         }
 
+        // Returns the id of the audit row an after trigger inserted, which the deployed replay mints anew.
+        if (functionPath === "messages:returnTriggered") {
+            return this.runInTransaction(async () => {
+                const id = await database.insert("messages", { text: "hi" });
+
+                this.recordRemoteWriteDelta({ key: "t1", op: "insert", row: { _id: "t1" }, table: "audit" });
+
+                return { auditId: "t1", id };
+            });
+        }
+
         if (functionPath === "messages:presence") {
             return this.runInTransaction(async () => database.insert("presence", { user: "u1" }));
         }
@@ -351,6 +362,7 @@ class MirrorShard extends ShardDO {
             "messages:patchStale",
             "messages:patchTriggered",
             "messages:presence",
+            "messages:returnTriggered",
             "messages:schedule",
             "messages:send",
             "messages:sendBesideAction",
@@ -1224,6 +1236,19 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         await expect(errorOf(response)).resolves.toMatchObject({
             code: "REMOTE_DATA_READ_ONLY",
             message: expect.stringMatching(/insert on "messages" failed after it had written/u),
+        });
+        expect(commits).toBe(0);
+    });
+
+    it("refuses to commit a mutation that returns the id of a row a trigger inserted", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+        const response = await shard.fetch(rpc("messages:returnTriggered"));
+
+        await expect(errorOf(response)).resolves.toMatchObject({
+            code: "REMOTE_DATA_READ_ONLY",
+            message: expect.stringMatching(/"audit" row "t1", which a trigger inserted/u),
         });
         expect(commits).toBe(0);
     });

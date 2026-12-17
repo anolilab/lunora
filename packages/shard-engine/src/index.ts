@@ -417,6 +417,7 @@ export {
     remoteWriteConflictError,
     remoteWriteRefusals,
     replayRemoteWrites,
+    triggerInsertedIdIn,
     validateRemoteWriteSet,
     VECTOR_WRITE_METHODS,
 } from "./remote-writes";
