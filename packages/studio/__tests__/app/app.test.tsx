@@ -69,6 +69,24 @@ describe("studioApp", () => {
         expect(banner.dataset["writable"]).toBe("false");
     });
 
+    it("shows no --remote-data banner over a fixed connection list, which names none as the session's", async () => {
+        expect.assertions(1);
+
+        render(
+            <StudioApp
+                connections={[
+                    { baseUrl: "https://staging.example", name: "staging" },
+                    { baseUrl: "https://prod.example", name: "production" },
+                ]}
+                remoteData={{ environment: "staging", writable: false }}
+            />,
+        );
+
+        await screen.findByTestId("dash-app-header");
+
+        expect(screen.queryByTestId("remote-data-banner")).toBeNull();
+    });
+
     it("says when a --remote-data session lets mutations write the deployed environment", async () => {
         expect.assertions(2);
 

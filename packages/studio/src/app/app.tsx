@@ -66,7 +66,8 @@ interface StudioAppProps {
     /**
      * The `lunora dev --remote-data <env>` session the studio's rows come from. Set, every page shows a banner naming
      * the environment and whether mutations write to it. The dev hosts inject it; absent means local rows. It describes
-     * the page's own deployment, so the banner hides while the operator is switched to another connection.
+     * the page's own deployment, so the banner hides while the operator is switched to another connection, and is
+     * ignored with `connections`, which names no deployment as the page's own.
      */
     readonly remoteData?: StudioRemoteData;
 
@@ -235,8 +236,9 @@ const ConnectedStudio = ({ basePath, connection, connections, i18n, remoteData, 
                 connections={connections}
                 i18n={i18n}
                 queryClient={queryClient}
-                // The session is the dev host's own worker; a deployment the operator added is not mirrored.
-                remoteData={connection.source === "host" ? remoteData : undefined}
+                // The session is the dev host's own worker; a deployment the operator added is not mirrored, and a fixed list
+                // gives no way to tell which of its entries the session belongs to.
+                remoteData={connection.source === "host" && !connections.fixed ? remoteData : undefined}
                 rulesInstalled={rulesInstalled}
                 studio={studio}
             />
