@@ -66,6 +66,23 @@ const closeSession =
     };
 
 /**
+ * Throw (after removing the config copy) when wrangler, given no `--env`, would take the shell's CLOUDFLARE_ENV instead
+ * of the top level the copy edited: that environment's vars do not inherit the proxy vars written at the top level, so
+ * the shards would read and write local rows with no sign of it.
+ */
+const refuseShellEnvironment = (session: RemoteDataSession, copy: { cleanup: () => void; environment?: string }): void => {
+    const shellEnvironment = activeWranglerEnvironment();
+
+    if (copy.environment === undefined && shellEnvironment !== undefined && shellEnvironment !== session.environment) {
+        copy.cleanup();
+
+        throw new Error(
+            `--remote-data ${session.environment} runs the top level of the wrangler config, which declares no env.${session.environment}, but CLOUDFLARE_ENV=${shellEnvironment} would make wrangler run env.${shellEnvironment} instead; unset CLOUDFLARE_ENV`,
+        );
+    }
+};
+
+/**
  * Resolve remote-binding mode into the extra `wrangler dev` args + a banner
  * summary. When `--remote`/`LUNORA_REMOTE` is set we materialize a temp wrangler
  * config with `"remote": true` on each D1/KV/R2 binding (Durable Object shards
@@ -112,17 +129,7 @@ const resolveRemotePlan = (options: DevCommandOptions, cwd: string): { args: str
         );
     }
 
-    // With no `--env`, wrangler takes the shell's CLOUDFLARE_ENV, and that environment's vars do not inherit the proxy
-    // vars written at the top level: the shards would read and write local rows with no sign of it.
-    const shellEnvironment = activeWranglerEnvironment();
-
-    if (plan.environment === undefined && shellEnvironment !== undefined && shellEnvironment !== session.environment) {
-        plan.cleanup();
-
-        throw new Error(
-            `--remote-data ${session.environment} runs the top level of the wrangler config, which declares no env.${session.environment}, but CLOUDFLARE_ENV=${shellEnvironment} would make wrangler run env.${shellEnvironment} instead; unset CLOUDFLARE_ENV`,
-        );
-    }
+    refuseShellEnvironment(session, plan);
 
     return {
         // The mirror persists apart from `.wrangler/state`, so local dev data is neither read nor overwritten by it.
@@ -365,6 +372,8 @@ const planSidecarRemoteData = (
     if (result.configPath === undefined) {
         throw new Error(`--remote-data could not prepare the worker sidecar's config: ${result.reason ?? `${DEV_WRANGLER_CONFIG} could not be copied`}`);
     }
+
+    refuseShellEnvironment(session, result);
 
     return {
         // As the wrangler flavor: the environment's own bindings, not the top level's, which may be another deployment's.

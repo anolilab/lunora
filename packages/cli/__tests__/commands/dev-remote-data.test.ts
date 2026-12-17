@@ -685,6 +685,27 @@ describe("lunora dev --remote-data", () => {
             expect(JSON.parse(plan.wrangler.env?.[REMOTE_DATA_SESSION_ENV] ?? "{}")).not.toHaveProperty("worker");
         });
 
+        it("refuses to run the framework-worker sidecar on an undeclared environment while CLOUDFLARE_ENV names another", () => {
+            expect.assertions(2);
+
+            vi.stubEnv("CLOUDFLARE_ENV", "production");
+
+            const cleanup = vi.fn<() => void>();
+
+            expect(() =>
+                planDevCommand({
+                    cwd,
+                    flavor: "framework-worker",
+                    logger: capture().logger,
+                    materializeDev: () => {
+                        return { cleanup, configPath: join(cwd, "wrangler.sidecar-tmp.jsonc"), remoteBindings: [], withheld: [] };
+                    },
+                    remoteDataSession: fakeSession(),
+                }),
+            ).toThrow(/CLOUDFLARE_ENV=production/u);
+            expect(cleanup).toHaveBeenCalledTimes(1);
+        });
+
         it("runs the framework-worker sidecar in the environment whose bindings its config copy edited", () => {
             expect.assertions(2);
 
