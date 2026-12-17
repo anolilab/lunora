@@ -3055,6 +3055,7 @@ interface MaterializeDevOptions {
     hasCredentials?: () => boolean;
     projectRoot: string;
     remote: boolean;
+    resourcesFrom?: string;
     vars?: Readonly<Record<string, string>>;
     wranglerPath?: string;
 }
