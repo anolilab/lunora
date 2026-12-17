@@ -410,7 +410,7 @@ describe("remote-data follower", () => {
 
         await expect(link?.replica.ensureFresh()).resolves.toBe("unavailable");
         expect(remoteDataUnavailableError(link!).message).toBe(
-            'the staging shard "tenant-7" has more rows than its LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS lets it copy; use `lunora pull --from staging --tables …` for it',
+            'the staging shard "tenant-7" has more rows than its LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS lets it copy; restart `lunora dev` without `--remote-data`, then copy the tables with `lunora pull --from staging --tables …`',
         );
     });
 

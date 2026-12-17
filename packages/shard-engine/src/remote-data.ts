@@ -107,7 +107,7 @@ const createRemoteDataTransport = (config: RemoteDataConfig, shardKey: string, f
             // The follower only learns that the bootstrap was refused; the reason, and what to do instead, is here.
             failure =
                 frame.type === "replica_bootstrap" && (body as { truncated?: unknown } | undefined)?.truncated === true
-                    ? `the ${config.environment} shard "${shardKey}" has more rows than its LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS lets it copy; use \`lunora pull --from ${config.environment} --tables …\` for it`
+                    ? `the ${config.environment} shard "${shardKey}" has more rows than its LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS lets it copy; restart \`lunora dev\` without \`--remote-data\`, then copy the tables with \`lunora pull --from ${config.environment} --tables …\``
                     : undefined;
 
             return body;
