@@ -1004,6 +1004,73 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         expect(gateHeldAtCommit).toStrictEqual([false]);
     });
 
+    /**
+     * A catch-up for a weaker requirement than the mirror's next one, held on its pull: it will end at changelog seq 2.
+     * The first `ensureFresh(waitFor)` joins it and lets it go.
+     */
+    const holdWeakerCatchUp = async (shard: MirrorShard, waitFor: number): Promise<void> => {
+        const { replica } = (shard as unknown as { remoteData: { replica: { ensureFresh: (minSeq?: number) => Promise<string> } } }).remoteData;
+
+        await replica.ensureFresh();
+        deployed.changes.push(message(2, "b", "other"));
+
+        let releasePull: () => void = () => undefined;
+
+        pullHold = new Promise<void>((resolve) => {
+            releasePull = resolve;
+        });
+
+        const pulling = new Promise<void>((resolve) => {
+            pullHeld = resolve;
+        });
+
+        // Left to run: whoever joins it awaits its outcome.
+        replica.ensureFresh(2).catch(() => undefined);
+        await pulling;
+
+        const ensureFresh = replica.ensureFresh.bind(replica);
+
+        replica.ensureFresh = async (minSeq) => {
+            const readiness = ensureFresh(minSeq);
+
+            if (minSeq === waitFor && pullHold !== undefined) {
+                pullHold = undefined;
+                releasePull();
+            }
+
+            return readiness;
+        };
+    };
+
+    it("pulls again when the catch-up a conflict retry joined ends below the conflict cursor", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+
+        await holdWeakerCatchUp(shard, 3);
+        // Lands as seq 3 when the first commit arrives, so the conflict names cursor 3.
+        concurrent = [message(0, "raced")];
+
+        const response = await shard.fetch(rpc("messages:send"));
+
+        expect(response.status).toBe(200);
+        expect([shard.handlerRuns, commits]).toStrictEqual([2, 2]);
+    });
+
+    it("pulls again when the catch-up a commit's pull joined ends below the commit", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+
+        await holdWeakerCatchUp(shard, 3);
+
+        const response = await shard.fetch(rpc("messages:send"));
+
+        expect(response.status).toBe(200);
+        // Read-your-writes: the commit at seq 3 is on the mirror when the reply goes out.
+        expect(shard.rows.get("n1")).toStrictEqual({ _id: "n1", text: "hi" });
+    });
+
     it("refuses an action's direct write even while a mutation's capture is open", async () => {
         expect.assertions(3);
 

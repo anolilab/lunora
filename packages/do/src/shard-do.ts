@@ -109,6 +109,7 @@ import type {
     RemoteWriteSet,
     ReplicaFollowerHost,
     ReplicaOwnerHost,
+    ReplicaReadiness,
     ResolvedShape,
     RlsPoliciesResult,
     RpcRequest,
@@ -2279,6 +2280,24 @@ const refuseMirrorWrites = <T extends object>(database: T, environment: string, 
             return value;
         },
     });
+
+/**
+ * The `ensureFresh` calls one wait for a cursor may take. A call can join a catch-up started for a weaker
+ * requirement, which ends short of the cursor and answers `stale`; the next call starts a catch-up of its own.
+ */
+const REMOTE_DATA_FRESH_CALLS = 3;
+
+/** Bring a `--remote-data` mirror up to at least `minSeq`: `stale` only once every call fell short. */
+const remoteDataFreshAt = async (link: RemoteDataLink, minSeq: number | undefined): Promise<ReplicaReadiness> => {
+    let readiness = await link.replica.ensureFresh(minSeq);
+
+    for (let call = 1; readiness === "stale" && call < REMOTE_DATA_FRESH_CALLS; call += 1) {
+        // eslint-disable-next-line no-await-in-loop -- each call starts the catch-up the previous one could only join
+        readiness = await link.replica.ensureFresh(minSeq);
+    }
+
+    return readiness;
+};
 
 /** Bring a `--remote-data` mirror up to the deployed shard, or say why it cannot be. */
 const followRemoteData = async (link: RemoteDataLink): Promise<LunoraError | undefined> =>
@@ -11872,7 +11891,7 @@ abstract class ShardDO {
 
         for (let attempt = 1; ; attempt += 1) {
             // eslint-disable-next-line no-await-in-loop -- each attempt must see the pull the previous conflict asked for
-            if ((await link.replica.ensureFresh(pullTo)) !== "fresh") {
+            if ((await remoteDataFreshAt(link, pullTo)) !== "fresh") {
                 throw remoteDataUnavailableError(link);
             }
 
@@ -12073,7 +12092,7 @@ abstract class ShardDO {
      */
     private async pullRemoteCommit(link: RemoteDataLink, cursor: number, writes: number): Promise<void> {
         // The dev terminal's record of the commit is the session proxy's log line, which every write passes through.
-        if ((await link.replica.ensureFresh(cursor)) === "fresh") {
+        if ((await remoteDataFreshAt(link, cursor)) === "fresh") {
             return;
         }
 
