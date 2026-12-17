@@ -10,7 +10,7 @@ const createAuthFakeClient = () => {
     let currentUser: User | null = null;
     const tokenListeners = new Set<(t: string | null) => void>();
 
-    const setAuthToken = vi.fn<(next: string | null) => void>((next) => {
+    const setAuthToken = vi.fn<(next: string | null, subject: string | null) => void>((next) => {
         token = next;
         for (const listener of tokenListeners) listener(next);
     });
@@ -90,9 +90,9 @@ describe("auth store (Svelte)", () => {
 
         const stop = token.subscribe(() => {});
 
-        setToken("jwt-abc");
+        setToken("jwt-abc", "jwt-abc");
 
-        expect(fake.setAuthToken).toHaveBeenCalledWith("jwt-abc");
+        expect(fake.setAuthToken).toHaveBeenCalledWith("jwt-abc", "jwt-abc");
         expect(get(token)).toBe("jwt-abc");
 
         stop();
@@ -108,7 +108,7 @@ describe("auth store (Svelte)", () => {
 
         expect(get(user)).toBeNull();
 
-        setToken("jwt-abc");
+        setToken("jwt-abc", "jwt-abc");
         await flushAsync();
 
         expect(get(user)).toStrictEqual({ id: "u_1" });
@@ -123,12 +123,12 @@ describe("auth store (Svelte)", () => {
         const { setToken, user } = auth(fake.client);
         const stop = user.subscribe(() => {});
 
-        setToken("jwt-abc");
+        setToken("jwt-abc", "jwt-abc");
         await flushAsync();
 
         expect(get(user)).toStrictEqual({ id: "u_1" });
 
-        setToken(null);
+        setToken(null, null);
         await flushAsync();
 
         expect(get(user)).toBeNull();
@@ -166,7 +166,7 @@ describe("authGate store (Svelte)", () => {
         const stopA = isAuthenticated.subscribe(() => {});
         const stopL = isLoading.subscribe(() => {});
 
-        fake.setAuthToken("jwt-abc");
+        fake.setAuthToken("jwt-abc", "jwt-abc");
 
         expect(get(isLoading)).toBe(true);
         expect(get(isAuthenticated)).toBe(false);
@@ -184,7 +184,7 @@ describe("authGate store (Svelte)", () => {
         const stopA = isAuthenticated.subscribe(() => {});
         const stopL = isLoading.subscribe(() => {});
 
-        fake.setAuthToken("jwt-abc");
+        fake.setAuthToken("jwt-abc", "jwt-abc");
         await flushAsync();
 
         expect(get(isAuthenticated)).toBe(true);
@@ -203,12 +203,12 @@ describe("authGate store (Svelte)", () => {
         const stopA = isAuthenticated.subscribe(() => {});
         const stopL = isLoading.subscribe(() => {});
 
-        fake.setAuthToken("jwt-abc");
+        fake.setAuthToken("jwt-abc", "jwt-abc");
         await flushAsync();
 
         expect(get(isAuthenticated)).toBe(true);
 
-        fake.setAuthToken(null);
+        fake.setAuthToken(null, null);
         await flushAsync();
 
         expect(get(isAuthenticated)).toBe(false);

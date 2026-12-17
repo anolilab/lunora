@@ -67,7 +67,7 @@ describe("restDispatch", () => {
         // hand-passed literal would not prove.
         const client = new LunoraClient({ url: resolveOrigin("http://127.0.0.1:8787") });
 
-        client.setAuthToken("secret");
+        client.setAuthToken("secret", "secret");
 
         await restDispatch(operation, {}, client.url, client.getAuthToken());
 

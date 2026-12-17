@@ -427,7 +427,7 @@ func (c *Client) FlushOfflineQueue(shardKey string) (report FlushReport) {
 	replayable := make([]*QueuedMutation, 0, len(drained))
 
 	for _, item := range drained {
-		switch ReplayIdentityVerdict(item.Identity, identity, token) {
+		switch ReplayIdentityVerdict(item.Identity, identity) {
 		case ReplayUnknown:
 			continue
 		case ReplayMismatch:

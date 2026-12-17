@@ -206,22 +206,27 @@ class OfflineReplayer {
     // rather than silently dropped, so an awaiting caller gets a verdict.
     //
     // Three verdicts, as the reference's `replayIdentityVerdict` has them. A
-    // write is HELD — back on the queue, persisted, unsettled — while the
-    // identity cannot be told: a subject not yet confirmed for a new token (a
-    // refresh and an account switch look alike until it is), or nobody signed
-    // in. A different identity signed in is terminal.
+    // write is HELD — back on the queue, persisted, unsettled — while nobody is
+    // signed in, so whose write it is cannot be told, and while the token was set
+    // under another subject, as between the two halves of an account switch. A
+    // different identity signed in is terminal.
+    //
+    // The token is read once with it, and every request of the pass carries that
+    // one: a token swapped mid-flush must not carry the rest of the pass.
     final identity = transport.identityFingerprint();
-    final unconfirmed = transport.subjectAwaitingReconfirm;
+    final tokenMatchesSubject = transport.tokenMatchesSubject;
+
+    state.token = transport.authToken;
     final sendable = <QueuedMutation>[];
     final held = <QueuedMutation>[];
 
     for (final item in drained) {
       if (!item.identityStamped) {
         sendable.add(item);
-      } else if (unconfirmed || (identity == null && item.identity != null)) {
+      } else if (identity == null && item.identity != null) {
         held.add(item);
-      } else if (item.identityAllowsReplay(identity) || transport.isSameCredential(item.identity)) {
-        sendable.add(item);
+      } else if (item.identityAllowsReplay(identity)) {
+        (tokenMatchesSubject ? sendable : held).add(item);
       } else {
         queue.unpersist(item.id);
         item.reject(const LunoraApiException(offlineIdentityChanged, 'offline mutation discarded: it was queued under a different identity'));
@@ -422,7 +427,8 @@ class OfflineReplayer {
       final LunoraRpcOutcome outcome;
 
       try {
-        outcome = await transport.rpcUndecoded(item.functionPath, args: item.args, shardKey: item.shardKey, mutationId: item.id, issuedBy: item.clientId);
+        outcome = await transport.rpcUndecoded(item.functionPath,
+            token: state.token, args: item.args, shardKey: item.shardKey, mutationId: item.id, issuedBy: item.clientId);
       } on LunoraApiException catch (error) {
         // Coded, but not necessarily a VERDICT. An envelope-less reply (an edge
         // error page, a WAF block, a proxy), a shard blip or a rate limit all
@@ -525,7 +531,8 @@ class OfflineReplayer {
     final LunoraHttpResponse response;
 
     try {
-      response = await transport.post!(transport.join(lunoraRpcBatchPath), transport.requestHeaders(), jsonEncode(<String, Object?>{'calls': calls}));
+      response = await transport.post!(
+          transport.join(lunoraRpcBatchPath), transport.requestHeaders(token: state.token), jsonEncode(<String, Object?>{'calls': calls}));
     } on Object {
       // Transport failure — nothing committed, so retry everything.
       return (requeue: items, stop: true);
@@ -664,6 +671,9 @@ class OfflineReplayer {
 /// value on each: a flush that splits a batch recursively has several places
 /// that can meet a rate limit, and only the outermost caller reports one.
 class _FlushState {
+  /// The bearer this pass was gated on and sends every request with.
+  String? token;
+
   /// Milliseconds the server asked the caller to wait before flushing again.
   int? retryAfterMs;
 

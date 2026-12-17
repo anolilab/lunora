@@ -60,56 +60,57 @@ typedef LunoraRpcOutcome = ({Object? result, int? commitCursor});
 /// The origin, the credentials and the one request shape everything else is
 /// built from.
 class LunoraTransport {
-  LunoraTransport({required String url, this.post, this.authToken, String? authSubject, String? clientId})
+  LunoraTransport({required String url, this.post, String? authToken, String? authSubject, String? clientId})
       : baseUrl = url,
         _authSubject = authSubject,
-        _subjectToken = authToken,
-        clientId = clientId ?? _randomId();
+        _authToken = null,
+        clientId = clientId ?? _randomId() {
+    if (authToken != null) {
+      this.authToken = authToken;
+    }
+  }
 
   final String baseUrl;
   final LunoraHttpPoster? post;
 
   /// The bearer token sent on every RPC. Rotate it at any time; the next call
-  /// picks it up.
-  String? authToken;
+  /// picks it up. A token names the user it belongs to, so it is refused unless
+  /// [authSubject] is set first (a [StateError]; the token is not set).
+  String? get authToken => _authToken;
 
-  /// A stable subject — a user id — identifying who the client is acting as.
-  ///
-  /// Supplying it is what makes a token REFRESH keep its queued writes: the
-  /// identity a queued write is stamped with is this subject when set, and a
-  /// digest of [authToken] otherwise — so refreshing a token without a subject
-  /// looks like a different user and discards the queue. Leave it null to fall
-  /// back to the token digest; a null token then means signed out.
-  ///
-  /// Setting it — to a new value or the same one — also states that it names
-  /// the holder of the CURRENT [authToken]. A subject carried across a token
-  /// change without that is unconfirmed ([subjectAwaitingReconfirm]): the new
-  /// token may be the same user's refresh or another user's sign-in, so queued
-  /// writes are held, neither sent nor dropped, until it is set again.
+  set authToken(String? value) {
+    if (value != null && _authSubject == null) {
+      throw StateError('a token needs its identity: set authSubject before authToken');
+    }
+
+    _authToken = value;
+    _tokenSubject = _authSubject;
+  }
+
+  String? _authToken;
+
+  /// The [authSubject] in place when [authToken] was last set: whose token it is.
+  String? _tokenSubject;
+
+  /// Whether the current token, if any, was set under the current [authSubject].
+  /// False between the two halves of an account switch, once the new subject is
+  /// set and its token is not.
+  bool get tokenMatchesSubject => _authToken == null || _tokenSubject == _authSubject;
+
+  /// A stable subject — a user id — identifying who the client is acting as: the
+  /// identity a queued write is stamped with. It is required while a token is
+  /// set, and clearing it under a token is refused (a [StateError]).
   String? get authSubject => _authSubject;
 
   set authSubject(String? value) {
+    if (value == null && _authToken != null) {
+      throw StateError('the identity cannot be cleared while a token is set: set authToken to null first');
+    }
+
     _authSubject = value;
-    _subjectToken = authToken;
   }
 
   String? _authSubject;
-
-  /// The [authToken] [authSubject] was last set against.
-  String? _subjectToken;
-
-  /// Whether a set [authSubject] labels a token it was never set against — see
-  /// [authSubject]. Mirrors the reference client's `subjectAwaitingReconfirm`.
-  bool get subjectAwaitingReconfirm => _authSubject != null && _subjectToken != authToken;
-
-  /// Whether [stamped] is the digest of the CURRENT token: the write was queued
-  /// under this very credential before a subject named it. Only a digest stamp
-  /// qualifies, never a `subj:` label or the signed-out null.
-  bool isSameCredential(String? stamped) {
-    final token = authToken;
-
-    return stamped != null && !stamped.startsWith('subj:') && token != null && _hashToken(token) == stamped;
-  }
 
   /// Identifies THIS client to the server's idempotency bookkeeping.
   ///
@@ -234,9 +235,11 @@ class LunoraTransport {
   }
 
   /// The headers every request carries.
-  Map<String, String> requestHeaders({String? mutationId, String? issuedBy}) {
+  ///
+  /// [token] is the bearer to send; a replay passes the one its pass was gated
+  /// on, every other call passes the live [authToken].
+  Map<String, String> requestHeaders({required String? token, String? mutationId, String? issuedBy}) {
     final headers = <String, String>{'content-type': 'application/json', 'x-lunora-client-id': issuedBy ?? clientId};
-    final token = authToken;
 
     if (token != null) {
       headers['authorization'] = 'Bearer $token';
@@ -253,7 +256,7 @@ class LunoraTransport {
   /// Make one RPC. [issuedBy] overrides the client id, which a REPLAY needs: a
   /// restored write must land in the namespace that issued it.
   Future<LunoraRpcOutcome> rpc(String functionPath, {Object? args, String? shardKey, String? mutationId, String? issuedBy}) async {
-    final outcome = await rpcUndecoded(functionPath, args: args, shardKey: shardKey, mutationId: mutationId, issuedBy: issuedBy);
+    final outcome = await rpcUndecoded(functionPath, token: authToken, args: args, shardKey: shardKey, mutationId: mutationId, issuedBy: issuedBy);
 
     return (result: decodeResult(outcome.result), commitCursor: outcome.commitCursor);
   }
@@ -261,7 +264,8 @@ class LunoraTransport {
   /// [rpc] with the result left in its WIRE form, so a replay can decide what a
   /// committed write whose result does not decode means for it (it is still
   /// committed) instead of meeting the decode failure as an exception.
-  Future<LunoraRpcOutcome> rpcUndecoded(String functionPath, {Object? args, String? shardKey, String? mutationId, String? issuedBy}) async {
+  Future<LunoraRpcOutcome> rpcUndecoded(String functionPath,
+      {required String? token, Object? args, String? shardKey, String? mutationId, String? issuedBy}) async {
     final poster = post;
 
     if (poster == null) {
@@ -270,7 +274,7 @@ class LunoraTransport {
 
     final response = await poster(
       join(lunoraRpcPath),
-      requestHeaders(mutationId: mutationId, issuedBy: issuedBy),
+      requestHeaders(token: token, mutationId: mutationId, issuedBy: issuedBy),
       jsonEncode(buildRpcBody(functionPath, args, shardKey: shardKey)),
     );
     final body = readBody(response.body);
@@ -286,58 +290,14 @@ class LunoraTransport {
     return (result: success['result'], commitCursor: cursor is int ? cursor : null);
   }
 
-  /// The identity a queued write is stamped with, and gated on at replay.
-  ///
-  /// The TOKEN branch is digested rather than stored, because the stamp is
-  /// written to durable storage and an app's queue file should not become
-  /// somewhere a bearer token sits at rest. The digest is the reference client's
-  /// — FNV-1a and djb2 side by side, delimited by the token's length so two
-  /// distinct tokens cannot encode to one string through variable-width
-  /// concatenation. An [authSubject] is stored as given: a user id identifies,
-  /// it does not authenticate, so there is nothing there to protect.
+  /// The identity a queued write is stamped with, and gated on at replay: the
+  /// subject, or null when none is set. A token is never the identity. An
+  /// [authSubject] is stored as given: a user id identifies, it does not
+  /// authenticate, so there is nothing there to protect.
   String? identityFingerprint() {
     final subject = authSubject;
 
-    if (subject != null) {
-      // A distinct namespace from the digest format below, so a subject can
-      // never alias a token fingerprint.
-      return 'subj:$subject';
-    }
-
-    final token = authToken;
-
-    return token == null ? null : _hashToken(token);
-  }
-
-  static String _hashToken(String token) {
-    var fnv = 0x811c9dc5;
-    var djb2 = 5381;
-
-    for (var index = 0; index < token.length; index += 1) {
-      // Code UNITS, not runes: it keeps the digest stable across surrogate pairs
-      // and identical to the reference client's `charCodeAt` walk.
-      final code = token.codeUnitAt(index);
-
-      fnv = _mul32(fnv ^ code, 0x01000193);
-      djb2 = (_mul32(djb2, 33) + code) & 0xFFFFFFFF;
-    }
-
-    return '${token.length.toRadixString(36)}:${fnv.toRadixString(36)}:${djb2.toRadixString(36)}';
-  }
-
-  /// A 32-bit multiply that is exact on every Dart target.
-  ///
-  /// Not `(a * b) & 0xFFFFFFFF`: compiled to JavaScript a Dart `int` IS a
-  /// double, so a product above 2^53 silently loses low bits and the digest
-  /// would differ between Flutter web and everywhere else. Splitting the left
-  /// operand into 16-bit halves keeps both partial products under 2^48, which is
-  /// exact in a double — the same reason the reference client reaches for
-  /// `Math.imul`, which Dart has no counterpart to.
-  static int _mul32(int a, int b) {
-    final low = a & 0xFFFF;
-    final high = (a >> 16) & 0xFFFF;
-
-    return (low * b + (((high * b) & 0xFFFF) << 16)) & 0xFFFFFFFF;
+    return subject == null ? null : 'subj:$subject';
   }
 
   /// The socket URL: the origin with its scheme swapped, plus the shard and,

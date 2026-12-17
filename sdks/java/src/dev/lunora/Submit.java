@@ -386,8 +386,7 @@ public final class Submit {
         List<Offline.Discarded> mismatched = new ArrayList<>();
 
         for (QueuedMutation item : drained) {
-            Offline.ReplayVerdict verdict =
-                    Offline.replayIdentityVerdict(item.identity, current, token);
+            Offline.ReplayVerdict verdict = Offline.replayIdentityVerdict(item.identity, current);
 
             if (verdict == Offline.ReplayVerdict.MATCH) {
                 sendable.add(item);

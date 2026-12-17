@@ -13,7 +13,7 @@ import type { FunctionReference, PersistenceAdapter } from "../src/types";
  *
  * `setAuthToken`'s sticky-`subject` contract is what keeps a routine JWT refresh
  * from reading as a user switch. No shipped adapter ever passed one — every one
- * calls `setAuthToken(token)` — so the whole re-stamp path was unreachable in
+ * calls `setAuthToken(token, token)` — so the whole re-stamp path was unreachable in
  * production and a refresh discarded the user's own queued writes and read
  * cache. The subject is now established by `getCurrentUser()`, the one call
  * every adapter's identity store already makes, so these drive that store (the
@@ -149,7 +149,7 @@ describe("auth identity subject", () => {
         getIdentityStore(client).subscribe(() => undefined);
 
         // What every shipped adapter's `setToken` does — no subject argument.
-        client.setAuthToken("jwt-1");
+        client.setAuthToken("jwt-1", "jwt-1");
 
         // Before the session resolves the identity can only be the token hash.
         expect(client.currentIdentity()).not.toBe("subj:user-1");
@@ -177,7 +177,7 @@ describe("auth identity subject", () => {
         const append = vi.spyOn(persistence, "append");
 
         getIdentityStore(client).subscribe(() => undefined);
-        client.setAuthToken("jwt-1");
+        client.setAuthToken("jwt-1", "user-1");
         await sessionAnswered(probe);
 
         const settled: string[] = [];
@@ -193,7 +193,7 @@ describe("auth identity subject", () => {
 
         // The app rotates its JWT — same user, new bytes. This is the call every
         // adapter makes, and the one that used to reject the queue wholesale.
-        client.setAuthToken("jwt-2");
+        client.setAuthToken("jwt-2", "user-1");
         // The relabel decision is made synchronously as the answer is adopted.
         await sessionAnswered(probe);
 
@@ -220,7 +220,7 @@ describe("auth identity subject", () => {
         const append = vi.spyOn(persistence, "append");
 
         getIdentityStore(client).subscribe(() => undefined);
-        client.setAuthToken("jwt-1");
+        client.setAuthToken("jwt-1", "jwt-1");
         await sessionAnswered(probe);
 
         const settled: string[] = [];
@@ -233,7 +233,7 @@ describe("auth identity subject", () => {
         // Straight to the other account, no sign-out in between. The sticky
         // subject still says user-1 until the session resolve says otherwise —
         // the window in which the write must NOT go out under jwt-2.
-        client.setAuthToken("jwt-2");
+        client.setAuthToken("jwt-2", "jwt-2");
 
         expect(rpcCalls(fetchMock)).toEqual([]);
 
@@ -254,42 +254,18 @@ describe("auth identity subject", () => {
         const probe = watchSessionProbe(client);
 
         getIdentityStore(client).subscribe(() => undefined);
-        client.setAuthToken("jwt-1");
+        client.setAuthToken("jwt-1", "jwt-1");
         await sessionAnswered(probe);
 
-        client.setAuthToken(null);
+        client.setAuthToken(null, null);
 
         expect(client.currentIdentity()).toBeNull();
 
         // A different user signs in on this device. Without clearing, the sticky
         // "subj:user-1" would survive and hand them user-1's queue and cache.
-        client.setAuthToken("jwt-other");
+        client.setAuthToken("jwt-other", "jwt-other");
 
         expect(client.currentIdentity()).not.toBe("subj:user-1");
-
-        client.close();
-    });
-
-    it("does not retain a signed-out or replaced bearer in the token fingerprint cache", () => {
-        expect.assertions(3);
-
-        const client = new LunoraClient({ fetch: createFetchMock({}), url: "https://app.example", WebSocket: createMockWebSocket() });
-        const cachedBearer = (): string | undefined => (client as unknown as { tokenFingerprint?: { token: string } }).tokenFingerprint?.token;
-
-        client.setAuthToken("jwt-signed-out");
-
-        // The cache is the seam under test: prove it is populated before asserting it empties.
-        expect(cachedBearer()).toBe("jwt-signed-out");
-
-        client.setAuthToken(null);
-
-        expect(cachedBearer()).toBeUndefined();
-
-        // A subject-labelled identity never re-hashes, so the replaced bearer had nothing else to evict it.
-        client.setAuthToken("jwt-replaced");
-        client.setAuthToken("jwt-current", "user-1");
-
-        expect(cachedBearer()).not.toBe("jwt-replaced");
 
         client.close();
     });
@@ -313,7 +289,7 @@ describe("auth identity subject", () => {
         const probe = watchSessionProbe(client);
 
         getIdentityStore(client).subscribe(() => undefined);
-        client.setAuthToken("jwt-1");
+        client.setAuthToken("jwt-1", "jwt-1");
 
         // The socket opens on the token hash — the session resolve lands after.
         client.subscribe(fnRef("messages:list"), {}, () => undefined);

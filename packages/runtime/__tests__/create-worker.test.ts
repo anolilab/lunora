@@ -890,6 +890,26 @@ describe("createWorker", () => {
             await expect(response.json()).resolves.toStrictEqual({ commitCursor: 4, result: null });
         });
 
+        it("percent-encodes the shard names it stamps, so a call to a shard with any name still answers", async () => {
+            expect.assertions(3);
+
+            const { namespace } = createReplicaNamespace(() => Response.json({ commitCursor: 4, result: null }));
+            const worker = createWorker({ allowUnauthenticatedShardAccess: true, defaultShardKey: "東京", functions, shardDO: namespace });
+
+            const response = await worker.fetch(
+                new Request("https://app.example/_lunora/rpc", {
+                    body: JSON.stringify({ functionPath: "posts:add", shardKey: "大阪" }),
+                    method: "POST",
+                }),
+                {},
+                fakeContext,
+            );
+
+            expect(response.headers.get("x-lunora-default-shard")).toBe(encodeURIComponent("東京"));
+            expect(response.headers.get("x-lunora-shard-key")).toBe(encodeURIComponent("大阪"));
+            await expect(response.json()).resolves.toStrictEqual({ commitCursor: 4, result: null });
+        });
+
         it("does not send a region hint when the deployment is pinned to a jurisdiction", async () => {
             expect.assertions(2);
 

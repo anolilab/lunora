@@ -674,7 +674,7 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 ```ts
 interface UseAuthResult {
-    setToken: (token: string | null) => void;
+    setToken: (token: string | null, subject: string | null) => void;
     status: Accessor<AuthStatus>;
     token: Accessor<string | null>;
     user: Accessor<User | null>;
@@ -876,7 +876,7 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
-### `ServerClientOptions` (interface)
+### `ServerClientOptions` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 

@@ -305,7 +305,7 @@ interface AuthGateStore {
 
 ```ts
 interface AuthStore {
-    setToken: (token: string | null) => void;
+    setToken: (token: string | null, subject: string | null) => void;
     status: Readable<AuthStatus>;
     token: Readable<string | null>;
     user: Readable<User | null>;
@@ -879,7 +879,7 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
-### `ServerClientOptions` (interface)
+### `ServerClientOptions` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 

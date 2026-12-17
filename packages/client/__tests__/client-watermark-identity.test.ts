@@ -79,7 +79,7 @@ describe("lunoraClient — mutation watermark scoped by identity (plan 316)", ()
             WebSocket: NoopWebSocket as unknown as typeof WebSocket,
         });
 
-        client.setAuthToken("token-a");
+        client.setAuthToken("token-a", "token-a");
         await client.callMutator("messages:send", { text: "hi" }, { clientSeq: 7 });
 
         expect(client.confirmedMutationWatermark()).toBe(7);

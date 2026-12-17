@@ -276,7 +276,7 @@ Most apps don't call this directly; [`@lunora/db`](/docs/packages/db)'s
 
 ## Auth
 
-`client.setAuthToken(jwt)` stamps an `Authorization: Bearer <jwt>` header on
+`client.setAuthToken(jwt, userId)` stamps an `Authorization: Bearer <jwt>` header on
 every HTTP RPC and clears the in-memory offline queue's writes from the
 previous identity. It does **not** touch the WebSocket: a socket keeps the
 session credential it connected with, which is sent in its `connect` frame, not

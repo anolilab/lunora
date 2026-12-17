@@ -91,7 +91,7 @@ type AuthTokenFetcher = () => Promise<string | null>;
 
 ```ts
 interface AuthTokenProviderOptions {
-    subject?: string | null;
+    subject: string;
 }
 ```
 
@@ -563,7 +563,7 @@ class LunoraClient {
     readonly wsUrl: string;
     protected readonly adminHost: AdminHost;
     constructor(options: LunoraClientOptions);
-    setAuthToken(token: string | null, subject?: string | null): void;
+    setAuthToken(token: string | null, subject: string | null): void;
     getAuthToken(): string | null;
     currentIdentity(): string | null;
     writeIdentityStamp(): string | null;
@@ -1798,7 +1798,7 @@ const reconcileOptimistic: (optimistic: ReadonlyArray<OptimisticMessage>, durabl
 ### `setAuthTokenProvider` (const)
 
 ```ts
-const setAuthTokenProvider: (client: LunoraClient, fetchToken: AuthTokenFetcher, options?: AuthTokenProviderOptions) => Unsubscribe;
+const setAuthTokenProvider: (client: LunoraClient, fetchToken: AuthTokenFetcher, options: AuthTokenProviderOptions) => Unsubscribe;
 ```
 
 ### `subscribeLiveTopic` (const)
@@ -2605,14 +2605,13 @@ Re-exported from `@lunora/client` — signature tracked in that section.
 
 Re-exported from `@lunora/client` — signature tracked in that section.
 
-### `ServerClientOptions` (interface)
+### `ServerClientOptions` (type)
 
 ```ts
-interface ServerClientOptions {
-    fetch?: typeof fetch;
-    token?: string;
-    url: string;
-}
+type ServerClientOptions = ServerClientBaseOptions & (ServerClientCredentials | {
+    subject?: never;
+    token?: never;
+});
 ```
 
 ### `ServerSession` (interface)
@@ -2989,6 +2988,24 @@ interface ServerChunkMessage {
     id: string;
     seq?: number;
     type: "chunk";
+}
+```
+
+### `ServerClientBaseOptions` (interface)
+
+```ts
+interface ServerClientBaseOptions {
+    fetch?: typeof fetch;
+    url: string;
+}
+```
+
+### `ServerClientCredentials` (interface)
+
+```ts
+interface ServerClientCredentials {
+    subject: string;
+    token: string;
 }
 ```
 

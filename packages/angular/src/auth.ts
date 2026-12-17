@@ -24,7 +24,7 @@ export interface AuthOptions {
  */
 export interface AuthResult {
     /** Set the auth token (sign-in / sign-out). */
-    setToken: (token: string | null) => void;
+    setToken: (token: string | null, subject: string | null) => void;
 
     /**
      * The resolved auth state. Branch on this, not on `user() === null` — see the
@@ -43,7 +43,7 @@ export interface AuthResult {
 /**
  * Token + identity plumbing for Angular. `token` is a signal tracking the
  * client's auth token; `user` is a signal resolved from `getCurrentUser()`
- * whenever the token changes. `setToken(jwt)` after sign-in makes subsequent
+ * whenever the token changes. `setToken(jwt, userId)` after sign-in makes subsequent
  * RPC calls carry the `Authorization` header.
  *
  * Multiple `auth` instances on the same client share a single per-client
@@ -79,8 +79,8 @@ export const auth = (options: AuthOptions = {}): AuthResult => {
         unsubUser();
     });
 
-    const setToken = (next: string | null): void => {
-        client.setAuthToken(next);
+    const setToken = (next: string | null, subject: string | null): void => {
+        client.setAuthToken(next, subject);
     };
 
     return { setToken, status: status.asReadonly(), token: token.asReadonly(), user: user.asReadonly() };

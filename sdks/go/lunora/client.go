@@ -150,9 +150,9 @@ type Client struct {
 	// identity is an opaque, stable, NON-SECRET stamp for whoever is signed in —
 	// a user id, not a bearer token. It is persisted alongside every queued write
 	// and re-checked before that write replays, so a restart cannot push one
-	// user's queued writes as another. Left nil, a write is stamped with a digest
-	// of authToken instead (SignedOut with no token either), so a new token is a
-	// new identity. See Identity/SetIdentity.
+	// user's queued writes as another. A token names the identity it belongs to,
+	// so SetAuthToken refuses one while no identity is set, and SetIdentity
+	// refuses clearing it while a token is set. See Identity/SetIdentity.
 	identity *string
 	// authToken, when set, rides every RPC as `authorization: Bearer …`. See
 	// AuthToken/SetAuthToken.
@@ -407,12 +407,22 @@ func (c *Client) Identity() *string {
 // its cursor, epoch and server value, each shape view is emptied and its
 // callback told so with an empty row set, and the next resubscribe is cold. A
 // first sign-in (from nil) and a re-assertion of the same identity evict
-// nothing. With no identity set, SetAuthToken evicts the same way when a new
-// token changes the digest.
-func (c *Client) SetIdentity(identity *string) {
+// nothing.
+//
+// Clearing the identity (nil) while a token is set is refused, with an error and
+// the identity unchanged: the token names the user it belongs to, so it is
+// cleared first with SetAuthToken("").
+func (c *Client) SetIdentity(identity *string) error {
 	var deferred []func()
 
 	c.mu.Lock()
+
+	if identity == nil && c.authToken != "" {
+		c.mu.Unlock()
+
+		return fmt.Errorf("lunora: the identity cannot be cleared while a token is set: call SetAuthToken(\"\") first")
+	}
+
 	previous := c.identity
 	c.identity = identity
 
@@ -423,6 +433,8 @@ func (c *Client) SetIdentity(identity *string) {
 	c.mu.Unlock()
 
 	runDeferred(deferred)
+
+	return nil
 }
 
 // AuthToken returns the bearer token every RPC carries; "" means none.
@@ -434,29 +446,25 @@ func (c *Client) AuthToken() string {
 }
 
 // SetAuthToken replaces the bearer token; the next request picks it up.
-// Accessors rather than an exported field for the same reason as SetIdentity,
-// and because a token change can be a change of user.
+// Accessors rather than an exported field for the same reason as SetIdentity.
 //
-// With no identity set the token's digest IS the identity (see
-// identityFingerprintLocked), so a different token — or clearing it — retires
-// the previous one's session exactly as SetIdentity changing from a set value
-// does. With an identity set the digest is not consulted, and a token refresh
-// is not a change of user. It never flushes: the app that sets a token calls
-// FlushOfflineQueue, as it does on every reconnect.
-func (c *Client) SetAuthToken(token string) {
-	var deferred []func()
-
+// A token names the user it belongs to, so a non-empty token is refused, with an
+// error and the token unchanged, while no identity is set: call SetIdentity
+// first. Clearing the token with "" is always allowed. A token change under the
+// same identity is a refresh, not a change of user, so it evicts nothing. It
+// never flushes: the app that sets a token calls FlushOfflineQueue, as it does
+// on every reconnect.
+func (c *Client) SetAuthToken(token string) error {
 	c.mu.Lock()
-	previous := c.identityFingerprintLocked()
-	c.authToken = token
+	defer c.mu.Unlock()
 
-	if !previous.signedOut() && !previous.Equal(c.identityFingerprintLocked()) {
-		c.evictSessionLocked(&deferred)
+	if token != "" && c.identity == nil {
+		return fmt.Errorf("lunora: a token needs its identity: call SetIdentity with the user id the token belongs to before SetAuthToken")
 	}
 
-	c.mu.Unlock()
+	c.authToken = token
 
-	runDeferred(deferred)
+	return nil
 }
 
 // SessionToken returns the WS session credential connect carries; "" means none.
@@ -483,18 +491,11 @@ func (c *Client) SetSessionToken(token string) {
 }
 
 // identityFingerprintLocked is who a write queued now belongs to: the identity
-// when set, else TokenStamp of the bearer token, else SignedOut — the
-// reference's identityFingerprint. Without the digest branch every write made
-// with no identity was stamped SignedOut and matched any token, so a flush after
-// an account switch sent the previous user's writes with the new user's
-// credential. Call with mu held.
+// when set, else SignedOut. A token is never the identity: it is refused without
+// one (see SetAuthToken). Call with mu held.
 func (c *Client) identityFingerprintLocked() Identity {
 	if c.identity != nil {
 		return IdentityOf(*c.identity)
-	}
-
-	if c.authToken != "" {
-		return TokenStamp(c.authToken)
 	}
 
 	return SignedOut()

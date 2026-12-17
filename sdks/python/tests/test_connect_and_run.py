@@ -826,8 +826,8 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
         socket.close()
         await asyncio.wait_for(run, TIMEOUT)
 
-    async def test_a_new_token_without_an_identity_rejects_the_held_write(self):
-        """With no identity set, the identity is the token's digest.
+    async def test_a_new_identity_rejects_the_held_write(self):
+        """A new identity is someone else as far as the gate can tell.
 
         So a new token is someone else as far as the gate can tell: the flush it
         starts rejects user A's held write instead of sending it with user B's
@@ -844,7 +844,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
                 return 401, {"error": {"code": "TOKEN_EXPIRED", "message": "token expired"}}
             return 200, {"result": None}
 
-        client = LunoraClient("http://example.invalid", auth_token="token-a", http_post=post)
+        client = LunoraClient("http://example.invalid", identity="user-1", auth_token="token-a", http_post=post)
         client.offline_queue = OfflineQueue(queue_before_first_connect=True)
         settled = []
         client.on_mutation_settled(settled.append)
@@ -852,6 +852,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
         run = asyncio.ensure_future(client.connect_and_run())
 
         await _wait_for(lambda: headers)
+        client.identity = "user-2"
         client.auth_token = "token-b"
         await _wait_for(lambda: settled)
         self.assertEqual(headers, ["Bearer token-a"], "the held write never travels with another token")
@@ -900,6 +901,7 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
 
         client.flush_offline_queue = broken
         with self.assertLogs("lunora", level="WARNING") as logs:
+            client.identity = "user-1"
             client.auth_token = "fresh"
             await asyncio.sleep(0.1)
         self.assertIn("flush blew up", "\n".join(logs.output))
@@ -1139,20 +1141,23 @@ class TestConnectAndRun(unittest.IsolatedAsyncioTestCase):
     async def test_a_retry_flush_is_gated_on_the_token_like_any_other(self):
         """A retry is an ordinary flush pass: it judges the write against the token held NOW.
 
-        With no identity the write is stamped with token-a's digest. The token is
+        Stamped under user-1. Signing out clears the token and the identity, so the
         cleared while the retry is armed (which flushes nothing by itself), so the
         retry cannot tell whose write it is and holds it rather than sending it
         with no bearer; the same token set again replays it with that token.
         """
 
         unavailable = (503, {"error": {"code": "SHARD_UNAVAILABLE", "message": "try again"}})
-        client, clock, posts, run, socket, settled = await self._run_refused_once([unavailable], identity=None, auth_token="token-a")
+        client, clock, posts, run, socket, settled = await self._run_refused_once([unavailable], identity="user-1", auth_token="token-a")
 
         client.auth_token = None
+        client.identity = None
         clock.advance(clock.delays[0])
         await asyncio.sleep(0.05)
         self.assertEqual((len(posts), settled), (1, []), "held: the retry sends nothing")
         self.assertEqual(client.pending_mutation_count, 1)
+
+        client.identity = "user-1"
 
         client.auth_token = "token-a"
         await _wait_for(lambda: settled)

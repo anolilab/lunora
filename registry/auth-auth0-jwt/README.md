@@ -50,7 +50,7 @@ import { setAuthTokenProvider } from "lunorash/client"; // or "@lunora/client" w
 const { getAccessTokenSilently, isAuthenticated, user } = useAuth0();
 
 useEffect(() => {
-    if (!isAuthenticated || !user?.sub) return client.setAuthToken(null);
+    if (!isAuthenticated || !user?.sub) return client.setAuthToken(null, null);
 
     const fetchToken = async () => {
         try {

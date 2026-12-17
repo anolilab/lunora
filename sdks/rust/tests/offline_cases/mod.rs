@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 
 use lunora::client::{Client, ClientError, TransportError};
 use lunora::offline::{
-    is_stale_version, random_id, replay_identity_verdict, same_shard, token_digest, token_stamp, Identity, OfflineQueue, PersistenceAdapter, QueuedMutation,
-    ReplayVerdict, CODE_CLIENT_CLOSED, CODE_OFFLINE_IDENTITY_CHANGED, CODE_OFFLINE_NOT_QUEUED, CODE_OFFLINE_PRECONDITION_FAILED, CODE_OFFLINE_QUEUE_OVERFLOW,
+    is_stale_version, random_id, replay_identity_verdict, same_shard, Identity, OfflineQueue, PersistenceAdapter, QueuedMutation, ReplayVerdict,
+    CODE_CLIENT_CLOSED, CODE_OFFLINE_IDENTITY_CHANGED, CODE_OFFLINE_NOT_QUEUED, CODE_OFFLINE_PRECONDITION_FAILED, CODE_OFFLINE_QUEUE_OVERFLOW,
     CODE_OFFLINE_WRITE_UNDECODABLE, CODE_OFFLINE_WRITE_UNENCODABLE, MAX_BATCH_ENTRIES, MAX_RETRY_AFTER_MS,
 };
 use lunora::submit::{MutationStatus, SubmitOptions};
@@ -735,7 +735,7 @@ pub fn offline_queue_identity_gate_rejects_replay() {
             .map_or(Identity::SignedOut, |subject| Identity::Subject(subject.to_string()));
 
         assert_eq!(
-            replay_identity_verdict(&stamped, &current, None) == ReplayVerdict::Match,
+            replay_identity_verdict(&stamped, &current) == ReplayVerdict::Match,
             spec["replays"].as_bool().expect("verdict"),
             "identity gate: {}",
             spec["name"].as_str().unwrap_or("?")
@@ -755,7 +755,7 @@ pub fn offline_queue_identity_gate_rejects_replay() {
         })),
     );
 
-    client.set_identity(Some("user-b".to_string()));
+    client.set_identity(Some("user-b".to_string())).expect("set");
 
     let mut queued = entry("m1", None);
 
@@ -1895,8 +1895,8 @@ pub fn offline_write_held_for_credential_replays_after_token_refresh() {
     );
 
     client.offline_queue = OfflineQueue::new().with_persistence(Box::new(store.clone()));
-    client.set_identity(case["identity"].as_str().map(str::to_string));
-    client.set_auth_token(case["staleToken"].as_str().map(str::to_string));
+    client.set_identity(case["identity"].as_str().map(str::to_string)).expect("set");
+    client.set_auth_token(case["staleToken"].as_str().map(str::to_string)).expect("set");
     client.attach_socket(Box::new(|_frame| {}), None);
     client.detach_socket(None, None);
 
@@ -1929,7 +1929,7 @@ pub fn offline_write_held_for_credential_replays_after_token_refresh() {
 
     // A refresh, not an account switch: the identity is unchanged. This port
     // never flushes on its own, so the app flushes once more.
-    client.set_auth_token(case["freshToken"].as_str().map(str::to_string));
+    client.set_auth_token(case["freshToken"].as_str().map(str::to_string)).expect("set");
 
     let replayed = client.flush_offline_queue(None);
     let after_refresh = &case["afterRefresh"];
@@ -1949,7 +1949,7 @@ type Bearers = Arc<Mutex<Vec<(Option<String>, usize)>>>;
 
 /// A client committing every write, recording each request's bearer. It has
 /// connected once and is offline, so a submit queues.
-fn bearer_client(token: Option<&str>) -> (Client, Bearers) {
+fn bearer_client(identity: &str, token: Option<&str>) -> (Client, Bearers) {
     let bearers: Bearers = Arc::new(Mutex::new(Vec::new()));
     let recorder = Arc::clone(&bearers);
     let mut client = Client::new(
@@ -1966,6 +1966,7 @@ fn bearer_client(token: Option<&str>) -> (Client, Bearers) {
         })),
     );
 
+    client.set_identity(Some(identity.to_string())).expect("identity");
     set_token(&mut client, token);
     client.attach_socket(Box::new(|_frame| {}), None);
     client.detach_socket(None, None);
@@ -1974,7 +1975,7 @@ fn bearer_client(token: Option<&str>) -> (Client, Bearers) {
 }
 
 fn set_token(client: &mut Client, token: Option<&str>) {
-    client.set_auth_token(token.map(str::to_string));
+    client.set_auth_token(token.map(str::to_string)).expect("set");
 }
 
 fn queue_writes(client: &mut Client, count: usize) {
@@ -1990,21 +1991,36 @@ fn sent(bearers: &Bearers) -> Vec<Option<String>> {
     bearers.lock().expect("bearers").iter().map(|(bearer, _)| bearer.clone()).collect()
 }
 
-/// With no identity set, a write is stamped with a digest of the bearer token,
-/// so the flush an app starts after an account switch rejects the previous
+/// A token set with no identity is refused, and an identity is not cleared under a
+/// token. The flush an app starts after an account switch rejects the previous
 /// user's write instead of sending it with the next user's token.
-pub fn offline_unset_identity_stamps_token_digest() {
-    let switch = &queue_case("tokenIdentity")["accountSwitch"];
+pub fn offline_token_without_identity_is_refused() {
+    let fixture = queue_case("tokenWithoutSubject");
+    let refused = fixture["refusedToken"].as_str().expect("refusedToken").to_string();
+    let switch = &fixture["accountSwitch"];
     let queued_under = switch["queuedUnder"].as_str().expect("queuedUnder");
+    let queued_token = switch["queuedToken"].as_str().expect("queuedToken");
     let flushed_under = switch["flushedUnder"].as_str().expect("flushedUnder");
+    let flushed_token = switch["flushedToken"].as_str().expect("flushedToken");
     let code = queue_case("identityGate")["code"].as_str().expect("code").to_string();
 
+    let mut client = Client::new("https://app.example", None);
+
+    assert!(client.set_auth_token(Some(refused.clone())).is_err(), "a token without an identity is refused");
+    assert_eq!(client.auth_token(), None, "the refused token is not set");
+
+    client.set_identity(Some(queued_under.to_string())).expect("identity");
+    client.set_auth_token(Some(refused)).expect("token with its identity");
+    assert!(client.set_identity(None).is_err(), "the identity cannot be cleared under a token");
+    assert_eq!(client.identity(), Some(queued_under));
+
     // Switched: nothing reaches the wire, and the write is rejected.
-    let (mut client, bearers) = bearer_client(Some(queued_under));
+    let (mut client, bearers) = bearer_client(queued_under, Some(queued_token));
     let settled = record_settled(&mut client);
 
     queue_writes(&mut client, 1);
-    set_token(&mut client, Some(flushed_under));
+    client.set_identity(Some(flushed_under.to_string())).expect("identity");
+    set_token(&mut client, Some(flushed_token));
     client.attach_socket(Box::new(|_frame| {}), None);
 
     let report = client.flush_offline_queue(None);
@@ -2019,126 +2035,64 @@ pub fn offline_unset_identity_stamps_token_digest() {
     assert_eq!(client.pending_mutation_count(), 0);
 
     // Unswitched: the same write replays with the token it was queued under.
-    let (mut client, bearers) = bearer_client(Some(queued_under));
+    let (mut client, bearers) = bearer_client(queued_under, Some(queued_token));
 
     queue_writes(&mut client, 1);
     client.attach_socket(Box::new(|_frame| {}), None);
 
     let report = client.flush_offline_queue(None);
 
-    assert_eq!(sent(&bearers), vec![Some(format!("Bearer {queued_under}"))]);
+    assert_eq!(sent(&bearers), vec![Some(format!("Bearer {queued_token}"))]);
     assert_eq!(report.committed.len(), 1);
 
-    token_digest_matches_the_reference_client();
-    token_write_is_held_while_no_token_is_set();
+    token_write_is_held_while_no_identity_is_set();
     legacy_null_stamp_is_not_sent_under_a_token();
     every_request_of_a_pass_carries_its_token();
-    an_identity_spelled_like_a_digest_never_matches_a_token_stamp();
-    a_token_stamp_survives_persistence();
+    unrecognised_stamp_matches_no_identity();
     verdicts_follow_the_reference();
 }
 
-/// The digest is the reference client's `hashToken`, read from the shared
-/// fixture every port asserts.
-fn token_digest_matches_the_reference_client() {
-    for spec in queue_case("tokenIdentity")["digests"].as_array().expect("digests") {
-        let token = spec["token"].as_str().expect("token");
+/// A record stamped by an earlier build with a token digest matches no identity:
+/// it is kept as it was stored, and it is a mismatch once someone is signed in.
+fn unrecognised_stamp_matches_no_identity() {
+    let stamp = json!({ "tokenDigest": "7:lbbjyc:1ujs3qs" });
+    let record = QueuedMutation::from_record(&json!({ "id": "m1", "functionPath": "messages:send", "identity": stamp }), wire(&json!({})));
 
-        assert_eq!(token_digest(token), spec["digest"].as_str().expect("digest"), "digest of {token:?}");
-    }
-}
-
-/// A token write is stamped as a token digest and an identity as itself, so
-/// neither can be taken for the other however the identity is spelled.
-fn an_identity_spelled_like_a_digest_never_matches_a_token_stamp() {
-    let digest = token_digest("token-a");
-
-    // Queued under the token, flushed under an identity spelled as its digest.
-    let (mut client, bearers) = bearer_client(Some("token-a"));
-
-    queue_writes(&mut client, 1);
-    set_token(&mut client, None);
-    client.set_identity(Some(digest.clone()));
-    client.attach_socket(Box::new(|_frame| {}), None);
-
-    assert_eq!(client.flush_offline_queue(None).rejected.len(), 1);
-    assert!(sent(&bearers).is_empty());
-
-    // Queued under that identity, flushed under the token with no identity.
-    let (mut client, bearers) = bearer_client(None);
-
-    client.set_identity(Some(digest.clone()));
-    queue_writes(&mut client, 1);
-    client.set_identity(None);
-    set_token(&mut client, Some("token-a"));
-    client.attach_socket(Box::new(|_frame| {}), None);
-
-    assert_eq!(client.flush_offline_queue(None).rejected.len(), 1);
-    assert!(sent(&bearers).is_empty());
-
+    assert_eq!(record.identity, Identity::Unrecognised(stamp.clone()));
     assert_eq!(
-        replay_identity_verdict(&Identity::Token(digest.clone()), &Identity::Subject(digest.clone()), None),
+        replay_identity_verdict(&record.identity, &Identity::Subject("user-1".into())),
         ReplayVerdict::Mismatch
     );
-    assert_eq!(
-        replay_identity_verdict(&Identity::Subject(digest.clone()), &token_stamp("token-a"), Some("token-a")),
-        ReplayVerdict::Mismatch
-    );
+    assert_eq!(replay_identity_verdict(&record.identity, &Identity::SignedOut), ReplayVerdict::Unknown);
 }
 
-/// The typed stamp round-trips through the durable record, as JSON text.
-fn a_token_stamp_survives_persistence() {
-    let store = MemoryStore::default();
-    let (mut client, _bearers) = bearer_client(Some("token-a"));
-
-    client.offline_queue = OfflineQueue::new().with_persistence(Box::new(store.clone()));
-    queue_writes(&mut client, 1);
-
-    let record = serialised(&store.appended_at(0));
-
-    assert_eq!(record["identity"], json!({ "tokenDigest": token_digest("token-a") }));
-
-    let restored = QueuedMutation::from_record(&record, args());
-
-    assert_eq!(restored.identity, token_stamp("token-a"));
-    assert_eq!(
-        replay_identity_verdict(&restored.identity, &token_stamp("token-a"), Some("token-a")),
-        ReplayVerdict::Match
-    );
-}
-
-/// The reference's three verdicts over plain, signed-out and absent stamps.
 fn verdicts_follow_the_reference() {
     let user = |name: &str| Identity::Subject(name.to_string());
     let cases = [
-        (user("user-a"), user("user-a"), None, ReplayVerdict::Match),
-        (user("user-a"), user("user-b"), None, ReplayVerdict::Mismatch),
-        (user("user-a"), Identity::SignedOut, None, ReplayVerdict::Unknown),
-        (Identity::SignedOut, Identity::SignedOut, None, ReplayVerdict::Match),
-        (Identity::SignedOut, user("user-a"), None, ReplayVerdict::Mismatch),
-        (Identity::SignedOut, token_stamp("token-b"), Some("token-b"), ReplayVerdict::Mismatch),
-        (Identity::Absent, user("user-a"), None, ReplayVerdict::Match),
-        // A token stamp of the token held NOW matches even after an identity is named.
-        (token_stamp("token-a"), user("user-a"), Some("token-a"), ReplayVerdict::Match),
-        (token_stamp("token-a"), token_stamp("token-b"), Some("token-b"), ReplayVerdict::Mismatch),
-        (token_stamp("token-a"), Identity::SignedOut, None, ReplayVerdict::Unknown),
+        (user("user-a"), user("user-a"), ReplayVerdict::Match),
+        (user("user-a"), user("user-b"), ReplayVerdict::Mismatch),
+        (user("user-a"), Identity::SignedOut, ReplayVerdict::Unknown),
+        (Identity::SignedOut, Identity::SignedOut, ReplayVerdict::Match),
+        (Identity::SignedOut, user("user-a"), ReplayVerdict::Mismatch),
+        (Identity::Absent, user("user-a"), ReplayVerdict::Match),
     ];
 
-    for (stamped, current, token, verdict) in cases {
-        assert_eq!(replay_identity_verdict(&stamped, &current, token), verdict, "{stamped:?} under {current:?}");
+    for (stamped, current, verdict) in cases {
+        assert_eq!(replay_identity_verdict(&stamped, &current), verdict, "{stamped:?} under {current:?}");
     }
 }
 
 /// Nobody is signed in, so whose write it is cannot be told: held, neither sent
 /// nor dropped, and replayed once the token is back.
-fn token_write_is_held_while_no_token_is_set() {
+fn token_write_is_held_while_no_identity_is_set() {
     let store = MemoryStore::default();
-    let (mut client, bearers) = bearer_client(Some("token-a"));
+    let (mut client, bearers) = bearer_client("user-1", Some("token-a"));
     let settled = record_settled(&mut client);
 
     client.offline_queue = OfflineQueue::new().with_persistence(Box::new(store.clone()));
     queue_writes(&mut client, 1);
     set_token(&mut client, None);
+    client.set_identity(None).expect("signed out");
     client.attach_socket(Box::new(|_frame| {}), None);
 
     let report = client.flush_offline_queue(None);
@@ -2149,6 +2103,7 @@ fn token_write_is_held_while_no_token_is_set() {
     assert_eq!(client.pending_mutation_count(), 1, "held: still queued");
     assert!(store.removed().is_empty(), "held: still persisted");
 
+    client.set_identity(Some("user-1".to_string())).expect("identity");
     set_token(&mut client, Some("token-a"));
     client.flush_offline_queue(None);
 
@@ -2158,7 +2113,7 @@ fn token_write_is_held_while_no_token_is_set() {
 /// A record persisted with a signed-out stamp says nothing about whose write it
 /// was once a token is held: a mismatch, as a `null` stamp is in the reference.
 fn legacy_null_stamp_is_not_sent_under_a_token() {
-    let (mut client, bearers) = bearer_client(Some("token-b"));
+    let (mut client, bearers) = bearer_client("user-1", Some("token-b"));
     let mut queued = entry("m1", None);
 
     queued.identity = Identity::SignedOut;
@@ -2171,7 +2126,7 @@ fn legacy_null_stamp_is_not_sent_under_a_token() {
     assert_eq!(report.rejected, vec!["m1".to_string()]);
 
     // An unstamped legacy record still replays ambiently.
-    let (mut client, bearers) = bearer_client(Some("token-b"));
+    let (mut client, bearers) = bearer_client("user-1", Some("token-b"));
 
     client.offline_queue.enqueue(entry("m2", None), Ok(json!({})));
     client.attach_socket(Box::new(|_frame| {}), None);
@@ -2202,6 +2157,7 @@ fn every_request_of_a_pass_carries_its_token() {
         })),
     );
 
+    client.set_identity(Some("user-1".to_string())).expect("identity");
     set_token(&mut client, Some("token-a"));
     client.offline_queue = OfflineQueue::new().with_max_items(MAX_BATCH_ENTRIES + 1);
     client.attach_socket(Box::new(|_frame| {}), None);

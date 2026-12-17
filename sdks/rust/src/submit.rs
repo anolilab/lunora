@@ -369,7 +369,7 @@ impl Client {
         let mut sendable = Vec::with_capacity(drained.len());
 
         for entry in drained {
-            match replay_identity_verdict(&entry.identity, &current, token.as_deref()) {
+            match replay_identity_verdict(&entry.identity, &current) {
                 ReplayVerdict::Match => {
                     sendable.push(entry);
 
@@ -1005,6 +1005,7 @@ pub fn is_transient(error: &ClientError) -> bool {
         ClientError::Api(inner) => api_is_transient(inner),
         ClientError::Wire(_) => false,
         ClientError::Transport(_) => true,
+        ClientError::Refused(_) => false,
     }
 }
 

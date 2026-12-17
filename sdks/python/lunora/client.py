@@ -36,7 +36,7 @@ from typing import Any, Callable, Optional, Union
 
 from .delta import apply_delta, is_mutation_delta
 from .errors import WIRE_DECODE_FAILED, LunoraError, SubscriptionError, decode_failed, reply_error
-from .offline import Identity, OfflineQueue, random_id, token_stamp
+from .offline import Identity, OfflineQueue, random_id
 from .optimistic import drop_confirmed_layers, fold_optimistic
 from .submit import (
     MAX_RETRY_AFTER_MS,
@@ -526,10 +526,14 @@ class LunoraClient:
         identity: Optional[str] = None,
         ws_ticket: WsToken = None,
     ) -> None:
+        if auth_token is not None and identity is None:
+            raise ValueError("a token needs its identity: pass `identity` (the user id the token belongs to) with `auth_token`")
         self.url = url
         self.ws_url = ws_url if ws_url is not None else _join(_derive_ws_url(url), WS_PATH)
         #: See :attr:`auth_token`. Set directly here: a first token flushes nothing.
         self._auth_token = auth_token
+        #: The identity in place when the token was set: whose token it is.
+        self._token_identity: Identity = identity
         #: Run when :attr:`auth_token` changes; ``connect_and_run`` registers one
         #: that re-flushes its shard while the socket is up.
         self._token_listeners: list[Callable[[], None]] = []
@@ -1433,13 +1437,12 @@ class LunoraClient:
         the next user's credential. With :attr:`identity` set, a write replays
         under the new token only while the identity is unchanged — on an account
         switch set the new identity first; the flush runs on the loop, not in
-        this setter, and reads the identity as it is then. With none set the
-        identity is the token's digest, so a new token is a new identity: the
-        refused write is rejected ``OFFLINE_IDENTITY_CHANGED`` rather than
-        replayed, exactly as the reference rejects it, and setting an identity
-        is how a refresh keeps it. A token cleared to ``None`` flushes nothing:
-        there is no credential to replay with. Outside ``connect_and_run`` the
-        flush is the caller's, as every other one is.
+        this setter, and reads the identity as it is then. A token is refused
+        (``ValueError``) while no identity is set: it names the user it belongs to,
+        so the identity is set first, and a refresh for the same user keeps the
+        writes queued under it. A token cleared to ``None`` flushes nothing: there
+        is no credential to replay with. Outside ``connect_and_run`` the flush is
+        the caller's, as every other one is.
         """
 
         return self._auth_token
@@ -1448,34 +1451,41 @@ class LunoraClient:
     def auth_token(self, value: Optional[str]) -> None:
         deferred: list[Callable[[], None]] = []
         with self._lock:
+            # A token names the user it belongs to, so it is refused without an identity:
+            # the reference's setAuthToken takes the subject with the token.
+            if value is not None and self._identity is None:
+                raise ValueError(
+                    "a token needs its identity: set `identity` (the user id the token belongs to) before the token, or set the token to None when signed out"
+                )
+
             previous = self._identity_fingerprint()
-            changed, self._auth_token = value != self._auth_token, value
+            # The same token set again under a new identity is news to the replay gate too.
+            changed = value != self._auth_token or self._token_identity != self._identity
+            self._auth_token, self._token_identity = value, self._identity
             listeners = list(self._token_listeners) if value is not None else []
-            # With no identity the token's digest IS the identity, so a new token
-            # retires the previous one's session exactly as :attr:`identity`
-            # changing from a set value does. With an identity set the digest
-            # is not consulted, and a token refresh is not a change of user.
             if previous is not None and previous != self._identity_fingerprint():
                 self._evict_session(deferred)
         _run_callbacks(deferred, "subscription callback")
         if changed:
             _run_callbacks(listeners, "token listener")
 
+    def _token_matches_identity(self) -> bool:
+        """Whether the current token, if any, was set under the current identity; call with the lock held.
+
+        False between the two halves of an account switch, once the new
+        :attr:`identity` is set and its token is not.
+        """
+
+        return self._auth_token is None or self._token_identity == self._identity
+
     def _identity_fingerprint(self) -> Identity:
         """Who a write queued now belongs to; call with the lock held.
 
-        :attr:`identity` when set, else :func:`~lunora.offline.token_stamp` of
-        :attr:`auth_token`, else ``None`` — the reference's
-        ``identityFingerprint``. Without the digest branch every write made with
-        no identity was stamped ``None`` and matched any token, so a flush after
-        an account switch sent the previous user's writes with the new user's
-        credential.
+        :attr:`identity`, which is ``None`` when signed out. A token is never the
+        identity: it is refused without one (see :attr:`auth_token`).
         """
 
-        if self._identity is not None:
-            return self._identity
-
-        return None if self._auth_token is None else token_stamp(self._auth_token)
+        return self._identity
 
     @property
     def identity(self) -> Optional[str]:
@@ -1483,12 +1493,9 @@ class LunoraClient:
 
         A user id, not a bearer token. It is persisted alongside every queued
         write and re-checked before the write replays, so a restart cannot push
-        one user's queued writes as another. Left ``None``, a write is stamped
-        with a digest of :attr:`auth_token` instead (``None`` with no token
-        either), so a new token is a new identity: a token refresh rejects the
-        writes queued under the old one and evicts its session. Set this to keep
-        them across a refresh. Any string is accepted: a token write is stamped
-        ``{"tokenDigest": ...}``, which no identity string can equal.
+        one user's queued writes as another. It is required while a token is set:
+        a token is refused without one, and clearing it while a token is set is
+        refused too. Any string is accepted.
         """
 
         with self._lock:
@@ -1507,12 +1514,13 @@ class LunoraClient:
         is blanked, and each shape view is emptied with its callbacks told
         ``[]``. A first sign-in (from ``None``) and a re-assertion of the same
         identity evict nothing. Mirrors ``evictPreviousIdentitySession`` in
-        ``@lunora/client``. With no identity set, :attr:`auth_token` evicts the
-        same way when a new token changes the digest.
+        ``@lunora/client``.
         """
 
         deferred: list[Callable[[], None]] = []
         with self._lock:
+            if value is None and self._auth_token is not None:
+                raise ValueError("the identity cannot be cleared while a token is set: set the token to None first")
             previous, self._identity = self._identity, value
             if previous is not None and previous != value:
                 self._evict_session(deferred)

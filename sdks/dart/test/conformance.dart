@@ -163,6 +163,7 @@ Future<void> main() async {
   await run(caseBatchSplitsOnEnvelopelessPayloadTooLarge);
   await run(caseHeldWriteReplaysAfterTokenRefresh);
   await run(caseTokenChangeGatesHeldWrites);
+  await run(caseTokenSwappedMidFlushDoesNotCarryTheRest);
   await run(caseHeldWritesAreReported);
   await run(caseUnexpectedFailureRequeuesUnsettledWrites);
   await run(caseShapePokeWithUndecodableRowIsRefusedWhole);
@@ -196,7 +197,7 @@ Future<void> main() async {
   await run(caseOnlineOnlyLeavesNormalWritesQueued);
   await run(caseHydrateRestoresAheadOfThisSession);
   await run(caseIdentityChangeDiscardsQueuedWrites);
-  await run(caseTokenDigestMatchesTheReferenceClient);
+  await run(caseTokenWithoutIdentityIsRefused);
   await run(caseReconnectDuringAFlushIsNotLost);
   await run(caseCloseRejectsPendingWrites);
 

@@ -70,7 +70,7 @@ class TestSocketSession(unittest.TestCase):
     def test_connect_frame_first_and_carries_session_token(self):
         covers("connect_frame_first_and_carries_session_token")
 
-        client = _client(ws_token="session-token", auth_token="rpc-bearer")
+        client = _client(ws_token="session-token", identity="user-1", auth_token="rpc-bearer")
         client.subscribe("messages:list", {"channel": "general"}, lambda _value: None)
         client.whisper_subscribe("room:general", lambda _value: None)
         sent: list = []
@@ -92,7 +92,7 @@ class TestSocketSession(unittest.TestCase):
     def test_ws_url_carries_only_the_admin_ticket(self):
         covers("ws_url_carries_only_the_admin_ticket")
 
-        client = _client(ws_token="session-token", auth_token="rpc-bearer")
+        client = _client(ws_token="session-token", identity="user-1", auth_token="rpc-bearer")
         self.assertEqual(client.ws_url_for(None, None), client.ws_url)
         self.assertNotIn("token", parse_qs(urlsplit(client.ws_url_for("shard-a", None)).query))
         self.assertEqual(parse_qs(urlsplit(client.ws_url_for(None, "ticket-1")).query), {"token": ["ticket-1"]})

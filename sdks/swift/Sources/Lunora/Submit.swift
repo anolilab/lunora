@@ -353,7 +353,7 @@ extension LunoraClient {
         var held: [LunoraQueuedMutation] = []
 
         for entry in drained {
-            switch entry.identity.replayVerdict(current: current, token: token) {
+            switch entry.identity.replayVerdict(current: current) {
             case .match:
                 sendable.append(entry)
 

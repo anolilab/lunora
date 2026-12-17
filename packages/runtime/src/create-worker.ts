@@ -2597,6 +2597,26 @@ const queueNameOf = (batch: unknown): string => {
  */
 const executionContextByRequest = new WeakMap<Request, ExecutionContextLike>();
 
+/** A shard name is any string, but a header value is ASCII: the client decodes this back to the name. */
+const encodeShardHeader = (name: string): string => encodeURIComponent(name.toWellFormed());
+
+/** The client's direct-mutation ordering headers, forwarded verbatim to the shard that holds the stream. */
+const CLIENT_ORDER_HEADERS = ["x-lunora-client-order", "x-lunora-client-order-base", "x-lunora-client-order-incarnation"] as const;
+
+const clientOrderHeadersOf = (request: Request): Record<string, string> => {
+    const forwarded: Record<string, string> = {};
+
+    for (const name of CLIENT_ORDER_HEADERS) {
+        const value = request.headers.get(name);
+
+        if (value) {
+            forwarded[name] = value;
+        }
+    }
+
+    return forwarded;
+};
+
 const resolveForwardContext = async (
     request: Request,
     env: unknown,
@@ -2626,6 +2646,8 @@ const resolveForwardContext = async (
     // so a forged value can only reorder a caller's own mutator stream.
     const clientId = request.headers.get("x-lunora-client-id");
     const clientSeq = request.headers.get("x-lunora-client-seq");
+    // The position of a mutation in its client's stream to this shard, and the lowest position that client still has in
+    // flight. Forwarded verbatim: the shard only ever orders the caller's own stream, and drops a stream it cannot read.
     // The caller's CDC baseline — the changelog cursor its view of the data was at
     // when it composed this write. Forwarded verbatim, and safe to: a
     // `.dropStalePatches()` table only ever uses it to DISCARD the caller's own
@@ -2656,6 +2678,8 @@ const resolveForwardContext = async (
     if (clientSeq) {
         headers["x-lunora-client-seq"] = clientSeq;
     }
+
+    Object.assign(headers, clientOrderHeadersOf(request));
 
     if (baseSeq) {
         headers["x-lunora-base-seq"] = baseSeq;
@@ -3322,6 +3346,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     const isTrustedUpstream = resolveTraceTrust(options.trustInboundTraceContext);
     const noticeDroppedTrace = createDroppedTraceNotice(options.trustInboundTraceContext);
     const defaultShard = options.defaultShardKey ?? "__root__";
+    const defaultShardHeader = encodeShardHeader(defaultShard);
 
     // The worker knows `defaultShardKey`; the shard DO does not (see shared/scheduler-dispatch).
     const assertAgentRunOnDefaultShard = (functionPath: string, shardKey: string | undefined): void => {
@@ -6000,7 +6025,10 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // explicitly because a bare `Response(body, { status })` drops it.
             const stamped = new Response(response.body, { headers: response.headers, status: response.status, statusText: response.statusText });
 
-            stamped.headers.set("x-lunora-shard-key", shardKey);
+            stamped.headers.set("x-lunora-shard-key", encodeShardHeader(shardKey));
+            // The name the worker treats as the default shard, on every response. A client learns it from the first answer
+            // it gets, including one to a call that named a shard, so it can order named calls from then on.
+            stamped.headers.set("x-lunora-default-shard", defaultShardHeader);
             // The unredacted error is for the sinks above, never the client.
             stamped.headers.delete(ERROR_DETAIL_HEADER);
 

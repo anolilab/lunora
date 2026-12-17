@@ -49,10 +49,10 @@
         "own when its socket connects did not flush when a new token landed, so the",
         "held write waited for a reconnect that a healthy socket never makes.",
         "",
-        "The last name stamps a write made with no identity set with a digest of the",
-        "bearer token (fixtures/offline-optimistic.json `tokenIdentity`), so a",
-        "flush after an account switch rejects the previous user's write instead of",
-        "sending it with the next user's token: a `null` stamp matched `null`.",
+        "The last name refuses a token set with no identity, so no write is ever",
+        "stamped with a digest of a bearer token (fixtures/offline-optimistic.json",
+        "`tokenWithoutSubject`), and a flush after an account switch rejects the",
+        "previous user's write instead of sending it with the next user's token.",
         "",
         "A name here is required of EVERY port, so it may only assert behaviour",
         "every port has. Where one legitimately differs the difference belongs in",
@@ -122,6 +122,6 @@
         "identity_change_evicts_previous_session",
         "auth_token_redacted_when_printed",
         "offline_write_held_for_credential_replays_after_token_refresh",
-        "offline_unset_identity_stamps_token_digest"
+        "offline_token_without_identity_is_refused"
     ]
 }

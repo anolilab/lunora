@@ -114,13 +114,12 @@ class OfflineException(val code: String, message: String, cause: Throwable? = nu
  *
  * [Absent] is a record that carries no stamp at all — written before stamping
  * existed — and replays ambiently under whatever identity is current. [SignedOut]
- * is a write made with no identity and no token, which must replay signed out.
- * [Of] names the subject the app set ([Client.identity]). [Token] is a write made
- * with no identity but a bearer token: [tokenDigest] of it, never the token, since
- * the stamp is persisted. Collapsing the first two would either strand every old
- * record or silently push one user's queued writes as another; [Token] is its own
- * case rather than an [Of] holding the digest so that no identity string, however
- * it is spelled, can equal a token's stamp.
+ * is a write made with nobody signed in, which must replay signed out. [Of] names
+ * the subject the app set ([Client.identity]). [Unrecognised] is a stored stamp
+ * this build does not know, such as a token digest an earlier build wrote: it is
+ * kept exactly as stored and equals no identity, so it is never sent under one.
+ * Collapsing the first two would either strand every old record or silently push
+ * one user's queued writes as another.
  */
 sealed class Identity {
     object Absent : Identity()
@@ -129,7 +128,7 @@ sealed class Identity {
 
     data class Of(val subject: String) : Identity()
 
-    data class Token(val digest: String) : Identity()
+    data class Unrecognised(val stamp: Map<String, Any?>) : Identity()
 }
 
 /** What the replay gate decides for one queued write. */
@@ -145,36 +144,14 @@ enum class Verdict {
 }
 
 /**
- * The reference client's `hashToken`: who a bearer token stamps a write as.
- *
- * FNV-1a and djb2 side by side over UTF-16 code UNITS (a Kotlin string's own
- * units, lone surrogates included), each base36 and prefixed by the length in code
- * units, so the two cannot encode to one string through variable-width
- * concatenation.
- */
-fun tokenDigest(token: String): String {
-    var fnv = 0x811C9DC5.toInt()
-    var djb2 = 5381
-
-    for (unit in token) {
-        fnv = (fnv xor unit.code) * 0x01000193
-        djb2 = djb2 * 33 + unit.code
-    }
-
-    return "${token.length.toString(36)}:${(fnv.toLong() and 0xFFFFFFFFL).toString(36)}:${(djb2.toLong() and 0xFFFFFFFFL).toString(36)}"
-}
-
-/**
  * The verdict on a write stamped [stamped], judged against the identity in effect
- * now ([current], see [Client.identity]) and the bearer held now ([token]).
+ * now ([current], see [Client.identity]).
  *
- * A token stamp only ever equals a token stamp, and an identity only an identity.
- * A token stamp of the very token held now matches even once an identity is set:
- * the write was queued under this credential before the identity named it.
+ * A record with no stamp at all predates stamping and replays ambiently. A stamp
+ * this build does not know equals no identity, so it is never sent as one.
  */
-fun replayIdentityVerdict(stamped: Identity, current: Identity, token: String?): Verdict = when {
+fun replayIdentityVerdict(stamped: Identity, current: Identity): Verdict = when {
     stamped is Identity.Absent || stamped == current -> Verdict.MATCH
-    stamped is Identity.Token && token != null && tokenDigest(token) == stamped.digest -> Verdict.MATCH
     current is Identity.SignedOut -> Verdict.UNKNOWN
     else -> Verdict.MISMATCH
 }
@@ -291,7 +268,7 @@ class QueuedMutation(
             is Identity.Absent -> Unit
             is Identity.SignedOut -> record["identity"] = null
             is Identity.Of -> record["identity"] = stamp.subject
-            is Identity.Token -> record["identity"] = mapOf("tokenDigest" to stamp.digest)
+            is Identity.Unrecognised -> record["identity"] = stamp.stamp
         }
 
         shardKey?.let { record["shardKey"] = it }
@@ -307,8 +284,8 @@ class QueuedMutation(
          * The restored entry carries no resolve/reject: the caller that submitted
          * it did not survive the restart. A missing `identity` key restores as
          * [Identity.Absent] (a legacy record) while a stored null restores as
-         * [Identity.SignedOut] — the distinction the identity gate turns on. A
-         * stored `{"tokenDigest": …}` restores as [Identity.Token].
+         * [Identity.SignedOut] — the distinction the identity gate turns on. Any
+         * other stored object restores as [Identity.Unrecognised], kept as stored.
          *
          * Throws [WireFormatException] when the stored args are not wire values.
          * It never substitutes: a record hydrated as empty args replays
@@ -329,7 +306,7 @@ class QueuedMutation(
             } else {
                 when (val stamp = record["identity"]) {
                     is String -> Identity.Of(stamp)
-                    is Map<*, *> -> Identity.Token(stamp["tokenDigest"] as? String ?: "")
+                    is Map<*, *> -> Identity.Unrecognised(stamp.entries.associate { it.key.toString() to it.value })
                     else -> Identity.SignedOut
                 }
             }
@@ -403,10 +380,10 @@ fun isStaleVersion(current: String?, stamped: String?): Boolean = current != nul
  *
  * **Divergences from `@lunora/client`**, all recorded in `sdks/README.md`: the
  * persistence adapter is SYNCHRONOUS; the identity stamp is the CONSUMER's own
- * [Client.identity] when set, stored as given rather than under the reference's
- * `subj:` namespace, and otherwise a typed [Identity.Token] digest of the bearer
- * token, so no identity string can equal it; and there is no multi-tab leader
- * election, because there are no tabs.
+ * [Client.identity], stored as given rather than under the reference's `subj:`
+ * namespace, and a bearer token is never stamped: [Client] refuses a token set
+ * without an identity; and there is no multi-tab leader election, because there
+ * are no tabs.
  */
 class OfflineQueue(
     maxItems: Int = DEFAULT_MAX_ITEMS,

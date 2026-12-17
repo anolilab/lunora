@@ -28,7 +28,7 @@ interface AdminAuthFakeClient {
     mutation: ReturnType<typeof vi.fn<() => Promise<unknown>>>;
     onAuthTokenChange: ReturnType<typeof vi.fn<(listener: (token: null | string) => void) => () => void>>;
     query: ReturnType<typeof vi.fn<() => Promise<unknown>>>;
-    setAuthToken: ReturnType<typeof vi.fn<(token: null | string) => void>>;
+    setAuthToken: ReturnType<typeof vi.fn<(token: null | string, subject: string | null) => void>>;
     subscribe: ReturnType<typeof vi.fn<() => () => void>>;
 }
 
@@ -50,7 +50,7 @@ const createAdminAuthFakeClient = (): AdminAuthFakeClient => {
 
         return () => tokenListeners.delete(listener);
     });
-    const setAuthToken = vi.fn<(token: null | string) => void>((token) => {
+    const setAuthToken = vi.fn<(token: null | string, subject: string | null) => void>((token) => {
         currentToken = token;
 
         for (const listener of tokenListeners) {
@@ -432,7 +432,7 @@ describe("cross-admin cache separation", () => {
             .mockResolvedValueOnce({ rows: [user("admin-a-u1")], total: 1 })
             .mockResolvedValueOnce({ rows: [user("admin-b-u1"), user("admin-b-u2")], total: 2 });
 
-        fake.setAuthToken("token-admin-a");
+        fake.setAuthToken("token-admin-a", "token-admin-a");
 
         const { result } = renderHook(() => useAuthUsers(), { wrapper: wrapper(fake.asClient) });
 
@@ -447,7 +447,7 @@ describe("cross-admin cache separation", () => {
         // `useSyncExternalStore` subscription on `onAuthTokenChange` should
         // re-render with a distinct `queryKey`, triggering a fresh fetch
         // rather than reading admin A's rows back out of the cache.
-        fake.setAuthToken("token-admin-b");
+        fake.setAuthToken("token-admin-b", "token-admin-b");
 
         await waitFor(() => {
             expect(result.current.data).toHaveLength(2);
@@ -469,7 +469,7 @@ describe("admin auth query-key hygiene (plan 264)", () => {
 
         // A distinctive fake token — never a real one — so a substring match
         // against every cached key's JSON proves the token isn't in there.
-        fake.setAuthToken("test-admin-bearer-DO-NOT-MATCH");
+        fake.setAuthToken("test-admin-bearer-DO-NOT-MATCH", "test-admin-bearer-DO-NOT-MATCH");
 
         const { result } = renderHook(() => useAuthUsers(), { wrapper: wrapperWithQueryClient(fake.asClient, queryClient) });
 
@@ -503,7 +503,7 @@ describe("admin auth query-key hygiene (plan 264)", () => {
             .mockResolvedValueOnce({ rows: [user("admin-a-u1")], total: 1 })
             .mockResolvedValueOnce({ rows: [user("admin-b-u1"), user("admin-b-u2")], total: 2 });
 
-        fake.setAuthToken("test-token-a");
+        fake.setAuthToken("test-token-a", "test-token-a");
 
         const { result } = renderHook(() => useAuthUsers(), { wrapper: wrapperWithQueryClient(fake.asClient, queryClient) });
 
@@ -511,7 +511,7 @@ describe("admin auth query-key hygiene (plan 264)", () => {
             expect(result.current.data).toHaveLength(1);
         });
 
-        fake.setAuthToken("test-token-b");
+        fake.setAuthToken("test-token-b", "test-token-b");
 
         await waitFor(() => {
             expect(result.current.data).toHaveLength(2);

@@ -200,7 +200,7 @@ const ConnectedStudio = ({ basePath, connection, connections, i18n, remoteData, 
         const created = new LunoraAdminClient({ url, wsTicket: provider.getToken });
 
         if (token !== undefined) {
-            created.setAuthToken(token);
+            created.setAuthToken(token, "studio-admin");
         }
 
         created.onTokenExpired(provider.invalidate);

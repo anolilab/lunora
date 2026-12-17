@@ -56,7 +56,7 @@ describe("getCurrentUser — unreachable is not signed out", () => {
 
         const client = new LunoraClient({ fetch: offlineFetch(), url: "https://app.example", WebSocket: createDeadSocket() });
 
-        client.setAuthToken("stored-jwt");
+        client.setAuthToken("stored-jwt", "stored-jwt");
 
         await expect(client.getCurrentUser()).rejects.toThrow("Failed to fetch");
 
@@ -72,7 +72,7 @@ describe("getCurrentUser — unreachable is not signed out", () => {
             WebSocket: createDeadSocket(),
         });
 
-        client.setAuthToken("stale-jwt");
+        client.setAuthToken("stale-jwt", "stale-jwt");
 
         await expect(client.getCurrentUser()).resolves.toBeNull();
 
@@ -87,7 +87,7 @@ describe("identity store status", () => {
         const client = new LunoraClient({ fetch: offlineFetch(), url: "https://app.example", WebSocket: createDeadSocket() });
 
         // The shape of a reload: the token is restored before anything mounts.
-        client.setAuthToken("stored-jwt");
+        client.setAuthToken("stored-jwt", "stored-jwt");
 
         const store = getIdentityStore(client);
 
@@ -113,7 +113,7 @@ describe("identity store status", () => {
             WebSocket: createDeadSocket(),
         });
 
-        client.setAuthToken("stale-jwt");
+        client.setAuthToken("stale-jwt", "stale-jwt");
 
         const store = getIdentityStore(client);
 
@@ -143,7 +143,7 @@ describe("identity store status", () => {
         const store = getIdentityStore(client);
 
         store.subscribe(() => undefined);
-        client.setAuthToken("jwt-1");
+        client.setAuthToken("jwt-1", "jwt-1");
         await flush();
 
         expect(store.getStatus()).toBe("authenticated");
@@ -151,7 +151,7 @@ describe("identity store status", () => {
         // The network drops and the app rotates its JWT — the refresh cannot be
         // answered. The identity already on screen must survive it.
         reachable = false;
-        client.setAuthToken("jwt-2");
+        client.setAuthToken("jwt-2", "jwt-2");
         await flush();
 
         expect(store.getStatus()).toBe("unreachable");
@@ -169,7 +169,7 @@ describe("identity store status", () => {
         const changes: string[] = [];
 
         store.subscribe(() => changes.push(store.getStatus()));
-        client.setAuthToken("stored-jwt");
+        client.setAuthToken("stored-jwt", "stored-jwt");
         await flush();
 
         // `user` is `null` throughout, so a store that only fanned out on a user

@@ -42,7 +42,7 @@ void caseConnectFrameFirstAndCarriesSessionToken() {
   );
 
   final sent = <Map<String, Object?>>[];
-  final client = LunoraClient(url: 'https://app.example', authToken: 'rpc-bearer', clientId: 'client-test')
+  final client = LunoraClient(url: 'https://app.example', authSubject: 'user-1', authToken: 'rpc-bearer', clientId: 'client-test')
     ..sessionToken = 'session-token'
     ..subscribe('messages:list', args: <String, Object?>{'channel': 'general'});
 
@@ -70,7 +70,7 @@ void caseConnectFrameFirstAndCarriesSessionToken() {
 void caseWsUrlCarriesOnlyTheAdminTicket() {
   covers('ws_url_carries_only_the_admin_ticket');
 
-  final client = LunoraClient(url: 'https://app.example', authToken: 'rpc-bearer')..sessionToken = 'session-token';
+  final client = LunoraClient(url: 'https://app.example', authSubject: 'user-1', authToken: 'rpc-bearer')..sessionToken = 'session-token';
 
   equals(canonical(Uri.parse(client.wsUrl()).queryParametersAll), canonical(<String, List<String>>{}), 'no ticket, so no ?token= on the socket URL');
   equals(

@@ -6,7 +6,7 @@ const SESSION_TOKEN_COOKIE = /(?:^|;)[^;=]*session_token=([^;]+)/;
 
 /**
  * Read the current better-auth session token from an Expo auth client, for use
- * as a **bearer** credential on the Lunora client: `client.setAuthToken(token)`.
+ * as a **bearer** credential on the Lunora client: `client.setAuthToken(token, userId)`.
  * That one call covers both transports — HTTP RPC sends it as `Authorization`,
  * and on native `createLunoraClient` sends it as the WebSocket upgrade's
  * `Authorization` header (a sign-in reconnects the socket to present it).
@@ -36,7 +36,7 @@ const SESSION_TOKEN_COOKIE = /(?:^|;)[^;=]*session_token=([^;]+)/;
  *
  * ```ts
  * const token = await expoBearerToken(authClient);
- * client.setAuthToken(token);
+ * client.setAuthToken(token, userId);
  * ```
  * @experimental
  */

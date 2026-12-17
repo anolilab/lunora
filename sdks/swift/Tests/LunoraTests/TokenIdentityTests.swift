@@ -3,28 +3,23 @@ import XCTest
 
 @testable import Lunora
 
-/// `offline_unset_identity_stamps_token_digest`: dispatched from the manifest
+/// `offline_token_without_identity_is_refused`: dispatched from the manifest
 /// driver in `ConformanceTests.swift`, its only entry point.
 extension ConformanceTests {
-    func caseOfflineUnsetIdentityStampsTokenDigest() throws {
+    func caseOfflineTokenWithoutIdentityIsRefused() throws {
         let queue = try XCTUnwrap(fixture("offline-optimistic.json")["offlineQueue"] as? [String: Any])
-        let block = try XCTUnwrap(queue["tokenIdentity"] as? [String: Any])
+        let block = try XCTUnwrap(queue["tokenWithoutSubject"] as? [String: Any])
         let code = try XCTUnwrap((queue["identityGate"] as? [String: Any])?["code"] as? String)
-        let digests = try XCTUnwrap(block["digests"] as? [[String: Any]])
-
-        XCTAssertGreaterThan(digests.count, 5, "the fixture carries the full vector set")
-
-        for spec in digests {
-            let token = try XCTUnwrap(spec["token"] as? String)
-
-            XCTAssertEqual(lunoraTokenDigest(token), spec["digest"] as? String, "digest of a \(token.utf16.count)-unit token")
-        }
-
+        let refused = try XCTUnwrap(block["refusedToken"] as? String)
         let accountSwitch = try XCTUnwrap(block["accountSwitch"] as? [String: Any])
         let queuedUnder = try XCTUnwrap(accountSwitch["queuedUnder"] as? String)
+        let queuedToken = try XCTUnwrap(accountSwitch["queuedToken"] as? String)
         let flushedUnder = try XCTUnwrap(accountSwitch["flushedUnder"] as? String)
+        let flushedToken = try XCTUnwrap(accountSwitch["flushedToken"] as? String)
 
-        for (flushWith, sends) in [(flushedUnder, false), (queuedUnder, true)] {
+        XCTAssertTrue(LunoraClient.refusesCredentials(identity: nil, token: refused), "a token with no identity is refused")
+
+        for (flushAs, flushWith, sends) in [(flushedUnder, flushedToken, false), (queuedUnder, queuedToken, true)] {
             var headers: [String?] = []
             var codes: [String] = []
             let client = LunoraClient(
@@ -34,7 +29,8 @@ extension ConformanceTests {
 
                     return (200, Data(#"{"result":null}"#.utf8))
                 },
-                authToken: queuedUnder
+                identity: queuedUnder,
+                authToken: queuedToken
             )
 
             client.offlineQueue = LunoraOfflineQueue(queueBeforeFirstConnect: true)
@@ -42,12 +38,13 @@ extension ConformanceTests {
                 if let error = event.error as? LunoraAPIError { codes.append(error.code) }
             }
             _ = try client.submit(LunoraSubmitOptions(functionPath: "messages:send"))
+            client.identity = flushAs
             client.authToken = flushWith
 
             let report = client.flushOfflineQueue()
 
             if sends {
-                XCTAssertEqual(headers, ["Bearer \(queuedUnder)"], "the same token replays the write")
+                XCTAssertEqual(headers, ["Bearer \(queuedToken)"], "the same identity and token replay the write")
                 XCTAssertEqual(report.committed.count, 1)
             } else {
                 XCTAssertEqual(headers, [], "user A's write is never sent with user B's bearer")
@@ -58,9 +55,9 @@ extension ConformanceTests {
     }
 }
 
-/// With no ``LunoraClient/identity`` set, a digest of the bearer token is who a
-/// queued write belongs to. Every write goes through `submit` — the path that
-/// stamps it — and every flush is the caller's own.
+/// A queued write belongs to the identity it was made under, and a token belongs
+/// to an identity too, so the identity is set first. Every write goes through
+/// `submit` — the path that stamps it — and every flush is the caller's own.
 final class TokenIdentityTests: XCTestCase {
     // corelibs XCTest (Linux) has no argument-less XCTestCase initialiser.
     #if canImport(Darwin)
@@ -69,17 +66,10 @@ final class TokenIdentityTests: XCTestCase {
     private let helper = ConformanceTests(name: "helper", testClosure: { _ in })
     #endif
 
-    private func tokenIdentity() throws -> [String: Any] {
+    private func tokenWithoutSubject() throws -> [String: Any] {
         let queue = try XCTUnwrap(helper.fixture("offline-optimistic.json")["offlineQueue"] as? [String: Any])
 
-        return try XCTUnwrap(queue["tokenIdentity"] as? [String: Any])
-    }
-
-    /// The fixture's digest of `token`, so no vector is spelled out here.
-    private func fixtureDigest(_ token: String) throws -> String {
-        let digests = try XCTUnwrap(tokenIdentity()["digests"] as? [[String: Any]])
-
-        return try XCTUnwrap(digests.first { $0["token"] as? String == token }?["digest"] as? String)
+        return try XCTUnwrap(queue["tokenWithoutSubject"] as? [String: Any])
     }
 
     /// A client whose poster records every request's authorization header.
@@ -105,25 +95,48 @@ final class TokenIdentityTests: XCTestCase {
 
                 return (200, Data(#"{"result":null}"#.utf8))
             },
+            identity: identity,
             authToken: token
         )
 
         owner = client
-        client.identity = identity
         client.offlineQueue = LunoraOfflineQueue(queueBeforeFirstConnect: true, persistence: store)
         client.onMutationSettled { recorder.settled.append($0) }
 
         return (client, recorder)
     }
 
+    /// Sets the pair in the order the rule allows: a token is cleared before the
+    /// identity it needs is cleared, and set after the identity it belongs to.
+    private func setCredentials(_ client: LunoraClient, identity: String?, token: String?) {
+        if token == nil {
+            client.authToken = nil
+            client.identity = identity
+        } else {
+            client.identity = identity
+            client.authToken = token
+        }
+    }
+
     private func queueOne(_ client: LunoraClient) throws {
         XCTAssertEqual(try client.submit(LunoraSubmitOptions(functionPath: "messages:send")).status, .queued)
     }
 
-    func testAWriteQueuedUnderOneTokenNeverTravelsWithAnother() throws {
-        let (client, recorder) = client(token: "token-a")
+    func testATokenNeedsItsIdentityAndTheIdentityIsNotClearedUnderAToken() throws {
+        let refused = try XCTUnwrap(tokenWithoutSubject()["refusedToken"] as? String)
+
+        XCTAssertTrue(LunoraClient.refusesCredentials(identity: nil, token: refused), "a token with no identity")
+        XCTAssertTrue(LunoraClient.refusesCredentials(identity: nil, token: "token-a"), "clearing the identity under a token")
+        XCTAssertFalse(LunoraClient.refusesCredentials(identity: "user-a", token: refused), "a token with its identity")
+        XCTAssertFalse(LunoraClient.refusesCredentials(identity: "user-a", token: nil), "an identity with no token")
+        XCTAssertFalse(LunoraClient.refusesCredentials(identity: nil, token: nil), "signed out")
+    }
+
+    func testAWriteQueuedUnderOneIdentityNeverTravelsWithAnother() throws {
+        let (client, recorder) = client(identity: "user-a", token: "token-a")
 
         try queueOne(client)
+        client.identity = "user-b"
         client.authToken = "token-b"
 
         let report = client.flushOfflineQueue()
@@ -134,8 +147,8 @@ final class TokenIdentityTests: XCTestCase {
         XCTAssertEqual(client.pendingMutationCount, 0)
     }
 
-    func testAWriteReplaysUnderTheTokenItWasQueuedWith() throws {
-        let (client, recorder) = client(token: "token-a")
+    func testAWriteReplaysUnderTheIdentityAndTokenItWasQueuedWith() throws {
+        let (client, recorder) = client(identity: "user-a", token: "token-a")
 
         try queueOne(client)
 
@@ -145,7 +158,7 @@ final class TokenIdentityTests: XCTestCase {
         XCTAssertEqual(report.committed.count, 1)
     }
 
-    func testAWriteQueuedWithNoTokenReplaysWithNone() throws {
+    func testAWriteQueuedSignedOutReplaysSignedOut() throws {
         let (client, recorder) = client(token: nil)
 
         try queueOne(client)
@@ -155,13 +168,13 @@ final class TokenIdentityTests: XCTestCase {
     }
 
     /// Nobody is signed in, so whose write it is cannot be told: held, neither
-    /// sent nor dropped, until a token is back.
-    func testAWriteIsHeldWhileNoTokenIsSet() throws {
+    /// sent nor dropped, until someone signs in again.
+    func testAWriteIsHeldWhileNobodyIsSignedIn() throws {
         let store = MemoryPersistence()
-        let (client, recorder) = client(token: "token-a", store: store)
+        let (client, recorder) = client(identity: "user-a", token: "token-a", store: store)
 
         try queueOne(client)
-        client.authToken = nil
+        setCredentials(client, identity: nil, token: nil)
 
         let report = client.flushOfflineQueue()
 
@@ -170,58 +183,61 @@ final class TokenIdentityTests: XCTestCase {
         XCTAssertEqual(client.pendingMutationCount, 1, "the write is still queued")
         XCTAssertEqual(store.records.count, 1, "and still persisted")
 
-        client.authToken = "token-a"
+        setCredentials(client, identity: "user-a", token: "token-a")
         XCTAssertEqual(client.flushOfflineQueue().committed.count, 1)
         XCTAssertEqual(recorder.headers, ["Bearer token-a"])
     }
 
-    /// A token write is stamped as a token digest and an identity as itself, so
-    /// neither can be taken for the other however the identity is spelled.
-    func testAnIdentitySpelledLikeADigestNeverMatchesATokenStamp() throws {
-        let digest = try fixtureDigest("token-a")
-
-        let (first, firstPosts) = client(token: "token-a")
-
-        try queueOne(first)
-        first.identity = digest
-        first.authToken = nil
-        _ = first.flushOfflineQueue()
-        XCTAssertEqual(firstPosts.headers, [], "a token write does not replay as an identity spelled like its digest")
-
-        let (second, secondPosts) = client(identity: digest, token: nil)
-
-        try queueOne(second)
-        second.identity = nil
-        second.authToken = "token-a"
-        _ = second.flushOfflineQueue()
-        XCTAssertEqual(secondPosts.headers, [], "an identity spelled like a digest does not replay as that token")
-    }
-
-    /// The typed stamp survives the JSON round trip every persistence adapter
-    /// makes, and a restored write is judged against the token as before.
-    func testATokenStampSurvivesPersistence() throws {
+    /// The identity is the stamp, so it survives the JSON round trip every
+    /// persistence adapter makes, and a restored write is judged against the
+    /// identity in effect as before.
+    func testAnIdentityStampSurvivesPersistence() throws {
         let store = MemoryPersistence()
-        let (client, _) = client(token: "token-a", store: store)
+        let (client, _) = client(identity: "user-a", token: "token-a", store: store)
 
         try queueOne(client)
 
-        let stamp = try XCTUnwrap(store.records.first?["identity"] as? [String: Any])
+        XCTAssertEqual(store.records.first?["identity"] as? String, "user-a")
 
-        XCTAssertEqual(stamp as? [String: String], ["tokenDigest": try fixtureDigest("token-a")])
-
-        for (token, sends) in [("token-a", true), ("token-b", false)] {
-            let (restored, recorder) = self.client(token: token, store: MemoryPersistence(records: store.records))
+        for (identity, token, sends) in [("user-a", "token-a", true), ("user-b", "token-b", false)] {
+            let (restored, recorder) = self.client(identity: identity, token: token, store: MemoryPersistence(records: store.records))
 
             _ = try restored.hydrateOfflineQueue()
             _ = restored.flushOfflineQueue()
-            XCTAssertEqual(recorder.headers, sends ? ["Bearer token-a"] : [], "restored under \(token)")
+            XCTAssertEqual(recorder.headers, sends ? ["Bearer token-a"] : [], "restored under \(identity)")
         }
     }
 
-    /// The gate judged the pass against token-a, so every request in that pass
-    /// carries token-a: a later chunk must not go out with token-b.
+    /// A stored stamp this build does not recognise matches no identity: it is
+    /// held while nobody is signed in and rejected once someone is, and it is
+    /// written back exactly as it was read.
+    func testAStampThisBuildDoesNotKnowMatchesNoIdentity() throws {
+        let stored: [String: Any] = ["tokenDigest": "7:lbbjyc:1ujs3qs"]
+        let restored = try LunoraQueuedMutation.fromRecord([
+            "id": "m1",
+            "functionPath": "messages:send",
+            "args": [String: Any](),
+            "identity": stored,
+        ])
+
+        XCTAssertFalse(restored.identity == restored.identity, "it equals no identity, not even itself")
+        XCTAssertEqual(restored.identity.replayVerdict(current: .subject("user-a")), .mismatch)
+        XCTAssertEqual(restored.identity.replayVerdict(current: .signedOut), .unknown)
+        XCTAssertEqual(try restored.record(version: nil)["identity"] as? [String: String], ["tokenDigest": "7:lbbjyc:1ujs3qs"])
+
+        let (client, recorder) = client(identity: "user-a", token: "token-a")
+
+        client.offlineQueue.enqueue(restored)
+
+        XCTAssertEqual(client.flushOfflineQueue().rejected, ["m1"])
+        XCTAssertEqual(recorder.headers, [], "it is never sent")
+    }
+
+    /// The gate judged the pass against one identity and token, so every request
+    /// in that pass carries the token it was judged with: a later chunk must not
+    /// go out with token-b.
     func testATokenSwappedMidFlushDoesNotCarryTheRestOfIt() throws {
-        let (client, recorder) = client(token: "token-a") { owner, _, body in
+        let (client, recorder) = client(identity: "user-a", token: "token-a") { owner, _, body in
             owner.authToken = "token-b"
 
             let calls = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["calls"] as? [[String: Any]] ?? []
@@ -241,7 +257,7 @@ final class TokenIdentityTests: XCTestCase {
     /// The halves of a 413 split belong to the same pass as the batch they split.
     func testASplitAfterATokenSwapKeepsThePassToken() throws {
         var first = true
-        let (client, recorder) = client(token: "token-a") { owner, _, body in
+        let (client, recorder) = client(identity: "user-a", token: "token-a") { owner, _, body in
             owner.authToken = "token-b"
 
             if first {
@@ -265,11 +281,10 @@ final class TokenIdentityTests: XCTestCase {
         XCTAssertEqual(recorder.headers, ["Bearer token-a", "Bearer token-a", "Bearer token-a"])
     }
 
-    /// Before token digests a write queued with no identity was stamped signed
-    /// out whatever token was held, so that stamp no longer says whose it is:
-    /// under a token it is a mismatch. A record with no stamp still replays.
-    func testLegacyStampsUnderAHeldToken() throws {
-        let (client, recorder) = client(token: "token-b")
+    /// A write stamped signed out belongs to nobody, so it does not replay under
+    /// whoever is signed in later. A record with no stamp at all still replays.
+    func testASignedOutStampDoesNotReplayUnderAnIdentity() throws {
+        let (client, recorder) = client(identity: "user-b", token: "token-b")
         let signedOut = LunoraQueuedMutation(id: "m1", functionPath: "messages:send", args: [String: Any]())
 
         signedOut.identity = .signedOut
@@ -284,27 +299,26 @@ final class TokenIdentityTests: XCTestCase {
         XCTAssertEqual(recorder.headers, ["Bearer token-b"])
     }
 
-    /// With no identity the token's digest IS the identity, so a token change is
-    /// a change of user for the session as it is for the queue. Only a change
-    /// FROM a token evicts, as only a change from a set identity does.
-    func testANewTokenWithoutAnIdentityEvictsThePreviousSession() throws {
+    /// Changing the identity FROM a set one to another, or to none, evicts the
+    /// previous session; a refresh under the same identity, a token change alone,
+    /// and a first sign-in do not.
+    func testAnIdentityChangeEvictsThePreviousSession() throws {
         let frames = try helper.fixture("ws-frames.json")
         let block = try XCTUnwrap(frames["identityChange"] as? [String: Any])
         let shape = try XCTUnwrap(frames["shape"] as? [String: Any])
-        let transitions: [(String?, String?, String?, Bool)] = [
-            ("token-a", "token-b", nil, true),
-            ("token-a", nil, nil, true),
-            ("token-a", "token-a", nil, false),
-            (nil, "token-a", nil, false),
-            ("token-a", "token-b", "user-a", false),
+        let transitions: [((String?, String?), (String?, String?), Bool)] = [
+            (("user-a", "token-a"), ("user-b", "token-b"), true),
+            (("user-a", "token-a"), ("user-a", "token-b"), false),
+            (("user-a", "token-a"), ("user-a", nil), false),
+            (("user-a", "token-a"), (nil, nil), true),
+            ((nil, nil), ("user-a", "token-a"), false),
         ]
 
-        for (before, after, identity, evicts) in transitions {
-            let name = "\(before ?? "nil") -> \(after ?? "nil"), identity \(identity ?? "nil")"
-            let client = LunoraClient(url: "https://app.example", authToken: before)
+        for ((beforeIdentity, beforeToken), (afterIdentity, afterToken), evicts) in transitions {
+            let name = "\(beforeIdentity ?? "nil")/\(beforeToken ?? "nil") -> \(afterIdentity ?? "nil")/\(afterToken ?? "nil")"
+            let client = LunoraClient(url: "https://app.example", identity: beforeIdentity, authToken: beforeToken)
             var told: [[Any]] = []
 
-            client.identity = identity
             client.attachSocket { _ in }
             client.subscribe("messages:list", args: [String: Any](), onData: { _ in })
             client.handleFrame(helper.frameText(block["queryFrame"]))
@@ -315,7 +329,7 @@ final class TokenIdentityTests: XCTestCase {
             }
 
             told.removeAll()
-            client.authToken = after
+            setCredentials(client, identity: afterIdentity, token: afterToken)
 
             var resent: [[String: Any]] = []
 
@@ -331,33 +345,22 @@ final class TokenIdentityTests: XCTestCase {
         }
     }
 
-    func testTheReplayVerdicts() throws {
-        let digest = try fixtureDigest("token-a")
-        let tokenA = LunoraIdentity.token(digest: digest)
-        let cases: [(LunoraIdentity, LunoraIdentity, String?, LunoraReplayVerdict)] = [
-            (.subject("user-a"), .subject("user-a"), nil, .match),
-            (.subject("user-a"), .subject("user-b"), nil, .mismatch),
-            (.subject("user-a"), .signedOut, nil, .unknown),
-            (.signedOut, .signedOut, nil, .match),
-            (.signedOut, .subject("user-a"), nil, .mismatch),
-            (.signedOut, .stamp(identity: nil, token: "token-b"), "token-b", .mismatch),
-            (.absent, .subject("user-a"), nil, .match),
-            (tokenA, .stamp(identity: nil, token: "token-a"), "token-a", .match),
-            // Named by an identity since, the token held now still vouches for it.
-            (tokenA, .subject("user-a"), "token-a", .match),
-            (tokenA, .stamp(identity: nil, token: "token-b"), "token-b", .mismatch),
-            (tokenA, .signedOut, nil, .unknown),
-            // Neither can be taken for the other, however the identity is spelled.
-            (tokenA, .subject(digest), nil, .mismatch),
-            (.subject(digest), tokenA, "token-a", .mismatch),
+    func testTheReplayVerdicts() {
+        let cases: [(LunoraIdentity, LunoraIdentity, LunoraReplayVerdict)] = [
+            (.subject("user-a"), .subject("user-a"), .match),
+            (.subject("user-a"), .subject("user-b"), .mismatch),
+            (.subject("user-a"), .signedOut, .unknown),
+            (.signedOut, .signedOut, .match),
+            (.signedOut, .subject("user-a"), .mismatch),
+            (.absent, .subject("user-a"), .match),
+            (.absent, .signedOut, .match),
         ]
 
-        for (stamped, current, token, verdict) in cases {
-            XCTAssertEqual(stamped.replayVerdict(current: current, token: token), verdict, "\(stamped) under \(current)")
+        for (stamped, current, verdict) in cases {
+            XCTAssertEqual(stamped.replayVerdict(current: current), verdict, "\(stamped) under \(current)")
         }
 
-        XCTAssertEqual(LunoraIdentity.stamp(identity: nil, token: nil), .signedOut)
-        XCTAssertEqual(LunoraIdentity.stamp(identity: "user-a", token: "token-a"), .subject("user-a"))
-        XCTAssertEqual(LunoraIdentity.stamp(identity: nil, token: "token-a"), tokenA)
+        XCTAssertEqual(LunoraIdentity.stamp(identity: nil), .signedOut)
+        XCTAssertEqual(LunoraIdentity.stamp(identity: "user-a"), .subject("user-a"))
     }
 }

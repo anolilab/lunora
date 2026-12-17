@@ -26,7 +26,7 @@ describe(auth, () => {
 
         const { setToken } = auth({ client: fake.asClient, destroyRef: destroy.asDestroyRef });
 
-        setToken("jwt-abc");
+        setToken("jwt-abc", "jwt-abc");
 
         expect(fake.asClient.getAuthToken()).toBe("jwt-abc");
     });
@@ -40,7 +40,7 @@ describe(auth, () => {
 
         const { token, user, setToken } = auth({ client: fake.asClient, destroyRef: destroy.asDestroyRef });
 
-        setToken("jwt-abc");
+        setToken("jwt-abc", "jwt-abc");
         fake.emitAuthTokenChange();
 
         expect(token()).toBe("jwt-abc");
@@ -50,7 +50,7 @@ describe(auth, () => {
         expect(user()).toStrictEqual(testUser);
     });
 
-    it("clears the user on sign-out (setToken(null))", async () => {
+    it("clears the user on sign-out (setToken(null, null))", async () => {
         const fake = createFakeClient();
         const destroy = createFakeDestroyRef();
         const testUser: User = { id: "u1", name: "Alice" };
@@ -59,13 +59,13 @@ describe(auth, () => {
 
         const { token, user, setToken } = auth({ client: fake.asClient, destroyRef: destroy.asDestroyRef });
 
-        setToken("jwt-abc");
+        setToken("jwt-abc", "jwt-abc");
         fake.emitAuthTokenChange();
         await flushAsync();
 
         expect(user()).toStrictEqual(testUser);
 
-        setToken(null);
+        setToken(null, null);
         fake.emitAuthTokenChange();
         await flushAsync();
 
@@ -113,7 +113,7 @@ describe(authGate, () => {
 
         const { isAuthenticated, isLoading } = authGate({ client: fake.asClient, destroyRef: destroy.asDestroyRef });
 
-        fake.asClient.setAuthToken("jwt-abc");
+        fake.asClient.setAuthToken("jwt-abc", "jwt-abc");
         fake.emitAuthTokenChange();
 
         expect(isLoading()).toBe(true);
@@ -129,7 +129,7 @@ describe(authGate, () => {
 
         const { isAuthenticated, isLoading } = authGate({ client: fake.asClient, destroyRef: destroy.asDestroyRef });
 
-        fake.asClient.setAuthToken("jwt-abc");
+        fake.asClient.setAuthToken("jwt-abc", "jwt-abc");
         fake.emitAuthTokenChange();
         await flushAsync();
 
@@ -146,13 +146,13 @@ describe(authGate, () => {
 
         const { isAuthenticated, isLoading } = authGate({ client: fake.asClient, destroyRef: destroy.asDestroyRef });
 
-        fake.asClient.setAuthToken("jwt-abc");
+        fake.asClient.setAuthToken("jwt-abc", "jwt-abc");
         fake.emitAuthTokenChange();
         await flushAsync();
 
         expect(isAuthenticated()).toBe(true);
 
-        fake.asClient.setAuthToken(null);
+        fake.asClient.setAuthToken(null, null);
         fake.emitAuthTokenChange();
         await flushAsync();
 

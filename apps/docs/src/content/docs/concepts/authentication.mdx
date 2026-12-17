@@ -399,7 +399,7 @@ function Account() {
     return (
         <div>
             <span>{user?.email}</span>
-            <button onClick={() => setToken(null)}>Sign out</button>
+            <button onClick={() => setToken(null, null)}>Sign out</button>
         </div>
     );
 }
@@ -413,8 +413,8 @@ cases. The four states and what each one means are tabulated in the
 [`@lunora/client` reference](/docs/packages/client); `unreachable` is the one
 worth knowing about, and it gates as **authenticated**.
 
-`setToken(jwt)` stamps the bearer on every later **query, mutation and action**;
-`setToken(null)` signs out. A socket is authenticated once, at upgrade. In a
+`setToken(jwt, userId)` stamps the bearer on every later **query, mutation and action**;
+`setToken(null, null)` signs out. A socket is authenticated once, at upgrade. In a
 browser the session cookie authenticates it by default. On React Native the
 session bearer rides the upgrade's `Authorization` header. A browser client
 created with `authTokenOnUpgrade: true` offers the bearer as a
@@ -431,7 +431,7 @@ server; the [React Native guide](/docs/frameworks/react-native) explains why. `u
 `get-session` endpoint and refetched whenever the token changes. The value is
 shared across every mounted `useAuth`, so a sign-in in one component re-renders
 the rest. Outside React, the underlying primitives are
-`client.setAuthToken(token)` / `getAuthToken()` / `onAuthTokenChange(fn)` on the
+`client.setAuthToken(token, userId)` / `getAuthToken()` / `onAuthTokenChange(fn)` on the
 `LunoraClient`.
 
 ### Cookie sessions: how the client learns the session changed

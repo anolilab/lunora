@@ -393,10 +393,9 @@ class OfflineQueue {
   final void Function(PersistenceOperation operation, Object error, String? mutationId)? onPersistenceError;
 
   /// Notified when a flush leaves writes queued, unsent, because it cannot tell
-  /// who holds the credential: a token set while an `authSubject` is in place,
-  /// and not yet confirmed by setting the subject again, or nobody signed in.
-  /// Nothing else reports it, and the writes wait until the subject is set, so
-  /// this is how a stalled queue is found.
+  /// who holds the credential: nobody is signed in, or a new `authSubject` is set
+  /// and its token is not yet. Nothing else reports it, and the writes wait until
+  /// both are set, so this is how a stalled queue is found.
   final void Function(List<QueuedMutation> held)? onHeld;
 
   final List<QueuedMutation> _items = <QueuedMutation>[];

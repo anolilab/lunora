@@ -348,22 +348,20 @@ module Lunora
     #
     # Nothing flushes on its own when it changes: call +flush_offline_queue+
     # after setting it, as on a reconnect. That flush is identity-gated, so it
-    # cannot send one user's write with the next user's credential — with
-    # +identity+ unset the token's digest is the identity, and a write queued
-    # under another token is rejected OFFLINE_IDENTITY_CHANGED.
+    # cannot send one user's write with the next user's credential.
     def auth_token = @mutex.synchronize { @auth_token }
 
-    # With +identity+ unset the token's digest IS the identity, so a new or
-    # cleared token retires the previous session exactly as +identity=+ does
-    # when it changes from a set value. With an identity set the digest is not
-    # consulted, and a token refresh is not a change of user.
+    # A token names the user it belongs to: it is refused (ArgumentError) unless
+    # +identity+ is set first, and a refresh for the same identity keeps the
+    # writes queued under it.
     def auth_token=(value)
       deferred = []
 
       @mutex.synchronize do
-        previous = identity_fingerprint
+        # A token names the user it belongs to, so it is refused without an identity.
+        raise ArgumentError, "a token needs its identity: set identity before auth_token" if !value.nil? && @identity.nil?
+
         @auth_token = value
-        evict_identity_session(deferred) unless previous.nil? || previous == identity_fingerprint
       end
 
       run_callbacks(deferred)
@@ -387,12 +385,9 @@ module Lunora
     # An opaque, stable, NON-SECRET stamp for whoever is signed in — a user id,
     # not a bearer token. It is persisted alongside every queued write and
     # re-checked before that write replays, so a restart cannot push one user's
-    # queued writes as another. Left nil, a write is stamped with a digest of
-    # +auth_token+ instead (+Lunora.token_stamp+; nil with no token either), so
-    # a new token is a new identity: a token refresh rejects the writes queued
-    # under the old one and evicts its session. Set this to keep them across a
-    # refresh. Any string is accepted: a token write is stamped with a
-    # TokenStamp, which no identity string can equal.
+    # queued writes as another. It is required while a token is set: a token is
+    # refused without one, and clearing it under a token is refused too. Any
+    # string is accepted.
     #
     # Read and written under the same mutex the flush snapshots it under, rather
     # than through +attr_accessor+: a consumer setting it from a sign-in handler
@@ -416,6 +411,9 @@ module Lunora
       deferred = []
 
       @mutex.synchronize do
+        # The identity is not cleared under a token: the token is set to nil first.
+        raise ArgumentError, "the identity cannot be cleared while a token is set: set auth_token to nil first" if value.nil? && !@auth_token.nil?
+
         evict_identity_session(deferred) unless @identity.nil? || @identity == value
         @identity = value
       end
@@ -441,7 +439,12 @@ module Lunora
     # Pin one when the queue is DURABLE: a write replays under the id that issued
     # it, which is persisted with the record, and a stable per-device id is what
     # keeps a restarted client's de-duplication namespace the one it wrote under.
+    #
+    # A token needs its identity here too: +auth_token+ without +identity+ raises
+    # ArgumentError, as the setter does.
     def initialize(url, http_post: nil, auth_token: nil, client_id: nil, offline_queue: nil, identity: nil)
+      raise ArgumentError, "a token needs its identity: pass identity with auth_token" if !auth_token.nil? && identity.nil?
+
       @url = url
       @http_post = http_post
       @auth_token = auth_token
@@ -1088,7 +1091,7 @@ module Lunora
       held = []
 
       begin
-        gated = gate_identity(queue, drained, current_identity, current_token, report, held)
+        gated = gate_identity(queue, drained, current_identity, report, held)
 
         replay(queue, encodable(queue, gated, report), report, current_token)
       ensure
@@ -2699,9 +2702,9 @@ module Lunora
     #
     # Gated against ONE identity snapshot: a flush is a single authenticated
     # burst, so every write in it necessarily runs under one identity.
-    def gate_identity(queue, drained, current_identity, current_token, report, held)
+    def gate_identity(queue, drained, current_identity, report, held)
       drained.select do |item|
-        verdict = Lunora.replay_identity_verdict(item.identity, current_identity, current_token)
+        verdict = Lunora.replay_identity_verdict(item.identity, current_identity)
         next true if verdict == :match
 
         if verdict == :unknown
@@ -2729,18 +2732,10 @@ module Lunora
       end
     end
 
-    # Who a write queued now belongs to; call with the lock held.
-    #
-    # +identity+ when set, else +Lunora.token_stamp+ of the bearer token, else
-    # nil — the reference's +identityFingerprint+. Without the token branch
-    # every write made with no identity was stamped nil and matched any token,
-    # so a flush after an account switch sent the previous user's writes with
-    # the new user's credential.
-    def identity_fingerprint
-      return @identity unless @identity.nil?
-
-      @auth_token.nil? ? nil : Lunora.token_stamp(@auth_token)
-    end
+    # Who a write queued now belongs to; call with the lock held: the identity,
+    # which is nil when signed out — the reference's +identityFingerprint+. A
+    # token is never the identity: it is refused without one.
+    def identity_fingerprint = @identity
 
     # Partition already-gated writes into the encodable ones (returned) and
     # settle the rest terminally. Encoding is cheap and the flush is the slow

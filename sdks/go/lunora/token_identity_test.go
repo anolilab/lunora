@@ -1,8 +1,9 @@
 package lunora
 
-// With no identity set, the bearer token's digest is who a queued write belongs
-// to. Every write goes through Submit — the path that stamps it — and every
-// flush is the caller's own, so nothing here depends on a socket.
+// A bearer token names the identity it belongs to: a token is refused unless an
+// identity is set first, and an identity is not cleared while a token is set.
+// Every write goes through Submit — the path that stamps it — and every flush is
+// the caller's own, so nothing here depends on a socket.
 
 import (
 	"encoding/json"
@@ -13,11 +14,49 @@ import (
 	"testing"
 )
 
-func setToken(client *Client, token string) { client.SetAuthToken(token) }
+// mustSet fails the test when a setter refused its value.
+func mustSet(t *testing.T, err error) {
+	t.Helper()
 
-// tokenClient queues one write under token with no identity set, recording the
-// authorization header of every request and every settled event.
-func tokenClient(t *testing.T, token string) (*Client, *[]string, *[]MutationSettled) {
+	if err != nil {
+		t.Fatalf("set refused: %v", err)
+	}
+}
+
+func stringPtr(value string) *string { return &value }
+
+// step is one setter call a test makes against a client.
+type step func(t *testing.T, client *Client)
+
+func signIn(user string, token string) step {
+	return func(t *testing.T, client *Client) {
+		t.Helper()
+
+		mustSet(t, client.SetIdentity(stringPtr(user)))
+		mustSet(t, client.SetAuthToken(token))
+	}
+}
+
+func setIdentity(user string) step {
+	return func(t *testing.T, client *Client) {
+		t.Helper()
+
+		mustSet(t, client.SetIdentity(stringPtr(user)))
+	}
+}
+
+func setToken(token string) step {
+	return func(t *testing.T, client *Client) {
+		t.Helper()
+
+		mustSet(t, client.SetAuthToken(token))
+	}
+}
+
+// tokenClient queues one write made as user (signed out when "") under token
+// (none when ""), recording the authorization header of every request and every
+// settled event.
+func tokenClient(t *testing.T, user string, token string, options OfflineQueueOptions) (*Client, *[]string, *[]MutationSettled) {
 	t.Helper()
 
 	headers := &[]string{}
@@ -26,8 +65,13 @@ func tokenClient(t *testing.T, token string) (*Client, *[]string, *[]MutationSet
 
 		return 200, []byte(`{"result":null}`), nil
 	})
-	client.SetOfflineQueue(NewOfflineQueue(OfflineQueueOptions{QueueBeforeFirstConnect: true}))
-	setToken(client, token)
+	client.SetOfflineQueue(NewOfflineQueue(options))
+
+	if user != "" {
+		mustSet(t, client.SetIdentity(stringPtr(user)))
+	}
+
+	mustSet(t, client.SetAuthToken(token))
 
 	settled := &[]MutationSettled{}
 	client.OnMutationSettled(func(event MutationSettled) { *settled = append(*settled, event) })
@@ -52,9 +96,56 @@ func offlineCode(event MutationSettled) string {
 	return ""
 }
 
-func TestAWriteQueuedUnderOneTokenNeverTravelsWithAnother(t *testing.T) {
-	client, headers, settled := tokenClient(t, "token-a")
-	setToken(client, "token-b")
+// A token set with no identity is refused, and so is an identity cleared while a
+// token is set: the token names the user it belongs to.
+func TestATokenWithoutAnIdentityIsRefused(t *testing.T) {
+	covers("offline_token_without_identity_is_refused")
+
+	refused, _ := fixtureScenario(t, "offlineQueue", "tokenWithoutSubject")["refusedToken"].(string)
+
+	client := NewClient("https://app.example", nil)
+
+	if err := client.SetAuthToken(refused); err == nil {
+		t.Fatal("a token set with no identity was accepted")
+	}
+
+	if got := client.AuthToken(); got != "" {
+		t.Fatalf("the refused token was set: %q", got)
+	}
+
+	user := "user-a"
+	mustSet(t, client.SetIdentity(&user))
+	mustSet(t, client.SetAuthToken(refused))
+
+	if err := client.SetIdentity(nil); err == nil {
+		t.Fatal("an identity was cleared while a token was set")
+	}
+
+	if got := client.Identity(); got == nil || *got != user {
+		t.Fatalf("the refused clear changed the identity: %v", got)
+	}
+
+	if got := client.AuthToken(); got != refused {
+		t.Fatalf("the refused clear changed the token: %q", got)
+	}
+}
+
+// An account switch: a write queued as the first user is rejected, never sent
+// with the second user's token. Identity first, then the token, as the rule asks.
+func TestAnAccountSwitchRejectsThePreviousUsersWrite(t *testing.T) {
+	covers("offline_token_without_identity_is_refused")
+
+	scenario := fixtureScenario(t, "offlineQueue", "tokenWithoutSubject")
+	accountSwitch, _ := scenario["accountSwitch"].(map[string]any)
+	queuedUnder, _ := accountSwitch["queuedUnder"].(string)
+	queuedToken, _ := accountSwitch["queuedToken"].(string)
+	flushedUnder, _ := accountSwitch["flushedUnder"].(string)
+	flushedToken, _ := accountSwitch["flushedToken"].(string)
+	code, _ := fixtureScenario(t, "offlineQueue", "identityGate")["code"].(string)
+
+	client, headers, settled := tokenClient(t, queuedUnder, queuedToken, OfflineQueueOptions{QueueBeforeFirstConnect: true})
+	mustSet(t, client.SetIdentity(stringPtr(flushedUnder)))
+	mustSet(t, client.SetAuthToken(flushedToken))
 
 	report := client.FlushOfflineQueue("")
 
@@ -62,7 +153,6 @@ func TestAWriteQueuedUnderOneTokenNeverTravelsWithAnother(t *testing.T) {
 		t.Fatalf("user A's write was sent with user B's bearer: %v", *headers)
 	}
 
-	code, _ := fixtureScenario(t, "offlineQueue", "identityGate")["code"].(string)
 	if len(*settled) != 1 || offlineCode((*settled)[0]) != code || !reflect.DeepEqual(report.Rejected, []string{(*settled)[0].MutationID}) {
 		t.Fatalf("want one %s rejection, got %+v (report %+v)", code, *settled, report)
 	}
@@ -70,20 +160,29 @@ func TestAWriteQueuedUnderOneTokenNeverTravelsWithAnother(t *testing.T) {
 	if client.PendingMutationCount() != 0 {
 		t.Fatalf("the rejected write is still queued")
 	}
+
+	// Flushed as the identity it was queued under, the same write replays with its token.
+	client, headers, settled = tokenClient(t, queuedUnder, queuedToken, OfflineQueueOptions{QueueBeforeFirstConnect: true})
+
+	report = client.FlushOfflineQueue("")
+
+	if !reflect.DeepEqual(*headers, []string{"Bearer " + queuedToken}) || len(report.Committed) != 1 || len(*settled) != 1 || (*settled)[0].Status != MutationCommitted {
+		t.Fatalf("same user: headers %v, report %+v, settled %+v", *headers, report, *settled)
+	}
 }
 
 func TestAWriteReplaysUnderTheTokenItWasQueuedWith(t *testing.T) {
-	client, headers, settled := tokenClient(t, "token-a")
+	client, headers, settled := tokenClient(t, "user-a", "token-a", OfflineQueueOptions{QueueBeforeFirstConnect: true})
 
 	report := client.FlushOfflineQueue("")
 
-	if !reflect.DeepEqual(*headers, []string{"Bearer token-a"}) || len(report.Committed) != 1 || (*settled)[0].Status != MutationCommitted {
+	if !reflect.DeepEqual(*headers, []string{"Bearer token-a"}) || len(report.Committed) != 1 || len(*settled) != 1 || (*settled)[0].Status != MutationCommitted {
 		t.Fatalf("headers %v, report %+v, settled %+v", *headers, report, *settled)
 	}
 }
 
 func TestAWriteQueuedWithNoTokenReplaysWithNone(t *testing.T) {
-	client, headers, _ := tokenClient(t, "")
+	client, headers, _ := tokenClient(t, "", "", OfflineQueueOptions{QueueBeforeFirstConnect: true})
 
 	report := client.FlushOfflineQueue("")
 
@@ -94,16 +193,13 @@ func TestAWriteQueuedWithNoTokenReplaysWithNone(t *testing.T) {
 
 // Nobody is signed in, so whose write it is cannot be told: held, neither sent
 // nor dropped, as the reference's "unknown" verdict holds it.
-func TestAWriteQueuedUnderATokenIsHeldOnceTheTokenIsCleared(t *testing.T) {
-	client, headers, settled := tokenClient(t, "token-a")
+func TestAWriteQueuedUnderATokenIsHeldWhileNobodyIsSignedIn(t *testing.T) {
 	store := &memoryStore{}
-	client.SetOfflineQueue(NewOfflineQueue(OfflineQueueOptions{Persistence: store, QueueBeforeFirstConnect: true}))
+	client, headers, settled := tokenClient(t, "user-a", "token-a", OfflineQueueOptions{Persistence: store, QueueBeforeFirstConnect: true})
 
-	if _, err := client.Submit(SubmitOptions{Args: map[string]any{}, FunctionPath: "messages:send", MutationID: "m2"}); err != nil {
-		t.Fatalf("submit: %v", err)
-	}
-
-	setToken(client, "")
+	// Signed out: the token goes first, since the identity cannot be cleared under it.
+	mustSet(t, client.SetAuthToken(""))
+	mustSet(t, client.SetIdentity(nil))
 
 	report := client.FlushOfflineQueue("")
 
@@ -115,11 +211,12 @@ func TestAWriteQueuedUnderATokenIsHeldOnceTheTokenIsCleared(t *testing.T) {
 		t.Fatalf("the held write must stay queued and persisted: pending %d, records %v", client.PendingMutationCount(), store.records)
 	}
 
-	setToken(client, "token-a")
+	mustSet(t, client.SetIdentity(stringPtr("user-a")))
+	mustSet(t, client.SetAuthToken("token-a"))
 	client.FlushOfflineQueue("")
 
 	if !reflect.DeepEqual(*headers, []string{"Bearer token-a"}) {
-		t.Fatalf("headers after the token is back: %v", *headers)
+		t.Fatalf("headers after sign-in: %v", *headers)
 	}
 }
 
@@ -142,7 +239,11 @@ func TestATokenSwitchedMidFlushDoesNotCarryTheRestOfIt(t *testing.T) {
 		_ = json.Unmarshal(body, &parsed)
 		calls, _ := parsed["calls"].([]any)
 		posts = append(posts, sent{headers["authorization"], len(calls)})
-		setToken(client, "token-b")
+
+		// A refresh under the same identity, mid-flush.
+		if err := client.SetAuthToken("token-b"); err != nil {
+			t.Error(err)
+		}
 
 		// The first request is refused for size, so the first chunk splits.
 		if split {
@@ -159,7 +260,8 @@ func TestATokenSwitchedMidFlushDoesNotCarryTheRestOfIt(t *testing.T) {
 		return 200, []byte(`{"results":[` + strings.Join(slots, ",") + `]}`), nil
 	})
 	client.SetOfflineQueue(NewOfflineQueue(OfflineQueueOptions{MaxItems: MaxBatchEntries + 1, QueueBeforeFirstConnect: true}))
-	setToken(client, "token-a")
+	mustSet(t, client.SetIdentity(stringPtr("user-a")))
+	mustSet(t, client.SetAuthToken("token-a"))
 
 	for range MaxBatchEntries + 1 {
 		if _, err := client.Submit(SubmitOptions{Args: map[string]any{}, FunctionPath: "messages:send"}); err != nil {
@@ -177,52 +279,31 @@ func TestATokenSwitchedMidFlushDoesNotCarryTheRestOfIt(t *testing.T) {
 	}
 }
 
-// Before token digests a write queued with no identity was stamped signed-out
-// whatever token was held, so that stamp no longer says whose it is: signed in,
-// it is a mismatch, as a null stamp is in the reference.
-func TestARecordStampedSignedOutByAnEarlierBuildIsNotSentUnderAToken(t *testing.T) {
-	var posts int
-
-	client := NewClient("https://app.example", func(string, map[string]string, []byte) (int, []byte, error) {
-		posts++
-
-		return 200, []byte(`{"result":null}`), nil
-	})
-	setToken(client, "token-b")
-	client.OfflineQueue().Enqueue(&QueuedMutation{Args: map[string]any{}, FunctionPath: "messages:send", ID: "m1", Identity: SignedOut()})
-
-	report := client.FlushOfflineQueue("")
-
-	if posts != 0 || !reflect.DeepEqual(report.Rejected, []string{"m1"}) {
-		t.Fatalf("posts %d, report %+v", posts, report)
-	}
-}
-
-// With no identity the token's digest is the identity, so a token change is a
-// change of user for the session as it is for the queue. Only a change FROM a
-// token evicts, as only a change from a set identity does.
-func TestANewTokenWithoutAnIdentityEvictsThePreviousSession(t *testing.T) {
+// Only a change of identity FROM a set one evicts the previous session. A token
+// change under the same identity is a refresh, and a first sign-in has no session
+// to evict.
+func TestATokenRefreshKeepsThePreviousSession(t *testing.T) {
 	block, _ := loadFixture(t, "ws-frames.json")["identityChange"].(map[string]any)
 	sequence, _ := shapeFixture(t)["pokeSequence"].([]any)
 
 	transitions := []struct {
-		before, after, identity string
-		evicts                  bool
+		name   string
+		before []step
+		change []step
+		evicts bool
 	}{
-		{"token-a", "token-b", "", true},
-		{"token-a", "", "", true},
-		{"token-a", "token-a", "", false},
-		{"", "token-a", "", false},
-		{"token-a", "token-b", "user-a", false},
+		{"a new user evicts", []step{signIn("user-a", "token-a")}, []step{setIdentity("user-b"), setToken("token-b")}, true},
+		{"a token refresh under the same user does not", []step{signIn("user-a", "token-a")}, []step{setToken("token-b")}, false},
+		{"the same user asserted again does not", []step{signIn("user-a", "token-a")}, []step{setIdentity("user-a")}, false},
+		{"the first sign-in does not", nil, []step{signIn("user-a", "token-a")}, false},
 	}
 
 	for _, transition := range transitions {
-		t.Run(fmt.Sprintf("%q->%q as %q", transition.before, transition.after, transition.identity), func(t *testing.T) {
+		t.Run(transition.name, func(t *testing.T) {
 			client := NewClient("https://app.example", nil)
-			setToken(client, transition.before)
 
-			if transition.identity != "" {
-				client.SetIdentity(&transition.identity)
+			for _, do := range transition.before {
+				do(t, client)
 			}
 
 			client.AttachSocket(func(map[string]any) error { return nil }, nil)
@@ -231,7 +312,9 @@ func TestANewTokenWithoutAnIdentityEvictsThePreviousSession(t *testing.T) {
 			deliverAll(t, client, []any{block["queryFrame"]})
 			deliverAll(t, client, sequence)
 
-			setToken(client, transition.after)
+			for _, do := range transition.change {
+				do(t, client)
+			}
 
 			resent := resendFrames(t, client)
 			query, _ := resent[0]["query"].(map[string]any)
@@ -250,156 +333,59 @@ func TestANewTokenWithoutAnIdentityEvictsThePreviousSession(t *testing.T) {
 	}
 }
 
-// The digest vectors are the reference client's, read from the shared fixture
-// every port asserts, and the account switch is the one that fixture names.
-func TestAnUnsetIdentityStampsTheTokenDigest(t *testing.T) {
-	covers("offline_unset_identity_stamps_token_digest")
+// A stamp this build does not know (an earlier build's token digest, say) names no
+// identity: it matches nothing, so it is a mismatch when someone is signed in and
+// held when nobody is.
+func TestReplayVerdicts(t *testing.T) {
+	unrecognised := Identity{Present: true, Unrecognised: `{"tokenDigest":"7:lbbjyc:1ujs3qs"}`}
 
-	scenario := fixtureScenario(t, "offlineQueue", "tokenIdentity")
-	digests, _ := scenario["digests"].([]any)
-
-	if len(digests) == 0 {
-		t.Fatal("tokenIdentity has no digests")
-	}
-
-	for _, raw := range digests {
-		spec, _ := raw.(map[string]any)
-		token, _ := spec["token"].(string)
-
-		if got := TokenDigest(token); got != spec["digest"] {
-			t.Fatalf("TokenDigest(%q) = %s, want %v", token, got, spec["digest"])
-		}
-	}
-
-	accountSwitch, _ := scenario["accountSwitch"].(map[string]any)
-	queuedUnder, _ := accountSwitch["queuedUnder"].(string)
-	flushedUnder, _ := accountSwitch["flushedUnder"].(string)
-	code, _ := fixtureScenario(t, "offlineQueue", "identityGate")["code"].(string)
-
-	client, headers, settled := tokenClient(t, queuedUnder)
-	setToken(client, flushedUnder)
-
-	report := client.FlushOfflineQueue("")
-
-	if len(*headers) != 0 || len(report.Rejected) != 1 || len(*settled) != 1 || offlineCode((*settled)[0]) != code {
-		t.Fatalf("account switch: headers %v, report %+v, settled %+v", *headers, report, *settled)
-	}
-
-	client, headers, settled = tokenClient(t, queuedUnder)
-
-	report = client.FlushOfflineQueue("")
-
-	if !reflect.DeepEqual(*headers, []string{"Bearer " + queuedUnder}) || len(report.Committed) != 1 || (*settled)[0].Status != MutationCommitted {
-		t.Fatalf("same token: headers %v, report %+v, settled %+v", *headers, report, *settled)
-	}
-}
-
-// A token write is stamped as a token digest, an identity as itself, so neither
-// can be taken for the other however the identity is spelled.
-func TestAnIdentitySpelledLikeADigestNeverMatchesThatTokensWrites(t *testing.T) {
-	digest := TokenDigest("token-a")
-
-	flushAfter := func(queueIdentity, queueToken, replayIdentity, replayToken string) int {
-		var posts int
-
-		client := NewClient("https://app.example", func(string, map[string]string, []byte) (int, []byte, error) {
-			posts++
-
-			return 200, []byte(`{"result":null}`), nil
-		})
-		client.SetOfflineQueue(NewOfflineQueue(OfflineQueueOptions{QueueBeforeFirstConnect: true}))
-
-		apply := func(identity, token string) {
-			if identity == "" {
-				client.SetIdentity(nil)
-			} else {
-				client.SetIdentity(&identity)
-			}
-
-			client.SetAuthToken(token)
-		}
-
-		apply(queueIdentity, queueToken)
-
-		if _, err := client.Submit(SubmitOptions{Args: map[string]any{}, FunctionPath: "messages:send"}); err != nil {
-			t.Fatalf("submit: %v", err)
-		}
-
-		apply(replayIdentity, replayToken)
-		client.FlushOfflineQueue("")
-
-		return posts
-	}
-
-	if posts := flushAfter("", "token-a", digest, ""); posts != 0 {
-		t.Fatalf("a token write replayed under an identity spelled as its digest")
-	}
-
-	if posts := flushAfter(digest, "", "", "token-a"); posts != 0 {
-		t.Fatalf("an identity write replayed under the token its spelling digests")
-	}
-
-	if got := ReplayIdentityVerdict(Identity{Present: true, TokenDigest: digest}, IdentityOf(digest), ""); got != ReplayMismatch {
-		t.Fatalf("token stamp vs digest-spelled identity: %s", got)
-	}
-
-	if got := ReplayIdentityVerdict(IdentityOf(digest), TokenStamp("token-a"), "token-a"); got != ReplayMismatch {
-		t.Fatalf("digest-spelled identity vs token stamp: %s", got)
-	}
-}
-
-func TestATokenStampSurvivesPersistence(t *testing.T) {
-	store := &memoryStore{}
-	client := NewClient("https://app.example", nil)
-	client.SetOfflineQueue(NewOfflineQueue(OfflineQueueOptions{Persistence: store, QueueBeforeFirstConnect: true}))
-	client.SetAuthToken("token-a")
-
-	if _, err := client.Submit(SubmitOptions{Args: map[string]any{}, FunctionPath: "messages:send"}); err != nil {
-		t.Fatalf("submit: %v", err)
-	}
-
-	stamp := TokenStamp("token-a")
-	if got := client.OfflineQueue().Items()[0].Identity; !got.Equal(stamp) {
-		t.Fatalf("stamped %+v, want %+v", got, stamp)
-	}
-
-	// memoryStore round-trips every record through JSON, as a real adapter does.
-	if got, want := canonical(t, store.records[0]["identity"]), canonical(t, map[string]any{"tokenDigest": TokenDigest("token-a")}); got != want {
-		t.Fatalf("persisted identity %s, want %s", got, want)
-	}
-
-	restored, err := mutationFromRecord(roundTrip(store.records[0]))
-	if err != nil {
-		t.Fatalf("restore: %v", err)
-	}
-
-	if !restored.Identity.Equal(stamp) || ReplayIdentityVerdict(restored.Identity, stamp, "token-a") != ReplayMatch {
-		t.Fatalf("restored %+v", restored.Identity)
-	}
-}
-
-func TestSubjectAndSignedOutStampsAreJudgedAsBefore(t *testing.T) {
 	cases := []struct {
 		stamped, current Identity
-		token            string
 		verdict          ReplayVerdict
 	}{
-		{IdentityOf("user-a"), IdentityOf("user-a"), "", ReplayMatch},
-		{IdentityOf("user-a"), IdentityOf("user-b"), "", ReplayMismatch},
-		{IdentityOf("user-a"), SignedOut(), "", ReplayUnknown},
-		{SignedOut(), SignedOut(), "", ReplayMatch},
-		{SignedOut(), IdentityOf("user-a"), "", ReplayMismatch},
-		{SignedOut(), TokenStamp("token-b"), "token-b", ReplayMismatch},
-		{AbsentIdentity(), IdentityOf("user-a"), "", ReplayMatch},
-		{AbsentIdentity(), TokenStamp("token-b"), "token-b", ReplayMatch},
-		// A write queued under a token stays that token's after an identity is named.
-		{TokenStamp("token-a"), IdentityOf("user-a"), "token-a", ReplayMatch},
-		{TokenStamp("token-a"), IdentityOf("user-a"), "token-b", ReplayMismatch},
+		{IdentityOf("user-a"), IdentityOf("user-a"), ReplayMatch},
+		{IdentityOf("user-a"), IdentityOf("user-b"), ReplayMismatch},
+		{IdentityOf("user-a"), SignedOut(), ReplayUnknown},
+		{SignedOut(), SignedOut(), ReplayMatch},
+		{SignedOut(), IdentityOf("user-a"), ReplayMismatch},
+		{AbsentIdentity(), IdentityOf("user-a"), ReplayMatch},
+		{AbsentIdentity(), SignedOut(), ReplayMatch},
+		{unrecognised, IdentityOf("user-a"), ReplayMismatch},
+		{unrecognised, SignedOut(), ReplayUnknown},
 	}
 
 	for index, spec := range cases {
-		if got := ReplayIdentityVerdict(spec.stamped, spec.current, spec.token); got != spec.verdict {
+		if got := ReplayIdentityVerdict(spec.stamped, spec.current); got != spec.verdict {
 			t.Fatalf("case %d: %s, want %s", index, got, spec.verdict)
 		}
+	}
+}
+
+// A stamp this build does not know is restored as it was written, and written back
+// unchanged, so the build that wrote it can still read it.
+func TestAnUnrecognisedStampIsWrittenBackAsItWas(t *testing.T) {
+	stored := map[string]any{"tokenDigest": "7:lbbjyc:1ujs3qs"}
+	store := &memoryStore{records: []map[string]any{
+		{"args": map[string]any{}, "functionPath": "messages:send", "id": "m1", "identity": stored},
+	}}
+
+	queue := NewOfflineQueue(OfflineQueueOptions{Persistence: store})
+
+	if _, _, err := queue.Hydrate(); err != nil {
+		t.Fatalf("hydrate: %v", err)
+	}
+
+	items := queue.Items()
+	if len(items) != 1 {
+		t.Fatalf("restored %d writes, want 1", len(items))
+	}
+
+	record, err := items[0].Record("")
+	if err != nil {
+		t.Fatalf("record: %v", err)
+	}
+
+	if got, want := canonical(t, record["identity"]), canonical(t, stored); got != want {
+		t.Fatalf("written back %s, want %s", got, want)
 	}
 }
