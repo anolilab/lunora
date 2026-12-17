@@ -719,16 +719,37 @@ describe("refuseRemoteSideEffects", () => {
 });
 
 describe("remoteWriteRefusals", () => {
-    it("refuses every surface it does not know to be safe, and only the writes of kv and storage", () => {
+    it("refuses the scheduler calls the outbox does not buffer, and passes the ones it does", async () => {
+        expect.assertions(3);
+
+        const reached: string[] = [];
+        const ctx: Record<string, unknown> = {
+            scheduler: {
+                cancel: async () => reached.push("cancel"),
+                runAfter: async () => reached.push("runAfter"),
+            },
+        };
+
+        refuseRemoteSideEffects(ctx, remoteWriteRefusals(ctx), (call) => new Error(`refused ${call}`));
+
+        const scheduler = ctx["scheduler"] as { cancel: () => Promise<number>; runAfter: () => Promise<number> };
+
+        expect(() => scheduler.cancel()).toThrow("refused ctx.scheduler.cancel");
+        await expect(scheduler.runAfter()).resolves.toBe(1);
+        expect(reached).toStrictEqual(["runAfter"]);
+    });
+
+    it("refuses every surface it does not know to be safe, and only the writes of kv, scheduler and storage", () => {
         expect.assertions(1);
 
-        const ctx = { db: {}, events: {}, flags: {}, kv: {}, payments: {}, pipelines: {}, queues: {}, services: {}, storage: {}, x402: {} };
+        const ctx = { db: {}, events: {}, flags: {}, kv: {}, payments: {}, pipelines: {}, queues: {}, scheduler: {}, services: {}, storage: {}, x402: {} };
 
         expect(remoteWriteRefusals(ctx)).toStrictEqual({
             kv: REMOTE_WRITE_SIDE_EFFECTS["kv"],
             payments: "every call",
             pipelines: "every call",
             queues: "every call",
+            scheduler: REMOTE_WRITE_SIDE_EFFECTS["scheduler"],
             services: "every call",
             storage: REMOTE_WRITE_SIDE_EFFECTS["storage"],
             x402: "every call",

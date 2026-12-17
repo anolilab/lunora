@@ -695,8 +695,7 @@ const VECTOR_WRITE_METHODS: ReadonlySet<string> = new Set(["deleteByIds", "upser
 
 /**
  * The `ctx` fields a remote-write mutation keeps whole: the shard's own transaction (`db`, `orm`), reads, telemetry,
- * and the surfaces that buffer their writes until the commit (`scheduler` through its outbox, and `events`, which
- * schedules). `ctx.analytics` is here too: a retried data point is sampled telemetry, not state. `ctx.vectors` writes
+ * and `events`, which schedules through the buffered outbox. `ctx.analytics` is here too: a retried data point is sampled telemetry, not state. `ctx.vectors` writes
  * are refused on every mirror, mutation or not ({@link VECTOR_WRITE_METHODS}). A field that is not an object (an id
  * factory, a clock, `fetch`, which a mutation refuses itself) carries no facade to guard.
  */
@@ -713,7 +712,6 @@ const REMOTE_WRITE_SAFE_SURFACES: ReadonlySet<string> = new Set([
     "log",
     "metrics",
     "orm",
-    "scheduler",
     "secrets",
     "span",
     "trace",
@@ -723,9 +721,12 @@ const REMOTE_WRITE_SAFE_SURFACES: ReadonlySet<string> = new Set([
 /**
  * The surfaces a remote-write mutation keeps with some calls refused: the reads pass, the writes would land outside
  * the capture. `ctx.storage.deleteAfterCommit` passes, as it is dropped on a retry and run once after the commit.
+ * `ctx.scheduler`'s `runAfter` / `runAt` buffer in the outbox (which a mirror refuses on its own), but `cancel` and
+ * `deadRetry` call the scheduler directly, and no rollback or set carries them.
  */
 const REMOTE_WRITE_SIDE_EFFECTS: Readonly<Record<string, RefusedCalls>> = {
     kv: new Set(["delete", "put"]),
+    scheduler: new Set(["cancel", "deadRetry"]),
     storage: new Set(["createMultipartUpload", "delete", "resumeMultipartUpload", "store", "upload"]),
 };
 
