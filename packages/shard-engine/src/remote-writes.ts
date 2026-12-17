@@ -477,7 +477,8 @@ const RECORDERS: Readonly<Record<string, Recorder>> = {
         return patchWhereWithout({ op: "patchWhere", patch, table, where, ...optionalLimitOf(args[2]) }, dropped, (result as { patched: number }).patched);
     },
     replace: (table, args) => [{ doc: args[2] as Record<string, unknown>, id: args[1] as string, op: "replace", table }],
-    restore: (table, args) => [{ id: args[1] as string, op: "restore", table }],
+    // A restore is a patch of the soft-delete marker, so `.dropStalePatches()` can drop it like any other patch.
+    restore: (table, args, _result, dropped) => (dropped.has(args[1] as string) ? [] : [{ id: args[1] as string, op: "restore", table }]),
 };
 
 /** Columns the deployed writer stamps itself; a stored row read back must not carry the mirror's. */

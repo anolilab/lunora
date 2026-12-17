@@ -393,6 +393,27 @@ describe("recordRemoteWrites", () => {
         ]);
     });
 
+    it("leaves out a restore whose marker patch .dropStalePatches() dropped on the mirror", async () => {
+        expect.assertions(1);
+
+        const writes: RemoteWrite[] = [];
+        const dropped: { id: string; table: string }[] = [];
+        const { writer } = fakeWriter({
+            // The writer restores through a patch of the marker, which reports its drop as any patch does.
+            restore: async (table: string, id: string) => {
+                if (id === "stale") {
+                    dropped.push({ id, table });
+                }
+            },
+        });
+        const database = recordRemoteWrites(writer, hooks(writes, [], dropped));
+
+        await database.restore?.("posts", "stale");
+        await database.restore?.("posts", "fresh");
+
+        expect(writes).toStrictEqual([{ id: "fresh", op: "restore", table: "posts" }]);
+    });
+
     it("ships a trusted-id insert as stored before its after-triggers ran, which the deployed replay runs again", async () => {
         expect.assertions(1);
 
