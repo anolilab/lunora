@@ -142,7 +142,7 @@ useEffect(() => {
     void (async () => {
         const token = await expoBearerToken(authClient);
         if (cancelled) return;
-        client.setAuthToken(token, userId);
+        client.setAuthToken(token, session?.user.id ?? null);
     })();
 
     return () => {

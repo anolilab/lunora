@@ -337,4 +337,46 @@ describe("default shard probe guards", () => {
 
         client.close();
     });
+
+    it("a mutation to the probe's own shard stays behind the probe, whether issued before or after the name is learned", async () => {
+        expect.hasAssertions();
+
+        const { answers, fetchImpl, requested, requests } = controlledFetch();
+        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
+
+        // The probe is unpositioned on league-7 and stalls until its answer is given below.
+        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" }).catch(() => undefined);
+
+        await requested(1);
+
+        // Issued while the name is unknown, so it waits behind the probe.
+        const early = client.mutation(fnRef("cursors.early"), {}, { shardKey: "league-7" }).catch(() => undefined);
+
+        const read = client.query(fnRef("posts:list"), {});
+
+        await requested(2);
+
+        answers[1]?.(answerWith("__root__"));
+        await read;
+
+        // Issued after the name is learned, while the probe is still out: it must wait for the probe too.
+        const late = client.mutation(fnRef("cursors.late"), {}, { shardKey: "league-7" }).catch(() => undefined);
+
+        // Absence is the claim here: neither write to the probe's shard may go out while the probe is unanswered.
+        await drain();
+
+        expect(requests).toHaveLength(2);
+
+        answers[0]?.(answerWith("__root__"));
+        await requested(4);
+
+        expect(requests[2]?.get("x-lunora-client-order")).toBe("1");
+        expect(requests[3]?.get("x-lunora-client-order")).toBe("2");
+
+        answers[2]?.(answerWith("__root__"));
+        answers[3]?.(answerWith("__root__"));
+        await Promise.all([probe, early, late]);
+
+        client.close();
+    });
 });

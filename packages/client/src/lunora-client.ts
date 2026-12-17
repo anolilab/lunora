@@ -882,11 +882,11 @@ class LunoraClient {
     /** Direct mutations sent without a shard name that have not answered yet; a probe waits for them. */
     private readonly omittedSends = new Set<Promise<unknown>>();
 
-    /** The probe that asks for the default's name, while it is out. */
-    private defaultShardProbe: object | undefined;
+    /** The probe that asks for the default's name, while it is out, and the shard it was sent to. */
+    private defaultShardProbe: { shard: string } | undefined;
 
     /** Direct mutations held behind the probe, resumed in the order they were issued once it answers. */
-    private readonly heldBehindProbe: (() => Promise<void>)[] = [];
+    private readonly heldBehindProbe: { resume: () => Promise<void>; shard: string | undefined }[] = [];
 
     /**
      * `true` when the constructor's hydration microtask has finished loading the
@@ -6600,23 +6600,27 @@ class LunoraClient {
             return sent;
         };
 
-        if (this.defaultShardProbe !== undefined) {
+        const probe = this.defaultShardProbe;
+
+        // While the name is unknown every send waits, since it may be the default. Once it is known, only a send to the probe's own
+        // shard waits: the probe is unpositioned there, so a later write to that shard must not overtake it.
+        if (probe !== undefined && (this.defaultShardKey === undefined || (shardKey ?? this.defaultShardKey) === probe.shard)) {
             // Re-entered when released, so a send that finds the name still unknown asks for it rather than going out unordered.
-            return this.holdBehindProbe(() => this.sendAfterDefaultShardProbe(shardKey, issued, send));
+            return this.holdBehindProbe(() => this.sendAfterDefaultShardProbe(shardKey, issued, send), shardKey);
         }
 
         if (shardKey === undefined || this.defaultShardKey !== undefined) {
             return dispatch(() => undefined);
         }
 
-        const probe = {};
+        const askedProbe = { shard: shardKey };
         const answerProbe = (): void => {
-            if (this.defaultShardProbe === probe) {
+            if (this.defaultShardProbe === askedProbe) {
                 this.settleDefaultShardProbe();
             }
         };
 
-        this.defaultShardProbe = probe;
+        this.defaultShardProbe = askedProbe;
 
         // The probe is an unpositioned write, so it waits for the omitted-shard writes already sent: it must not overtake them.
         return this.omittedSendsSettled()
@@ -6646,25 +6650,49 @@ class LunoraClient {
      * Holds a send until the probe for the default's name settles, and then resumes it. A resumed send runs synchronously, in
      * the order the sends were held, so none can be issued between them.
      */
-    private holdBehindProbe<T>(resume: () => Promise<T>): Promise<T> {
+    private holdBehindProbe<T>(resume: () => Promise<T>, shard: string | undefined): Promise<T> {
         return new Promise<T>((resolve, reject) => {
-            this.heldBehindProbe.push(async () => {
-                // A refusal thrown on resume rejects this send, rather than escaping the loop that resumes the others.
-                try {
-                    resolve(await resume());
-                } catch (error: unknown) {
-                    reject(error instanceof Error ? error : new Error(String(error)));
-                }
+            this.heldBehindProbe.push({
+                resume: async () => {
+                    // A refusal thrown on resume rejects this send, rather than escaping the loop that resumes the others.
+                    try {
+                        resolve(await resume());
+                    } catch (error: unknown) {
+                        reject(error instanceof Error ? error : new Error(String(error)));
+                    }
+                },
+                shard,
             });
         });
+    }
+
+    /**
+     * Resumes the held sends that no longer wait on the probe now that the name is known: every one except those to the probe's
+     * own shard, which keep their place behind it until it answers. The rest stay in the order they were held.
+     */
+    private releaseHeldOffProbeShard(): void {
+        const probe = this.defaultShardProbe;
+
+        if (probe === undefined) {
+            return;
+        }
+
+        const keep = this.heldBehindProbe.filter((entry) => (entry.shard ?? this.defaultShardKey) === probe.shard);
+        const release = this.heldBehindProbe.filter((entry) => !keep.includes(entry));
+
+        this.heldBehindProbe.splice(0, this.heldBehindProbe.length, ...keep);
+
+        for (const entry of release) {
+            entry.resume().catch(() => undefined);
+        }
     }
 
     /** Ends the probe and resumes the sends held behind it, in the order they were held. */
     private settleDefaultShardProbe(): void {
         this.defaultShardProbe = undefined;
 
-        for (const resume of this.heldBehindProbe.splice(0)) {
-            resume().catch(() => undefined);
+        for (const entry of this.heldBehindProbe.splice(0)) {
+            entry.resume().catch(() => undefined);
         }
     }
 
@@ -10821,10 +10849,8 @@ class LunoraClient {
 
         this.defaultShardKey = canonical;
 
-        // The name is known, so the sends held for it go out now, rather than when the probe that asked for it answers.
-        if (this.defaultShardProbe !== undefined) {
-            this.settleDefaultShardProbe();
-        }
+        // The name is known, so the sends held for other shards go out now, rather than when the probe that asked for it answers.
+        this.releaseHeldOffProbeShard();
 
         const pending = this.shardCursors.get("");
 

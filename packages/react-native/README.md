@@ -144,7 +144,7 @@ function Root() {
         void (async () => {
             const token = await expoBearerToken(authClient);
             if (cancelled) return;
-            client.setAuthToken(token, userId); // HTTP + native WS upgrade `Authorization: Bearer …`
+            client.setAuthToken(token, session?.user.id ?? null); // HTTP + native WS upgrade `Authorization: Bearer …`
         })();
 
         return () => {
