@@ -393,6 +393,32 @@ describe("recordRemoteWrites", () => {
         ]);
     });
 
+    it("refuses a patchMany that names a dropped row twice, as the drop cannot say which entry it was", async () => {
+        expect.assertions(3);
+
+        const capture: { dropped: { id: string; table: string }[]; refused?: Error; writes: RemoteWrite[] } = { dropped: [], writes: [] };
+        const { writer } = fakeWriter({
+            // The status patch is stale; the increment never is, so it applies on the mirror.
+            patchMany: async (table: string, patches: { id: string; patch: Record<string, unknown> }[]) => {
+                for (const entry of patches) {
+                    if ("status" in entry.patch) {
+                        capture.dropped.push({ id: entry.id, table });
+                    }
+                }
+            },
+        });
+        const database = recordRemoteWrites(writer, { ...hooks([]), capture: () => capture });
+
+        await expect(
+            database.patchMany?.("posts", [
+                { id: "x", patch: { status: "done" } },
+                { id: "x", patch: { count: { increment: 1 } } },
+            ]),
+        ).rejects.toThrow(/patched row "x" more than once/u);
+        expect(capture.refused?.message).toMatch(/patchMany on "posts"/u);
+        expect(capture.writes).toStrictEqual([]);
+    });
+
     it("leaves out a restore whose marker patch .dropStalePatches() dropped on the mirror", async () => {
         expect.assertions(1);
 

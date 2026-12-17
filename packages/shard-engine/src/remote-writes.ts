@@ -515,6 +515,21 @@ const withStoredDocuments = async (
     );
 };
 
+/** A row a `patchMany` names in more than one entry whose patch was dropped: the drop cannot say which entry it was. */
+const repeatedDroppedId = (args: unknown[], dropped: ReadonlySet<string>): string | undefined => {
+    const seen = new Set<string>();
+
+    for (const { id } of args[1] as ReadonlyArray<{ id: string }>) {
+        if (seen.has(id) && dropped.has(id)) {
+            return id;
+        }
+
+        seen.add(id);
+    }
+
+    return undefined;
+};
+
 /** The row ids a by-id write targets. */
 const TARGETED_IDS: Readonly<Record<string, (args: unknown[]) => ReadonlyArray<unknown>>> = {
     delete: (args) => [args[1]],
@@ -624,6 +639,16 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
                         .filter((entry) => entry.table === table)
                         .map((entry) => entry.id),
                 );
+                const ambiguous = property === "patchMany" ? repeatedDroppedId(args, dropped) : undefined;
+
+                if (ambiguous !== undefined) {
+                    capture.refused ??= hooks.refuse(
+                        `a ctx.db patchMany on "${table}" patched row "${ambiguous}" more than once and .dropStalePatches() dropped one of those patches: a drop names the row, not the entry, so the set cannot say which of them to ship`,
+                    );
+
+                    throw capture.refused;
+                }
+
                 // The rows as stored, read past any RLS or mask wrapper: they are the mirror's own, just written.
                 const reader = ((Reflect.get(target, RLS_UNWRAP_SYMBOL) as object | undefined) ?? target) as Partial<Pick<DatabaseWriterLike, "get">>;
                 const recorded = RECORDERS[property]?.(table, args, result, dropped) ?? [];
