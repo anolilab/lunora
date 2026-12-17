@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.474](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.473...@lunora/codegen@1.0.0-alpha.474) (2026-12-17)
+
+- fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)
+
 ## @lunora/codegen [1.0.0-alpha.473](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.472...@lunora/codegen@1.0.0-alpha.473) (2026-12-17)
 
 - feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
