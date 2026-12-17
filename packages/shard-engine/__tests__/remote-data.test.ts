@@ -443,7 +443,7 @@ describe("remote-data follower", () => {
 
         try {
             const transport = createRemoteDataTransport(
-                { environment: "staging", key: "k", proxyUrl: PROXY },
+                { environment: "staging", key: "k", proxyUrl: PROXY, retries: 3, writes: false },
                 "tenant-7",
                 async (_url, init) =>
                     new Promise<Response>((_resolve, reject) => {
@@ -524,6 +524,34 @@ describe("remote-data write commits", () => {
         );
 
         await expect(transport.commit(set)).resolves.toStrictEqual({ committed: 9, replayed: { result: { id: "p0", n: 2n } } });
+    });
+
+    it("gives up on a commit the proxy never answers", async () => {
+        expect.assertions(1);
+
+        vi.useFakeTimers();
+
+        try {
+            const transport = createRemoteDataTransport(
+                config,
+                "tenant-7",
+                async (_url, init) =>
+                    new Promise<Response>((_resolve, reject) => {
+                        init?.signal?.addEventListener("abort", () => {
+                            reject(new Error("aborted"));
+                        });
+                    }),
+            );
+            const committed = transport.commit(set);
+
+            await vi.advanceTimersByTimeAsync(30_000);
+
+            await expect(committed).resolves.toStrictEqual({
+                error: expect.objectContaining({ message: "the lunora dev proxy for staging could not be reached: no answer within 30s" }),
+            });
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("reads a conflict and the cursor to pull to from the error data", async () => {

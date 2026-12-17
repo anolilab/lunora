@@ -5326,7 +5326,8 @@ abstract class ShardDO {
 
     /**
      * The schema-aware writer admin ops write through; `auth` stamps `.serverDefault()` columns as that caller. It
-     * keeps Vectorize in sync like a mutation's writer unless `vectorSync: false` (a changelog replay).
+     * keeps Vectorize in sync like a mutation's writer unless `vectorSync: false` (a changelog replay), and fires no
+     * app triggers under `replay` (a follower copying rows its source's triggers already wrote).
      */
     // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass overrides this and uses `this` to build a schema-aware writer
     protected adminWriter(
@@ -8142,8 +8143,14 @@ abstract class ShardDO {
         scope: SensitiveScope = NO_SENSITIVE_SCOPE,
     ): T {
         const deps = this.databaseTelemetryDeps("db", functionPath, anchor, sink, scope);
+        const instrumented = deps === undefined ? database : instrumentDatabase(database, deps);
 
-        return deps === undefined ? database : instrumentDatabase(database, deps);
+        // An action writes through `ctx.db` with no transaction, past the `runInTransaction` refusal. The follower's
+        // replay writes through its own writer, never one built here, so it is unaffected. A mirror started with
+        // `--allow-remote-writes` lets a mutation's writes through to `handlerDb`'s capture, which refuses the rest.
+        return this.remoteData === undefined || this.remoteData.writes
+            ? instrumented
+            : refuseMirrorWrites(instrumented, this.remoteData.environment, functionPath);
     }
 
     /**

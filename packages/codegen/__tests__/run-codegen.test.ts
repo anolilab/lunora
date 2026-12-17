@@ -4763,7 +4763,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(adminWriter).toContain("...(onWrite === undefined ? {} : { onWrite: (event) => this.deferAfterCommit(() => onWrite(event)) }),");
             // A follower replaying its owner's changelog leaves the owner's index alone, and an import is left to
             // `backfillVectors`: the changelog replay and the import are the two writers built without the sync.
-            expect(output.split("const writer = this.adminWriter(undefined, undefined, { vectorSync: false });")).toHaveLength(3);
+            expect(output.split("const writer = this.adminWriter(undefined, undefined, { replay: args.replay === true, vectorSync: false });")).toHaveLength(3);
             // Without a vector index the writer has neither.
             expect(emitShard({ schema: { tables: [], vectorIndexes: [] } })).not.toContain("vectorSync: false");
         });
