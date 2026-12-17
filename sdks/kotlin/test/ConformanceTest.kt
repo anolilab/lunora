@@ -343,7 +343,7 @@ private fun connectFrameFirstAndCarriesSessionToken() {
     covers("connect_frame_first_and_carries_session_token")
 
     val golden = fixture("ws-frames.json")["clientFrames"] as Map<*, *>
-    val client = Client("https://app.example", null, authToken = "rpc-bearer")
+    val client = Client("https://app.example", null, authToken = "rpc-bearer", identity = "user-a")
 
     client.clientId = "client-test"
     client.wsToken = { "session-token" }
@@ -372,7 +372,7 @@ private fun connectFrameFirstAndCarriesSessionToken() {
 
     // The RPC bearer is a different credential: with no session credential set, connect
     // omits token rather than falling back to it.
-    val bearerOnly = Client("https://app.example", null, authToken = "rpc-bearer")
+    val bearerOnly = Client("https://app.example", null, authToken = "rpc-bearer", identity = "user-a")
     val bearerFrames = mutableListOf<Map<String, Any?>>()
 
     bearerOnly.clientId = "client-test"
@@ -388,7 +388,7 @@ private fun connectFrameFirstAndCarriesSessionToken() {
 private fun wsUrlCarriesOnlyTheAdminTicket() {
     covers("ws_url_carries_only_the_admin_ticket")
 
-    val client = Client("https://app.example", null, authToken = "rpc-bearer")
+    val client = Client("https://app.example", null, authToken = "rpc-bearer", identity = "user-a")
 
     client.wsToken = { "session-token" }
     client.wsTicket = { "ticket-one" }
@@ -2334,25 +2334,16 @@ private fun rpcUnreadableSuccessBodyRaisesSdkError() {
 private fun count(value: Any?): Int = (value as Number).toInt()
 
 /**
- * With no identity set the token's digest is the identity, so a token change is a
- * change of user for the session as it is for the queue. Only a change FROM a
- * token evicts, as only a change from a set identity does.
+ * Under an identity a token change is a refresh, not a change of user: replacing,
+ * clearing or re-setting the token evicts nothing.
  */
-private fun tokenChangeWithoutAnIdentityEvictsPreviousSession() {
+private fun tokenRefreshUnderAnIdentityEvictsNothing() {
     val case = fixture("ws-frames.json")["identityChange"] as Map<*, *>
     val shape = fixture("ws-frames.json")["shape"] as Map<*, *>
-    val transitions = listOf(
-        listOf("token-a", "token-b", null, true),
-        listOf("token-a", null, null, true),
-        listOf("token-a", "token-a", null, false),
-        listOf(null, "token-a", null, false),
-        listOf("token-a", "token-b", "user-a", false),
-    )
 
-    for ((before, after, identity, evictsRaw) in transitions) {
-        val evicts = evictsRaw as Boolean
-        val label = "$before -> $after (identity $identity)"
-        val client = Client("https://app.example", authToken = before as String?, identity = identity as String?)
+    for (after in listOf("token-b", null, "token-a")) {
+        val label = "token-a -> $after (identity user-a)"
+        val client = Client("https://app.example", authToken = "token-a", identity = "user-a")
         val rows = mutableListOf<List<WireValue>>()
 
         client.attachSocket { }
@@ -2361,15 +2352,15 @@ private fun tokenChangeWithoutAnIdentityEvictsPreviousSession() {
         client.handleFrame(Json.write(case["queryFrame"]))
         deliver(client, shape["pokeSequence"])
 
-        client.authToken = after as String?
+        client.authToken = after
 
         val frames = resent(client)
         val query = frames.first { it["id"] == "sub_1" }["query"] as Map<*, *>
         val shapeFrame = frames.first { it["id"] == "shape_1" }
 
-        check(query.containsKey("sinceSeq") != evicts, "$label: query resume cursor kept = ${!evicts}: $query")
-        check(shapeFrame.containsKey("sinceCheckpoint") != evicts, "$label: shape checkpoint kept = ${!evicts}: $shapeFrame")
-        check(rows.last().isEmpty() == evicts, "$label: shape rows emptied = $evicts")
+        check(query.containsKey("sinceSeq"), "$label: query resume cursor kept: $query")
+        check(shapeFrame.containsKey("sinceCheckpoint"), "$label: shape checkpoint kept: $shapeFrame")
+        check(rows.last().isNotEmpty(), "$label: shape rows kept")
     }
 }
 
@@ -2448,7 +2439,7 @@ private fun authTokenRedactedWhenPrinted() {
     covers("auth_token_redacted_when_printed")
 
     val token = "lunora-secret-7f3a9c" // secret-scanner:allow -- test fixture
-    val client = Client("https://app.example", authToken = token)
+    val client = Client("https://app.example", authToken = token, identity = "user-a")
     val options = SubmitOptions("messages:send")
 
     for (rendered in listOf(client.toString(), "$client", String.format("%s", client), options.toString(), client.offlineQueue.toString())) {
@@ -2528,7 +2519,7 @@ fun main() {
     rpcUnreadableSuccessBodyRaisesSdkError()
     subscriptionStreamEndsOnClose()
     identityChangeEvictsPreviousSession()
-    tokenChangeWithoutAnIdentityEvictsPreviousSession()
+    tokenRefreshUnderAnIdentityEvictsNothing()
     authTokenRedactedWhenPrinted()
 
     // The optimistic-layer and offline-queue cases, in their own file so this one

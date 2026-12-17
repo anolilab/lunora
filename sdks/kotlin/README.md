@@ -28,8 +28,8 @@ HTTP and the socket are **injected**, so you keep your own client, timeouts,
 retries and socket library:
 
 ```kotlin
-val client = Client("https://my-app.example.com", post = myPoster, authToken = "…")
-client.identity = currentUserId
+val client = Client("https://my-app.example.com", post = myPoster, identity = currentUserId)
+client.authToken = "…" // a token is refused unless its identity is set first
 client.wsToken = { currentBearer } // the session credential, sent in the first connect frame
 // `clientId` is minted per instance. Pin a stable per-device one only when the
 // offline queue is durable — a replayed write is namespaced server-side under
@@ -246,28 +246,32 @@ settled back at the front of the queue before the exception propagates.
 
 `client.identity` is an opaque, **non-secret** stamp — a user id, not a bearer
 token. It is persisted with every queued write and re-checked before that write
-replays, so a restart cannot push one user's queued writes as another. Left
-`null`, a write is stamped `Identity.Token` with a digest of `client.authToken`
-instead (the reference client's, never the token itself; persisted as
-`{"tokenDigest": …}`), and signed out only when there is no token either — so a
-write queued under one token is never sent with another. Under a different token
-it is rejected `OFFLINE_IDENTITY_CHANGED`; with no token at all it is held,
-unsettled and still persisted, until one is set. A flush sends each write with
-the token its identity was checked against, so a token set mid-flush applies
-from the next flush, never to the rest of the current one. Setting `identity` is
-what lets a token refresh keep the queue. A record persisted by an earlier build
-with a `null` stamp is rejected the same way once a token is held, since `null`
-then said nothing about whose write it was. `identity` may be any string: a
-token stamp is its own type, so no identity, however it is spelled, can match a
-token's writes, nor a token stamp an identity's. Setting a token never flushes
-on its own; call `flushOfflineQueue()` after it, as on a reconnect.
+replays, so a restart cannot push one user's queued writes as another. A write
+made with no identity set is signed out, and replays signed out.
 
-Changing `identity` from one set value to a different one (including `null`)
-evicts the previous session: every query and shape subscription drops its resume
-cursor and epoch, so the next resubscribe is cold, and every shape view is
-emptied and its callback told `[]`. A first sign-in and re-setting the same value
-evict nothing. With `identity` unset, setting a different `authToken` (or
-clearing it) evicts the same way, since the token's digest is then the identity.
+A bearer token names the identity it belongs to, so `authToken` is refused
+unless `identity` is set first: it throws `IllegalStateException` and the token
+is not set. `identity` is not cleared while a token is set; call
+`authToken = null` first, or it throws the same way. The constructor applies the
+same rule to its `authToken` argument. Under a different identity a queued write
+is rejected `OFFLINE_IDENTITY_CHANGED`; with nobody signed in it is held,
+unsettled and still persisted, until someone is. A flush sends each write with
+the token held when the flush starts, so a token set mid-flush applies from the
+next flush, never to the rest of the current one. Setting `identity` is what
+lets a token refresh keep the queue. A record persisted by an earlier build with
+a `null` stamp is rejected under any identity, and one with no stamp replays
+under whichever is current. A stamp this build does not recognise, such as a
+token digest an earlier build wrote, matches no identity: it is held while
+nobody is signed in, rejected under any identity, and written back as stored.
+`identity` may be any string. Setting a token never flushes on its own; call
+`flushOfflineQueue()` after it, as on a reconnect.
+
+Changing `identity` from one set value to a different one (including `null`,
+once no token is set) evicts the previous session: every query and shape
+subscription drops its resume cursor and epoch, so the next resubscribe is cold,
+and every shape view is emptied and its callback told `[]`. A first sign-in and
+re-setting the same value evict nothing. Setting or clearing `authToken` evicts
+nothing: under an identity a token is a refresh, not a change of user.
 
 `synchronized` is reentrant, so a consumer callback invoked under the client's
 monitor would not deadlock — it would instead run inside the critical section

@@ -1002,7 +1002,7 @@ private fun offlineQueueIdentityGateRejectsReplay() {
         val current = (spec["current"] as String?)?.let { Identity.Of(it) } ?: Identity.SignedOut
 
         check(
-            (replayIdentityVerdict(stamped, current, null) == Verdict.MATCH) == spec["replays"] as Boolean,
+            (replayIdentityVerdict(stamped, current) == Verdict.MATCH) == spec["replays"] as Boolean,
             "identity gate: ${spec["name"]}",
         )
     }
@@ -1745,8 +1745,8 @@ private fun offlineWriteHeldForCredentialReplaysAfterTokenRefresh() {
         }
     }
 
-    flush.client.authToken = staleToken
     flush.client.identity = identity
+    flush.client.authToken = staleToken
 
     for (id in ids(case["queued"])) {
         val item = QueuedMutation(id!!, "messages:send", WireValue.Obj(emptyList()))
@@ -1803,27 +1803,45 @@ private class TokenQueued(token: String?, identity: String? = null) {
 }
 
 /**
- * With no identity set, a write belongs to the token it was queued under: an
- * account switch rejects it rather than sending user A's write with user B's
- * bearer (a null stamp used to match a null identity), and the same token
- * replays it.
+ * A token names the user it belongs to: set with no identity it is refused, leaving
+ * the client unchanged; and an identity is not cleared while a token is set.
  */
-private fun offlineUnsetIdentityStampsTokenDigest() {
-    covers("offline_unset_identity_stamps_token_digest")
+private fun offlineTokenWithoutIdentityIsRefused() {
+    covers("offline_token_without_identity_is_refused")
 
-    val tokenIdentity = scenario("offlineQueue", "tokenIdentity")
+    val refusedToken = scenario("offlineQueue", "tokenWithoutSubject")["refusedToken"] as String
+    val refusal = runCatching { Client("https://app.example", authToken = refusedToken) }.exceptionOrNull()
 
-    for (raw in tokenIdentity["digests"] as List<*>) {
-        val spec = raw as Map<*, *>
+    check(refusal is IllegalStateException, "a token passed with no identity is refused: $refusal")
 
-        check(tokenDigest(spec["token"] as String) == spec["digest"], "digest of a ${(spec["token"] as String).length}-unit token")
-    }
+    val client = Client("https://app.example")
+    val setRefusal = runCatching { client.authToken = refusedToken }.exceptionOrNull()
 
-    val switch = tokenIdentity["accountSwitch"] as Map<*, *>
+    check(setRefusal is IllegalStateException, "a token set with no identity is refused: $setRefusal")
+    check(client.authToken == null, "and the refused token is not set")
+
+    client.identity = "user-a"
+    client.authToken = refusedToken
+
+    val clearRefusal = runCatching { client.identity = null }.exceptionOrNull()
+
+    check(clearRefusal is IllegalStateException, "an identity is not cleared while a token is set: $clearRefusal")
+    check(client.identity == "user-a" && client.authToken == refusedToken, "and both are unchanged")
+}
+
+/**
+ * A write belongs to the identity it was queued under. An account switch rejects it
+ * rather than sending user A's write with user B's bearer, and the same identity
+ * with its token replays it.
+ */
+private fun offlineAccountSwitchRejectsPreviousUsersWrite() {
+    val switch = scenario("offlineQueue", "tokenWithoutSubject")["accountSwitch"] as Map<*, *>
     val queuedUnder = switch["queuedUnder"] as String
-    val switched = TokenQueued(queuedUnder)
+    val queuedToken = switch["queuedToken"] as String
+    val switched = TokenQueued(queuedToken, queuedUnder)
 
-    switched.client.authToken = switch["flushedUnder"] as String
+    switched.client.identity = switch["flushedUnder"] as String
+    switched.client.authToken = switch["flushedToken"] as String
 
     val report = switched.client.flushOfflineQueue()
 
@@ -1831,28 +1849,33 @@ private fun offlineUnsetIdentityStampsTokenDigest() {
     check(report.rejected.size == 1 && switched.client.offlineQueue.items().isEmpty(), "the write is rejected, not held")
     check(settledCodes(switched.settled) == listOf(scenario("offlineQueue", "identityGate")["code"]), "with the identity-changed code")
 
-    val same = TokenQueued(queuedUnder)
+    val same = TokenQueued(queuedToken, queuedUnder)
     val replayed = same.client.flushOfflineQueue()
 
-    check(same.authorizations == listOf("Bearer $queuedUnder"), "the same token replays it: ${same.authorizations}")
+    check(same.authorizations == listOf("Bearer $queuedToken"), "the same identity and token replay it: ${same.authorizations}")
     check(replayed.committed.size == 1, "and it commits")
 }
 
-/** Nobody signed in, so whose write it is cannot be told: held, then replayed once the token is back. */
-private fun tokenStampedWriteIsHeldWhileNoTokenIsSet() {
-    val queued = TokenQueued("token-a")
+/**
+ * Nobody signed in, so whose write it is cannot be told: held while the identity is
+ * cleared, then replayed once it and its token are set again.
+ */
+private fun writeIsHeldWhileSignedOut() {
+    val queued = TokenQueued("token-a", "user-a")
 
     queued.client.authToken = null
+    queued.client.identity = null
 
     val report = queued.client.flushOfflineQueue()
 
     check(queued.authorizations.isEmpty() && queued.settled.isEmpty() && report.rejected.isEmpty(), "held: nothing sent, nothing settled")
     check(queued.client.offlineQueue.items().size == 1 && queued.store.removed.isEmpty(), "still queued and persisted")
 
+    queued.client.identity = "user-a"
     queued.client.authToken = "token-a"
     queued.client.flushOfflineQueue()
 
-    check(queued.authorizations == listOf("Bearer token-a"), "replayed once the token is back: ${queued.authorizations}")
+    check(queued.authorizations == listOf("Bearer token-a"), "replayed once the identity is back: ${queued.authorizations}")
 }
 
 /**
@@ -1864,9 +1887,11 @@ private fun heldWriteKeepsItsPlaceBesideARequeuedOne() {
 
     client.offlineQueue = OfflineQueue(queueBeforeFirstConnect = true)
     client.submit(SubmitOptions("messages:signedOut"))
+    client.identity = "user-a"
     client.authToken = "token-a"
     client.submit(SubmitOptions("messages:tokenA"))
     client.authToken = null
+    client.identity = null
 
     client.flushOfflineQueue()
 
@@ -1883,45 +1908,35 @@ private fun signedOutWriteReplaysWithNoToken() {
     check(queued.authorizations == listOf<String?>(null) && report.committed.size == 1, "replayed with no bearer: ${queued.authorizations}")
 }
 
-/** An identity spelled like a token's digest never matches that token's writes, in either direction. */
-private fun identitySpelledLikeADigestNeverMatchesATokenStamp() {
-    val digest = "7:lbbjyc:1ujs3qs" // tokenIdentity's digest of "token-a"
-    val tokenWrite = TokenQueued("token-a")
+/**
+ * A stamp this build does not know, such as a token digest an earlier build wrote,
+ * equals no identity: it is held while nobody is signed in, rejected under anyone
+ * else, and written back exactly as it was stored.
+ */
+private fun unrecognisedStampMatchesNoIdentity() {
+    val stored = mapOf("tokenDigest" to "7:lbbjyc:1ujs3qs")
+    val record = mapOf("args" to emptyMap<String, Any?>(), "functionPath" to "messages:send", "id" to "m1", "identity" to stored)
+    val restored = QueuedMutation.fromRecord(record)
 
-    tokenWrite.client.authToken = null
-    tokenWrite.client.identity = digest
-    tokenWrite.client.flushOfflineQueue()
+    check(restored.identity == Identity.Unrecognised(stored), "restores as an unrecognised stamp: ${restored.identity}")
+    check(restored.record(null)["identity"] == stored, "written back unchanged")
+    check(replayIdentityVerdict(restored.identity, Identity.SignedOut) == Verdict.UNKNOWN, "held while nobody is signed in")
+    check(replayIdentityVerdict(restored.identity, Identity.Of("user-a")) == Verdict.MISMATCH, "rejected under any identity")
 
-    check(tokenWrite.authorizations.isEmpty(), "a token write is not sent under an identity spelled like its digest")
+    val flush = Flush { _, _, body -> HttpResponse(200, echoBatchSlots(body)) }
 
-    val identityWrite = TokenQueued(null, identity = digest)
+    flush.store.records.add(record)
+    flush.client.identity = "user-a"
+    flush.client.hydrateOfflineQueue()
 
-    identityWrite.client.identity = null
-    identityWrite.client.authToken = "token-a"
-    identityWrite.client.flushOfflineQueue()
+    val report = flush.client.flushOfflineQueue()
 
-    check(identityWrite.authorizations.isEmpty(), "an identity write is not sent under the token its spelling digests")
+    check(report.rejected == listOf("m1") && report.committed.isEmpty(), "a restored unrecognised stamp is rejected under user-a")
+    check(flush.store.removed == listOf("m1"), "and its durable record is settled")
 }
 
-/** The typed stamp survives the durable record's JSON round trip. */
-private fun tokenStampSurvivesPersistence() {
-    val queued = TokenQueued("token-a")
-    val record = queued.store.records.single()
-
-    check(record["identity"] == mapOf("tokenDigest" to "7:lbbjyc:1ujs3qs"), "persisted as a typed stamp: ${record["identity"]}")
-
-    val restored =
-        Flush { _, headers, body -> HttpResponse(200, echoBatchSlots(body)).also { check(headers["authorization"] == "Bearer token-a", "sent with token-a") } }
-
-    restored.client.authToken = "token-a"
-    restored.store.records.add(record)
-    restored.client.hydrateOfflineQueue()
-
-    check(restored.client.flushOfflineQueue().committed.size == 1, "a restored token-stamped write replays under that token")
-}
-
-/** A record an earlier build stamped null is not sent under a token; an unstamped one still replays. */
-private fun legacyStampsAgainstAHeldToken() {
+/** A record an earlier build stamped signed out is not sent under an identity; an unstamped one still replays. */
+private fun legacyStampsAgainstAnIdentity() {
     val legacyNull = Flush { _, _, body -> HttpResponse(200, echoBatchSlots(body)) }
     val posts = AtomicInteger()
     val legacyAbsent = Flush { _, _, body ->
@@ -1929,12 +1944,12 @@ private fun legacyStampsAgainstAHeldToken() {
         HttpResponse(200, echoBatchSlots(body))
     }
 
-    legacyNull.client.authToken = "token-b"
+    legacyNull.client.identity = "user-b"
     legacyNull.store.records.add(mapOf("args" to emptyMap<String, Any?>(), "functionPath" to "messages:send", "id" to "m1", "identity" to null))
     legacyNull.client.hydrateOfflineQueue()
-    check(legacyNull.client.flushOfflineQueue().rejected == listOf("m1"), "a null stamp under a held token is a mismatch")
+    check(legacyNull.client.flushOfflineQueue().rejected == listOf("m1"), "a signed-out stamp under an identity is a mismatch")
 
-    legacyAbsent.client.authToken = "token-b"
+    legacyAbsent.client.identity = "user-b"
     legacyAbsent.store.records.add(mapOf("args" to emptyMap<String, Any?>(), "functionPath" to "messages:send", "id" to "m2"))
     legacyAbsent.client.hydrateOfflineQueue()
     check(legacyAbsent.client.flushOfflineQueue().committed == listOf("m2") && posts.get() == 1, "an unstamped record replays")
@@ -1960,7 +1975,7 @@ private fun tokenSwappedMidFlushDoesNotCarryTheRestOfThePass() {
         }
     }
 
-    client = Client("https://app.example", poster, authToken = "token-a")
+    client = Client("https://app.example", poster, authToken = "token-a", identity = "user-a")
     client.offlineQueue = OfflineQueue(MAX_BATCH_ENTRIES + 4, queueBeforeFirstConnect = true)
 
     repeat(MAX_BATCH_ENTRIES + 4) { client.submit(SubmitOptions("messages:send")) }
@@ -1971,30 +1986,21 @@ private fun tokenSwappedMidFlushDoesNotCarryTheRestOfThePass() {
     check(sent.size >= 3 && sent.all { it == "Bearer token-a" }, "every request of the pass carries token-a: $sent")
 }
 
-/** Kotlin strings are UTF-16, so a lone surrogate is a real token and is digested by code unit. */
-private fun tokenDigestWalksLoneSurrogates() {
-    check(tokenDigest("\uD800") == "1:190qvz:4zol", "a lone high surrogate")
-    check(tokenDigest("a\uDC00b") == "3:2wutaq:38auaw", "a lone low surrogate")
-}
-
-/** The three verdicts, a token stamp only ever matching a token stamp. */
+/** The three verdicts: the same identity, or no stamp, matches; nobody signed in holds; anyone else is a mismatch. */
 private fun replayIdentityVerdicts() {
-    val a = Identity.Token(tokenDigest("token-a"))
     val cases = listOf(
-        Triple(Identity.Of("user-a"), Identity.Of("user-a"), null) to Verdict.MATCH,
-        Triple(Identity.Of("user-a"), Identity.Of("user-b"), null) to Verdict.MISMATCH,
-        Triple(Identity.Of("user-a"), Identity.SignedOut, null) to Verdict.UNKNOWN,
-        Triple(Identity.SignedOut, Identity.SignedOut, null) to Verdict.MATCH,
-        Triple(Identity.SignedOut, Identity.Of("user-a"), null) to Verdict.MISMATCH,
-        Triple(Identity.SignedOut, Identity.Token(tokenDigest("token-b")), "token-b") to Verdict.MISMATCH,
-        Triple(Identity.Absent, Identity.Of("user-a"), null) to Verdict.MATCH,
-        Triple(a, Identity.Of("user-a"), "token-a") to Verdict.MATCH,
-        Triple(a, Identity.Of(a.digest), null) to Verdict.MISMATCH,
-        Triple(Identity.Of(a.digest), a, "token-a") to Verdict.MISMATCH,
+        Pair(Identity.Of("user-a"), Identity.Of("user-a")) to Verdict.MATCH,
+        Pair(Identity.Of("user-a"), Identity.Of("user-b")) to Verdict.MISMATCH,
+        Pair(Identity.Of("user-a"), Identity.SignedOut) to Verdict.UNKNOWN,
+        Pair(Identity.SignedOut, Identity.SignedOut) to Verdict.MATCH,
+        Pair(Identity.SignedOut, Identity.Of("user-a")) to Verdict.MISMATCH,
+        Pair(Identity.Absent, Identity.Of("user-a")) to Verdict.MATCH,
+        Pair(Identity.Unrecognised(mapOf("tokenDigest" to "7:lbbjyc:1ujs3qs")), Identity.SignedOut) to Verdict.UNKNOWN,
+        Pair(Identity.Unrecognised(mapOf("tokenDigest" to "7:lbbjyc:1ujs3qs")), Identity.Of("user-a")) to Verdict.MISMATCH,
     )
 
     for ((input, verdict) in cases) {
-        check(replayIdentityVerdict(input.first, input.second, input.third) == verdict, "verdict for $input")
+        check(replayIdentityVerdict(input.first, input.second) == verdict, "verdict for $input")
     }
 }
 
@@ -2030,14 +2036,13 @@ internal fun runOptimisticOfflineCases() {
     offlineFlushClassifiesSingleAndBatchAlike()
     offlineFlushBatchSplitsOnEnvelopelessPayloadTooLarge()
     offlineWriteHeldForCredentialReplaysAfterTokenRefresh()
-    offlineUnsetIdentityStampsTokenDigest()
-    tokenStampedWriteIsHeldWhileNoTokenIsSet()
+    offlineTokenWithoutIdentityIsRefused()
+    offlineAccountSwitchRejectsPreviousUsersWrite()
+    writeIsHeldWhileSignedOut()
     heldWriteKeepsItsPlaceBesideARequeuedOne()
     signedOutWriteReplaysWithNoToken()
-    identitySpelledLikeADigestNeverMatchesATokenStamp()
-    tokenStampSurvivesPersistence()
-    legacyStampsAgainstAHeldToken()
+    unrecognisedStampMatchesNoIdentity()
+    legacyStampsAgainstAnIdentity()
     tokenSwappedMidFlushDoesNotCarryTheRestOfThePass()
-    tokenDigestWalksLoneSurrogates()
     replayIdentityVerdicts()
 }
