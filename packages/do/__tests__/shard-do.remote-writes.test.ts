@@ -109,6 +109,8 @@ class MirrorShard extends ShardDO {
     public afterTrigger = false;
     /** The writes the local run made against the mirror's own writer, which the rollback discards. */
     public readonly localWrites: unknown[][] = [];
+    /** The mirror's own changelog cursor, which a keyed mutation's reply names as its `commitCursor`. */
+    public cdcCursor: number | undefined;
     /** An `after` trigger on `messages` that throws once the row is stored. */
     public afterTriggerThrows = false;
 
@@ -347,6 +349,10 @@ class MirrorShard extends ShardDO {
 
     protected override isSystemDispatch(): boolean {
         return this.system;
+    }
+
+    protected override currentCdcCursor(): number | undefined {
+        return this.cdcCursor ?? super.currentCdcCursor();
     }
 
     // eslint-disable-next-line class-methods-use-this -- stands in for the generated schema's `.memory()` tables
@@ -1214,6 +1220,28 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         const read = await shard.fetch(rpc("messages:list"));
 
         await expect(read.json()).resolves.toStrictEqual({ result: ["a", "n1"] });
+    });
+
+    it("answers a keyed commit without a cursor while the mirror has not pulled it", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+        const send = async (id: string): Promise<Response> => shard.fetch(new Request(rpc("messages:send"), { headers: { "x-lunora-mutation-id": id } }));
+
+        shard.cdcCursor = 5;
+
+        const pulled = await send("m-1");
+
+        await expect(pulled.json()).resolves.toStrictEqual({ commitCursor: 5, result: "n1" });
+
+        onCommit = () => {
+            pullsFail = true;
+        };
+
+        // The mirror's cursor predates the commit: naming it would let a client drop the optimistic layer too soon.
+        const missed = await send("m-2");
+
+        await expect(missed.json()).resolves.toStrictEqual({ result: "n2" });
     });
 
     it("still refuses a read after a restart when the pull after a commit failed", async () => {

@@ -6250,7 +6250,14 @@ abstract class ShardDO {
      * and CDC-off shards.
      */
     protected mutationCommitCursor(): number | undefined {
-        return this.currentRequestMutationId === undefined ? undefined : this.currentCdcCursor();
+        // A `--remote-data` mirror that has not pulled a commit of this session holds no cursor of its own that proves
+        // the write is there: a client already at its cursor would drop the optimistic layer and refold without it.
+        // With none, the client keeps the optimistic value until a frame supersedes it.
+        if (this.currentRequestMutationId === undefined || this.remoteDataCommitFloor !== undefined) {
+            return undefined;
+        }
+
+        return this.currentCdcCursor();
     }
 
     /**
