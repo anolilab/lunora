@@ -259,6 +259,34 @@ describe("recordRemoteWrites", () => {
         ]);
     });
 
+    it("ships a trusted-id insert as stored before its after-triggers ran, which the deployed replay runs again", async () => {
+        expect.assertions(1);
+
+        const writes: RemoteWrite[] = [];
+        const inserted = new Map<string, Map<string, Record<string, unknown>>>();
+        const { writer } = fakeWriter({
+            // An `after` trigger bumped the stored row once the shard's broadcast had noted its first image.
+            get: async () => {
+                return { _creationTime: 100, _id: "k57abc", n: 42, views: 1 };
+            },
+            insert: async () => {
+                inserted.set("posts", new Map([["k57abc", { _commitSeq: 9, _creationTime: 100, _id: "k57abc", n: 42 }]]));
+
+                return "k57abc";
+            },
+        });
+        const database = recordRemoteWrites(writer, {
+            ...hooks(writes),
+            capture: () => {
+                return { dropped: [], inserted, writes };
+            },
+        });
+
+        await database.insert("posts", { n: "42" });
+
+        expect(writes).toStrictEqual([{ doc: { _creationTime: 100, _id: "k57abc", n: 42 }, id: "k57abc", op: "insert", table: "posts" }]);
+    });
+
     it("records each logical write with the id the mirror minted, and expands the bulk calls", async () => {
         expect.assertions(2);
 

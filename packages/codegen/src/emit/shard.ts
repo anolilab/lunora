@@ -608,9 +608,12 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
                         this.recordChangedTable(delta.table, delta.indexKeys);
                     }`
         : "                    this.recordChangedTable(delta.table, delta.indexKeys);";
+    // `recordRemoteWriteDelta` sees each insert before its `after` triggers run, a trigger's own included: a
+    // `--allow-remote-writes` capture ships that image, and refuses a by-id write to a row a trigger inserted.
     const databaseOptions = `{
                 ...this.ctxDbTuning(),${authField}
                 broadcast: (delta) => {
+                    this.recordRemoteWriteDelta(delta);
 ${broadcastBody}
                 },
                 // Read at call time, not captured: the baseline belongs to the

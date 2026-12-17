@@ -1458,6 +1458,7 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                     },
                 },
                 broadcast: (delta) => {
+                    this.recordRemoteWriteDelta(delta);
                     if (writeBookmark !== undefined && (schema as unknown as SchemaLike).tables[delta.table]?.shardMode?.kind === "global") {
                         this.recordGlobalWrite(delta.table, writeBookmark, globalWriteSession);
                     } else {

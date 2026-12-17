@@ -99,6 +99,8 @@ class MirrorShard extends ShardDO {
     public retries = 0;
     public readonly rows = new Map<string, Record<string, unknown>>();
     public system = false;
+    /** An `after` trigger on `messages` that changes the stored row once the generated broadcast reported it. */
+    public afterTrigger = false;
     /** The writes the local run made against the mirror's own writer, which the rollback discards. */
     public readonly localWrites: unknown[][] = [];
 
@@ -110,18 +112,30 @@ class MirrorShard extends ShardDO {
     /** The caller an action's `ctx.runMutation` resolved when its ctx was built, for `messages:composed`. */
     public composedCaller: TransactionCaller | undefined;
 
+    /** The rows `afterTrigger` left, as the mirror's `get` reads them back. */
+    private readonly stored = new Map<string, Record<string, unknown>>();
+
     public override async handleRpc(functionPath: string): Promise<unknown> {
         const databaseFor = (kind: string) =>
             this.handlerDb(
                 this.instrumentDb(
                     {
-                        get: async () => null,
+                        get: async (_table: string, id: string) => this.stored.get(id) ?? null,
                         insert: async (table: string, document: Record<string, unknown>) => {
                             this.localWrites.push([table, document]);
                             // A real local write, so the rollback has something to discard.
                             (this.sql as { exec: (query: string) => unknown }).exec("INSERT INTO local_scratch (v) VALUES (1)");
 
-                            return `n${String(this.handlerRuns)}`;
+                            const id = `n${String(this.handlerRuns)}`;
+
+                            if (this.afterTrigger) {
+                                const row = { _creationTime: 1, _id: id, ...document };
+
+                                this.recordRemoteWriteDelta({ key: id, op: "insert", row, table });
+                                this.stored.set(id, { ...row, views: 1 });
+                            }
+
+                            return id;
                         },
                         // The first chunk lands on the mirror, then the second throws, as `insertManyUnsafe` can.
                         insertManyUnsafe: async (table: string, documents: Record<string, unknown>[]) => {
@@ -454,6 +468,17 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
                 op: "remoteDevWrite",
             }),
         );
+    });
+
+    it("ships an insert as stored before its after-triggers ran, which the deployed writer runs again", async () => {
+        expect.assertions(1);
+
+        const shard = mirror();
+
+        shard.afterTrigger = true;
+        await shard.fetch(rpc("messages:send"));
+
+        expect(deployed.replayed.map((entry) => entry.call[2])).toStrictEqual([{ _creationTime: 1, _id: "n1", text: "hi" }]);
     });
 
     it("pulls and runs the mutation again when the deployed shard changed under it", async () => {

@@ -2196,6 +2196,8 @@ interface RemoteWriteCapture {
     dropped: { id: string; table: string }[];
     /** The function whose `ctx.db` made the first write, named in the deployed audit entry. */
     functionPath?: string;
+    /** Every row an insert stored during the run, a trigger's included, as stored before its `after` triggers ran. */
+    inserted: Map<string, Map<string, Record<string, unknown>>>;
     /** Why the set must not commit though the handler returned: a bulk write it caught had partly applied. */
     refused?: Error;
     tables: Set<string>;
@@ -4849,6 +4851,29 @@ abstract class ShardDO {
             message: `dropStalePatches: discarded a stale patch on "${event.table}" row ${event.id} (fields: ${event.fields.join(", ")}) — those fields changed after the caller's baseline`,
             timestamp: Date.now(),
         });
+    }
+
+    /**
+     * Note a row write while a remote-write capture is open. The generated handler ctx calls it from the writer's
+     * `broadcast`, which reports an insert after the row is stored and before its `after` triggers run: that image is
+     * what a trusted replay must store, since the deployed writer runs those triggers again.
+     */
+    protected recordRemoteWriteDelta(delta: MutationDelta): void {
+        const capture = this.remoteWriteCapture;
+
+        if (capture === undefined || delta.op !== "insert" || delta.row === undefined) {
+            return;
+        }
+
+        let rows = capture.inserted.get(delta.table);
+
+        if (rows === undefined) {
+            rows = new Map();
+            capture.inserted.set(delta.table, rows);
+        }
+
+        // Copied: the `after` triggers receive this same object and may change it in place.
+        rows.set(delta.key, structuredClone(delta.row));
     }
 
     /**
@@ -12002,7 +12027,7 @@ abstract class ShardDO {
                     throw remoteDataUnavailableError(link);
                 }
 
-                const capture: RemoteWriteCapture = { dropped: [], tables: new Set<string>(), writes: [] };
+                const capture: RemoteWriteCapture = { dropped: [], inserted: new Map(), tables: new Set<string>(), writes: [] };
 
                 this.remoteWriteCapture = capture;
 

@@ -2705,6 +2705,7 @@ interface RemoteWriteCaptureLike {
         id: string;
         table: string;
     }[];
+    inserted?: ReadonlyMap<string, ReadonlyMap<string, Record<string, unknown>>>;
     refused?: Error;
     writes: RemoteWrite[];
 }

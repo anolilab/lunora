@@ -328,6 +328,13 @@ const replayRemoteWrites = async (writer: DatabaseWriterLike, writes: ReadonlyAr
 interface RemoteWriteCaptureLike {
     /** Filled by the shard's stale-patch hook: a dropped patch changed nothing on the mirror, so it must not ship. */
     dropped: { id: string; table: string }[];
+
+    /**
+     * Every row an insert stored while the capture ran, by table and id, a trigger's insert included, as stored
+     * before any `after` trigger changed it. Filled by the shard's broadcast hook, which the writer calls between
+     * the row write and the `after` triggers.
+     */
+    inserted?: ReadonlyMap<string, ReadonlyMap<string, Record<string, unknown>>>;
     /** Set when a bulk call failed part-way: the shard must refuse to commit the set even if the handler caught it. */
     refused?: Error;
     writes: RemoteWrite[];
@@ -481,15 +488,16 @@ const DEPLOYED_STAMPED_FIELDS: ReadonlySet<string> = new Set(["_commitSeq"]);
  * Swap the documents a trusted replay (`allowExplicitId`) would store verbatim for the rows the mirror stored. That
  * path skips the `v.from` transforms, which the local run applied, so the handler's raw input would land
  * untransformed. A UUID insert replays through `clientId`, which runs them deployed-side, and keeps its input.
+ * `read` answers the row as stored before its `after` triggers ran: the deployed replay runs them again.
  */
 const withStoredDocuments = async (
     writes: RemoteWrite[],
-    read: (table: string, id: string) => Promise<Record<string, unknown> | null>,
+    read: (table: string, id: string) => Promise<Record<string, unknown> | null | undefined>,
 ): Promise<RemoteWrite[]> => {
     const stored = async (table: string, id: string, fallback: Record<string, unknown>): Promise<Record<string, unknown>> => {
         const row = await read(table, id);
 
-        return row === null ? fallback : Object.fromEntries(Object.entries(row).filter(([key]) => !DEPLOYED_STAMPED_FIELDS.has(key)));
+        return row === null || row === undefined ? fallback : Object.fromEntries(Object.entries(row).filter(([key]) => !DEPLOYED_STAMPED_FIELDS.has(key)));
     };
 
     return Promise.all(
@@ -575,10 +583,7 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
                 // The rows as stored, read past any RLS or mask wrapper: they are the mirror's own, just written.
                 const reader = ((Reflect.get(target, RLS_UNWRAP_SYMBOL) as object | undefined) ?? target) as Partial<Pick<DatabaseWriterLike, "get">>;
                 const recorded = RECORDERS[property]?.(table, args, result, dropped) ?? [];
-                const writes =
-                    reader.get === undefined
-                        ? recorded
-                        : await withStoredDocuments(recorded, async (name, id) => (reader.get as DatabaseWriterLike["get"])(name, id));
+                const writes = await withStoredDocuments(recorded, async (name, id) => capture.inserted?.get(name)?.get(id) ?? reader.get?.(name, id));
 
                 // Copied now: the set ships after the handler returns, and a handler that reuses one document or patch
                 // object across calls would otherwise ship its last state for every write.
