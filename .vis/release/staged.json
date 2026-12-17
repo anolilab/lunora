@@ -3,6 +3,22 @@
   "recentlyNotified": [],
   "recentlyWalked": [
     {
+      "at": "2026-12-17T18:44:12.524Z",
+      "key": "@lunora/runtime@1.0.0-alpha.318"
+    },
+    {
+      "at": "2026-12-17T18:44:12.524Z",
+      "key": "@lunora/cli@1.0.0-alpha.541"
+    },
+    {
+      "at": "2026-12-17T18:44:12.524Z",
+      "key": "@lunora/do@1.0.0-alpha.321"
+    },
+    {
+      "at": "2026-12-17T18:44:12.524Z",
+      "key": "@lunora/studio@1.0.0-alpha.400"
+    },
+    {
       "at": "2026-12-17T13:17:41.453Z",
       "key": "@lunora/runtime@1.0.0-alpha.317"
     },
@@ -385,24 +401,8 @@
     {
       "at": "2026-12-15T00:21:45.582Z",
       "key": "@lunora/config@1.0.0-alpha.489"
-    },
-    {
-      "at": "2026-12-15T00:21:45.582Z",
-      "key": "@lunora/cli@1.0.0-alpha.533"
-    },
-    {
-      "at": "2026-12-15T00:21:45.582Z",
-      "key": "@lunora/platform-cloudflare@1.0.0-alpha.127"
-    },
-    {
-      "at": "2026-12-15T00:21:45.582Z",
-      "key": "@lunora/do@1.0.0-alpha.313"
-    },
-    {
-      "at": "2026-12-15T00:21:45.582Z",
-      "key": "@lunora/mail@1.0.0-alpha.144"
     }
   ],
-  "updatedAt": "2026-12-17T13:17:41.454Z",
+  "updatedAt": "2026-12-17T18:44:12.526Z",
   "version": 1
 }
