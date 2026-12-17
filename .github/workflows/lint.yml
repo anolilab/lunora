@@ -57,7 +57,9 @@
         "if": "needs.files-changed.outputs.frontend_lintable == 'true'"
         "needs": "files-changed"
         "runs-on": "ubuntu-latest"
-        "timeout-minutes": 30
+        # The build plus type-aware eslint over a wide affected graph runs 18-27 min, and merge
+        # groups re-lint against the moved base; 30 left too little room and cancelled queued PRs.
+        "timeout-minutes": 45
         "steps":
             - "name": "Harden Runner"
               "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
