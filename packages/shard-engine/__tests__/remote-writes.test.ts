@@ -563,6 +563,37 @@ describe("recordRemoteWrites", () => {
         expect(triggerInsertedIdIn({ ...capture, inserted: new Map() }, "t1")).toBeUndefined();
     });
 
+    it("refuses a write that starts while another is in flight, as the set replays them in the order they finished", async () => {
+        expect.assertions(3);
+
+        const capture: { dropped: { id: string; table: string }[]; refused?: Error; writes: RemoteWrite[] } = { dropped: [], writes: [] };
+        let release: () => void = () => {};
+        const stored = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const { calls, writer } = fakeWriter({
+            // The first patch has stored its row and awaits an `after` trigger when the second one starts.
+            patch: async (_table: string, _id: string, patch: { n: number }) => {
+                calls.push(["patch", patch.n]);
+
+                if (patch.n === 1) {
+                    await stored;
+                }
+            },
+        });
+        const database = recordRemoteWrites(writer, { ...hooks([]), capture: () => capture });
+
+        const first = database.patch("posts", "p1", { n: 1 });
+
+        await expect(database.patch("posts", "p1", { n: 2 })).rejects.toThrow(/started while another ctx\.db write of this mutation was still running/u);
+
+        release();
+        await first;
+
+        expect(capture.refused?.message).toMatch(/patch on "posts" started while/u);
+        expect(calls).toStrictEqual([["patch", 1]]);
+    });
+
     it("records each logical write with the id the mirror minted, and expands the bulk calls", async () => {
         expect.assertions(2);
 

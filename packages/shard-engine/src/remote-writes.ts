@@ -623,13 +623,21 @@ const triggerInsertedIdIn = (capture: RemoteWriteCaptureLike, result: unknown): 
 };
 
 /**
+ * The captures with a handler-facing write in flight. A set replays in the order its writes finished, and two writes
+ * that overlap can store their effects in another order (one stores its row, then awaits an `after` trigger while
+ * the other stores and finishes first), so the deployed replay would end on the wrong row.
+ */
+const writing = new WeakSet<RemoteWriteCaptureLike>();
+
+/**
  * Wrap a handler-facing `ctx.db` so its writes join the open capture. A write with no capture open, a write to a
  * `.global()` table and `wipeShard` are refused before they reach the mirror. The RLS middleware's unwrapped writer
  * (reached through {@link RLS_UNWRAP_SYMBOL}) is wrapped too: a policied procedure writes through it.
  *
  * Only calls made on this object are recorded. The writer's own derived writes (triggers, cascades, the per-row
  * calls a bulk method makes) go through its internal reference, so they are not, and the deployed writer derives
- * them again. A by-id write to a row a trigger inserted is refused, as the deployed copy of that row gets another id.
+ * them again. A by-id write to a row a trigger inserted is refused, as the deployed copy of that row gets another id,
+ * and so is a write that starts while another is in flight (see {@link writing}).
  */
 const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHooks): T => {
     let unwrapped: { source: unknown; wrapped: unknown } | undefined;
@@ -682,52 +690,66 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
                     throw capture.refused;
                 }
 
-                const droppedBefore = capture.dropped.length;
-                const changesBefore = hooks.rowChanges();
-                let result: unknown;
-
-                try {
-                    result = await (value as WriterCall).apply(receiver, args);
-                } catch (error) {
-                    if (PARTIAL_WRITE_METHODS.has(property)) {
-                        capture.refused ??= hooks.refuse(
-                            `a ctx.db ${property} on "${table}" failed part-way, and the rows it wrote before failing cannot be shipped`,
-                        );
-                    } else if (hooks.rowChanges() !== changesBefore) {
-                        // A validation error or a unique conflict changes nothing, so a handler may catch it and go on.
-                        capture.refused ??= hooks.refuse(
-                            `a ctx.db ${property} on "${table}" failed after it had written, and what it wrote before failing cannot be shipped`,
-                        );
-                    }
-
-                    throw error;
-                }
-                const dropped = new Set(
-                    capture.dropped
-                        .slice(droppedBefore)
-                        .filter((entry) => entry.table === table)
-                        .map((entry) => entry.id),
-                );
-                const ambiguous = property === "patchMany" ? repeatedDroppedId(args, dropped) : undefined;
-
-                if (ambiguous !== undefined) {
+                if (writing.has(capture)) {
                     capture.refused ??= hooks.refuse(
-                        `a ctx.db patchMany on "${table}" patched row "${ambiguous}" more than once and .dropStalePatches() dropped one of those patches: a drop names the row, not the entry, so the set cannot say which of them to ship`,
+                        `a ctx.db ${property} on "${table}" started while another ctx.db write of this mutation was still running: the deployed replay applies them in the order they finished, which need not be the order their effects landed on the mirror; await each write before the next`,
                     );
 
                     throw capture.refused;
                 }
 
-                // The rows as stored, read past any RLS or mask wrapper: they are the mirror's own, just written.
-                const reader = ((Reflect.get(target, RLS_UNWRAP_SYMBOL) as object | undefined) ?? target) as Partial<Pick<DatabaseWriterLike, "get">>;
-                const recorded = RECORDERS[property]?.(table, args, result, dropped) ?? [];
-                const writes = await withStoredDocuments(recorded, async (name, id) => capture.inserted?.get(name)?.get(id) ?? reader.get?.(name, id));
+                writing.add(capture);
 
-                // Copied now: the set ships after the handler returns, and a handler that reuses one document or patch
-                // object across calls would otherwise ship its last state for every write.
-                capture.writes.push(...structuredClone(writes));
+                try {
+                    const droppedBefore = capture.dropped.length;
+                    const changesBefore = hooks.rowChanges();
+                    let result: unknown;
 
-                return result;
+                    try {
+                        result = await (value as WriterCall).apply(receiver, args);
+                    } catch (error) {
+                        if (PARTIAL_WRITE_METHODS.has(property)) {
+                            capture.refused ??= hooks.refuse(
+                                `a ctx.db ${property} on "${table}" failed part-way, and the rows it wrote before failing cannot be shipped`,
+                            );
+                        } else if (hooks.rowChanges() !== changesBefore) {
+                            // A validation error or a unique conflict changes nothing, so a handler may catch it and go on.
+                            capture.refused ??= hooks.refuse(
+                                `a ctx.db ${property} on "${table}" failed after it had written, and what it wrote before failing cannot be shipped`,
+                            );
+                        }
+
+                        throw error;
+                    }
+                    const dropped = new Set(
+                        capture.dropped
+                            .slice(droppedBefore)
+                            .filter((entry) => entry.table === table)
+                            .map((entry) => entry.id),
+                    );
+                    const ambiguous = property === "patchMany" ? repeatedDroppedId(args, dropped) : undefined;
+
+                    if (ambiguous !== undefined) {
+                        capture.refused ??= hooks.refuse(
+                            `a ctx.db patchMany on "${table}" patched row "${ambiguous}" more than once and .dropStalePatches() dropped one of those patches: a drop names the row, not the entry, so the set cannot say which of them to ship`,
+                        );
+
+                        throw capture.refused;
+                    }
+
+                    // The rows as stored, read past any RLS or mask wrapper: they are the mirror's own, just written.
+                    const reader = ((Reflect.get(target, RLS_UNWRAP_SYMBOL) as object | undefined) ?? target) as Partial<Pick<DatabaseWriterLike, "get">>;
+                    const recorded = RECORDERS[property]?.(table, args, result, dropped) ?? [];
+                    const writes = await withStoredDocuments(recorded, async (name, id) => capture.inserted?.get(name)?.get(id) ?? reader.get?.(name, id));
+
+                    // Copied now: the set ships after the handler returns, and a handler that reuses one document or patch
+                    // object across calls would otherwise ship its last state for every write.
+                    capture.writes.push(...structuredClone(writes));
+
+                    return result;
+                } finally {
+                    writing.delete(capture);
+                }
             };
         },
     });
