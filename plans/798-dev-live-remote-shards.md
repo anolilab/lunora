@@ -252,9 +252,10 @@ generated `buildCtx`); an action's `ctx.db` refuses even while a mutation's capt
 
 `__lunora_admin__:commitRemoteWrites` validates and replays in **one** transaction under the deployed writer gate,
 through the generated `adminWriter(headroom, auth)` (now `protected override`, with an `auth` parameter so
-`.serverDefault()` columns stamp the dev caller's user). An insert keeps its local id: a UUID through `clientId`
-(the validated path), any other through `allowExplicitId`. Then `flushChangedTables()` re-runs deployed live
-queries.
+`.serverDefault()` columns stamp the dev caller's user). An insert replays the row the mirror stored, before its
+`after` triggers, through `allowExplicitId` with `checkForeignKeys`, so its id, defaults and `_creationTime` are the
+ones the handler saw. A foreign-key check is reported as a read of the parent's table. Then `flushChangedTables()`
+re-runs deployed live queries.
 
 ### 7.3 The local transaction
 

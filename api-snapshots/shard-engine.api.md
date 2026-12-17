@@ -737,6 +737,7 @@ interface DatabaseWriterLike {
     groupBy: (tableName: string, options: GroupByOptions) => Promise<ReadonlyArray<GroupByEntry>>;
     insert: (tableName: string, document: Record<string, unknown>, options?: {
         allowExplicitId?: boolean;
+        checkForeignKeys?: boolean;
         clientId?: string;
         verify?: InsertVerifier;
     }) => Promise<string>;

@@ -231,10 +231,8 @@ const CLIENT_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a
  * unguessable and fixed-shape; the primary-key constraint still enforces actual
  * uniqueness at insert time — this only gates the *shape*.
  */
-const isValidClientId = (clientId: string): boolean => CLIENT_ID_PATTERN.test(clientId);
-
 const assertValidClientId = (clientId: string): void => {
-    if (!isValidClientId(clientId)) {
+    if (!CLIENT_ID_PATTERN.test(clientId)) {
         throw new LunoraError("INTERNAL", `invalid clientId ${JSON.stringify(clientId)}: a client-supplied row id must be a UUID`);
     }
 };
@@ -2626,6 +2624,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 continue;
             }
 
+            // A read like any other: a remote write set must conflict when the parent changes under it.
+            options.onRead?.(edge.targetTable, value, true);
+
             const parent = runDrizzle(sql, dsql`SELECT 1 FROM ${dsql.identifier(edge.targetTable)} WHERE id = ${value} LIMIT 1`).toArray();
 
             if (parent.length === 0) {
@@ -4868,7 +4869,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             // After the `before` trigger, so one that creates the referenced parent
             // through its own db context can still save the child.
-            if (!trusted) {
+            if (!trusted || insertOptions.checkForeignKeys === true) {
                 assertForeignKeysExist(tableName, documentWithMeta);
             }
 
@@ -5876,7 +5877,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         : writer;
 };
 
-export { assertStorableRowId, assertValidClientId, createShardCtxDb, isValidClientId, meterReadBytes, normalizeIdStructurally, NotUniqueError };
+export { assertStorableRowId, assertValidClientId, createShardCtxDb, meterReadBytes, normalizeIdStructurally, NotUniqueError };
 export type { SearchBackfillProgress } from "./ctx-db-backfill";
 export { backfillAggregateIndexes, backfillRankIndexes, backfillSearchIndexes } from "./ctx-db-backfill";
 export type { CdcChange, CdcChangeKey } from "./ctx-db-cdc";

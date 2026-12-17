@@ -553,7 +553,10 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         await expect(response.json()).resolves.toStrictEqual({ result: "n1" });
         // Replayed deployed-side with the id the handler saw, as the (anonymous) caller.
         expect(deployed.replayed).toStrictEqual([
-            { auth: { identity: null, userId: null }, call: ["insert", "messages", { _id: "n1", text: "hi" }, { allowExplicitId: true }] },
+            {
+                auth: { identity: null, userId: null },
+                call: ["insert", "messages", { _id: "n1", text: "hi" }, { allowExplicitId: true, checkForeignKeys: true }],
+            },
         ]);
         // Read-your-writes: the reply waited for the pull that brought the commit back.
         expect(shard.rows.get("n1")).toStrictEqual({ _id: "n1", text: "hi" });

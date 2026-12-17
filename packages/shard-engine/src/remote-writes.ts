@@ -20,7 +20,6 @@
  */
 import { LunoraError } from "@lunora/errors";
 
-import { isValidClientId } from "./ctx-db";
 import { RLS_UNWRAP_SYMBOL } from "./rls-guard";
 import type { DatabaseWriterLike } from "./schema-types";
 import type { WhereInput } from "./where-types";
@@ -278,12 +277,9 @@ const REPLAYERS: Replayers = {
 
         return writer.deleteWhere(write.table, write.where, write.limit === undefined ? undefined : { limit: write.limit });
     },
-    insert: async (writer, write) =>
-        // The deployed writer's own `clientId` rule: an id it would refuse there (a nil or version-0 UUID an import
-        // supplied) replays as a trusted import id instead.
-        isValidClientId(write.id)
-            ? writer.insert(write.table, write.doc, { clientId: write.id })
-            : writer.insert(write.table, { ...write.doc, _id: write.id }, { allowExplicitId: true }),
+    // The row as the mirror stored it, so its defaults and `_creationTime` are the ones the handler saw. The trusted
+    // path skips the foreign-key check an import needs skipped; a replay asks for it back.
+    insert: async (writer, write) => writer.insert(write.table, { ...write.doc, _id: write.id }, { allowExplicitId: true, checkForeignKeys: true }),
     insertManyUnsafe: async (writer, write) => {
         if (writer.insertManyUnsafe === undefined) {
             throw unsupported("insertManyUnsafe");
@@ -313,8 +309,7 @@ const REPLAYERS: Replayers = {
 /**
  * Replay a set's writes through the deployed shard's schema-aware writer, in order, inside the caller's transaction.
  * An insert keeps the id the local run handed the handler (it may have been returned to the client or stored in a
- * later write of the same set): a UUID through `clientId`, which keeps the ordinary validated insert path, and any
- * other id through the trusted `allowExplicitId`.
+ * later write of the same set), through the trusted `allowExplicitId`.
  */
 const replayRemoteWrites = async (writer: DatabaseWriterLike, writes: ReadonlyArray<RemoteWrite>): Promise<void> => {
     for (const write of writes) {
@@ -491,8 +486,8 @@ const DEPLOYED_STAMPED_FIELDS: ReadonlySet<string> = new Set(["_commitSeq"]);
 /**
  * Swap the documents a trusted replay (`allowExplicitId`) would store verbatim for the rows the mirror stored. That
  * path skips the `v.from` transforms, which the local run applied, so the handler's raw input would land
- * untransformed. A UUID insert replays through `clientId`, which runs them deployed-side, and keeps its input.
- * `read` answers the row as stored before its `after` triggers ran: the deployed replay runs them again.
+ * untransformed, and a `$defaultFn` or `_creationTime` minted again deployed-side would differ from what the handler
+ * saw. `read` answers the row as stored before its `after` triggers ran: the deployed replay runs them again.
  */
 const withStoredDocuments = async (
     writes: RemoteWrite[],
@@ -506,7 +501,7 @@ const withStoredDocuments = async (
 
     return Promise.all(
         writes.map(async (write) => {
-            if (write.op === "insert" && !isValidClientId(write.id)) {
+            if (write.op === "insert") {
                 return { ...write, doc: await stored(write.table, write.id, write.doc) };
             }
 

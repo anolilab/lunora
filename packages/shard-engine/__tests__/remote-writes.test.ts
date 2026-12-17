@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { v } from "@lunora/values";
+import { beforeEach, describe, expect, it } from "vitest";
 
+import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
 import type { RemoteWrite, RemoteWriteOwnerView } from "../src/remote-writes";
 import {
     parseRemoteWriteSet,
@@ -13,7 +15,8 @@ import {
     validateRemoteWriteSet,
 } from "../src/remote-writes";
 import { RLS_UNWRAP_SYMBOL } from "../src/rls-guard";
-import type { DatabaseWriterLike } from "../src/schema-types";
+import type { DatabaseWriterLike, SchemaLike } from "../src/schema-types";
+import createSqliteExec from "./_helpers/node-sqlite";
 
 /**
  * Plan 798 phase 2: a `lunora dev --allow-remote-writes` mutation's logical writes are recorded on the mirror,
@@ -155,11 +158,8 @@ describe("parseRemoteWriteSet", () => {
     });
 });
 
-/** UUID-shaped, but neither a version nor a variant the writer's `clientId` check accepts. */
-const NIL_UUID = "00000000-0000-0000-0000-000000000000";
-
 describe("replayRemoteWrites", () => {
-    it("replays in order, keeping each insert's id: a UUID as clientId, any other as a trusted explicit id", async () => {
+    it("replays in order, keeping each insert's id as a trusted explicit id that still checks its references", async () => {
         expect.assertions(1);
 
         const uuid = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -172,19 +172,16 @@ describe("replayRemoteWrites", () => {
             { hard: true, id: "k57abc", op: "delete", table: "posts" },
             { limit: 2, op: "patchWhere", patch: { done: true }, table: "todos", where: { done: false } },
             { docs: [{ _id: "u1" }], limit: 5000, op: "insertManyUnsafe", table: "posts" },
-            { doc: { title: "d" }, id: NIL_UUID, op: "insert", table: "posts" },
         ]);
 
         expect(calls).toStrictEqual([
-            ["insert", "posts", { title: "a" }, { clientId: uuid }],
-            ["insert", "posts", { _id: "k57abc", title: "b" }, { allowExplicitId: true }],
+            ["insert", "posts", { _id: uuid, title: "a" }, { allowExplicitId: true, checkForeignKeys: true }],
+            ["insert", "posts", { _id: "k57abc", title: "b" }, { allowExplicitId: true, checkForeignKeys: true }],
             ["patch", "posts", uuid, { title: "c" }],
             ["delete", "posts", "k57abc", { hard: true }],
             ["patchWhere", "todos", { patch: { done: true }, where: { done: false } }, { limit: 2 }],
             // The cap the local call raised: without it a batch over the default limit fails deployed-side.
             ["insertManyUnsafe", "posts", [{ _id: "u1" }], { allowExplicitId: true, limit: 5000 }],
-            // UUID-shaped, but not an id the deployed `clientId` check accepts.
-            ["insert", "posts", { _id: NIL_UUID, title: "d" }, { allowExplicitId: true }],
         ]);
     });
 
@@ -197,6 +194,105 @@ describe("replayRemoteWrites", () => {
     });
 });
 
+describe("a mirror's insert replayed through a deployed writer", () => {
+    let minted: number;
+    const schema = {
+        tables: {
+            customers: { indexes: [], shape: { name: v.string() } },
+            orders: {
+                indexes: [],
+                // A factory that answers differently each call, as a random or time-based default does.
+                shape: {
+                    customerId: v.id("customers"),
+                    token: v.string().$defaultFn(() => {
+                        minted += 1;
+
+                        return `token-${String(minted)}`;
+                    }),
+                },
+            },
+        },
+    } as unknown as SchemaLike;
+
+    beforeEach(() => {
+        minted = 0;
+    });
+
+    /** A shard writer over its own SQLite, holding customer "c1" unless `withCustomer` is false. */
+    const shard = async (now: number, withCustomer = true, reads: string[] = []) => {
+        const harness = createSqliteExec();
+
+        runShardMigrations(harness.sql, schema);
+
+        const writer = createShardContextDatabase({ clock: () => now, onRead: (table) => reads.push(table), schema, sql: harness.sql });
+
+        if (withCustomer) {
+            await writer.insert("customers", { _id: "c1", name: "ada" }, { allowExplicitId: true });
+        }
+
+        return { close: harness.close, writer };
+    };
+
+    const capture = (writes: RemoteWrite[]) => {
+        return {
+            capture: () => {
+                return { dropped: [], writes };
+            },
+            globalTables: new Set<string>(),
+            refuse: (reason: string) => new Error(reason),
+        };
+    };
+
+    it("stores the row the mirror stored, its $defaultFn value and _creationTime included", async () => {
+        expect.assertions(3);
+
+        const mirror = await shard(1000);
+        const deployed = await shard(2000);
+        const writes: RemoteWrite[] = [];
+        // The id the mirror mints is a UUID, which the handler may already have handed to its client.
+        const id = await recordRemoteWrites(mirror.writer, capture(writes)).insert("orders", { customerId: "c1" });
+
+        await replayRemoteWrites(deployed.writer, writes);
+
+        const stored = await mirror.writer.get("orders", id);
+
+        expect(stored).toMatchObject({ _creationTime: 1000, token: "token-1" });
+        await expect(deployed.writer.get("orders", id)).resolves.toStrictEqual(stored);
+        expect(minted).toBe(1);
+
+        mirror.close();
+        deployed.close();
+    });
+
+    it("refuses an insert whose parent the deployed shard does not hold", async () => {
+        expect.assertions(2);
+
+        const mirror = await shard(1000);
+        const deployed = await shard(2000, false);
+        const writes: RemoteWrite[] = [];
+        const id = await recordRemoteWrites(mirror.writer, capture(writes)).insert("orders", { customerId: "c1" });
+
+        await expect(replayRemoteWrites(deployed.writer, writes)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+        await expect(deployed.writer.get("orders", id)).resolves.toBeNull();
+
+        mirror.close();
+        deployed.close();
+    });
+
+    it("reports the parent's table as read, so a set conflicts when the parent changes under it", async () => {
+        expect.assertions(1);
+
+        const reads: string[] = [];
+        const mirror = await shard(1000, true, reads);
+
+        await mirror.writer.insert("orders", { customerId: "c1" });
+
+        expect(reads).toContain("customers");
+
+        mirror.close();
+    });
+});
+
 describe("recordRemoteWrites", () => {
     const hooks = (writes: RemoteWrite[] | undefined, globalTables: string[] = [], dropped: { id: string; table: string }[] = []) => {
         return {
@@ -206,7 +302,7 @@ describe("recordRemoteWrites", () => {
         };
     };
 
-    it("ships the rows the mirror stored for a trusted-id insert, which skips the deployed transforms", async () => {
+    it("ships the rows the mirror stored for every insert, which the trusted replay keeps as stored", async () => {
         expect.assertions(1);
 
         const uuid = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -224,15 +320,11 @@ describe("recordRemoteWrites", () => {
         await database.insertManyUnsafe?.("posts", [{ n: "42" }]);
         await database.insert("posts", { n: "42" });
         await database.insert("posts", { n: "42" }, { clientId: uuid });
-        await database.insert("posts", { n: "42" }, { clientId: NIL_UUID });
 
         expect(writes).toStrictEqual([
             { docs: [{ _creationTime: 100, _id: "u0", n: 42 }], op: "insertManyUnsafe", table: "posts" },
             { doc: { _creationTime: 100, _id: "k57abc", n: 42 }, id: "k57abc", op: "insert", table: "posts" },
-            // A UUID replays through `clientId`, whose validated path runs the transforms deployed-side.
-            { doc: { n: "42" }, id: uuid, op: "insert", table: "posts" },
-            // Replayed as a trusted id, so it ships the stored row as the other trusted ids do.
-            { doc: { _creationTime: 100, _id: NIL_UUID, n: 42 }, id: NIL_UUID, op: "insert", table: "posts" },
+            { doc: { _creationTime: 100, _id: uuid, n: 42 }, id: uuid, op: "insert", table: "posts" },
         ]);
     });
 
