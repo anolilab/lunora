@@ -219,12 +219,18 @@ describe("a mirror's insert replayed through a deployed writer", () => {
     });
 
     /** A shard writer over its own SQLite, holding customer "c1" unless `withCustomer` is false. */
-    const shard = async (now: number, withCustomer = true, reads: string[] = []) => {
+    const shard = async (now: number, withCustomer = true, reads: string[] = [], foreignKeyReads: string[] = []) => {
         const harness = createSqliteExec();
 
         runShardMigrations(harness.sql, schema);
 
-        const writer = createShardContextDatabase({ clock: () => now, onRead: (table) => reads.push(table), schema, sql: harness.sql });
+        const writer = createShardContextDatabase({
+            clock: () => now,
+            onForeignKeyRead: (table) => foreignKeyReads.push(table),
+            onRead: (table) => reads.push(table),
+            schema,
+            sql: harness.sql,
+        });
 
         if (withCustomer) {
             await writer.insert("customers", { _id: "c1", name: "ada" }, { allowExplicitId: true });
@@ -282,12 +288,25 @@ describe("a mirror's insert replayed through a deployed writer", () => {
     it("reports the parent's table as read, so a set conflicts when the parent changes under it", async () => {
         expect.assertions(1);
 
+        const foreignKeyReads: string[] = [];
+        const mirror = await shard(1000, true, [], foreignKeyReads);
+
+        await mirror.writer.insert("orders", { customerId: "c1" });
+
+        expect(foreignKeyReads).toContain("customers");
+
+        mirror.close();
+    });
+
+    it("keeps the parent out of onRead, so a reactor or live query does not re-run on the parent's writes", async () => {
+        expect.assertions(1);
+
         const reads: string[] = [];
         const mirror = await shard(1000, true, reads);
 
         await mirror.writer.insert("orders", { customerId: "c1" });
 
-        expect(reads).toContain("customers");
+        expect(reads).not.toContain("customers");
 
         mirror.close();
     });

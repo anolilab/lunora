@@ -415,6 +415,12 @@ interface CtxDbOptions {
      */
     maxRelationKeys?: number;
 
+    /**
+     * Notified of the parent table a foreign-key check looks up. Kept apart from `onRead`: a reactor or live query
+     * that reported it would re-run on every write to a parent it never read, while a `--allow-remote-writes`
+     * capture must conflict when that parent changes deployed-side.
+     */
+    onForeignKeyRead?: (table: string) => void;
     onIndexUse?: IndexUseHook;
     onRead?: ReadHook;
 
@@ -2624,8 +2630,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 continue;
             }
 
-            // A read like any other: a remote write set must conflict when the parent changes under it.
-            options.onRead?.(edge.targetTable, value, true);
+            options.onForeignKeyRead?.(edge.targetTable);
 
             const parent = runDrizzle(sql, dsql`SELECT 1 FROM ${dsql.identifier(edge.targetTable)} WHERE id = ${value} LIMIT 1`).toArray();
 

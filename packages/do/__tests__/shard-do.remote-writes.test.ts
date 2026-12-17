@@ -221,6 +221,15 @@ class MirrorShard extends ShardDO {
             );
         }
 
+        // An insert whose foreign-key check looks up a "customers" parent, as the generated ctx-db reports it.
+        if (functionPath === "messages:sendChild") {
+            return this.runInTransaction(async () => {
+                this.ctxDbTuning().onForeignKeyRead("customers");
+
+                return database.insert("messages", { text: "hi" });
+            });
+        }
+
         // Writes nothing once the mirror holds the row a first run committed.
         if (functionPath === "messages:sendIfMissing") {
             return this.runInTransaction(async () => {
@@ -319,6 +328,7 @@ class MirrorShard extends ShardDO {
             "messages:schedule",
             "messages:send",
             "messages:sendBesideAction",
+            "messages:sendChild",
             "messages:sendIfMissing",
             "messages:sendOnce",
         ].includes(functionPath);
@@ -566,6 +576,21 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
                 op: "remoteDevWrite",
             }),
         );
+    });
+
+    it("validates the set against a foreign-key parent's table, so a parent changed deployed-side conflicts", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+        const response = await shard.fetch(rpc("messages:sendChild"));
+
+        await expect(response.json()).resolves.toStrictEqual({ result: "n0" });
+
+        const commit = proxy.mock.calls
+            .map(([, init]) => (JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { frame: { set?: { tables: string[] }; type: string } }).frame)
+            .find((frame) => frame.type === "remote_write");
+
+        expect(commit?.set?.tables).toContain("customers");
     });
 
     it("ships an insert as stored before its after-triggers ran, which the deployed writer runs again", async () => {

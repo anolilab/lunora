@@ -597,6 +597,7 @@ interface CtxDbOptions {
     idGenerator?: IdGenerator;
     inTransaction?: () => boolean;
     maxRelationKeys?: number;
+    onForeignKeyRead?: (table: string) => void;
     onIndexUse?: IndexUseHook;
     onRead?: ReadHook;
     onReadRange?: (range: KeyRange) => void;

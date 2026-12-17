@@ -7709,7 +7709,7 @@ abstract class ShardDO {
      *
      * One accessor rather than three, because it is one decision — "how this
      * deployment configured its ctx-db" — and the emitter should not have to
-     * grow a line per knob. Only keys the app actually set are present, so
+     * grow a line per knob. Only knobs the app actually set are present, so
      * spreading never overwrites an engine default with `undefined`.
      *
      * Handing over `cache` is what makes writes invalidate at row + index-range
@@ -7729,11 +7729,17 @@ abstract class ShardDO {
         cache?: ReactiveCache;
         companionMemo: CompanionMemo;
         maxRelationKeys?: number;
+        onForeignKeyRead: (table: string) => void;
         relationExistsPushDown?: "always" | "auto" | "never";
     } {
         return {
             ...this.ctxDbRelationOptions,
             companionMemo: this.companionMemo,
+            // Only a remote write set treats a foreign-key check as a read: the parent changing deployed-side must
+            // conflict it. Outside a capture this is a no-op, so live queries and reactors keep their watch sets.
+            onForeignKeyRead: (table) => {
+                this.remoteWriteCapture?.tables.add(table);
+            },
             ...(this.reactiveCache === undefined ? {} : { cache: this.reactiveCache }),
         };
     }

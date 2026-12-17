@@ -651,6 +651,7 @@ abstract class ShardDO {
         cache?: ReactiveCache;
         companionMemo: CompanionMemo;
         maxRelationKeys?: number;
+        onForeignKeyRead: (table: string) => void;
         relationExistsPushDown?: "always" | "auto" | "never";
     };
     protected invalidateCompanionMemo(): void;
