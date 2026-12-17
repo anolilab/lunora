@@ -213,31 +213,7 @@ A send that fails with no server reply while the socket is down (a refused
 connection, a DNS failure, a timeout) raises the same `OfflineError`, with the
 transport error as its `__cause__`.
 
-`client.identity` is an opaque, **non-secret** stamp — a user id, not a bearer
-token. It is persisted with every queued write and re-checked before that write
-replays, so a restart cannot push one user's queued writes as another. Left
-`None`, a write is stamped `{"tokenDigest": …}` with a digest of
-`client.auth_token` instead (the reference client's, never the token itself),
-and `None` only when there is no
-token either — so a write queued under one token is never sent with another.
-Under a different token it is rejected `OFFLINE_IDENTITY_CHANGED`; with no token
-at all it is held, unsettled, until one is set. A flush sends each write with
-the token its identity was checked against, so a token set mid-flush applies
-from the next pass, never to the rest of the current one. Setting `identity` is
-what lets a token refresh keep the queue. A record persisted by an earlier build
-with a `None` stamp is rejected the same way once a token is held, since `None`
-then said nothing about whose write it was. `identity` may be any string: a
-token stamp is a dict, so no identity, however it is spelled, can match a
-token's writes, nor a token stamp an identity's.
-Changing it FROM a set value (a sign-out, or another user signing in) evicts the
-previous session: every query and shape subscription drops its resume cursor and
-epoch, each query's callbacks receive its blanked value (`None` unless an
-optimistic layer is pending), and each shape view is emptied with its callbacks
-told `[]`. A first sign-in and re-setting the same value evict nothing. With
-`identity` unset, setting a different `auth_token` (or clearing it) evicts the
-same way, since the token's digest is then the identity. The
-eviction does not replace the socket — reconnect (`connect_and_run` again) so
-the next resubscribe is a cold one under the new credentials.
+A token needs its identity: set `identity` before `auth_token`. The client raises `ValueError` for a token set with no identity, and for clearing `identity` while a token is set. A write is stamped with its identity alone, never with a token or a digest of one, so no credential sits in the queue store.
 
 How a replayed write settles, on the single-call and the batch path alike:
 

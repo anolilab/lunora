@@ -313,13 +313,7 @@ Each follows from what this transport is rather than from taste, and
   another's down a connection that cannot reach it. Omit `shardKey` for the
   default shard; `''` and `null` are the same shard everywhere.
 
-`authSubject` is an opaque, **non-secret** stamp — a user id, not a bearer token.
-It is persisted with every queued write and re-checked before that write replays,
-so a restart cannot push one user's queued writes as another. Leave it unset to
-fall back to a digest of `authToken`; a null token then means signed out, which
-is a real identity rather than "unstamped". Without a subject, a new token is a
-new identity, so a refresh rejects the queued writes `OFFLINE_IDENTITY_CHANGED`,
-as the reference client does; a subject is what keeps them.
+A token needs its identity: set `authSubject` before `authToken`. Both throw `StateError` for a token set with no subject, and for clearing the subject while a token is set. A write is stamped with its subject alone, never with a digest of the token, so no credential sits in the queue store.
 
 A subject names the holder of a TOKEN, so set it again whenever the token
 changes:
