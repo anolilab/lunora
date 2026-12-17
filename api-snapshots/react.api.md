@@ -608,7 +608,7 @@ interface UseAgentToolEventsResult {
 
 ```ts
 interface UseAuthResult {
-    setToken: (token: string | null) => void;
+    setToken: (token: string | null, subject: string | null) => void;
     status: AuthStatus;
     token: string | null;
     user: User | null;

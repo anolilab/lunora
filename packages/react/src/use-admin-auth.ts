@@ -272,7 +272,7 @@ interface UseImpersonateResult {
  *
  * **Security note (open question — see the design doc):** Studio's
  * `user-detail-drawer.tsx` (`onImpersonate`) mints the token and displays it
- * in a read-only text field; it never calls `client.setAuthToken(token)` on
+ * in a read-only text field; it never calls `client.setAuthToken(token, userId)` on
  * the admin's own client instance. This hook preserves that discipline
  * deliberately — silently swapping the *current* session would sign the
  * admin out of their own admin session with no visible transition and no

@@ -83,7 +83,7 @@ const createMockClient = (
     // changes the token (firing the listeners) without moving the identity —
     // exactly the distinction consumers of `currentIdentity()` branch on.
     let authSubject: string | null | undefined;
-    const setAuthTokenFunction = vi.fn<(token: string | null, subject?: string | null) => void>((token: string | null, subject?: string | null) => {
+    const setAuthTokenFunction = vi.fn<(token: string | null, subject: string | null) => void>((token: string | null, subject?: string | null) => {
         if (subject !== undefined) {
             authSubject = subject;
         } else if (token === null) {

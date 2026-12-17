@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { LunoraClient } from "../src/lunora-client";
 import { answerWith, controlledFetch } from "./lib/controlled-fetch";
@@ -47,7 +47,7 @@ describe("shard order positions across identity changes", () => {
         const { answers, fetchImpl, requested, requests } = controlledFetch();
         const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
 
-        client.setAuthToken("token-a");
+        client.setAuthToken("token-a", "token-a");
 
         const first = client.mutation(fnRef("cursors.flush"), {}).catch(() => undefined);
 
@@ -85,6 +85,54 @@ describe("shard order positions across identity changes", () => {
 
         await requested(2);
 
+        expect(requests[1]?.get("x-lunora-client-order-base")).toBe("1");
+
+        answers[0]?.(answerWith("__root__"));
+        answers[1]?.(answerWith("__root__"));
+        await Promise.all([first, second]);
+
+        client.close();
+    });
+});
+
+describe("setAuthToken requires the subject", () => {
+    it("refuses a token set without a subject, and a token set with null as its subject", () => {
+        expect.hasAssertions();
+
+        const client = new LunoraClient({ fetch: vi.fn<typeof fetch>(), url: "http://app.test" });
+        // The subject is required by the type; this checks the runtime refusal for a caller that does not pass one.
+        const unnamed = client as unknown as { setAuthToken: (token: string) => void };
+
+        expect(() => {
+            unnamed.setAuthToken("token-a");
+        }).toThrow("needs the subject");
+        expect(() => {
+            client.setAuthToken("token-a", null);
+        }).toThrow("a token needs its subject");
+
+        client.close();
+    });
+
+    it("keeps a write's position across a refresh of the same user's token", async () => {
+        expect.hasAssertions();
+
+        const { answers, fetchImpl, requested, requests } = controlledFetch();
+        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
+
+        client.setAuthToken("token-a", "user-1");
+
+        const first = client.mutation(fnRef("cursors.flush"), {}).catch(() => undefined);
+
+        await requested(1);
+
+        client.setAuthToken("token-b", "user-1");
+
+        const second = client.mutation(fnRef("cursors.flush"), {}).catch(() => undefined);
+
+        await requested(2);
+
+        // The refresh names the same user, so the second write continues that user's counter behind the first.
+        expect(requests[1]?.get("x-lunora-client-order")).toBe("2");
         expect(requests[1]?.get("x-lunora-client-order-base")).toBe("1");
 
         answers[0]?.(answerWith("__root__"));

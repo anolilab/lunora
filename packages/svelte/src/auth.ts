@@ -9,7 +9,7 @@ import { getLunoraClient } from "./context";
 
 interface AuthStore {
     /** Set the auth token on the underlying `LunoraClient`. */
-    setToken: (token: string | null) => void;
+    setToken: (token: string | null, subject: string | null) => void;
 
     /**
      * Readable store of the resolved auth state. Branch on this, not on
@@ -27,7 +27,7 @@ interface AuthStore {
 /**
  * Create a pair of Svelte readable stores tracking the auth token and the
  * resolved user identity. The stores are lazy: subscriptions open on the first
- * reader and close when the last unsubscribes. Calling `setToken(jwt)` after
+ * reader and close when the last unsubscribes. Calling `setToken(jwt, userId)` after
  * sign-in refreshes both stores.
  *
  * Both subscribes are client-only, like every other subscribing primitive here:
@@ -80,8 +80,8 @@ const auth = (explicitClient?: ReturnType<typeof getLunoraClient>): AuthStore =>
         });
     });
 
-    const setToken = (next: string | null): void => {
-        client.setAuthToken(next);
+    const setToken = (next: string | null, subject: string | null): void => {
+        client.setAuthToken(next, subject);
     };
 
     return { setToken, status, token, user };

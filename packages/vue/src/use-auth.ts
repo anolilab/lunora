@@ -8,7 +8,7 @@ import { isBrowser } from "../../../shared/is-browser";
 import { useLunora } from "./lunora-provider";
 
 interface UseAuthResult {
-    setToken: (token: string | null) => void;
+    setToken: (token: string | null, subject: string | null) => void;
 
     /**
      * The resolved auth state. Branch on this, not on `user === null` — see the
@@ -23,7 +23,7 @@ interface UseAuthResult {
 /**
  * Token + identity plumbing for Vue. `token` is a readonly ref tracking the
  * client's auth token; `user` is a readonly ref resolved from `getCurrentUser()`
- * whenever the token changes. `setToken(jwt)` after sign-in makes subsequent
+ * whenever the token changes. `setToken(jwt, userId)` after sign-in makes subsequent
  * RPC calls carry the `Authorization` header.
  *
  * Multiple `useAuth` instances within the same effect scope share a single
@@ -56,8 +56,8 @@ const useAuth = (): UseAuthResult => {
         statusRef.value = store.getStatus();
     };
 
-    const setToken = (next: string | null): void => {
-        client.setAuthToken(next);
+    const setToken = (next: string | null, subject: string | null): void => {
+        client.setAuthToken(next, subject);
     };
 
     if (!isBrowser()) {

@@ -49,7 +49,7 @@ interface FakeClient {
     /** Every `resnapshot` call made against the fake, in order. */
     resnapshotCalls: { args: Record<string, unknown>; functionPath: string; shardKey?: string }[];
     /** Set the auth token (and optionally the subject) — fires `onAuthTokenChange`. */
-    setAuthToken: (token: string | null, subject?: string | null) => void;
+    setAuthToken: (token: string | null, subject: string | null) => void;
     /** Every `stream` call made against the fake, in order. */
     streamCalls: StreamCall[];
     /** Every `subscribe` call made against the fake, in order. */

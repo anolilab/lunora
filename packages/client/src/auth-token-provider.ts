@@ -20,7 +20,7 @@ interface AuthTokenProviderOptions {
      * so a refreshed token is not mistaken for an account switch (which would
      * reject the queued offline writes `OFFLINE_IDENTITY_CHANGED`).
      */
-    subject?: string | null;
+    subject: string;
 }
 
 /** A provider token's fetcher: the current token, or `null` once the user is signed out. */
@@ -59,7 +59,7 @@ const expiresAtMs = (token: string): number | undefined => {
  * const stop = setAuthTokenProvider(client, () => getToken(), { subject: userId });
  * ```
  */
-const setAuthTokenProvider = (client: LunoraClient, fetchToken: AuthTokenFetcher, options: AuthTokenProviderOptions = {}): Unsubscribe => {
+const setAuthTokenProvider = (client: LunoraClient, fetchToken: AuthTokenFetcher, options: AuthTokenProviderOptions): Unsubscribe => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let inFlight: Promise<number | undefined> | undefined;
@@ -78,7 +78,8 @@ const setAuthTokenProvider = (client: LunoraClient, fetchToken: AuthTokenFetcher
             return undefined;
         }
 
-        client.setAuthToken(token, token === null ? undefined : options.subject);
+        // eslint-disable-next-line unicorn/no-null -- `null` is the signed-out subject
+        client.setAuthToken(token, token === null ? null : options.subject);
 
         const expiresAt = token === null ? undefined : expiresAtMs(token);
 

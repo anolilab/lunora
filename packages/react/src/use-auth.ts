@@ -8,7 +8,7 @@ import type { UseAuthResult } from "./types";
 
 /**
  * Token + identity plumbing. The token lives on the shared `LunoraClient`;
- * `setToken(jwt)` after a sign-in makes subsequent RPC calls carry the
+ * `setToken(jwt, userId)` after a sign-in makes subsequent RPC calls carry the
  * `Authorization` header. `user` and `status` come from the framework-agnostic
  * per-client identity store in `@lunora/client/auth` — the same store Vue,
  * Solid, Svelte and Angular read, so all five agree on what "authenticated"
@@ -48,8 +48,8 @@ const useAuth = (): UseAuthResult => {
     // first resolve lands.
     const status = useSyncExternalStore(store.subscribe, store.getStatus, () => "loading" as const);
 
-    const setToken = (next: string | null): void => {
-        client.setAuthToken(next);
+    const setToken = (next: string | null, subject: string | null): void => {
+        client.setAuthToken(next, subject);
     };
 
     return { setToken, status, token, user };

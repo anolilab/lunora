@@ -455,7 +455,7 @@ Returns a signal of several feature flags, keyed as in `defaults`. Options are
 **Type:** `(options?: AuthOptions) => AuthResult`
 
 Returns the signed-in `user`, the `token` and the `status` signals, and
-`setToken(token)`, which takes `null` to clear the session. Options are `client`
+`setToken(token, subject)`, which takes `null` to clear the session. Options are `client`
 and `destroyRef`.
 
 ### `authGate(options?)`

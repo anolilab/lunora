@@ -484,7 +484,7 @@ tickMs? }`.
 ### `auth(client?)` and `connectionStatus(client?)`
 
 `auth` returns `{ status, user, token, setToken }`: `status`, `user` and `token`
-are readable stores, and `setToken(jwt)` sets the token on the client after
+are readable stores, and `setToken(jwt, userId)` sets the token on the client after
 sign-in. `connectionStatus` returns a readable store of the aggregate
 live-socket state (`idle`, `connecting`, `connected`, `polling` or `offline`), for
 driving a connection indicator.

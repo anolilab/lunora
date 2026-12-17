@@ -729,6 +729,26 @@ const slotRefusal = (error: Extract<BatchSlot, { ok: false }>["error"]): NonNull
  * Reconnect, offline queueing, and optimistic updates are all handled here;
  * see the package README for the wire protocol.
  */
+
+/**
+ * `setAuthToken`'s subject rule, checked for a caller the types do not hold to it: the subject is a user id, `null` when signed
+ * out, and a token always names its user. A token without one is refused, since an unnamed refresh would start a new ordering
+ * counter that the shard cannot match.
+ */
+const refuseUnnamedToken = (token: unknown, subject: unknown): void => {
+    if (typeof subject !== "string" && subject !== undefined && subject !== null) {
+        throw new TypeError("LunoraClient: setAuthToken needs the subject, the user id, or null when signed out");
+    }
+
+    if (subject === undefined) {
+        throw new TypeError("LunoraClient: setAuthToken needs the subject, the user id, or null when signed out");
+    }
+
+    if (token !== null && subject === null) {
+        throw new TypeError("LunoraClient: a token needs its subject, the user id it belongs to; pass null as the token when signed out");
+    }
+};
+
 class LunoraClient {
     /** Hard cap on concurrently-buffered pokes — a backstop that reclaims buffers abandoned by a mid-poke disconnect (no `pokeEnd`). Far above any real concurrent-in-flight count. */
     private static readonly MAX_POKE_BUFFERS = 256;
@@ -859,14 +879,14 @@ class LunoraClient {
      */
     private defaultShardKey: string | undefined;
 
-    /** Set while the probe that teaches the default's name is out. */
-    private defaultShardProbing = false;
+    /** Direct mutations sent without a shard name that have not answered yet; a probe waits for them. */
+    private readonly omittedSends = new Set<Promise<unknown>>();
+
+    /** The probe that asks for the default's name, while it is out. */
+    private defaultShardProbe: object | undefined;
 
     /** Direct mutations held behind the probe, resumed in the order they were issued once it answers. */
     private readonly heldBehindProbe: (() => Promise<void>)[] = [];
-
-    /** Direct mutations sent without a shard name that have not answered yet; a probe waits for them. */
-    private readonly omittedSends = new Set<Promise<unknown>>();
 
     /**
      * `true` when the constructor's hydration microtask has finished loading the
@@ -1056,7 +1076,6 @@ class LunoraClient {
     private authToken: string | null = null;
 
     /** Hash of the current bearer, keyed on the token so a new token misses once. `setAuthToken` drops it on every change, so a replaced or signed-out bearer is not retained. */
-    private tokenFingerprint: { hash: string; token: string } | undefined;
 
     /**
      * Optional STABLE identity subject (a user id), the basis of the offline-queue
@@ -1568,25 +1587,16 @@ class LunoraClient {
      * {@link onAuthTokenChange} listeners so React hooks like `useAuth` stay in
      * sync across all mounted instances.
      *
-     * Pass a STABLE `subject` (the user id) to key the offline-queue identity on
-     * it instead of the token bytes, so a token *refresh* (same user, new JWT)
-     * doesn't read as an identity change and discard queued writes. The subject is
-     * **sticky**: a later call that omits it (or passes `undefined`) keeps the
-     * established subject — so `setAuthToken(refreshedToken)` after a prior
-     * `setAuthToken(token, user.id)` retains the identity. Clearing the token
-     * clears it too — a credential-less subject would let the NEXT sign-in
-     * inherit the previous user's identity (and their queue and read cache).
-     * Establishing the subject on an UNCHANGED token (e.g. the user id resolves a
-     * tick after the token was set — see {@link getCurrentUser}, which does this
-     * for every adapter) re-stamps any in-flight queued writes rather than
-     * dropping them: same credential, just a more stable label. A real user
-     * switch still drops the previous user's writes.
+     * Every token comes with its subject, the user id it belongs to, and `null` as
+     * the token when signed out (the subject is then `null` too). The subject keys
+     * the ordering and offline-queue identity, so a token *refresh* for the same
+     * user keeps queued writes and their positions, and a switch to another user
+     * drops the previous user's. A token without a subject is refused: an unnamed
+     * refresh would otherwise start a new ordering counter that the shard cannot
+     * match.
      *
-     * A sticky subject carried across a token change is not re-confirmed until
-     * the next session resolve says which user the NEW credential belongs to.
-     * Queued writes are HELD (never sent, never dropped) for that window — see
-     * {@link replayIdentityVerdict} — so a refresh can't replay them and an
-     * account switch can't replay the previous user's writes as the new one.
+     * Writes still held for an identity check are never sent as another user; see
+     * {@link replayIdentityVerdict}.
      *
      * Does NOT update the WebSocket auth — a socket keeps the session credential
      * it connected with for its life. To refresh live WS auth, call
@@ -1596,7 +1606,9 @@ class LunoraClient {
      * `Authorization` header), a sign-in from signed-out (a token where there was
      * none) reconnects the sockets, cold, so the upgrade presents it.
      */
-    public setAuthToken(token: string | null, subject?: string | null): void {
+    public setAuthToken(token: string | null, subject: string | null): void {
+        refuseUnnamedToken(token, subject);
+
         const tokenChanged = this.authToken !== token;
 
         if (tokenChanged) {
@@ -1623,12 +1635,6 @@ class LunoraClient {
         // The subject the caller named with this token, and only that: an install without one must not inherit the previous
         // subject, or a write would look same-user when the account may have changed.
         this.bearerSubject = typeof subject === "string" ? subject : undefined;
-
-        // The cache holds the raw bearer it hashed. Neither a sign-out nor a
-        // subject-labelled identity ever re-hashes, so nothing else evicts it.
-        if (tokenChanged) {
-            this.tokenFingerprint = undefined;
-        }
 
         this.applySubject(token, subject);
 
@@ -6597,35 +6603,18 @@ class LunoraClient {
      */
 
     /**
-     * Runs `send` at once unless the default's name is still unknown while a probe is out; then it runs once that probe has
-     * answered. `send` is given the call that answers a probe, if this one is the probe.
+     * Runs `send` at once, unless a probe for the default's name is out. A named mutation may be the default while the name is
+     * unknown, so the first one asks for the name itself: it is the probe, and it is sent at once. Every other mutation waits
+     * behind the probe while it is out, so their order holds.
      */
     private sendAfterDefaultShardProbe<T>(
         shardKey: string | undefined,
         issued: { bearer: null | string; cookieSubject: null | string | undefined; epoch: number; subject: string | undefined },
         send: (answerProbe: () => void, bearer: null | string, expectSubject: null | string | undefined) => Promise<T>,
     ): Promise<T> {
-        // While the probe is out, a mutation waits if the default's name is unknown, since it may be the default. It also
-        // waits behind any mutation already held, so the order they were issued in holds. Once the name is known and nothing
-        // is held, a probe still out holds nothing.
-        if (this.defaultShardProbing && (this.defaultShardKey === undefined || this.heldBehindProbe.length > 0)) {
-            return new Promise<T>((resolve, reject) => {
-                this.heldBehindProbe.push(async () => {
-                    // The send runs synchronously here, so it is issued in its turn. A refusal thrown on dispatch rejects this
-                    // send, rather than escaping the loop that resumes the others.
-                    try {
-                        resolve(await this.sendAfterDefaultShardProbe(shardKey, issued, send));
-                    } catch (error: unknown) {
-                        reject(error instanceof Error ? error : new Error(String(error)));
-                    }
-                });
-            });
-        }
-
-        const answerProbe = this.claimDefaultShardProbe(shardKey);
-        const dispatch = (answer: () => void): Promise<T> => {
-            // A send that waited may have been overtaken by `close()`. It is not sent: the caller unwinds its optimistic
-            // layers through its error path.
+        // A send that waited may have been overtaken by `close()`, or by a session change: it is refused, and the caller
+        // unwinds its optimistic layers through its error path.
+        const dispatch = (answerProbe: () => void): Promise<T> => {
             this.assertOpen();
 
             // An identity change moved the ordering epoch. The write belongs to the identity it was issued under, so it is refused
@@ -6642,7 +6631,8 @@ class LunoraClient {
             // A cookie session names the user the write was issued under, so the worker refuses it if another user holds the
             // cookie by the time it arrives. A held write may wait across that switch before this client hears of it.
             const expectSubject = bearer === null && issued.cookieSubject !== undefined ? issued.cookieSubject : undefined;
-            const sent = send(answer, bearer, expectSubject);
+
+            const sent = send(answerProbe, bearer, expectSubject);
 
             if (shardKey === undefined) {
                 this.trackOmittedSend(sent);
@@ -6651,10 +6641,25 @@ class LunoraClient {
             return sent;
         };
 
-        if (answerProbe === undefined) {
+        if (this.defaultShardProbe !== undefined) {
+            // Re-entered when released, so a send that finds the name still unknown asks for it rather than going out unordered.
+            return this.holdBehindProbe(() => this.sendAfterDefaultShardProbe(shardKey, issued, send));
+        }
+
+        if (shardKey === undefined || this.defaultShardKey !== undefined) {
             return dispatch(() => undefined);
         }
 
+        const probe = {};
+        const answerProbe = (): void => {
+            if (this.defaultShardProbe === probe) {
+                this.settleDefaultShardProbe();
+            }
+        };
+
+        this.defaultShardProbe = probe;
+
+        // The probe is an unpositioned write, so it waits for the omitted-shard writes already sent: it must not overtake them.
         return this.omittedSendsSettled()
             .then(() => dispatch(answerProbe))
             .catch((error: unknown) => {
@@ -6679,35 +6684,29 @@ class LunoraClient {
     }
 
     /**
-     * Until the default shard's name is known, a call that names a shard might be the default, so it takes no position. The
-     * first such call is sent alone as a probe, and its answer teaches the name; direct mutations issued while it is out
-     * wait for it, so their send order holds. A probe that teaches nothing, because it failed or was answered without the
-     * name, leaves the next named call to probe again. Returns the call that marks the probe answered.
+     * Holds a send until the probe for the default's name settles, and then resumes it. A resumed send runs synchronously, in
+     * the order the sends were held, so none can be issued between them.
      */
-    private claimDefaultShardProbe(shardKey: string | undefined): (() => void) | undefined {
-        if (shardKey === undefined || this.defaultShardKey !== undefined) {
-            return undefined;
+    private holdBehindProbe<T>(resume: () => Promise<T>): Promise<T> {
+        return new Promise<T>((resolve, reject) => {
+            this.heldBehindProbe.push(async () => {
+                // A refusal thrown on resume rejects this send, rather than escaping the loop that resumes the others.
+                try {
+                    resolve(await resume());
+                } catch (error: unknown) {
+                    reject(error instanceof Error ? error : new Error(String(error)));
+                }
+            });
+        });
+    }
+
+    /** Ends the probe and resumes the sends held behind it, in the order they were held. */
+    private settleDefaultShardProbe(): void {
+        this.defaultShardProbe = undefined;
+
+        for (const resume of this.heldBehindProbe.splice(0)) {
+            resume().catch(() => undefined);
         }
-
-        this.defaultShardProbing = true;
-
-        let answered = false;
-
-        // The first call settles the probe; a later one, from the probe's own error path, is ignored. Held mutations resume
-        // here, synchronously and in the order they were issued, so nothing can be issued between this answer and theirs.
-        // One that finds the name still unknown claims the next probe, and the rest wait behind it.
-        return () => {
-            if (answered) {
-                return;
-            }
-
-            answered = true;
-            this.defaultShardProbing = false;
-
-            for (const resume of this.heldBehindProbe.splice(0)) {
-                resume().catch(() => undefined);
-            }
-        };
     }
 
     /**
@@ -9251,28 +9250,10 @@ class LunoraClient {
     // which means "not stamped / hydrated"); the two must not be conflated.
 
     private identityFingerprint(): string | null {
-        // A stable subject (user id), when supplied to `setAuthToken`, is the
-        // identity — so a same-user token refresh keeps the same fingerprint and
-        // doesn't discard queued writes. `null` subject = explicitly signed out.
-        if (this.authSubject !== undefined) {
-            // `subj:` is a distinct namespace from the token-hash format
-            // (`<len>:<hash>`) so a subject can never alias a token fingerprint.
-            // eslint-disable-next-line unicorn/no-null -- signed-out identity sentinel, distinct from undefined
-            return this.authSubject === null ? null : `subj:${this.authSubject}`;
-        }
-
-        const token = this.authToken;
-
-        if (token === null) {
-            // eslint-disable-next-line unicorn/no-null -- signed-out identity sentinel, distinct from undefined
-            return null;
-        }
-
-        if (this.tokenFingerprint?.token !== token) {
-            this.tokenFingerprint = { hash: this.hashToken(token), token };
-        }
-
-        return this.tokenFingerprint.hash;
+        // The subject `setAuthToken` was given is the identity, so a same-user token refresh keeps the same fingerprint and
+        // doesn't discard queued writes. `null` is the signed-out identity, and `undefined` (nothing set yet) reads the same.
+        // eslint-disable-next-line unicorn/no-null -- signed-out identity sentinel, distinct from undefined
+        return this.authSubject === null || this.authSubject === undefined ? null : `subj:${this.authSubject}`;
     }
 
     /**
@@ -9337,8 +9318,8 @@ class LunoraClient {
      * token so far, but it is byte-for-byte the credential the entry was written
      * under. This is the direction the strict comparison missed entirely, and it
      * is the normal shape of every reload: every adapter calls
-     * `setAuthToken(token)` from storage and only learns the subject a
-     * `/get-session` round trip later — which offline never completes at all.
+     * `setAuthToken(token, subject)` from storage, with the subject it was stored
+     * under — which offline is the only copy this client has.
      * Without it the durable read cache never seeded for a bearer-token app.
      *
      * All three want a credential this client actually HOLDS, which is why a
@@ -9356,7 +9337,7 @@ class LunoraClient {
      * Case 1 is suspended while the subject awaits re-confirmation
      * ({@link subjectAwaitingReconfirm}): the fingerprint then labels a
      * credential nothing has checked it against, which is precisely the
-     * account-switch shape — `setAuthToken(otherAccountsToken)` with no subject,
+     * account-switch shape — `setAuthToken(otherAccountsToken, otherUserId)`,
      * what every adapter does on a reload, still reading `subj:<previous user>`.
      * Matching on that label alone hands the new account the previous account's
      * cached rows. Cases 2 and 3 both PROVE the credential, so the reload this
@@ -9750,32 +9731,11 @@ class LunoraClient {
     }
 
     /**
-     * The subject half of {@link setAuthToken}.
-     *
-     * Sticky: only an explicit value (incl. `null` = signed out) changes the
-     * subject; omitting it keeps the established one. Two exceptions, both about
-     * a subject that must not outlive the credential it described:
-     *
-     * - Clearing the token clears a user subject — see `setAuthToken`'s
-     * docblock. A `null` one stays: a cookie session known to be nobody's is
-     * still nobody's.
-     * - A token arriving on a session known to be nobody's drops the `null`,
-     * so the identity falls back to the token itself rather than staying
-     * "nobody" while a credential is held.
+     * The subject half of {@link setAuthToken}: the subject the token belongs to.
      */
-    private applySubject(token: string | null, subject: string | null | undefined): void {
-        if (subject !== undefined) {
-            this.authSubject = subject;
-            this.subjectToken = token;
-
-            return;
-        }
-
-        if ((token === null && this.authSubject !== null) || (token !== null && this.authSubject === null)) {
-            this.authSubject = undefined;
-            // eslint-disable-next-line unicorn/no-null -- mirrors `authToken`'s cleared value so `subjectToken === authToken` holds
-            this.subjectToken = null;
-        }
+    private applySubject(token: string | null, subject: string | null): void {
+        this.authSubject = subject;
+        this.subjectToken = token;
     }
 
     /**
@@ -10945,6 +10905,11 @@ class LunoraClient {
         }
 
         this.defaultShardKey = canonical;
+
+        // The name is known, so the sends held for it go out now, rather than when the probe that asked for it answers.
+        if (this.defaultShardProbe !== undefined) {
+            this.settleDefaultShardProbe();
+        }
 
         const pending = this.shardCursors.get("");
 

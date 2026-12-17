@@ -10,6 +10,9 @@ export interface ServerClientOptions {
      */
     fetch?: typeof fetch;
 
+    /** The user id the `token` belongs to: the identity its ordering and queued writes are kept under. Required with `token`. */
+    subject?: string;
+
     /**
      * Bearer token sent as `Authorization: Bearer <token>` on every RPC. In an
      * SSR loader you typically read this from the request (e.g. the session
@@ -43,7 +46,9 @@ export const createServerClient = (options: ServerClientOptions): LunoraClient =
     const client = new LunoraClient({ fetch: options.fetch, url: options.url });
 
     if (options.token !== undefined) {
-        client.setAuthToken(options.token);
+        // A token without its subject is refused by the client; `null` makes that refusal explicit.
+        // eslint-disable-next-line unicorn/no-null -- `null` is the signed-out subject; the client refuses a token without one
+        client.setAuthToken(options.token, options.subject ?? null);
     }
 
     return client;

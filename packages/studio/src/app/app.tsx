@@ -196,7 +196,7 @@ const StudioApp = ({ adminToken, basePath, baseUrl, client: injectedClient, rule
         const created = new LunoraAdminClient({ url: origin, ...(provider === undefined ? {} : { wsTicket: provider.getToken }) });
 
         if (provider !== undefined) {
-            created.setAuthToken(debouncedToken);
+            created.setAuthToken(debouncedToken, "studio-admin");
             created.onTokenExpired(provider.invalidate);
         }
 

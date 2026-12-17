@@ -761,7 +761,7 @@ describe("f5 — a frame already queued on a retired socket", () => {
         });
 
         // The open upgrade still presents "tok-a"; it must not outlive the sign-out.
-        client.setAuthToken(null);
+        client.setAuthToken(null, null);
 
         expect(signedIn?.closed).toBe(true);
         expect(seen.at(-1)).toBeUndefined();

@@ -57,14 +57,14 @@ describe("default shard probe guards", () => {
         const { answers, fetchImpl, requested, requests } = controlledFetch();
         const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
 
-        client.setAuthToken("token-a");
+        client.setAuthToken("token-a", "token-a");
 
         const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" });
         const held = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "__root__" });
 
         await requested(1);
 
-        client.setAuthToken("token-b");
+        client.setAuthToken("token-b", "token-b");
         answers[0]?.(answerWith("__root__"));
         await probe;
 
@@ -206,40 +206,6 @@ describe("default shard probe guards", () => {
         client.close();
     });
 
-    it("a mutation issued after another answer names the default is not held by a probe that is still out", async () => {
-        expect.hasAssertions();
-
-        const { answers, fetchImpl, requested, requests } = controlledFetch();
-        const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
-
-        // The probe stalls: its answer is not given until the end of the test.
-        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" }).catch(() => undefined);
-
-        await requested(1);
-
-        const read = client.query(fnRef("posts:list"), {});
-
-        await requested(2);
-
-        answers[1]?.(answerWith("__root__"));
-        await read;
-
-        const other = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "tenant-b" });
-
-        await requested(3);
-
-        // The name is known, so this named shard is not the default and is ordered on its own stream, from its first position.
-        expect(requests[2]?.get("x-lunora-client-order")).toBe("1");
-
-        answers[2]?.(answerWith("__root__"));
-        await other;
-
-        answers[0]?.(answerWith("__root__"));
-        await probe;
-
-        client.close();
-    });
-
     it("a mutation issued after the name is learned waits behind an earlier held mutation to the same shard", async () => {
         expect.hasAssertions();
 
@@ -337,29 +303,37 @@ describe("default shard probe guards", () => {
         client.close();
     });
 
-    it("a refresh that names no subject while a send waits keeps the bearer the send was issued under", async () => {
+    it("a mutation issued after another answer names the default is not held by a probe that is still out", async () => {
         expect.hasAssertions();
 
         const { answers, fetchImpl, requested, requests } = controlledFetch();
         const client = new LunoraClient({ fetch: fetchImpl, url: "http://app.test" });
 
-        client.setAuthToken("token-a", "user-1");
-
-        const probe = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" });
-        const held = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "__root__" });
+        // The probe stalls: its answer is not given until the end of the test.
+        const named = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "league-7" }).catch(() => undefined);
 
         await requested(1);
 
-        client.setAuthToken("token-b");
-        answers[0]?.(answerWith("__root__"));
-        await probe;
+        const read = client.query(fnRef("posts:list"), {});
 
         await requested(2);
 
-        expect(requests[1]?.get("authorization")).toBe("Bearer token-a");
-
         answers[1]?.(answerWith("__root__"));
-        await held;
+        await read;
+
+        // Learning the name released the mutations held behind the probe, and this one is not held by the probe that is still out.
+        const other = client.mutation(fnRef("cursors.flush"), {}, { shardKey: "tenant-b" });
+
+        await requested(3);
+
+        // This named shard is not the default: its own stream, from its first position.
+        expect(requests[2]?.get("x-lunora-client-order")).toBe("1");
+
+        answers[2]?.(answerWith("__root__"));
+        await other;
+
+        answers[0]?.(answerWith("__root__"));
+        await named;
 
         client.close();
     });
