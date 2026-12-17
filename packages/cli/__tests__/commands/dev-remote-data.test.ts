@@ -2,14 +2,14 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { REMOTE_DATA_SESSION_ENV } from "@lunora/config";
+import { REMOTE_DATA_SESSION_ENV, writeDevServerState } from "@lunora/config";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR } from "../../../../shared/remote-data-env";
 import daemonArguments from "../../src/commands/dev/daemon-arguments";
 import { devFlagConflict, execute, runDevCommand } from "../../src/commands/dev/handler";
 import type { DevOptions } from "../../src/commands/dev/index";
-import { startBackground } from "../../src/commands/dev/lifecycle";
+import { runDevBackground, startBackground } from "../../src/commands/dev/lifecycle";
 import { planDevCommand, remoteDataRefusal } from "../../src/commands/dev/plan";
 import type { RemoteDataSession } from "../../src/commands/dev/remote-data";
 import { remoteDataPersistDirectory, startRemoteDataSession } from "../../src/commands/dev/remote-data";
@@ -918,6 +918,44 @@ describe("lunora dev --remote-data", () => {
             });
 
             expect(command).toBe(process.execPath);
+        });
+
+        it("waits on a Vite background session's daemon record, whose guessed URL answers before lunora() confirms the wiring", async () => {
+            expect.assertions(2);
+
+            writeFileSync(join(cwd, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "1.0.0" } }), "utf8");
+
+            let background: Parameters<NonNullable<Parameters<typeof startBackground>[0]["run"]>>[0] | undefined;
+
+            await startBackground({
+                cwd,
+                jsonLogs: false,
+                logger: capture().logger,
+                options: { remoteData: "staging" } as DevOptions,
+                remote: true,
+                run: (options) => {
+                    background = options;
+
+                    return Promise.resolve({ code: 0 });
+                },
+            });
+
+            const result = await runDevBackground({
+                ...(background as NonNullable<typeof background>),
+                pollIntervalMs: 1,
+                probe: async () => true,
+                readyTimeoutMs: 2000,
+                spawnDetached: () => {
+                    // The daemon's placeholder, which only the dev-state plugin of a wired Vite server replaces.
+                    writeDevServerState(cwd, { launcherPid: process.pid, mode: "cli", pid: process.ppid, provisional: true, url: "http://localhost:5173" });
+
+                    // It stops the server once the confirmation deadline passes.
+                    return { exited: Promise.resolve(1), pid: process.ppid };
+                },
+            });
+
+            expect(background?.requireServerRecord).toBe(true);
+            expect(result.code).toBe(1);
         });
 
         it("refuses an Rsbuild project as a usage error, before anything starts", async () => {
