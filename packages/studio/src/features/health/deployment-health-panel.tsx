@@ -183,7 +183,7 @@ export const DeploymentHealthPanel = ({ probe }: DeploymentHealthPanelProps): Re
             <EmptyState
                 description={
                     gated
-                        ? t("The health endpoint is in the admin posture. Paste a valid admin token in the connect popover, or set its auth to public.")
+                        ? t("The health endpoint is in the admin posture. Switch to a connection with a valid admin token, or set its auth to public.")
                         : t("Couldn't reach the health endpoint: {message}", { message: live?.error ?? t("no response") })
                 }
                 testId="deployment-health-error"

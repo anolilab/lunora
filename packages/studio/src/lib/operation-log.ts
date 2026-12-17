@@ -374,11 +374,23 @@ class OperationLog {
     }
 }
 
-/**
- * The session's tape. A module singleton because the recording choke point
- * (`lib/internal.ts`) is not a React component and cannot read a context.
- */
-const operationLog = new OperationLog();
+const tapes = new WeakMap<object, OperationLog>();
 
-export { OPERATION_LOG_LIMIT, OperationLog, operationLog, summariseArgs };
+/**
+ * The tape of one client. Keyed by the client because that is what the recording choke point
+ * (`lib/recording-client.ts`) has at hand, and because a client belongs to one deployment in one
+ * mounted Studio: neither a switch nor a second Studio on the page can reach another's calls.
+ */
+const operationLogOf = (client: object): OperationLog => {
+    let tape = tapes.get(client);
+
+    if (tape === undefined) {
+        tape = new OperationLog();
+        tapes.set(client, tape);
+    }
+
+    return tape;
+};
+
+export { OPERATION_LOG_LIMIT, OperationLog, operationLogOf, summariseArgs };
 export type { OperationEntry, OperationKind };

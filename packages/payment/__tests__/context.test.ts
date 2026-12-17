@@ -1,8 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+
+import { definePolicies, definePolicy, defineSchema, defineTable, initLunora, rls } from "@lunora/server";
+import { createInProcessRuntime, resolveInProcessIdentity } from "@lunora/server/in-process";
+import type { SqlExec } from "@lunora/shard-engine";
+import { v } from "@lunora/values";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import type { PaymentAdapter } from "../src/adapter";
 import type { LunoraDatabaseLike } from "../src/context";
 import { paymentsFromContext } from "../src/context";
+import paymentExtension from "../src/schema";
 import type { Subscription } from "../src/types";
 
 const makeDb = (): LunoraDatabaseLike => {
@@ -194,5 +201,122 @@ describe("paymentsFromContext", () => {
         await expect(scoped.createCheckout({ ...checkout, referenceId: "user_1" })).resolves.toMatchObject({ id: "cs_1" });
         // The app's authorize is the whole check: a reference it does not list is still refused.
         await expect(scoped.createCheckout({ ...checkout, referenceId: "user_2" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+});
+
+/** The writer an action's `ctx.db` is on a `.rls("required")` schema: real SQLite behind the production guard. */
+const requiredSchemaDatabase = (): LunoraDatabaseLike => {
+    const sqlite = new DatabaseSync(":memory:");
+
+    onTestFinished(() => {
+        sqlite.close();
+    });
+
+    const sql: SqlExec = {
+        exec: <Row>(query: string, ...params: unknown[]) => {
+            const rows = sqlite.prepare(query).all(...(params as never[])) as Row[];
+
+            return { one: () => rows[0] as Row, [Symbol.iterator]: () => rows[Symbol.iterator](), toArray: () => rows };
+        },
+    };
+    const schema = defineSchema({ notes: defineTable({ body: v.string() }) })
+        .extend(paymentExtension)
+        .rls("required");
+    const { database } = createInProcessRuntime(schema, { sql }).createWriters(resolveInProcessIdentity(null));
+
+    return database as unknown as LunoraDatabaseLike;
+};
+
+describe('paymentsFromContext on a .rls("required") schema', () => {
+    it("keeps its payment_* bookkeeping without an rls() policy for those tables", async () => {
+        expect.assertions(3);
+
+        const db = requiredSchemaDatabase();
+        const payment = paymentsFromContext({ auth: { userId: "user_1" }, db }, { adapter: fakeAdapter });
+
+        // The request's own writer is guarded: the app reaching the table without a policy is refused.
+        await expect(async () => db.findMany("payment_customers")).rejects.toMatchObject({ code: "RLS_REQUIRED" });
+        await expect(
+            payment.createCheckout({ cancelUrl: "https://x/c", mode: "subscription", priceId: "price_1", referenceId: "user_1", successUrl: "https://x/o" }),
+        ).resolves.toMatchObject({ id: "cs_1" });
+        // The portal finds the customer the checkout stored, so the write landed.
+        await expect(payment.createPortalSession("user_1", "https://x/account")).resolves.toStrictEqual({ url: "https://portal.test" });
+    });
+
+    it("keeps its bookkeeping from inside a procedure whose own tables go through rls()", async () => {
+        expect.assertions(2);
+
+        const lunora = initLunora.dataModel<Record<string, never>>().create();
+        const notesPolicies = definePolicies([
+            definePolicy({ on: "insert", table: "notes", when: () => true }),
+            definePolicy({ on: "read", table: "notes", when: () => true }),
+        ]);
+        const checkoutWithNote = lunora.mutation.use(rls(notesPolicies)).mutation(async ({ ctx }) => {
+            const db = ctx.db as unknown as LunoraDatabaseLike;
+
+            await db.insert("notes", { body: "upgrading" });
+
+            return paymentsFromContext({ auth: { userId: "user_1" }, db }, { adapter: fakeAdapter }).createCheckout({
+                cancelUrl: "https://x/c",
+                mode: "subscription",
+                priceId: "price_1",
+                referenceId: "user_1",
+                successUrl: "https://x/o",
+            });
+        });
+        const db = requiredSchemaDatabase();
+
+        // The procedure's ctx.db is the rls() wrapper, which has no policy for payment_*.
+        await expect(checkoutWithNote.handler({ auth: { userId: "user_1" }, db }, {})).resolves.toMatchObject({ id: "cs_1" });
+        await expect(
+            paymentsFromContext({ auth: { userId: "user_1" }, db }, { adapter: fakeAdapter }).createPortalSession("user_1", "https://x/account"),
+        ).resolves.toStrictEqual({
+            url: "https://portal.test",
+        });
+    });
+
+    it("keeps an app's own policy on a payment table its rls() step names", async () => {
+        expect.assertions(1);
+
+        const lunora = initLunora.dataModel<Record<string, never>>().create();
+        const customerPolicies = definePolicies([
+            definePolicy({ on: "read", table: "payment_customers", when: () => true }),
+            definePolicy({ on: "insert", table: "payment_customers", when: () => false }),
+        ]);
+        const checkout = lunora.mutation.use(rls(customerPolicies)).mutation(async ({ ctx }) =>
+            paymentsFromContext({ auth: { userId: "user_1" }, db: ctx.db as unknown as LunoraDatabaseLike }, { adapter: fakeAdapter }).createCheckout({
+                cancelUrl: "https://x/c",
+                mode: "subscription",
+                priceId: "price_1",
+                referenceId: "user_1",
+                successUrl: "https://x/o",
+            }),
+        );
+
+        // authorize lets user_1 through, but the app's insert policy on payment_customers refuses the customer row.
+        await expect(checkout.handler({ auth: { userId: "user_1" }, db: requiredSchemaDatabase() }, {})).rejects.toMatchObject({ code: "FORBIDDEN" });
+    });
+
+    it("exposes a store that answers to the guard, while the facade's own bookkeeping goes through", async () => {
+        expect.assertions(3);
+
+        const payment = paymentsFromContext({ auth: { userId: "user_1" }, db: requiredSchemaDatabase() }, { adapter: fakeAdapter });
+
+        await expect(
+            payment.createCheckout({ cancelUrl: "https://x/c", mode: "subscription", priceId: "price_1", referenceId: "user_1", successUrl: "https://x/o" }),
+        ).resolves.toMatchObject({ id: "cs_1" });
+        // The raw store has no authorize in front of it, so a lookup of any reference goes through the guard.
+        await expect(payment.store.getCustomerByReference("stripe", "user_1")).rejects.toMatchObject({ code: "RLS_REQUIRED" });
+        await expect(payment.scoped(() => true).store.getCustomerByReference("stripe", "user_1")).rejects.toMatchObject({ code: "RLS_REQUIRED" });
+    });
+
+    it("still refuses a reference the caller does not own", async () => {
+        expect.assertions(1);
+
+        const payment = paymentsFromContext({ auth: { userId: "user_1" }, db: requiredSchemaDatabase() }, { adapter: fakeAdapter });
+
+        await expect(
+            payment.createCheckout({ cancelUrl: "https://x/c", mode: "subscription", priceId: "price_1", referenceId: "user_2", successUrl: "https://x/o" }),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
     });
 });

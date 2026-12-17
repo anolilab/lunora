@@ -338,6 +338,16 @@ describe("gatePlatformFeatures", () => {
         expect(result.diagnostics.filter((diagnostic) => diagnostic.name === "platform_unsupported_feature")).toStrictEqual([]);
     });
 
+    it.each(["celld", "node", "cloudflare"])("lets application events through on every target, since each rates them emulated (%s)", async (target) => {
+        expect.assertions(2);
+
+        const { gatePlatformFeatures } = await import("../src/platform-target");
+        const result = gatePlatformFeatures(ALL_OFF, target, { events: true });
+
+        expect(result.signals.events).toBe(true);
+        expect(result.diagnostics.filter((diagnostic) => diagnostic.name.startsWith("platform_"))).toStrictEqual([]);
+    });
+
     it("gates the celld target on what celld actually lacks, not on the whole surface", async () => {
         expect.assertions(7);
 

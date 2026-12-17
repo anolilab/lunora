@@ -52,6 +52,7 @@ import {
 import { withQuery } from "../client-urls";
 import { LunoraClient } from "../lunora-client";
 import type {
+    AdminTokenIdentity,
     AdminTokenSummary,
     AuthCapabilities,
     AuthConfigInfo,
@@ -87,7 +88,7 @@ import type {
     WorkflowInstancePage,
     WorkflowInstanceStatus,
 } from "../types";
-import { createAdminToken, listAdminTokens, revokeAdminToken } from "./admin-tokens";
+import { createAdminToken, getAdminTokenIdentity, listAdminTokens, revokeAdminToken } from "./admin-tokens";
 import { fetchArchitecture, fetchOpenApi, fetchOpenRpc, getCronJobs, listFunctions, runCronJob } from "./functions";
 import { facetGlobalColumn, listGlobalTables, readGlobalTablePage } from "./global-tables";
 import { deleteKvKey, getKvValue, listKvKeys, listKvNamespaces, putKvValue } from "./kv";
@@ -539,6 +540,14 @@ class LunoraAdminClient extends LunoraClient {
      */
     public async listAdminTokens(): Promise<AdminTokenSummary[]> {
         return listAdminTokens(this.adminHost);
+    }
+
+    /**
+     * Which admin credential this client presents: the root token, an `adminGate` grant, or a named
+     * token with its scopes and expiry. Open to every admin credential; never returns the secret.
+     */
+    public async getAdminTokenIdentity(): Promise<AdminTokenIdentity> {
+        return getAdminTokenIdentity(this.adminHost);
     }
 
     /**

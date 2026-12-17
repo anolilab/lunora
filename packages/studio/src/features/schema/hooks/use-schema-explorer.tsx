@@ -6,7 +6,7 @@ import useStudioClient from "../../../hooks/use-studio-client";
 import type { ColumnMeta, TableIndexesResult, TableIndexInfo, TableInfo, TablePage, TablesColumnsResult } from "../../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../../lib/admin";
 import { adminRef, callOptions, errorMessage, fireAndForget } from "../../../lib/internal";
-import { recordShard } from "../../../lib/shard-history";
+import { recordShard, useShardScope } from "../../../lib/shard-history";
 import type { DiagramTable } from "../schema-diagram";
 
 const LIST_TABLES = adminRef(ADMIN_FUNCTIONS.listTables);
@@ -68,6 +68,7 @@ interface SchemaExplorer {
  */
 const useSchemaExplorer = ({ initialShardKey, initialTable }: { initialShardKey?: string; initialTable?: string }): SchemaExplorer => {
     const client = useStudioClient();
+    const shardScope = useShardScope();
     const [view, setView] = useState<SchemaView>("graph");
     const { queryShardKey, setShardKey, shardKey } = useShardKey(initialShardKey);
     const [tableFilter, setTableFilter] = useState<string>("");
@@ -114,7 +115,7 @@ const useSchemaExplorer = ({ initialShardKey, initialTable }: { initialShardKey?
                     return;
                 }
 
-                recordShard(shard);
+                recordShard(shardScope, shard);
                 setTables(result);
                 setColumns({});
                 setIndexes({});
@@ -132,7 +133,7 @@ const useSchemaExplorer = ({ initialShardKey, initialTable }: { initialShardKey?
                 setError(errorMessage(error_));
             }
         },
-        [client],
+        [client, shardScope],
     );
 
     const refreshGlobal = useCallback(async (): Promise<void> => {

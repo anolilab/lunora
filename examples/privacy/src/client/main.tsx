@@ -3,7 +3,7 @@ import { LunoraClient } from "lunorash/client";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
-import { App } from "./App.js";
+import { App } from "./App";
 
 // `@cloudflare/vite-plugin` serves the Worker on the same origin as this page, so the client uses that origin.
 // The example does not support a frontend on another origin: sign-in and the Lunora calls would need trusted origins

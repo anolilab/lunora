@@ -147,6 +147,9 @@ const wideListCase = (target: BackendParityTarget) => async (): Promise<void> =>
     await expect(labelsWhere({ NOT: { label: { in: ["hit", null] } } })).resolves.toStrictEqual([]);
     await expect(labelsWhere({ NOT: { label: { in: [...DECOY_LABELS, "hit", null] } } })).resolves.toStrictEqual([]);
     await expect(labelsWhere({ NOT: { label: { in: Array.from({ length: WIDE }).fill(null) } } })).resolves.toStrictEqual([]);
+    // The same under a NOT IN: only the listed value is provably outside it, which is what a forbid keeps.
+    await expect(labelsWhere({ NOT: { label: { notIn: ["hit", null] } } })).resolves.toStrictEqual(["hit"]);
+    await expect(labelsWhere({ NOT: { label: { notIn: [...DECOY_LABELS, "hit", null] } } })).resolves.toStrictEqual(["hit"]);
 };
 
 const severalWideListsCase = (target: BackendParityTarget) => async (): Promise<void> => {

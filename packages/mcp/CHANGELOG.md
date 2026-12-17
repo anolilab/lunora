@@ -1,3 +1,7 @@
+## @lunora/mcp [1.0.0-alpha.298](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.297...@lunora/mcp@1.0.0-alpha.298) (2026-12-16)
+
+- feat: explain an RLS decision from Studio, MCP and the CLI (#1895)
+
 ## @lunora/mcp [1.0.0-alpha.297](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.296...@lunora/mcp@1.0.0-alpha.297) (2026-12-10)
 
 - feat!: add migrate and report-bug skills, default error docsUrl (#1869)

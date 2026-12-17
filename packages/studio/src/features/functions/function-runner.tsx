@@ -14,7 +14,7 @@ import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { adminRef, dispatchByKind, errorMessage, fireAndForget, formatTimestamp, jsonRowReplacer } from "../../lib/internal";
-import { recordShard } from "../../lib/shard-history";
+import { recordShard, useShardScope } from "../../lib/shard-history";
 import type { FunctionArgumentDescriptor, FunctionDescriptor, FunctionKind, RunStatus } from "../../lib/types";
 import { argumentsTemplate, formatSignature } from "./function-signature";
 
@@ -309,6 +309,7 @@ const withRecordedRun = (previous: RunHistoryEntry[], run: RecordedRun): RunHist
 export const FunctionRunner = ({ functions: functionsProp, runAsIdentity = false }: FunctionRunnerProps = {}): ReactElement => {
     const t = useT();
     const client = useStudioClient();
+    const shardScope = useShardScope();
 
     const [discovered, setDiscovered] = useState<FunctionDescriptor[] | null>(null);
     const [discoverError, setDiscoverError] = useState<null | string>(null);
@@ -414,7 +415,7 @@ export const FunctionRunner = ({ functions: functionsProp, runAsIdentity = false
                     ? await dispatchByKind(client, selected.kind, reference, parsedArgs, options)
                     : await client.query(RUN_AS, { args: parsedArgs as Record<string, unknown>, functionPath: selected.path, userId: forgedUserId }, options);
 
-            recordShard(shardKey);
+            recordShard(shardScope, shardKey);
             setResult(value);
             setStatus("success");
             record("success");

@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.256](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.255...@lunora/sql-store@1.0.0-alpha.256) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+
 ## @lunora/sql-store [1.0.0-alpha.255](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.254...@lunora/sql-store@1.0.0-alpha.255) (2026-12-06)
 
 - fix(server): judge write policies on the row the store writes (#1865)

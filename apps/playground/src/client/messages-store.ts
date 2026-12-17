@@ -3,9 +3,9 @@ import type { LunoraClient } from "@lunora/react";
 import type { Collection, Transaction } from "@tanstack/db";
 import type { OfflineExecutor } from "@tanstack/offline-transactions";
 
-import { api } from "../../lunora/_generated/api.js";
+import { api } from "../../lunora/_generated/api";
 // eslint-disable-next-line unicorn/prevent-abbreviations -- "Doc" is the generated dataModel type name; aliasing it breaks codegen
-import type { Doc, Id } from "../../lunora/_generated/dataModel.js";
+import type { Doc, Id } from "../../lunora/_generated/dataModel";
 
 /** Author projection mirrored from `users.list` (id + display name only). */
 export type UserRow = Pick<Doc<"users">, "_id" | "name">;

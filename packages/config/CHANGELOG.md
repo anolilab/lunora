@@ -1,3 +1,14 @@
+## @lunora/config [1.0.0-alpha.492](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.491...@lunora/config@1.0.0-alpha.492) (2026-12-16)
+
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
+## @lunora/config [1.0.0-alpha.491](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.490...@lunora/config@1.0.0-alpha.491) (2026-12-16)
+
+- feat(cli)!: app secrets in the gate, `doctor --strict` replaces `env doctor`, `alchemy init` (#1881)
+- fix(config): harden dev-vars scaffolding against pipes, links and stale state (#1914)
+- fix(vite): prepare .dev.vars beside the worker's wrangler config (#1902)
+- feat(vite): name the BYO Cloudflare plugin's config (#1897)
+
 ## @lunora/config [1.0.0-alpha.490](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.489...@lunora/config@1.0.0-alpha.490) (2026-12-15)
 
 - fix(ci): stop type checks reading their own half-built dist (#1896)

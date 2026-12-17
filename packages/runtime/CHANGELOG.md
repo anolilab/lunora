@@ -1,3 +1,17 @@
+## @lunora/runtime [1.0.0-alpha.316](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.315...@lunora/runtime@1.0.0-alpha.316) (2026-12-16)
+
+- feat(studio)!: switch between named deployments and host the Studio safely (#1921)
+
+## @lunora/runtime [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.314...@lunora/runtime@1.0.0-alpha.315) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
+## @lunora/runtime [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.313...@lunora/runtime@1.0.0-alpha.314) (2026-12-16)
+
+- feat: explain an RLS decision from Studio, MCP and the CLI (#1895)
+- feat(runtime)!: follow declared jurisdiction in clients (#1890)
+
 ## @lunora/runtime [1.0.0-alpha.313](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.312...@lunora/runtime@1.0.0-alpha.313) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)

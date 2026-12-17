@@ -106,7 +106,9 @@ const onDisconnect = (handler: LifecycleHandler): RegisteredLifecycleHook<"disco
  *
  * **No caller identity.** The hook dispatches as a trusted system call with no
  * request identity — `ctx.auth` is anonymous and RLS does not apply even under
- * `.rls("required")`, exactly as for a cron tick or a migration. RLS scopes rows
+ * `.rls("required")`, the tier a migration runs in. Only init hooks and reactors
+ * get it: a cron tick, a scheduled function and an internal procedure all run
+ * RLS-guarded. RLS scopes rows
  * to a user and an init hook has none, so `ctx.db` here sees every row: scope
  * your reads yourself. (`onConnect`/`onDisconnect` are the opposite case — they
  * carry the socket's verified identity and stay RLS-guarded.)

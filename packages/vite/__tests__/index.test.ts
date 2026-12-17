@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import type { Plugin } from "vite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -100,6 +100,87 @@ describe("index", () => {
 
             expect(functions.includes("export const LUNORA_FUNCTION_MANIFEST")).toBe(expected);
             expect(functions.includes('import * as lunora_messages_0 from "../messages.js"')).toBe(!expected);
+        });
+
+        it("records the remote D1 binding of the temp config remote bindings inject, which the project's own declares local", async () => {
+            expect.assertions(2);
+
+            vi.stubEnv("LUNORA_REMOTE", "1");
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                JSON.stringify({ ...JSON.parse(VALID_WRANGLER), d1_databases: [{ binding: "DB", database_id: "db-id", database_name: "app" }] }),
+                "utf8",
+            );
+
+            const plugins = lunora({ overlay: false, projectRoot: workdir, validateWrangler: false });
+            const remote = plugins.find((plugin) => plugin.name === "lunora:remote-bindings");
+            const devState = plugins.find((plugin) => plugin.name === "lunora:dev-state");
+
+            (remote?.config as (this: unknown, config: object, env: object) => void).call(undefined, {}, { command: "serve", mode: "development" });
+            (devState?.config as (this: unknown, config: object, env: object) => void).call(
+                undefined,
+                { root: workdir },
+                { command: "serve", mode: "development" },
+            );
+
+            const server = {
+                config: { logger: { error: () => {}, warn: () => {} }, mode: "development", root: workdir },
+                httpServer: { address: () => undefined, once: () => {} },
+                printUrls: () => {},
+                resolvedUrls: { local: ["http://localhost:5173/"], network: [] },
+            };
+            const post = (devState?.configureServer as (this: unknown, server: object) => (() => void) | undefined).call(undefined, server);
+
+            post?.();
+            server.printUrls();
+
+            try {
+                const record = JSON.parse(readFileSync(join(workdir, ".lunora", "dev.json"), "utf8"));
+
+                expect(record.externalSql).toStrictEqual(["DB (D1)"]);
+                // The temp config is written beside the project's own, so the worker still reads the project's `.dev.vars`.
+                expect(record.devVariables).toStrictEqual({ directory: workdir });
+            } finally {
+                (remote?.buildEnd as (this: unknown) => void).call(undefined);
+            }
+        });
+
+        it("cannot tell the SQL bindings when a later plugin moved Vite's root after the Cloudflare plugin resolved its config", () => {
+            expect.assertions(3);
+
+            const recordFor = (cloudflareRoot: string): Record<string, unknown> => {
+                rmSync(join(workdir, ".lunora"), { force: true, recursive: true });
+
+                const plugins = lunora({ overlay: false, projectRoot: workdir, validateWrangler: false });
+                const rootPlugin = plugins.find((plugin) => plugin.name === "lunora:cloudflare-root");
+                const devState = plugins.find((plugin) => plugin.name === "lunora:dev-state");
+
+                // Both read the config Vite started from: the dev-state plugin before the Cloudflare plugin, this one after it.
+                (devState?.config as (this: unknown, config: object, env: object) => void).call(
+                    undefined,
+                    { root: cloudflareRoot },
+                    { command: "serve", mode: "development" },
+                );
+                (rootPlugin?.config as (this: unknown, config: object) => void).call(undefined, { root: cloudflareRoot });
+
+                const server = {
+                    config: { logger: { error: () => {}, warn: () => {} }, mode: "development", root: workdir },
+                    httpServer: { address: () => undefined, once: () => {} },
+                    printUrls: () => {},
+                    resolvedUrls: { local: ["http://localhost:5173/"], network: [] },
+                };
+                const post = (devState?.configureServer as (this: unknown, server: object) => (() => void) | undefined).call(undefined, server);
+
+                post?.();
+                server.printUrls();
+
+                return JSON.parse(readFileSync(join(workdir, ".lunora", "dev.json"), "utf8"));
+            };
+
+            expect(recordFor(workdir).externalSql).toStrictEqual([]);
+            expect(recordFor(join(workdir, "site")).externalSql).toBeUndefined();
+            // A Windows root: `resolve` keeps its backslashes, while Vite's `config.root` has forward slashes.
+            expect(recordFor(`${dirname(workdir)}\\${basename(workdir)}`).externalSql).toStrictEqual([]);
         });
 
         it("rejects wranglerConfigPath unless the project brings its own Cloudflare plugin", () => {

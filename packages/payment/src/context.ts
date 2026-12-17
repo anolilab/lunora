@@ -2,7 +2,8 @@
  * Build a payment facade from a Lunora function context.
  *
  * This is what codegen wires `ctx.payments` to: the store rides the request's `ctx.db` (the app's
- * ShardDO), and authorization defaults to "the caller may only act on their own `userId`" — apps
+ * ShardDO) with the `.rls("required")` guard taken off, and authorization defaults to "the caller
+ * may only act on their own `userId`" — apps
  * keyed on org/workspace references pass a custom `authorize`, which receives the caller's `userId`
  * and the request's `db` (e.g. to check the caller is an owner/admin of the org being billed).
  * Adapters carry secrets, so the adapter is supplied by the caller (typically from a
@@ -16,6 +17,70 @@ import { createDatabasePaymentStore } from "./database-store";
 import type { EntitlementsConfig } from "./entitlements";
 import { LunoraPaymentError } from "./errors";
 import type { PaymentObserver } from "./observability";
+
+/**
+ * The key a `.rls("required")` schema's guard hangs the unguarded writer off
+ * (`RLS_UNWRAP_SYMBOL` in `@lunora/shard-engine`), read through the global symbol registry as the
+ * `rls()` middleware does, so this package takes no dependency on the engine.
+ */
+const RLS_UNWRAP_SYMBOL: symbol = Symbol.for("lunora.ctxdb.rls-unwrap");
+
+/**
+ * The key an `rls()`-wrapped writer publishes its chain under (`RLS_CHAIN_SYMBOL` in
+ * `@lunora/server`); its `raw` is the writer under every step, which is where the guard's own
+ * unwrapped writer went. A procedure that uses `rls()` hands this package the wrapper, not the guard.
+ */
+const RLS_CHAIN_SYMBOL: symbol = Symbol.for("lunora.rls.wrapped-chain");
+
+/**
+ * The writer the store keeps its `payment_*` bookkeeping through. The guard refuses every table the
+ * procedure reaches without an `rls()` policy, which would refuse the store's own tables on a schema
+ * that requires RLS: `authorize` is what scopes a caller here, so a payment table no `rls()` step
+ * names is reached unguarded. A table a step does name keeps the app's policies, which still apply on
+ * top of `authorize`. Without a guard (a schema that does not require RLS, a trusted context) the
+ * writer is used as it is.
+ */
+const bookkeepingDatabase = (database: LunoraDatabaseLike): LunoraDatabaseLike => {
+    const keyed = database as unknown as Record<PropertyKey, unknown>;
+    const chain = keyed[RLS_CHAIN_SYMBOL] as { raw?: LunoraDatabaseLike; steps?: ReadonlyArray<{ perTable: ReadonlyMap<string, unknown> }> } | undefined;
+    const unguarded = chain?.raw ?? (keyed[RLS_UNWRAP_SYMBOL] as LunoraDatabaseLike | undefined) ?? database;
+
+    if (chain === undefined || unguarded === database) {
+        return unguarded;
+    }
+
+    const writerFor = (table: string): LunoraDatabaseLike => (chain.steps?.some((step) => step.perTable.has(table)) ? database : unguarded);
+
+    return {
+        delete: async (table, id) => writerFor(table).delete(table, id),
+        findFirst: async (table, args) => writerFor(table).findFirst(table, args),
+        findMany: async (table, args) => writerFor(table).findMany(table, args),
+        insert: async (table, document) => writerFor(table).insert(table, document),
+        patch: async (table, id, patch) => writerFor(table).patch(table, id, patch),
+        patchIf: async (table, id, args) => {
+            const writer = writerFor(table);
+
+            if (writer.patchIf === undefined) {
+                throw new LunoraPaymentError("CONFIG_INVALID", "@lunora/payment: a guarded write needs ctx.db.patchIf, which this database does not provide");
+            }
+
+            return writer.patchIf(table, id, args);
+        },
+    };
+};
+
+/**
+ * Give the facade, and every `scoped` facade made from it, a `store` over the request's own writer. The raw
+ * store has no `authorize` in front of it, so it answers to the guard and the app's policies, as any read of
+ * `ctx.db` does; only the facade's own bookkeeping goes through {@link bookkeepingDatabase}.
+ */
+const withRequestStore = (payment: LunoraPayment, store: LunoraPayment["store"]): LunoraPayment => {
+    return {
+        ...payment,
+        scoped: (authorize) => withRequestStore(payment.scoped(authorize), store),
+        store,
+    };
+};
 
 /**
  * Structural subset of Lunora's `ctx.db` (the `findFirst`/`findMany(tableName, { where })` form).
@@ -105,12 +170,14 @@ export const paymentsFromContext = (context: PaymentContextLike, options: Paymen
     // `referenceId === userId` would match every orphaned (`""`) row.
     const caller = { db: context.db, userId: userId?.trim() ? userId : undefined };
 
-    return createPayment({
+    const payment = createPayment({
         adapter: options.adapter,
         authorize: authorize ? (referenceId) => authorize(referenceId, caller) : (referenceId) => caller.userId !== undefined && referenceId === caller.userId,
         entitlements: options.entitlements,
         observability: options.observability,
         singleSubscriptionPerReference: options.singleSubscriptionPerReference,
-        store: createDatabasePaymentStore(lunoraDatabaseToPaymentDatabase(context.db)),
+        store: createDatabasePaymentStore(lunoraDatabaseToPaymentDatabase(bookkeepingDatabase(context.db))),
     });
+
+    return withRequestStore(payment, createDatabasePaymentStore(lunoraDatabaseToPaymentDatabase(context.db)));
 };

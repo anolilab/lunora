@@ -1,6 +1,6 @@
 import { defineSchema, defineTable, v } from "lunorash/server";
 
-import { ratelimit } from "./ratelimit/schema.js";
+import { ratelimit } from "./ratelimit/schema";
 
 /**
  * feedback-board — a public feature-request board: post, upvote, discuss, and

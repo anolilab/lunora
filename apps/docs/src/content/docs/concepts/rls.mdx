@@ -25,6 +25,34 @@ const ownDocuments = definePolicy({
 export const listDocuments = query.use(rls(definePolicies([ownDocuments]))).query(async ({ ctx }) => ctx.db.documents.findMany());
 ```
 
+## Start with `.rls("required")`
+
+Opt-in per procedure means a procedure that forgets `.use(rls(...))` serves every
+row, and nothing fails. Mark the schema `.rls("required")` and that procedure is
+refused instead: `ctx.db` throws `RLS_REQUIRED` (HTTP 403) for any table it
+reaches without a policy. Opt a genuinely open table out with `.public()`.
+The refusal covers every procedure, not only public ones: internal queries,
+mutations and actions, crons and scheduled functions are refused the same way.
+Only `onShardInit` hooks and reactors, which have no caller to scope rows to,
+run without it.
+
+```ts
+import { defineSchema, defineTable, v } from "lunorash/server";
+
+export default defineSchema({
+    documents: defineTable({ ownerId: v.string(), title: v.string() }),
+    emojis: defineTable({ glyph: v.string() }).public(),
+}).rls("required");
+```
+
+`lunora init --here` writes its sample schema this way, and the registry items
+that store rows (`presence`, `saas`, `ratelimit`, `backup`) ship their procedures
+with `rls()` policies, so they work under it. On an existing schema
+without it, the [`rls_not_required`](/docs/concepts/advisors) advisor names the
+tables public procedures reach without `rls()`, and the Studio permissions matrix
+shows the same warning. It is not the default yet: turning it on refuses every
+table your procedures read without a policy, so add the policies first.
+
 ## Policies
 
 A **policy** is a pure function bound to a `table` and an operation (`on`). At
@@ -34,14 +62,82 @@ uses the return value to decide access:
 | `when` returns | On a `read`                                                                | On a write (`insert` / `update` / `delete`)                                   |
 | -------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `WhereInput`   | AND-merged into every query on the table; non-matching rows are invisible. | Evaluated against the candidate/pre-write row; a mismatch throws `FORBIDDEN`. |
-| `true`         | No predicate merged; unrestricted.                                         | The row is allowed.                                                           |
-| `false`        | The table matches **zero** rows.                                           | The operation throws `FORBIDDEN`.                                             |
+| `true`         | Grants every row; a `forbid(...)` still filters them.                      | The row is allowed.                                                           |
+| `false`        | Grants nothing; rows another read policy grants stay visible.              | The operation throws `FORBIDDEN`.                                             |
 | `undefined`    | This policy opts out (useful when branching on roles).                     | Opts out; when every policy for the op opts out, the write is denied.         |
 
 An `update` policy that opts out of the current row is still run on the patched
 row, and denies a `patch` or `replace` if it refuses that row. `restore()` is
-gated as an update too, but it has no patched row: only the current row is
-checked.
+gated as an update too, and its patched row is the restored one: the marker
+cleared and any update hook applied.
+
+### How policies combine
+
+- **Reads OR.** A row is visible when any read policy grants it. When none
+  does (each returns `false`, `deny()`, `undefined` or a predicate the row
+  fails), the read returns nothing.
+- **Writes AND.** Every write policy for the operation must allow it, and at
+  least one must: a table that has policies but none allowing the operation
+  refuses it (default-deny).
+- **A forbid wins.** A [`forbid(...)`](#forbid-policies) policy that refuses
+  overrides every grant, on reads and writes.
+- **Order never matters.** The same policies give the same decision in any
+  order.
+
+A table this `rls()` step names in no policy is not guarded by it, and reads of a
+table with write policies but no read policy are not narrowed. Under
+`.rls("required")` the schema guard refuses both.
+
+### Forbid policies
+
+A plain policy that returns `false` on a read only declines to grant; another read
+policy can still reveal the row. To refuse whatever the grants say, use
+`forbid(...)`. Its `when` names what is forbidden: `true` refuses the operation,
+a predicate refuses the rows it matches, and `false` or `undefined` refuse
+nothing.
+
+```ts
+import { definePermission, definePolicies, definePolicy, forbid } from "lunorash/server";
+
+const moderate = definePermission("documents:moderate");
+
+const documentPolicies = definePolicies([
+    definePolicy({ table: "documents", on: "read", when: ({ auth }) => ({ ownerId: auth.userId }) }),
+    definePolicy({ table: "documents", on: "update", when: ({ auth, row }) => row?.ownerId === auth.userId }),
+    // suspended users read nothing, whatever the grants say
+    forbid({ table: "documents", on: "read", when: ({ auth }) => auth.identity?.suspended === true }),
+    // archived documents are read-only; moderators are exempt
+    forbid({ table: "documents", on: "update", when: ({ auth }) => (auth.can(moderate) ? undefined : { archived: true }) }),
+]);
+```
+
+- On a **read**, a predicate drops the rows it matches from the filter
+  (`NOT predicate` is AND-ed in), so the rest stay visible; `true` returns no
+  rows.
+- On a **write**, a forbidden row throws `FORBIDDEN`. On an update the forbid is
+  checked against the current row and the patched row, so a patch cannot move a
+  row into what it forbids (archiving a row above is refused too; scope the
+  forbid with `auth` to let someone do it).
+- A **delete** forbid also covers the rows an `onDelete: "cascade"` removes:
+  deleting a parent whose cascade would reach a forbidden child throws
+  `FORBIDDEN`. Only forbids are taken there; the child table needs no delete
+  grant of its own, since the parent's delete policy already let the cascade
+  run. The refusal comes as the cascade reaches that child: inside a mutation
+  on a shard-local table it rolls back, but in an action, on a `.global()`
+  table or across backends the holders deleted before it stay deleted, as with
+  any cascade that fails partway.
+- A forbid **never allows**: the operation still needs an allowing policy, in
+  the same `rls()` step. Steps AND together, and a step whose policies for a
+  table are all forbids grants nothing, so a forbid-only step denies the table.
+- A row is refused unless it is provably outside the predicate, so a `NULL` in a
+  compared column refuses it, as SQL's `NOT (archived = true)` hides it. Add
+  `{ archived: { isNull: false } }` to the forbid's predicate to let `NULL` rows
+  through. A comparison some store could decide either way (text differing only
+  in case or trailing spaces, text outside printable ASCII, a range told apart
+  by punctuation, a number against text, a byte range, `NaN`) is not proof either: the
+  write check and `query()` refuse that row, though `findMany` may still
+  return it. So is a path through an object column holding a bigint, bytes or a
+  `Date`, and an `_id` or `_creationTime` on an insert, which has neither yet.
 
 The `on` operations are `read` (covers `get` / `findFirst` / `findMany` /
 `query` / `count`), `insert`, `update`, and `delete`. A `WhereInput` predicate
@@ -198,6 +294,8 @@ definePolicy({ table: "posts", on: "read", when: ({ ctx }) => ({ author: { is: {
 
 It is runtime-identical to `@lunora/server`'s `definePolicy`. Only the types
 narrow, so the `rls()` chain discovers a policy authored either way the same.
+`definePolicy.forbid(...)` is the typed `forbid(...)`. Prefer it: a forbid on a
+misspelt table guards nothing, and this one fails to compile instead.
 
 ## What's covered, what isn't
 
@@ -290,8 +388,9 @@ so a role-branched policy is set up the way production produces it:
 "is this row visible?" (the effective read `baseWhere` matches it); for writes
 it answers allow/deny exactly as the middleware would, including default-DENY on
 a participating table with no policy for the op. Pass the `roles` registry via
-`expectPolicy(policies, { roles })` to resolve `auth.can(...)`, and a `ctx` to
-back any `ctx`-reading policy. For an `update` WITH CHECK, pass the post-image as
+`expectPolicy(policies, { roles })` to resolve `auth.can(...)`, a `ctx` to
+back any `ctx`-reading policy, and your `schema` when it is `.rls("required")`, so a
+protected table the policies do not cover answers `false` as it does at request time. For an `update` WITH CHECK, pass the post-image as
 the fourth argument: `can("update", "docs", oldRow, nextRow)`.
 
 ### Explaining a decision
@@ -338,15 +437,21 @@ A few cases to know:
   relation predicate also returns `filter`, because only the SQL read
   (`findMany` and friends) resolves it, unless the row's own columns already
   decide it. The `query()` wrapper checks the predicate against the row alone, so
-  it drops a row that only a related record admits. A `row` the two read paths
-  can judge differently (a `contains` term that matches only when case is
-  folded, as SQL folds it, or a value SQL compares in its stored form) also
-  returns `filter` rather than a verdict.
+  it drops a row that only a related record admits, and refuses a forbid over a
+  relation predicate with `RELATION_PREDICATE_UNSUPPORTED` (read those with
+  `findMany`). A `row` the two read paths can judge differently (a `contains`
+  term that matches only when case is folded, as SQL folds it, or a value SQL
+  compares in its stored form) also returns `filter` rather than a verdict.
 - A table no policy names is allowed: this `rls()` step does not guard it. On a
   schema with `.rls("required")` the schema guard still refuses such a table, and
-  a read of a table with no read policy. A table that
+  a read of a table with no read policy; pass your schema as `schema` and the
+  explanation says `deny` for those too, as a request would. A table that
   has policies but none for the write operation is denied (default-deny), and
   `evaluated` is empty.
+- A `forbid(...)` policy carries `effect: "forbid"`. It shows as `deny` when it
+  refuses the row and `abstain` when it does not, and a refusal it causes reads
+  `forbidden by policy #2: …`. Forbids are evaluated, and listed, before the
+  allowing policies.
 - A policy that returns `undefined` shows as `abstain` and does not count
   toward the decision. A write whose policies all return `undefined` is denied,
   the same as a write with no policy (default-deny). On an `update`, such a

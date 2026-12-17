@@ -13,7 +13,7 @@ import { useT } from "../../i18n/i18n-context";
 import type { AuthMetrics, FunctionCallStat, LogEntry, LogsResult, MetricsSnapshot, MigrationStatusRow } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { adminRef, callOptions, errorMessage, fireAndForget } from "../../lib/internal";
-import { loadRecentShards } from "../../lib/shard-history";
+import { loadRecentShards, useShardScope } from "../../lib/shard-history";
 import { cn } from "../../lib/utils";
 import HealthDigest from "./health-digest";
 import { shardsToAggregate } from "./metrics-aggregate";
@@ -378,6 +378,7 @@ const ShardsSeenCard = ({ shards }: { readonly shards: ReadonlyArray<string> }):
 // react-doctor-disable-next-line react-doctor/prefer-useReducer -- the eight values are independent reads that arrive from separate queries at separate times, so one reducer would serialise updates that genuinely are not one transition
 export const HealthPanel = ({ initialShardKey }: HealthPanelProps): ReactElement => {
     const client = useStudioClient();
+    const shardScope = useShardScope();
     const t = useT();
 
     const [entries, setEntries] = useState<LogEntry[]>([]);
@@ -390,7 +391,7 @@ export const HealthPanel = ({ initialShardKey }: HealthPanelProps): ReactElement
     const [migrations, setMigrations] = useState<MigrationStatusRow[]>([]);
 
     // Recently-visited shard keys the studio remembers — read once on mount.
-    const [recentShards] = useState<string[]>(loadRecentShards);
+    const [recentShards] = useState<string[]>(() => loadRecentShards(shardScope));
 
     // Guard against overlapping refreshes (a live push landing mid-fan-out).
     const inFlightRef = useRef(false);

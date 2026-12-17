@@ -30,7 +30,6 @@
  * especially on a table removal, where `Doc_x` disappears while every file
  * referencing it stays.
  */
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { LunoraError } from "@lunora/errors";
@@ -40,6 +39,7 @@ import { assertRequiredPackages } from "./assert-required-packages";
 import type { CapabilityKey } from "./capabilities";
 import { usedCapabilities } from "./capabilities";
 import { discoverAgents } from "./discover/agents";
+import { declaresRootModule, defaultExportDeclaration } from "./discover/ast";
 import type { AuthClaim } from "./discover/auth-claims";
 import discoverAuthClaims from "./discover/auth-claims";
 import { discoverCloudflareModuleImports } from "./discover/cloudflare-modules";
@@ -48,6 +48,7 @@ import discoverCrons from "./discover/crons";
 import { discoverEnv } from "./discover/env";
 import type { FeatureUsage } from "./discover/feature-usage";
 import { discoverCapabilitySignals, featureUsageOf } from "./discover/feature-usage";
+import { isEventCatalogDeclaration } from "./discover/functions/internal/event-catalog";
 import { discoverIdentity } from "./discover/identity";
 import readPackageDependencies from "./discover/package-dependencies";
 import { discoverPlatformSignals } from "./discover/platform-signals";
@@ -156,6 +157,9 @@ interface DeclarationSurface {
     dataModelContent: string;
     /** Declared dependency names, or `undefined` when the manifest is absent/unreadable. */
     declaredDependencies: ReadonlySet<string> | undefined;
+    /** `lunora/events.ts` exists, default-exports a catalog and is not excluded, whatever the target's verdict. */
+    declaresEvents: boolean;
+
     /** The same names with the absent case flattened to an empty set. */
     dependencies: ReadonlySet<string>;
 
@@ -166,6 +170,7 @@ interface DeclarationSurface {
      * reach wrangler's `triggers.crons`.
      */
     entryCronTriggers: ReadonlyArray<string>;
+
     env: EnvIR | undefined;
 
     /**
@@ -174,6 +179,13 @@ interface DeclarationSurface {
      * through a local alias — the alias layer was pure restatement.
      */
     featureUsage: FeatureUsage;
+
+    /**
+     * `ctx.events` and the typed `defineListener`. Gated on the project declaring
+     * `lunora/events.ts`, whose default export the generated ShardDO imports to
+     * validate payloads, and on the target's `events` rating.
+     */
+    hasEvents: boolean;
 
     /**
      * `ctx.flags`. Gated on the project declaring `lunora/flags.ts`, NOT on
@@ -258,6 +270,13 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     assertNoWorkflowAgentCollision(workflows, agents);
 
     const containers = discoverContainers(project, lunoraDirectory);
+    const eventsFile = join(lunoraDirectory, "events.ts");
+    // A module that only shares the name (plain functions, a default export that is no catalog) is
+    // not wired: the shard imports the default export as the catalog and asks for a scheduler.
+    const eventsDefault = declaresRootModule(lunoraDirectory, "events.ts")
+        ? defaultExportDeclaration(project.getSourceFile(eventsFile) ?? project.addSourceFileAtPath(eventsFile))
+        : undefined;
+    const declaresEvents = eventsDefault !== undefined && isEventCatalogDeclaration(eventsDefault);
     const storageRulesMetadata = discoverStorageRulesMetadata(project, lunoraDirectory);
 
     // Crons are discovered here, beside the workflows and agents they resolve
@@ -337,6 +356,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         containerSandboxTools: containers.some((container) => container.sandbox === true),
         deliveryAuthorization: codeSignals.deliveryAuthorization,
         durableStreams: codeSignals.durableStreams,
+        events: declaresEvents,
         globalTables: schema.tables.some((table) => table.shardMode === "global"),
         liveContext: codeSignals.liveContext,
         liveStreams: codeSignals.liveStreams,
@@ -373,6 +393,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     // Same for `services`: a target rating them unsupported gets no `ctx.services`.
     const supportedServices = platformGate.signals.services === false ? [] : services;
 
+    const hasEvents = declaresEvents && platformGate.signals.events !== false;
     const declaredDependencies = readPackageDependencies(projectRoot);
     const dependencies = declaredDependencies ?? new Set<string>();
     const useUmbrella = dependencies.has("lunorash");
@@ -387,7 +408,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
     assertRequiredPackages(schema, declaredDependencies, {
         agents: agents.length > 0,
         hasVectors: vectorStoreSupported,
-        scheduler: featureUsage.scheduler || crons.length > 0,
+        scheduler: featureUsage.scheduler || crons.length > 0 || hasEvents,
         storage: featureUsage.storage || storageRulesMetadata.rules.length > 0 || Object.keys(buildStorageColumns(schema)).length > 0,
         // The POST-gate usage, the same record the emitters read: a bare
         // `ctx.kv` / `ctx.ai` read pulls that capability's package into
@@ -397,8 +418,8 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         usage: featureUsage,
     });
 
-    const hasFlags = existsSync(join(lunoraDirectory, "flags.ts"));
-    const hasNotify = existsSync(join(lunoraDirectory, "notify.ts"));
+    const hasFlags = declaresRootModule(lunoraDirectory, "flags.ts");
+    const hasNotify = declaresRootModule(lunoraDirectory, "notify.ts");
 
     return {
         agents,
@@ -411,7 +432,9 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         entryCronTriggers,
         workerEntryCrons,
         env,
+        declaresEvents,
         featureUsage,
+        hasEvents,
         hasFlags,
         hasNotify,
         authClaims,
@@ -439,6 +462,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
             // declares the feature without importing anything, so `featureUsage`
             // never sees it. The emitter AND's it with `schema.vectorIndexes`.
             hasVectors: vectorStoreSupported,
+            hasEvents,
             hasFlags,
             authClaims,
             hasNotify,

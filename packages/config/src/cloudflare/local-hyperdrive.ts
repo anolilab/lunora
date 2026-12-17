@@ -531,4 +531,4 @@ const startLocalHyperdrive = async (options: StartLocalHyperdriveOptions): Promi
 };
 
 export type { LocalHyperdrive, PgliteParts, PgliteRuntime, StartLocalHyperdriveOptions };
-export { bindingsNeedingDatabase, releaseHeldLocks, serveDatabase, startLocalHyperdrive };
+export { bindingsNeedingDatabase, LOCAL_CONNECTION_STRING_PREFIXES, releaseHeldLocks, serveDatabase, startLocalHyperdrive };

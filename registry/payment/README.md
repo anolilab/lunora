@@ -124,6 +124,15 @@ The item ships the `vars` entry **empty on purpose**. `vars` is deployed configu
 
 Then run `lunora codegen` to wire `ctx.payments` onto `ActionCtx`.
 
+## On a `.rls("required")` schema
+
+`mySubscriptions` reads `payment_subscriptions` through `rls(subscriptionPolicies)`: the rows
+whose `referenceId` is the caller's user id, none for an anonymous caller. If you bill an
+organisation instead, change that policy with the query. `checkout`, `track`, `check` and
+`portal` need no policy: `@lunora/payment` writes its `payment_*` bookkeeping past the schema
+guard, and scopes the caller with its own authorizer (by default, `referenceId` must be the
+caller's user id).
+
 ## What you own
 
 Everything under `lunora/payment/` is copied into your repo. Change the feature ids, the plan shape, the return URLs, or add your own payment-adjacent functions. `@lunora/payment` provides the adapters, the store, and the entitlement engine; this item is the idiomatic Lunora glue that turns them into `api.payment.*`.

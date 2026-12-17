@@ -104,6 +104,101 @@ describe("createPolicyDsl — relation-aware typed definePolicy", () => {
             .toMatchTypeOf<{ on: "delete" | "insert" | "read" | "update"; table: "posts" }>();
     });
 
+    it("builds a forbid through definePolicy.forbid, with the table checked like a grant", () => {
+        expect.assertions(1);
+
+        const policy = definePolicy.forbid({
+            on: "update",
+            table: "posts",
+            when: () => {
+                return { title: "locked" };
+            },
+        });
+
+        expect(policy).toMatchObject({ effect: "forbid", on: "update", table: "posts" });
+
+        // @ts-expect-error — "ghosts" is not a table in DataModel, so a forbid on it would guard nothing.
+        definePolicy.forbid({ on: "read", table: "ghosts", when: () => true });
+    });
+
+    it("takes a relation predicate on a read forbid and refuses one on a write forbid", () => {
+        expect.assertions(1);
+
+        const onRead = definePolicy.forbid({
+            on: "read",
+            table: "posts",
+            when: () => {
+                return { author: { is: { orgId: "o1" } } };
+            },
+        });
+
+        expect(onRead).toMatchObject({ effect: "forbid", on: "read" });
+
+        // @ts-expect-error — a write forbid is checked row by row, which cannot resolve a relation predicate.
+        definePolicy.forbid({
+            on: "update",
+            table: "posts",
+            when: () => {
+                return { author: { is: { orgId: "o1" } } };
+            },
+        });
+    });
+
+    it("refuses a forbid comparing a field with {}, which the runtime rejects with BAD_REQUEST", () => {
+        expect.assertions(1);
+
+        const valid = definePolicy.forbid({
+            on: "read",
+            table: "posts",
+            when: () => {
+                return { AND: [{ title: { contains: "x" } }], author: { is: { orgId: "o1" } }, NOT: { authorId: "a1" } };
+            },
+        });
+
+        expect(valid).toMatchObject({ effect: "forbid", on: "read" });
+
+        definePolicy.forbid({
+            on: "read",
+            table: "posts",
+            // @ts-expect-error — an empty operator bag is a value to SQL and no condition to the row check.
+            when: () => {
+                return { title: {} };
+            },
+        });
+        definePolicy.forbid({
+            on: "update",
+            table: "posts",
+            // @ts-expect-error — the same, on a write forbid.
+            when: () => {
+                return { title: {} };
+            },
+        });
+        definePolicy.forbid({
+            on: "update",
+            table: "posts",
+            // @ts-expect-error — the same, inside an AND.
+            when: () => {
+                return { AND: [{ title: {} }] };
+            },
+        });
+        definePolicy.forbid({
+            on: "read",
+            table: "posts",
+            // @ts-expect-error — the same, under a NOT.
+            when: () => {
+                return { NOT: { title: {} } };
+            },
+        });
+        definePolicy.forbid({
+            on: "read",
+            table: "posts",
+            // @ts-expect-error — an empty relation node is refused the same way.
+            when: () => {
+                return { author: {} };
+            },
+        });
+    });
+
     it("rejects an unknown table at compile time", () => {
         expect.assertions(0);
 

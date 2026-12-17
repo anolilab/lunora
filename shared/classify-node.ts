@@ -96,6 +96,12 @@ const viewGetters = {
     },
 };
 
+/**
+ * Max nesting depth the wire codec encodes and decodes, mirroring Cap'n Web's own 64-level cap.
+ * Here so a walk that runs ahead of the codec (the event payload copy) stops at the same level.
+ */
+export const WIRE_MAX_DEPTH = 64;
+
 /*
  * Readers for a value {@link classifyNode} branded. The brand is the internal slot, so the contents come from the
  * slot too, through the same native functions: an `entries()`, iterator, `getTime` or `buffer` a subclass (or a

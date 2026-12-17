@@ -35,6 +35,13 @@ interface ThemeProviderProps {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
+/**
+ * The theme class on the studio's scoped root, for overlays that mount on `<body>` and so fall outside it.
+ * Not derived from {@link ThemeContext}: a bare `<Studio>` resolves a theme but leaves applying it to its
+ * host, and an overlay that applied it alone would not match the page.
+ */
+const OverlayThemeClassContext = createContext<string | undefined>(undefined);
+
 const ThemeProvider = ({ children, defaultTheme = "system" }: ThemeProviderProps): ReactNode => {
     const [theme, setThemeState] = useState<ThemePreference>(() => loadThemePreference(defaultTheme));
     const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme());
@@ -90,4 +97,4 @@ const useTheme = (): ThemeContextValue => {
 };
 
 export type { ThemeContextValue, ThemeProviderProps };
-export { EnsureThemeProvider, ThemeProvider, useTheme };
+export { EnsureThemeProvider, OverlayThemeClassContext, ThemeProvider, useTheme };

@@ -16,8 +16,8 @@ worker. Reach for this app when you want to **host** the studio separately
 pnpm --filter @lunora/studio-app dev
 ```
 
-Then open the studio URL it prints (http://localhost:5174 in the main checkout) and paste your `LUNORA_ADMIN_TOKEN` into the
-header field (or pre-fill it in dev with `VITE_LUNORA_ADMIN_TOKEN`).
+Then open the studio URL it prints (http://localhost:5174 in the main checkout) and connect with your
+`LUNORA_ADMIN_TOKEN` (or pre-fill it in dev with `VITE_LUNORA_ADMIN_TOKEN`).
 
 In the **dev server** the studio always talks to its own origin and vite's
 `/_lunora` proxy forwards every call to the worker, so the browser only ever uses

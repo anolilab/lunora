@@ -187,6 +187,9 @@ export type PatchVerifier = (previous: Record<string, unknown>, next: Record<str
  */
 export type DeleteVerifier = (row: Record<string, unknown>) => boolean;
 
+/** A {@link DeleteVerifier} for each row an `onDelete: "cascade"` removes, given the table that row is in. */
+export type CascadeVerifier = (table: string, row: Record<string, unknown>) => boolean;
+
 /**
  * Decides whether a row may be inserted, given the row the store is about to write: the caller's document with every
  * default filled in and each transform column parsed. The RLS gate passes one so its insert policy is taken on what
@@ -879,8 +882,20 @@ export interface DatabaseWriterLike {
      *
      * `verify` is taken on the row as the store reads it just before deleting it, as `patch`'s is; `false`
      * raises FORBIDDEN and deletes nothing.
+     *
+     * `verifyCascade` is taken the same way on each row an `onDelete: "cascade"` removes, named by its own table,
+     * and is carried on to the cascades below it. `verify` judges only the row the call targets.
      */
-    delete: (table: string, id: string, options?: { hard?: boolean; skipOnDelete?: boolean; verify?: DeleteVerifier }) => Promise<void>;
+    delete: (
+        table: string,
+        id: string,
+        options?: {
+            hard?: boolean;
+            skipOnDelete?: boolean;
+            verify?: DeleteVerifier;
+            verifyCascade?: CascadeVerifier;
+        },
+    ) => Promise<void>;
 
     deleteAll?: (tableName: string, options?: { chunkSize?: number; hard?: boolean }) => Promise<{ deleted: number }>;
 
@@ -891,12 +906,17 @@ export interface DatabaseWriterLike {
      * own `deleteMany` does not read it: its rows roll back with the DO transaction and announce themselves.
      *
      * `verify` maps an id to the `delete` verdict for that row, taken as `delete` takes it; an id it does not name
-     * is deleted unchecked.
+     * is deleted unchecked. `verifyCascade` is `delete`'s, for every id.
      */
     deleteMany?: (
         table: string,
         ids: ReadonlyArray<string>,
-        options?: { limit?: number; onStored?: (ids: ReadonlyArray<string>) => void; verify?: ReadonlyMap<string, DeleteVerifier> },
+        options?: {
+            limit?: number;
+            onStored?: (ids: ReadonlyArray<string>) => void;
+            verify?: ReadonlyMap<string, DeleteVerifier>;
+            verifyCascade?: CascadeVerifier;
+        },
     ) => Promise<{ deleted: number }>;
 
     /**
@@ -1075,7 +1095,8 @@ export interface DatabaseWriterLike {
 
     /** `verify` is taken on the row the replace writes, after defaults and update hooks; `false` raises FORBIDDEN. */
     replace: (table: string, id: string, document: Record<string, unknown>, options?: { allowExplicitId?: boolean; verify?: PatchVerifier }) => Promise<void>;
-    restore?: (table: string, id: string) => Promise<void>;
+    /** `verify` is taken on the restored row, after update hooks, as `patch`'s is; `false` raises FORBIDDEN. */
+    restore?: (table: string, id: string, options?: { verify?: PatchVerifier }) => Promise<void>;
 
     /**
      * Soft-delete marker column per table, for tables declared `.softDelete()`. The writer's `delete`

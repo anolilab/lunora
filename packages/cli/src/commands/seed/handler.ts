@@ -18,7 +18,6 @@ import { resolveProductionWorkerUrl } from "../../util/resolve-target";
 import { tuiConfirm } from "../../util/tui-prompts";
 import type { StreamingFetchLike } from "../data-transfer";
 import { runImportCommand } from "../data-transfer";
-import { runResetCommand } from "../reset/handler";
 import type { SeedOptions } from "./index";
 
 interface SeedCommandOptions {
@@ -39,8 +38,6 @@ interface SeedCommandOptions {
     /** Epoch-ms reference for time-valued columns; pin with `seed` for byte-identical rows. */
     now?: number;
     prod?: boolean;
-    /** Wipe local `.wrangler/state` before seeding (local dev only). */
-    reset?: boolean;
     /** Deterministic seed — same value yields identical rows (default 0). */
     seed?: number;
     /** Seed only this table; its FK-parent tables are seeded automatically so foreign keys resolve. */
@@ -98,9 +95,8 @@ const seedFailure = (code: number, error: string): SeedCommandResult => {
 
 /**
  * Validate the seed preconditions that don't need the parsed schema: the schema
- * file must exist, and `--reset` (local `.wrangler/state` only) is incompatible
- * with a remote/production target. Returns a failure result to short-circuit on,
- * or `undefined` when the run may proceed.
+ * file must exist. Returns a failure result to short-circuit on, or `undefined`
+ * when the run may proceed.
  */
 const guardSeedTargets = (options: SeedCommandOptions, schemaPath: string): SeedCommandResult | undefined => {
     if (!existsSync(schemaPath)) {
@@ -109,16 +105,6 @@ const guardSeedTargets = (options: SeedCommandOptions, schemaPath: string): Seed
         options.logger.error(message);
 
         return seedFailure(EXIT_CODE.NOT_FOUND, message);
-    }
-
-    // `--reset` clears local `.wrangler/state` only; it cannot touch a remote
-    // deployment, so refuse it the moment a remote target is in play.
-    if (options.reset === true && targetsRemoteWorker({ prod: options.prod, url: options.url })) {
-        const message = "--reset only clears local .wrangler/state and cannot be combined with --prod or a remote --url";
-
-        options.logger.error(message);
-
-        return seedFailure(EXIT_CODE.USAGE, message);
     }
 
     return undefined;
@@ -163,9 +149,10 @@ const insertSeedRows = async (ndjson: string, generated: number, tables: number,
         if (conflicts > 0) {
             // Seeding is deterministic: a re-run with the same `--seed` regenerates
             // the same `_id`s, which the import path skips as conflicts. Point the
-            // user at the two ways to get a clean insert.
+            // user at the two ways to get a clean insert. Clearing the local data
+            // needs the dev server stopped: it holds the databases open.
             options.logger.warn(
-                `${String(conflicts)} row(s) skipped — their _id already exists. Seeding is deterministic; re-run with --reset to wipe local state first, or a different --seed for fresh ids.`,
+                `${String(conflicts)} row(s) skipped — their _id already exists. Seeding is deterministic; use a different --seed for fresh ids, or stop lunora dev, run lunora reset, start lunora dev and seed again.`,
             );
         }
 
@@ -331,23 +318,10 @@ const runSeedCommand = async (options: SeedCommandOptions): Promise<SeedCommandR
         };
     }
 
-    // Checked BEFORE the wipe: `--reset --count 0` used to destroy the local dev
-    // database and only then warn there was nothing to insert — exiting 0.
     if (generated === 0) {
         options.logger.warn("no rows generated — nothing to insert");
 
         return { code: 0, data: { conflicts: 0, generated: 0, inserted: 0, tables: plan.length }, ndjson };
-    }
-
-    if (options.reset === true) {
-        // `yes` is forwarded, not hard-coded: `--reset` deletes `.wrangler/state`
-        // exactly as `lunora reset` does, and passing `true` unconditionally
-        // bypassed that command's own confirmation.
-        const reset = await runResetCommand({ confirm: options.confirm, cwd, logger: options.logger, yes: options.yes });
-
-        if (reset.code !== 0) {
-            return { code: reset.code, error: "seed: --reset could not clear local state", ndjson };
-        }
     }
 
     const aborted = await confirmRemoteSeedTarget(options, { generated, ndjson, tables: plan.length });
@@ -370,7 +344,6 @@ const execute: CommandHandler<SeedOptions> = defineHandler<SeedOptions, SeedComm
         format,
         logger,
         prod: options.prod === true,
-        reset: options.reset === true,
         now: options.now,
         seed: options.seed,
         table: options.table,

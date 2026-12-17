@@ -2,8 +2,8 @@ import { useMutation, useQuery } from "@lunora/react";
 import type { ReactElement } from "react";
 import { useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import type { Doc as Document_ } from "../../lunora/_generated/dataModel.js";
+import { api } from "../../lunora/_generated/api";
+import type { Doc as Document_ } from "../../lunora/_generated/dataModel";
 
 /**
  * Author dashboard. Lets a signed-in user write a markdown post, attach a

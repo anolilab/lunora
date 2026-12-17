@@ -35,13 +35,15 @@
  */
 import { LunoraError } from "@lunora/errors";
 import { RateLimiter, rateLimit, createMemoryStore } from "lunorash/ratelimit";
+import type { RlsContextIn } from "lunorash/server";
+import { definePolicies, definePolicy, rls } from "lunorash/server";
 
 import type { MutationCtx } from "#lunora/_generated/server.js";
 import { internalMutation, mutation, query, v } from "#lunora/_generated/server.js";
 
-import { PRESENCE_TABLE, PRESENCE_TTL_MS } from "./schema.js";
+import { PRESENCE_TABLE, PRESENCE_TTL_MS } from "./schema";
 
-export { presence } from "./schema.js";
+export { presence } from "./schema";
 
 /**
  * Per-session rate limit for the public `heartbeat` mutation — clients call it on
@@ -81,6 +83,58 @@ const presenceTenant = (identity: unknown): string => {
 
     return typeof orgId === "string" ? orgId : "";
 };
+
+/** What a policy reading the injected clock needs from the procedure context. */
+type PresencePolicyContext = RlsContextIn & { now: number };
+
+/** The row's owner, or `undefined` for an anonymous session (an absent column can read back as `null`). */
+const ownerOf = (row: Record<string, unknown> | undefined): string | undefined => (typeof row?.["userId"] === "string" ? row["userId"] : undefined);
+
+/**
+ * Who may touch which presence rows, so a `.rls("required")` schema serves the table. Each
+ * caller reaches only their tenant's rooms ({@link presenceTenant}); inside one, every member
+ * sees the whole room, a session writes only rows it may own, and a delete removes the caller's
+ * own row or one that has expired (the reclaim a joining session runs). The handlers enforce
+ * the same rules first, so these refuse only what a handler edit would let through.
+ *
+ * The table is spelled as a literal: codegen reads policy tables from the AST and does not
+ * resolve `PRESENCE_TABLE`.
+ */
+export const presencePolicies = definePolicies([
+    definePolicy({ on: "read", table: "presence_present", when: ({ auth }) => ({ tenantId: presenceTenant(auth.identity) }) }),
+    definePolicy({
+        on: "insert",
+        table: "presence_present",
+        when: ({ auth, row }) => row?.["tenantId"] === presenceTenant(auth.identity) && ownerOf(row) === (auth.userId ?? undefined),
+    }),
+    // Checked on the stored row and on the replacement: an anonymous row may be claimed by its
+    // session's signed-in user, an owned row stays with its owner.
+    definePolicy({
+        on: "update",
+        table: "presence_present",
+        when: ({ auth, row }) => row?.["tenantId"] === presenceTenant(auth.identity) && (ownerOf(row) === undefined || ownerOf(row) === auth.userId),
+    }),
+    definePolicy<PresencePolicyContext>({
+        on: "delete",
+        table: "presence_present",
+        when: ({ auth, ctx, row }) =>
+            row?.["tenantId"] === presenceTenant(auth.identity) &&
+            ((ownerOf(row) !== undefined && ownerOf(row) === auth.userId) || (row["lastSeen"] as number) <= ctx.now - PRESENCE_TTL_MS),
+    }),
+]);
+
+/**
+ * `sweep`'s grant: expired rows of every tenant, and nothing else. It is internal and acts for
+ * no caller, so the only boundary left to draw is the one its job has.
+ */
+export const presenceSweepPolicies = definePolicies([
+    definePolicy<PresencePolicyContext>({ on: "read", table: "presence_present", when: ({ ctx }) => ({ lastSeen: { lte: ctx.now - PRESENCE_TTL_MS } }) }),
+    definePolicy<PresencePolicyContext>({
+        on: "delete",
+        table: "presence_present",
+        when: ({ ctx, row }) => (row?.["lastSeen"] as number) <= ctx.now - PRESENCE_TTL_MS,
+    }),
+]);
 
 /** A single present member as returned by `listPresent`. */
 interface PresenceMember {
@@ -148,6 +202,7 @@ export const heartbeat = mutation
     // from a client header). Without the `ctx.ip` hop every anonymous client
     // shares one `"anon"` bucket, so a single one exhausts the limit for all of
     // them — see the `ratelimit_key_spoofable_or_global` advisor lint.
+    .use(rls(presencePolicies))
     .use(rateLimit(limiter, "heartbeat", { key: (ctx) => ctx.auth.userId ?? ctx.ip ?? "anon" }))
     .mutation(async ({ args: { data, roomId, sessionId }, ctx }): Promise<{ lastSeen: number }> => {
         if (data !== undefined) {
@@ -219,6 +274,7 @@ export const heartbeat = mutation
  */
 export const leave = mutation
     .input({ roomId: v.string().max(256), sessionId: v.string().max(256) })
+    .use(rls(presencePolicies))
     .mutation(async ({ args: { roomId, sessionId }, ctx }): Promise<{ left: boolean }> => {
         const tenantId = presenceTenant(await ctx.auth.getIdentity());
         const existing = await ctx.db
@@ -239,36 +295,39 @@ export const leave = mutation
  * Live query: the non-expired members of `roomId` in the caller's tenant, newest
  * heartbeat first. Subscribe to it for a reactive present-list.
  */
-export const listPresent = query.input({ roomId: v.string().max(256) }).query(async ({ args: { roomId }, ctx }): Promise<PresenceMember[]> => {
-    const cutoff = ctx.now - PRESENCE_TTL_MS;
-    const tenantId = presenceTenant(await ctx.auth.getIdentity());
+export const listPresent = query
+    .input({ roomId: v.string().max(256) })
+    .use(rls(presencePolicies))
+    .query(async ({ args: { roomId }, ctx }): Promise<PresenceMember[]> => {
+        const cutoff = ctx.now - PRESENCE_TTL_MS;
+        const tenantId = presenceTenant(await ctx.auth.getIdentity());
 
-    const rows = await ctx.db
-        .query(PRESENCE_TABLE)
-        .withIndex("byTenantRoomSession", (q) => q.eq("tenantId", tenantId).eq("roomId", roomId))
-        .collect();
+        const rows = await ctx.db
+            .query(PRESENCE_TABLE)
+            .withIndex("byTenantRoomSession", (q) => q.eq("tenantId", tenantId).eq("roomId", roomId))
+            .collect();
 
-    return rows
-        .filter((row) => (row["lastSeen"] as number) > cutoff)
-        .map((row) => {
-            const member: PresenceMember = {
-                lastSeen: row["lastSeen"] as number,
-                roomId: row["roomId"] as string,
-                sessionId: row["sessionId"] as string,
-            };
+        return rows
+            .filter((row) => (row["lastSeen"] as number) > cutoff)
+            .map((row) => {
+                const member: PresenceMember = {
+                    lastSeen: row["lastSeen"] as number,
+                    roomId: row["roomId"] as string,
+                    sessionId: row["sessionId"] as string,
+                };
 
-            if (row["userId"] !== undefined) {
-                member.userId = row["userId"] as string;
-            }
+                if (row["userId"] !== undefined) {
+                    member.userId = row["userId"] as string;
+                }
 
-            if (row["data"] !== undefined) {
-                member.data = row["data"] as Record<string, unknown>;
-            }
+                if (row["data"] !== undefined) {
+                    member.data = row["data"] as Record<string, unknown>;
+                }
 
-            return member;
-        })
-        .toSorted((a, b) => b.lastSeen - a.lastSeen);
-});
+                return member;
+            })
+            .toSorted((a, b) => b.lastSeen - a.lastSeen);
+    });
 
 /**
  * Hard-delete expired rows in the shard this runs on, on demand. The table's
@@ -292,6 +351,7 @@ export const listPresent = query.input({ roomId: v.string().max(256) }).query(as
  */
 export const sweep = internalMutation
     .input({ roomId: v.optional(v.string()), tenantId: v.optional(v.string()) })
+    .use(rls(presenceSweepPolicies))
     .mutation(async ({ args: { roomId, tenantId }, ctx }): Promise<{ deleted: number }> => {
         const cutoff = ctx.now - PRESENCE_TTL_MS;
 

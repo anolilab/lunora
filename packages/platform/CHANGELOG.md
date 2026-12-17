@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.88](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.87...@lunora/platform@1.0.0-alpha.88) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
 ## @lunora/platform [1.0.0-alpha.87](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.86...@lunora/platform@1.0.0-alpha.87) (2026-12-09)
 
 - feat(server)!: add defineLock for non-blocking action locks (#1868)

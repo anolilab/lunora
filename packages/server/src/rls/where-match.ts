@@ -31,9 +31,10 @@ import { LunoraError } from "@lunora/errors";
 // same predicate for the same reason (a class instance has no own enumerable
 // keys and would silently encode to `{}`). `Array.isArray` is subsumed: an
 // array's prototype is `Array.prototype`, not `Object.prototype`.
-import { isPlainObject } from "@lunora/wire";
+import { isPlainObject, needsWireEncoding, WIRE_TAG } from "@lunora/wire";
 
-import { isFieldPath, rangeOperandType, readFieldPath } from "../../../../shared/json-field-path";
+import { toBase64 } from "../../../../shared/base64";
+import { isFieldPath, rangeOperandType, readFieldPath, rootOfFieldPath } from "../../../../shared/json-field-path";
 import { isRelationPredicate } from "../../../../shared/relation-operators";
 import type { WhereInput } from "./types";
 
@@ -97,6 +98,12 @@ const isOrderable = (value: unknown): value is bigint | number | string => {
  * the same missing value (what the `isNull` operator has always treated them as).
  */
 const isSqlNull = (value: unknown): boolean => value === null || value === undefined;
+
+/**
+ * NaN has no SQL value of its own: an untyped column stores it under an ordered key, a REAL column as
+ * NULL. A read proof cannot decide a comparison with it either way.
+ */
+const isNan = (value: unknown): boolean => typeof value === "number" && Number.isNaN(value);
 
 /**
  * Refuse an `undefined` comparison operand.
@@ -168,15 +175,131 @@ const ordersTextDifferentlyInSql = (left: string, right: string): boolean => {
     return byCodePoint !== (left < right ? -1 : Number(left > right));
 };
 
+/**
+ * Printable ASCII: the only text whose weights this matcher knows under every folding collation. Past
+ * it a collation expands, contracts or ignores characters (`ß` equals `ss` under
+ * `utf8mb4_0900_ai_ci`, `é` equals `e`, a control character weighs nothing), so a comparison
+ * involving other text is not decided.
+ */
+const PLAIN_TEXT = /^[\u0020-\u007E]*$/u;
+
+const ALPHANUMERIC = /^[\da-z]$/u;
+
+const isPlainText = (value: string): boolean => PLAIN_TEXT.test(value);
+
+/**
+ * Printable ASCII as a case-folding PAD SPACE collation compares it: a MySQL column created before
+ * `@lunora/hyperdrive` pinned `utf8mb4_0900_bin` keeps one, so `"Admin" = "admin"` there.
+ */
+const foldText = (value: string): string => value.toLowerCase().trimEnd();
+
+/** Whether such a collation could equate two different strings. */
+const foldsEqual = (left: string, right: string): boolean =>
+    left !== right && (!isPlainText(left) || !isPlainText(right) || foldText(left) === foldText(right));
+
+/**
+ * Whether such a collation could order two strings otherwise than code units do. Collations weigh
+ * punctuation differently (one below the digits, another between the letters), so only a pair first
+ * told apart by a letter or a digit is ordered here.
+ */
+const foldsOrderDifferently = (left: string, right: string): boolean => {
+    if (!isPlainText(left) || !isPlainText(right)) {
+        return true;
+    }
+
+    const folded = [foldText(left), foldText(right)] as const;
+    let at = 0;
+
+    while (at < folded[0].length && folded[0][at] === folded[1][at]) {
+        at += 1;
+    }
+
+    const toldBy = [folded[0][at], folded[1][at]] as const;
+
+    if (toldBy[0] !== undefined && toldBy[1] !== undefined && !(ALPHANUMERIC.test(toldBy[0]) && ALPHANUMERIC.test(toldBy[1]))) {
+        return true;
+    }
+
+    return Math.sign(folded[0] < folded[1] ? -1 : Number(folded[0] > folded[1])) !== (left < right ? -1 : Number(left > right));
+};
+
 /** A column range orders a boolean as 0 or 1 in SQL, which this matcher refuses to coerce. */
 const ordersBooleanInSql = (documentValue: unknown, operand: unknown): boolean =>
     !isSqlNull(documentValue) && (typeof operand === "boolean" || typeof documentValue === "boolean");
 
+/** The bytes of a byte value (an `ArrayBuffer` or a view of one), or `undefined` for anything else. */
+const bytesOf = (value: unknown): Uint8Array | undefined => {
+    if (value instanceof ArrayBuffer) {
+        return new Uint8Array(value);
+    }
+
+    return ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined;
+};
+
+/**
+ * SQL orders the stored encodings, not JS values: a pair of different types (a number sorts below
+ * any text there) or any other non-scalar operand is not decided by a JS comparison.
+ */
+const ordersByEncodingInSql = (documentValue: unknown, operand: unknown): boolean =>
+    !isSqlNull(operand) && (!isOrderable(operand) || (!isSqlNull(documentValue) && typeof documentValue !== typeof operand));
+
+const storedAsBytes = (value: unknown): boolean => value instanceof ArrayBuffer || value instanceof Uint8Array;
+
+/** Raw byte order (memcmp, then length), which a native binary column (D1, Postgres, MySQL) sorts by. */
+const byteOrder = (left: Uint8Array, right: Uint8Array): number => {
+    const differing = left.findIndex((byte, index) => index >= right.length || byte !== right[index]);
+
+    if (differing === -1) {
+        return Math.sign(left.length - right.length);
+    }
+
+    return differing >= right.length ? 1 : Math.sign((left[differing] as number) - (right[differing] as number));
+};
+
+/**
+ * A byte range, decided only where both stored orders agree: the shard store compares the base64
+ * text it projects bytes to, a native binary column the raw bytes, and the two can disagree.
+ * `undefined` when either side is not a byte value.
+ */
+const compareBytes = (operator: "gt" | "gte" | "lt" | "lte", documentValue: unknown, operand: unknown): Ternary | undefined => {
+    const documentBytes = bytesOf(documentValue);
+    const operandBytes = bytesOf(operand);
+
+    if (documentBytes === undefined || operandBytes === undefined) {
+        return undefined;
+    }
+
+    // Only an ArrayBuffer or a Uint8Array is stored as bytes; another view (a Uint16Array, a DataView) is stored
+    // as encoded text, which SQL orders against bytes by storage class, not content.
+    if (!storedAsBytes(documentValue) || !storedAsBytes(operand)) {
+        return UNKNOWN;
+    }
+
+    const compare = ORDERED_COMPARATORS[operator] as (left: unknown, right: unknown) => boolean;
+    const asText = compare(toBase64(documentBytes), toBase64(operandBytes));
+
+    return asText === compare(byteOrder(documentBytes, operandBytes), 0) ? ternaryOf(asText) : UNKNOWN;
+};
+
+/**
+ * How a comparison reads for SQL: `false` strictly, as the in-memory reader does; `"store"` as the
+ * shard store's SQL read may decide it; `"any"` as any backing store may, so also under a legacy
+ * folding MySQL collation and a path operand Postgres or MySQL cannot bind. A pair the reading cannot
+ * decide is UNKNOWN.
+ */
+type SqlRead = "any" | "store" | false;
+
 /** One range comparison of `matchesOrderedOperators`, its operand already checked as defined. */
-const compareOrdered = (field: string, operator: "gt" | "gte" | "lt" | "lte", documentValue: unknown, operand: unknown, sqlRead: boolean): Ternary => {
+const compareOrdered = (field: string, operator: "gt" | "gte" | "lt" | "lte", documentValue: unknown, operand: unknown, sqlRead: SqlRead): Ternary => {
     const onPath = isFieldPath(field);
 
-    if (sqlRead && !onPath && ordersBooleanInSql(documentValue, operand)) {
+    const asBytes = sqlRead && !onPath ? compareBytes(operator, documentValue, operand) : undefined;
+
+    if (asBytes !== undefined) {
+        return asBytes;
+    }
+
+    if (sqlRead && !onPath && (ordersBooleanInSql(documentValue, operand) || ordersByEncodingInSql(documentValue, operand))) {
         return UNKNOWN;
     }
 
@@ -184,11 +307,16 @@ const compareOrdered = (field: string, operator: "gt" | "gte" | "lt" | "lte", do
         return FALSE;
     }
 
-    if (isSqlNull(documentValue)) {
+    if (isSqlNull(documentValue) || (sqlRead && (isNan(documentValue) || isNan(operand)))) {
         return UNKNOWN;
     }
 
-    if (sqlRead && typeof documentValue === "string" && typeof operand === "string" && ordersTextDifferentlyInSql(documentValue, operand)) {
+    if (
+        sqlRead &&
+        typeof documentValue === "string" &&
+        typeof operand === "string" &&
+        (ordersTextDifferentlyInSql(documentValue, operand) || (sqlRead === "any" && foldsOrderDifferently(documentValue, operand)))
+    ) {
         return UNKNOWN;
     }
 
@@ -198,7 +326,7 @@ const compareOrdered = (field: string, operator: "gt" | "gte" | "lt" | "lte", do
     return ternaryOf(comparable && compare(documentValue, operand));
 };
 
-const matchesOrderedOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, sqlRead: boolean): Ternary => {
+const matchesOrderedOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, sqlRead: SqlRead): Ternary => {
     let result: Ternary = TRUE;
 
     for (const operator of ["gt", "gte", "lt", "lte"] as const) {
@@ -246,32 +374,6 @@ const operandList = (field: string, operator: "in" | "notIn", value: unknown): R
 };
 
 /**
- * `cell IN (list)` under three-valued logic, verified against SQLite:
- *
- * - an EMPTY list is FALSE, never UNKNOWN — it compiles to `0 = 1`, so its
- * negation (`notIn: []` → `1 = 1`) admits a NULL cell like any other row;
- * - a NULL cell is UNKNOWN whatever the list holds, so `IN` never admits one and
- * `NOT IN` never admits one either;
- * - a hit is TRUE;
- * - a miss is UNKNOWN when the list itself carries a NULL (SQL cannot tell
- * whether the unknown member was the match), FALSE otherwise.
- *
- * `notIn` is exactly {@link kleeneNot} of this, which is what `NOT IN` renders.
- * That mirror is what `in` was missing: `[null, "admin"].includes(null)` is
- * `true` in JS, so a NULL cell PASSED a membership check SQL excludes
- * unconditionally — the write admitted a row every read of the same policy then
- * hid.
- */
-/** The bytes of a byte value (an `ArrayBuffer` or a view of one), or `undefined` for anything else. */
-const bytesOf = (value: unknown): Uint8Array | undefined => {
-    if (value instanceof ArrayBuffer) {
-        return new Uint8Array(value);
-    }
-
-    return ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : undefined;
-};
-
-/**
  * Equality as SQL sees it for a byte column (by content); `same` decides everything else. A byte
  * value at a dotted path is not compared by content: SQL reads it out of the column's stored JSON,
  * where it no longer equals the bound bytes, so content equality would admit a row no read returns.
@@ -286,6 +388,9 @@ const sameValue = (field: string, left: unknown, right: unknown, same: (left: un
 
     return same(left, right);
 };
+
+/** A path operand Postgres and MySQL bind as NULL, being no JSON (see `pathValueSql` in `@lunora/sql-store`). */
+const unboundOnPath = (field: string, value: unknown): boolean => isFieldPath(field) && (typeof value === "bigint" || needsWireEncoding(value));
 
 /** A bigint or byte value, which the store projects to text a string column value can equal. */
 const storedAsText = (value: unknown): boolean => typeof value === "bigint" || bytesOf(value) !== undefined;
@@ -304,21 +409,46 @@ const storedAsJson = (text: unknown, value: unknown): boolean => {
 };
 
 /**
- * Pairs SQL may find equal where strict equality does not: a boolean is stored and bound as 0 or 1,
- * two distinct objects compare by their stored JSON, an object and a string by that JSON's text, and a
- * bigint or byte value by the text the store projects it to. A read proof (`sqlRead`) cannot decide
- * such a pair; the write gate keeps strict equality.
+ * Pairs SQL may find equal where strict equality does not: two strings a folding collation equates
+ * (see {@link foldText}), a number and a string a numeric column's affinity converts, a boolean stored
+ * and bound as 0 or 1 (so against a number, or a string that column converts), two distinct objects
+ * compared by their stored JSON, an object and a string by that JSON's text, and a bigint or byte
+ * value by the text the store projects it to. A read proof (`sqlRead`), a forbid's write check
+ * included, cannot decide such a pair; an allowing write policy keeps strict equality. Only `"any"`
+ * counts the folding collation.
  */
-const sqlConflates = (left: unknown, right: unknown): boolean =>
+const sqlConflates = (left: unknown, right: unknown, sqlRead: SqlRead): boolean =>
     storedAsJson(left, right) ||
     storedAsJson(right, left) ||
+    (sqlRead === "any" && typeof left === "string" && typeof right === "string" && foldsEqual(left, right)) ||
+    (typeof left === "number" && typeof right === "string") ||
+    (typeof left === "string" && typeof right === "number") ||
     (typeof left === "boolean" && typeof right === "number" && Number(left) === right) ||
     (typeof left === "number" && typeof right === "boolean" && left === Number(right)) ||
+    (typeof left === "boolean" && typeof right === "string") ||
+    (typeof left === "string" && typeof right === "boolean") ||
     (typeof left === "object" && left !== null && typeof right === "object" && right !== null && left !== right && bytesOf(left) === undefined) ||
     (typeof left === "string" && storedAsText(right)) ||
     (typeof right === "string" && storedAsText(left));
 
-const matchesInList = (field: string, documentValue: unknown, list: ReadonlyArray<unknown>, sqlRead: boolean): Ternary => {
+/**
+ * `cell IN (list)` under three-valued logic, verified against SQLite:
+ *
+ * - an EMPTY list is FALSE, never UNKNOWN — it compiles to `0 = 1`, so its
+ * negation (`notIn: []` → `1 = 1`) admits a NULL cell like any other row;
+ * - a NULL cell is UNKNOWN whatever the list holds, so `IN` never admits one and
+ * `NOT IN` never admits one either;
+ * - a hit is TRUE;
+ * - a miss is UNKNOWN when the list itself carries a NULL (SQL cannot tell
+ * whether the unknown member was the match), FALSE otherwise.
+ *
+ * `notIn` is exactly {@link kleeneNot} of this, which is what `NOT IN` renders.
+ * That mirror is what `in` was missing: `[null, "admin"].includes(null)` is
+ * `true` in JS, so a NULL cell PASSED a membership check SQL excludes
+ * unconditionally — the write admitted a row every read of the same policy then
+ * hid.
+ */
+const matchesInList = (field: string, documentValue: unknown, list: ReadonlyArray<unknown>, sqlRead: SqlRead): Ternary => {
     if (list.length === 0) {
         return FALSE;
     }
@@ -332,7 +462,10 @@ const matchesInList = (field: string, documentValue: unknown, list: ReadonlyArra
         return TRUE;
     }
 
-    return list.some((item) => isSqlNull(item) || (sqlRead && sqlConflates(item, documentValue))) ? UNKNOWN : FALSE;
+    const undecided = (item: unknown): boolean =>
+        sqlConflates(item, documentValue, sqlRead) || isNan(item) || isNan(documentValue) || (sqlRead === "any" && unboundOnPath(field, item));
+
+    return list.some((item) => isSqlNull(item) || (sqlRead && undecided(item))) ? UNKNOWN : FALSE;
 };
 
 /**
@@ -348,7 +481,7 @@ const foldAscii = (text: string): string => text.replaceAll(ASCII_UPPER, (letter
 const includesFolded = (text: string, needle: string): boolean =>
     text.toLowerCase().includes(needle.toLowerCase()) || foldAscii(text).includes(foldAscii(needle));
 
-const matchesMembershipOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, foldCase: boolean): Ternary => {
+const matchesMembershipOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, foldCase: SqlRead): Ternary => {
     let result: Ternary = TRUE;
 
     if ("in" in operators) {
@@ -371,7 +504,15 @@ const matchesMembershipOperators = (field: string, documentValue: unknown, opera
         // of its own. Only an exact hit or a miss under every folding is certain there.
         const isText = typeof documentValue === "string" && typeof needle === "string";
         const exact = isText && documentValue.includes(needle);
-        const uncertain = foldCase && (isText ? !exact && includesFolded(documentValue, needle) : !isSqlNull(documentValue));
+        // An untyped column stores text that starts with the wire marker with the marker doubled, and searches that.
+        const uncertain =
+            foldCase &&
+            (isText
+                ? !exact &&
+                  (includesFolded(documentValue, needle) ||
+                      (foldCase === "any" && (!isPlainText(documentValue) || !isPlainText(needle))) ||
+                      documentValue.startsWith(WIRE_TAG))
+                : !isSqlNull(documentValue));
 
         result = isSqlNull(documentValue) || uncertain ? kleeneAnd(result, UNKNOWN) : kleeneAnd(result, ternaryOf(exact));
     }
@@ -394,7 +535,7 @@ const matchesMembershipOperators = (field: string, documentValue: unknown, opera
  * Against any other operand a NULL cell is UNKNOWN: excluded at the top of a
  * `WHERE`, and still excluded under a `NOT`.
  */
-const compareNullable = (field: string, documentValue: unknown, operand: unknown, equal: boolean, sqlRead: boolean): Ternary => {
+const compareNullable = (field: string, documentValue: unknown, operand: unknown, equal: boolean, sqlRead: SqlRead): Ternary => {
     if (operand === null) {
         return ternaryOf(equal === isSqlNull(documentValue));
     }
@@ -403,7 +544,10 @@ const compareNullable = (field: string, documentValue: unknown, operand: unknown
         return UNKNOWN;
     }
 
-    if (sqlRead && sqlConflates(documentValue, operand)) {
+    if (
+        sqlRead &&
+        (sqlConflates(documentValue, operand, sqlRead) || isNan(documentValue) || isNan(operand) || (sqlRead === "any" && unboundOnPath(field, operand)))
+    ) {
         return UNKNOWN;
     }
 
@@ -411,7 +555,7 @@ const compareNullable = (field: string, documentValue: unknown, operand: unknown
 };
 
 /** Evaluate the equality comparators (`eq`/`ne`) of an operator bag. */
-const matchesEqualityOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, sqlRead: boolean): Ternary => {
+const matchesEqualityOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, sqlRead: SqlRead): Ternary => {
     let result: Ternary = TRUE;
 
     if ("eq" in operators) {
@@ -445,14 +589,15 @@ const matchesEqualityOperators = (field: string, documentValue: unknown, operato
  * `__tests__/rls-empty-shapes.test.ts`. Two known divergences remain, neither
  * of them about NULL:
  *
- * - `contains` is case-SENSITIVE here and case-insensitive in SQL, which folds
- * both sides (`instr(lower(…), lower(…))`). Matching it needs SQLite's
- * ASCII-only fold rather than JS's Unicode `toLowerCase`, and it would WIDEN
- * what the legacy `query()` filter returns — so it is stated, not guessed at.
+ * - `contains` is case-SENSITIVE in {@link matchesWhere} and case-insensitive in
+ * SQL, which folds both sides (`instr(lower(…), lower(…))`). The forbid checks
+ * read through {@link provesWhere}, and the `query()` filter through
+ * {@link keepsWhere} under a `NOT`, which leave a case-only match undecided, so
+ * no forbidden row survives a stricter comparison.
  * - a malformed group (`{ AND: "junk" }`) is FALSE here and a vacuous TRUE in
  * the compiler, which drops the branch. Deliberately fail-closed.
  */
-const matchesOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, foldCase = false): Ternary =>
+const matchesOperators = (field: string, documentValue: unknown, operators: Record<string, unknown>, foldCase: SqlRead = false): Ternary =>
     kleeneAnd(
         matchesEqualityOperators(field, documentValue, operators, foldCase),
         kleeneAnd(matchesMembershipOperators(field, documentValue, operators, foldCase), matchesOrderedOperators(field, documentValue, operators, foldCase)),
@@ -519,59 +664,166 @@ const containsRelationPredicate = (where: WhereInput): boolean =>
     });
 
 /**
+ * A class instance whose own keys are all operators: the SQL compiler reads it as an operator bag,
+ * this matcher (which takes only a plain object as one) as a value to compare with.
+ */
+const operatorsToSqlOnly = (value: unknown): boolean =>
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !isPlainObject(value) &&
+    Object.keys(value).length > 0 &&
+    Object.keys(value).every((key) => (OPERATOR_KEYS as ReadonlyArray<string>).includes(key));
+
+/**
+ * Where the SQL read and the query() wrapper read `where` differently, so no single row verdict
+ * holds: an `AND` that is not a list (SQL drops it, the wrapper matches nothing), a field
+ * compared with `{}` (SQL compares it as a value, the wrapper as an empty bag of operators), and
+ * one compared with a class instance holding operator keys (the other way round).
+ * A list-less `OR` matches nothing in both.
+ */
+const readersDisagree = (where: WhereInput): boolean =>
+    Object.entries(where).some(([key, value]) => {
+        if (key === "AND" || key === "OR") {
+            return Array.isArray(value) ? [...(value as unknown[])].some((branch) => readersDisagree((branch ?? {}) as WhereInput)) : key === "AND";
+        }
+
+        if (key !== "NOT") {
+            return (isOperatorBag(value) && Object.keys(value).length === 0) || operatorsToSqlOnly(value);
+        }
+
+        return typeof value === "object" && value !== null && readersDisagree(value as WhereInput);
+    });
+
+/**
+ * Does a relation predicate sit under a `NOT` anywhere in `where`? Only the store resolves one,
+ * so a row check reads it as UNKNOWN, and under `NOT` that hides every row rather than the ones
+ * the relation names.
+ */
+const negatesRelationPredicate = (where: WhereInput, negated = false): boolean =>
+    Object.entries(where).some(([key, value]) => {
+        if (key === "NOT") {
+            return negatesRelationPredicate((value ?? {}) as WhereInput, true);
+        }
+
+        if (key === "AND" || key === "OR") {
+            return Array.isArray(value) && value.some((branch) => negatesRelationPredicate((branch ?? {}) as WhereInput, negated));
+        }
+
+        return negated && isRelationPredicate(value);
+    });
+
+/**
+ * How {@link evaluateWhere} reads a tree. `exact` compares strictly and cannot resolve a relation.
+ * `proof` reads a relation predicate as UNKNOWN, so a TRUE result holds however the relations
+ * resolve; such a predicate is read by SQL alone, so `contains` is then read case-insensitively,
+ * and a pair only SQL's storage can compare (a boolean against 0 or 1 or in a column range, two
+ * distinct objects) is UNKNOWN. `keep` is `exact` outside a `NOT` and `proof` under one, which
+ * is how the fluent reader keeps a row: a grant compares as it always has, while a forbid's
+ * negation keeps only the rows SQL surely keeps. `store` is `proof` for the shard store alone (see
+ * {@link SqlRead}): where it and `keep` agree, the query() wrapper and the shard's SQL read agree.
+ */
+type Reading = "exact" | "keep" | "proof" | "store";
+
+/** Fields both stores read from the row's own columns rather than its document; `id` is SQL's alias of `_id`. */
+const SYSTEM_FIELDS: ReadonlyMap<string, string> = new Map([
+    ["_creationTime", "_creationTime"],
+    ["_id", "_id"],
+    ["id", "_id"],
+]);
+
+/**
+ * Whether `key` is a path through a column the `.global()` store keeps wire-encoded (an object
+ * holding a bigint, bytes or a Date): SQL reads every path through that column as NULL, whatever
+ * the decoded document holds there.
+ */
+const wireEncodedRoot = (document: Record<string, unknown>, key: string): boolean => {
+    if (!isFieldPath(key)) {
+        return false;
+    }
+
+    const root = document[rootOfFieldPath(key)];
+
+    return root !== undefined && needsWireEncoding(root);
+};
+
+/**
+ * A field as SQL reads it: a dotted key reads into an object column, a system field the row's own
+ * column. `unreadable` when this row cannot show what SQL would read: a system field the writer has
+ * not stamped yet (an insert's candidate has no id or creation time, though the stored row will),
+ * or a path through a wire-encoded column.
+ */
+const readField = (document: Record<string, unknown>, key: string): { documentValue: unknown; unreadable: boolean } => {
+    const systemField = SYSTEM_FIELDS.get(key);
+
+    if (systemField === undefined) {
+        return { documentValue: readFieldPath(document, key), unreadable: wireEncodedRoot(document, key) };
+    }
+
+    const documentValue = document[systemField];
+
+    return { documentValue, unreadable: documentValue === undefined };
+};
+
+/** One field clause: an operator bag, or the equality shorthand. */
+const matchesField = (key: string, documentValue: unknown, value: unknown, sqlRead: SqlRead): Ternary => {
+    // SQL reads an empty object as a value to equal, not as an empty operator bag.
+    if (isOperatorBag(value) && !(sqlRead && Object.keys(value).length === 0)) {
+        return matchesOperators(key, documentValue, value, sqlRead);
+    }
+
+    // Equality shorthand: `{ role: "admin" }` is `{ role: { eq: "admin" } }`
+    // and `{ role: null }` is `role IS NULL` — the compiler's `compileField`
+    // reads both exactly that way.
+    assertOperandDefined(key, "eq", value);
+
+    return compareNullable(key, documentValue, value, true, sqlRead);
+};
+
+/**
+ * One key of a `WhereInput` node, read as `reading` says. `recurse` is {@link evaluateWhere}, injected as
+ * {@link matchesCombinator} takes it.
+ */
+const evaluateClause = (
+    document: Record<string, unknown>,
+    key: string,
+    value: unknown,
+    reading: Reading,
+    recurse: (document: Record<string, unknown>, where: WhereInput, reading: Reading) => Ternary,
+): Ternary => {
+    const sqlRead: SqlRead = reading === "proof" ? "any" : reading === "store" && "store";
+
+    // The SQL compiler drops a list-less AND, where this matcher fails it: only the store can say.
+    if (sqlRead && key === "AND" && !Array.isArray(value)) {
+        return UNKNOWN;
+    }
+
+    if (isCombinatorKey(key)) {
+        const branchReading = key === "NOT" && reading === "keep" ? "proof" : reading;
+
+        return matchesCombinator(document, key, value, (branchDocument, branch) => recurse(branchDocument, branch, branchReading));
+    }
+
+    if (reading !== "exact" && isRelationPredicate(value)) {
+        return UNKNOWN;
+    }
+
+    const { documentValue, unreadable } = readField(document, key);
+    const clause = matchesField(key, documentValue, value, sqlRead);
+
+    // The query() reader keeps a grant exact: it filters the decoded row, which shows the field.
+    return (reading === "proof" || reading === "store") && unreadable ? UNKNOWN : clause;
+};
+
+/**
  * Evaluate one `WhereInput` node to a {@link Ternary}. Every key is a clause and
  * the clauses are ANDed, which is what the compiler's `compileNode` does.
- *
- * With `relationsUnknown`, a relation predicate (which only the store can
- * resolve) evaluates to UNKNOWN, so a TRUE result holds however the relations
- * resolve. Such a predicate is read by SQL alone, so `contains` is then read
- * case-insensitively, and a pair only SQL's storage can compare (a boolean against 0 or 1 or in
- * a column range, two distinct objects) is UNKNOWN.
  */
-const evaluateWhere = (document: Record<string, unknown>, where: WhereInput, relationsUnknown = false): Ternary => {
+const evaluateWhere = (document: Record<string, unknown>, where: WhereInput, reading: Reading = "exact"): Ternary => {
     let result: Ternary = TRUE;
 
     for (const key of Object.keys(where)) {
-        const value = where[key];
-
-        // The SQL compiler drops a list-less AND, where this matcher fails it: only the store can say.
-        if (relationsUnknown && key === "AND" && !Array.isArray(value)) {
-            result = kleeneAnd(result, UNKNOWN);
-
-            continue;
-        }
-
-        if (isCombinatorKey(key)) {
-            result = kleeneAnd(
-                result,
-                matchesCombinator(document, key, value, (branchDocument, branch) => evaluateWhere(branchDocument, branch, relationsUnknown)),
-            );
-
-            continue;
-        }
-
-        if (relationsUnknown && isRelationPredicate(value)) {
-            result = kleeneAnd(result, UNKNOWN);
-
-            continue;
-        }
-
-        // A dotted key reads into an object column, the same way the SQL path does.
-        const documentValue = readFieldPath(document, key);
-
-        // SQL reads an empty object as a value to equal, not as an empty operator bag.
-        if (isOperatorBag(value) && !(relationsUnknown && Object.keys(value).length === 0)) {
-            result = kleeneAnd(result, matchesOperators(key, documentValue, value, relationsUnknown));
-
-            continue;
-        }
-
-        // Equality shorthand: `{ role: "admin" }` is `{ role: { eq: "admin" } }`
-        // and `{ role: null }` is `role IS NULL` — the compiler's `compileField`
-        // reads both exactly that way.
-        assertOperandDefined(key, "eq", value);
-
-        result = kleeneAnd(result, compareNullable(key, documentValue, value, true, relationsUnknown));
+        result = kleeneAnd(result, evaluateClause(document, key, where[key], reading, evaluateWhere));
     }
 
     return result;
@@ -599,17 +851,31 @@ const matchesWhere = (document: Record<string, unknown>, where: WhereInput): boo
  * resolve to. Lets a read explanation grant a row a column branch already
  * proves, without resolving the relation branches beside it.
  */
-const provesWhere = (document: Record<string, unknown>, where: WhereInput): boolean => evaluateWhere(document, where, true) === TRUE;
+const provesWhere = (document: Record<string, unknown>, where: WhereInput): boolean => evaluateWhere(document, where, "proof") === TRUE;
+
+/** Whether the fluent `query()` reader keeps `document`: grants compare exactly, a negated branch must be proven (see {@link Reading}). */
+const keepsWhere = (document: Record<string, unknown>, where: WhereInput): boolean => evaluateWhere(document, where, "keep") === TRUE;
 
 /** The mirror of {@link provesWhere}: the column branches alone rule the row out, whatever the relations resolve to. */
-const refutesWhere = (document: Record<string, unknown>, where: WhereInput): boolean => evaluateWhere(document, where, true) === FALSE;
+const refutesWhere = (document: Record<string, unknown>, where: WhereInput): boolean => evaluateWhere(document, where, "proof") === FALSE;
 
 /**
- * `true` when the query() wrapper's matcher and the SQL read are sure to agree on `document`: the SQL
- * reading leaves open only what it cannot be sure of (a case-folded `contains`, a value compared in
- * its stored form), so a verdict it shares with the matcher, an UNKNOWN from a NULL cell included, holds
- * for both.
+ * `true` when the query() wrapper's reader ({@link keepsWhere}) and the SQL read are sure to agree on
+ * `document`: the SQL reading leaves open only what it cannot be sure of (a case-folded `contains`, a
+ * value compared in its stored form), so a verdict it shares with the wrapper, an UNKNOWN from a NULL
+ * cell included, holds for both.
  */
-const readersAgree = (document: Record<string, unknown>, where: WhereInput): boolean => evaluateWhere(document, where) === evaluateWhere(document, where, true);
+const readersAgree = (document: Record<string, unknown>, where: WhereInput): boolean =>
+    evaluateWhere(document, where, "keep") === evaluateWhere(document, where, "store");
 
-export { containsRelationPredicate, isOperatorBag, matchesWhere, provesWhere, readersAgree, refutesWhere };
+export {
+    containsRelationPredicate,
+    isOperatorBag,
+    keepsWhere,
+    matchesWhere,
+    negatesRelationPredicate,
+    provesWhere,
+    readersAgree,
+    readersDisagree,
+    refutesWhere,
+};

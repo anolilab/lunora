@@ -3,8 +3,8 @@ import type { MutationSettledEvent } from "lunorash/client";
 import type { ReactElement, SyntheticEvent } from "react";
 import { useEffect, useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import type { Doc as Document_, Id } from "../../lunora/_generated/dataModel.js";
+import { api } from "../../lunora/_generated/api";
+import type { Doc as Document_, Id } from "../../lunora/_generated/dataModel";
 
 const tagStyle = { background: "#eee", borderRadius: 4, marginLeft: 6, padding: "1px 5px" } as const;
 

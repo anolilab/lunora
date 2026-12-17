@@ -48,6 +48,13 @@ interface HealthProbeInputs {
     attempts?: number;
     /** The deployment's origin (with or without a trailing slash). */
     baseUrl: string;
+
+    /**
+     * The ceiling on the whole probe, in ms: no attempt starts after it, and the
+     * default fetch is aborted at it. Without it, `attempts` slow connections
+     * would each add their own {@link HealthProbeInputs.timeoutMs} on top of the delays.
+     */
+    deadlineMs?: number;
     /** Fixed delay between attempts, in ms. Not exponential — a predictable ceiling is what a CI timeout is set against. */
     delayMs?: number;
 
@@ -61,6 +68,9 @@ interface HealthProbeInputs {
     env?: Readonly<Record<string, string | undefined>>;
     /** Injectable fetch; defaults to the global `fetch`. */
     fetchImpl?: HealthFetch;
+
+    /** The clock `deadlineMs` is measured on, in ms; injected in tests. */
+    now?: () => number;
 
     /**
      * Health paths to try in order. A `404` on one falls through to the next
@@ -287,8 +297,14 @@ const ask = async (url: string, fetchFor: () => HealthFetch, state: AccessState)
     return first.outcome?.kind === "https-upgrade" ? send({ from: url, url: first.outcome.location }, fetchImpl, state) : first;
 };
 
-/** Try each path once, in order. A 404 falls through to the next path; anything else is the verdict. */
-const probeOnce = async (baseUrl: string, paths: ReadonlyArray<string>, fetchFor: () => HealthFetch, state: AccessState): Promise<HealthProbeResult> => {
+/** Try each path once, in order. A 404 falls through to the next path while there is time left; anything else is the verdict. */
+const probeOnce = async (
+    baseUrl: string,
+    paths: ReadonlyArray<string>,
+    fetchFor: () => HealthFetch,
+    state: AccessState,
+    remaining: () => number,
+): Promise<HealthProbeResult> => {
     let last: HealthProbeResult = { error: `health probe failed: no health path configured for ${baseUrl}`, url: baseUrl };
 
     for (const [index, path] of paths.entries()) {
@@ -299,7 +315,7 @@ const probeOnce = async (baseUrl: string, paths: ReadonlyArray<string>, fetchFor
 
         // A 404 means this deployment doesn't mount that route (an older
         // runtime has no readiness gate) — fall through to the next path.
-        if (outcome?.kind !== "not-found" || index === paths.length - 1) {
+        if (outcome?.kind !== "not-found" || index === paths.length - 1 || remaining() <= 0) {
             return last;
         }
     }
@@ -321,14 +337,18 @@ const realSleep = async (ms: number): Promise<void> =>
 const probeHealth = async ({
     attempts = 1,
     baseUrl,
+    deadlineMs = Number.POSITIVE_INFINITY,
     delayMs = 2000,
     env = process.env,
     fetchImpl,
+    now = () => performance.now(),
     paths = [HEALTH_PATH],
     sleep = realSleep,
     timeoutMs = 10_000,
 }: HealthProbeInputs): Promise<HealthProbeResult> => {
     const state = accessState(env);
+    const startedAt = now();
+    const remaining = (): number => deadlineMs - (now() - startedAt);
 
     // A value no header can carry is refused before any request: the error a request would raise quotes the value.
     if (state.kind === "invalid") {
@@ -349,18 +369,24 @@ const probeHealth = async ({
             return fetchImpl;
         }
 
-        const signal = AbortSignal.timeout(timeoutMs);
+        const signal = AbortSignal.timeout(Math.max(1, Math.min(timeoutMs, Math.ceil(remaining()))));
 
         return async (url, init) => fetch(url, { ...init, signal });
     };
     const budget = Math.max(1, attempts);
-    let result = await probeOnce(baseUrl, paths, fetchFor, state);
+    let result = await probeOnce(baseUrl, paths, fetchFor, state, remaining);
 
-    for (let attempt = 1; attempt < budget && result.error !== undefined; attempt += 1) {
+    for (let attempt = 1; attempt < budget && result.error !== undefined && remaining() > delayMs; attempt += 1) {
         // eslint-disable-next-line no-await-in-loop -- a retry is sequential by definition
         await sleep(delayMs);
+
+        // A timer can fire late.
+        if (remaining() <= 0) {
+            break;
+        }
+
         // eslint-disable-next-line no-await-in-loop -- same
-        result = await probeOnce(baseUrl, paths, fetchFor, state);
+        result = await probeOnce(baseUrl, paths, fetchFor, state, remaining);
     }
 
     return result;

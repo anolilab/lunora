@@ -430,6 +430,12 @@ interface DefineListArgsConfig<F, O extends string> {
 }
 ```
 
+### `DefineListener` (type)
+
+```ts
+type DefineListener<Context> = <Event extends EventDefinition>(event: Event, config: ListenerConfig<Event, Context>) => RegisteredListener<Event>;
+```
+
 ### `DefinePluginOptions` (interface)
 
 ```ts
@@ -582,6 +588,61 @@ interface EnvKeyFailure {
 type EnvShape = Record<string, Validator>;
 ```
 
+### `EventCatalog` (type)
+
+```ts
+type EventCatalog<Shape extends Record<string, EventPayloadValidator>> = {
+    readonly [Key in keyof Shape & (number | string) as `${Key}`]: EventDefinition<`${Key}`, Shape[Key]>;
+};
+```
+
+### `EventDefinition` (interface)
+
+```ts
+interface EventDefinition<Name extends string = string, Payload extends EventPayloadValidator = EventPayloadValidator> {
+    readonly isLunoraEvent: true;
+    readonly name: Name;
+    readonly payload: Payload;
+}
+```
+
+### `EventEmitter` (interface)
+
+```ts
+interface EventEmitter<Catalog extends Readonly<Record<string, EventDefinition>> = Readonly<Record<string, EventDefinition>>> {
+    emit: (...args: EmitArguments<Catalog>) => Promise<void>;
+}
+```
+
+### `EventPayload` (type)
+
+```ts
+type EventPayload<Event extends EventDefinition> = Infer<Event["payload"]>;
+```
+
+### `EventPayloadInput` (type)
+
+```ts
+type EventPayloadInput<Event extends EventDefinition> = InferInput<Event["payload"]>;
+```
+
+### `EventPayloadValidator` (type)
+
+```ts
+type EventPayloadValidator = Validator;
+```
+
+### `EventScheduler` (interface)
+
+```ts
+interface EventScheduler {
+    runAfter: (delayMs: number, target: string, args: Record<string, unknown>, options?: {
+        sensitive?: boolean;
+        shardKey?: string;
+    }) => Promise<string>;
+}
+```
+
 ### `ExplainAccessInput` (interface)
 
 ```ts
@@ -593,6 +654,7 @@ interface ExplainAccessInput<Context = unknown> {
     policies: ReadonlyArray<Policy<Context>>;
     roles?: ReadonlyArray<Role>;
     row?: Record<string, unknown>;
+    schema?: ExplainSchema;
     table: string;
 }
 ```
@@ -600,11 +662,22 @@ interface ExplainAccessInput<Context = unknown> {
 ### `ExplainProcedureAccessInput` (type)
 
 ```ts
-type ExplainProcedureAccessInput = Omit<ExplainAccessInput, "policies" | "roles"> & {
+type ExplainProcedureAccessInput = Omit<ExplainAccessInput, "policies" | "roles" | "schema"> & {
     restore?: boolean;
     rlsProtectedTables?: ReadonlyArray<string>;
     rlsRequired?: boolean;
 };
+```
+
+### `ExplainSchema` (interface)
+
+```ts
+interface ExplainSchema {
+    readonly rlsMode?: "required";
+    readonly tables: Readonly<Record<string, {
+        readonly isPublic?: boolean;
+    }>>;
+}
 ```
 
 ### `ExposeConfig` (interface)
@@ -1213,6 +1286,23 @@ type ListWhere<F> = {
 type ListWhereInput<F> = {
     [K in keyof F]?: ColumnWhere<InferInput<NonNullable<F[K]>>>;
 };
+```
+
+### `ListenerConfig` (interface)
+
+```ts
+interface ListenerConfig<Event extends EventDefinition, Context> {
+    handler: (input: ListenerInput<Event, Context>) => Promise<void> | void;
+}
+```
+
+### `ListenerInput` (interface)
+
+```ts
+interface ListenerInput<Event extends EventDefinition, Context> {
+    ctx: Context;
+    payload: EventPayload<Event>;
+}
 ```
 
 ### `LivePublishOptions` (interface)
@@ -1868,6 +1958,7 @@ interface Plugin<TExtension extends Record<string, TableDefinition> = Record<str
 
 ```ts
 interface Policy<Context = unknown> {
+    readonly effect?: "forbid";
     readonly on: PolicyOperation;
     readonly table: string;
     readonly when: (context: PolicyContext<Context>) => PolicyDecision;
@@ -1906,6 +1997,7 @@ type PolicyDecisionOf<DM, REL extends Record<keyof DM, object>, T extends keyof 
 ```ts
 interface PolicyEvaluation {
     readonly decision: PolicyDecision;
+    readonly effect?: "forbid";
     readonly index: number;
     readonly reason: string;
     readonly verdict: "abstain" | "allow" | "deny" | "filter";
@@ -2205,6 +2297,18 @@ type RegisteredInternalStream<A extends ArgsValidator, R> = RegisteredStream<A, 
 ```ts
 type RegisteredLifecycleHook<Moment extends LifecycleEventKind = LifecycleEventKind> = RegisteredFunction<Record<string, never>, void, "mutation", "internal"> & {
     readonly lifecycle: Moment;
+};
+```
+
+### `RegisteredListener` (type)
+
+```ts
+type RegisteredListener<Event extends EventDefinition = EventDefinition> = RegisteredInternalAction<{
+    payload: Event["payload"];
+}, void> & {
+    readonly listener: {
+        readonly event: Event["name"];
+    };
 };
 ```
 
@@ -2518,6 +2622,7 @@ interface RunQueryOptions {
 interface ScheduleRunOptions {
     dedupKey?: string;
     retry?: RetryPolicy;
+    sensitive?: boolean;
     shardKey?: string;
 }
 ```
@@ -3404,6 +3509,26 @@ interface TypedDefinePolicyInput<DM, REL extends Record<keyof DM, object>, T ext
 }
 ```
 
+### `TypedForbid` (type)
+
+```ts
+type TypedForbid<DM, REL extends Record<keyof DM, object>, Identity = Record<string, unknown>> = <T extends keyof DM, Context = unknown>(input: TypedForbidInput<DM, REL, T, Context, Identity>) => Policy<Context>;
+```
+
+### `TypedForbidInput` (type)
+
+```ts
+type TypedForbidInput<DM, REL extends Record<keyof DM, object>, T extends keyof DM, Context = unknown, Identity = Record<string, unknown>> = {
+    on: "read";
+    table: T;
+    when: (context: PolicyContext<Context, Identity>) => ForbidWhere<WhereOf<DM, REL, T>> | boolean | undefined;
+} | {
+    on: Exclude<PolicyOperation, "read">;
+    table: T;
+    when: (context: PolicyContext<Context, Identity>) => ForbidWhere<Where<DM[T]>> | boolean | undefined;
+};
+```
+
 ### `UNLOADED_META` (const)
 
 ```ts
@@ -3826,10 +3951,18 @@ const composePluginMiddleware: <ContextIn = unknown, const Plugins extends Reado
 const composeShapeReadWhere: (registry: RlsReadRegistry, request: ShapeReadWhereRequest) => WhereInput;
 ```
 
+### `createEvents` (const)
+
+```ts
+const createEvents: <Catalog extends Readonly<Record<string, EventDefinition>>>(catalog: Catalog, listeners: Readonly<Partial<Record<Catalog[keyof Catalog]["name"], ReadonlyArray<string>>>>, scheduler: EventScheduler, shardKey?: string) => EventEmitter<Catalog>;
+```
+
 ### `createPolicyDsl` (const)
 
 ```ts
-const createPolicyDsl: <DM, REL extends Record<keyof DM, object>, Identity = Record<string, unknown>>() => <T extends keyof DM, Context = unknown>(input: TypedDefinePolicyInput<DM, REL, T, Context, Identity>) => Policy<Context>;
+const createPolicyDsl: <DM, REL extends Record<keyof DM, object>, Identity = Record<string, unknown>>() => (<T extends keyof DM, Context = unknown>(input: TypedDefinePolicyInput<DM, REL, T, Context, Identity>) => Policy<Context>) & {
+    forbid: TypedForbid<DM, REL, Identity>;
+};
 ```
 
 ### `createSecrets` (const)
@@ -3878,6 +4011,12 @@ const defineDocumentHistory: (options?: DefineDocumentHistoryOptions) => Documen
 const defineEnv: <S extends EnvShape>(shape: S) => EnvAccessor<S>;
 ```
 
+### `defineEvents` (const)
+
+```ts
+const defineEvents: <const Shape extends Record<string, EventPayloadValidator>>(shape: Shape) => EventCatalog<Shape>;
+```
+
 ### `defineIdentity` (const)
 
 ```ts
@@ -3898,6 +4037,12 @@ const defineIdentityGuard: <Guard extends (...args: never[]) => void>(guard: Gua
 
 ```ts
 const defineListArgs: <TDocument>() => <F extends ListFilterShape<TDocument>, O extends keyof TDocument & string>(config: DefineListArgsConfig<F, O>) => ListArgsSpec<TDocument, F, O>;
+```
+
+### `defineListener` (const)
+
+```ts
+const defineListener: <Event extends EventDefinition>(event: Event, config: ListenerConfig<Event, ActionCtx>) => RegisteredListener<Event>;
 ```
 
 ### `defineLiveStream` (const)
@@ -4059,6 +4204,12 @@ const explainProcedureAccess: (procedure: RlsProcedure, input: ExplainProcedureA
 
 ```ts
 const flushDeferredDeletes: (context: unknown) => Promise<DeferredDeleteFlushResult>;
+```
+
+### `forbid` (const)
+
+```ts
+const forbid: <Context = unknown>(input: DefinePolicyInput<Context>) => Policy<Context>;
 ```
 
 ### `httpAction` (const)
@@ -5995,6 +6146,7 @@ interface BoundPolicyAssertion {
 interface ExpectPolicyOptions<Context = unknown> {
     ctx?: Context;
     roles?: ReadonlyArray<Role>;
+    schema?: ExplainSchema;
 }
 ```
 
@@ -6776,6 +6928,12 @@ interface BooleanFieldOperator {
 }
 ```
 
+### `CascadeVerifier` (type)
+
+```ts
+type CascadeVerifier = (table: string, row: Record<string, unknown>) => boolean;
+```
+
 ### `ColumnPaths` (type)
 
 ```ts
@@ -6843,6 +7001,7 @@ interface DatabaseWriterLike {
     delete: (table: string, id: string, options?: {
         hard?: boolean;
         verify?: DeleteVerifier;
+        verifyCascade?: CascadeVerifier;
     }) => Promise<void>;
     deleteAll?: (tableName: string, options?: {
         chunkSize?: number;
@@ -6853,6 +7012,7 @@ interface DatabaseWriterLike {
     deleteMany: (table: string, ids: ReadonlyArray<string>, options?: {
         limit?: number;
         verify?: ReadonlyMap<string, DeleteVerifier>;
+        verifyCascade?: CascadeVerifier;
     }) => Promise<{
         deleted: number;
     }>;
@@ -6930,7 +7090,7 @@ interface DatabaseWriterLike {
     related?: (start: RelatedStartLike, options?: RelatedArgs) => Promise<RelatedPageLike>;
     relationEdges?: ReadonlyArray<RelationEdgeLike>;
     replace: (table: string, id: string, document: Record<string, unknown>, options?: PatchWriteOptions) => Promise<void>;
-    restore?: (table: string, id: string) => Promise<void>;
+    restore?: (table: string, id: string, options?: PatchWriteOptions) => Promise<void>;
     softDeleteFields?: ReadonlyMap<string, string>;
     wipeShard?: (options?: {
         chunkSize?: number;
@@ -6985,6 +7145,17 @@ type DeleteVerifier = (row: Record<string, unknown>) => boolean;
 
 ```ts
 type DocPathValue<Doc, P extends string> = P extends `${infer Column}.${infer Rest}` ? Column extends keyof Doc ? PathValue<NonNullable<Doc[Column]>, Rest> : never : never;
+```
+
+### `EmitArguments` (type)
+
+```ts
+type EmitArguments<Catalog extends Readonly<Record<string, EventDefinition>>> = {
+    [Name in keyof Catalog & string]: [
+        name: Name,
+        payload: EventPayloadInput<Catalog[Name]>
+    ];
+}[keyof Catalog & string];
 ```
 
 ### `Exception` (type)
@@ -7042,6 +7213,14 @@ type ExtensionTablesOf<P> = P extends {
 interface FacadeInsertOptions {
     skipDuplicates?: boolean;
 }
+```
+
+### `ForbidWhere` (type)
+
+```ts
+type ForbidWhere<W> = {
+    [K in keyof W]: K extends "AND" | "OR" ? W[K] extends ReadonlyArray<infer Branch> | undefined ? ForbidWhere<Branch>[] | undefined : W[K] : K extends "NOT" ? ForbidWhere<NonNullable<W[K]>> | undefined : WithoutEmptyBag<W[K]>;
+};
 ```
 
 ### `FunctionHandle` (interface)
@@ -7351,6 +7530,14 @@ type NestedSelectArgument<WK> = WK extends {
 type NestedWithArgument<WK> = WK extends {
     with: infer NW;
 } ? NW : {};
+```
+
+### `NonEmpty` (type)
+
+```ts
+type NonEmpty<O> = {
+    [K in keyof O]-?: O & Required<Pick<O, K>>;
+}[keyof O];
 ```
 
 ### `NumberFieldOperator` (type)
@@ -8139,6 +8326,12 @@ interface UpsertResult {
 
 ```ts
 type UpsertTarget = ReadonlyArray<string> | string;
+```
+
+### `WithoutEmptyBag` (type)
+
+```ts
+type WithoutEmptyBag<M> = M extends object ? (Record<string, never> extends M ? NonEmpty<M> : M) : M;
 ```
 
 ### `WorkflowCreateBatchError` (interface)

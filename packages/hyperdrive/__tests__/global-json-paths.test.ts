@@ -240,6 +240,8 @@ describe.each([["postgres"], ["mysql"]] as const)("global store — dotted JSON 
         ["a not-in list, which leaves out a NULL leaf", { "profile.age": { notIn: [30] } }, ["b", "c"]],
         ["an in-list holding NULL, which matches only the value", { "profile.age": { in: [30, null] } }, ["a"]],
         ["a not-in list holding NULL, which matches nothing", { "profile.age": { notIn: [30, null] } }, []],
+        ["a NOT over an in-list holding NULL, which matches nothing", { NOT: { "profile.age": { in: [30, null] } } }, []],
+        ["a NOT over a not-in list holding NULL, which matches only the value", { NOT: { "profile.age": { notIn: [30, null] } } }, ["a"]],
         ["a number range, gt", { "profile.age": { gt: 30 } }, ["c"]],
         ["a number range, gte", { "profile.age": { gte: 30 } }, ["a", "c"]],
         ["a key with a quote and a backslash in it", { 'profile.we"ird\\key': 1 }, ["m"]],

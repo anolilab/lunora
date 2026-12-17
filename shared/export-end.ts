@@ -11,8 +11,12 @@
  * CLI and Studio read it.
  */
 
-/** The frame line, newline-terminated like every row. */
-export const exportEndLine = (rows: number): string => `${JSON.stringify({ end: true, rows })}\n`;
+/**
+ * The frame line, newline-terminated like every row. `tables`, when the writer can list its schema, names the
+ * schema tables the export covered, so a reader can tell a table with no rows from one the writer does not have.
+ */
+export const exportEndLine = (rows: number, tables?: ReadonlyArray<string>): string =>
+    `${JSON.stringify({ end: true, rows, ...(tables === undefined ? {} : { tables }) })}\n`;
 
 /**
  * The row count a parsed line declares when it is the terminal frame; `undefined`
@@ -31,6 +35,17 @@ export const exportEndRows = (parsed: unknown): number | undefined => {
     }
 
     return typeof candidate.rows === "number" && Number.isSafeInteger(candidate.rows) && candidate.rows >= 0 ? candidate.rows : Number.NaN;
+};
+
+/** The tables a terminal frame says the export covered; `undefined` for any other line, or a frame that names none. */
+export const exportEndTables = (parsed: unknown): string[] | undefined => {
+    if (exportEndRows(parsed) === undefined) {
+        return undefined;
+    }
+
+    const { tables } = parsed as { tables?: unknown };
+
+    return Array.isArray(tables) && tables.every((table) => typeof table === "string") ? tables : undefined;
 };
 
 /** Counts the rows of an export as they are read and says whether it ended properly. */

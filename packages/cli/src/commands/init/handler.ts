@@ -239,6 +239,10 @@ export default defineConfig({ plugins: [lunora()] });
  * exactly one table, so an `Id<"channels">` names a document type codegen never
  * emits and every scaffolded project failed `tsc` with TS2345 on the sample
  * function's very first argument. The bespoke templates spell it the same way.
+ *
+ * `.rls("required")` starts the project secure by default: the sample functions
+ * never touch `ctx.db`, so nothing breaks, and the first one that does is refused
+ * until it declares a policy instead of serving every row.
  */
 const SAMPLE_SCHEMA = `import { defineSchema, defineTable, v } from "@lunora/server";
 
@@ -249,7 +253,7 @@ export default defineSchema({
     })
         .shardBy("channelId")
         .index("by_channel", ["channelId"]),
-});
+}).rls("required"); // ctx.db refuses a table until .use(rls(...)) declares a policy for it
 `;
 
 /** Sample `lunora/messages.ts` (one query + one mutation) written alongside the schema. */

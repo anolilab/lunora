@@ -10,8 +10,8 @@ import { authDataset, defineDataset, definePrivacy, retain } from "@lunora/priva
 import { remotePorts } from "@lunora/privacy/workflow";
 import type { WorkflowRunContext } from "@lunora/workflow";
 
-import { internal } from "./_generated/internal.js";
-import type { MutationCtx, QueryCtx } from "./_generated/server.js";
+import { internal } from "./_generated/internal";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { authDatabaseFrom, withAuthTables } from "./privacy-auth";
 import { localPorts } from "./privacy-ports";
 import { presets } from "./privacy-presets";

@@ -746,6 +746,29 @@ describe("createSqlCtxDb — soft-delete + rank companion", () => {
         expect(afterRestore.page.map((row) => row.slug)).toStrictEqual(["a", "b"]);
     });
 
+    it("restore() takes the caller's verdict on the restored row and keeps the row deleted when refused", async () => {
+        expect.assertions(3);
+
+        const writer = makeSoftRankWriter();
+        const id = await writer.insert("notes", { archived: false, body: "a", priority: 30, slug: "a" });
+
+        await writer.delete("notes", id);
+
+        const seen: unknown[] = [];
+
+        await expect(
+            writer.restore?.("notes", id, {
+                verify: (_previous, next) => {
+                    seen.push(next["deletedAt"]);
+
+                    return false;
+                },
+            }),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(seen).toStrictEqual([null]);
+        await expect(writer.findFirst("notes", { where: { slug: "a" } })).resolves.toBeNull();
+    });
+
     it("patching a rank field of a soft-deleted row does not resurrect it in rank (regression)", async () => {
         expect.assertions(1);
 

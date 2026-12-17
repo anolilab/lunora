@@ -756,6 +756,7 @@ interface AdvisorRlsProcedure {
     file: string;
     line?: number;
     rlsTables: ReadonlyArray<string>;
+    rlsUnresolved?: boolean;
     tablesRead: ReadonlyArray<string>;
     tablesWritten: ReadonlyArray<string>;
     usesRls: boolean;
@@ -1945,6 +1946,12 @@ const relationReferencesUnknownField: Lint;
 
 ```ts
 const relationReferencesUnknownTable: Lint;
+```
+
+### `rlsNotRequired` (const)
+
+```ts
+const rlsNotRequired: Lint;
 ```
 
 ### `rlsUncoveredTable` (const)

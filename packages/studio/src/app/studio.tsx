@@ -22,7 +22,6 @@ import { OperationConsoleProvider, useOperationConsole } from "../components/ope
 import RulesBanner from "../components/rules-banner";
 import { EnsureThemeProvider } from "../components/theme-provider";
 import { Badge } from "../components/ui/badge";
-import { Input } from "../components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import {
     Sidebar,
@@ -57,11 +56,13 @@ import { fireAndForget } from "../lib/internal";
 import type { FunctionDescriptor } from "../lib/types";
 import { cn } from "../lib/utils";
 import { CommandPalette, openCommandPalette } from "./command-palette";
+import ConnectionSwitcher from "./connection-switcher";
 import { useNavLabels } from "./nav-labels";
 import type { NavGroup, NavGroupKey, StudioTab } from "./nav-types";
 import StudioHeader from "./studio-header";
 import type { TabVerdict } from "./tab-gates";
 import { gateTab, resolveNav, UnsupportedPanel } from "./tab-gates";
+import type { ConnectionControls } from "./use-connections";
 import useConsoleShortcut from "./use-console-shortcut";
 
 // Route-level lazy panels. Each becomes its own on-demand `chunk-*.js` under
@@ -215,8 +216,8 @@ interface StudioProps {
     readonly basePath?: string;
 
     /**
-     * App-owned top-bar + sidebar-footer chrome (theme toggle, admin-token
-     * popover, rules banner). The batteries-included `StudioApp` supplies
+     * App-owned top-bar + sidebar-footer chrome (connection switcher, rules
+     * banner). The batteries-included `StudioApp` supplies
      * this; composing `<Studio>` bare omits those affordances. See {@link StudioChrome}.
      */
     readonly chrome?: StudioChrome;
@@ -329,18 +330,17 @@ interface StudioProps {
 type StudioShellProps = Omit<StudioProps, "i18n" | "locale">;
 
 /**
- * Top-bar + sidebar-footer chrome the `StudioApp` owns (theme + admin
- * token state, the rules banner) but which renders *inside* the router-owned
+ * Top-bar + sidebar-footer chrome the `StudioApp` owns (the connections, the
+ * rules banner) but which renders *inside* the router-owned
  * {@link StudioLayout} (the header and sidebar footer). The layout is a route
  * component with no props, so it reads this from context rather than threading
  * it through the router. Absent (composing `<Studio>` bare) the layout simply
  * omits those affordances.
  */
 interface StudioChrome {
-    readonly clearToken: () => void;
-    readonly onTokenChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+    /** Absent when the host injected its own client, which then decides what the studio talks to. */
+    readonly connections?: ConnectionControls;
     readonly rulesInstalled?: boolean;
-    readonly token: string;
 }
 
 const StudioChromeContext = createContext<StudioChrome | null>(null);
@@ -548,49 +548,9 @@ const tabFromPathname = (pathname: string): StudioTab => {
     return (TABS as ReadonlyArray<string>).includes(slug) ? (slug as StudioTab) : "home";
 };
 
-/** The admin-token form shown in the footer connect popover — shared by the expanded card and the collapsed avatar trigger. */
-const ConnectPopoverContent = ({ chrome, connected }: { readonly chrome: StudioChrome; readonly connected: boolean }): ReactElement => {
-    const t = useT();
-
-    return (
-        <div className="flex flex-col gap-2">
-            <label className="text-xs font-medium text-foreground" htmlFor="dash-app-token">
-                {t("admin token")}
-            </label>
-            <Input
-                className="h-8"
-                data-testid="dash-app-token"
-                id="dash-app-token"
-                onChange={chrome.onTokenChange}
-                placeholder="LUNORA_ADMIN_TOKEN"
-                type="password"
-                value={chrome.token}
-            />
-            {connected && (
-                <p className="flex items-start gap-1.5 text-[11px] text-muted-foreground" data-testid="dash-app-token-warning" role="note">
-                    <span aria-hidden="true" className="text-warning">
-                        ⚠
-                    </span>
-                    {t("Token rides the WebSocket URL — it can surface in browser DevTools and server logs. Use a dev-only token.")}
-                </p>
-            )}
-            {connected && (
-                <button
-                    className="self-start rounded-md border border-border px-2.5 py-1 text-xs font-medium outline-none transition-colors hover:bg-accent focus-visible:bg-accent"
-                    data-testid="dash-app-clear-token"
-                    onClick={chrome.clearToken}
-                    type="button"
-                >
-                    {t("Clear")}
-                </button>
-            )}
-        </div>
-    );
-};
-
 interface StudioSidebarProps {
-    readonly chrome: StudioChrome | null;
-    readonly connected: boolean;
+    /** The active connection's name; absent without app-owned connections. */
+    readonly connectionName: string | undefined;
     readonly current: StudioTab;
     readonly groupLabel: Record<NavGroupKey, string>;
     readonly groups: ReadonlyArray<{ readonly key: NavGroupKey; readonly tabs: ReadonlyArray<StudioTab> }>;
@@ -663,78 +623,20 @@ const CollapsedGroupNav = ({
     </Popover>
 );
 
-/**
- * The bottom-pinned profile / connection card. Without app-owned `chrome`
- * (composing `<Studio>` bare) it's a static avatar; with it, it's the trigger
- * for the admin-token popover. Extracted from {@link StudioSidebar} to keep that
- * component's branching shallow.
- */
-const SidebarFooterProfile = ({
-    chrome,
-    collapsed,
-    connected,
-}: {
-    readonly chrome: StudioChrome | null;
-    readonly collapsed: boolean;
-    readonly connected: boolean;
-}): ReactElement => {
+/** The bottom-pinned card: who the studio acts as, and on which deployment. */
+const SidebarFooterProfile = ({ connectionName }: { readonly connectionName: string | undefined }): ReactElement => {
     const t = useT();
 
-    if (chrome === null) {
-        return (
-            <SidebarMenuButton className="data-active:bg-transparent" size="lg" tooltip={t("Admin")}>
-                <span className="flex size-8 items-center justify-center rounded-full bg-sidebar-accent text-[11px] font-medium">C</span>
-                <span className="grid flex-1 text-start leading-tight">
-                    <span className="truncate text-[13px] font-medium">{t("Admin")}</span>
-                    <span className="truncate text-[11px] text-muted-foreground">{t("Studio")}</span>
-                </span>
-            </SidebarMenuButton>
-        );
-    }
-
     return (
-        <Popover>
-            <PopoverTrigger
-                className={cn(
-                    "flex items-center gap-2 rounded-md text-start outline-none transition-colors hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
-                    collapsed ? "mx-auto size-8 justify-center" : "w-full p-2",
-                )}
-                data-testid="dash-app-connect"
-                title={connected ? t("Connected") : t("Not connected")}
-            >
-                <span className="relative flex size-8 shrink-0 items-center justify-center rounded-full bg-sidebar-accent text-[11px] font-medium">
-                    C
-                    <span
-                        aria-hidden="true"
-                        className={cn(
-                            "absolute -end-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-sidebar",
-                            connected ? "bg-success" : "bg-muted-foreground/50",
-                        )}
-                    />
+        <SidebarMenuButton className="data-active:bg-transparent" size="lg" tooltip={t("Admin")}>
+            <span className="flex size-8 items-center justify-center rounded-full bg-sidebar-accent text-[11px] font-medium">C</span>
+            <span className="grid flex-1 text-start leading-tight">
+                <span className="truncate text-[13px] font-medium">{t("Admin")}</span>
+                <span className="truncate text-[11px] text-muted-foreground" title={connectionName}>
+                    {connectionName ?? t("Studio")}
                 </span>
-                {!collapsed && (
-                    <>
-                        <span className="grid flex-1 text-start leading-tight">
-                            <span className="truncate text-[13px] font-medium">{t("Admin")}</span>
-                            <span className="truncate text-[11px] text-muted-foreground">{connected ? t("Connected") : t("Not connected")}</span>
-                        </span>
-                        <svg
-                            aria-hidden="true"
-                            className="size-4 text-muted-foreground"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth={1.7}
-                            viewBox="0 0 24 24"
-                        >
-                            <path d="m8 9 4-4 4 4M8 15l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                    </>
-                )}
-            </PopoverTrigger>
-            <PopoverContent align={collapsed ? "end" : "start"} keepMounted side={collapsed ? "right" : "top"}>
-                <ConnectPopoverContent chrome={chrome} connected={connected} />
-            </PopoverContent>
-        </Popover>
+            </span>
+        </SidebarMenuButton>
     );
 };
 
@@ -746,17 +648,7 @@ const SidebarFooterProfile = ({
  * from the narrow icon rail. Rendered inside `<SidebarProvider>` so it can call
  * {@link useSidebar}.
  */
-const StudioSidebar = ({
-    chrome,
-    connected,
-    current,
-    groupLabel,
-    groups,
-    selectTab,
-    tabDescription,
-    tabLabel,
-    unavailable,
-}: StudioSidebarProps): ReactElement => {
+const StudioSidebar = ({ connectionName, current, groupLabel, groups, selectTab, tabDescription, tabLabel, unavailable }: StudioSidebarProps): ReactElement => {
     const t = useT();
     const { state } = useSidebar();
     const collapsed = state === "collapsed";
@@ -774,7 +666,7 @@ const StudioSidebar = ({
                                 <span className="truncate text-[11px] text-muted-foreground">{t("Studio")}</span>
                             </span>
                             <Badge className="px-1.5 text-[10px] tracking-wider uppercase" variant="secondary">
-                                {connected ? t("Live") : t("Local")}
+                                {connectionName === undefined ? t("Local") : t("Live")}
                             </Badge>
                         </>
                     )}
@@ -826,12 +718,11 @@ const StudioSidebar = ({
                       ))}
             </SidebarContent>
 
-            {/* Profile / connection card pinned to the bottom — opens the admin-token
-                popover. Collapses to just the avatar in the icon rail. */}
+            {/* Profile card pinned to the bottom. Collapses to just the avatar in the icon rail. */}
             <SidebarFooter>
                 <SidebarMenu>
                     <SidebarMenuItem>
-                        <SidebarFooterProfile chrome={chrome} collapsed={collapsed} connected={connected} />
+                        <SidebarFooterProfile connectionName={connectionName} />
                     </SidebarMenuItem>
                 </SidebarMenu>
             </SidebarFooter>
@@ -971,18 +862,18 @@ const StudioLayoutShell = (): ReactElement => {
         ...(assistant === undefined || assistant.unavailable ? [] : [{ group: t("Operations"), label: t("Ask the assistant"), run: assistant.toggle }]),
     ];
 
-    // The app-owned chrome (theme + admin token + rules banner) renders inside this
+    // The app-owned chrome (connections + rules banner) renders inside this
     // router-owned layout; absent when `<Studio>` is composed bare.
     const chrome = use(StudioChromeContext);
-    const connected = chrome !== null && chrome.token !== "";
+    const connections = chrome?.connections;
+    const connectionName = connections?.active?.name;
 
     return (
         <SidebarProvider className="min-h-0 flex-1" data-platform={features.platform?.id} data-testid="lunora-studio">
             <CommandPalette items={paletteItems} />
 
             <StudioSidebar
-                chrome={chrome}
-                connected={connected}
+                connectionName={connectionName}
                 current={current}
                 groupLabel={groupLabel}
                 groups={visibleGroups}
@@ -996,11 +887,19 @@ const StudioLayoutShell = (): ReactElement => {
                 <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
                     {/* Top bar — sidebar toggle + breadcrumb, centred ⌘K search, and the
                     connection / theme cluster. Mirrors the reference dashboard header. */}
-                    <StudioHeader domain={groupLabel[activeGroup.key]} onOpenCommandPalette={openCommandPalette} page={tabLabel[current]} />
+                    <StudioHeader
+                        connection={
+                            connections !== undefined && connectionName !== undefined ? (
+                                <ConnectionSwitcher controls={connections} name={connectionName} />
+                            ) : undefined
+                        }
+                        domain={groupLabel[activeGroup.key]}
+                        onOpenCommandPalette={openCommandPalette}
+                        page={tabLabel[current]}
+                    />
 
                     {chrome?.rulesInstalled === false && <RulesBanner />}
-                    {/* Bare studio: the injected client brings its own credentials. With app chrome, wait for a token. */}
-                    {(chrome === null || connected) && <DeploymentPauseBanner />}
+                    <DeploymentPauseBanner />
 
                     <div
                         aria-labelledby={`dash-tab-${current}`}

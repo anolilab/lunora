@@ -1,3 +1,7 @@
+## @lunora/payment [1.0.0-alpha.288](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.287...@lunora/payment@1.0.0-alpha.288) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+
 ## @lunora/payment [1.0.0-alpha.287](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.286...@lunora/payment@1.0.0-alpha.287) (2026-12-05)
 
 - fix: make names, errors and signatures consistent across packages (#1844)

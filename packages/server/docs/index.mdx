@@ -729,6 +729,15 @@ procedure with `.use(...)`, or to a shape through its `use` list.
 Declares one row policy. `on` names the operation, and `when` is the predicate that
 allows it.
 
+#### `forbid`
+
+**Type:** `<Context>(input: DefinePolicyInput<Context>) => Policy<Context>`
+
+Declares a policy that can only refuse. `when` returns `true` to refuse the operation, or
+a predicate naming the rows it refuses; reads drop those rows from the filter and writes
+throw `FORBIDDEN` on them. A refusing forbid wins over every allowing policy, and a forbid
+never allows on its own.
+
 #### `defineRole`
 
 **Type:** `(name: string, options?) => Role`
@@ -896,6 +905,29 @@ Declares the module that a `lunora/<folder>/module.ts` file stands for, with a
 
 Builds the cron jobs declared in `lunora/crons.ts`. The signatures live on the
 [`@lunora/scheduler`](/docs/packages/scheduler) page.
+
+#### `defineEvents`
+
+**Type:** `(shape: Record<string, Validator>) => EventCatalog<Shape>`
+
+Declares the application's events as the default export of `lunora/events.ts`. Each
+key is an event name and each value validates its payload. See
+[Events](/docs/concepts/events).
+
+#### `defineListener`
+
+**Type:** `(event: EventDefinition, config: { handler }) => RegisteredListener`
+
+Registers an internal action that runs for every emit of `event`, after the emitting
+mutation commits. Import the typed copy from `_generated/server`, whose `handler`
+receives the app's `ActionCtx`.
+
+#### `createEvents`
+
+**Type:** `(catalog, listeners, scheduler) => EventEmitter`
+
+Builds `ctx.events` over a ctx's scheduler: one `runAfter(0, …)` per listener. The
+generated shard calls it; app code uses `ctx.events`.
 
 ### Errors
 

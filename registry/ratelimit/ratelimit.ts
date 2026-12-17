@@ -26,21 +26,27 @@
  * server-only. The way a request gets limited is the middleware — attach
  * `ratelimit.middleware` (or `rateLimit(...)` from `@lunora/ratelimit`) to the
  * procedures you actually want limited, where the key is derived server-side
- * from `ctx.auth.userId` / `ctx.ip` rather than taken from `args`:
+ * from `ctx.auth.userId` / `ctx.ip` rather than taken from `args`. The `rls` step
+ * comes first: on a `.rls("required")` schema the limiter's store is refused
+ * `ratelimit_buckets` until {@link ratelimitPolicies} wrap `ctx.db`:
  *
  * ```ts
  * export const sendInvite = mutation
  *     .input({ email: v.string() })
- *     .use(rateLimit(makeRateLimiter(ctx), "send", { key: (ctx) => ctx.auth.userId ?? ctx.ip ?? "anon" }))
+ *     .use(rls(ratelimitPolicies))
+ *     .use(rateLimit(makeRateLimiter, "send", { key: (ctx) => ctx.auth.userId ?? ctx.ip ?? "anon" }))
  *     .mutation(async ({ args, ctx }) => { … });
  * ```
  *
  * Call these from your own handlers with `ctx.runMutation(internal.ratelimit.consume, …)`
  * once you have decided — server-side — which key the caller is allowed to touch.
  */
+import { rls } from "@lunora/server";
+
 import { internalMutation, internalQuery, v } from "#lunora/_generated/server.js";
 
-import { limits, makeRateLimiter } from "./schema.js";
+import { ratelimitPolicies } from "./policies";
+import { limits, makeRateLimiter } from "./schema";
 
 /** Validator for a configured limit name (e.g. `"send"`). */
 const limitName = v.union(...(Object.keys(limits) as (keyof typeof limits)[]).map((name) => v.literal(name)));
@@ -51,6 +57,7 @@ const limitName = v.union(...(Object.keys(limits) as (keyof typeof limits)[]).ma
  * the new token state, so it must be a mutation.
  */
 export const consume = internalMutation
+    .use(rls(ratelimitPolicies))
     .input({
         count: v.optional(v.number()),
         key: v.optional(v.string().max(256)),
@@ -63,6 +70,7 @@ export const consume = internalMutation
  * so it's a query.
  */
 export const check = internalQuery
+    .use(rls(ratelimitPolicies))
     .input({
         count: v.optional(v.number()),
         key: v.optional(v.string().max(256)),
@@ -72,6 +80,7 @@ export const check = internalQuery
 
 /** Clear accounting for a `(name, key)` pair — e.g. on a successful login. */
 export const reset = internalMutation
+    .use(rls(ratelimitPolicies))
     .input({
         key: v.optional(v.string().max(256)),
         name: limitName,
@@ -84,4 +93,4 @@ export const reset = internalMutation
 
 // Re-export the plugin so callers can `import { ratelimit } from "./ratelimit"`
 // and attach the middleware: `c.mutation.use(ratelimit.middleware)`.
-export { limits, ratelimit } from "./schema.js";
+export { limits, ratelimit } from "./schema";

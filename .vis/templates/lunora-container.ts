@@ -15,8 +15,8 @@ import { join } from "node:path";
 
 import { createTemplate } from "@visulima/vis/generate";
 
-import { camelCase, kebabCase } from "./_helpers/case.js";
-import { nestFile, wireWorkerEntryReexport } from "./_helpers/wire-worker-entry.js";
+import { camelCase, kebabCase } from "./_helpers/case";
+import { nestFile, wireWorkerEntryReexport } from "./_helpers/wire-worker-entry";
 
 const DEFAULT_PORT = 8080;
 

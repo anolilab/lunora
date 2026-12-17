@@ -15,10 +15,10 @@
 import { isPlainObject } from "@lunora/wire";
 
 import type { AuthLike } from "./middleware";
-import { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, indexRolePermissions, matchesWhere } from "./middleware";
+import { buildPolicyAuth, computeReadBaseWhere, evaluateWrite, evaluateWritePolicy, forbidsFirst, indexRolePermissions, matchesWhere } from "./middleware";
 import { isDeny } from "./predicates";
 import type { Policy, PolicyContext, PolicyDecision, PolicyOperation, Role, WhereInput } from "./types";
-import { containsRelationPredicate, isOperatorBag, provesWhere, readersAgree, refutesWhere } from "./where-match";
+import { containsRelationPredicate, isOperatorBag, keepsWhere, provesWhere, readersAgree, readersDisagree, refutesWhere } from "./where-match";
 
 /**
  * The caller to explain a decision for. Roles are deliberately not a field:
@@ -54,6 +54,13 @@ interface ExplainAccessInput<Context = unknown> {
      * or pre-write row (`update`/`delete`).
      */
     row?: Record<string, unknown>;
+
+    /**
+     * The app's schema (its `defineSchema(...)` export). Under `.rls("required")` a
+     * request is refused for a non-`.public()` table this step has no policy for, or
+     * a read of one with no read policy; without the schema those explain as allowed.
+     */
+    schema?: ExplainSchema;
     table: string;
 }
 
@@ -61,17 +68,25 @@ interface ExplainAccessInput<Context = unknown> {
  * One policy's part in the decision.
  *
  * - `allow`: it granted (read: returned `true` or its predicate matches the row; write: it passed).
- * - `deny`: it refused (returned `false`, or its predicate does not match).
- * - `abstain`: it returned `undefined`.
+ * - `deny`: it refused (a write returned `false`, or its predicate does not match; a forbid: it refuses the row).
+ * - `abstain`: it returned `undefined`, a read returned `false` (it grants nothing), or it is a forbid that does not refuse this row.
  * - `filter`: a read predicate judged without a row, or a relation predicate only the store can resolve.
  */
 interface PolicyEvaluation {
     /** The policy's raw `when` result, so a predicate can be shown as written. */
     readonly decision: PolicyDecision;
+    /** Set for a `forbid(...)` policy, whose `decision` names what it refuses. */
+    readonly effect?: "forbid";
     /** Position in {@link ExplainAccessInput.policies}; policies carry no name, so this is their id. */
     readonly index: number;
     readonly reason: string;
     readonly verdict: "abstain" | "allow" | "deny" | "filter";
+}
+
+/** The part of a schema the `.rls("required")` guard reads: the mode and which tables opted out. */
+interface ExplainSchema {
+    readonly rlsMode?: "required";
+    readonly tables: Readonly<Record<string, { readonly isPublic?: boolean }>>;
 }
 
 interface AccessExplanation {
@@ -127,25 +142,6 @@ const constantOperators = (value: unknown): boolean | undefined => {
         }),
     );
 };
-
-/**
- * Where the SQL read and the query() wrapper read `where` differently, so no single row verdict
- * holds: an `AND` that is not a list (SQL drops it, the wrapper matches nothing), and a field
- * compared with `{}` (SQL compares it as a value, the wrapper as an empty bag of operators).
- * A list-less `OR` matches nothing in both.
- */
-const readersDisagree = (where: WhereInput): boolean =>
-    Object.entries(where).some(([key, value]) => {
-        if (key === "AND" || key === "OR") {
-            return Array.isArray(value) ? [...(value as unknown[])].some((branch) => readersDisagree((branch ?? {}) as WhereInput)) : key === "AND";
-        }
-
-        if (key !== "NOT") {
-            return isOperatorBag(value) && Object.keys(value).length === 0;
-        }
-
-        return typeof value === "object" && value !== null && readersDisagree(value as WhereInput);
-    });
 
 const READERS_SPLIT_ON_ROW =
     "the SQL read and the query() wrapper can read this row differently (a contains match SQL folds case for, or a value SQL compares in its stored form)";
@@ -214,11 +210,13 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
     }
 
     if (decision === true) {
-        return { reason: "returned true: reads are unrestricted", verdict: "allow" };
+        // Every row is granted, not every row visible: a forbid still filters what the grants reveal.
+        return { reason: "returned true: grants every row", verdict: "allow" };
     }
 
+    // A read policy that returns false declines to grant; it refuses nothing another grant reveals.
     if (decision === false) {
-        return { reason: "returned false", verdict: "deny" };
+        return { reason: "returned false: grants nothing", verdict: "abstain" };
     }
 
     // Both readers check every operand before any branch decides, so a malformed one is refused
@@ -256,9 +254,106 @@ const explainReadPolicy = (decision: PolicyDecision, row: Record<string, unknown
         return { reason: READERS_SPLIT_ON_ROW, verdict: "filter" };
     }
 
-    return matchesWhere(row, decision)
+    return keepsWhere(row, decision)
         ? { reason: "row matches the predicate", verdict: "allow" }
         : { reason: "row does not match the predicate", verdict: "deny" };
+};
+
+/**
+ * Why a forbid refuses a row that is not provably outside it: the row matches, or a comparison is
+ * undecided for it (a NULL, or a pair SQL may read either way, such as a case-folded `contains`).
+ */
+const forbidRefusalReason = (row: Record<string, unknown>, decision: WhereInput): Pick<PolicyEvaluation, "reason" | "verdict"> =>
+    matchesWhere(row, decision)
+        ? { reason: "the row matches the forbid predicate", verdict: "deny" }
+        : {
+              reason: "the forbid predicate is undecided for the row (a NULL, or a comparison the SQL read may decide either way), which refuses it",
+              verdict: "deny",
+          };
+
+/** A forbid read policy's part: `deny` when it refuses the row (or the whole read), `filter` when it excludes rows a row-less read cannot name. */
+const explainReadForbid = (decision: PolicyDecision, row: Record<string, unknown> | undefined): Pick<PolicyEvaluation, "reason" | "verdict"> => {
+    if (decision === undefined || decision === false) {
+        return { reason: `returned ${String(decision)}: forbids nothing`, verdict: "abstain" };
+    }
+
+    if (decision === true) {
+        return { reason: "returned true: every row is forbidden", verdict: "deny" };
+    }
+
+    provesWhere({}, decision);
+
+    const constant = constantWhere(decision);
+
+    if (constant !== undefined) {
+        return constant
+            ? { reason: "its predicate matches every row, so every row is forbidden", verdict: "deny" }
+            : { reason: "its predicate matches no row, so it forbids nothing", verdict: "abstain" };
+    }
+
+    if (row === undefined) {
+        return { reason: "reads exclude the rows matching the predicate", verdict: "filter" };
+    }
+
+    if (containsRelationPredicate(decision)) {
+        if (refutesWhere(row, decision)) {
+            return { reason: "the row is outside the forbidden rows whatever its relations resolve to", verdict: "abstain" };
+        }
+
+        return provesWhere(row, decision)
+            ? { reason: "the row matches the forbid predicate", verdict: "deny" }
+            : { reason: "relation predicate: resolved by the store, not against a single row", verdict: "filter" };
+    }
+
+    if (provesWhere(row, { NOT: decision })) {
+        return { reason: "the row is outside the forbidden rows", verdict: "abstain" };
+    }
+
+    return forbidRefusalReason(row, decision);
+};
+
+/** Why a forbid write policy refuses `row`, or `undefined` when it does not. */
+const forbidWriteReason = (decision: PolicyDecision, row: Record<string, unknown> | undefined): string | undefined => {
+    if (decision === undefined || decision === false) {
+        return undefined;
+    }
+
+    if (decision === true) {
+        return "returned true";
+    }
+
+    if (row === undefined) {
+        return "returned a predicate but no row was given to judge it";
+    }
+
+    return provesWhere(row, { NOT: decision }) ? undefined : forbidRefusalReason(row, decision).reason;
+};
+
+const explainWriteForbid = <Context>(
+    policy: Policy<Context>,
+    context: PolicyContext<Context>,
+    nextRow: Record<string, unknown> | undefined,
+): Pick<PolicyEvaluation, "decision" | "reason" | "verdict"> => {
+    const decision = policy.when(context);
+
+    // Throws on a relation predicate, exactly as the write would at request time.
+    if (evaluateWritePolicy(policy, context, nextRow) === undefined) {
+        return {
+            decision,
+            reason: decision === undefined || decision === false ? `returned ${String(decision)}: forbids nothing` : "the row is outside the forbidden rows",
+            verdict: "abstain",
+        };
+    }
+
+    const onRow = forbidWriteReason(decision, context.row);
+
+    if (onRow !== undefined) {
+        return { decision, reason: onRow, verdict: "deny" };
+    }
+
+    const onPostImage = nextRow === undefined ? undefined : forbidWriteReason(policy.when({ ...context, row: nextRow }), nextRow);
+
+    return { decision, reason: `the post-image is forbidden (WITH CHECK): ${onPostImage ?? "refused"}`, verdict: "deny" };
 };
 
 const explainWritePolicy = <Context>(
@@ -350,7 +445,8 @@ const decideRead = <Context>(
         return { decision: "filter", filter: baseWhere, reason: READERS_SPLIT_ON_ROW };
     }
 
-    return matchesWhere(row, baseWhere)
+    // As the query() reader keeps it: grants compare exactly, a forbid's negation must be proven.
+    return keepsWhere(row, baseWhere)
         ? { decision: "allow", reason: "the row matches a read policy" }
         : { decision: "deny", reason: "the row matches no read policy, so it is filtered out" };
 };
@@ -374,20 +470,60 @@ const decideWrite = <Context>(
 
     const first = evaluated.find((evaluation) => evaluation.verdict === "deny");
 
-    if (first === undefined) {
-        return { decision: "deny", reason: `default-deny: every "${operation}" policy returned undefined, so none applies` };
+    if (first?.effect === "forbid") {
+        return { decision: "deny", reason: `forbidden by policy #${String(first.index)}: ${first.reason}` };
     }
 
-    return { decision: "deny", reason: `policy #${String(first.index)} denied: ${first.reason}` };
+    if (first !== undefined) {
+        return { decision: "deny", reason: `policy #${String(first.index)} denied: ${first.reason}` };
+    }
+
+    if (evaluated.every((evaluation) => evaluation.effect === "forbid")) {
+        return { decision: "deny", reason: `default-deny: no "${operation}" policy allows it, and a forbid never does` };
+    }
+
+    return { decision: "deny", reason: `default-deny: every "${operation}" policy returned undefined, so none applies` };
 };
 
 type Applicable<Context> = ReadonlyArray<{ index: number; policy: Policy<Context> }>;
 
 const traceRead = <Context>(applicable: Applicable<Context>, context: PolicyContext<Context>, row: Record<string, unknown> | undefined): PolicyEvaluation[] => {
+    // The request runs every forbid before any grant and stops at the first that refuses outright,
+    // calling no forbid after it and checking no predicate before it; so does the trace.
+    const forbidDecisions: { decision: PolicyDecision; index: number }[] = [];
+
+    for (const { index, policy } of applicable) {
+        if (policy.effect !== "forbid") {
+            continue;
+        }
+
+        const decision = policy.when(context);
+
+        forbidDecisions.push({ decision, index });
+
+        if (decision === true) {
+            return forbidDecisions.map(({ decision: earlier, index: position }): PolicyEvaluation =>
+                position === index || typeof earlier !== "object"
+                    ? { decision: earlier, effect: "forbid", index: position, ...explainReadForbid(earlier, row) }
+                    : {
+                          decision: earlier,
+                          effect: "forbid",
+                          index: position,
+                          reason: `not applied: policy #${String(index)} forbids every row`,
+                          verdict: "abstain",
+                      },
+            );
+        }
+    }
+
+    const forbids = forbidDecisions.map(({ decision, index }): PolicyEvaluation => {
+        return { decision, effect: "forbid", index, ...explainReadForbid(decision, row) };
+    });
+
     const decisions: { decision: PolicyDecision; index: number }[] = [];
 
     // The request stops at the first unrestricted grant; so does the trace.
-    for (const { index, policy } of applicable) {
+    for (const { index, policy } of applicable.filter((entry) => entry.policy.effect !== "forbid")) {
         const decision = policy.when(context);
 
         decisions.push({ decision, index });
@@ -402,16 +538,22 @@ const traceRead = <Context>(applicable: Applicable<Context>, context: PolicyCont
     // A request with an unrestricted grant never evaluates the predicates before it, so
     // neither does the trace: matching one could throw where the request would not.
     if (grant?.decision === true) {
-        return decisions.map(({ decision, index }) =>
-            index === grant.index || typeof decision !== "object"
-                ? { decision, index, ...explainReadPolicy(decision, row) }
-                : { decision, index, reason: `not applied: policy #${String(grant.index)} returned true, so reads are unrestricted`, verdict: "abstain" },
-        );
+        return [
+            ...forbids,
+            ...decisions.map(({ decision, index }): PolicyEvaluation =>
+                index === grant.index || typeof decision !== "object"
+                    ? { decision, index, ...explainReadPolicy(decision, row) }
+                    : { decision, index, reason: `not applied: policy #${String(grant.index)} returned true and grants every row`, verdict: "abstain" },
+            ),
+        ];
     }
 
-    return decisions.map(({ decision, index }) => {
-        return { decision, index, ...explainReadPolicy(decision, row) };
-    });
+    return [
+        ...forbids,
+        ...decisions.map(({ decision, index }) => {
+            return { decision, index, ...explainReadPolicy(decision, row) };
+        }),
+    ];
 };
 
 const traceWrite = <Context>(
@@ -422,9 +564,12 @@ const traceWrite = <Context>(
     const evaluated: PolicyEvaluation[] = [];
 
     // The request stops at the first denial, so a later policy that would throw
-    // (a relation predicate) is never reached; neither is it here.
-    for (const { index, policy } of applicable) {
-        const evaluation = { index, ...explainWritePolicy(policy, context, nextRow) };
+    // (a relation predicate) is never reached; neither is it here. It runs forbids first.
+    for (const { index, policy } of forbidsFirst(applicable, (entry) => entry.policy)) {
+        const evaluation: PolicyEvaluation =
+            policy.effect === "forbid"
+                ? { effect: "forbid", index, ...explainWriteForbid(policy, context, nextRow) }
+                : { index, ...explainWritePolicy(policy, context, nextRow) };
 
         evaluated.push(evaluation);
 
@@ -491,6 +636,44 @@ const copyDecision = (value: unknown): unknown => {
 };
 
 /**
+ * The verdict for a table this step does not authorize: one it names in no policy, or a read of
+ * one with no read policy. The request path sends both past this step's policies to the schema
+ * guard, which refuses every known, non-public table under `.rls("required")` and lets the rest
+ * through. `undefined` when the step's policies decide.
+ */
+const outsideStep = (schema: ExplainSchema | undefined, table: string, hasPolicies: boolean, readWithoutPolicy: boolean): AccessExplanation | undefined => {
+    if (hasPolicies && !readWithoutPolicy) {
+        return undefined;
+    }
+
+    const definition = schema?.tables[table];
+    const verdict = { denied: [], evaluated: [], matched: [] };
+
+    if (schema?.rlsMode === "required" && definition !== undefined && definition.isPublic !== true) {
+        return {
+            ...verdict,
+            allowed: false,
+            decision: "deny",
+            reason: `table "${table}" is protected by .rls("required") and this rls() step has no ${hasPolicies ? "read " : ""}policy for it, so the schema guard refuses it`,
+        };
+    }
+
+    // A read with no read policy on an unguarded table is decided by the caller (it still traces the step).
+    return hasPolicies ? undefined : { ...verdict, allowed: true, decision: "allow", reason: `table "${table}" has no policies, so rls() does not guard it` };
+};
+
+type Outcome = Pick<AccessExplanation, "decision" | "filter" | "reason">;
+
+/** A read denial names the forbid that caused it: the read filter cannot say which policy removed the row; the trace can. */
+const withForbidReason = (outcome: Outcome, evaluated: ReadonlyArray<PolicyEvaluation>): Outcome => {
+    const forbidden = evaluated.find((evaluation) => evaluation.effect === "forbid" && evaluation.verdict === "deny");
+
+    return outcome.decision === "deny" && forbidden !== undefined
+        ? { decision: "deny", reason: `forbidden by policy #${String(forbidden.index)}: ${forbidden.reason}` }
+        : outcome;
+};
+
+/**
  * The policy context a request would build for the caller `input` names. Shared with the mask()
  * explain layer, whose bypass decision reads the same caller.
  */
@@ -541,23 +724,15 @@ const explainAccessWithReadWhere = <Context = unknown>(input: ExplainAccessInput
     const policies = input.policies.map((policy) => withMemoizedWhen(policy));
     const baseContext = callerPolicyContext(input, input.roles);
     const tablePolicies = policies.filter((policy) => policy.table === table);
+    const applicable = policies.flatMap((policy, index) => (policy.table === table && policy.on === operation ? [{ index, policy }] : []));
+    const unauthorized = outsideStep(input.schema, table, tablePolicies.length > 0, operation === "read" && applicable.length === 0);
 
-    if (tablePolicies.length === 0) {
-        return {
-            explanation: {
-                allowed: true,
-                decision: "allow",
-                denied: [],
-                evaluated: [],
-                matched: [],
-                reason: `table "${table}" has no policies, so rls() does not guard it`,
-            },
-        };
+    if (unauthorized !== undefined) {
+        return { explanation: unauthorized };
     }
 
-    const applicable = policies.flatMap((policy, index) => (policy.table === table && policy.on === operation ? [{ index, policy }] : []));
     let evaluated: PolicyEvaluation[];
-    let outcome: Pick<AccessExplanation, "decision" | "filter" | "reason">;
+    let outcome: Outcome;
     let readWhere: WhereInput | undefined;
 
     if (operation === "read") {
@@ -567,7 +742,7 @@ const explainAccessWithReadWhere = <Context = unknown>(input: ExplainAccessInput
         outcome =
             applicable.length === 0
                 ? { decision: "allow", reason: `table "${table}" has no read policy, so reads are unrestricted` }
-                : decideRead(tablePolicies, baseContext, input.row);
+                : withForbidReason(decideRead(tablePolicies, baseContext, input.row), evaluated);
     } else {
         const context = { ...baseContext, row: input.row };
         const nextRow = operation === "update" ? input.nextRow : undefined;
@@ -600,5 +775,5 @@ const explainAccessWithReadWhere = <Context = unknown>(input: ExplainAccessInput
  */
 const explainAccess = <Context = unknown>(input: ExplainAccessInput<Context>): AccessExplanation => explainAccessWithReadWhere(input).explanation;
 
-export type { AccessExplanation, AccessIdentity, ExplainAccessInput, PolicyEvaluation };
+export type { AccessExplanation, AccessIdentity, ExplainAccessInput, ExplainSchema, PolicyEvaluation };
 export { callerPolicyContext, explainAccess, explainAccessWithReadWhere };

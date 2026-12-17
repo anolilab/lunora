@@ -302,6 +302,60 @@ const relationPredicateTables = (
 };
 
 /**
+ * Refuse a read whose relation predicates reach a table's read policy again while that policy is
+ * being expanded: a policy that follows a relation back to its own table (or two policies that
+ * name each other's tables). Each child fetch applies its table's policy and resolves it afresh,
+ * so such a cycle never ends; it ran the isolate out of memory instead of failing the read.
+ * `expanding` holds the tables whose policies the walk is inside of.
+ */
+const assertAcyclicReadPolicies = (
+    where: WhereInput | undefined,
+    schema: ResolveContext["schema"],
+    tableName: string,
+    relationBaseWhere: (table: string) => undefined | WhereInput,
+    expanding: ReadonlySet<string> = new Set(),
+): void => {
+    const relationMap = schema.tables[tableName]?.relationMap ?? {};
+
+    for (const [key, value] of Object.entries(where ?? {})) {
+        const relation = relationMap[key];
+
+        if (key === "AND" || key === "OR" || key === "NOT") {
+            for (const branch of key === "NOT" ? [(value ?? {}) as WhereInput] : branchesOf(value)) {
+                assertAcyclicReadPolicies(branch, schema, tableName, relationBaseWhere, expanding);
+            }
+        } else if (relation && isRelationPredicate(value)) {
+            // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: a relation node's policy and nested where are walked in turn
+            assertAcyclicRelation(relation, value, schema, relationBaseWhere, expanding);
+        }
+    }
+};
+
+/** One relation node of {@link assertAcyclicReadPolicies}: each target's policy, then the node's own nested where. */
+const assertAcyclicRelation = (
+    relation: RelationDefinitionLike,
+    predicate: Record<string, WhereInput>,
+    schema: ResolveContext["schema"],
+    relationBaseWhere: (table: string) => undefined | WhereInput,
+    expanding: ReadonlySet<string>,
+): void => {
+    for (const table of relationTargets(relation)) {
+        if (expanding.has(table)) {
+            throw new LunoraError(
+                "INTERNAL",
+                `the read policy on "${table}" reaches "${table}" again through its relation predicates; a policy cycle cannot be resolved — break it with a column check`,
+            );
+        }
+
+        assertAcyclicReadPolicies(relationBaseWhere(table), schema, table, relationBaseWhere, new Set([...expanding, table]));
+    }
+
+    for (const nested of Object.values(predicate)) {
+        assertAcyclicReadPolicies(nested, schema, relation.table, relationBaseWhere, expanding);
+    }
+};
+
+/**
  * Reject a relation-crossing predicate on a path that compiles `where` directly
  * (aggregate / count / groupBy / rank) instead of resolving it. Such a node
  * would otherwise silently mis-compile as an ordinary column comparison and
@@ -448,8 +502,8 @@ const projectBoundedKeys = async (
  * matches W" (a deliberate RLS-respecting divergence). An empty violating set
  * ⇒ `notIn []` ⇒ all parents, preserving vacuous truth for childless parents.
  *
- * `negated: false` (`is`/`some`) ⇒ `{ clause: { in: keys } }`. A null parent
- * FK never matches a non-empty `in` (correct — no related row).
+ * `negated: false` (`is`/`some`) ⇒ `{ clause: { in: keys } }`, ANDed with `clause IS NOT NULL` when
+ * `keys` is non-empty, so a null parent FK is false rather than unknown and stays false under a `NOT`.
  *
  * `negated: true` + `nullDisjunct` (`isNot`) adds the explicit `isNull`
  * disjunct: SQLite `NULL NOT IN (...)` is NULL (excluded), but `isNot` must
@@ -472,7 +526,9 @@ const compileOperator = async (
     }
 
     if (!meta.negated) {
-        return { [clause]: { in: keys } };
+        // `isNull: false` turns a NULL join column from unknown into false, so a `NOT` around this node (a read
+        // forbid) keeps a row with no related record instead of hiding it. Without a `NOT` both exclude the row.
+        return keys.length === 0 ? { [clause]: { in: keys } } : { AND: [{ [clause]: { in: keys } }, { [clause]: { isNull: false } }] };
     }
 
     if (meta.nullDisjunct) {
@@ -652,6 +708,10 @@ const resolveForTable = async (where: WhereInput, tableName: string, context: Re
 const resolveRelationPredicates = async (where: WhereInput | undefined, options: ResolveRelationPredicatesOptions): Promise<WhereInput | undefined> => {
     if (!where || !containsRelationPredicate(where, options.schema, options.tableName)) {
         return where;
+    }
+
+    if (options.relationBaseWhere !== undefined) {
+        assertAcyclicReadPolicies(where, options.schema, options.tableName, options.relationBaseWhere);
     }
 
     return resolveForTable(where, options.tableName, {

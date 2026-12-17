@@ -56,7 +56,7 @@
 
 import { fromBase64, toBase64 } from "../../../shared/base64";
 import type { NodeKind } from "../../../shared/classify-node";
-import { classifyNode, nativeHref, nativeMapEntries, nativeSetValues, nativeTime, nativeViewBytes } from "../../../shared/classify-node";
+import { classifyNode, nativeHref, nativeMapEntries, nativeSetValues, nativeTime, nativeViewBytes, WIRE_MAX_DEPTH } from "../../../shared/classify-node";
 import { isPlainObject } from "../../../shared/is-plain-object";
 
 /**
@@ -69,13 +69,12 @@ import { isPlainObject } from "../../../shared/is-plain-object";
 const TAG = "$lunora.wire$";
 
 /**
- * Max nesting depth the codec encodes/decodes, mirroring Cap'n Web's own 64-level
- * cap. Without it a hostile or accidental deeply-nested payload blows the recursion
- * stack — surfacing as a contextless `RangeError` on the *server* for inbound args.
- * This throws a clean, bounded error at the offending level instead. Real payloads
+ * Max nesting depth the codec encodes/decodes. Without it a hostile or accidental deeply-nested
+ * payload blows the recursion stack — surfacing as a contextless `RangeError` on the *server* for
+ * inbound args. This throws a clean, bounded error at the offending level instead. Real payloads
  * are far shallower than 64.
  */
-const MAX_DEPTH = 64;
+const MAX_DEPTH = WIRE_MAX_DEPTH;
 
 /**
  * Max decimal digits accepted for a wire `bigint` on decode. `BigInt()` decimal

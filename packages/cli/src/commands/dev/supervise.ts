@@ -158,6 +158,8 @@ interface Teardown {
     remoteCleanup?: () => void;
     /** Disposer for the materialized service dev configs (idempotent, never throws). */
     serviceConfigCleanup?: () => void;
+    /** Stops re-recording `externalSql` on wrangler config edits. */
+    stopExternalSqlWatch?: () => void;
     studio?: StudioServerHandle;
     /** The `--tunnel` cloudflared child, stopped before anything it forwards to. */
     tunnel?: DevTunnelHandle;
@@ -210,6 +212,7 @@ const teardown = async (handles: Teardown): Promise<void> => {
     // through it. `AbortController.abort()` on an already-aborted controller is a
     // no-op.
     handles.readyProbe?.abort();
+    handles.stopExternalSqlWatch?.();
 
     // First, so the public URL stops answering before the servers behind it go.
     await handles.tunnel?.close();

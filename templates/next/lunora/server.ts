@@ -1,6 +1,6 @@
 import type { ShardNamespaceLike } from "lunorash/runtime";
 
-import { defineApp } from "./_generated/app.js";
+import { defineApp } from "./_generated/app";
 
 interface Env extends Record<string, unknown> {
     ADMIN_REVOCATIONS: ShardNamespaceLike;
@@ -33,6 +33,6 @@ const app = defineApp<Env>()
 
 export const ShardDO = app.ShardDO;
 // Tracks which shards hold `.shardBy()` rows, for cross-shard export / CDC sync.
-export { ShardRegistryDO } from "./_generated/shardRegistry.js";
-export { AdminRevocationDO } from "./_generated/adminRevocations.js";
+export { ShardRegistryDO } from "./_generated/shardRegistry";
+export { AdminRevocationDO } from "./_generated/adminRevocations";
 export default app;

@@ -107,6 +107,7 @@ const createScheduler = (options: LunoraSchedulerOptions): Scheduler => {
             pool: options_.pool,
             retry: options_.retry,
             scheduledFor,
+            ...(options_.sensitive === true ? { sensitive: true } : {}),
             shardKey: options_.shardKey,
         };
 

@@ -15,7 +15,7 @@ import { join } from "node:path";
 
 import { createTemplate } from "@visulima/vis/generate";
 
-import { insertCronJob } from "./_helpers/insert-cron.js";
+import { insertCronJob } from "./_helpers/insert-cron";
 
 const freshCrons = (jobName: string): string => `import { cronJobs } from "@lunora/scheduler";
 

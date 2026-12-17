@@ -88,6 +88,7 @@ Row-level security (RLS), masking & output shape:
 | `external_source_unscoped`                   | `ERROR` | A `.source()` + `.shardBy()` table with no `tenantBy`; every tenant Durable Object (DO) replicates the whole multitenant table   |
 | `unrestricted_where_branch`                  | `ERROR` | A shape/policy predicate arm returning `{}` or `undefined` — a filter matching EVERY row, where a deny was meant                 |
 | `rls_uncovered_table`                        | `WARN`  | An RLS-gated table read without the `rls()` middleware                                                                           |
+| `rls_not_required`                           | `WARN`  | A schema without `.rls("required")` whose tables public procedures reach without `rls()`                                         |
 | `policy_references_unknown_table`            | `WARN`  | An RLS policy bound to a table that doesn't exist                                                                                |
 | `public_table_rls_optout_confusion`          | `WARN`  | A `.public()` table that opts out of RLS but carries sensitive columns                                                           |
 | `allow_unauthenticated_shard_access_enabled` | `WARN`  | Unauthenticated shard access enabled on an RLS-gapped schema                                                                     |

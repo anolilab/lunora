@@ -21,7 +21,7 @@ const baseUrl = import.meta.env.PROD ? (import.meta.env.VITE_LUNORA_URL as strin
 // credential gating every `/_lunora/admin/*` route — into a shipped static SPA
 // for anyone who views source. The `DEV` gate is what makes that impossible:
 // in a production build the branch is statically false and the var is never
-// read, so the token is pasted into the header field at runtime instead.
+// read, so the Studio asks for the token at runtime instead.
 const adminToken = import.meta.env.DEV ? ((import.meta.env.VITE_LUNORA_ADMIN_TOKEN as string | undefined) ?? undefined) : undefined;
 
 // Setting VITE_LUNORA_ADVISOR_COMPANION to "true" at build time says the worker has the companion

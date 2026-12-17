@@ -153,6 +153,10 @@ const prepareExportRows = async (
     })();
 };
 
+/** Whether an export reads `table`'s rows: a `.global()` table only through the `exportGlobals` helper. */
+const exportReadsTable = (options: WorkerOptions, table: string): boolean =>
+    options.exportGlobals !== undefined || options.resolveTableSharding?.(table)?.mode.kind !== "global";
+
 /** Drain {@link prepareExportRows} into `writeRow` — the scheduled backup's entry. */
 const streamExportRows = async (
     options: WorkerOptions,
@@ -168,4 +172,4 @@ const streamExportRows = async (
 };
 
 export type { ExportRow };
-export { prepareExportRows, streamExportRows };
+export { exportReadsTable, prepareExportRows, streamExportRows };

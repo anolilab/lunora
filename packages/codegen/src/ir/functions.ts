@@ -61,6 +61,20 @@ export interface FunctionIR {
     lifecycle?: "connect" | "disconnect" | "init" | "reactor" | "socket" | "whisper";
 
     /**
+     * A `defineListener` registration: the event it listens to. Such a function is
+     * an internal action; emit collects it into the shard's event → listener-path
+     * map, which `ctx.events.emit` schedules. Absent on every other function.
+     *
+     * `alias` marks a second export name of a registration already wired: it stays out of
+     * the map, so an emit schedules the registration once, but its payload is still masked.
+     *
+     * `untraced` marks a listener whose event argument codegen could not follow to the event
+     * catalog, so its payload is masked and parsed without a compiled parser; codegen warns
+     * `listener_event_untraced` for it.
+     */
+    listener?: { alias?: true; event: string; untraced?: true };
+
+    /**
      * The chain's merged `.meta(...)`, read only for the lazy registry: its stub
      * stands in for the function until the module loads, so it carries the
      * declaration `procedureMeta(fn)` reads. `"unloaded"` when the declaration is

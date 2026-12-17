@@ -53,6 +53,17 @@ describe("rls_uncovered_table", () => {
         expect(run(procedures)).toHaveLength(0);
     });
 
+    it("skips a procedure whose builder chain starts at an imported builder it cannot read", () => {
+        expect.assertions(1);
+
+        const procedures: AdvisorRlsProcedure[] = [
+            proc({ exportName: "secureList", rlsTables: ["documents"], usesRls: true }),
+            proc({ exportName: "viaAuthQuery", rlsUnresolved: true }),
+        ];
+
+        expect(run(procedures)).toHaveLength(0);
+    });
+
     it("flags a public reader of a policy-covered table that omits .use(rls())", () => {
         expect.assertions(4);
 
@@ -140,8 +151,8 @@ describe("rls_uncovered_table", () => {
     it("does not flag an internal procedure reading a policy-covered table", () => {
         expect.assertions(1);
 
-        // internalQuery procedures are intentional server-side helpers that
-        // legitimately bypass the public RLS gate. They must not be flagged.
+        // A client cannot call an internalQuery, so reading the table without
+        // rls() exposes no rows to a caller. It must not be flagged.
         const procedures: AdvisorRlsProcedure[] = [
             proc({ exportName: "secureList", rlsTables: ["documents"], usesRls: true }),
             proc({

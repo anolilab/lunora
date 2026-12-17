@@ -188,7 +188,9 @@ Either way, an anonymous request gets the anonymous facade (`authenticated: fals
     Configure `LUNORA_ADMIN_TOKEN` as well and treat the Access gate as the extra factor on the HTTP plane, not as the whole story.
 </Callout>
 
-Wire it on the generated app builder via `.extend((env) => …)`:
+To host the Studio itself behind Access, with the admin token added by a proxy Worker and the live views working, see [Host the Studio in production](/docs/concepts/host-the-studio).
+
+Wire the gate on the generated app builder via `.extend((env) => …)`:
 
 ```ts
 import { accessAdminGate } from "@lunora/cloudflare-access/admin";

@@ -58,6 +58,7 @@ import { env as workerEnv } from "cloudflare:workers";
 
 import { LunoraError } from "@lunora/errors";
 import type { SubscriptionState } from "@lunora/payment";
+import { definePolicies, definePolicy, rls } from "@lunora/server";
 import { action, internalAction, query, v } from "#lunora/_generated/server.js";
 import type { CloudflareBindings } from "#lunora/_generated/server.js";
 
@@ -236,6 +237,15 @@ interface SubscriptionRow {
 }
 
 /**
+ * The read {@link mySubscriptions} needs on a `.rls("required")` schema: the caller's own
+ * subscriptions, the rows billed to their user id, and nothing for an anonymous caller. If you
+ * bill organisations instead, scope `referenceId` to the caller's organisation claim here too.
+ */
+const subscriptionPolicies = definePolicies([
+    definePolicy({ on: "read", table: "payment_subscriptions", when: ({ auth }) => (auth.userId === null ? false : { referenceId: auth.userId }) }),
+]);
+
+/**
  * Reactive read of the webhook-synced subscriptions for the authenticated user.
  *
  * A `query` rather than an action because this is the one payment read that
@@ -248,7 +258,7 @@ interface SubscriptionRow {
  * subscription row in the shard and filters in JS — a full-table read that grows
  * with the customer base, on a path every signed-in page subscribes to.
  */
-export const mySubscriptions = query.query(async ({ ctx }): Promise<SubscriptionRow[]> => {
+export const mySubscriptions = query.use(rls(subscriptionPolicies)).query(async ({ ctx }): Promise<SubscriptionRow[]> => {
     const referenceId = ctx.auth.userId;
 
     if (!referenceId) {

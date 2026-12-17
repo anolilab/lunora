@@ -573,6 +573,15 @@ interface DevSecretsFillPlan {
 }
 ```
 
+### `DevServerDevVariables` (interface)
+
+```ts
+interface DevServerDevVariables {
+    directory: string;
+    environment?: string;
+}
+```
+
 ### `DevServerMode` (type)
 
 ```ts
@@ -590,7 +599,9 @@ type DevServerPhase = "launching" | "ready" | "starting";
 ```ts
 interface DevServerState {
     background?: boolean;
+    devVariables?: DevServerDevVariables;
     exitedAt?: string;
+    externalSql?: string[];
     launcherPid?: number;
     logFile?: string;
     mode: DevServerMode;
@@ -2040,6 +2051,12 @@ const readProjectRemotePreference: (projectRoot: string) => RemotePreference;
 const readProjectTarget: (projectRoot: string) => string | undefined;
 ```
 
+### `readSchemaDirectory` (const)
+
+```ts
+const readSchemaDirectory: (projectRoot: string) => string | undefined;
+```
+
 ### `releaseBindingScan` (const)
 
 ```ts
@@ -2852,6 +2869,18 @@ interface ExportGap {
     exportName: string;
     kind: "agent" | "container" | "workflow";
     module: GeneratedClassModule;
+}
+```
+
+### `ExternalSqlOptions` (interface)
+
+```ts
+interface ExternalSqlOptions {
+    configPath: string | undefined;
+    env?: NodeJS.ProcessEnv;
+    environment?: string;
+    projectRoot: string;
+    remoteProxy?: boolean;
 }
 ```
 
@@ -3724,6 +3753,12 @@ const detectCloudflareCliConfig: (projectRoot: string) => CloudflareCliConfigFin
 const emitProjectAssetHeaders: (input: ProjectAssetHeadersInput, logger: AssetHeadersLogger) => ProjectAssetHeadersOutcome;
 ```
 
+### `externalSqlBindings` (const)
+
+```ts
+const externalSqlBindings: (options: ExternalSqlOptions) => string[] | undefined;
+```
+
 ### `findWranglerFile` (const)
 
 ```ts
@@ -3746,6 +3781,12 @@ const injectRemoteFlags: (text: string, plans: ReadonlyArray<RemoteBindingPlan>)
 
 ```ts
 const isCacheEnabled: (parsed: WranglerCacheShape | null | undefined) => boolean;
+```
+
+### `isLocalConnectionString` (const)
+
+```ts
+const isLocalConnectionString: (value: string) => boolean;
 ```
 
 ### `isOwnedStudioAssets` (const)
@@ -3922,6 +3963,12 @@ const withheldBindings: (config: RemoteOnlyBindings | undefined, hasCredentials:
 
 ```ts
 const wranglerCodegenInputs: (projectRoot: string, target?: string) => WranglerCodegenInputs;
+```
+
+### `wranglerDefaultConfig` (const)
+
+```ts
+const wranglerDefaultConfig: (projectRoot: string) => string | undefined;
 ```
 
 ### `wranglerToAlchemy` (const)

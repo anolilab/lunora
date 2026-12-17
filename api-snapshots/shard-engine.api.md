@@ -34,6 +34,7 @@ const ADMIN_FUNCTIONS: {
     readonly describeTable: "__lunora_admin__:describeTable";
     readonly describeTables: "__lunora_admin__:describeTables";
     readonly dropOutboxEntry: "__lunora_admin__:dropOutboxEntry";
+    readonly expireAdminToken: "__lunora_admin__:expireAdminToken";
     readonly explainAccess: "__lunora_admin__:explainAccess";
     readonly explainIssue: "__lunora_admin__:explainIssue";
     readonly exportShard: "__lunora_admin__:exportShard";
@@ -397,6 +398,12 @@ interface CapturedMailRow {
 }
 ```
 
+### `CascadeVerifier` (type)
+
+```ts
+type CascadeVerifier = (table: string, row: Record<string, unknown>) => boolean;
+```
+
 ### `CdcArchiveScope` (interface)
 
 ```ts
@@ -696,6 +703,7 @@ interface DatabaseWriterLike {
         hard?: boolean;
         skipOnDelete?: boolean;
         verify?: DeleteVerifier;
+        verifyCascade?: CascadeVerifier;
     }) => Promise<void>;
     deleteAll?: (tableName: string, options?: {
         chunkSize?: number;
@@ -707,6 +715,7 @@ interface DatabaseWriterLike {
         limit?: number;
         onStored?: (ids: ReadonlyArray<string>) => void;
         verify?: ReadonlyMap<string, DeleteVerifier>;
+        verifyCascade?: CascadeVerifier;
     }) => Promise<{
         deleted: number;
     }>;
@@ -784,7 +793,9 @@ interface DatabaseWriterLike {
         allowExplicitId?: boolean;
         verify?: PatchVerifier;
     }) => Promise<void>;
-    restore?: (table: string, id: string) => Promise<void>;
+    restore?: (table: string, id: string, options?: {
+        verify?: PatchVerifier;
+    }) => Promise<void>;
     softDeleteFields?: ReadonlyMap<string, string>;
     system?: SystemDatabaseReader;
     wipeShard?: (options?: {
@@ -2709,6 +2720,7 @@ interface RlsPoliciesResult {
 
 ```ts
 interface RlsPolicyMetadata {
+    effect?: "forbid";
     file: string;
     on: "delete" | "insert" | "read" | "update";
     procedure: string;
@@ -4525,6 +4537,12 @@ const envPositiveInt: (env: unknown, key: string, fallback: number) => number;
 
 ```ts
 const equalityPinnedFields: (where: undefined | WhereInput) => ReadonlySet<string>;
+```
+
+### `expireAdminTokenRecord` (const)
+
+```ts
+const expireAdminTokenRecord: (sql: SqlExec, name: string, createdAt: number, expiresAt: number) => number | undefined;
 ```
 
 ### `exportShardRows` (const)

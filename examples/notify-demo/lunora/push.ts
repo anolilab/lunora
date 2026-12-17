@@ -1,9 +1,9 @@
 import { webPushId } from "@lunora/notify";
 import { rateLimit } from "lunorash/ratelimit";
 
-import type { ActionCtx, Id, MutationCtx } from "./_generated/server.js";
-import { action, mutation, query, v } from "./_generated/server.js";
-import { makeRateLimiter } from "./ratelimit/schema.js";
+import type { ActionCtx, Id, MutationCtx } from "./_generated/server";
+import { action, mutation, query, v } from "./_generated/server";
+import { makeRateLimiter } from "./ratelimit/schema";
 
 /**
  * This demo has no sign-in, so a deployed instance is reachable by anyone and

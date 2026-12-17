@@ -1076,7 +1076,7 @@ const Studio: ({ i18n, locale, ...shellProps }: StudioProps) => ReactElement;
 ### `StudioApp` (const)
 
 ```ts
-const StudioApp: ({ adminToken, basePath, baseUrl, client: injectedClient, rulesInstalled, studio, locale }?: StudioAppProps) => ReactElement;
+const StudioApp: ({ adminToken, basePath, baseUrl, client: injectedClient, connections: hostConnections, rulesInstalled, studio, locale }?: StudioAppProps) => ReactElement;
 ```
 
 ### `StudioAppProps` (interface)
@@ -1087,6 +1087,7 @@ interface StudioAppProps {
     readonly basePath?: string;
     readonly baseUrl?: string;
     readonly client?: LunoraAdminClient;
+    readonly connections?: ReadonlyArray<StudioConnection>;
     readonly locale?: string;
     readonly rulesInstalled?: boolean;
     readonly studio?: Omit<StudioProps, "children" | "chrome" | "i18n" | "locale">;
@@ -1097,6 +1098,15 @@ interface StudioAppProps {
 
 ```ts
 type StudioCatalogs = Readonly<Record<string, Messages>>;
+```
+
+### `StudioConnection` (interface)
+
+```ts
+interface StudioConnection {
+    readonly baseUrl?: string;
+    readonly name: string;
+}
 ```
 
 ### `StudioI18nProvider` (const)
@@ -1333,6 +1343,49 @@ interface AdvisorHealthPanelProps {
 interface AnalyticsPanelProps {
     readonly runQuery?: (panel: FunctionUsagePanel) => Promise<AnalyticsSqlQueryResult>;
 }
+```
+
+### `Connection` (interface)
+
+```ts
+interface Connection {
+    readonly id: string;
+    readonly name: string;
+    readonly source: "host" | "saved" | "tab";
+    readonly token?: string;
+    readonly url: string;
+}
+```
+
+### `ConnectionControls` (interface)
+
+```ts
+interface ConnectionControls {
+    readonly active: Connection | undefined;
+    readonly add: (draft: ConnectionDraft) => ConnectionProblem | undefined;
+    readonly defaultUrl: string | undefined;
+    readonly fixed: boolean;
+    readonly forget: (connection: Connection) => void;
+    readonly list: ReadonlyArray<Connection>;
+    readonly select: (connection: Connection) => void;
+}
+```
+
+### `ConnectionDraft` (interface)
+
+```ts
+interface ConnectionDraft {
+    readonly name: string;
+    readonly remember: boolean;
+    readonly token: string;
+    readonly url: string;
+}
+```
+
+### `ConnectionProblem` (type)
+
+```ts
+type ConnectionProblem = "invalid-url" | "name-taken";
 ```
 
 ### `CronTriggersPanelProps` (interface)
@@ -1625,7 +1678,6 @@ const MESSAGE_IDS: readonly [
     "Enter your admin token to access the studio.",
     "From your worker's LUNORA_ADMIN_TOKEN — your project's .dev.vars in dev, or a deployment secret in production.",
     "Local",
-    "Not connected",
     "content-type",
     "Copy",
     "Copy link",
@@ -1870,7 +1922,9 @@ const MESSAGE_IDS: readonly [
     "as {userId}",
     "No policy",
     "Covered by {procedure}",
+    "Forbidden by {procedure}",
     "Uncovered — reachable without a policy",
+    "The schema is not .rls(\"required\"): public procedures reach {tables} without rls(), and a forgotten rls() serves every row.",
     "Masked columns",
     "No tables in this deployment's schema.",
     "Add a `definePolicy` and wire it through `.use(rls(...))` to populate this matrix.",
@@ -2051,7 +2105,6 @@ const MESSAGE_IDS: readonly [
     "Table touched",
     "Tables",
     "To",
-    "Token rides the WebSocket URL — it can surface in browser DevTools and server logs. Use a dev-only token.",
     "Total database size",
     "Total errors",
     "Total requests",
@@ -3062,7 +3115,7 @@ const MESSAGE_IDS: readonly [
     "Up",
     "Down",
     "Health endpoint unavailable",
-    "The health endpoint is in the admin posture. Paste a valid admin token in the connect popover, or set its auth to public.",
+    "The health endpoint is in the admin posture. Switch to a connection with a valid admin token, or set its auth to public.",
     "Couldn't reach the health endpoint: {message}",
     "no response",
     "Set a column on matching rows",
@@ -3085,7 +3138,32 @@ const MESSAGE_IDS: readonly [
     "nested path, e.g. geo.city",
     "value (\"10\" in quotes matches text)",
     "Shard: {shardKey} — rows in other shards are not touched.",
-    "{column} has a unique index — the same value cannot be set on {total} rows."
+    "{column} has a unique index — the same value cannot be set on {total} rows.",
+    "Connection name (optional)",
+    "Another connection has this name. Enter a different one.",
+    "Worker URL (optional)",
+    "Enter a full https:// URL. http:// works only for localhost.",
+    "Leave empty to use {url}.",
+    "Remember on this device",
+    "Saves the token in this browser's storage. Otherwise it is gone when you close or reload the page.",
+    "provided by this page",
+    "saved on this device",
+    "until you close or reload",
+    "Forget",
+    "Root admin token",
+    "Signed in through the deployment's admin gate",
+    "Named token {name}",
+    "Couldn't read this token's details: {message}",
+    "Reading this token's details…",
+    "No extra scopes",
+    "Scopes: {scopes}",
+    "Never expires",
+    "Expires {date}",
+    "Connection: {name}",
+    "Add connection",
+    "This page has no connections configured.",
+    "Choose a connection.",
+    "Choose a connection, or add one."
 ];
 ```
 
@@ -3166,9 +3244,7 @@ interface ShardTrafficResult {
 
 ```ts
 interface StudioChrome {
-    readonly clearToken: () => void;
-    readonly onTokenChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+    readonly connections?: ConnectionControls;
     readonly rulesInstalled?: boolean;
-    readonly token: string;
 }
 ```

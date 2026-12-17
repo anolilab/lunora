@@ -17,7 +17,7 @@
  * binding the user's `exec` reads is not knowable here, so every config the
  * deploy creates or reuses is set that way.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { discoverSchemaInfo, resolveSchemaDirectory } from "@lunora/config";
@@ -352,6 +352,13 @@ const generatedConfigPath = (wranglerPath: string): string | undefined => {
         // No build has run, or the redirect is not readable: wrangler deploys the source config.
         return undefined;
     }
+};
+
+/** The config wrangler deploys in place of `wranglerPath`, and the environment to read in it: a generated config is already resolved for one. */
+const deployedConfig = (wranglerPath: string, environment: string | undefined): { environment: string | undefined; path: string } => {
+    const generated = generatedConfigPath(wranglerPath);
+
+    return generated !== undefined && existsSync(generated) ? { environment: undefined, path: generated } : { environment, path: wranglerPath };
 };
 
 /**
@@ -723,4 +730,12 @@ const hasHyperdrivePlaceholder = (cwd: string, environment: string | undefined, 
     scanPlaceholders(cwd, environment, configPath) !== undefined;
 
 export type { ProvisionHyperdriveOptions };
-export { connectionStringVariable, generatedConfigPath, hasHyperdrivePlaceholder, provisionDeployHyperdrive, provisionHyperdrive, sharedVariable };
+export {
+    connectionStringVariable,
+    deployedConfig,
+    generatedConfigPath,
+    hasHyperdrivePlaceholder,
+    provisionDeployHyperdrive,
+    provisionHyperdrive,
+    sharedVariable,
+};

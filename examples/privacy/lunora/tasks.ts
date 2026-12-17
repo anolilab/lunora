@@ -1,7 +1,7 @@
 import { rateLimit } from "lunorash/ratelimit";
 
-import type { Id } from "./_generated/dataModel.js";
-import { mutation, query, v } from "./_generated/server.js";
+import type { Id } from "./_generated/dataModel";
+import { mutation, query, v } from "./_generated/server";
 import { byCaller, limiter } from "./limits";
 import { subjectOf } from "./subject";
 

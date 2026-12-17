@@ -81,7 +81,7 @@ import type { ShardRankPageResultLike } from "../rank-page-rows-shape";
 import { tagRlsMiddleware } from "./policy-tag";
 import { deny } from "./predicates";
 import type { Permission, Policy, PolicyContext, RlsOptions, Role, WhereInput } from "./types";
-import { containsRelationPredicate, matchesWhere } from "./where-match";
+import { containsRelationPredicate, keepsWhere, matchesWhere, negatesRelationPredicate, provesWhere, readersDisagree } from "./where-match";
 
 /**
  * A post-image verdict handed to the store, which takes it on the row it reads. Structural mirror of
@@ -96,6 +96,9 @@ interface PatchWriteOptions {
 
 /** Structural mirror of `@lunora/shard-engine`'s `DeleteVerifier`: a delete verdict the store takes on the row it reads. */
 type DeleteVerifier = (row: Record<string, unknown>) => boolean;
+
+/** Structural mirror of `@lunora/shard-engine`'s `CascadeVerifier`: a delete verdict on each row a cascade removes. */
+type CascadeVerifier = (table: string, row: Record<string, unknown>) => boolean;
 
 /** Structural mirror of `@lunora/shard-engine`'s `InsertVerifier`: an insert verdict the store takes on the row it writes. */
 type InsertVerifier = (row: Record<string, unknown>) => boolean;
@@ -120,19 +123,23 @@ const verdictsOf = (ids: ReadonlyArray<string>, verify: ReadonlyMap<string, Dele
 };
 
 /** Delete one writer's group of decided ids, each policy row with its verdict for the store to take again. */
-const deleteGroup = async (writer: RlsDatabase, table: string, group: ReadonlyArray<string>, verify: ReadonlyMap<string, DeleteVerifier>): Promise<void> => {
+const deleteGroup = async (
+    writer: RlsDatabase,
+    table: string,
+    group: ReadonlyArray<string>,
+    verify: ReadonlyMap<string, DeleteVerifier>,
+    verifyCascade: CascadeVerifier,
+): Promise<void> => {
     // The type requires a batch delete, but a structural writer handed in at runtime may omit it.
     if (typeof writer.deleteMany === "function") {
-        await writer.deleteMany(table, group, { limit: Number.POSITIVE_INFINITY, ...verdictsOf(group, verify) });
+        await writer.deleteMany(table, group, { limit: Number.POSITIVE_INFINITY, ...verdictsOf(group, verify), verifyCascade });
 
         return;
     }
 
     for (const id of group) {
-        const verdict = verify.get(id);
-
         // eslint-disable-next-line no-await-in-loop -- sequential, mirrors looped single deletes
-        await writer.delete(table, id, verdict === undefined ? undefined : { verify: verdict });
+        await writer.delete(table, id, { verify: verify.get(id), verifyCascade });
     }
 };
 
@@ -311,14 +318,14 @@ interface DatabaseWriterLike {
     assertPatchAllowed?: (table: string, id: string) => Promise<void>;
     count: (tableName: string, whereOrArgs?: CountArgs | WhereInput) => Promise<number>;
 
-    delete: (table: string, id: string, options?: { hard?: boolean; verify?: DeleteVerifier }) => Promise<void>;
+    delete: (table: string, id: string, options?: { hard?: boolean; verify?: DeleteVerifier; verifyCascade?: CascadeVerifier }) => Promise<void>;
     /** Uncapped, chunked erase of a whole table. The RLS wrapper gates each row like a single delete. */
     deleteAll?: (tableName: string, options?: { chunkSize?: number; hard?: boolean }) => Promise<{ deleted: number }>;
     /** `verify` maps an id to the delete verdict the store takes on the row it reads, as `delete`'s is. */
     deleteMany: (
         table: string,
         ids: ReadonlyArray<string>,
-        options?: { limit?: number; verify?: ReadonlyMap<string, DeleteVerifier> },
+        options?: { limit?: number; verify?: ReadonlyMap<string, DeleteVerifier>; verifyCascade?: CascadeVerifier },
     ) => Promise<{ deleted: number }>;
 
     /**
@@ -441,7 +448,7 @@ interface DatabaseWriterLike {
     relationEdges?: ReadonlyArray<RelationEdgeLike>;
 
     replace: (table: string, id: string, document: Record<string, unknown>, options?: PatchWriteOptions) => Promise<void>;
-    restore?: (table: string, id: string) => Promise<void>;
+    restore?: (table: string, id: string, options?: PatchWriteOptions) => Promise<void>;
 
     /**
      * Soft-delete marker column per table, for tables declared `.softDelete()`. Published by the writer
@@ -627,9 +634,14 @@ const indexByTable = <Context>(policies: ReadonlyArray<Policy<Context>>): Map<st
     return map;
 };
 
+/** Forbids before grants, each group in list order: what a request evaluates, and the order an explanation reports. */
+const forbidsFirst = <T>(entries: ReadonlyArray<T>, policyOf: (entry: T) => { readonly effect?: "forbid" }): T[] => [
+    ...entries.filter((entry) => policyOf(entry).effect === "forbid"),
+    ...entries.filter((entry) => policyOf(entry).effect !== "forbid"),
+];
+
 /**
- * Decide the effective read `baseWhere` for a table given the request's
- * applicable read policies:
+ * OR the allowing read policies' grants:
  *
  * - any `true` → unrestricted (return `undefined`).
  * - any `WhereInput` → OR them (multiple policies broaden access).
@@ -638,17 +650,15 @@ const indexByTable = <Context>(policies: ReadonlyArray<Policy<Context>>): Map<st
  * abstained — fail CLOSED, never reveal every row).
  *
  * The Convex / kitcn convention is "any matching policy reveals the row";
- * we mirror that by OR-ing the predicates. This function is only ever reached
- * when the table has at least one read policy (see `readBase`), so abstention
- * by every policy must DENY rather than fall through unrestricted.
+ * we mirror that by OR-ing the predicates. So a read policy returning `false`
+ * grants nothing but refuses nothing either; refusing is `forbid(...)`'s job.
  */
-
-const computeReadBaseWhere = <Context>(policies: ReadonlyArray<Policy<Context>>, context: PolicyContext<Context>): undefined | WhereInput => {
+const grantedReadWhere = <Context>(policies: ReadonlyArray<Policy<Context>>, context: PolicyContext<Context>): undefined | WhereInput => {
     const predicates: WhereInput[] = [];
     let sawTrue = false;
 
     for (const policy of policies) {
-        if (policy.on !== "read") {
+        if (policy.on !== "read" || policy.effect === "forbid") {
             continue;
         }
 
@@ -680,6 +690,75 @@ const computeReadBaseWhere = <Context>(policies: ReadonlyArray<Policy<Context>>,
     }
 
     return predicates.length === 1 ? predicates[0] : { OR: predicates };
+};
+
+/**
+ * Refuse a forbid predicate the SQL read and the in-memory check would read differently: a field
+ * compared with `{}` (a value to SQL, an empty bag of operators here) or with a class instance
+ * holding operator keys (operators to SQL, a value here), or an `AND` that is not a list (dropped
+ * by SQL, matching nothing here). Under `NOT` either one hides a row from one reader
+ * and serves it from the other, so it is refused rather than read two ways.
+ */
+const assertForbidPredicate = (decision: WhereInput): void => {
+    if (readersDisagree(decision)) {
+        throw new LunoraError(
+            "BAD_REQUEST",
+            "forbid predicate compares a field with {} or a class instance holding operator keys, or holds an AND that is not a list; write the comparison with an operator on a plain object, e.g. { eq: value }",
+        );
+    }
+};
+
+/**
+ * Decide the effective read `baseWhere` for a table: the OR of the allowing read
+ * policies' grants ({@link grantedReadWhere}), minus every row a `forbid` read
+ * policy refuses. A forbid returning `true` denies the read outright; one
+ * returning a predicate adds `NOT predicate`, so the refused rows drop out of
+ * the filter and the rest stay visible.
+ *
+ * Every forbid runs before any grant is looked at, so a refusal holds wherever it
+ * sits in the list. This function is only ever reached when the table has at least
+ * one read policy (see `readBase`), so a table whose read policies are all forbids
+ * grants nothing and fails closed.
+ */
+const computeReadBaseWhere = <Context>(policies: ReadonlyArray<Policy<Context>>, context: PolicyContext<Context>): undefined | WhereInput => {
+    const forbidden: WhereInput[] = [];
+
+    for (const policy of policies) {
+        if (policy.on !== "read" || policy.effect !== "forbid") {
+            continue;
+        }
+
+        const decision = policy.when(context);
+
+        if (decision === true) {
+            return FALSE_PREDICATE;
+        }
+
+        if (decision !== false && decision !== undefined) {
+            forbidden.push(decision);
+        }
+    }
+
+    // Checked once no forbid refused outright: a request that returns nothing never reads the rest.
+    for (const decision of forbidden) {
+        assertForbidPredicate(decision);
+    }
+
+    const exclusions = forbidden.map((decision): WhereInput => {
+        return { NOT: decision };
+    });
+
+    const granted = grantedReadWhere(policies, context);
+
+    if (exclusions.length === 0 || granted === FALSE_PREDICATE) {
+        return granted;
+    }
+
+    if (granted === undefined) {
+        return exclusions.length === 1 ? exclusions[0] : { AND: exclusions };
+    }
+
+    return { AND: [granted, ...exclusions] };
 };
 
 /**
@@ -718,6 +797,35 @@ const satisfiesPostImage = <Context>(policy: Policy<Context>, context: PolicyCon
 };
 
 /**
+ * Whether a forbid's decision refuses `row`. A predicate refuses every row not
+ * provably outside it — the row must match `NOT predicate`, which is the filter a
+ * read applies — so a NULL that leaves the comparison unknown refuses here exactly
+ * as it hides the row from a read.
+ */
+const forbidRefuses = (decision: ReturnType<Policy["when"]>, row: Record<string, unknown> | undefined): boolean => {
+    if (decision === true) {
+        return true;
+    }
+
+    if (decision === false || decision === undefined) {
+        return false;
+    }
+
+    if (containsRelationPredicate(decision)) {
+        throw new LunoraError(
+            "RELATION_PREDICATE_UNSUPPORTED",
+            "relation predicates are not supported in write policies; use a read policy or a flat column check",
+        );
+    }
+
+    assertForbidPredicate(decision);
+
+    // Read as the SQL read does (case-folded `contains`, a boolean against 0/1 undecided), so a row a
+    // read hides is refused here too rather than slipping through a stricter comparison.
+    return row === undefined || !provesWhere(row, { NOT: decision });
+};
+
+/**
  * Evaluate a single write policy's USING (pre-image) decision plus, when a
  * post-image is supplied, its WITH-CHECK. Returns `true` to allow this policy,
  * `false` to deny, `undefined` when the policy opts out of this write; throws
@@ -725,6 +833,15 @@ const satisfiesPostImage = <Context>(policy: Policy<Context>, context: PolicyCon
  * {@link evaluateWrite}'s loop so each branch stays flat.
  */
 const evaluateWritePolicy = <Context>(policy: Policy<Context>, context: PolicyContext<Context>, nextRow?: Record<string, unknown>): boolean | undefined => {
+    // A forbid has no allowing verdict to give, only a refusal. It is re-run on the
+    // post-image like any update policy, so a patch cannot move a row into what it forbids.
+    if (policy.effect === "forbid") {
+        const refused =
+            forbidRefuses(policy.when(context), context.row) || (nextRow !== undefined && forbidRefuses(policy.when({ ...context, row: nextRow }), nextRow));
+
+        return refused ? false : undefined;
+    }
+
     const decision = policy.when(context);
 
     // An opted-out policy has no verdict, so it can neither allow the write nor
@@ -789,6 +906,8 @@ const evaluateWritePolicy = <Context>(policy: Policy<Context>, context: PolicyCo
  * - `undefined` → policy opts out; doesn't count as a decision. When every
  * policy for the op opts out, the op has no applicable policy and the
  * default-DENY below applies.
+ * - a `forbid(...)` policy → denies the rows it refuses and is otherwise silent;
+ * it never counts as the op's allowing policy, so a forbid alone still denies.
  *
  * Default-DENY: once a table participates in RLS (has any policy attached) a
  * write op with NO matching write policy is denied. Read policies do NOT
@@ -821,7 +940,9 @@ const evaluateWrite = <Context>(
 ): boolean => {
     let sawApplicablePolicy = false;
 
-    for (const policy of policies) {
+    // Forbids first, so the policy a request stops at is a forbid whenever one refuses
+    // (the verdict is the same in any order; explainAccess reports the refusal it stopped at).
+    for (const policy of forbidsFirst(policies, (entry) => entry)) {
         if (policy.on !== op) {
             continue;
         }
@@ -1058,6 +1179,25 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
 
         return true;
     };
+
+    /**
+     * The verdict a cascade takes on each row it removes: that table's delete forbids, joined with the caller's own.
+     * Only the forbids: a cascade is the schema's `onDelete` rule, which the parent's delete policy already let run,
+     * so a holder table needs no delete grant of its own; but nothing removes a row a forbid protects.
+     */
+    const cascadeVerdict =
+        (caller: CascadeVerifier | undefined): CascadeVerifier =>
+        (tableName, row) => {
+            for (const step of steps) {
+                for (const policy of step.perTable.get(tableName) ?? []) {
+                    if (policy.effect === "forbid" && policy.on === "delete" && evaluateWritePolicy(policy, { ...step.context, row }) === false) {
+                        return false;
+                    }
+                }
+            }
+
+            return caller === undefined || caller(tableName, row);
+        };
 
     /** The insert policy as a verdict the store takes on the row it writes, joined with the caller's own. */
     const insertVerdict = (tableName: string, caller: InsertVerifier | undefined): InsertVerifier | undefined =>
@@ -1353,7 +1493,12 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             throw new LunoraError("FORBIDDEN", "delete denied by policy");
         }
 
-        await reader.delete(tableName, id, deleteOptions);
+        // The row can change again before the store reads it, so the verdict goes with the delete, as on a single one.
+        await reader.delete(tableName, id, {
+            ...deleteOptions,
+            verify: gated ? (current) => allowsWrite(tableName, "delete", current) : undefined,
+            verifyCascade: cascadeVerdict(undefined),
+        });
 
         return true;
     };
@@ -1402,7 +1547,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             }
 
             // eslint-disable-next-line no-await-in-loop -- sequential, mirrors looped single deletes
-            await writer.delete(tableName, id, deleteOptions);
+            await writer.delete(tableName, id, { ...deleteOptions, verifyCascade: cascadeVerdict(undefined) });
             deleted += 1;
         }
 
@@ -1509,7 +1654,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                 // removing it: the row can be handed to someone else after this check.
                 const verify = bothRowVerify(options?.verify, owner === undefined ? undefined : (row) => allowsWrite(owner, "delete", row));
 
-                return writer.delete(table, id, verify === undefined ? options : { ...options, verify });
+                return writer.delete(table, id, { ...options, verify, verifyCascade: cascadeVerdict(options?.verifyCascade) });
             }),
 
         async deleteAll(tableName, options) {
@@ -1575,7 +1720,7 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
 
             for (const [writer, group] of groupByWriter(decided)) {
                 // eslint-disable-next-line no-await-in-loop -- at most two groups, base before raw (see `groupByWriter`)
-                await deleteGroup(writer, table, group, verify);
+                await deleteGroup(writer, table, group, verify, cascadeVerdict(options?.verifyCascade));
             }
 
             return { deleted: ids.length };
@@ -1690,7 +1835,12 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             // the guard would deny it). `null` here is the policy verdict
             // ("denied"), NOT a fall-through to the unguarded row — that
             // distinction is what stops a hidden row from leaking.
-            const allowed = await raw.findFirst(located.tableName, { baseWhere, limit: 1, where: { _id: id } });
+            const allowed = await raw.findFirst(located.tableName, {
+                baseWhere,
+                limit: 1,
+                relationBaseWhere: relationFilterFor(undefined),
+                where: { _id: id },
+            });
 
             // eslint-disable-next-line unicorn/no-null -- null is the deliberate "denied" verdict surfaced by get(), mirroring @lunora/do
             return allowed?.["_id"] === id ? allowed : null;
@@ -1731,7 +1881,12 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             // the UNGUARDED `raw` writer (a policy table — the guard would deny
             // it). `null` here is the policy verdict ("denied"), not a fall
             // through to the unguarded row.
-            const allowed = await raw.findFirst(located.tableName, { baseWhere, limit: 1, where: { _id: id } });
+            const allowed = await raw.findFirst(located.tableName, {
+                baseWhere,
+                limit: 1,
+                relationBaseWhere: relationFilterFor(undefined),
+                where: { _id: id },
+            });
 
             // eslint-disable-next-line unicorn/no-null -- null is the deliberate "denied" verdict, mirroring get()
             return allowed?.["_id"] === id ? { row: allowed, tableName: located.tableName } : null;
@@ -1942,6 +2097,15 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                 return reader;
             }
 
+            // A row check cannot resolve a relation, so a negated one (a forbid naming related rows)
+            // would hide every row; refused instead, as write policies refuse relation predicates.
+            if (negatesRelationPredicate(baseWhere)) {
+                throw new LunoraError(
+                    "RELATION_PREDICATE_UNSUPPORTED",
+                    "a forbid (or NOT) over a relation predicate is not supported on query(); read with findMany / findFirst, which resolve it",
+                );
+            }
+
             // The policy is enforced by this predicate, on every reader and every
             // terminal. Tagging it with its `where` lets the shard reader and the
             // `.global()` search reader also AND that `where` into their SQL when
@@ -1951,7 +2115,9 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
             // pushed, a masked reader) the plain predicate runs alone: the shard
             // reader then reads in LIMIT-ed batches, the search reader its whole
             // relevance window.
-            return reader.filter(whereFilter(baseWhere, (document) => matchesWhere(document, baseWhere)));
+            // A grant compares exactly, as it always has; under a forbid's `NOT` only a proven row is kept, so
+            // `NOT (name contains "admin")` hides "ADMIN" here as SQL's case-folding `contains` hides it.
+            return reader.filter(whereFilter(baseWhere, (document) => keepsWhere(document, baseWhere)));
         },
 
         /**
@@ -2015,19 +2181,23 @@ const wrapDatabase = (base: RlsDatabase, raw: RlsDatabase, steps: ReadonlyArray<
                           },
                       ),
 
-        // Restore clears the soft-delete marker — a by-id un-delete, gated as an
-        // "update" (the policy that governs patch). No post-image check: the
-        // writer owns the marker field, so we only enforce the pre-image USING.
-        restore: (table, id) =>
-            gateById(table, id, "update", async (writer) => {
-                const perform = writer.restore ?? raw.restore;
+        // Restore clears the soft-delete marker — a by-id un-delete, gated as an "update" (the policy that
+        // governs patch). Only the store knows the restored row (the marker cleared, update hooks applied), so
+        // it takes the post-image verdict there, as for replace.
+        restore: async (table, id, options) => {
+            const { owner, writer } = await decideById(table, id, "update");
+            const perform = writer.restore ?? raw.restore;
 
-                if (!perform) {
-                    throw new LunoraError("BAD_REQUEST", "restore is not supported by this writer");
-                }
+            if (!perform) {
+                throw new LunoraError("BAD_REQUEST", "restore is not supported by this writer");
+            }
 
-                await perform(table, id);
-            }),
+            // An outer `rls()` step (one a `mask()` separates from this one) hands its verdict in, and both have to pass.
+            const policy: PatchVerifier | undefined = owner === undefined ? undefined : (previous, next) => allowsWrite(owner, "update", previous, next);
+            const verify = bothVerify(options?.verify, policy);
+
+            await perform(table, id, verify === undefined ? undefined : { verify });
+        },
 
         replace: async (table, id, document, options) => {
             // The gate takes the verdict on the stored row only. The row a replace writes is the document plus what
@@ -2398,6 +2568,7 @@ export {
     computeReadBaseWhere,
     evaluateWrite,
     evaluateWritePolicy,
+    forbidsFirst,
     indexRolePermissions,
     intersectBaseWheres,
     mergeBaseWhere,

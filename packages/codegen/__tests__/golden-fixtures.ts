@@ -90,6 +90,10 @@ const makeFixtureWorkdir = (fixtureRoot: string): string => {
  * compiled tree proves the annotated stub and the ActionCtx-only field
  * type-check for a consumer.
  *
+ * `app-events` declares `lunora/events.ts` and two `defineListener`s, compiled like
+ * `delta-sync`: `ctx.events`, the typed `defineListener` and the shard's listener map
+ * exist only for such an app, and the dispatch suite drives the emitted shard.
+ *
  * Shared by `capture-expected.ts` (which writes the goldens) and the tests that
  * assert them, so a new fixture is registered once. The optional third element
  * limits a fixture to those golden files.
@@ -104,6 +108,7 @@ const GOLDEN_FIXTURES: ReadonlyArray<readonly [string, string, ReadonlyArray<str
     ["analytics-sql", "lunora/_generated"],
     ["live-stream", "lunora/_generated"],
     ["random-replay", "lunora/_generated"],
+    ["app-events", "lunora/_generated"],
 ];
 
 /** Every emitted artifact captured into a golden directory, as `[filename, CodegenResult key]`. */

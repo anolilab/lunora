@@ -1,4 +1,4 @@
-import { expect, test } from "../fixtures/lunora.js";
+import { expect, test } from "../fixtures/lunora";
 import { BASE_URL } from "../origin";
 
 /** Must match `LUNORA_ADMIN_TOKEN` written into the E2E `.dev.vars` by `globalSetup.ts`. */

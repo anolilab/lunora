@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { ADMIN_TOKEN_TABLE, createAdminTokenRecord, listAdminTokens, revokeAdminTokenRecord, verifyAdminTokenDigest } from "../../src/admin-tokens";
+import {
+    ADMIN_TOKEN_TABLE,
+    createAdminTokenRecord,
+    expireAdminTokenRecord,
+    listAdminTokens,
+    revokeAdminTokenRecord,
+    verifyAdminTokenDigest,
+} from "../../src/admin-tokens";
 import runSql from "../../src/run-sql";
 import type { SqlHarness } from "../_helpers/sql-harness";
 
@@ -69,6 +76,18 @@ const runAdminTokenScenarios = (factory: () => SqlHarness): void => {
 
             createAdminTokenRecord(harness.sql, { createdAt: NOW, digest: DIGEST, expiresAt: NOW + 1000, name: "ci" });
 
+            expect(verifyAdminTokenDigest(harness.sql, "ci", DIGEST, NOW + 999)).toStrictEqual({ createdAt: NOW, expiresAt: NOW + 1000, scopes: [] });
+            expect(verifyAdminTokenDigest(harness.sql, "ci", DIGEST, NOW + 1000)).toBeUndefined();
+        });
+
+        it("brings a token's expiry closer, never extends it, and leaves another issuance of the name alone", () => {
+            expect.assertions(5);
+
+            createAdminTokenRecord(harness.sql, { createdAt: NOW, digest: DIGEST, name: "ci" });
+
+            expect(expireAdminTokenRecord(harness.sql, "ci", NOW - 1, NOW + 500)).toBeUndefined();
+            expect(expireAdminTokenRecord(harness.sql, "ci", NOW, NOW + 1000)).toBe(NOW + 1000);
+            expect(expireAdminTokenRecord(harness.sql, "ci", NOW, NOW + 9000)).toBe(NOW + 1000);
             expect(verifyAdminTokenDigest(harness.sql, "ci", DIGEST, NOW + 999)).toStrictEqual({ createdAt: NOW, expiresAt: NOW + 1000, scopes: [] });
             expect(verifyAdminTokenDigest(harness.sql, "ci", DIGEST, NOW + 1000)).toBeUndefined();
         });

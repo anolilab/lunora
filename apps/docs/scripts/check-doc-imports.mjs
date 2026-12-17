@@ -46,6 +46,8 @@ const GENERATED = {
         "action",
         "ActionCtx",
         "DataModel",
+        // Emitted only when the project declares `lunora/events.ts`.
+        "defineListener",
         "definePolicy",
         "Doc",
         "Id",

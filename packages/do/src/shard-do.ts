@@ -175,6 +175,7 @@ import {
     DurableStreamRunner,
     envOptionalPositiveInt,
     envPositiveInt,
+    expireAdminTokenRecord,
     FLAGS_FUNCTION_PREFIX,
     gateReplicaDispatch,
     GlobalPollTick,
@@ -420,6 +421,7 @@ import watchPendingWork from "./unawaited-work";
  */
 const ROOT_ONLY_ADMIN_OPS: ReadonlySet<string> = new Set([
     ADMIN_FUNCTIONS.createAdminToken,
+    ADMIN_FUNCTIONS.expireAdminToken,
     ADMIN_FUNCTIONS.listAdminTokens,
     ADMIN_FUNCTIONS.pitrRestore,
     ADMIN_FUNCTIONS.recordAuthEvent,
@@ -4248,8 +4250,8 @@ abstract class ShardDO {
      * Dispatched with NO request identity, under the system flag (which satisfies
      * the internal-visibility gate). There is genuinely no caller here — the
      * instance was constructed because the runtime needed it, not because a user
-     * asked — so `ctx.auth` is anonymous and RLS does not apply, exactly as for a
-     * cron tick. `withRequestIdentity` is deliberately NOT used: inheriting
+     * asked — so `ctx.auth` is anonymous and RLS does not apply (a cron tick, by
+     * contrast, runs RLS-guarded). `withRequestIdentity` is deliberately NOT used: inheriting
      * whatever identity happens to be on the instance would run a rebuild as an
      * arbitrary user.
      *
@@ -12637,6 +12639,7 @@ abstract class ShardDO {
             [ADMIN_FUNCTIONS.createAdminToken]: (args) => this.handleCreateAdminToken(args),
             [ADMIN_FUNCTIONS.createWorkflowInstance]: (args) => this.handleCreateWorkflowInstance(args),
             [ADMIN_FUNCTIONS.dropOutboxEntry]: (args) => this.handleDropOutboxEntry(args),
+            [ADMIN_FUNCTIONS.expireAdminToken]: (args) => this.handleExpireAdminToken(args),
             [ADMIN_FUNCTIONS.explainIssue]: (args) => this.handleExplainIssue(args),
             [ADMIN_FUNCTIONS.getWorkflowInstanceStatus]: (args) => this.handleGetWorkflowInstanceStatus(args),
             [ADMIN_FUNCTIONS.listAdminTokens]: () => adminResponse({ tokens: listAdminTokens(this.shardHost.sql) }),
@@ -12716,6 +12719,23 @@ abstract class ShardDO {
         }
 
         return adminResponse({ revoked });
+    }
+
+    /** Bring a token's expiry closer. The answer carries the expiry in force, and none when the issuance is not here. */
+    private handleExpireAdminToken(args: Record<string, unknown>): Response {
+        const { createdAt, expiresAt, name } = args;
+
+        if (typeof name !== "string" || typeof createdAt !== "number" || typeof expiresAt !== "number") {
+            throw new LunoraError("BAD_REQUEST", "expireAdminToken: expected { name, createdAt, expiresAt }", { status: 400 });
+        }
+
+        const inForce = expireAdminTokenRecord(this.shardHost.sql, name, createdAt, expiresAt);
+
+        if (inForce !== undefined) {
+            this.recordAuditAfterTokenChange(args, "expireAdminToken", name);
+        }
+
+        return adminResponse({ expiresAt: inForce });
     }
 
     private handleVerifyAdminToken(args: Record<string, unknown>): Response {

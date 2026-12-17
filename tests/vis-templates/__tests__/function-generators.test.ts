@@ -6,10 +6,10 @@ import * as lunoraServer from "@lunora/server";
 import type { Template } from "@visulima/vis/generate";
 import { describe, expect, test } from "vitest";
 
-import actionTemplate from "../../../.vis/templates/lunora-action.js";
-import httpRouteTemplate from "../../../.vis/templates/lunora-http-route.js";
-import mutationTemplate from "../../../.vis/templates/lunora-mutation.js";
-import queryTemplate from "../../../.vis/templates/lunora-query.js";
+import actionTemplate from "../../../.vis/templates/lunora-action";
+import httpRouteTemplate from "../../../.vis/templates/lunora-http-route";
+import mutationTemplate from "../../../.vis/templates/lunora-mutation";
+import queryTemplate from "../../../.vis/templates/lunora-query";
 
 /**
  * Every named import a function generator writes must resolve in a scaffolded app.

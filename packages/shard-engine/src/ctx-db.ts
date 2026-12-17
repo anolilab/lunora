@@ -123,6 +123,7 @@ import { CHANGES_PROBE_SQL, deleteRowSql, insertRowSql, patchRowSql, replaceRowS
 import runSql from "./run-sql";
 import type {
     BroadcastDelta,
+    CascadeVerifier,
     DatabaseWriterLike,
     DeleteVerifier,
     GeoFilterBuilderLike,
@@ -2539,6 +2540,10 @@ const triggerDepths = new WeakMap<CtxDbOptions, { value: number }>();
 /** Holder rows one page of a `.global()` cascade pre-read loads; only their ids are kept between pages. */
 const CASCADE_HOLDER_PAGE = 500;
 
+/** The caller's `verifyCascade` as the verdict on one holder row of `holderTable` a cascade deletes. */
+const holderVerify = (verifyCascade: CascadeVerifier | undefined, holderTable: string): DeleteVerifier | undefined =>
+    verifyCascade === undefined ? undefined : (row) => verifyCascade(holderTable, row);
+
 /** The caller's delete verdict on the row as it stands; `false` refuses with the message the RLS gate uses. */
 const assertDeleteAllowed = (verify: DeleteVerifier | undefined, row: Record<string, unknown>): void => {
     if (verify !== undefined && !verify(row)) {
@@ -3719,7 +3724,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         global: DatabaseWriterLike,
         expectedTable: string,
         ids: ReadonlyArray<string>,
-        deleteOptions?: { hard?: boolean; skipOnDelete?: boolean },
+        deleteOptions?: { hard?: boolean; skipOnDelete?: boolean; verifyCascade?: CascadeVerifier },
         batched = false,
         verify?: ReadonlyMap<string, DeleteVerifier>,
     ): Promise<{ deleted: number }> => {
@@ -3741,6 +3746,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     return await global.deleteMany(expectedTable, ids, {
                         limit: Number.POSITIVE_INFINITY,
                         ...(verify === undefined ? {} : { verify }),
+                        verifyCascade: deleteOptions?.verifyCascade,
                         // Announced as they settle: a later batch can fail with these already gone from D1, where the
                         // DO's transaction cannot bring them back.
                         onStored: (settled) => {
@@ -4194,7 +4200,12 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
                         return holders.page;
                     },
-                    onCascade: (holderTable, holderId) => routeForHolder(holderTable).delete(holderTable, holderId, deleteOptions),
+                    // `verify` judges the row this delete targets; a holder is judged by `verifyCascade`, for its own table.
+                    onCascade: (holderTable, holderId) =>
+                        routeForHolder(holderTable).delete(holderTable, holderId, {
+                            ...deleteOptions,
+                            verify: holderVerify(deleteOptions?.verifyCascade, holderTable),
+                        }),
                     onRestrict: (message) => {
                         throw new ConflictError(message, "restrict");
                     },
@@ -4358,8 +4369,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // eligible table's rows as one batch.
             const global = isGlobalTable(table) ? globalFallbackFor(table) : undefined;
 
+            const verifyCascade = batchOptions?.verifyCascade;
+
             if (global) {
-                return deleteGlobalByIds(global, table, ids, undefined, true, batchOptions?.verify);
+                return deleteGlobalByIds(global, table, ids, verifyCascade === undefined ? undefined : { verifyCascade }, true, batchOptions?.verify);
             }
 
             // Sequential loop over the single-row delete so each id reuses the
@@ -4372,7 +4385,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 const verify = batchOptions?.verify?.get(id);
 
                 // eslint-disable-next-line no-await-in-loop -- sequential by design: single-threaded SQLite, one row at a time
-                await writer.delete(table, id, verify === undefined ? undefined : { verify });
+                await writer.delete(table, id, verify === undefined && verifyCascade === undefined ? undefined : { verify, verifyCascade });
             }
 
             // `ids.length` is the requested count, not rows-actually-removed (an unknown/duplicate id is a no-op) — see the deleteMany doc.
@@ -5601,7 +5614,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             return { directions, hasMore, rows };
         },
 
-        async restore(table, id) {
+        async restore(table, id, restoreOptions) {
             assertSchemaTable(table, "ctx.db.restore(table, id)");
 
             // By-id, so it reaches a row that list reads hide. Clearing the marker
@@ -5614,7 +5627,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
                 if (global?.restore) {
                     try {
-                        await global.restore(table, id);
+                        await global.restore(table, id, restoreOptions);
                     } finally {
                         broadcastGlobalWrite("update", table, id);
                     }
@@ -5636,7 +5649,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             const wasDeleted = located.row[field] !== null && located.row[field] !== undefined;
 
             // eslint-disable-next-line unicorn/no-null -- clearing the soft-delete marker writes SQL NULL into the column
-            await writer.patch(table, id, { [field]: null });
+            await writer.patch(table, id, { [field]: null }, restoreOptions);
 
             // The soft delete removed this row's rank-companion entry, and `patch`
             // re-inserts it: liveness is part of `syncRankIndexEntry`'s fast-path
