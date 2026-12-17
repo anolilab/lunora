@@ -127,12 +127,15 @@ const resolveOptions = (options: LunoraPluginOptions | undefined): ResolvedLunor
         cloudflareOption = input.cloudflare;
     }
 
-    if (input.wranglerConfigPath !== undefined && cloudflareOption !== false) {
+    // An empty path (`cond ? "wrangler.local.jsonc" : ""`) names no config, as every reader of the path takes it.
+    const wranglerConfigPath = input.wranglerConfigPath === "" ? undefined : input.wranglerConfigPath;
+
+    if (wranglerConfigPath !== undefined && cloudflareOption !== false) {
         throw new Error("lunora(): `wranglerConfigPath` is for `cloudflare: false`. With Lunora's Cloudflare plugin, pass `cloudflare: { configPath }`.");
     }
 
     // Every consumer parses JSONC, and would otherwise skip a TOML config's settings without a word.
-    if (input.wranglerConfigPath !== undefined && TOML_CONFIG.test(input.wranglerConfigPath)) {
+    if (wranglerConfigPath !== undefined && TOML_CONFIG.test(wranglerConfigPath)) {
         throw new Error("lunora(): `wranglerConfigPath` must name a wrangler.jsonc or wrangler.json config; Lunora does not read wrangler.toml.");
     }
 
@@ -162,8 +165,7 @@ const resolveOptions = (options: LunoraPluginOptions | undefined): ResolvedLunor
         // fails here rather than emitting the default surface silently.
         target,
         validateWrangler: input.validateWrangler ?? true,
-        // An empty path (`cond ? "wrangler.local.jsonc" : ""`) names no config, as every reader of the path takes it.
-        wranglerConfigPath: input.wranglerConfigPath === "" ? undefined : input.wranglerConfigPath,
+        wranglerConfigPath,
     };
 };
 

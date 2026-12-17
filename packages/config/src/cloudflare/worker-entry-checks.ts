@@ -114,10 +114,10 @@ type WorkerEntryLocation = { origin: "absent" | "declared" | "probed"; path: str
  * Locate the worker entry the way `lunora deploy` bundles it: the class-B
  * composed entry when present (it is passed to wrangler as the positional
  * script, overriding `main`), else `wrangler.main` relative to the config file,
- * else the conventional fallbacks. `projectConfig: false` is for a config that
- * `lunora deploy` does not run (Vite's `configPath`): neither the composed entry
- * nor a conventional fallback is known to be what it runs, so only its own `main`
- * locates an entry.
+ * else the conventional fallbacks. `deployed: false` is for a config a front-end
+ * names (Vite's `configPath`): it runs its own `main`, whatever `lunora deploy`
+ * passes. `projectConfig: false` is for one that is not the project's own either: a
+ * conventional source file may be another worker's, so it is not probed for.
  *
  * Two routes reach `"probed"`, and both are layouts where nothing names the
  * authored entry: a `main` pointing at the framework adapter's build output (the
@@ -129,10 +129,15 @@ type WorkerEntryLocation = { origin: "absent" | "declared" | "probed"; path: str
  * `src/worker.js` — a supported entry, since {@link parseSource} sets `allowJs` —
  * to an unrelated `src/index.ts` and called its exported `ShardDO` missing.
  */
-const locateWorkerEntry = (main: string | undefined, projectRoot: string, wranglerPath: string, { projectConfig = true } = {}): WorkerEntryLocation => {
+const locateWorkerEntry = (
+    main: string | undefined,
+    projectRoot: string,
+    wranglerPath: string,
+    { deployed = true, projectConfig = true } = {},
+): WorkerEntryLocation => {
     const composedEntry = join(projectRoot, COMPOSED_WORKER_ENTRY);
 
-    if (projectConfig && existsSync(composedEntry)) {
+    if (deployed && existsSync(composedEntry)) {
         return { origin: "declared", path: composedEntry };
     }
 

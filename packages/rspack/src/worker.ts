@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, resolve as resolvePath } from "node:path";
 
-import { acceptsConnection, formatLunoraEvent, lunoraLine, startDevProcess } from "@lunora/config";
-import { findWranglerFile, readWranglerJsonc } from "@lunora/config/cloudflare";
+import { acceptsConnection, formatLunoraEvent, lunoraLine, startDevProcess, targetRunsOwnDevServer } from "@lunora/config";
+import { findWranglerFile, readWranglerJsonc, wranglerDefaultConfig } from "@lunora/config/cloudflare";
 
 /**
  * Port the Worker serves on when nothing pins one. Wrangler's own default, and
@@ -46,7 +46,7 @@ const flagValue = (args: ReadonlyArray<string>, long: string, short: string): st
 
 /**
  * The config path and environment `wrangler dev` is started with, from its arguments alone: `--config`/`-c`
- * (relative to the project, else the default file) and `--env`/`-e`. Reads nothing, so a file that is missing,
+ * (relative to the project, else the file wrangler itself would pick) and `--env`/`-e`. Reads nothing, so a file that is missing,
  * a directory or unparseable still names the config a watcher has to follow.
  */
 const resolveWranglerTarget = (projectRoot: string, wranglerArgs: ReadonlyArray<string> = []): { env?: string; path: string | undefined } => {
@@ -54,8 +54,20 @@ const resolveWranglerTarget = (projectRoot: string, wranglerArgs: ReadonlyArray<
 
     return {
         env: flagValue(wranglerArgs, "--env", "-e"),
-        path: explicit === undefined ? findWranglerFile(projectRoot) : resolvePath(projectRoot, explicit),
+        path: explicit === undefined ? wranglerDefaultConfig(projectRoot) : resolvePath(projectRoot, explicit),
     };
+};
+
+/**
+ * The config path and environment the dev worker of `target` is started with. A target that runs its own dev server
+ * (celld) is started without the wrangler arguments and reads the project's own files.
+ */
+const resolveDevWorkerTarget = (projectRoot: string, target: string, wranglerArgs: ReadonlyArray<string>): { env?: string; path: string | undefined } => {
+    if (targetRunsOwnDevServer(target)) {
+        return { path: findWranglerFile(projectRoot) };
+    }
+
+    return resolveWranglerTarget(projectRoot, wranglerArgs);
 };
 
 /**
@@ -221,4 +233,4 @@ const startWorker = async (options: StartWorkerOptions): Promise<WorkerProcess> 
 };
 
 export type { StartWorkerOptions, WorkerProcess };
-export { DEFAULT_WORKER_PORT, printWorkerLine, readWranglerTarget, resolveWorkerPort, resolveWranglerTarget, startWorker };
+export { DEFAULT_WORKER_PORT, printWorkerLine, readWranglerTarget, resolveDevWorkerTarget, resolveWorkerPort, startWorker };
