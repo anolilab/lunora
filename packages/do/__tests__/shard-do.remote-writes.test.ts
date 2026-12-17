@@ -970,6 +970,33 @@ describe("shardDO __lunora_admin__:commitRemoteWrites (deployed side)", () => {
         expect(audit.find((entry) => entry.op === "remoteDevWrite")?.detail).toMatchObject({ adminToken: "dev-laptop", token: "dev-laptop" });
     });
 
+    it.each(["remoteDevWrite", "remoteDevWriteReplayed"])("answers a committed set as committed when its %s audit fails", async (op) => {
+        expect.assertions(3);
+
+        const recordAudit = (shard as unknown as { recordAudit: (call: unknown, op: string) => void }).recordAudit.bind(shard);
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+        vi.spyOn(shard as unknown as { recordAudit: (call: unknown, op: string) => void }, "recordAudit").mockImplementation((call, entryOp) => {
+            if (entryOp === op) {
+                throw new Error("audit insert failed");
+            }
+
+            recordAudit(call, entryOp);
+        });
+
+        const keyed = { ...set, replay: { mutationId: "m-1", namespace: "user-1", result: "n1" } };
+
+        const first = await shard.fetch(rpc(ADMIN_FUNCTIONS.commitRemoteWrites, keyed, asRoot));
+        // A second delivery of the same key is answered from the replay row, and audited as `remoteDevWriteReplayed`.
+        const second = await shard.fetch(rpc(ADMIN_FUNCTIONS.commitRemoteWrites, keyed, asRoot));
+
+        expect([first.status, second.status]).toStrictEqual([200, 200]);
+        await expect(second.json()).resolves.toMatchObject({ result: { cursor: expect.any(Number), replayed: true } });
+        expect(error).toHaveBeenCalledWith(expect.stringContaining(`${op} audit write failed`), expect.any(Error));
+
+        error.mockRestore();
+    });
+
     it("refuses a set below the changelog floor, naming the deployed cursor", async () => {
         expect.assertions(2);
 

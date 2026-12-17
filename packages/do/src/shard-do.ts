@@ -12346,13 +12346,24 @@ abstract class ShardDO {
             return this.errorToResponse(remoteWriteConflictError(outcome.conflict, cursor));
         }
 
+        // The set has committed: an audit write that fails now must not answer it as failed, or a caller without a
+        // replay key sends it again.
+        const auditCommitted = (op: string, extra: Record<string, unknown>): void => {
+            try {
+                audit(op, extra);
+            } catch (error: unknown) {
+                // eslint-disable-next-line no-console -- server-side diagnostic: the write committed, only its audit entry was lost
+                console.error(`[@lunora/do] ${op} audit write failed at changelog seq ${String(cursor)}; the write was committed:`, error);
+            }
+        };
+
         if (outcome !== undefined) {
-            audit("remoteDevWriteReplayed", { cursor, mutationId: set.replay?.mutationId });
+            auditCommitted("remoteDevWriteReplayed", { cursor, mutationId: set.replay?.mutationId });
 
             return adminResponse({ cursor, replayed: true, result: outcome.replayed });
         }
 
-        audit("remoteDevWrite", { cursor });
+        auditCommitted("remoteDevWrite", { cursor });
 
         // The replay wrote through the writer, which recorded the touched tables; live subscribers re-run here.
         await this.flushChangedTables();
