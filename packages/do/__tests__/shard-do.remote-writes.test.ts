@@ -245,6 +245,10 @@ class MirrorShard extends ShardDO {
             });
         }
 
+        if (functionPath === "messages:presence") {
+            return this.runInTransaction(async () => database.insert("presence", { user: "u1" }));
+        }
+
         // Catches an insert whose after trigger threw once the row was stored, and returns as if nothing happened.
         if (functionPath === "messages:insertCaught") {
             return this.runInTransaction(async () => {
@@ -334,6 +338,11 @@ class MirrorShard extends ShardDO {
         return this.system;
     }
 
+    // eslint-disable-next-line class-methods-use-this -- stands in for the generated schema's `.memory()` tables
+    protected override memoryTables(): ReadonlySet<string> {
+        return new Set(["presence"]);
+    }
+
     // eslint-disable-next-line class-methods-use-this -- stands in for the generated LUNORA_FUNCTIONS lookup
     protected override isMutationFunction(functionPath: string): boolean {
         return [
@@ -341,6 +350,7 @@ class MirrorShard extends ShardDO {
             "messages:insertCaught",
             "messages:patchStale",
             "messages:patchTriggered",
+            "messages:presence",
             "messages:schedule",
             "messages:send",
             "messages:sendBesideAction",
@@ -1215,6 +1225,20 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
             code: "REMOTE_DATA_READ_ONLY",
             message: expect.stringMatching(/insert on "messages" failed after it had written/u),
         });
+        expect(commits).toBe(0);
+    });
+
+    it("refuses a .memory() table write, whose deployed commit would never come back to the mirror", async () => {
+        expect.assertions(3);
+
+        const shard = mirror();
+        const response = await shard.fetch(rpc("messages:presence"));
+
+        await expect(errorOf(response)).resolves.toMatchObject({
+            code: "REMOTE_DATA_READ_ONLY",
+            message: expect.stringMatching(/"presence" is a \.memory\(\) table/u),
+        });
+        expect(shard.localWrites).toStrictEqual([]);
         expect(commits).toBe(0);
     });
 

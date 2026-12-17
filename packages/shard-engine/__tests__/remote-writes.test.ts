@@ -245,6 +245,7 @@ describe("a mirror's insert replayed through a deployed writer", () => {
                 return { dropped: [], writes };
             },
             globalTables: new Set<string>(),
+            memoryTables: new Set<string>(),
             refuse: (reason: string) => new Error(reason),
             rowChanges: () => 0,
         };
@@ -339,10 +340,16 @@ describe("a mirror's insert replayed through a deployed writer", () => {
 });
 
 describe("recordRemoteWrites", () => {
-    const hooks = (writes: RemoteWrite[] | undefined, globalTables: string[] = [], dropped: { id: string; table: string }[] = []) => {
+    const hooks = (
+        writes: RemoteWrite[] | undefined,
+        globalTables: string[] = [],
+        dropped: { id: string; table: string }[] = [],
+        memoryTables: string[] = [],
+    ) => {
         return {
             capture: () => (writes === undefined ? undefined : { dropped, writes }),
             globalTables: new Set(globalTables),
+            memoryTables: new Set(memoryTables),
             refuse: (reason: string) => new Error(`refused: ${reason}`),
             rowChanges: () => 0,
         };
@@ -639,6 +646,17 @@ describe("recordRemoteWrites", () => {
 
         await expect(database.wipeShard()).rejects.toThrow(/wipeShard/u);
         await expect(database.patch("settings", "s1", { on: true })).rejects.toThrow(/\.global\(\) table/u);
+        expect([calls, writes]).toStrictEqual([[], []]);
+    });
+
+    it("refuses a .memory() table, whose deployed commit never comes back to the mirror", async () => {
+        expect.assertions(2);
+
+        const writes: RemoteWrite[] = [];
+        const { calls, writer } = fakeWriter();
+        const database = recordRemoteWrites(writer, hooks(writes, [], [], ["presence"]));
+
+        await expect(database.insert("presence", { user: "u1" })).rejects.toThrow(/"presence" is a \.memory\(\) table/u);
         expect([calls, writes]).toStrictEqual([[], []]);
     });
 

@@ -349,6 +349,12 @@ interface RemoteWriteHooks {
     capture: () => RemoteWriteCaptureLike | undefined;
     /** `.global()` tables: they live in the deployed D1 (`--remote-data` implies `--remote`), outside any rollback. */
     globalTables: ReadonlySet<string>;
+
+    /**
+     * `.memory()` tables: their writes never enter the changelog, so a deployed commit of one never comes back to the
+     * mirror, and the handler's next read would miss its own write.
+     */
+    memoryTables: ReadonlySet<string>;
     /** The error a write that cannot be captured throws. */
     refuse: (reason: string) => Error;
 
@@ -612,6 +618,10 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
 
                 if (typeof table === "string" && hooks.globalTables.has(table)) {
                     throw hooks.refuse(`"${table}" is a .global() table in the deployed D1, which a remote write cannot roll back`);
+                }
+
+                if (typeof table === "string" && hooks.memoryTables.has(table)) {
+                    throw hooks.refuse(`"${table}" is a .memory() table, whose writes the deployed changelog never brings back to the mirror`);
                 }
 
                 const triggerRow = triggerInsertedTarget(capture, property, table, args);

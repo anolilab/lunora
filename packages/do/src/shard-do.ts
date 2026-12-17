@@ -12281,6 +12281,7 @@ abstract class ShardDO {
                 return capture;
             },
             globalTables: this.globalTables(),
+            memoryTables: this.memoryTables(),
             refuse: (reason) => this.remoteDataRefusedError(link, reason),
             rowChanges: () => Number((this.sql as SqlExec).exec("SELECT total_changes() AS n").one()["n"]),
         });
@@ -17768,6 +17769,12 @@ abstract class ShardDO {
      */
     // eslint-disable-next-line class-methods-use-this, @typescript-eslint/member-ordering -- base-class override hook (the codegen subclass names the schema's global tables), co-located with the changelog read it pairs with
     protected globalTables(): ReadonlySet<string> {
+        return NO_POLLED_GLOBAL_TABLES;
+    }
+
+    /** Every `.memory()` table of the schema, which a remote write refuses. The codegen subclass overrides it. */
+    // eslint-disable-next-line class-methods-use-this, @typescript-eslint/member-ordering -- base-class override hook (the codegen subclass names the schema's memory tables), beside its global-table sibling
+    protected memoryTables(): ReadonlySet<string> {
         return NO_POLLED_GLOBAL_TABLES;
     }
 

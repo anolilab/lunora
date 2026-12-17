@@ -788,7 +788,18 @@ ${broadcastBody}
     // So the clear still runs, the hooks are deferred, and the `ensureShardInit` override
     // (awaited at every runtime entry point, like the base) runs them once the migration
     // finds nothing blocked, before that entry's own dispatch proceeds.
-    const shardInitOverride = `
+    // A remote write (`lunora dev --allow-remote-writes`) refuses a memory table: its writes skip the changelog, so a
+    // deployed commit of one would never reach the local mirror.
+    const memoryTablesOverride = hasMemoryTables
+        ? `
+        private readonly memoryTableSet: ReadonlySet<string> = new Set<string>(${JSON.stringify(schema.tables.filter((table) => table.memory === true).map((table) => table.name))});
+
+        protected override memoryTables(): ReadonlySet<string> {
+            return this.memoryTableSet;
+        }
+`
+        : "";
+    const shardInitOverride = `${memoryTablesOverride}
         private shardInitDeferred = false;
         private deferredShardInit?: Promise<void>;
 
