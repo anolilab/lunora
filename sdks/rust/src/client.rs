@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 
 use crate::delta::{resolve_delta, Resolved};
 use crate::offline::{
-    random_id, same_shard, token_stamp, Identity, OfflineQueue, SettledHandler, CODE_PAYLOAD_TOO_LARGE, CODE_WIRE_DECODE_FAILED, MAX_RETRY_AFTER_MS,
+    random_id, same_shard, Identity, OfflineQueue, SettledHandler, CODE_PAYLOAD_TOO_LARGE, CODE_WIRE_DECODE_FAILED, MAX_RETRY_AFTER_MS,
 };
 use crate::optimistic::{drop_confirmed_layers, fold, OptimisticState};
 pub use crate::submit::MutationSettled;
@@ -115,6 +115,9 @@ pub enum ClientError {
     Api(Box<ApiError>),
     Wire(WireError),
     Transport(String),
+    /// A call that would leave a token without its identity, or an identity
+    /// cleared under a token, is refused rather than made.
+    Refused(&'static str),
 }
 
 impl fmt::Display for ClientError {
@@ -123,6 +126,7 @@ impl fmt::Display for ClientError {
             ClientError::Api(inner) => write!(formatter, "{inner}"),
             ClientError::Wire(inner) => write!(formatter, "{inner}"),
             ClientError::Transport(inner) => write!(formatter, "lunora: {inner}"),
+            ClientError::Refused(reason) => write!(formatter, "lunora: {reason}"),
         }
     }
 }
@@ -133,7 +137,7 @@ impl std::error::Error for ClientError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             ClientError::Api(inner) => inner.source(),
-            ClientError::Wire(_) | ClientError::Transport(_) => None,
+            ClientError::Wire(_) | ClientError::Transport(_) | ClientError::Refused(_) => None,
         }
     }
 }
@@ -972,16 +976,15 @@ impl Client {
 
     /// Sets the bearer token every RPC carries; the next call picks it up.
     ///
-    /// With no [`Client::identity`] set the token's digest IS the identity, so a
-    /// new or cleared token retires the previous one's session exactly as a
-    /// change of identity does (see [`Client::set_identity`]), and a write queued
-    /// under the old token is rejected `OFFLINE_IDENTITY_CHANGED` by the next
-    /// flush rather than sent with the new one. Set an identity to keep them
-    /// across a refresh. With an identity set the digest is not consulted, and a
-    /// token refresh is not a change of user. This client never flushes on its
-    /// own: after a refresh, call [`Client::flush_offline_queue`], as on a
-    /// reconnect.
-    pub fn set_auth_token(&mut self, token: Option<String>) {
+    /// A token names the user it belongs to, so it is refused unless
+    /// [`Client::identity`] is set first (`Err`, the token is not set). `None`
+    /// clears the token. This client never flushes on its own: after a refresh,
+    /// call [`Client::flush_offline_queue`], as on a reconnect.
+    pub fn set_auth_token(&mut self, token: Option<String>) -> Result<(), ClientError> {
+        if token.is_some() && self.identity.is_none() {
+            return Err(ClientError::Refused("a token needs its identity: call set_identity before set_auth_token"));
+        }
+
         let previous = self.identity_fingerprint();
 
         self.auth_token = token;
@@ -989,19 +992,17 @@ impl Client {
         if previous != Identity::SignedOut && previous != self.identity_fingerprint() {
             self.evict_session();
         }
+
+        Ok(())
     }
 
-    /// Who a write queued now belongs to: [`Client::identity`] when set, else a
-    /// [`token_stamp`] of the bearer token, else signed out — the reference's
-    /// `identityFingerprint`. Without the digest branch every write made with no
-    /// identity was stamped signed out and matched any token, so a flush after
-    /// an account switch sent the previous user's writes with the new user's
-    /// credential.
+    /// Who a write queued now belongs to: [`Client::identity`] when set, else
+    /// signed out — the reference's `identityFingerprint`. A token is never the
+    /// identity: it is refused without one.
     pub fn identity_fingerprint(&self) -> Identity {
-        match (&self.identity, &self.auth_token) {
-            (Some(subject), _) => Identity::Subject(subject.clone()),
-            (None, Some(token)) => token_stamp(token),
-            (None, None) => Identity::SignedOut,
+        match &self.identity {
+            Some(subject) => Identity::Subject(subject.clone()),
+            None => Identity::SignedOut,
         }
     }
 
@@ -1015,15 +1016,20 @@ impl Client {
     /// resuming from them under the new one splices a diff onto someone else's
     /// view. Every subscription resubscribes cold, and every shape view is
     /// emptied and its `on_rows` told so (`[]`). A first sign-in and a
-    /// re-assertion of the same identity evict nothing. With no identity set,
-    /// [`Client::set_auth_token`] evicts the same way when a new token changes
-    /// the digest.
-    pub fn set_identity(&mut self, identity: Option<String>) {
+    /// re-assertion of the same identity evict nothing. Clearing the identity
+    /// while a token is set is refused (`Err`, the identity is unchanged).
+    pub fn set_identity(&mut self, identity: Option<String>) -> Result<(), ClientError> {
+        if identity.is_none() && self.auth_token.is_some() {
+            return Err(ClientError::Refused("the identity cannot be cleared while a token is set: call set_auth_token(None) first"));
+        }
+
         let previous = std::mem::replace(&mut self.identity, identity);
 
         if previous.is_some() && previous != self.identity {
             self.evict_session();
         }
+
+        Ok(())
     }
 
     fn discard_pending_runs(&mut self) {

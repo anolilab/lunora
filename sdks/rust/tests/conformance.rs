@@ -38,7 +38,7 @@ use offline_cases::{
     offline_online_only_leaves_normal_writes_queued, offline_online_only_refused_when_disconnected, offline_online_only_sends_when_connected,
     offline_online_only_transport_failure_refused, offline_queue_drains_only_the_named_shard, offline_queue_fifo_replay_order,
     offline_queue_hydrate_overflow_settles_discarded, offline_queue_hydrates_persisted_writes, offline_queue_identity_gate_rejects_replay,
-    offline_queue_overflow_evicts_oldest, offline_queue_precondition_drops_stale_write, offline_unset_identity_stamps_token_digest,
+    offline_queue_overflow_evicts_oldest, offline_queue_precondition_drops_stale_write, offline_token_without_identity_is_refused,
     offline_write_held_for_credential_replays_after_token_refresh, optimistic_cursorless_frame_preserves_cursor, optimistic_layer_drops_on_commit_cursor,
     optimistic_layer_drops_on_settled_frame, optimistic_layer_rebases_onto_server_frame, optimistic_layer_rolls_back_on_failure,
 };
@@ -167,7 +167,7 @@ fn conformance_manifest_is_covered() {
             "subscription_stream_ends_on_close" => subscription_stream_ends_on_close(),
             "identity_change_evicts_previous_session" => identity_change_evicts_previous_session(),
             "auth_token_redacted_when_printed" => auth_token_redacted_when_printed(),
-            "offline_unset_identity_stamps_token_digest" => offline_unset_identity_stamps_token_digest(),
+            "offline_token_without_identity_is_refused" => offline_token_without_identity_is_refused(),
             "connect_frame_first_and_carries_session_token" => socket_cases::connect_frame_first_and_carries_session_token(),
             "ws_url_carries_only_the_admin_ticket" => socket_cases::ws_url_carries_only_the_admin_ticket(),
             "attach_socket_carries_connection_context" => socket_cases::attach_socket_carries_connection_context(),
@@ -695,7 +695,7 @@ fn delta_harness(identity: Option<String>) -> DeltaHarness {
     let outbound = Arc::clone(&sent);
 
     client.attach_socket(Box::new(move |frame| outbound.lock().expect("sent").push(frame.clone())), None);
-    client.set_identity(identity);
+    client.set_identity(identity).expect("set");
 
     let seen: Arc<Mutex<Vec<WireValue>>> = Arc::new(Mutex::new(Vec::new()));
     let seen_handle = Arc::clone(&seen);
@@ -851,7 +851,7 @@ fn an_identity_change_evicts_the_cached_base_and_the_poison() {
             assert_eq!(json!(raised), case["freezeErrors"], "{name}: the freeze is reported once");
         }
 
-        harness.client.set_identity(identity(&change["to"]));
+        harness.client.set_identity(identity(&change["to"])).expect("set");
         harness.run_steps(name, &case["steps"]);
     }
 }
@@ -1437,13 +1437,13 @@ fn identity_change_evicts_previous_session() {
         let label = format!("{} -> {}", transition["from"], transition["to"]);
         let (mut client, sent, (rows, _errors)) = shape_client();
 
-        client.set_identity(identity(&transition["from"]));
+        client.set_identity(identity(&transition["from"])).expect("set");
         client.subscribe("messages:list", WireValue::Object(Vec::new()), None, None);
         client.handle_frame(&case["queryFrame"].to_string()).expect("query frame");
         deliver(&mut client, &document["shape"]["pokeSequence"]);
         rows.lock().expect("rows").clear();
 
-        client.set_identity(identity(&transition["to"]));
+        client.set_identity(identity(&transition["to"])).expect("set");
 
         let query = resent(&mut client, &sent, "subscribe");
         let shape = resent(&mut client, &sent, "shape_subscribe");
@@ -1487,30 +1487,36 @@ fn identity_change_evicts_previous_session() {
     token_change_without_identity_evicts_previous_session(&document);
 }
 
-/// With no identity the token's digest IS the identity, so a new token is a
-/// change of user for the session as it is for the queue. Only a change FROM a
-/// token evicts, as only a change from a set identity does.
+/// A session is evicted when its identity changes or it is signed out. A refresh
+/// for the same identity keeps it, and a first sign-in evicts nothing.
 fn token_change_without_identity_evicts_previous_session(document: &Value) {
     let case = &document["identityChange"];
     let transitions = [
-        (Some("token-a"), Some("token-b"), None, true),
-        (Some("token-a"), None, None, true),
-        (Some("token-a"), Some("token-a"), None, false),
-        (None, Some("token-a"), None, false),
-        (Some("token-a"), Some("token-b"), Some("user-a"), false),
+        // (identity before, token before, identity after, token after, evicts)
+        (Some("user-a"), Some("token-a"), Some("user-b"), Some("token-b"), true),
+        (Some("user-a"), Some("token-a"), Some("user-a"), Some("token-b"), false),
+        (Some("user-a"), Some("token-a"), None, None, true),
+        (None, None, Some("user-a"), Some("token-a"), false),
+        (Some("user-a"), Some("token-a"), Some("user-a"), Some("token-a"), false),
     ];
 
-    for (before, after, identity, evicts) in transitions {
-        let label = format!("{before:?} -> {after:?} (identity {identity:?})");
+    for (before_identity, before_token, after_identity, after_token, evicts) in transitions {
+        let label = format!("{before_identity:?} -> {after_identity:?} (token {after_token:?})");
         let (mut client, sent, (_rows, _errors)) = shape_client();
 
-        set_token(&mut client, before);
-        client.set_identity(identity.map(str::to_string));
+        client.set_identity(before_identity.map(str::to_string)).expect("set");
+        set_token(&mut client, before_token);
         client.subscribe("messages:list", WireValue::Object(Vec::new()), None, None);
         client.handle_frame(&case["queryFrame"].to_string()).expect("query frame");
         deliver(&mut client, &document["shape"]["pokeSequence"]);
 
-        set_token(&mut client, after);
+        if after_token.is_none() {
+            set_token(&mut client, None);
+            client.set_identity(after_identity.map(str::to_string)).expect("set");
+        } else {
+            client.set_identity(after_identity.map(str::to_string)).expect("set");
+            set_token(&mut client, after_token);
+        }
 
         let query = resent(&mut client, &sent, "subscribe");
         let shape = resent(&mut client, &sent, "shape_subscribe");
@@ -1521,7 +1527,7 @@ fn token_change_without_identity_evicts_previous_session(document: &Value) {
 }
 
 fn set_token(client: &mut Client, token: Option<&str>) {
-    client.set_auth_token(token.map(str::to_string));
+    client.set_auth_token(token.map(str::to_string)).expect("set");
 }
 
 /// The bearer token never reaches a printed value. `Debug` is Rust's one
@@ -1532,7 +1538,8 @@ fn auth_token_redacted_when_printed() {
 
     let mut client = Client::new("https://app.example", None);
 
-    client.set_auth_token(Some(TOKEN.to_string()));
+    client.set_identity(Some("user-1".to_string())).expect("identity");
+    client.set_auth_token(Some(TOKEN.to_string())).expect("set");
 
     for printed in [format!("{client:?}"), format!("{client:#?}")] {
         assert!(!printed.contains(TOKEN), "the token leaked: {printed}");

@@ -49,7 +49,8 @@ pub fn connect_frame_first_and_carries_session_token() {
     let mut client = Client::new("https://app.example", None);
 
     client.client_id = "client-test".to_string();
-    client.set_auth_token(Some(BEARER.to_string()));
+    client.set_identity(Some("user-1".to_string())).expect("identity");
+    client.set_auth_token(Some(BEARER.to_string())).expect("set");
     client.subscribe("messages:list", args, None, None);
     client.set_session_token(Some(SESSION.to_string()));
     client.attach_socket(recording_sender(&sent), None);
@@ -93,7 +94,8 @@ pub fn connect_frame_first_and_carries_session_token() {
 pub fn ws_url_carries_only_the_admin_ticket() {
     let mut client = Client::new("https://app.example", None);
 
-    client.set_auth_token(Some(BEARER.to_string()));
+    client.set_identity(Some("user-1".to_string())).expect("identity");
+    client.set_auth_token(Some(BEARER.to_string())).expect("set");
     client.set_session_token(Some(SESSION.to_string()));
 
     let url = client.ws_url(Some("tenant_a"), Some("ticket-abc"));
