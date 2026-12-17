@@ -157,14 +157,18 @@ Future<void> caseHeldWriteReplaysAfterTokenRefresh() async {
 Future<void> caseTokenChangeGatesHeldWrites() async {
   const refusal = LunoraHttpResponse(401, '{"error":{"code":"TOKEN_EXPIRED","message":"expired"}}');
 
-  Future<(LunoraClient, List<String>, List<String>)> held({String? subject}) async {
+  Future<(LunoraClient, List<String>, List<String>, StreamIterator<String>)> held({String? subject}) async {
     final sent = <String>[];
     final settled = <String>[];
+    final settlements = StreamController<String>();
     final client = LunoraClient(
       url: 'https://app.example',
       authToken: 'stale',
       authSubject: subject,
-      offlineQueue: OfflineQueue(onSettled: (entry, error) => settled.add(error == null ? 'committed' : (error as LunoraApiException).code)),
+      offlineQueue: OfflineQueue(onSettled: (entry, error) {
+        settled.add(error == null ? 'committed' : (error as LunoraApiException).code);
+        settlements.add(settled.last);
+      }),
       post: (url, headers, body) async {
         sent.add(headers['authorization'] ?? '');
 
@@ -179,38 +183,32 @@ Future<void> caseTokenChangeGatesHeldWrites() async {
     client.setConnected(true);
     await Future<void>.delayed(Duration.zero);
 
-    return (client, sent, settled);
+    return (client, sent, settled, StreamIterator(settlements.stream));
   }
 
-  Future<void> settle() async {
-    for (var index = 0; index < 3; index += 1) {
-      await Future<void>.delayed(Duration.zero);
-    }
-  }
-
-  final (switched, switchedSent, switchedSettled) = await held(subject: 'user-a');
+  final (switched, switchedSent, switchedSettled, switchedSettlements) = await held(subject: 'user-a');
 
   switched
     ..authSubject = 'user-1'
     ..authToken = 'fresh'
     ..authSubject = 'user-b';
-  await settle();
+  await switchedSettlements.moveNext();
   equals(canonical(switchedSent), canonical(<String>['Bearer stale']), 'another user\'s token never carries the write');
   equals(canonical(switchedSettled), canonical(<String>[offlineIdentityChanged]), 'it is rejected');
 
-  final (halfway, halfwaySent, halfwaySettled) = await held(subject: 'user-a');
+  final (halfway, halfwaySent, halfwaySettled, halfwaySettlements) = await held(subject: 'user-a');
 
   halfway
     ..setConnected(false)
     ..authSubject = 'user-b';
   unawaited(halfway.mutation('messages:send', args: const <String, Object?>{}).then((_) {}, onError: (_) {}));
   halfway.setConnected(true);
-  await settle();
+  await halfwaySettlements.moveNext();
   equals(canonical(halfwaySent), canonical(<String>['Bearer stale']), 'the new user\'s write waits for the new user\'s token');
   equals(canonical(halfwaySettled), canonical(<String>[offlineIdentityChanged]), 'only the previous user\'s write is rejected');
 
   halfway.authToken = 'fresh';
-  await settle();
+  await halfwaySettlements.moveNext();
   equals(canonical(halfwaySent), canonical(<String>['Bearer stale', 'Bearer fresh']), 'and replays under it');
   equals(canonical(halfwaySettled), canonical(<String>[offlineIdentityChanged, 'committed']), 'and commits');
 }
@@ -253,14 +251,12 @@ Future<void> caseTokenSwappedMidFlushDoesNotCarryTheRest() async {
     ..setConnected(true)
     ..setConnected(false);
 
-  for (var index = 0; index <= lunoraMaxBatchEntries; index += 1) {
-    unawaited(client.mutation('messages:send', args: const <String, Object?>{}).then((_) {}, onError: (_) {}));
-  }
+  final writes = [
+    for (var index = 0; index <= lunoraMaxBatchEntries; index += 1) client.mutation('messages:send', args: const <String, Object?>{}),
+  ];
 
   client.setConnected(true);
-  for (var index = 0; index < 5; index += 1) {
-    await Future<void>.delayed(Duration.zero);
-  }
+  await Future.wait(writes);
 
   equals(canonical(sent), canonical(<String>['Bearer token-a', 'Bearer token-a']), 'both chunks carry the token the pass was gated on');
 }

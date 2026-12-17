@@ -100,6 +100,7 @@ class TestTokenIdentity < Minitest::Test
 
     assert_equal [[], [], []], [posts, settled, report.rejected]
     assert_equal 1, client.pending_mutation_count
+    assert_equal ["user-1"], store.load.map { |record| record["identity"] }, "the held write stays stored under its own user"
 
     client.identity = "user-1"
     client.auth_token = "token-a"
@@ -128,19 +129,13 @@ class TestTokenIdentity < Minitest::Test
 end
 
 class MemoryStoreForTokens
-  attr_reader :removed
-
   def initialize
     @records = {}
-    @removed = []
   end
 
-  def save(id, record) = @records[id] = record
+  def append(record) = @records[record["id"]] = record
 
-  def remove(id)
-    @removed << id
-    @records.delete(id)
-  end
+  def remove(id) = @records.delete(id)
 
-  def load_all = @records.values
+  def load = @records.values
 end

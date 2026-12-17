@@ -2597,6 +2597,9 @@ const queueNameOf = (batch: unknown): string => {
  */
 const executionContextByRequest = new WeakMap<Request, ExecutionContextLike>();
 
+/** A shard name is any string, but a header value is ASCII: the client decodes this back to the name. */
+const encodeShardHeader = (name: string): string => encodeURIComponent(name.toWellFormed());
+
 /** The client's direct-mutation ordering headers, forwarded verbatim to the shard that holds the stream. */
 const CLIENT_ORDER_HEADERS = ["x-lunora-client-order", "x-lunora-client-order-base", "x-lunora-client-order-incarnation"] as const;
 
@@ -3343,8 +3346,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     const isTrustedUpstream = resolveTraceTrust(options.trustInboundTraceContext);
     const noticeDroppedTrace = createDroppedTraceNotice(options.trustInboundTraceContext);
     const defaultShard = options.defaultShardKey ?? "__root__";
-    // A shard name is any string, but a header value is ASCII: the client decodes this back to the name.
-    const defaultShardHeader = encodeURIComponent(defaultShard);
+    const defaultShardHeader = encodeShardHeader(defaultShard);
 
     // The worker knows `defaultShardKey`; the shard DO does not (see shared/scheduler-dispatch).
     const assertAgentRunOnDefaultShard = (functionPath: string, shardKey: string | undefined): void => {
@@ -6023,7 +6025,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // explicitly because a bare `Response(body, { status })` drops it.
             const stamped = new Response(response.body, { headers: response.headers, status: response.status, statusText: response.statusText });
 
-            stamped.headers.set("x-lunora-shard-key", shardKey);
+            stamped.headers.set("x-lunora-shard-key", encodeShardHeader(shardKey));
             // The name the worker treats as the default shard, on every response. A client learns it from the first answer
             // it gets, including one to a call that named a shard, so it can order named calls from then on.
             stamped.headers.set("x-lunora-default-shard", defaultShardHeader);

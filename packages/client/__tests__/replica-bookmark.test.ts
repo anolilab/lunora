@@ -102,15 +102,18 @@ describe("replica read-your-writes bookmark", () => {
         expect(minSeqOf(fetchMock, 2)).toBe("21");
     });
 
-    it("keeps omitted calls apart from the default when the app reroutes them to another shard", async () => {
-        expect.assertions(3);
+    it("files omitted calls under the shard the app reroutes them to, not the default", async () => {
+        expect.assertions(4);
 
         // The app sends an omitted call to the caller's own shard before the worker sees it, so the worker's default is not
         // where that call went.
+        let commitCursor = 20;
         const fetchMock = vi.fn<typeof fetch>(async (_url, init) => {
             const { shardKey = "user-1" } = JSON.parse(init?.body as string) as { shardKey?: string };
 
-            return Response.json({ commitCursor: 21, result: null }, { headers: { "x-lunora-default-shard": "__root__", "x-lunora-shard-key": shardKey } });
+            commitCursor += 1;
+
+            return Response.json({ commitCursor, result: null }, { headers: { "x-lunora-default-shard": "__root__", "x-lunora-shard-key": shardKey } });
         });
         const instance = client(fetchMock);
 
@@ -123,9 +126,18 @@ describe("replica read-your-writes bookmark", () => {
 
         expect(minSeqOf(fetchMock, 2)).toBe("21");
 
+        await instance.mutation(fnRef("posts:add"), {}, { shardKey: "user-1" });
         await instance.query(fnRef("posts:list"), {});
 
-        expect(minSeqOf(fetchMock, 3)).toBe("21");
+        expect(minSeqOf(fetchMock, 4)).toBe("24");
+
+        const orderOf = (call: number): (string | undefined)[] => {
+            const headers = fetchMock.mock.calls[call]?.[1]?.headers as Record<string, string>;
+
+            return [headers["x-lunora-client-order"], headers["x-lunora-client-order-incarnation"]];
+        };
+
+        expect(orderOf(3)).toStrictEqual(["2", orderOf(0)[1]]);
     });
 
     it("keeps the cursor per shard", async () => {

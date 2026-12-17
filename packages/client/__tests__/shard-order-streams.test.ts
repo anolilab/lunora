@@ -6,10 +6,9 @@ import { isOrdered, ShardOrderStreams } from "../src/shard-order-streams";
 const request = (overrides: Partial<ShardOrderRequest> = {}): ShardOrderRequest => {
     return {
         clientId: "",
-        defaultShard: "__root__",
         identity: '"subj:a"',
         incarnation: "instance-1",
-        omittedCallsRerouted: false,
+        omittedShard: "__root__",
         shardKey: undefined,
         ...overrides,
     };
@@ -53,14 +52,27 @@ describe("shard order streams", () => {
         expect([omitted.seq, named.seq]).toEqual([1, 2]);
     });
 
-    it("keeps the default on its own counter when the app reroutes omitted calls", () => {
+    it("counts the shard omitted calls are rerouted to once, and the default on its own", () => {
         expect.hasAssertions();
 
         const streams = new ShardOrderStreams();
-        const omitted = streams.take(request({ omittedCallsRerouted: true }));
-        const named = streams.take(request({ omittedCallsRerouted: true, shardKey: "__root__" }));
+        const omitted = streams.take(request({ omittedShard: "user-1" }));
+        const named = streams.take(request({ omittedShard: "user-1", shardKey: "user-1" }));
+        const byDefaultName = streams.take(request({ omittedShard: "user-1", shardKey: "__root__" }));
 
-        expect([omitted.seq, named.seq]).toEqual([1, 1]);
+        expect([omitted.seq, named.seq, byDefaultName.seq]).toEqual([1, 2, 1]);
+    });
+
+    it("sends a named stream under its own instance name, since omitted calls may turn out to reach that shard", () => {
+        expect.hasAssertions();
+
+        const streams = new ShardOrderStreams();
+        const named = streams.take(request({ shardKey: "user-1" }));
+        const omitted = streams.take(request());
+
+        expect([named.seq, omitted.seq]).toEqual([1, 1]);
+        expect(named.incarnation).not.toBe(omitted.incarnation);
+        expect(streams.take(request({ omittedShard: "user-1", shardKey: "user-1" }))).toMatchObject({ incarnation: omitted.incarnation, seq: 2 });
     });
 
     it("keeps a named non-default shard on its own counter", () => {
@@ -77,8 +89,8 @@ describe("shard order streams", () => {
         expect.hasAssertions();
 
         const streams = new ShardOrderStreams();
-        const omitted = streams.take(request({ defaultShard: "" }));
-        const named = streams.take(request({ defaultShard: "", shardKey: "" }));
+        const omitted = streams.take(request({ omittedShard: "" }));
+        const named = streams.take(request({ omittedShard: "", shardKey: "" }));
 
         expect([omitted.seq, named.seq]).toEqual([1, 2]);
     });
@@ -87,8 +99,8 @@ describe("shard order streams", () => {
         expect.hasAssertions();
 
         const streams = new ShardOrderStreams();
-        const named = streams.take(request({ defaultShard: "__root__", shardKey: "" }));
-        const omitted = streams.take(request({ defaultShard: "__root__", shardKey: undefined }));
+        const named = streams.take(request({ omittedShard: "__root__", shardKey: "" }));
+        const omitted = streams.take(request({ omittedShard: "__root__", shardKey: undefined }));
 
         expect([named.seq, omitted.seq]).toEqual([1, 1]);
     });
@@ -98,8 +110,8 @@ describe("shard order streams", () => {
 
         // The name is unknown, so the call might be the default. Sent on a counter of its own, it could take a position an
         // omitted call also holds.
-        expect(isOrdered(request({ defaultShard: undefined, shardKey: "__root__" }))).toBe(false);
-        expect(isOrdered(request({ defaultShard: undefined }))).toBe(true);
+        expect(isOrdered(request({ omittedShard: undefined, shardKey: "__root__" }))).toBe(false);
+        expect(isOrdered(request({ omittedShard: undefined }))).toBe(true);
         expect(isOrdered(request({ shardKey: "league-7" }))).toBe(true);
     });
 
