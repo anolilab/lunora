@@ -361,6 +361,20 @@ describe("dev sidecar resource bindings", () => {
         expect(result.warnings).toContainEqual(expect.stringContaining("wrangler.dev.jsonc d1_databases/DB"));
     });
 
+    it("keeps a hand-written binding to the same resource without a warning", () => {
+        expect.assertions(2);
+
+        const localDb = { ...db, migrations_dir: "drizzle" };
+
+        writeFileSync(join(root, "wrangler.dev.jsonc"), JSON.stringify({ d1_databases: [localDb], main: "lunora/server.ts" }), "utf8");
+        deployment({ d1_databases: [db] });
+
+        const result = reconcileWranglerBindings(root, inferred(undefined));
+
+        expect(devConfig()["d1_databases"]).toStrictEqual([localDb]);
+        expect(result.warnings.filter((warning) => warning.includes("wrangler.dev.jsonc d1_databases/DB"))).toStrictEqual([]);
+    });
+
     it("leaves a project without wrangler.dev.jsonc, and its manifest, alone", () => {
         expect.assertions(2);
 

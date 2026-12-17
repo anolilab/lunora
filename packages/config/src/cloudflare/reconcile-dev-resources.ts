@@ -32,7 +32,7 @@ type ResourceShape = Partial<Record<DevResourceSection, unknown>>;
 
 interface MirrorResult {
     added: string[];
-    /** `section/BINDING` of each hand-written entry that differs from the deployment entry of that binding. */
+    /** `section/BINDING` of each hand-written entry that names another resource than the deployment entry of that binding. */
     conflicts: string[];
     owned: OwnedDevResources;
     text: string;
@@ -47,6 +47,21 @@ const entriesOf = (shape: ResourceShape | undefined, section: DevResourceSection
 
 const bindingOf = (entry: unknown): string =>
     typeof entry === "object" && entry !== null && typeof (entry as { binding?: unknown }).binding === "string" ? (entry as { binding: string }).binding : "";
+
+/**
+ * The fields that pick the Cloudflare resource an entry reaches. Everything else (`migrations_dir`,
+ * `remote`, …) is local to the config, so a hand-written entry differing only there is no conflict.
+ */
+const resourceOf = (section: DevResourceSection, entry: unknown): unknown => {
+    const fields = (typeof entry === "object" && entry !== null ? entry : {}) as Record<string, unknown>;
+
+    if (section === "d1_databases") {
+        // wrangler resolves a D1 binding by name only when it has no id.
+        return fields.database_id === undefined ? { database_name: fields.database_name } : { database_id: fields.database_id };
+    }
+
+    return section === "kv_namespaces" ? { id: fields.id } : { bucket_name: fields.bucket_name, jurisdiction: fields.jurisdiction };
+};
 
 /**
  * Bring `current`'s D1 / KV / R2 sections in line with `source`'s, keeping every entry not in
@@ -80,7 +95,11 @@ const mirrorResourceBindings = (text: string, current: ResourceShape, source: Re
 
         result.conflicts.push(
             ...handWritten
-                .filter((entry) => desired.has(bindingOf(entry)) && canonical(entry) !== canonical(desired.get(bindingOf(entry))))
+                .filter(
+                    (entry) =>
+                        desired.has(bindingOf(entry)) &&
+                        canonical(resourceOf(section, entry)) !== canonical(resourceOf(section, desired.get(bindingOf(entry)))),
+                )
                 .map((entry) => `${section}/${bindingOf(entry)}`),
         );
 
@@ -176,7 +195,7 @@ const planDevConfigResources = (
         updated: step.updated,
         warnings: step.conflicts.map(
             (label) =>
-                `${DEV_CONFIG} ${label}: the hand-written entry differs from wrangler.jsonc's and is left as is — remove it to mirror the deployment binding.`,
+                `${DEV_CONFIG} ${label}: the hand-written entry names another resource than wrangler.jsonc's and is left as is — remove it to mirror the deployment binding.`,
         ),
     };
 };

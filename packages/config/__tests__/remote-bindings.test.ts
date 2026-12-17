@@ -820,6 +820,21 @@ describe("materializeDevWranglerConfig with the deployment config's resources", 
         expect(() => materialize("staging")).toThrow(/d1_databases\/DB by hand to another resource than env\.staging/u);
     });
 
+    it("accepts a hand-written binding that names the environment's resource with other local settings", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "package.json"), `{ "name": "app" }`, "utf8");
+        sidecar({ d1_databases: [{ binding: "DB", database_id: "staging-db", migrations_dir: "drizzle" }] });
+
+        const result = materialize("staging");
+
+        expect((readJsonc(readFileSync(result.configPath!, "utf8")) as { d1_databases: unknown[] }).d1_databases).toStrictEqual([
+            { binding: "DB", database_id: "staging-db", migrations_dir: "drizzle", remote: true },
+        ]);
+
+        result.cleanup();
+    });
+
     it("runs a copy that declares the environment itself as it is", () => {
         expect.assertions(2);
 
