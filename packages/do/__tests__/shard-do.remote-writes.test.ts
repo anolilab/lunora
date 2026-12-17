@@ -1437,6 +1437,27 @@ describe("shardDO __lunora_admin__:commitRemoteWrites (deployed side)", () => {
         error.mockRestore();
     });
 
+    it("answers a probe with the stored result when its audit fails", async () => {
+        expect.assertions(2);
+
+        const keyed = { ...set, replay: { mutationId: "m-1", namespace: "user-1", result: "n1" } };
+
+        await shard.fetch(rpc(ADMIN_FUNCTIONS.commitRemoteWrites, keyed, asRoot));
+
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+        vi.spyOn(shard as unknown as { recordAudit: () => void }, "recordAudit").mockImplementation(() => {
+            throw new Error("audit insert failed");
+        });
+
+        const probe = await shard.fetch(rpc(ADMIN_FUNCTIONS.commitRemoteWrites, { ...keyed, tables: [], writes: [] }, asRoot));
+
+        await expect(probe.json()).resolves.toMatchObject({ result: { replayed: true, result: "n1" } });
+        expect(error).toHaveBeenCalledWith(expect.stringContaining("remoteDevWriteReplayed audit write failed"), expect.any(Error));
+
+        error.mockRestore();
+    });
+
     it("sweeps replay keys past the retention window when it stores one", async () => {
         expect.assertions(1);
 

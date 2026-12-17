@@ -12498,9 +12498,15 @@ abstract class ShardDO {
             return adminResponse({ cursor });
         }
 
-        this.recordAudit(args, "remoteDevWriteReplayed", {
-            detail: { cursor, mutationId: replay.mutationId, token: this.adminCallTokens.get(args) ?? "root" },
-        });
+        // Best-effort, as on a replayed set: a mirror told "failed" treats the probe as a miss and answers its re-run.
+        try {
+            this.recordAudit(args, "remoteDevWriteReplayed", {
+                detail: { cursor, mutationId: replay.mutationId, token: this.adminCallTokens.get(args) ?? "root" },
+            });
+        } catch (error: unknown) {
+            // eslint-disable-next-line no-console -- server-side diagnostic: the stored result still answers the probe
+            console.error(`[@lunora/do] remoteDevWriteReplayed audit write failed at changelog seq ${String(cursor)}; the probe still answers:`, error);
+        }
 
         return adminResponse({ cursor, replayed: true, result: decodeWire(JSON.parse(previous.resultJson)) });
     }
