@@ -16,6 +16,7 @@ import { validateWranglerProject } from "../src/cloudflare/wrangler-project";
 import type { InferredBindings } from "../src/infer-bindings";
 import { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings } from "../src/infer-bindings";
 import { mintableSecretKeysFor, secretsForPackages, SHARD_RELAY_HOST_PLACEHOLDER } from "../src/package-secrets-registry";
+import { parseModule } from "../src/replica-export-graph";
 
 const SCHEMA_WITH_GLOBAL = `import { defineSchema, defineTable, v } from "@lunora/server";
 
@@ -114,6 +115,21 @@ describe("inferLunoraBindings", () => {
             parses.mockRestore();
             releaseBindingScan();
         }
+    });
+
+    it("releases the parse of every module the scan followed", () => {
+        expect.assertions(2);
+
+        write("src/mailer.ts", "export const mailer = 1;\n");
+
+        const file = join(root, "src/mailer.ts");
+        const parsed = parseModule(file);
+
+        expect(parseModule(file)).toBe(parsed);
+
+        releaseBindingScan();
+
+        expect(parseModule(file)).not.toBe(parsed);
     });
 
     describe("inferExportedClasses", () => {

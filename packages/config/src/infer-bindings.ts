@@ -72,6 +72,7 @@ import {
     isUnfollowedSource,
     loadsUnnamedModule,
     parseModule,
+    releaseParsedModules,
     resolveBarrel,
     runtimeSpecifiersOf,
     withModuleResolutionCache,
@@ -624,13 +625,14 @@ const scanProjectOf = (projectRoot: string): Project => {
 };
 
 /**
- * Drop the parse {@link lastScan} keeps. That parse is worth keeping only for a host that
+ * Drop the parse {@link lastScan} keeps, and those of the modules its imports led to. That parse is worth keeping only for a host that
  * scans again (a Vite or Rspack dev server, on every codegen pass); a command that scans once
  * calls this, because on a large backend the parse is gigabytes that would otherwise stay in
  * the same process as its codegen run and push both past the default V8 heap.
  */
 const releaseBindingScan = (): void => {
     lastScan = undefined;
+    releaseParsedModules();
 };
 
 /** Parse `code` into `project` as `file`, unless the file is already there with exactly this text. */

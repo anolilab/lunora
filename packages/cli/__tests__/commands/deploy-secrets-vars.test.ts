@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -522,6 +523,36 @@ describe("secrets gate and the app's own declarations", () => {
             expect(said).toContain("not set on the target: LUNORA_ADMIN_TOKEN");
             expect(acted).toStrictEqual([]);
             expect(existsSync(join(root, ".dev.vars"))).toBe(false);
+        });
+
+        it("fails from a terminal where a deploy would refuse to generate the secret", async () => {
+            expect.assertions(3);
+
+            writeFileSync(join(root, ".dev.vars"), "", "utf8");
+            // eslint-disable-next-line sonarjs/no-os-command-from-path -- `git` must resolve from PATH; fixed args, no shell.
+            execFileSync("git", ["init", "--quiet"], { cwd: root });
+            // eslint-disable-next-line sonarjs/no-os-command-from-path -- `git` must resolve from PATH; fixed args, no shell.
+            execFileSync("git", ["add", ".dev.vars"], { cwd: root });
+
+            const { acted, outcome } = await dryGate(true);
+
+            expect(outcome.error).toContain("git rm --cached .dev.vars");
+            expect(acted).toStrictEqual([]);
+            expect(existsSync(join(root, ".gitignore"))).toBe(false);
+        });
+
+        it("does not claim every secret is set when the app's code could not be read", async () => {
+            expect.assertions(3);
+
+            mkdirSync(join(root, "lunora"), { recursive: true });
+            // A link whose target is gone is listed as a source file and fails to read.
+            symlinkSync(join(root, "gone.ts"), join(root, "lunora", "broken.ts"));
+
+            const { outcome, said } = await dryGate(false, { secretLister: () => Promise.resolve({ names: core, ok: true }) });
+
+            expect(outcome).toStrictEqual({});
+            expect(said).toContain("were not checked, its code could not be read");
+            expect(said).not.toContain("every required secret is set");
         });
 
         it("says when every required secret is set", async () => {

@@ -41,6 +41,11 @@ const parseModule = (modulePath: string): ts.SourceFile => {
     return source;
 };
 
+/** Drop every parse {@link parseModule} keeps. */
+const releaseParsedModules = (): void => {
+    parsedModules.clear();
+};
+
 /**
  * A file's identifiers by name, from one walk per file: each namespace check reads the names it asks for. The walk is over
  * TypeScript's own nodes with `forEachChild`, not ts-morph's `getDescendantsOfKind(Identifier)`: that one goes through
@@ -849,6 +854,7 @@ export {
     isUnfollowedSource,
     loadsUnnamedModule,
     parseModule,
+    releaseParsedModules,
     resolveBarrel,
     runtimeSpecifiersOf,
     withModuleResolutionCache,

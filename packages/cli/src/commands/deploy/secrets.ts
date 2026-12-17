@@ -34,6 +34,7 @@ import {
     refuseUnsafeSecretFile,
     removeUnconfirmedMint,
     UNCONFIRMED_MINT_MARKER,
+    unsafeSecretFileReason,
 } from "../../util/dev-variables-file";
 import type { Logger } from "../../util/logger";
 import shellWord from "../../util/shell-word";
@@ -99,19 +100,21 @@ interface RequiredSecretOptions {
     target?: string;
 }
 
-/** The packages whose secrets the project's code implies. A failed scan yields none (the gate's fallback), or throws when `strict`. */
-const packageSecretSources = async (cwd: string, options: RequiredSecretOptions): Promise<ReadonlyArray<string>> => {
+/** The packages whose secrets the project's code implies. A failed scan yields none (the gate's fallback) and says why, or throws when `strict`. */
+const packageSecretSources = async (cwd: string, options: RequiredSecretOptions): Promise<{ packages: ReadonlyArray<string>; scanError?: string }> => {
     const { cache, environment, strict, target } = options;
 
     try {
-        return secretSourcesFromBindings(await inferLunoraBindings({ cache, environment, projectRoot: cwd, schemaDir: resolveSchemaDirectory(cwd), target }));
+        const bindings = await inferLunoraBindings({ cache, environment, projectRoot: cwd, schemaDir: resolveSchemaDirectory(cwd), target });
+
+        return { packages: secretSourcesFromBindings(bindings) };
     } catch (error) {
         if (strict === true) {
             throw error;
         }
 
         // Scan failure → fall back to the core secrets + whatever is declared locally.
-        return [];
+        return { packages: [], scanError: error instanceof Error ? error.message : String(error) };
     }
 };
 
@@ -124,9 +127,17 @@ const packageSecretSources = async (cwd: string, options: RequiredSecretOptions)
 const resolveRequiredSecretKeys = async (
     cwd: string,
     options: RequiredSecretOptions = {},
-): Promise<{ fromApp: string[]; fromLocal: string[]; fromPackages: string[]; mintableKeys: ReadonlySet<string>; suppliedByVars: ReadonlySet<string> }> => {
+): Promise<{
+    fromApp: string[];
+    fromLocal: string[];
+    fromPackages: string[];
+    mintableKeys: ReadonlySet<string>;
+    /** Why the packages' secrets are missing from the result. */
+    scanError?: string;
+    suppliedByVars: ReadonlySet<string>;
+}> => {
     const { environment } = options;
-    const packages = await packageSecretSources(cwd, options);
+    const { packages, scanError } = await packageSecretSources(cwd, options);
     // The names the packages mint are credentials whatever they are called: a renamed signing key (`AUTH_MATERIAL`) is not a plain value.
     const declared = readAppSecretDeclarations({ credentials: mintableSecretKeysFor(packages), environment, projectRoot: cwd });
     // A development-only key (the dev payment provider's) lives in `.dev.vars`; a deployed worker never reads it. An optional key is
@@ -166,6 +177,7 @@ const resolveRequiredSecretKeys = async (
         fromLocal: [...fromLocal].filter((key) => !fromPackages.includes(key) && !fromApp.includes(key)),
         fromPackages,
         mintableKeys: new Set([...mintableSecretKeysFor(packages), ...declared.generate]),
+        scanError,
         suppliedByVars: declared.vars,
     };
 };
@@ -505,8 +517,10 @@ const failedPushOutcome = (logger: Logger, uncertain: ReadonlyArray<string>, min
 /**
  * Why minted values for `mintable` could not be recorded locally, or `undefined` when they can. Cloudflare secrets are
  * write-only, so a value pushed without a local copy is lost: the refusal must come before anything is asked or pushed.
+ * A dry run leaves `.gitignore` as it is, so it does not see a refusal that only updating that file would bring up.
  */
-const unrecordableMintError = (cwd: string, environment: string | undefined, mintable: ReadonlyArray<string>, logger: Logger): string | undefined => {
+const unrecordableMintError = (cwd: string, options: DeployCommandOptions, mintable: ReadonlyArray<string>): string | undefined => {
+    const { dryRun, env: environment, logger } = options;
     const environmentFlag = environment === undefined ? "" : ` --env ${environment}`;
     const targetFile = devVariablesFileFor(environment);
 
@@ -517,7 +531,7 @@ const unrecordableMintError = (cwd: string, environment: string | undefined, min
         );
     }
 
-    const refusal = refuseUnsafeSecretFile(cwd, targetFile, logger);
+    const refusal = dryRun === true ? unsafeSecretFileReason(cwd, targetFile) : refuseUnsafeSecretFile(cwd, targetFile, logger);
 
     return refusal === undefined
         ? undefined
@@ -619,6 +633,15 @@ const listTargetSecrets = async (cwd: string, options: DeployCommandOptions, dri
     }
 };
 
+/** Says how far a dry run's check got. After a failed scan `missing` lacks the packages' secrets, so an empty list proves nothing. */
+const reportDryRunCheck = (logger: Logger, missing: ReadonlyArray<string>, scanError: string | undefined): void => {
+    if (scanError !== undefined) {
+        logger.warn(`dry run: the secrets of the packages the app uses were not checked, its code could not be read: ${scanError}`);
+    } else if (missing.length === 0) {
+        logger.info("dry run: every required secret is set on the target");
+    }
+};
+
 /**
  * Before a deploy, detect required secrets that are NOT yet set on the target
  * worker and resolve them. INTERACTIVE: offer to generate + push them when all
@@ -663,7 +686,7 @@ const offerMissingSecrets = async (cwd: string, options: DeployCommandOptions, i
     }
 
     const remoteNames = new Set(remote.names);
-    const { fromApp, fromLocal, fromPackages, mintableKeys, suppliedByVars } = await resolveRequiredSecretKeys(cwd, {
+    const { fromApp, fromLocal, fromPackages, mintableKeys, scanError, suppliedByVars } = await resolveRequiredSecretKeys(cwd, {
         cache: options.discoveryCache,
         environment: options.env,
         target: driver.id,
@@ -672,11 +695,11 @@ const offerMissingSecrets = async (cwd: string, options: DeployCommandOptions, i
     const isMissing = (key: string): boolean => !remoteNames.has(key) && !suppliedByVars.has(key);
     const names = [...fromPackages, ...fromApp, ...fromLocal].filter((key) => isMissing(key));
 
-    if (names.length === 0) {
-        if (dryRun) {
-            logger.info("dry run: every required secret is set on the target");
-        }
+    if (dryRun) {
+        reportDryRunCheck(logger, names, scanError);
+    }
 
+    if (names.length === 0) {
         return {};
     }
 
@@ -693,18 +716,18 @@ const offerMissingSecrets = async (cwd: string, options: DeployCommandOptions, i
         return missingOnTargetAbort(missing, options, interactive);
     }
 
+    const unrecordable = unrecordableMintError(cwd, options, mintable);
+
+    if (unrecordable !== undefined) {
+        return { error: unrecordable };
+    }
+
     if (dryRun) {
         logger.warn(
             `dry run: required secret(s) not set on the target: ${mintable.join(", ")}. A deploy from a terminal offers to generate them; one in CI stops.`,
         );
 
         return {};
-    }
-
-    const unrecordable = unrecordableMintError(cwd, options.env, mintable, logger);
-
-    if (unrecordable !== undefined) {
-        return { error: unrecordable };
     }
 
     const confirm = options.secretConfirm ?? createTuiConfirm();

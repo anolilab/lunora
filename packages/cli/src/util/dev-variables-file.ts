@@ -135,12 +135,10 @@ const isDevVariablesFileTracked = (cwd: string, file: string): boolean =>
     spawnSync("git", ["ls-files", "--error-unmatch", "--", `:(icase)${file}`], { cwd, stdio: "ignore" }).status === 0;
 
 /**
- * Why `file` must not receive a secret, or `undefined` once it is safe and git-ignored. Checked before
- * anything is written, minted or pushed: a file that links to another `.dev.vars` file writes that
- * environment's values, a tracked one stays committable whatever `.gitignore` says, and one
- * `.gitignore` cannot cover is one `git add -A` from the repository.
+ * Why `file` must not receive a secret as it stands, without changing anything: a file that links to another
+ * `.dev.vars` file writes that environment's values, and a tracked one stays committable whatever `.gitignore` says.
  */
-const refuseUnsafeSecretFile = (cwd: string, file: string, logger: Logger): string | undefined => {
+const unsafeSecretFileReason = (cwd: string, file: string): string | undefined => {
     const linked = linkedDevVariablesFile(cwd, file);
     // A named file linked to the bare `.dev.vars` is refused wherever it is read or written; the bare
     // file is the source others link to, so it is refused only when it is itself the link.
@@ -150,8 +148,21 @@ const refuseUnsafeSecretFile = (cwd: string, file: string, logger: Logger): stri
         return `${file} is a link to ${linked}, so a secret written to it would land in ${linked}. Give ${file} its own contents`;
     }
 
-    if (isDevVariablesFileTracked(cwd, file)) {
-        return `${file} is tracked by git, so a secret written to it could be committed. Run \`git rm --cached ${file}\``;
+    return isDevVariablesFileTracked(cwd, file)
+        ? `${file} is tracked by git, so a secret written to it could be committed. Run \`git rm --cached ${file}\``
+        : undefined;
+};
+
+/**
+ * Why `file` must not receive a secret, or `undefined` once it is safe and git-ignored. Checked before
+ * anything is written, minted or pushed: beyond {@link unsafeSecretFileReason}, a file `.gitignore`
+ * cannot cover is one `git add -A` from the repository.
+ */
+const refuseUnsafeSecretFile = (cwd: string, file: string, logger: Logger): string | undefined => {
+    const reason = unsafeSecretFileReason(cwd, file);
+
+    if (reason !== undefined) {
+        return reason;
     }
 
     const failure = addDevVariablesIgnorePatterns(cwd, logger);
@@ -196,4 +207,5 @@ export {
     removeUnconfirmedMint,
     UNCONFIRMED_MINT_MARKER,
     unconfirmedMintKeys,
+    unsafeSecretFileReason,
 };
