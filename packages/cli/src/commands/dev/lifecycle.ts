@@ -289,7 +289,6 @@ interface BackgroundCommandOptions {
     pollIntervalMs?: number;
     /** Injection seam for tests — defaults to the real HTTP readiness probe. */
     probe?: ReadinessProbe;
-
     /** Injection seam for tests — defaults to `resolveReadyTimeoutMs` (LUNORA_DEV_READY_TIMEOUT_MS, else two minutes). */
     readyTimeoutMs?: number;
 

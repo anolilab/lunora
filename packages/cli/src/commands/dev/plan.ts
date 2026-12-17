@@ -352,9 +352,9 @@ const resolveInspectorPort = (options: DevCommandOptions, cwd: string): number |
 /**
  * The `--remote-data` half of the framework-worker sidecar, which owns the shards there: a temp copy of
  * `wrangler.dev.jsonc` carrying the session vars and the environment's D1 / KV / R2 bindings from `wrangler.jsonc`, with
- * remote bindings on (the same rule as the wrangler flavor), and
- * the mirror persisted apart from `.wrangler/state`. Throws when no copy can be written, since the sidecar would
- * otherwise serve local rows under a session that names a deployed environment.
+ * remote bindings on (the same rule as the wrangler flavor), and the mirror persisted apart from `.wrangler/state`.
+ * Throws when no copy can be written, since the sidecar would otherwise serve local rows under a session that names a
+ * deployed environment.
  */
 const planSidecarRemoteData = (
     options: DevCommandOptions,
