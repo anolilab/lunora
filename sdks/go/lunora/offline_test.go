@@ -674,7 +674,7 @@ func TestOfflineQueueIdentityGate(t *testing.T) {
 			current = IdentityOf(text)
 		}
 
-		if got := ReplayIdentityVerdict(stamped, current, "") == ReplayMatch; got != replays {
+		if got := ReplayIdentityVerdict(stamped, current) == ReplayMatch; got != replays {
 			t.Fatalf("%s: ReplayIdentityVerdict matches = %v, want %v", name, got, replays)
 		}
 	}

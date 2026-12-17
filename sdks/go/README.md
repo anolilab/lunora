@@ -39,6 +39,9 @@ retries and socket library:
 
 ```go
 client := lunora.NewClient("https://my-app.example.com", myPoster)
+// A token names the identity it belongs to, so set the identity first (see
+// Offline writes below). SetAuthToken refuses a token while no identity is set.
+client.SetIdentity(&userID)
 client.SetAuthToken("…")
 // The WebSocket session credential (connect.token) is separate from the RPC bearer above.
 client.SetSessionToken("…")
@@ -332,29 +335,31 @@ never re-queues a write that already committed.
 
 `client.SetIdentity` records an opaque, **non-secret** stamp — a user id, not a bearer
 token. It is persisted with every queued write and re-checked before that write
-replays, so a restart cannot push one user's queued writes as another. Left
-nil, a write is stamped `{"tokenDigest": …}` with a digest of the auth token
-instead (`lunora.TokenDigest`, the reference client's, never the token itself),
-and signed out only when there is no token either — so a write queued under one
-token is never sent with another. Under a different token it is rejected
-`OFFLINE_IDENTITY_CHANGED`; with no token at all it is held, unsettled and still
-persisted, until one is set. A flush sends each write with the token its
-identity was checked against, so a token set mid-flush applies from the next
-flush, never to the rest of the current one. Setting an identity is what lets a
-token refresh keep the queue. A record persisted by an earlier build with a
-signed-out (`null`) stamp is rejected the same way once a token is held, since
-it then says nothing about whose write it was. The identity may be any string:
-a token stamp is its own variant (`Identity.TokenDigest`), so no identity,
-however it is spelled, can match a token's writes, nor a token stamp an
-identity's. `lunora.ReplayIdentityVerdict` is the gate: `ReplayMatch` sends,
-`ReplayUnknown` holds, `ReplayMismatch` rejects.
+replays, so a restart cannot push one user's queued writes as another.
 
-Changing the identity FROM a set value to a different one (or to nil) evicts the
-previous session: every subscription drops its resume cursor and epoch (query
-callbacks see the value re-folded over no server base), and every shape view is
-emptied, its callback receiving `[]`. A first sign-in and a same-value set evict
-nothing. With no identity set, `SetAuthToken` with a different token (or `""`)
-evicts the same way, since the token's digest is then the identity. Neither
+A bearer token names the identity it belongs to, so the identity comes first.
+`SetAuthToken` returns an error, and leaves the token unset, while no identity is
+set. `SetIdentity(nil)` returns an error, and leaves the identity unset, while a
+token is set: clear the token with `SetAuthToken("")` first. A write queued under
+one identity is never sent as another. Under a different identity it is rejected
+`OFFLINE_IDENTITY_CHANGED`; with nobody signed in it is held, unsettled and still
+persisted, until someone is. A flush sends each write with the token its identity
+was checked against, so a token set mid-flush applies from the next flush, never
+to the rest of the current one. A token refresh under the same identity keeps the
+queue.
+
+A stamp this build does not know, such as an earlier build's `{"tokenDigest": …}`,
+names no identity: it is rejected while someone is signed in, held while nobody
+is, and written back as it was. A record persisted with a signed-out (`null`)
+stamp is rejected the same way once someone is signed in, since it says nothing
+about whose write it was. `lunora.ReplayIdentityVerdict` is the gate:
+`ReplayMatch` sends, `ReplayUnknown` holds, `ReplayMismatch` rejects.
+
+Changing the identity FROM a set value to a different one (or to nil, once the
+token is cleared) evicts the previous session: every subscription drops its resume
+cursor and epoch (query callbacks see the value re-folded over no server base),
+and every shape view is emptied, its callback receiving `[]`. A first sign-in, a
+same-value set and a token refresh under one identity evict nothing. Neither
 setter flushes: after either, call `FlushOfflineQueue` as on a reconnect.
 
 `OfflineQueue` is deliberately not internally locked: the client that owns it

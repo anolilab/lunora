@@ -67,7 +67,8 @@ func TestConnectFrameFirstAndCarriesSessionToken(t *testing.T) {
 
 	client := NewClient("https://app.example", nil)
 	client.SetClientID("client-test")
-	client.SetAuthToken(bearer)
+	mustSet(t, client.SetIdentity(stringPtr("user-a")))
+	mustSet(t, client.SetAuthToken(bearer))
 
 	// Registered before any socket is attached, so it goes out on the resend.
 	client.Subscribe("messages:list", map[string]any{"channel": "general"}, func(any) {}, nil, "")
@@ -125,7 +126,8 @@ func TestWSURLCarriesOnlyTheAdminTicket(t *testing.T) {
 	covers("ws_url_carries_only_the_admin_ticket")
 
 	client := NewClient("https://app.example", nil)
-	client.SetAuthToken("rpc-bearer")
+	mustSet(t, client.SetIdentity(stringPtr("user-a")))
+	mustSet(t, client.SetAuthToken("rpc-bearer"))
 	client.SetSessionToken("session-token")
 
 	parsed, err := url.Parse(client.WSURL("tenant_a", "ticket-abc"))
