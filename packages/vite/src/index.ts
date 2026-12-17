@@ -204,8 +204,6 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     let sessionWorker: Parameters<typeof devStatePlugin>[1];
     // The root the Cloudflare plugin's `config` hook resolved its worker config against; a later plugin can still move it.
     let cloudflareRoot: string | undefined;
-    // `devVariablesPlugin` is `enforce: "pre"` + `apply: "serve"`: it offers to
-    // scaffold `.dev.vars` before `@cloudflare/vite-plugin` boots the worker.
     // A host with its own dev server (celld): `vite dev` runs the Worker on
     // it when it can — the Cloudflare plugin then builds only — and falls back
     // to workerd, saying why, when it can't (a Vite virtual `main`). Only with
@@ -214,6 +212,8 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     const celld = celldDevSupport(resolved.projectRoot, resolved.target);
     const onCelld = (): boolean => ownDevServer && celld().runs;
 
+    // `devVariablesPlugin` is `enforce: "pre"` + `apply: "serve"`: it offers to
+    // scaffold `.dev.vars` before `@cloudflare/vite-plugin` boots the worker.
     // The framework-detect plugin runs early (its `config` hook) so the
     // detection result is available to later hooks; it's a no-op beyond a dev
     // log for the standalone (class-C) flow.

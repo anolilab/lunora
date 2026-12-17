@@ -439,6 +439,9 @@ const collectMissingEntryWarning = (location: WorkerEntryLocation): string[] => 
     ];
 };
 
+/** What celld boots a dev worker with besides the config: `.dev.vars`, read last, and neither `.env` nor the shell. */
+const CELLD_DEV_PROCESS_ENV: Readonly<Record<string, string>> = { CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false" };
+
 /**
  * The env the dev worker boots with, read the way wrangler reads it. Advisory: a
  * malformed `CLOUDFLARE_*` flag makes wrangler refuse to start with its own
@@ -446,9 +449,6 @@ const collectMissingEntryWarning = (location: WorkerEntryLocation): string[] => 
  * second one. A local file that cannot be read (a directory, no permission) is
  * reported, because treating it as absent would name the wrong cause.
  */
-/** What celld boots a dev worker with besides the config: `.dev.vars`, read last, and neither `.env` nor the shell. */
-const CELLD_DEV_PROCESS_ENV: Readonly<Record<string, string>> = { CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false" };
-
 const readLocalEnv = (
     wrangler: WranglerConfig,
     configPath: string,
