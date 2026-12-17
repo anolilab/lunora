@@ -184,11 +184,13 @@ describe("index", () => {
         });
 
         it("rejects wranglerConfigPath unless the project brings its own Cloudflare plugin", () => {
-            expect.assertions(2);
+            expect.assertions(3);
 
             expect(() => lunora({ overlay: false, projectRoot: workdir, validateWrangler: false, wranglerConfigPath: "wrangler.custom.jsonc" })).toThrow(
                 "pass `cloudflare: { configPath }`",
             );
+            // An empty path names no config.
+            expect(() => lunora({ overlay: false, projectRoot: workdir, validateWrangler: false, wranglerConfigPath: "" })).not.toThrow();
             expect(() =>
                 lunora({ cloudflare: false, overlay: false, projectRoot: workdir, validateWrangler: false, wranglerConfigPath: "wrangler.custom.jsonc" }),
             ).not.toThrow();

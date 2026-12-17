@@ -4,7 +4,7 @@
  * export.
  */
 import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import type { DiscoveryCache } from "../discovery-cache";
 import type { LocalWorkerEnv } from "../local-worker-env";
@@ -471,12 +471,21 @@ const readLocalEnv = (
     }
 };
 
-/** An own `env.<name>` block that is an object: an inherited key (`constructor`), a `null` entry or a `null` map is not one. */
+/**
+ * Whether `env` has its own `<name>` key; an inherited one (`constructor`) or a `null` map has none. A `null` or string block
+ * counts, so the merge reports it instead of the top level being validated in its place.
+ */
 const declaresEnvironment = (wrangler: WranglerConfig, name: string): boolean => {
     const { env } = wrangler as { env?: unknown };
-    const block: unknown = typeof env === "object" && env !== null && Object.hasOwn(env, name) ? (env as Record<string, unknown>)[name] : undefined;
 
-    return typeof block === "object" && block !== null;
+    return typeof env === "object" && env !== null && Object.hasOwn(env, name);
+};
+
+/** Whether `wranglerPath` is the project's own config, which a `configPath` can name too. */
+const isProjectConfig = (wranglerPath: string, projectRoot: string): boolean => {
+    const projectWranglerPath = findWranglerFile(projectRoot);
+
+    return projectWranglerPath !== undefined && resolve(wranglerPath) === resolve(projectWranglerPath);
 };
 
 /** A `configPath` naming a directory or an unreadable file throws from the read; that is reported, not thrown. */
@@ -579,7 +588,9 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     // that does not parse), and the export check then reports nothing.
     // A named config (Vite's `configPath`) runs its own `main`: the composed `src/worker.ts` that `lunora deploy`
     // passes wrangler overrides only the project's own config, and a conventional source file may be another worker's.
-    const entryLocation = locateWorkerEntry(resolvedWrangler.main, options.projectRoot, wranglerPath, { projectConfig: options.configPath === undefined });
+    const entryLocation = locateWorkerEntry(resolvedWrangler.main, options.projectRoot, wranglerPath, {
+        projectConfig: isProjectConfig(wranglerPath, options.projectRoot),
+    });
     const workerEntry = readWorkerEntry(entryLocation, options.projectRoot, schemaDirectory);
 
     report.errors.push(...collectContainerImageErrors(resolvedWrangler.containers ?? [], configDirectory, wranglerPath));

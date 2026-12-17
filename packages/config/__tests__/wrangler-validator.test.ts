@@ -1088,6 +1088,35 @@ describe("wrangler-validator", () => {
                 expect(validateWranglerProject({ configPath: custom, projectRoot: workdir }).report.errors).toStrictEqual([]);
             });
 
+            it("checks the project's own entry when configPath names the default config", () => {
+                expect.assertions(2);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                mkdirSync(join(workdir, "src"), { recursive: true });
+                writeFileSync(join(workdir, "src", "worker.ts"), "export default { fetch() {} };\n", "utf8");
+                writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
+
+                const { errors } = validateWranglerProject({ configPath: join(workdir, "wrangler.jsonc"), projectRoot: workdir }).report;
+
+                expect(errors.join("\n")).toContain("ShardDO");
+                expect(errors).toStrictEqual(validateWranglerProject({ projectRoot: workdir }).report.errors);
+            });
+
+            it.each([
+                ["null", null],
+                ["a string", "staging"],
+            ])("reports a selected environment whose block is %s instead of validating the top level", (_label, staging) => {
+                expect.assertions(1);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                writeMainEntry();
+                writeFileSync(join(workdir, "wrangler.jsonc"), JSON.stringify({ ...JSON.parse(VALID_WRANGLER), env: { staging } }), "utf8");
+
+                expect(validateWranglerProject({ localEnvironment: "staging", projectRoot: workdir }).problems).toStrictEqual([
+                    "env.staging in wrangler.jsonc must be an object",
+                ]);
+            });
+
             it("reports a configPath naming a directory instead of throwing", () => {
                 expect.assertions(2);
 
