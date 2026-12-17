@@ -73,14 +73,11 @@ final class OptimisticOfflineTest {
         flushNeverLosesDrainedWrites();
         offlineFlushClassifiesSingleAndBatchAlike();
         offlineFlushBatchSplitsOnEnvelopelessPayloadTooLarge();
-        offlineUnsetIdentityStampsTokenDigest();
-        verdictsForPlainTokenAndLegacyStamps();
-        aWriteQueuedUnderATokenIsHeldOnceTheTokenIsCleared();
-        anIdentitySpelledLikeADigestNeverMatchesATokenStamp();
-        aTokenStampSurvivesPersistence();
+        offlineTokenWithoutIdentityIsRefused();
+        unrecognisedStampMatchesNoIdentity();
         aTokenSwappedMidFlushDoesNotCarryTheRestOfIt();
         legacyStampsUnderAHeldToken();
-        aNewTokenWithoutAnIdentityEvictsThePreviousSession();
+        aChangeOfIdentityOrSignedInStateEvictsThePreviousSession();
     }
 
     /**
@@ -1875,7 +1872,7 @@ final class OptimisticOfflineTest {
                             : Identity.of(spec.get("current").toString());
 
             check(
-                    (Offline.replayIdentityVerdict(stamped, current, null)
+                    (Offline.replayIdentityVerdict(stamped, current)
                                     == Offline.ReplayVerdict.MATCH)
                             == Boolean.TRUE.equals(spec.get("replays")),
                     "identity gate: " + spec.get("name"));
@@ -2587,7 +2584,7 @@ final class OptimisticOfflineTest {
         }
     }
 
-    // --- Token-digest identity: with no identity set, the token's digest is who a write belongs
+    // --- Identity: a token is named by its identity, and never stands in for one
     // to. Every write goes through `submit`, the path that stamps it, and every flush is the app's.
 
     /** Sets the bearer token; the one place these cases touch it. */
@@ -2617,194 +2614,62 @@ final class OptimisticOfflineTest {
         return client.submit(new SubmitOptions("messages:send", new LinkedHashMap<>()));
     }
 
-    /** The fixture's digest of {@code token}. */
-    private static String fixtureDigest(String token) throws IOException {
-        for (Object raw : list(scenario("offlineQueue", "tokenIdentity").get("digests"))) {
-            if (token.equals(map(raw).get("token"))) {
-                return (String) map(raw).get("digest");
-            }
+    /** A token set with no identity is refused, and an identity is not cleared under a token. */
+    private static void offlineTokenWithoutIdentityIsRefused() throws IOException {
+        covers("offline_token_without_identity_is_refused");
+        Map<String, Object> fixture = scenario("offlineQueue", "tokenWithoutSubject");
+        String refused = (String) fixture.get("refusedToken");
+        Map<String, Object> switchCase = map(fixture.get("accountSwitch"));
+
+        Client client = new Client("https://app.example", null);
+        boolean refusedUnnamed = false;
+        try {
+            client.authToken(refused);
+        } catch (IllegalStateException expected) {
+            refusedUnnamed = true;
         }
+        check(refusedUnnamed, "a token without an identity is refused");
+        check(client.authToken() == null, "the refused token is not set");
 
-        throw new AssertionError("no fixture digest for " + token);
-    }
-
-    /**
-     * With no identity set, a write queued under one token is never sent with another: an account
-     * switch followed by the app's flush rejects it rather than sending user A's write with user
-     * B's bearer, and the same token replays it.
-     */
-    private static void offlineUnsetIdentityStampsTokenDigest() throws IOException {
-        covers("offline_unset_identity_stamps_token_digest");
-
-        Map<String, Object> tokenIdentity = scenario("offlineQueue", "tokenIdentity");
-
-        for (Object raw : list(tokenIdentity.get("digests"))) {
-            String token = (String) map(raw).get("token");
-
-            check(
-                    Offline.tokenDigest(token).equals(map(raw).get("digest")),
-                    "digest of a " + token.length() + "-unit token");
+        client.identity((String) switchCase.get("queuedUnder"));
+        client.authToken(refused);
+        boolean clearedUnderToken = false;
+        try {
+            client.identity(null);
+        } catch (IllegalStateException expected) {
+            clearedUnderToken = true;
         }
+        check(clearedUnderToken, "the identity cannot be cleared under a token");
 
-        // Java strings are UTF-16, so a lone surrogate is a real token here. These cannot live in
-        // the shared fixture: serde_json and Swift's JSONSerialization refuse to parse them. The
-        // values are the reference algorithm's, over code units.
-        check(Offline.tokenDigest("\uD800").equals("1:190qvz:4zol"), "a lone high surrogate");
-        check(Offline.tokenDigest("a\uDC00b").equals("3:2wutaq:38auaw"), "a lone low surrogate");
-        Map<String, Object> accountSwitch = map(tokenIdentity.get("accountSwitch"));
-        String queuedUnder = (String) accountSwitch.get("queuedUnder");
-        String flushedUnder = (String) accountSwitch.get("flushedUnder");
-        String code = (String) scenario("offlineQueue", "identityGate").get("code");
-
-        List<String> authorizations = new ArrayList<>();
-        List<MutationSettled> settled = new ArrayList<>();
-        Client switched = tokenClient(null, queuedUnder, authorizations);
-
-        switched.onMutationSettled(settled::add);
-        queueOne(switched);
-        token(switched, flushedUnder);
-
-        FlushReport report = switched.flushOfflineQueue(null);
-
-        check(authorizations.isEmpty(), "user A's write must not travel with user B's bearer");
-        check(
-                report.rejected.size() == 1,
-                "the switched write is rejected, got " + report.rejected);
-        check(settled.size() == 1 && code.equals(settledCode(settled.get(0))), "with " + code);
-        check(switched.pendingMutationCount() == 0, "and nothing is left queued");
-
-        List<String> same = new ArrayList<>();
-        Client kept = tokenClient(null, queuedUnder, same);
-
-        queueOne(kept);
-
-        FlushReport replayed = kept.flushOfflineQueue(null);
-
-        check(same.equals(List.of("Bearer " + queuedUnder)), "the same token replays, got " + same);
-        check(replayed.committed.size() == 1, "and commits");
-    }
-
-    /** The three verdicts, over every kind of stamp, as the reference judges them. */
-    private static void verdictsForPlainTokenAndLegacyStamps() {
-        Identity tokenA = Identity.tokenStamp("token-a");
-        Identity digestSpelled = Identity.of(Offline.tokenDigest("token-a"));
-        Object[][] cases = {
-            {Identity.of("user-a"), Identity.of("user-a"), null, Offline.ReplayVerdict.MATCH},
-            {Identity.of("user-a"), Identity.of("user-b"), null, Offline.ReplayVerdict.MISMATCH},
-            {Identity.of("user-a"), Identity.signedOut(), null, Offline.ReplayVerdict.UNKNOWN},
-            {Identity.signedOut(), Identity.signedOut(), null, Offline.ReplayVerdict.MATCH},
-            {Identity.signedOut(), Identity.of("user-a"), null, Offline.ReplayVerdict.MISMATCH},
-            {
-                Identity.signedOut(),
-                Identity.tokenStamp("token-b"),
-                "token-b",
-                Offline.ReplayVerdict.MISMATCH
-            },
-            {Identity.absent(), Identity.of("user-a"), null, Offline.ReplayVerdict.MATCH},
-            {tokenA, Identity.tokenStamp("token-a"), "token-a", Offline.ReplayVerdict.MATCH},
-            {tokenA, Identity.of("user-a"), "token-a", Offline.ReplayVerdict.MATCH},
-            {tokenA, Identity.tokenStamp("token-b"), "token-b", Offline.ReplayVerdict.MISMATCH},
-            {tokenA, Identity.signedOut(), null, Offline.ReplayVerdict.UNKNOWN},
-            {tokenA, digestSpelled, null, Offline.ReplayVerdict.MISMATCH},
-            {digestSpelled, tokenA, "token-a", Offline.ReplayVerdict.MISMATCH},
-        };
-
-        for (Object[] spec : cases) {
-            check(
-                    Offline.replayIdentityVerdict(
-                                    (Identity) spec[0], (Identity) spec[1], (String) spec[2])
-                            == spec[3],
-                    "verdict for " + spec[0] + " under " + spec[1]);
-        }
-
-        QueuedMutation stamped =
-                new QueuedMutation("messages:send", new LinkedHashMap<>(), null, "m1");
-
-        stamped.identity = tokenA;
-
-        QueuedMutation restored =
-                QueuedMutation.fromRecord(map(Json.parse(Json.write(stamped.record(null)))));
-
-        check(restored.identity.equals(tokenA), "a token stamp survives the record round trip");
-    }
-
-    /** Nobody signed in: whose write it is cannot be told, so it is held, neither sent nor lost. */
-    private static void aWriteQueuedUnderATokenIsHeldOnceTheTokenIsCleared() {
-        List<String> authorizations = new ArrayList<>();
-        List<MutationSettled> settled = new ArrayList<>();
-        MemoryStore store = new MemoryStore();
-        Client client = tokenClient(null, "token-a", authorizations);
-
-        client.offlineQueue(new OfflineQueue().queueBeforeFirstConnect(true).persistence(store));
-        client.onMutationSettled(settled::add);
-        queueOne(client);
-        token(client, null);
-
-        FlushReport report = client.flushOfflineQueue(null);
-
-        check(authorizations.isEmpty(), "held: nothing is sent, got " + authorizations);
-        check(settled.isEmpty() && report.rejected.isEmpty(), "held: nothing settles");
-        check(client.pendingMutationCount() == 1, "held: the write stays queued");
-        check(store.removed.isEmpty(), "held: the durable record survives");
-
-        token(client, "token-a");
-        client.flushOfflineQueue(null);
-
-        check(authorizations.equals(List.of("Bearer token-a")), "the token back replays it");
-    }
-
-    /**
-     * A token write is stamped as a token stamp and an identity as itself, so neither can be taken
-     * for the other however the identity is spelled.
-     */
-    private static void anIdentitySpelledLikeADigestNeverMatchesATokenStamp() throws IOException {
-        String digest = fixtureDigest("token-a");
         List<String> forward = new ArrayList<>();
-        Client tokenFirst = tokenClient(null, "token-a", forward);
+        Client switched = tokenClient((String) switchCase.get("queuedUnder"), (String) switchCase.get("queuedToken"), forward);
+        queueOne(switched);
+        switched.identity((String) switchCase.get("flushedUnder"));
+        token(switched, (String) switchCase.get("flushedToken"));
+        switched.flushOfflineQueue(null);
+        check(forward.isEmpty(), "the previous user's write is never sent with the next user's bearer");
 
-        queueOne(tokenFirst);
-        token(tokenFirst, null);
-        tokenFirst.identity(digest);
-        tokenFirst.flushOfflineQueue(null);
-        check(forward.isEmpty(), "a digest-spelled identity does not own a token's write");
-
-        List<String> backward = new ArrayList<>();
-        Client identityFirst = tokenClient(digest, null, backward);
-
-        queueOne(identityFirst);
-        identityFirst.identity(null);
-        token(identityFirst, "token-a");
-        identityFirst.flushOfflineQueue(null);
-        check(backward.isEmpty(), "a token does not own a digest-spelled identity's write");
+        List<String> replayed = new ArrayList<>();
+        Client same = tokenClient((String) switchCase.get("queuedUnder"), (String) switchCase.get("queuedToken"), replayed);
+        queueOne(same);
+        same.flushOfflineQueue(null);
+        check(replayed.equals(List.of("Bearer " + switchCase.get("queuedToken"))), "replayed under its own user");
     }
 
-    /** The typed stamp survives the persistence round trip, and still gates the replay. */
-    private static void aTokenStampSurvivesPersistence() throws IOException {
-        MemoryStore store = new MemoryStore();
-        Client client = tokenClient(null, "token-a", new ArrayList<>());
-
-        client.offlineQueue(new OfflineQueue().queueBeforeFirstConnect(true).persistence(store));
-        queueOne(client);
+    /** A stamp this build does not know matches no identity, and is written back as it was. */
+    private static void unrecognisedStampMatchesNoIdentity() {
+        Map<String, Object> stamp = Map.of("tokenDigest", "7:lbbjyc:1ujs3qs");
+        Identity unknown = Identity.unrecognised(stamp);
 
         check(
-                Map.of("tokenDigest", fixtureDigest("token-a"))
-                        .equals(store.records.get(0).get("identity")),
-                "the record is stamped with the token's digest, got "
-                        + store.records.get(0).get("identity"));
-
-        for (String bearer : List.of("token-a", "token-b")) {
-            List<String> authorizations = new ArrayList<>();
-            Client restored = tokenClient(null, bearer, authorizations);
-
-            restored.offlineQueue(new OfflineQueue().persistence(new MemoryStore(store.records)));
-            restored.hydrateOfflineQueue();
-            restored.flushOfflineQueue(null);
-
-            check(
-                    authorizations.equals(
-                            bearer.equals("token-a") ? List.of("Bearer token-a") : List.of()),
-                    "restored under " + bearer + ", got " + authorizations);
-        }
+                Offline.replayIdentityVerdict(unknown, Identity.of("user-1")) == Offline.ReplayVerdict.MISMATCH,
+                "someone else is signed in");
+        check(
+                Offline.replayIdentityVerdict(unknown, Identity.signedOut()) == Offline.ReplayVerdict.UNKNOWN,
+                "nobody is signed in: held");
+        check(
+                Offline.replayIdentityVerdict(Identity.of("user-1"), Identity.of("user-1")) == Offline.ReplayVerdict.MATCH,
+                "the same identity replays");
     }
 
     /**
@@ -2819,12 +2684,14 @@ final class OptimisticOfflineTest {
                         "https://app.example",
                         (url, headers, body) -> {
                             seen.add(headers.get("authorization") + " x" + batchCalls(body).size());
+                            holder[0].identity("user-1");
                             token(holder[0], "token-b");
 
                             return new Response(200, echoBatchSlots(body, "null", 1L));
                         });
 
         holder[0] = client;
+        client.identity("user-1");
         token(client, "token-a");
         client.offlineQueue(
                 new OfflineQueue()
@@ -2860,6 +2727,7 @@ final class OptimisticOfflineTest {
                         });
 
         holder[0] = splitting;
+        splitting.identity("user-1");
         token(splitting, "token-a");
         splitting.offlineQueue(new OfflineQueue().queueBeforeFirstConnect(true));
         queueOne(splitting);
@@ -2878,7 +2746,7 @@ final class OptimisticOfflineTest {
      */
     private static void legacyStampsUnderAHeldToken() {
         List<String> authorizations = new ArrayList<>();
-        Client client = tokenClient(null, "token-b", authorizations);
+        Client client = tokenClient("user-1", "token-b", authorizations);
         QueuedMutation signedOut =
                 new QueuedMutation("messages:send", new LinkedHashMap<>(), null, "m1");
         QueuedMutation unstamped =
@@ -2899,30 +2767,31 @@ final class OptimisticOfflineTest {
     }
 
     /**
-     * With no identity the token's digest is the identity, so a token change retires the previous
-     * session as an identity change does. Only a change FROM a token evicts.
+     * A session is evicted when its identity changes or it is signed out. A refresh for the same
+     * identity keeps it, and a first sign-in evicts nothing.
      */
     @SuppressWarnings("unchecked")
-    private static void aNewTokenWithoutAnIdentityEvictsThePreviousSession() throws IOException {
+    private static void aChangeOfIdentityOrSignedInStateEvictsThePreviousSession() throws IOException {
         Map<String, Object> document = fixture("ws-frames.json");
         Map<String, Object> testCase = (Map<String, Object>) document.get("identityChange");
         Map<String, Object> shape = (Map<String, Object>) document.get("shape");
+        // {identity before, token before, identity after, token after, evicts}
         Object[][] transitions = {
-            {"token-a", "token-b", null, true},
-            {"token-a", null, null, true},
-            {"token-a", "token-a", null, false},
-            {null, "token-a", null, false},
-            {"token-a", "token-b", "user-a", false},
+            {"user-a", "token-a", "user-b", "token-b", true},
+            {"user-a", "token-a", "user-a", "token-b", false},
+            {"user-a", "token-a", null, null, true},
+            {null, null, "user-a", "token-a", false},
+            {"user-a", "token-a", "user-a", "token-a", false},
         };
 
         for (Object[] transition : transitions) {
-            String label = transition[0] + " -> " + transition[1] + " as " + transition[2];
+            String label = transition[0] + " -> " + transition[2] + " (token " + transition[3] + ")";
             Client client = new Client("https://app.example", null);
             List<Map<String, Object>> sent = new ArrayList<>();
             List<List<Object>> delivered = new ArrayList<>();
 
-            client.identity((String) transition[2]);
-            token(client, (String) transition[0]);
+            client.identity((String) transition[0]);
+            token(client, (String) transition[1]);
             client.attachSocket(sent::add, null);
             client.subscribe("messages:list", new LinkedHashMap<>(), value -> {}, null, null);
             client.handleFrame(Json.write(testCase.get("queryFrame")));
@@ -2933,11 +2802,17 @@ final class OptimisticOfflineTest {
             }
 
             delivered.clear();
-            token(client, (String) transition[1]);
+            if (transition[3] == null) {
+                token(client, null);
+                client.identity((String) transition[2]);
+            } else {
+                client.identity((String) transition[2]);
+                token(client, (String) transition[3]);
+            }
             sent.clear();
             client.resendSubscriptions();
 
-            boolean evicts = (Boolean) transition[3];
+            boolean evicts = (Boolean) transition[4];
             Map<String, Object> query = null;
             Map<String, Object> shapeFrame = null;
 

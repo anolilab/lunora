@@ -387,7 +387,7 @@ public final class Submit {
 
         for (QueuedMutation item : drained) {
             Offline.ReplayVerdict verdict =
-                    Offline.replayIdentityVerdict(item.identity, current, token);
+                    Offline.replayIdentityVerdict(item.identity, current);
 
             if (verdict == Offline.ReplayVerdict.MATCH) {
                 sendable.add(item);

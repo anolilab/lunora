@@ -456,11 +456,9 @@ public final class Client {
     /**
      * An opaque, stable, NON-SECRET stamp for whoever is signed in — a user id, not a bearer token.
      * It is persisted alongside every queued write and re-checked before that write replays, so a
-     * restart cannot push one user's queued writes as another. Left null, a write is stamped with a
-     * digest of {@link #authToken()} instead ({@link Offline.Identity#tokenStamp}; signed out with
-     * no token either), so a new token is a new identity: a token refresh rejects the writes queued
-     * under the old one and evicts its session. Set this to keep them across a refresh. Any string
-     * is accepted: a token stamp is typed, so no identity string can equal it.
+     * restart cannot push one user's queued writes as another. It is set before {@link
+     * #authToken(String)}: a token without an identity is refused, and an identity is not cleared
+     * while a token is set. Any string is accepted.
      *
      * <p>Behind a setter because changing it is not just a store: see {@link #identity(String)}.
      */
@@ -486,6 +484,11 @@ public final class Client {
         List<Delivery> deliveries = new ArrayList<>();
 
         synchronized (lock) {
+            if (next == null && authToken != null) {
+                throw new IllegalStateException(
+                        "the identity cannot be cleared while a token is set: call authToken(null) first");
+            }
+
             String previous = identity;
 
             identity = next;
@@ -527,46 +530,33 @@ public final class Client {
     }
 
     /**
-     * Sets the bearer token. With {@link #identity()} unset the token's digest IS the identity, so
-     * a different token (or clearing it) evicts the previous session exactly as changing a set
-     * identity does. With an identity set the digest is not consulted, and a token refresh is not a
-     * change of user.
+     * Sets the bearer token. A token names the user it belongs to, so it is refused unless {@link
+     * #identity()} is set first ({@link IllegalStateException}; the token is not set). {@code null}
+     * clears it.
      *
      * <p>This client never flushes on its own, so nothing is replayed here: call {@link
      * #flushOfflineQueue} after setting a fresh token, as after a reconnect. On an account switch
      * set the new identity first.
      */
     public void authToken(String next) {
-        List<Delivery> deliveries = new ArrayList<>();
-
         synchronized (lock) {
-            Offline.Identity previous = identityFingerprint();
+            if (next != null && identity == null) {
+                throw new IllegalStateException(
+                        "a token needs its identity: call identity(...) before authToken(...)");
+            }
 
             authToken = next;
-
-            if (!previous.isSignedOut() && !previous.equals(identityFingerprint())) {
-                evictSession(deliveries);
-            }
-        }
-
-        for (Delivery delivery : deliveries) {
-            delivery.onRows().accept(delivery.rows());
         }
     }
 
     /**
-     * Who a write queued now belongs to: the identity when set, else a token stamp of the bearer,
-     * else signed out — the reference's {@code identityFingerprint}. Read under {@link #lock}.
+     * Who a write queued now belongs to: the identity when set, else signed out — the reference's
+     * {@code identityFingerprint}. A token is never the identity. Read under {@link #lock}.
      */
     Offline.Identity identityFingerprint() {
         String subject = identity;
-        String token = authToken;
 
-        if (subject != null) {
-            return Offline.Identity.of(subject);
-        }
-
-        return token == null ? Offline.Identity.signedOut() : Offline.Identity.tokenStamp(token);
+        return subject == null ? Offline.Identity.signedOut() : Offline.Identity.of(subject);
     }
 
     /** Call with {@link #lock} held. */
