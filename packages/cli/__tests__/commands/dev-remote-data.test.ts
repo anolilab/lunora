@@ -415,7 +415,7 @@ describe("lunora dev --remote-data", () => {
 
             vi.stubEnv("CLOUDFLARE_ENV", "production");
 
-            const cleanup = vi.fn();
+            const cleanup = vi.fn<() => void>();
 
             expect(() =>
                 planDevCommand({
