@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { resolveTraceAnchor } from "@lunora/observability";
 import type { CdcChange, ExportRow, RemoteWriteOwnerView, ServerDefaultContextLike } from "@lunora/shard-engine";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
@@ -361,8 +363,57 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
     let commits: number;
     /** The next commit lands deployed-side, and its reply is lost on the way back. */
     let loseNextCommitReply: boolean;
+    /** While set, a replica frame is answered only once it settles; `pullHeld` hears that one is waiting. */
+    let pullHold: Promise<void> | undefined;
+    let pullHeld: (() => void) | undefined;
+    /** Called as each commit reaches the deployed shard. */
+    let onCommit: (() => void) | undefined;
 
-    const state = (database: ReturnType<typeof createSqliteExec>, name: string, gated = false): ShardDOState => {
+    /**
+     * The workerd input gate as `runSerialized` sees it: a call from inside the gated callback runs in place, any
+     * other call waits for the holder. `onWait` hears every call that has to wait.
+     */
+    const workerdGate = (onWait: () => void) => {
+        const inside = new AsyncLocalStorage<true>();
+        let tail: Promise<unknown> = Promise.resolve();
+        let held = false;
+
+        const blockConcurrencyWhile = async <R>(closure: () => Promise<R>): Promise<R> => {
+            if (inside.getStore() === true) {
+                return closure();
+            }
+
+            if (held) {
+                onWait();
+            }
+
+            const previous = tail;
+            const run = (async (): Promise<R> => {
+                await previous;
+                held = true;
+
+                try {
+                    return await inside.run(true, closure);
+                } finally {
+                    held = false;
+                }
+            })();
+
+            tail = run.catch(() => undefined);
+
+            return run;
+        };
+
+        // `idle` settles once every call made so far has left the gate; `outside` runs work the way an alarm does, in
+        // a context of its own rather than the caller's.
+        return { blockConcurrencyWhile, held: () => held, idle: async () => tail, outside: <R>(work: () => R): R => inside.exit(work) };
+    };
+
+    const state = (
+        database: ReturnType<typeof createSqliteExec>,
+        name: string,
+        gated: boolean | ShardDOState["blockConcurrencyWhile"] = false,
+    ): ShardDOState => {
         // `transaction` rolls back on throw, as the platform's does: the capture's rollback is what is under test.
         const transaction = async <R>(closure: () => Promise<R>): Promise<R> => {
             database.raw("SAVEPOINT tx");
@@ -393,7 +444,7 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
 
         return {
             acceptWebSocket() {},
-            ...(gated ? { blockConcurrencyWhile } : {}),
+            ...(gated === false ? {} : { blockConcurrencyWhile: gated === true ? blockConcurrencyWhile : gated }),
             getWebSockets: () => [],
             id: { name },
             storage: {
@@ -415,6 +466,7 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
 
         if (frame.type === "remote_write") {
             commits += 1;
+            onCommit?.();
 
             const raced = concurrent.shift();
 
@@ -430,6 +482,12 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         const response = await deployed.fetch(request);
         const body = await response.json<{ result: unknown }>();
 
+        // Held after the deployed shard answered, so the page is the one the pull would have got when it was sent.
+        if (frame.type !== "remote_write" && pullHold !== undefined) {
+            pullHeld?.();
+            await pullHold;
+        }
+
         if (frame.type === "remote_write" && loseNextCommitReply) {
             loseNextCommitReply = false;
 
@@ -439,7 +497,7 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         return response.ok ? Response.json(body.result) : Response.json(body, { status: response.status });
     });
 
-    const mirror = (writes = true, env: Record<string, string> = {}, gated = false): MirrorShard =>
+    const mirror = (writes = true, env: Record<string, string> = {}, gated: boolean | ShardDOState["blockConcurrencyWhile"] = false): MirrorShard =>
         new MirrorShard(state(mirrorDatabase, "tenant-7", gated), {
             [REMOTE_DATA_ENVIRONMENT_VAR]: "staging",
             [REMOTE_DATA_KEY_VAR]: SESSION_KEY,
@@ -455,6 +513,9 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         concurrent = [];
         commits = 0;
         loseNextCommitReply = false;
+        pullHold = undefined;
+        pullHeld = undefined;
+        onCommit = undefined;
         proxy.mockClear();
         vi.stubGlobal("fetch", proxy);
         deployed = new DeployedShard(state(deployedDatabase, "tenant-7"), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
@@ -874,6 +935,73 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
 
         expect(responses.map((response) => response.status)).toStrictEqual([200, 200]);
         expect(shard.handlerRuns).toBeGreaterThanOrEqual(2);
+    });
+
+    it("lets a catch-up a keyed mutation's pull joined finish, and holds no gate across the commit", async () => {
+        expect.assertions(4);
+
+        let queuedBehindHolder = (): void => undefined;
+        const queued = new Promise<"queued">((resolve) => {
+            queuedBehindHolder = () => {
+                resolve("queued");
+            };
+        });
+        const gate = workerdGate(() => {
+            queuedBehindHolder();
+        });
+        const shard = mirror(true, {}, gate.blockConcurrencyWhile);
+        const { replica } = (shard as unknown as { remoteData: { replica: { ensureFresh: (minSeq?: number) => Promise<string> } } }).remoteData;
+
+        // The constructor's own gated probe goes first, so every wait after it is one this test set up.
+        await gate.idle();
+        await replica.ensureFresh();
+        // A deployed write the mutation does not touch, so the alarm's catch-up has a page to apply.
+        deployed.changes.push(message(2, "b", "other"));
+
+        let releasePull: () => void = () => undefined;
+        let catchUp: Promise<string> = Promise.resolve("not started");
+        const gateHeldAtCommit: boolean[] = [];
+
+        onCommit = () => {
+            gateHeldAtCommit.push(gate.held());
+            // The follow alarm fires while the commit is on its way. It runs in its own context, outside any gate, and
+            // its pull is held until the mutation's pull of its commit has joined it.
+            pullHold = new Promise<void>((resolve) => {
+                releasePull = resolve;
+            });
+            catchUp = gate.outside(async () => replica.ensureFresh(2));
+        };
+
+        const ensureFresh = replica.ensureFresh.bind(replica);
+        const joined = new Promise<void>((resolve) => {
+            replica.ensureFresh = async (minSeq) => {
+                const readiness = ensureFresh(minSeq);
+
+                // Seq 3 is the mutation's commit.
+                if (minSeq === 3) {
+                    pullHold = undefined;
+                    releasePull();
+                    resolve();
+                }
+
+                return readiness;
+            };
+        });
+
+        const response = shard.fetch(rpc("messages:send", {}, { "x-lunora-mutation-id": "m-1" }));
+
+        await joined;
+
+        // The catch-up applies its page through the writer gate. Queued behind a mutation that is waiting for this very
+        // catch-up, neither ever finishes, and workerd resets the object after 30 seconds.
+        await expect(Promise.race([catchUp, queued])).resolves.toBe("fresh");
+
+        const answered = await response;
+
+        expect(answered.status).toBe(200);
+        expect(deployed.replayed).toHaveLength(1);
+        // The round trip to the deployed shard runs outside the gate, so a slow one cannot hold it.
+        expect(gateHeldAtCommit).toStrictEqual([false]);
     });
 
     it("refuses an action's direct write even while a mutation's capture is open", async () => {

@@ -9089,7 +9089,7 @@ abstract class ShardDO {
 
             if (dedupMutationId === undefined) {
                 dispatchOutcome = { kind: "ran", result: await runHandler() };
-            } else if (this.isMutationFunction(payload.functionPath)) {
+            } else if (this.isMutationFunction(payload.functionPath) && this.remoteData === undefined) {
                 dispatchOutcome = await this.shardHost.runSerialized(async () => {
                     this.restoreRequestScope(requestScope);
 
@@ -9136,9 +9136,16 @@ abstract class ShardDO {
                 dispatchOutcome = gated;
             } else {
                 // The UNGATED path: an action carrying an
-                // `x-lunora-mutation-id`. The cache read, the claim and the
-                // handler start are synchronous with no `await` between them, so
-                // they are atomic against every sibling dispatch.
+                // `x-lunora-mutation-id`, or a mutation on a `--remote-data` mirror.
+                // The cache read, the claim and the handler start are synchronous
+                // with no `await` between them, so they are atomic against every
+                // sibling dispatch.
+                //
+                // A mirror's mutation must not hold the gate: it waits on the
+                // mirror's catch-up, which applies its pages under that gate, and on
+                // the round trip to the deployed shard. Its dedup is the deployed
+                // shard's (the set carries the key), and its local run takes the
+                // gate on its own, through `runInTransaction`.
                 const cached = this.readIdempotentResult(dedupMutationId);
 
                 if (cached === undefined) {
