@@ -2661,6 +2661,7 @@ type RemoteWrite = {
     table: string;
 } | {
     docs: Record<string, unknown>[];
+    limit?: number;
     op: "insertManyUnsafe";
     table: string;
 } | {

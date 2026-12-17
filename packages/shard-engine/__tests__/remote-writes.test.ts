@@ -109,6 +109,14 @@ describe("parseRemoteWriteSet", () => {
         expect(parseRemoteWriteSet({ ...valid, identity: { extra: 1, userId: "u1" } })).toStrictEqual({ ...valid, identity: { userId: "u1" } });
     });
 
+    it("keeps the cap a bulk insert raised", () => {
+        expect.assertions(1);
+
+        const writes = [{ docs: [{ _id: "u1" }], limit: 5000, op: "insertManyUnsafe", table: "posts" }];
+
+        expect(parseRemoteWriteSet({ ...valid, writes }).writes).toStrictEqual(writes);
+    });
+
     it.each([
         [{ ...valid, baseSeq: -1 }, /baseSeq/u],
         [{ ...valid, writes: [] }, /non-empty/u],
@@ -146,6 +154,7 @@ describe("replayRemoteWrites", () => {
             { id: uuid, op: "patch", patch: { title: "c" }, table: "posts" },
             { hard: true, id: "k57abc", op: "delete", table: "posts" },
             { limit: 2, op: "patchWhere", patch: { done: true }, table: "todos", where: { done: false } },
+            { docs: [{ _id: "u1" }], limit: 5000, op: "insertManyUnsafe", table: "posts" },
         ]);
 
         expect(calls).toStrictEqual([
@@ -154,6 +163,8 @@ describe("replayRemoteWrites", () => {
             ["patch", "posts", uuid, { title: "c" }],
             ["delete", "posts", "k57abc", { hard: true }],
             ["patchWhere", "todos", { patch: { done: true }, where: { done: false } }, { limit: 2 }],
+            // The cap the local call raised: without it a batch over the default limit fails deployed-side.
+            ["insertManyUnsafe", "posts", [{ _id: "u1" }], { allowExplicitId: true, limit: 5000 }],
         ]);
     });
 
@@ -258,7 +269,7 @@ describe("recordRemoteWrites", () => {
         await expect(database.insert("posts", { title: "a" })).resolves.toBe("minted-1");
 
         await database.insertMany?.("posts", [{ n: 1 }, { n: 2 }, { n: 3 }]);
-        await database.insertManyUnsafe?.("posts", [{ n: 4 }]);
+        await database.insertManyUnsafe?.("posts", [{ n: 4 }], { limit: 5000 });
         await database.patchIf?.("posts", "hit", { patch: { n: 5 }, when: {} } as never);
         await database.patchIf?.("posts", "miss", { patch: { n: 6 }, when: {} } as never);
         await database.patchMany?.("posts", [{ id: "a", patch: { n: 7 } }]);
@@ -270,7 +281,7 @@ describe("recordRemoteWrites", () => {
             // The duplicate `insertMany` skipped (its null id) is not replayed.
             { doc: { n: 1 }, id: "m1", op: "insert", table: "posts" },
             { doc: { n: 3 }, id: "m3", op: "insert", table: "posts" },
-            { docs: [{ _id: "u0", n: 4 }], op: "insertManyUnsafe", table: "posts" },
+            { docs: [{ _id: "u0", n: 4 }], limit: 5000, op: "insertManyUnsafe", table: "posts" },
             { id: "hit", op: "patch", patch: { n: 5 }, table: "posts" },
             { id: "a", op: "patch", patch: { n: 7 }, table: "posts" },
             { id: "b", op: "delete", table: "posts" },

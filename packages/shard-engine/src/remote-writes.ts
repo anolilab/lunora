@@ -28,7 +28,7 @@ import type { WhereInput } from "./where-types";
 type RemoteWrite =
     | { doc: Record<string, unknown>; id: string; op: "insert"; table: string }
     | { doc: Record<string, unknown>; id: string; op: "replace"; table: string }
-    | { docs: Record<string, unknown>[]; op: "insertManyUnsafe"; table: string }
+    | { docs: Record<string, unknown>[]; limit?: number; op: "insertManyUnsafe"; table: string }
     | { hard?: boolean; id: string; op: "delete"; skipOnDelete?: boolean; table: string }
     | { hard?: boolean; op: "deleteAll"; table: string }
     | { id: string; op: "patch"; patch: Record<string, unknown>; table: string }
@@ -173,7 +173,12 @@ const parseRemoteWrite = (raw: unknown): RemoteWrite => {
                 throw new LunoraError("BAD_REQUEST", "remote write: `docs` must be an array");
             }
 
-            return { docs: write["docs"].map((document) => requireRecord(document, "docs[]")), op: "insertManyUnsafe", table };
+            return {
+                docs: write["docs"].map((document) => requireRecord(document, "docs[]")),
+                op: "insertManyUnsafe",
+                table,
+                ...optionalLimit(write["limit"]),
+            };
         }
         case "patch": {
             return { id: requireString(write["id"], "id"), op: "patch", patch: requireRecord(write["patch"], "patch"), table };
@@ -283,7 +288,8 @@ const REPLAYERS: Replayers = {
             throw unsupported("insertManyUnsafe");
         }
 
-        return writer.insertManyUnsafe(write.table, write.docs, { allowExplicitId: true });
+        // The cap the local call raised, so a batch above the default one the mirror accepted replays too.
+        return writer.insertManyUnsafe(write.table, write.docs, { allowExplicitId: true, ...(write.limit === undefined ? {} : { limit: write.limit }) });
     },
     patch: async (writer, write) => writer.patch(write.table, write.id, write.patch),
     patchWhere: async (writer, write) => {
@@ -442,6 +448,7 @@ const RECORDERS: Readonly<Record<string, Recorder>> = {
             }),
             op: "insertManyUnsafe",
             table,
+            ...optionalLimitOf(args[2]),
         },
     ],
     patch: (table, args, _result, dropped) =>
