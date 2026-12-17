@@ -20,6 +20,8 @@
  */
 import { LunoraError } from "@lunora/errors";
 
+import type { SqlExec } from "./ctx-db";
+import { COMMIT_SEQ_TABLE, readCommitSeq } from "./ctx-db-commit-seq";
 import { RLS_UNWRAP_SYMBOL } from "./rls-guard";
 import type { DatabaseWriterLike } from "./schema-types";
 import type { WhereInput } from "./where-types";
@@ -359,7 +361,7 @@ interface RemoteWriteHooks {
     refuse: (reason: string) => Error;
 
     /**
-     * A count of the rows the mirror's SQL has changed so far (SQLite's `total_changes()`), so a single-row write that
+     * A count of the rows the mirror's SQL has changed so far ({@link applicationRowChanges}), so a single-row write that
      * throws can tell an error raised before it wrote from one raised after (an `after` trigger, a companion sync).
      */
     rowChanges: () => number;
@@ -629,6 +631,22 @@ const triggerInsertedIdIn = (capture: RemoteWriteCaptureLike, result: unknown): 
     const id = find([result, capture.writes]);
 
     return id === undefined ? undefined : { id, table: unshipped.get(id) as string };
+};
+
+/**
+ * SQLite's `total_changes()` less the `__commit_seq` allocations, for {@link RemoteWriteHooks.rowChanges}. A
+ * `.commitOrdered()` insert bumps the counter (one change, no row stored) before its INSERT can raise a unique
+ * conflict, so counting it would refuse a handler that catches the conflict. Each bump adds one to both terms.
+ */
+const applicationRowChanges = (sql: SqlExec): number => {
+    const row = sql
+        .exec<{ counter: unknown; n: unknown }>(
+            "SELECT total_changes() AS n, EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?) AS counter",
+            COMMIT_SEQ_TABLE,
+        )
+        .one();
+
+    return Number(row.n) - (Number(row.counter) === 1 ? readCommitSeq(sql) : 0);
 };
 
 /**
@@ -918,6 +936,7 @@ const refuseRemoteSideEffects = (ctx: Record<string, unknown>, surfaces: Readonl
 
 export type { RefusedCalls, RemoteWrite, RemoteWriteCaptureLike, RemoteWriteConflict, RemoteWriteHooks, RemoteWriteOwnerView, RemoteWriteSet };
 export {
+    applicationRowChanges,
     parseRemoteWriteSet,
     recordRemoteWrites,
     refuseRemoteSideEffects,

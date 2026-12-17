@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
 import type { RemoteWrite, RemoteWriteOwnerView } from "../src/remote-writes";
 import {
+    applicationRowChanges,
     parseRemoteWriteSet,
     recordRemoteWrites,
     refuseRemoteSideEffects,
@@ -273,6 +274,38 @@ describe("a mirror's insert replayed through a deployed writer", () => {
         await expect(database.insert("customers", { _id: "c1", name: "bob" }, { allowExplicitId: true })).rejects.toThrow(/unique/u);
 
         expect(held.refused).toBeUndefined();
+
+        harness.close();
+    });
+
+    it("lets a handler catch a unique conflict on a .commitOrdered() table, whose counter bump stores no row", async () => {
+        expect.assertions(3);
+
+        const harness = createSqliteExec();
+        const ordered = { tables: { events: { commitOrderedMode: true, indexes: [], shape: { name: v.string() } } } } as unknown as SchemaLike;
+
+        runShardMigrations(harness.sql, ordered);
+        // An earlier mutation's row, so the capture's first write conflicts with it.
+        await createShardContextDatabase({ inTransaction: () => true, schema: ordered, sql: harness.sql }).insert(
+            "events",
+            { _id: "e1", name: "first" },
+            { allowExplicitId: true },
+        );
+
+        const held = { dropped: [], writes: [] as RemoteWrite[] } as { dropped: never[]; refused?: Error; writes: RemoteWrite[] };
+        const database = recordRemoteWrites(createShardContextDatabase({ inTransaction: () => true, schema: ordered, sql: harness.sql }), {
+            ...capture([]),
+            capture: () => held,
+            rowChanges: () => applicationRowChanges(harness.sql),
+        });
+
+        // The first write of the mutation allocates the commit sequence, then its INSERT conflicts.
+        await expect(database.insert("events", { _id: "e1", name: "again" }, { allowExplicitId: true })).rejects.toThrow(/unique/u);
+
+        await database.patch("events", "e1", { name: "fallback" });
+
+        expect(held.refused).toBeUndefined();
+        expect(held.writes).toStrictEqual([{ id: "e1", op: "patch", patch: { name: "fallback" }, table: "events" }]);
 
         harness.close();
     });

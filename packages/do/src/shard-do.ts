@@ -150,6 +150,7 @@ import {
     adminTokenExists,
     advanceClientWatermark,
     appendAuditEntry,
+    applicationRowChanges,
     armRestore,
     awaitWsDrain,
     buildPokeFrames,
@@ -12327,7 +12328,7 @@ abstract class ShardDO {
             globalTables: this.globalTables(),
             memoryTables: this.memoryTables(),
             refuse: (reason) => this.remoteDataRefusedError(link, reason),
-            rowChanges: () => Number((this.sql as SqlExec).exec("SELECT total_changes() AS n").one()["n"]),
+            rowChanges: () => applicationRowChanges(this.sql as SqlExec),
         });
     }
 

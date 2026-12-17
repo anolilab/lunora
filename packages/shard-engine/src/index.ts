@@ -409,6 +409,7 @@ export type {
     RemoteWriteSet,
 } from "./remote-writes";
 export {
+    applicationRowChanges,
     parseRemoteWriteSet,
     recordRemoteWrites,
     refuseRemoteSideEffects,
