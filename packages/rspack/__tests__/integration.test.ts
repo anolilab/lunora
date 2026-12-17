@@ -718,10 +718,11 @@ describe("rspack watch (real compiler)", () => {
             expect.assertions(1);
 
             const root = fixture();
+            const withStaging = (block: string): string => `{ "env": { "staging": ${block} },${WRANGLER.trimStart().slice(1)}`;
 
             // With both files and no `--config`, wrangler runs `wrangler.json`, whose block is fine.
-            writeFileSync(join(root, "wrangler.jsonc"), WRANGLER.replace("{", '{ "env": { "staging": null },'), "utf8");
-            writeFileSync(join(root, "wrangler.json"), WRANGLER.replace("{", '{ "env": { "staging": {} },'), "utf8");
+            writeFileSync(join(root, "wrangler.jsonc"), withStaging("null"), "utf8");
+            writeFileSync(join(root, "wrangler.json"), withStaging("{}"), "utf8");
 
             const { builds } = await watchRun(root, () => {}, { expectedBuilds: 1, settleMs: 500, wranglerArgs: ["--env", "staging"] });
 

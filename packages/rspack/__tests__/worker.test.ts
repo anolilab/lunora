@@ -1,11 +1,11 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { printWorkerLine, resolveWorkerPort, startWorker } from "../src/worker";
+import { printWorkerLine, resolveDevWorkerTarget, resolveWorkerPort, startWorker } from "../src/worker";
 import { createFixture } from "./fixture";
 
 /** The refusal a port already held by another process must produce. */
@@ -84,6 +84,24 @@ const freePort = async (): Promise<number> => {
 
     return port;
 };
+
+describe(resolveDevWorkerTarget, () => {
+    it("takes the project's own config for celld, and the one wrangler finds for cloudflare", () => {
+        expect.assertions(2);
+
+        const parent = mkdtempSync(join(tmpdir(), "lunora-rspack-target-"));
+        const project = join(parent, "app");
+
+        roots.push(parent);
+        mkdirSync(project);
+        writeFileSync(join(parent, "wrangler.json"), "{}", "utf8");
+        writeFileSync(join(project, "wrangler.jsonc"), "{}", "utf8");
+
+        // wrangler looks for `wrangler.json` up the tree before it looks for any `wrangler.jsonc`.
+        expect(resolveDevWorkerTarget(project, "cloudflare", ["--env", "staging"])).toStrictEqual({ env: "staging", path: join(parent, "wrangler.json") });
+        expect(resolveDevWorkerTarget(project, "celld", ["--env", "staging"])).toStrictEqual({ path: join(project, "wrangler.jsonc") });
+    });
+});
 
 describe(resolveWorkerPort, () => {
     afterEach(() => {
