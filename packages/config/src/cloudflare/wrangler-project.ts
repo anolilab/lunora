@@ -4,8 +4,9 @@
  * export.
  */
 import { existsSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 
+import canonicalPath from "../canonical-path";
 import type { DiscoveryCache } from "../discovery-cache";
 import type { LocalWorkerEnv } from "../local-worker-env";
 import { activeWranglerEnvironment, resolveLocalWorkerEnv } from "../local-worker-env";
@@ -492,7 +493,7 @@ const declaresEnvironment = (wrangler: WranglerConfig, name: string, runs: boole
 const isProjectConfig = (wranglerPath: string, projectRoot: string): boolean => {
     const projectWranglerPath = findWranglerFile(projectRoot);
 
-    return projectWranglerPath !== undefined && resolve(wranglerPath) === resolve(projectWranglerPath);
+    return projectWranglerPath !== undefined && canonicalPath(wranglerPath) === canonicalPath(projectWranglerPath);
 };
 
 /** A `configPath` naming a directory or an unreadable file throws from the read; that is reported, not thrown. */
@@ -546,7 +547,7 @@ const validateWranglerProject = (options: WranglerProjectValidationOptions): Wra
     const devEnvironment =
         options.includeLocalEnv === true ? (options.localEnvironment ?? options.environment ?? activeWranglerEnvironment()) : options.localEnvironment;
     // A dev worker can run another config than the one checked here (`localConfigPath`).
-    const runs = options.localConfigPath === undefined || resolve(options.localConfigPath) === resolve(wranglerPath);
+    const runs = options.localConfigPath === undefined || canonicalPath(options.localConfigPath) === canonicalPath(wranglerPath);
     const environment =
         options.environment ?? (devEnvironment !== undefined && declaresEnvironment(wrangler, devEnvironment, runs) ? devEnvironment : undefined);
 

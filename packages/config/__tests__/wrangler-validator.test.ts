@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1142,6 +1142,22 @@ describe("wrangler-validator", () => {
                 expect(
                     validateWranglerProject({ includeLocalEnv: true, localConfigPath, localEnvironment: "staging", projectRoot: workdir }).problems,
                 ).toStrictEqual([]);
+            });
+
+            it("reports a malformed environment block when the dev worker runs the config through a symlink", () => {
+                expect.assertions(1);
+
+                writeSchema(SCHEMA_WITH_GLOBAL);
+                writeMainEntry();
+                writeFileSync(join(workdir, "wrangler.jsonc"), JSON.stringify({ ...JSON.parse(VALID_WRANGLER), env: { staging: null } }), "utf8");
+
+                const localConfigPath = join(workdir, "linked.jsonc");
+
+                symlinkSync(join(workdir, "wrangler.jsonc"), localConfigPath);
+
+                expect(
+                    validateWranglerProject({ includeLocalEnv: true, localConfigPath, localEnvironment: "staging", projectRoot: workdir }).problems,
+                ).toStrictEqual(["env.staging in wrangler.jsonc must be an object"]);
             });
 
             it("reports a configPath naming a directory instead of throwing", () => {
