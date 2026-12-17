@@ -8131,6 +8131,10 @@ class LunoraClient {
             this.pendingSubscriptionRetries.delete(state.id);
 
             if (!this.closed && this.shapeSubscriptions.get(state.id) === state) {
+                // The refusal counted as an answer; the retry is a new subscribe, pending until the server answers it.
+                // eslint-disable-next-line no-param-reassign -- the flag is the shared shape subscription's own state
+                state.answered = false;
+                this.emitSyncStatus();
                 this.sendShapeSubscribeIfOpen(state);
             }
         }, retryAfterMs);

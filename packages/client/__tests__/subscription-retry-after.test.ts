@@ -388,7 +388,7 @@ describe("lunoraClient — retry hint on a refused shape", () => {
         const id = wireFrames(socket).find((frame: { type: string }) => frame.type === "shape_subscribe").id as string;
         const shapeSubscribes = () => wireFrames(socket).filter((frame: { id?: string; type: string }) => frame.type === "shape_subscribe" && frame.id === id);
 
-        return { id, shapeSubscribes, socket, unsubscribe };
+        return { client, id, shapeSubscribes, socket, unsubscribe };
     };
 
     it("re-sends the shape subscribe once at the hint", () => {
@@ -405,6 +405,20 @@ describe("lunoraClient — retry hint on a refused shape", () => {
         vi.advanceTimersByTime(1);
 
         expect(shapeSubscribes()).toHaveLength(2);
+    });
+
+    it("counts the re-sent shape as pending until the server answers it", () => {
+        expect.assertions(2);
+
+        const { client, id, socket } = openShape();
+
+        socket.receive({ error: { code: "REMOTE_DATA_UNAVAILABLE", message: "x", retryAfterMs: 1000 }, id, type: "error" });
+
+        expect(client.syncStatus().pendingSubscriptions).toBe(0);
+
+        vi.advanceTimersByTime(1000);
+
+        expect(client.syncStatus().pendingSubscriptions).toBe(1);
     });
 
     it("does not re-send a shape unsubscribed before the hint elapsed", () => {
