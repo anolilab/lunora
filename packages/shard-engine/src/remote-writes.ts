@@ -351,6 +351,12 @@ interface RemoteWriteHooks {
     globalTables: ReadonlySet<string>;
     /** The error a write that cannot be captured throws. */
     refuse: (reason: string) => Error;
+
+    /**
+     * A count of the rows the mirror's SQL has changed so far (SQLite's `total_changes()`), so a single-row write that
+     * throws can tell an error raised before it wrote from one raised after (an `after` trigger, a companion sync).
+     */
+    rowChanges: () => number;
 }
 
 /**
@@ -620,6 +626,7 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
                 }
 
                 const droppedBefore = capture.dropped.length;
+                const changesBefore = hooks.rowChanges();
                 let result: unknown;
 
                 try {
@@ -628,6 +635,11 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
                     if (PARTIAL_WRITE_METHODS.has(property)) {
                         capture.refused ??= hooks.refuse(
                             `a ctx.db ${property} on "${table}" failed part-way, and the rows it wrote before failing cannot be shipped`,
+                        );
+                    } else if (hooks.rowChanges() !== changesBefore) {
+                        // A validation error or a unique conflict changes nothing, so a handler may catch it and go on.
+                        capture.refused ??= hooks.refuse(
+                            `a ctx.db ${property} on "${table}" failed after it had written, and what it wrote before failing cannot be shipped`,
                         );
                     }
 

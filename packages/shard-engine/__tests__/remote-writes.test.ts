@@ -246,8 +246,34 @@ describe("a mirror's insert replayed through a deployed writer", () => {
             },
             globalTables: new Set<string>(),
             refuse: (reason: string) => new Error(reason),
+            rowChanges: () => 0,
         };
     };
+
+    it("lets a handler catch a write that failed before it wrote, as SQLite's change count tells", async () => {
+        expect.assertions(2);
+
+        const harness = createSqliteExec();
+
+        runShardMigrations(harness.sql, schema);
+
+        const writer = createShardContextDatabase({ schema, sql: harness.sql });
+        const held = { dropped: [], writes: [] as RemoteWrite[] } as { dropped: never[]; refused?: Error; writes: RemoteWrite[] };
+        const database = recordRemoteWrites(writer, {
+            ...capture([]),
+            capture: () => held,
+            rowChanges: () => Number(harness.sql.exec("SELECT total_changes() AS n").one()["n"]),
+        });
+
+        await database.insert("customers", { _id: "c1", name: "ada" }, { allowExplicitId: true });
+
+        // The same id again: the unique conflict raises before any row changes.
+        await expect(database.insert("customers", { _id: "c1", name: "bob" }, { allowExplicitId: true })).rejects.toThrow(/unique/u);
+
+        expect(held.refused).toBeUndefined();
+
+        harness.close();
+    });
 
     it("stores the row the mirror stored, its $defaultFn value and _creationTime included", async () => {
         expect.assertions(3);
@@ -318,6 +344,7 @@ describe("recordRemoteWrites", () => {
             capture: () => (writes === undefined ? undefined : { dropped, writes }),
             globalTables: new Set(globalTables),
             refuse: (reason: string) => new Error(`refused: ${reason}`),
+            rowChanges: () => 0,
         };
     };
 
@@ -572,6 +599,26 @@ describe("recordRemoteWrites", () => {
         await expect(database.insertManyUnsafe?.("posts", [{}, {}])).rejects.toThrow("chunk 2 failed");
 
         expect(capture.refused?.message).toMatch(/insertManyUnsafe on "posts" failed part-way/u);
+    });
+
+    it("marks the capture refused when a single write throws after it wrote, even if the handler catches it", async () => {
+        expect.assertions(2);
+
+        let changes = 0;
+        const capture: { dropped: { id: string; table: string }[]; refused?: Error; writes: RemoteWrite[] } = { dropped: [], writes: [] };
+        const { writer } = fakeWriter({
+            // The row is stored, then an `after` trigger throws.
+            patch: async () => {
+                changes += 1;
+
+                throw new Error("after trigger failed");
+            },
+        });
+        const database = recordRemoteWrites(writer, { ...hooks([]), capture: () => capture, rowChanges: () => changes });
+
+        await expect(database.patch("posts", "p1", { n: 1 })).rejects.toThrow("after trigger failed");
+
+        expect(capture.refused?.message).toMatch(/patch on "posts" failed after it had written/u);
     });
 
     it("refuses a write with no capture open before it reaches the mirror", async () => {

@@ -12282,6 +12282,7 @@ abstract class ShardDO {
             },
             globalTables: this.globalTables(),
             refuse: (reason) => this.remoteDataRefusedError(link, reason),
+            rowChanges: () => Number((this.sql as SqlExec).exec("SELECT total_changes() AS n").one()["n"]),
         });
     }
 

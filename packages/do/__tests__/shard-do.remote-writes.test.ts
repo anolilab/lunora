@@ -109,6 +109,8 @@ class MirrorShard extends ShardDO {
     public afterTrigger = false;
     /** The writes the local run made against the mirror's own writer, which the rollback discards. */
     public readonly localWrites: unknown[][] = [];
+    /** An `after` trigger on `messages` that throws once the row is stored. */
+    public afterTriggerThrows = false;
 
     /** While set, `messages:send` holds its handler open until it settles, so a second mutation overlaps it. */
     public hold: Promise<void> | undefined;
@@ -133,6 +135,10 @@ class MirrorShard extends ShardDO {
                             (this.sql as { exec: (query: string) => unknown }).exec("INSERT INTO local_scratch (v) VALUES (1)");
 
                             const id = `n${String(this.handlerRuns)}`;
+
+                            if (this.afterTriggerThrows) {
+                                throw new Error("the after trigger failed");
+                            }
 
                             if (this.afterTrigger) {
                                 const row = { _creationTime: 1, _id: id, ...document };
@@ -239,6 +245,15 @@ class MirrorShard extends ShardDO {
             });
         }
 
+        // Catches an insert whose after trigger threw once the row was stored, and returns as if nothing happened.
+        if (functionPath === "messages:insertCaught") {
+            return this.runInTransaction(async () => {
+                await database.insert("messages", { text: "a" }).catch(() => undefined);
+
+                return "done";
+            });
+        }
+
         // Catches a bulk insert that failed after its first chunk landed, and returns as if nothing happened.
         if (functionPath === "messages:bulkCaught") {
             return this.runInTransaction(async () => {
@@ -323,6 +338,7 @@ class MirrorShard extends ShardDO {
     protected override isMutationFunction(functionPath: string): boolean {
         return [
             "messages:bulkCaught",
+            "messages:insertCaught",
             "messages:patchStale",
             "messages:patchTriggered",
             "messages:schedule",
@@ -1182,6 +1198,22 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         await expect(errorOf(response)).resolves.toMatchObject({
             code: "REMOTE_DATA_READ_ONLY",
             message: expect.stringMatching(/insertManyUnsafe on "messages" failed part-way/u),
+        });
+        expect(commits).toBe(0);
+    });
+
+    it("refuses to commit a mutation that caught a single write which failed after storing its row", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+
+        shard.afterTriggerThrows = true;
+
+        const response = await shard.fetch(rpc("messages:insertCaught"));
+
+        await expect(errorOf(response)).resolves.toMatchObject({
+            code: "REMOTE_DATA_READ_ONLY",
+            message: expect.stringMatching(/insert on "messages" failed after it had written/u),
         });
         expect(commits).toBe(0);
     });
