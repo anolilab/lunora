@@ -2049,16 +2049,15 @@ describe("shardDO admin introspection", () => {
         expect(issue?.count).toBe(2);
     });
 
-    it("folds a non-zero-exit `stop` (level info) into the getIssues stream", async () => {
+    it("does NOT infer a crash from a non-zero exit code on an info-level `stop`", async () => {
         expect.assertions(3);
 
         const shard = new AdminShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
-        // A crash-loop's normal signal is a `stop` with a non-zero exit code —
-        // NOT an `error`-level event. The lifecycle envelope carries it as
-        // `level: "info"` with `(exit <n>)` in the message, so the handler must
-        // treat the parsed non-zero exit code as a crash and append an error row.
-        const crashStop = {
+        // The Container DO owns the classification and sends a crash as
+        // `level: "error"`. The shard used to read the exit code instead, which
+        // filed every idle stop (exit 143) as a crash.
+        const infoStop = {
             container: "transcoder",
             event: "stop",
             instance: "do-a",
@@ -2069,15 +2068,56 @@ describe("shardDO admin introspection", () => {
             type: "container",
         };
 
-        const recorded = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.recordContainerEvent, { event: crashStop }, ADMIN_TOKEN));
+        const recorded = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.recordContainerEvent, { event: infoStop }, ADMIN_TOKEN));
 
         expect(recorded.status).toBe(200);
 
         const issues = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.getIssues, {}, ADMIN_TOKEN));
-        const body = await issues.json<{ result: { issues: { count: number; culprit: string }[] } }>();
+        const body = await issues.json<{ result: { issues: { culprit: string }[] } }>();
 
         expect(issues.status).toBe(200);
-        expect(body.result.issues.find((candidate) => candidate.culprit === "container:transcoder")?.count).toBe(1);
+        expect(body.result.issues.some((candidate) => candidate.culprit === "container:transcoder")).toBe(false);
+    });
+
+    it("does NOT fold an info-level SIGTERM `stop` (exit 143) into Issues, and logs it at info", async () => {
+        expect.assertions(6);
+
+        const shard = new AdminShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
+        // Live `getLogs` subscribers (the Containers panel) re-run only on a refresh,
+        // so a stop that files no Issues row must still trigger one. It must not
+        // flush: that drains the changed-table set of a dispatch that is mid-await.
+        const internals = shard as unknown as { flushChangedTables: () => Promise<void>; mergeSubscriptionRefresh: (changed: Set<string>) => void };
+        const flush = vi.spyOn(internals, "flushChangedTables");
+        const refresh = vi.spyOn(internals, "mergeSubscriptionRefresh");
+
+        const idleStop = {
+            container: "transcoder",
+            event: "stop",
+            instance: "do-a",
+            level: "info",
+            message: "idle timeout (exit 143)",
+            source: "lunora",
+            ts: 1_700_000_000_000,
+            type: "container",
+        };
+
+        const recorded = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.recordContainerEvent, { event: idleStop }, ADMIN_TOKEN));
+
+        expect(recorded.status).toBe(200);
+        expect(refresh).toHaveBeenCalledTimes(1);
+        expect(flush).not.toHaveBeenCalled();
+
+        const issues = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.getIssues, {}, ADMIN_TOKEN));
+        const issuesBody = await issues.json<{ result: { issues: { culprit: string }[] } }>();
+
+        expect(issuesBody.result.issues.some((candidate) => candidate.culprit === "container:transcoder")).toBe(false);
+
+        const logs = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.getLogs, {}, ADMIN_TOKEN));
+        const logsBody = await logs.json<{ result: { entries: { exitCode?: number; level: string; message: string }[] } }>();
+        const row = logsBody.result.entries.find((entry) => entry.message.includes("idle timeout"));
+
+        expect(row).toMatchObject({ exitCode: 143, level: "info" });
+        expect(row?.message).toBe("stop: idle timeout (exit 143)");
     });
 
     it("does NOT fold a clean `stop` (exit 0) into the getIssues stream", async () => {

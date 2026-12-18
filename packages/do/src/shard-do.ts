@@ -13139,26 +13139,26 @@ abstract class ShardDO {
      * `handleAdminRpc`'s caller (the same `LUNORA_ADMIN_TOKEN` bearer as every
      * other admin write).
      *
-     * An `error`-level lifecycle event (a crash/`onError`, or a non-zero-exit
-     * `stop`) is ALSO appended as an `error`-outcome row to the durable
+     * An `error`-level lifecycle event (an `onError`, or a `stop` the container
+     * classified as a crash) is ALSO appended as an `error`-outcome row to the durable
      * `__lunora_reqlog__` — the same readout `getIssues` groups over — so a
      * crash-looping container folds into the Issues list right beside Worker
      * errors (they share the `fingerprintError` hash over `functionPath ::
      * bucket(message)`). The in-memory buffer stays the live Logs feed; the
      * durable row is what survives hibernation for triage.
      */
-    private async handleRecordContainerEvent(args: Record<string, unknown>): Promise<Response> {
+    private handleRecordContainerEvent(args: Record<string, unknown>): Response {
         const entry = parseRecordContainerEventArgs(args);
 
         this.logs.push(entry);
 
-        // A crash is either an explicit `error`-level event (an `onError`) OR a
-        // `stop` that exited non-zero — the normal crash-loop signal. The exit
-        // code rides the `stop` message as `(exit <n>)` and is parsed onto
-        // `entry.exitCode`; a `stop` is always `level: "info"`, so without the
-        // exit-code arm the common crash path would never fold into Issues (only
-        // `onError` would), contradicting this method's contract.
-        const crashed = entry.level === "error" || (entry.exitCode !== undefined && entry.exitCode !== 0);
+        // The Container DO decides the severity: it knows why it stopped, which a
+        // bare exit code does not say (SIGTERM from `sleepAfter`, `hardTimeout` or
+        // `stop()` exits 143 and is routine). Only an `error`-level event is a
+        // crash; inferring one from a non-zero exit would file every idle stop
+        // under Issues.
+        const crashed = entry.level === "error";
+        let deferred = false;
 
         if (crashed) {
             const logEntry: AppendRequestLogEntry = {
@@ -13173,18 +13173,17 @@ abstract class ShardDO {
             // Shared seam with `recordRequestLog` — persists the durable row AND
             // streams the Logpush event, so a container crash reaches external
             // sinks like every other error (best-effort throughout).
-            const deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
+            deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
+        }
 
-            // The row lands through raw SQL the change-tracker can't observe, and
-            // a container push carries no other write — so without this the live
-            // `getIssues`/`getLogs` subscriptions (admin-wildcard memos, re-run
-            // only when a flush finds a changed table) would show the crash only
-            // once some unrelated write happened to flush. A row the host refused
-            // and put back is marked by the retry that writes it instead.
-            if (!deferred) {
-                this.recordChangedTable(REQUEST_LOG_TABLE);
-            }
-            await this.flushChangedTables();
+        // The buffer entry and a crash row both land outside the change-tracker,
+        // and a container push carries no other write, so the live `getLogs` and
+        // `getIssues` subscriptions would show the event only once some unrelated
+        // write happened to flush. A routine stop needs this too: the Containers
+        // panel reads the buffer entry. A crash row the host refused and put back
+        // is marked by the retry that writes it instead.
+        if (!deferred) {
+            this.refreshLogSubscriptions();
         }
 
         return adminResponse({ recorded: true });
@@ -14487,7 +14486,7 @@ abstract class ShardDO {
         // An error row the host refused earlier missed the mark its dispatch would
         // have made, so the write that finally lands it delivers that refresh.
         if (batch.slice(0, consumed).some((row) => row.isError && row.retried)) {
-            this.refreshForRetriedErrorRows();
+            this.refreshLogSubscriptions();
         }
 
         if (consumed < batch.length) {
@@ -14500,13 +14499,14 @@ abstract class ShardDO {
     }
 
     /**
-     * Re-run the live Logs/Issues subscriptions after a retried error row landed.
+     * Re-run the live Logs/Issues subscriptions after a retried error row landed, or
+     * after a container event reached the log buffer.
      * Merged straight into the refresh state, as the global poll tick does, rather
      * than through `recordChangedTable` + `flushChangedTables`: this can run from the
      * timer or inside another dispatch, and draining the shared changed-table set
      * there would take an in-flight dispatch's writes from it. Never throws.
      */
-    private refreshForRetriedErrorRows(): void {
+    private refreshLogSubscriptions(): void {
         this.mergeSubscriptionRefresh(new Set([REQUEST_LOG_TABLE]), undefined, undefined);
         this.startSubscriptionRefresh().catch((error: unknown) => {
             this.recordShapeError("reqlog:refresh", error);
@@ -14547,7 +14547,7 @@ abstract class ShardDO {
      * write runs outside any request, so it swallows everything rather than throw
      * into the event loop. Like every success write it does not mark the table
      * changed; only landing an error row the host refused earlier refreshes (see
-     * {@link ShardDO.refreshForRetriedErrorRows}). On Cloudflare a pending timer keeps the instance from hibernating
+     * {@link ShardDO.refreshLogSubscriptions}). On Cloudflare a pending timer keeps the instance from hibernating
      * until it fires, at most this one delay per burst.
      */
     private armRequestLogTimer(): void {

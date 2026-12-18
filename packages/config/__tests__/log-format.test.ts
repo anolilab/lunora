@@ -221,11 +221,23 @@ describe("formatLunoraEvent", () => {
             expect.assertions(2);
 
             const line = formatLunoraEvent(
-                event({ container: "transcoder", event: "error", instance: "do-instance-0001", message: "boom", type: "container" }),
+                event({ container: "transcoder", event: "error", instance: "do-instance-0001", level: "error", message: "boom", type: "container" }),
             );
 
             expect(line?.level).toBe("error");
             expect(line?.text).toBe("container:transcoder#do-insta  error  boom");
+        });
+
+        it("formats a stop at the level the container reported", () => {
+            expect.assertions(2);
+
+            const crash = formatLunoraEvent(event({ container: "transcoder", event: "stop", level: "error", message: "exit (exit 1)", type: "container" }));
+            const idle = formatLunoraEvent(
+                event({ container: "transcoder", event: "stop", level: "info", message: "idle timeout (exit 143)", type: "container" }),
+            );
+
+            expect(crash?.level).toBe("error");
+            expect(idle?.level).toBe("info");
         });
 
         it("omits the instance suffix when the id is unknown", () => {
