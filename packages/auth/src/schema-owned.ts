@@ -111,7 +111,7 @@ interface SchemaOwnedAuthSettings {
     /** Skip a backfill the app runs itself. */
     backfills?: AuthBackfills;
 
-    /** Creates the schema's `.global()` tables: `(executor) => runD1GlobalTableMigrations(executor, schema)` from `@lunora/d1`. Run once per isolate, shared with the adapter's statements. */
+    /** Creates the schema's `.global()` tables: `(executor) => runD1GlobalTableMigrationsOnce(binding, executor, schema)` from `@lunora/d1`. Not run again once it has finished, whether here or through the adapter's statements. */
     provision: NonNullable<PrepareAuthDataOptions["provision"]>;
 
     /** The app's Lunora schema, the one that declares the auth tables. */

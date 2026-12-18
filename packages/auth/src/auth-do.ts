@@ -151,7 +151,7 @@ class LunoraAuthDO {
     /**
      * One executor for the object's lifetime, not one per request.
      *
-     * `ensureAuthAuditTable` single-flights its DDL in a `WeakMap` keyed on the
+     * `ensureAuthAuditTable` remembers a finished DDL run in a `WeakSet` keyed on the
      * executor object, so a fresh `doExecutor(this.#storage)` per read is a
      * fresh key every time: the cache never hits and every audit read re-runs
      * `CREATE TABLE IF NOT EXISTS` plus an `ALTER TABLE` that always throws and
@@ -449,7 +449,7 @@ class LunoraAuthDO {
         // The audit table is not part of `authTables`, so the schema pass does not
         // create it. Ensuring it here (rather than on every cold start) keeps it off
         // the request path for apps that never read the log; the shared executor is
-        // what lets the single-flight cache actually hit after the first read.
+        // what lets the settled-result cache actually hit after the first read.
         await ensureAuthAuditTable(this.#auditExecutor);
 
         const entries = await createAuthAuditReader(this.#auditExecutor).read(parsed.options);

@@ -13,34 +13,37 @@ const recordExecutorDatabase = (executor: SqlExecutor, database: object): void =
     executorDatabases.set(executor, database);
 };
 
-/** The provisioning run per executor: in flight or done. A rejected one is evicted so the next statement retries it. */
-const provisioned = new WeakMap<SqlExecutor, Promise<void>>();
+/**
+ * The executors whose provisioning has finished. Only the settled result is shared across requests, never an
+ * in-flight promise: on Workers a promise can only settle inside the request that created it, so one left behind
+ * by a cancelled request would fail every later statement in the isolate.
+ */
+const provisioned = new WeakSet<SqlExecutor>();
 
 /**
- * Run `provision` over `executor` once per isolate, sharing the run with concurrent callers. A failure is
- * not kept: the caller sees it, and the next call provisions again, so a transient error does not stick
- * for the life of the isolate. The first `provision` given for an executor is the one that runs.
+ * Run `provision` over `executor` until it has finished once per isolate. A failure is not kept: the caller sees
+ * it, and the next call provisions again, so a transient error does not stick for the life of the isolate. The
+ * first `provision` to finish for an executor is the one that counts.
+ *
+ * Concurrent callers each run `provision`, so it has to be idempotent and tolerate overlapping runs (the generated
+ * worker's one coalesces them through the `Once` variant of the `@lunora/d1` sweep; `CREATE ... IF NOT EXISTS` is safe either way).
  */
 const provisionOnce = async (executor: SqlExecutor, provision: (executor: SqlExecutor) => Promise<void>): Promise<void> => {
-    let run = provisioned.get(executor);
-
-    if (run === undefined) {
-        // A schema verdict an adapter without `provision` cached before the tables existed is stale once
-        // they do; better-auth keys it on the binding.
-        run = provision(executor).then(() => {
-            const database = executorDatabase(executor);
-
-            if (database !== undefined) {
-                invalidateSchemaChecks(database);
-            }
-
-            return undefined;
-        });
-        provisioned.set(executor, run);
-        run.catch(() => provisioned.delete(executor));
+    if (provisioned.has(executor)) {
+        return;
     }
 
-    await run;
+    await provision(executor);
+
+    // A schema verdict an adapter without `provision` cached before the tables existed is stale once
+    // they do; better-auth keys it on the binding.
+    const database = executorDatabase(executor);
+
+    if (database !== undefined) {
+        invalidateSchemaChecks(database);
+    }
+
+    provisioned.add(executor);
 };
 
 /**
