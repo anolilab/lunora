@@ -26,8 +26,8 @@ describe("releaseHiddenAfterMs", () => {
     let client: LunoraClient;
     let fetchImpl: ReturnType<typeof vi.fn<typeof fetch>>;
 
-    /** A client on the harness socket; its first socket is opened once a subscription asks for it. */
-    const connect = (options: Partial<LunoraClientOptions> = {}): LunoraClient => {
+    /** A client on the harness socket; its first socket is opened once a subscription asks for it, unless `open` is false. */
+    const connect = (options: Partial<LunoraClientOptions> = {}, { open = true }: { open?: boolean } = {}): LunoraClient => {
         const harness = createSocketHarness();
 
         ({ sockets } = harness);
@@ -38,7 +38,10 @@ describe("releaseHiddenAfterMs", () => {
         const created = new LunoraClient({ fetch: fetchImpl, heartbeatIntervalMs: 0, url: "https://app.example", WebSocket: harness.WebSocket, ...options });
 
         created.subscribe(list, {}, () => undefined);
-        sockets[0]?.open();
+
+        if (open) {
+            sockets[0]?.open();
+        }
 
         return created;
     };
@@ -114,6 +117,41 @@ describe("releaseHiddenAfterMs", () => {
         expect(subscribedOn(sockets[1]).size).toBeGreaterThan(0);
         expect(subscribedOn(sockets[1])).toStrictEqual(subscribedOn(sockets[0]));
         expect(client.connectionStatus()).toBe("connected");
+    });
+
+    it("resumes a subscription from the cursor it had reached", () => {
+        expect.assertions(1);
+
+        client = connect({ releaseHiddenAfterMs: RELEASE_AFTER_MS });
+
+        const subscribeId = sockets[0]?.frames().find((frame) => frame.type === "subscribe")?.id;
+
+        sockets[0]?.receive({ cursor: 57, data: [], id: subscribeId, type: "data" });
+        setVisibility("hidden");
+        vi.advanceTimersByTime(RELEASE_AFTER_MS);
+        setVisibility("visible");
+        sockets[1]?.open();
+
+        const resubscribe = sockets[1]?.frames().find((frame) => frame.type === "subscribe") as { query?: { sinceSeq?: number } } | undefined;
+
+        expect(resubscribe?.query?.sinceSeq).toBe(57);
+    });
+
+    it("releases a socket that was still connecting when the delay passed, once it opens", () => {
+        expect.assertions(3);
+
+        client = connect({ releaseHiddenAfterMs: 1000 }, { open: false });
+        setVisibility("hidden");
+        vi.advanceTimersByTime(1000);
+
+        // Nothing to release yet: the socket has not opened.
+        expect(sockets[0]?.readyState).toBe(0);
+
+        sockets[0]?.open();
+        vi.advanceTimersByTime(1000);
+
+        expect(sockets[0]?.readyState).toBe(3);
+        expect(sockets).toHaveLength(1);
     });
 
     it("does nothing for a tab that comes back before the delay", () => {

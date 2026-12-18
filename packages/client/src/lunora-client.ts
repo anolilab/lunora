@@ -2841,7 +2841,7 @@ class LunoraClient {
 
     /**
      * Current status of the one socket for `shardKey` (`undefined` and `""` are the same shard). `"idle"` when
-     * the client holds no connection for it. Unlike {@link connectionStatus}, a drop on this shard shows here even
+     * the client holds no connection for it, or released it for a hidden tab (`releaseHiddenAfterMs`). Unlike {@link connectionStatus}, a drop on this shard shows here even
      * while another shard's socket stays open.
      */
     public shardConnectionStatus(shardKey?: string): ConnectionStatus {
@@ -7498,6 +7498,8 @@ class LunoraClient {
                 /* eslint-disable no-param-reassign -- mutate the shared ShardConnection state machine in place */
                 conn.wsState = "open";
                 conn.wasEverConnected = true;
+                // A socket that was still connecting when the hidden timer fired was skipped, and nothing else would look at it again.
+                this.scheduleHiddenRelease();
                 // A new socket has confirmed no identity and rejoined no room yet.
                 conn.identityConfirmed = false;
                 conn.connectionId = undefined;

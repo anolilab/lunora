@@ -625,7 +625,7 @@ export interface LunoraClientOptions {
      * `connectionStatus()` reads `"idle"`, not `"offline"`. A socket is kept open while a stream, a room,
      * a whisper topic, presence (`connectionContext`) or a queued write needs it, and always when
      * `crossTabSync` is on, since another tab may be reading through this one. A new subscription, stream
-     * or queued write on a released socket reopens it at once.
+     * or queued write on a released socket reopens it at once. Browser tabs only; a no-op without a `document`.
      */
     releaseHiddenAfterMs?: number;
 

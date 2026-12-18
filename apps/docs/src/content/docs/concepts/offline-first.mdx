@@ -251,7 +251,7 @@ it does not move when a single shard's socket drops and reconnects. To follow on
 shard, ask the client directly (the adapters expose only the aggregate):
 
 ```ts
-client.shardConnectionStatus("room-42"); // that shard's socket alone; "idle" when the client holds none
+client.shardConnectionStatus("room-42"); // that shard's socket alone; "idle" when the client holds none, or released it for a hidden tab
 const off = client.onShardConnectionStatus("room-42", (status) => render(status));
 ```
 
