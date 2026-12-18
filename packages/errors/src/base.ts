@@ -191,6 +191,7 @@ export class LunoraError extends Error {
         if (entry === undefined && options.status === undefined) {
             warnUnknownCode(code);
         }
+
         this.docsUrl = options.docsUrl;
         this.data = options.data;
         this.why = options.why;

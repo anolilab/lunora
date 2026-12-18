@@ -253,7 +253,7 @@ const handleSseFrame = (frame: SseFrame, handle: UntypedHandle): boolean => {
 
         const message = typeof payload.message === "string" ? payload.message : "stream error";
         const code = typeof payload.code === "string" ? payload.code : "HTTP_STREAM_ERROR";
-        // The wire carries no status: a custom code keeps the 500 it always had, explicitly, so rebuilding it does not read as an authoring mistake.
+        // The wire carries no status; passing one keeps this rebuild from warning about the code.
         const error: LunoraError & { why?: string } = new LunoraError(code, message, {
             ...frameHintOption(payload.hint),
             ...frameDocumentationUrlOption(payload.docsUrl),

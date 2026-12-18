@@ -95,7 +95,7 @@ function subscription<F extends FunctionReference>(
                     onError: (subscriptionError) => {
                         // Preserve the server-supplied `code` (matching Vue/Solid's
                         // subscription primitives) so consumers can branch on it.
-                        // The wire carries no status: a custom code keeps the 500 it always had, explicitly, so rebuilding it does not read as an authoring mistake.
+                        // The wire carries no status; passing one keeps this rebuild from warning about the code.
                         const error = Object.assign(
                             subscriptionError.code === undefined
                                 ? new Error(subscriptionError.message)

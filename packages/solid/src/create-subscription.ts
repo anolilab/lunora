@@ -59,7 +59,7 @@ const createSubscription = <F extends FunctionReference>(
                     // present, surface a `LunoraError` (its `.code` is typed);
                     // otherwise fall back to a bare `Error`.
                     // The server's `why` explanation rides along the same way, as on the other adapters.
-                    // The wire carries no status: a custom code keeps the 500 it always had, explicitly, so rebuilding it does not read as an authoring mistake.
+                    // The wire carries no status; passing one keeps this rebuild from warning about the code.
                     const normalized = Object.assign(
                         subscriptionError.code
                             ? new LunoraError(subscriptionError.code, subscriptionError.message, {

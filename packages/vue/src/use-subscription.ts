@@ -73,7 +73,7 @@ const useSubscription = <F extends FunctionReference>(
                         // Preserve the server-supplied `code` so consumers of the
                         // `error` ref can branch on the error kind (UNAUTHORIZED
                         // vs NOT_FOUND, …) instead of only seeing a flat message.
-                        // The wire carries no status: a custom code keeps the 500 it always had, explicitly, so rebuilding it does not read as an authoring mistake.
+                        // The wire carries no status; passing one keeps this rebuild from warning about the code.
                         error.value = Object.assign(
                             subscriptionError.code === undefined
                                 ? new Error(subscriptionError.message)

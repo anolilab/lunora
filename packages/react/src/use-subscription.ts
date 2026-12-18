@@ -94,7 +94,7 @@ const useSubscription = <F extends FunctionReference>(
                     // Preserve the server-supplied `code` (matching Vue/Svelte's
                     // subscription primitives) so consumers can branch on the
                     // error kind instead of only seeing a flat message.
-                    // The wire carries no status: a custom code keeps the 500 it always had, explicitly, so rebuilding it does not read as an authoring mistake.
+                    // The wire carries no status; passing one keeps this rebuild from warning about the code.
                     const normalized = Object.assign(
                         error.code === undefined
                             ? new Error(error.message)

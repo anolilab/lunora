@@ -152,7 +152,7 @@ const buildStreamError = (message: ServerErrorMessage): Error => {
     const { code, messageText } = parseServerError(message, "stream error");
     const frame = message.error as { docsUrl?: unknown; hint?: unknown; why?: unknown } | undefined;
     const why = frame?.why;
-    // The wire carries no status: a custom code keeps the 500 it always had, explicitly, so rebuilding it does not read as an authoring mistake.
+    // The wire carries no status; passing one keeps this rebuild from warning about the code.
     const error: Error & { why?: string } =
         code === undefined
             ? new Error(messageText)
