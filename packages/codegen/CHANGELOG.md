@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.478](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.477...@lunora/codegen@1.0.0-alpha.478) (2026-12-18)
+
+- feat(bindings): read many KV keys in one operation with ctx.kv.getMany (#1942)
+
 ## @lunora/codegen [1.0.0-alpha.477](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.476...@lunora/codegen@1.0.0-alpha.477) (2026-12-18)
 
 - fix(auth): stop sharing in-flight migration promises across requests (#1948)

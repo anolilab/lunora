@@ -1,3 +1,7 @@
+## @lunora/platform [1.0.0-alpha.90](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.89...@lunora/platform@1.0.0-alpha.90) (2026-12-18)
+
+- feat(bindings): read many KV keys in one operation with ctx.kv.getMany (#1942)
+
 ## @lunora/platform [1.0.0-alpha.89](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.88...@lunora/platform@1.0.0-alpha.89) (2026-12-17)
 
 - fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)

@@ -1,3 +1,7 @@
+## @lunora/platform-celld [1.0.0-alpha.46](https://github.com/anolilab/lunora/compare/@lunora/platform-celld@1.0.0-alpha.45...@lunora/platform-celld@1.0.0-alpha.46) (2026-12-18)
+
+- feat(bindings): read many KV keys in one operation with ctx.kv.getMany (#1942)
+
 ## @lunora/platform-celld [1.0.0-alpha.45](https://github.com/anolilab/lunora/compare/@lunora/platform-celld@1.0.0-alpha.44...@lunora/platform-celld@1.0.0-alpha.45) (2026-12-05)
 
 - fix: make silent failures loud across packages (#1846)
