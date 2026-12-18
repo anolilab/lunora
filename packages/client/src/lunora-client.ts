@@ -983,6 +983,9 @@ class LunoraClient {
     /** Removes the visibility listener on close (see `installHiddenRelease`). */
     private releaseHiddenListener: (() => void) | undefined;
 
+    /** Removes the `online` / visible listeners on close (see `installWakeListeners`). */
+    private releaseWakeListeners: (() => void) | undefined;
+
     /** `releaseHiddenAfterMs`: how long a tab stays hidden before its sockets are released; `undefined` = never. */
     private readonly releaseHiddenAfterMs: number | undefined;
 
@@ -1540,6 +1543,7 @@ class LunoraClient {
 
         this.installPageHideFlush();
         this.installHiddenRelease();
+        this.installWakeListeners();
 
         if (this.queryCache) {
             // Load the durable read cache into `hydratedQueryCache` so the first
@@ -4180,6 +4184,9 @@ class LunoraClient {
         this.releaseHiddenListener?.();
         this.releaseHiddenListener = undefined;
 
+        this.releaseWakeListeners?.();
+        this.releaseWakeListeners = undefined;
+
         // Release multi-tab outbox leadership so another tab can take over.
         this.outboxLeaderRelease?.();
         this.outboxLeaderRelease = undefined;
@@ -4543,6 +4550,64 @@ class LunoraClient {
         };
 
         this.scheduleHiddenRelease();
+    }
+
+    /**
+     * Retry a shard socket that is waiting out its reconnect backoff as soon as the network returns (`online`) or the
+     * tab becomes visible. The backoff grows to 30 s, and a laptop that was asleep or a phone that was offline comes
+     * back to a timer armed against a connection that no longer says anything about the network now. Browser
+     * lifecycle events only: a runtime without a `document` installs nothing.
+     */
+    private installWakeListeners(): void {
+        const target = globalThis as {
+            addEventListener?: EventTarget["addEventListener"];
+            document?: EventTarget & { visibilityState?: string };
+            removeEventListener?: EventTarget["removeEventListener"];
+        };
+        const page = target.document;
+
+        if (page === undefined || typeof page.addEventListener !== "function" || typeof target.addEventListener !== "function") {
+            return;
+        }
+
+        const onOnline = (): void => {
+            this.wakeConnections();
+        };
+        const onVisibilityChange = (): void => {
+            if (!isPageHidden()) {
+                this.wakeConnections();
+            }
+        };
+
+        target.addEventListener("online", onOnline);
+        page.addEventListener("visibilitychange", onVisibilityChange);
+
+        this.releaseWakeListeners = (): void => {
+            target.removeEventListener?.("online", onOnline);
+            page.removeEventListener("visibilitychange", onVisibilityChange);
+        };
+    }
+
+    /**
+     * Cut short the backoff of every shard socket that is waiting to reconnect, and start over from the shortest
+     * delay. Only a connection with a timer armed is touched: an open or connecting socket is already doing what a
+     * wake would ask for, and a parked one is reopened by {@link resumeParkedSockets}.
+     */
+    private wakeConnections(): void {
+        if (this.closed || (this.tabCoordinator !== undefined && !this.tabCoordinator.isLeader())) {
+            return;
+        }
+
+        for (const conn of this.connections.values()) {
+            if (conn.reconnectTimer === undefined || conn.parked === true) {
+                continue;
+            }
+
+            clearTimeout(conn.reconnectTimer);
+            conn.reconnectTimer = undefined;
+            conn.reconnect.reset();
+            this.ensureSocket(conn.shardKey);
+        }
     }
 
     /** Arm the release for a hidden tab; a no-op when the option is off, the tab is visible, or one is armed. */
