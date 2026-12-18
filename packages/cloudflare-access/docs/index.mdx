@@ -106,22 +106,29 @@ A verified person gets `{ user: { id, email, name } }`. Nobody signed in, a serv
 
 ### In a server loader
 
-`getServerSession` reads headers, and a Worker-scoped Access policy puts the identity on the request's execution context instead, so it cannot name the visitor in an app with no Better Auth. `getAccessSession` can: it takes the request, the resolver, `env` and the context, and answers with the same `{ user: { id, email, name } }` the browser's probe gets, or `null`.
+`getServerSession` reads headers, and a Worker-scoped Access policy puts the identity on the request's execution context instead, so it cannot name the visitor in an app with no Better Auth. `getAccessSession` can: it takes the request, a resolver, `env` and the context, and answers with the same `{ user: { id, email, name } }` the browser's probe gets, or `null`.
 
 ```ts
 import { createAccessResolver, getAccessSession } from "@lunora/cloudflare-access";
 
-const resolveIdentity = createAccessResolver();
+import { api } from "../lunora/_generated/api";
+import app from "../lunora/server"; // the default export of your worker entry
+
+// The options `.access()` was given in that entry.
+const accessOptions = (env: Env) => ({ teamDomain: env.CF_ACCESS_TEAM_DOMAIN, aud: env.CF_ACCESS_AUD });
 
 export const load = async (request: Request, env: Env, context: ExecutionContext) => {
-    const session = await getAccessSession(request, resolveIdentity, env, context);
-    const response = await worker.serverQuery(request, env, api.messages.list, { channelId }, { context });
+    const session = await getAccessSession(request, createAccessResolver(accessOptions(env)), env, context);
+    // The same JSON body `/_lunora/rpc` returns: `{ result }`, or `{ error }` when the load is denied.
+    const response = await app.serverQuery(request, env, api.messages.list, { channelId }, { context });
 
-    return { session, messages: (await response.json()).result };
+    return { session, response };
 };
 ```
 
-Run the load itself with `worker.serverQuery` and pass the same `context`. Without it the call is anonymous under a Worker-scoped policy while the visitor's own requests are authenticated. Do not use `createServerClient` for an Access visitor: it makes a fresh `fetch` that carries no execution context, so the load runs anonymous. Whether forwarding the Access cookie through its `fetch` works against a deployed policy has not been checked.
+Run the load itself with `serverQuery` on the built app and pass the same `context`. Without it the call is anonymous under a Worker-scoped policy while the visitor's own requests are authenticated. Do not use `createServerClient` for an Access visitor: it makes a fresh `fetch` that carries no execution context, so the load runs anonymous. Whether forwarding the Access cookie through its `fetch` works against a deployed policy has not been checked.
+
+The built app does not hand out the resolver `.access()` wires, so the helper needs one of its own, and it must be built from the same options. A Worker-scoped policy takes none, so `createAccessResolver()` is right there. A hostname-scoped application needs `teamDomain` and `aud`, and with `aud` missing the helper names nobody while the load is authenticated. If you pass `linkUserId`, give the helper the same one: it runs a second time, and a lookup that disagrees with itself names one account while the load runs as another.
 
 A loader that has no worker instance and `env`, as in some framework adapters, has no supported way to run its load as the visitor. A service token, an expired token and an anonymous request all return `null`, and a resolver that throws fails the call.
 
