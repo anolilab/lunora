@@ -109,7 +109,7 @@ const withoutUndefined = <T extends Record<string, unknown>>(fields: T): Partial
 /** The browser's proof of a subject: a cookie holding the subject ID and a secret only the browser keeps. */
 const PROOF_COOKIE = "c15t_proof";
 const PROOF_MAX_AGE_SECONDS = 365 * 24 * 60 * 60;
-const NO_PROOF = { storeIp: false, storeUserAgent: false };
+const NO_PROOF = { storeIp: false, storeLanguage: false, storeUserAgent: false };
 
 // eslint-disable-next-line n/no-unsupported-features/node-builtins -- WebCrypto is a global on Node 22 and workerd; the rule reads the bare name as node:crypto
 const newSecret = (): string => [...crypto.getRandomValues(new Uint8Array(32))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -212,7 +212,7 @@ const postSubject = async (request: Request, deps: RouteDeps): Promise<Response>
             country: orUndefined(input.country),
             fingerprint: orUndefined(input.fingerprint),
             gpc: orUndefined(input.gpc),
-            language: orUndefined(input.language),
+            language: kept(input.language ?? null, proof.storeLanguage),
             metadata: orUndefined(input.metadata),
             region: orUndefined(input.region),
             uiSource: orUndefined(input.uiSource),

@@ -15,6 +15,7 @@ type InitBody = ReturnType<typeof resolveInitFromManifest>;
 /** Which request fields a pack's records keep. Off unless the pack's proof config turns them on. */
 interface ProofConfig {
     readonly storeIp: boolean;
+    readonly storeLanguage: boolean;
     readonly storeUserAgent: boolean;
 }
 
@@ -34,7 +35,16 @@ const createConsentPolicies = (rules: PolicyRules = recommendedPolicyRules()): C
         gpcDenied: new Map(rules.map((rule) => [rule.id, rule.privacySignals?.gpc?.denyCategories ?? []])),
         ids: new Set(rules.map((rule) => rule.id)),
         manifest: buildConsentManifestFromConfig({ hosting: "self-hosted", policyRules: rules }),
-        proof: new Map(rules.map((rule) => [rule.id, { storeIp: rule.proof?.storeIp === true, storeUserAgent: rule.proof?.storeUserAgent === true }])),
+        proof: new Map(
+            rules.map((rule) => [
+                rule.id,
+                {
+                    storeIp: rule.proof?.storeIp === true,
+                    storeLanguage: rule.proof?.storeLanguage === true,
+                    storeUserAgent: rule.proof?.storeUserAgent === true,
+                },
+            ]),
+        ),
     };
 };
 

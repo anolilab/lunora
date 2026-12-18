@@ -165,7 +165,7 @@ describe("post /c15t/subjects validation", () => {
         expect(subjects.get(exchange.body.subjectId)?.secretHash).not.toBe(secret);
     });
 
-    it("keeps the client address and user agent when the pack's proof config asks for them", async () => {
+    it("keeps the client address, user agent and language when the pack's proof config asks for them", async () => {
         const { api, records } = setup();
 
         await api(
@@ -176,10 +176,10 @@ describe("post /c15t/subjects validation", () => {
             }),
         );
 
-        expect([...records.values()]).toMatchObject([{ ipAddress: "203.0.113.7", userAgent: "test-agent" }]);
+        expect([...records.values()]).toMatchObject([{ ipAddress: "203.0.113.7", language: "en", userAgent: "test-agent" }]);
     });
 
-    it("drops the client address and user agent when the pack's proof config does not keep them", async () => {
+    it("drops the client address, user agent and language when the pack's proof config does not keep them", async () => {
         const rules = recommendedPolicyRules().map((rule) => {
             return { ...rule, proof: { storeIp: false, storeLanguage: false, storeUserAgent: false } };
         });
@@ -196,6 +196,7 @@ describe("post /c15t/subjects validation", () => {
         const [stored] = [...memory.records.values()];
 
         expect(stored?.ipAddress).toBeUndefined();
+        expect(stored?.language).toBeUndefined();
         expect(stored?.userAgent).toBeUndefined();
     });
 
