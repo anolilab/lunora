@@ -1076,6 +1076,20 @@ describe("shardDO upgrade gating", () => {
         expect(response.status).toBe(403);
     });
 
+    it("names the refusing gate in the x-lunora-ws-refusal header", async () => {
+        expect.assertions(3);
+
+        const originShard = new TestShard(createFakeState(), { LUNORA_ALLOWED_ORIGINS: "https://app.example" });
+        const urlTokenShard = new TestShard(createFakeState(), { LUNORA_WS_BEARER: "s3cret" });
+        const originRefused = await originShard.fetch(upgradeRequest("https://shard.internal/", { headers: { Origin: "https://evil.example" } }));
+        const urlTokenRefused = await urlTokenShard.fetch(upgradeRequest("https://shard.internal/?token=s3cret"));
+
+        expect(originRefused.headers.get("x-lunora-ws-refusal")).toBe("WS_ORIGIN_REFUSED");
+        expect(urlTokenRefused.headers.get("x-lunora-ws-refusal")).toBe("WS_TOKEN_IN_URL");
+        // The reason never echoes the supplied credential.
+        expect(JSON.stringify([...urlTokenRefused.headers])).not.toContain("s3cret");
+    });
+
     it("passes the gate when origin matches the allowlist", async () => {
         expect.hasAssertions();
 

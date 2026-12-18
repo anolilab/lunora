@@ -19470,7 +19470,11 @@ abstract class ShardDO {
      * Takes the verdict of {@link isUpgradeAuthenticated} rather than re-reading the
      * credential, so the route gate and the attachment stamp cannot disagree.
      */
-    private isUpgradeAllowed(request: Request, isRouteSocket: boolean, authenticated: boolean): boolean {
+    private upgradeRefusal(
+        request: Request,
+        isRouteSocket: boolean,
+        authenticated: boolean,
+    ): "WS_BEARER_REFUSED" | "WS_ORIGIN_REFUSED" | "WS_TOKEN_IN_URL" | undefined {
         const env = (this.env ?? {}) as { LUNORA_ADMIN_TOKEN?: string; LUNORA_ALLOWED_ORIGINS?: string; LUNORA_WS_BEARER?: string };
         const allowedOrigins = env.LUNORA_ALLOWED_ORIGINS;
 
@@ -19478,7 +19482,7 @@ abstract class ShardDO {
             const origin = request.headers.get("origin");
 
             if (!origin) {
-                return false;
+                return "WS_ORIGIN_REFUSED";
             }
 
             const list = new Set(
@@ -19489,7 +19493,7 @@ abstract class ShardDO {
             );
 
             if (!list.has("*") && !list.has(origin)) {
-                return false;
+                return "WS_ORIGIN_REFUSED";
             }
         }
 
@@ -19501,9 +19505,13 @@ abstract class ShardDO {
             rawCredentials.some((raw) => raw !== undefined && raw.length > 0 && constantTimeEqual(queryToken, raw)),
         );
 
+        if (rawInQuery) {
+            return "WS_TOKEN_IN_URL";
+        }
+
         // A route socket has no `connect` frame to present the session credential in,
         // so the upgrade itself must authenticate it.
-        return !rawInQuery && (!isRouteSocket || authenticated);
+        return isRouteSocket && !authenticated ? "WS_BEARER_REFUSED" : undefined;
     }
 
     /**
@@ -19884,8 +19892,13 @@ abstract class ShardDO {
         // waits for `connect.token`, except a route socket, which has no `connect` frame and is refused here.
         const authenticated = await this.isUpgradeAuthenticated(request);
 
-        if (!this.isUpgradeAllowed(request, route !== undefined, authenticated)) {
-            return new Response("Forbidden", { status: 403 });
+        const refusal = this.upgradeRefusal(request, route !== undefined, authenticated);
+
+        if (refusal) {
+            // The body stays a bare "Forbidden"; the reason code rides a header so
+            // the worker can log which gate refused the upgrade (and strip it
+            // before the response reaches the client).
+            return new Response("Forbidden", { headers: { "x-lunora-ws-refusal": refusal }, status: 403 });
         }
 
         // Capture the verified identity the runtime forwarded on the upgrade
