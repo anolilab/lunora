@@ -4182,6 +4182,38 @@ export const backfillNames = defineMigration({
                 expect(errors.some((line) => line.includes("missing required secret"))).toBe(true);
             });
 
+            it("reports a missing required secret before building or pushing a container image", async () => {
+                expect.assertions(3);
+
+                writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
+                writeFileSync(
+                    join(workdir, "lunora", "containers.ts"),
+                    `import { defineContainer } from "@lunora/container";
+export const worker = defineContainer({ image: { build: "./services/worker" } });
+`,
+                    "utf8",
+                );
+                mkdirSync(join(workdir, "services", "worker"), { recursive: true });
+
+                const { calls, spawner } = createRecordingSpawner();
+                const { logger } = silentLogger();
+
+                const result = await runDeployCommand({
+                    cwd: workdir,
+                    dockerAvailable: () => true,
+                    interactive: false,
+                    logger,
+                    railpackAvailable: () => true,
+                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
+                    spawner,
+                });
+
+                expect(result.code).toBe(EXIT_CODE.USAGE);
+                expect(result.error).toMatch(/missing required secret\(s\) on the deploy target/u);
+                // The railpack build and `wrangler containers push` both leave an image in the account's registry.
+                expect(calls).toStrictEqual([]);
+            });
+
             // Every secret the app needs apart from its FCM keys, which each case decides.
             const DEPLOYED_WITHOUT_FCM_KEYS = ["LUNORA_ADMIN_TOKEN", "LUNORA_RELAY_SECRET", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"];
 

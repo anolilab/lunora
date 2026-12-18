@@ -1597,6 +1597,24 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
         return abortResult(preflightError);
     }
 
+    // A missing required secret aborts rather than shipping a worker that will
+    // crash; a terminal deploy first offers to generate + push the mintable ones.
+    // Runs on `--dry-run` too, read-only, for the reason the Artifacts lookup does.
+    // It comes before the image build because the build pushes to the registry and
+    // a missing secret is usually known already: failing after the push leaves an
+    // image behind for a deploy that was never going to ship.
+    const { error: secretAbort, mintedSecretsFile } = await offerMissingSecrets(cwd, options, interactive, driver);
+
+    if (secretAbort !== undefined) {
+        options.logger.error(secretAbort);
+
+        // `mintedSecretsFile` may be set here too — a secret can be recorded
+        // and STILL abort (e.g. the second of two mintable keys failed to
+        // push) — carry it through so the caller's `error` path doesn't drop
+        // the one place that value is now recoverable.
+        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: secretAbort, mintedSecretsFile, validation };
+    }
+
     // The build half of the pre-deploy gates. The read-only checks already ran in
     // the shared pipeline; this pushes container images, so it no-ops on a dry
     // run (enforced inside `buildContainerImages`).
@@ -1605,7 +1623,8 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
     const buildError = driver.toolchain?.prebuildsContainerImages === true ? await buildContainerImages(cwd, options) : undefined;
 
     if (buildError !== undefined) {
-        return abortResult(buildError);
+        // Secrets minted above are already recorded; the caller's error path must not drop that file.
+        return abortResult(buildError, { mintedSecretsFile });
     }
 
     // Non-blocking secret-drift reminder: `wrangler deploy` never pushes
@@ -1625,21 +1644,6 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
     // wrangler reject a deploy that adds a class, and its error does not say
     // which limit (plan 462). Online only with credentials; silent otherwise.
     await warnDurableObjectBudget(validation.wranglerPath, pipeline.target, options.env, options.logger);
-
-    // A missing required secret aborts rather than shipping a worker that will
-    // crash; a terminal deploy first offers to generate + push the mintable ones.
-    // Runs on `--dry-run` too, read-only, for the reason the Artifacts lookup does.
-    const { error: secretAbort, mintedSecretsFile } = await offerMissingSecrets(cwd, options, interactive, driver);
-
-    if (secretAbort !== undefined) {
-        options.logger.error(secretAbort);
-
-        // `mintedSecretsFile` may be set here too — a secret can be recorded
-        // and STILL abort (e.g. the second of two mintable keys failed to
-        // push) — carry it through so the caller's `error` path doesn't drop
-        // the one place that value is now recoverable.
-        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: secretAbort, mintedSecretsFile, validation };
-    }
 
     const spawner = options.spawner ?? defaultSpawner;
     const beforeSpawnError = await runBeforeSpawnSteps(cwd, options, driver, spawner, pipeline.target, validation.wranglerPath);
