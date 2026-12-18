@@ -18,6 +18,12 @@
  * can't race the expiry, short enough that a leaked URL is stale by the time a
  * log is read.
  *
+ * A named admin token with the `studio:live` scope mints a `v2` ticket instead (see {@link mintNamedWsAdminToken}): the same
+ * signature, plus the token's issuance and scopes. It is only half of an admission, because a stateless ticket cannot know
+ * about a revocation: the worker asks the revocation store on every upgrade, and tells the shard with a signal whose
+ * expiry ends the socket's authority. The `v1` verifier below never accepts a `v2` ticket, so every root-only socket gate
+ * stays root-only.
+ *
  * The HMAC envelope (base64url codec, key cache, constant-time verify via
  * `crypto.subtle.verify`) is `shared/hmac-url.ts` — the one canonical
  * definition, so a padding or verify fix there covers this token too.
@@ -30,6 +36,9 @@
  * `tsconfig.json` (a set `rootDir` raises TS6059 for this out-of-package file
  * under `tsc --noEmit`).
  */
+import { isValidAdminTokenName } from "./admin-token";
+import type { AdminTokenScope } from "./admin-token-scope";
+import { isAdminTokenScope } from "./admin-token-scope";
 import { fromBase64Url, signCanonical, verifyCanonical } from "./hmac-url";
 
 /** Version tag baked into (and verified on) every minted token. */
@@ -104,6 +113,104 @@ const verifyWsAdminToken = async (secret: string, token: string, now: number = D
     return verifyCanonical(secret, `${version}.${expString}`, signatureBytes);
 };
 
+/** Version tag of a ticket minted for a named admin token; the root ticket's `v1` never verifies as one, nor this as that. */
+const NAMED_WS_ADMIN_TOKEN_VERSION = "v2";
+
+/**
+ * How long a named token's admin socket keeps its authority after the upgrade. The socket then closes (`4001`) and the
+ * client reconnects with a fresh ticket, which a revoked or expired token can no longer mint. This is the bound on how long
+ * a revoked token's open socket keeps working, so keep it short; the cost of shortening it is a reconnect per window.
+ */
+const NAMED_WS_ADMIN_SOCKET_WINDOW_MS = 120_000;
+
+/** A verified ticket minted for a named admin token. */
+interface NamedWsAdminTicket {
+    /** Epoch ms at which the token issuance this ticket was minted for was created; with `name` it identifies that issuance. */
+    createdAt: number;
+    /** Epoch ms after which the ticket no longer verifies. */
+    expiresAtMs: number;
+    name: string;
+    scopes: AdminTokenScope[];
+    /** Epoch ms at which the named token itself expires, absent when it never does. */
+    tokenExpiresAt?: number;
+}
+
+/**
+ * Mint the ticket that opens the admin socket of a named admin token:
+ *
+ *     token = "v2." + expEpochMs + "." + name + "." + createdAt + "." + (tokenExpiresAt | "0") + "." + (scopes | "-") + "." +
+ *             base64url(HMAC_SHA256(key = LUNORA_ADMIN_TOKEN, msg = everything before it))
+ *
+ * Its expiry never passes the token's own. It carries the issuance (`name`, `createdAt`) so the upgrade can ask the
+ * revocation store about exactly that token, and the scopes so the socket inherits them. Stateless like its root sibling,
+ * but unlike it a ticket alone does not admit a socket: the worker also checks revocation when the socket opens.
+ */
+const mintNamedWsAdminToken = async (
+    secret: string,
+    token: { createdAt: number; expiresAt?: number; name: string; scopes: ReadonlyArray<AdminTokenScope> },
+    options: { now?: number; ttlMs?: number } = {},
+): Promise<MintedWsAdminToken> => {
+    // Whole milliseconds: a fractional expiry would add a `.` to the dot-separated ticket.
+    const expiresAtMs = Math.floor(
+        Math.min((options.now ?? Date.now()) + (options.ttlMs ?? WS_ADMIN_TOKEN_TTL_MS), token.expiresAt ?? Number.POSITIVE_INFINITY),
+    );
+    const scopes = token.scopes.length === 0 ? "-" : [...new Set(token.scopes)].toSorted().join(",");
+    const canonical = `${NAMED_WS_ADMIN_TOKEN_VERSION}.${String(expiresAtMs)}.${token.name}.${String(token.createdAt)}.${String(token.expiresAt ?? 0)}.${scopes}`;
+
+    return { expiresAtMs, token: `${canonical}.${await signCanonical(secret, canonical)}` };
+};
+
+/** Whether `token` is shaped like a named ticket, so a caller can tell a refusal from a token that is simply not one. */
+const isNamedWsAdminToken = (token: string): boolean => token.startsWith(`${NAMED_WS_ADMIN_TOKEN_VERSION}.`);
+
+/**
+ * Verify a named ticket's signature. Never throws. Expiry and revocation are the caller's to check (`expiresAtMs`), so it
+ * can tell a ticket that was genuine and has lapsed, which it refuses, from a string that was never a ticket.
+ */
+const verifyNamedWsAdminToken = async (secret: string, token: string): Promise<NamedWsAdminTicket | undefined> => {
+    const parts = token.split(".");
+
+    if (secret.length === 0 || parts.length !== 7) {
+        return undefined;
+    }
+
+    const [version, expString, name, createdString, tokenExpString, scopeList, signature] = parts as [string, string, string, string, string, string, string];
+    const expiresAtMs = Number(expString);
+    const createdAt = Number(createdString);
+    const tokenExpiresAt = Number(tokenExpString);
+
+    if (
+        version !== NAMED_WS_ADMIN_TOKEN_VERSION ||
+        !isValidAdminTokenName(name) ||
+        signature.length === 0 ||
+        !Number.isFinite(expiresAtMs) ||
+        !Number.isFinite(createdAt) ||
+        !Number.isFinite(tokenExpiresAt)
+    ) {
+        return undefined;
+    }
+
+    let signatureBytes: Uint8Array;
+
+    try {
+        signatureBytes = fromBase64Url(signature);
+    } catch {
+        return undefined;
+    }
+
+    if (!(await verifyCanonical(secret, parts.slice(0, -1).join("."), signatureBytes))) {
+        return undefined;
+    }
+
+    return {
+        createdAt,
+        expiresAtMs,
+        name,
+        scopes: scopeList === "-" ? [] : scopeList.split(",").filter(isAdminTokenScope),
+        ...(tokenExpiresAt === 0 ? {} : { tokenExpiresAt }),
+    };
+};
+
 /**
  * Canonical string the socket binding is signed over. A constant: the binding
  * identifies the master token, not the socket, so every socket authorized under
@@ -129,5 +236,15 @@ const ADMIN_SOCKET_BINDING_CANONICAL = `${WS_ADMIN_TOKEN_VERSION}.admin-socket-b
  */
 const adminSocketBinding = async (secret: string): Promise<string> => signCanonical(secret, ADMIN_SOCKET_BINDING_CANONICAL);
 
-export type { MintedWsAdminToken };
-export { adminSocketBinding, mintWsAdminToken, verifyWsAdminToken, WS_ADMIN_TOKEN_TTL_MS, WS_ADMIN_TOKEN_VERSION };
+export type { MintedWsAdminToken, NamedWsAdminTicket };
+export {
+    adminSocketBinding,
+    isNamedWsAdminToken,
+    mintNamedWsAdminToken,
+    mintWsAdminToken,
+    NAMED_WS_ADMIN_SOCKET_WINDOW_MS,
+    verifyNamedWsAdminToken,
+    verifyWsAdminToken,
+    WS_ADMIN_TOKEN_TTL_MS,
+    WS_ADMIN_TOKEN_VERSION,
+};

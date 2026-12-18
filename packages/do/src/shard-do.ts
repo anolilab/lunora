@@ -468,6 +468,30 @@ const ROOT_ONLY_ADMIN_OPS: ReadonlySet<string> = new Set([
     ADMIN_FUNCTIONS.verifyAdminToken,
 ]);
 
+/**
+ * The frames a named token's admin socket may send: its handshake and unsubscribes, and subscriptions to admin reads that
+ * are not root-only. Anything else (a user query, a table `shape_subscribe`, a `stream`, a whisper) would run beside the
+ * admin reads on a socket that skipped the tenant gate at upgrade, and does more than that token's HTTP admin calls can.
+ */
+const namedAdminFrameAllowed = (envelope: SubscriptionEnvelope): boolean => {
+    if (envelope.type === "connect" || envelope.type === "unsubscribe") {
+        return true;
+    }
+
+    const functionPath = envelope.query?.functionPath;
+
+    return (
+        envelope.type === "subscribe" &&
+        typeof functionPath === "string" &&
+        functionPath.startsWith(ADMIN_FUNCTION_PREFIX) &&
+        !ROOT_ONLY_ADMIN_OPS.has(functionPath)
+    );
+};
+
+/** The attachment fields that mark a socket as a named token's, and when its authority ends. A root socket carries neither. */
+const namedAdminStamp = (grant: undefined | { name?: string; until?: number }): Pick<SocketAttachment, "adminToken" | "adminUntil"> =>
+    grant?.name === undefined || grant.until === undefined ? {} : { adminToken: grant.name, adminUntil: grant.until };
+
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/u;
 
 /**
@@ -8640,6 +8664,21 @@ abstract class ShardDO {
 
         if (clientFrameType === "live") {
             this.sendFrame(ws, JSON.stringify({ message: "live frames are server-only", type: "error" }), "control");
+
+            return;
+        }
+
+        // A named token's admin socket reads admin introspection and does nothing else (see `namedAdminFrameAllowed`).
+        if (inboundAttachment.adminToken !== undefined && !namedAdminFrameAllowed(envelope)) {
+            this.sendFrame(
+                ws,
+                JSON.stringify({
+                    id: (envelope as { id?: string }).id,
+                    message: "a named admin token's socket may only subscribe to admin reads",
+                    type: "error",
+                }),
+                "control",
+            );
 
             return;
         }
@@ -19544,6 +19583,30 @@ abstract class ShardDO {
      * path so admin streaming is opt-in rather than exposed by default.
      */
     private async isAdminSocket(request: Request): Promise<boolean> {
+        return (await this.adminSocketGrant(request)) !== undefined;
+    }
+
+    /**
+     * Who the upgrade's admin credential is: `{}` for root authority, `{ name, until }` for a named token the worker vouched
+     * for with a signed signal (set only after it checked the token's ticket and revocation), or `undefined`. The signal's
+     * own expiry is when the socket's authority ends. A named token's secret never reaches a shard, nor does its ticket
+     * admit anything here: the signal is the only way in, so a revoked token's ticket opens at most an ordinary socket.
+     */
+    private async adminSocketGrant(request: Request): Promise<undefined | { name?: string; until?: number }> {
+        if (await this.hasRootAdminCredential(request)) {
+            return {};
+        }
+
+        const root = ((this.env ?? {}) as { LUNORA_ADMIN_TOKEN?: string }).LUNORA_ADMIN_TOKEN;
+        const signal = request.headers.get(ADMIN_SIGNAL_HEADER);
+        const grant = root === undefined || root.length === 0 || signal === null ? undefined : await verifyAdminSignalGrant(root, signal);
+
+        // The worker signs the scopes its ticket carried; `studio:live` is what let that token mint one. Checked here too, as
+        // `commitRemoteWrites` checks its scope, so a signal made for any other purpose never opens an admin socket.
+        return grant?.scopes.includes("studio:live") === true ? { name: grant.name, until: grant.expiresAtMs } : undefined;
+    }
+
+    private async hasRootAdminCredential(request: Request): Promise<boolean> {
         const adminToken = ((this.env ?? {}) as { LUNORA_ADMIN_TOKEN?: string }).LUNORA_ADMIN_TOKEN;
 
         if (!adminToken || adminToken.length === 0) {
@@ -19604,6 +19667,11 @@ abstract class ShardDO {
      */
     private async attachmentAdminAuthorized(attachment: SocketAttachment): Promise<boolean> {
         if (attachment.admin !== true) {
+            return false;
+        }
+
+        // A named token's socket holds its authority only until the deadline the worker set from the token's own expiry.
+        if (attachment.adminUntil !== undefined && Date.now() >= attachment.adminUntil) {
             return false;
         }
 
@@ -19914,7 +19982,8 @@ abstract class ShardDO {
         // Resolve the admin flag BEFORE accepting the socket: the (async)
         // sub-token HMAC verify must not sit between `acceptWebSocket` and the
         // attachment stamp, or an early frame could race an unstamped socket.
-        const admin = await this.isAdminSocket(request);
+        const adminGrant = await this.adminSocketGrant(request);
+        const admin = adminGrant !== undefined;
 
         const acceptedAt = Date.now();
 
@@ -19962,6 +20031,7 @@ abstract class ShardDO {
             subs: {},
             ...pendingAttachment(authenticated, acceptedAt),
             ...(adminBinding === undefined ? {} : { adminBinding }),
+            ...namedAdminStamp(adminGrant),
             ...(expiresAt === undefined ? {} : { expiresAt }),
             ...(identity === undefined ? {} : { identity }),
             ...(ip === undefined ? {} : { ip }),
@@ -20022,9 +20092,16 @@ abstract class ShardDO {
      * @returns whether the socket was dropped
      */
     private dropIfLapsed(ws: ShardSocketLike, attachment: SocketAttachment = this.readAttachment(ws), now: number = Date.now()): boolean {
-        const { expiresAt, revalidateAt } = attachment;
+        const { adminUntil, expiresAt, revalidateAt } = attachment;
 
-        // No expiry, no window, no user to give one: nothing here can lapse (an anonymous socket, a user-less admin socket).
+        // A named token's admin socket ends at its deadline; the client reconnects with a ticket the token must still be able to mint.
+        if (adminUntil !== undefined && now >= adminUntil) {
+            this.dropLapsedSocket(ws, 4001, "token_expired");
+
+            return true;
+        }
+
+        // No expiry, no window, no user to give one: nothing here can lapse (an anonymous socket, a user-less root admin socket).
         if (expiresAt === undefined && revalidateAt === undefined && attachment.userId === undefined) {
             return false;
         }

@@ -1,8 +1,9 @@
 import type { SocketAttachment, SubscriptionEnvelope } from "@lunora/shard-engine";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { adminSocketBinding, mintWsAdminToken } from "../../../shared/ws-admin-token";
+import { ADMIN_SIGNAL_HEADER, mintAdminSignal } from "../../../shared/admin-token";
+import { adminSocketBinding, mintNamedWsAdminToken, mintWsAdminToken } from "../../../shared/ws-admin-token";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 import createSqliteExec from "./_helpers/node-sqlite";
@@ -278,19 +279,21 @@ class UpgradeShard extends ShardDO {
     }
 }
 
-describe("shardDO admin-socket upgrade flagging", () => {
-    // A single in-memory db is fine — these tests never write, only upgrade.
-    const sql = createSqliteExec();
+// A single in-memory db is fine — the upgrade tests never write, only upgrade.
+const upgradeSql = createSqliteExec();
 
-    const baseState = (): ShardDOState => {
-        return {
-            acceptWebSocket() {},
-            getWebSockets() {
-                return [];
-            },
-            storage: { sql: sql.sql as unknown as ShardDOState["storage"]["sql"] },
-        };
+const upgradeState = (): ShardDOState => {
+    return {
+        acceptWebSocket() {},
+        getWebSockets() {
+            return [];
+        },
+        storage: { sql: upgradeSql.sql as unknown as ShardDOState["storage"]["sql"] },
     };
+};
+
+describe("shardDO admin-socket upgrade flagging", () => {
+    const baseState = upgradeState;
 
     /** Capture the attachment the upgrade stamps onto the accepted socket. */
     const upgradeAndCaptureAttachment = async (
@@ -388,7 +391,7 @@ describe("shardDO admin-socket upgrade flagging", () => {
                 accepted += 1;
             },
             getWebSockets: () => pending as unknown as WebSocket[],
-            storage: { sql: sql.sql as unknown as ShardDOState["storage"]["sql"] },
+            storage: { sql: upgradeSql.sql as unknown as ShardDOState["storage"]["sql"] },
         };
         const shard = new UpgradeShard(state, { LUNORA_WS_BEARER: "user-bearer" });
 
@@ -535,6 +538,214 @@ describe("shardDO admin-socket upgrade flagging", () => {
             });
 
             expect(attachment).toEqual({ admin: true, adminBinding: expect.any(String) as string, connectionId: expect.any(String), subs: {} });
+        });
+    });
+});
+
+describe("shardDO named admin-token sockets", () => {
+    const ENV = { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN };
+
+    const upgradeAndCapture = async (headers: Record<string, string>, url = "https://shard.internal/"): Promise<SocketAttachment | undefined> => {
+        let captured: SocketAttachment | undefined;
+        const server = {
+            serializeAttachment(value: unknown) {
+                captured = value as SocketAttachment;
+            },
+        };
+        const globalWithPair = globalThis as { WebSocketPair?: unknown };
+        const original = globalWithPair.WebSocketPair;
+
+        globalWithPair.WebSocketPair = function WebSocketPair() {
+            return { 0: {}, 1: server } as unknown;
+        };
+
+        try {
+            await new UpgradeShard(upgradeState(), ENV).fetch(new Request(url, { headers: new Headers({ Upgrade: "websocket", ...headers }) }));
+        } catch (error) {
+            if (!(error instanceof RangeError)) {
+                throw error;
+            }
+        } finally {
+            globalWithPair.WebSocketPair = original;
+        }
+
+        return captured;
+    };
+
+    it("stamps the token's name and the signal's expiry on a socket the worker vouched for", async () => {
+        expect.assertions(1);
+
+        const signal = await mintAdminSignal(ADMIN_TOKEN, "console", Date.now(), Number.POSITIVE_INFINITY, ["studio:live"], 90_000);
+        const attachment = await upgradeAndCapture({ [ADMIN_SIGNAL_HEADER]: signal });
+
+        expect(attachment).toMatchObject({
+            admin: true,
+            adminBinding: expect.any(String),
+            adminToken: "console",
+            adminUntil: expect.any(Number),
+        });
+    });
+
+    it("does not admit a socket on its ticket alone, or on a signal made with another key or already lapsed", async () => {
+        expect.assertions(1);
+
+        const ticket = await mintNamedWsAdminToken(ADMIN_TOKEN, { createdAt: 1, name: "console", scopes: ["studio:live"] });
+        const foreign = await mintAdminSignal("another-root", "console");
+        const lapsed = await mintAdminSignal(ADMIN_TOKEN, "console", Date.now() - 120_000);
+
+        // No signal: the ticket in the URL admits nothing at the shard, so a revoked token's ticket opens at most an ordinary socket.
+        const viaTicket = await upgradeAndCapture({}, `https://shard.internal/?token=${encodeURIComponent(ticket.token)}`);
+        const viaForeign = await upgradeAndCapture({ [ADMIN_SIGNAL_HEADER]: foreign });
+        const viaLapsed = await upgradeAndCapture({ [ADMIN_SIGNAL_HEADER]: lapsed });
+
+        expect([viaTicket?.admin, viaForeign?.admin, viaLapsed?.admin]).toStrictEqual([false, false, false]);
+    });
+
+    it("does not admit a socket on a signal that lacks the `studio:live` scope", async () => {
+        expect.assertions(1);
+
+        const attachment = await upgradeAndCapture({
+            [ADMIN_SIGNAL_HEADER]: await mintAdminSignal(ADMIN_TOKEN, "console", Date.now(), Number.POSITIVE_INFINITY, ["migrations"]),
+        });
+
+        expect(attachment?.admin).toBe(false);
+    });
+
+    it("leaves a root socket without a token name or deadline", async () => {
+        expect.assertions(2);
+
+        const attachment = await upgradeAndCapture({ Authorization: `Bearer ${ADMIN_TOKEN}` });
+
+        expect(attachment?.adminToken).toBeUndefined();
+        expect(attachment?.adminUntil).toBeUndefined();
+    });
+
+    describe("on an open socket", () => {
+        let database: ReturnType<typeof createSqliteExec>;
+        let sockets: FakeWebSocket[];
+        let state: ShardDOState;
+
+        beforeEach(() => {
+            database = createSqliteExec();
+            database.raw(`CREATE TABLE "messages" ("__id__" TEXT PRIMARY KEY, "text" TEXT)`);
+            sockets = [];
+            state = {
+                acceptWebSocket(ws) {
+                    sockets.push(ws as unknown as FakeWebSocket);
+                },
+                getWebSockets() {
+                    return sockets as unknown as WebSocket[];
+                },
+                id: { name: "shard-a" },
+                storage: { sql: database.sql as unknown as ShardDOState["storage"]["sql"] },
+            };
+        });
+
+        afterEach(() => {
+            database.close();
+        });
+
+        const namedSocket = async (shard: AdminSubShard, until: number): Promise<FakeWebSocket> => {
+            const ws = createFakeWebSocket();
+
+            shard.registerSocket(ws, { admin: true, adminBinding: await adminSocketBinding(ADMIN_TOKEN), adminToken: "console", adminUntil: until, subs: {} });
+
+            return ws;
+        };
+
+        const subscribe = (id: string, functionPath: string): SubscriptionEnvelope => {
+            return { id, query: { args: {}, functionPath }, type: "subscribe" };
+        };
+
+        it("serves an admin read that is not root-only", async () => {
+            expect.assertions(1);
+
+            const shard = new AdminSubShard(state, ENV);
+            const ws = await namedSocket(shard, Date.now() + 60_000);
+
+            await shard.driveMessage(ws, subscribe("sub-1", ADMIN_FUNCTIONS.getMetrics));
+
+            expect(JSON.parse(ws.sent[0]!)).toEqual({ id: "sub-1", type: "ack" });
+        });
+
+        it.each([
+            ["a user query", { id: "s", query: { args: {}, functionPath: "messages:list" }, type: "subscribe" }],
+            ["a table subscription", { id: "s", query: { args: {} }, type: "subscribe" }],
+            ["a shape subscription", { id: "s", shape: { name: "roomMessages" }, type: "shape_subscribe" }],
+            ["a stream", { id: "s", query: { args: {}, functionPath: ADMIN_FUNCTIONS.getMetrics }, type: "stream" }],
+            ["a whisper", { id: "s", topic: "cursor:room", type: "whisper_subscribe" }],
+            ["a root-only admin read", { id: "s", query: { args: {}, functionPath: ADMIN_FUNCTIONS.listAdminTokens }, type: "subscribe" }],
+        ])("refuses %s, which the token's HTTP admin calls could not do", async (_label, envelope) => {
+            expect.assertions(2);
+
+            const shard = new AdminSubShard(state, ENV);
+            const ws = await namedSocket(shard, Date.now() + 60_000);
+
+            await shard.driveMessage(ws, envelope as SubscriptionEnvelope);
+
+            expect(JSON.parse(ws.sent[0]!)).toMatchObject({ type: "error" });
+            expect(ws.attachment?.subs).toStrictEqual({});
+        });
+
+        it("closes at the deadline instead of serving on, and refuses a new read", async () => {
+            expect.assertions(2);
+
+            const shard = new AdminSubShard(state, ENV);
+            const closed: number[] = [];
+            const ws = await namedSocket(shard, Date.now() - 1);
+
+            (ws as unknown as { close: (code: number) => void }).close = (code) => closed.push(code);
+
+            await shard.driveMessage(ws, subscribe("sub-1", ADMIN_FUNCTIONS.getMetrics));
+
+            expect(dataEnvelopes(ws)).toHaveLength(0);
+            expect(closed).toContain(4001);
+        });
+
+        it("stops pushing at the deadline and closes on the next write flush, without a frame from the client", async () => {
+            expect.assertions(4);
+
+            vi.useFakeTimers({ toFake: ["Date"] });
+            vi.setSystemTime(1_000_000);
+
+            try {
+                const shard = new AdminSubShard(state, ENV);
+                const closed: number[] = [];
+                const ws = await namedSocket(shard, 1_000_000 + 60_000);
+
+                (ws as unknown as { close: (code: number) => void }).close = (code) => closed.push(code);
+
+                await shard.driveMessage(ws, subscribe("sub-1", ADMIN_FUNCTIONS.getMetrics));
+
+                expect(dataEnvelopes(ws)).toHaveLength(1);
+
+                // Before the deadline a write still pushes.
+                shard.changedTable = "documents";
+                await shard.writeRpc();
+
+                expect(dataEnvelopes(ws)).toHaveLength(2);
+
+                // Past it, the flush drops the socket before it sends anything: a revoked token's socket learns nothing more.
+                vi.setSystemTime(1_000_000 + 61_000);
+                await shard.writeRpc();
+
+                expect(dataEnvelopes(ws)).toHaveLength(2);
+                expect(closed).toContain(4001);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("does not hold a root socket to any deadline", async () => {
+            expect.assertions(1);
+
+            const shard = new AdminSubShard(state, ENV);
+            const ws = createFakeWebSocket();
+
+            shard.registerSocket(ws, { admin: true, adminBinding: await adminSocketBinding(ADMIN_TOKEN), subs: {} });
+            await shard.driveMessage(ws, subscribe("sub-1", ADMIN_FUNCTIONS.getMetrics));
+
+            expect(JSON.parse(ws.sent[0]!)).toEqual({ id: "sub-1", type: "ack" });
         });
     });
 });

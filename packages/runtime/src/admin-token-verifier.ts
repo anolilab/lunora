@@ -84,9 +84,12 @@ interface AdminTokenVerifierOptions {
  * answered garbage): it fails closed but is not remembered, so the real token
  * works again as soon as the store does.
  */
-type AdminTokenLookup = { expiresAt?: number; live: true; scopes?: ReadonlyArray<AdminTokenScope> } | { live: false; nameKnown: boolean; transient?: boolean };
+type AdminTokenLookup =
+    { createdAt?: number; expiresAt?: number; live: true; scopes?: ReadonlyArray<AdminTokenScope> } | { live: false; nameKnown: boolean; transient?: boolean };
 
 interface AdminTokenGrant {
+    /** When this issuance of the name was created: with `name`, the identity a revocation is recorded under. */
+    createdAt?: number;
     /** The token's own expiry, when it has one. Unlike `until`, which is only the cache window. */
     expiresAt?: number;
     name: string;
@@ -294,6 +297,7 @@ const createAdminTokenVerifier = ({ listNames, lookup, now = Date.now }: AdminTo
                 name,
                 scopes: live.scopes ?? [],
                 until,
+                ...(live.createdAt === undefined ? {} : { createdAt: live.createdAt }),
                 ...(live.expiresAt === undefined ? {} : { expiresAt: live.expiresAt }),
             };
 

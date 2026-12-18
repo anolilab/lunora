@@ -259,10 +259,43 @@ pnpm exec wrangler deploy
 
 Use the same value as the app. When you rotate it, set it on both Workers.
 
-The proxy needs the root token because a named token cannot open the Studio's
-live panels or manage tokens. Scopes do not change that: `migrations` is the only
-scope, and it adds additive SQL migrations, nothing else. With a named token in
-the secret, the pages that use plain HTTP work and the live panels do not.
+### Keep the root token out of the proxy
+
+The proxy does not have to hold the root token. A named token with the
+`studio:live` scope can request the ticket for the live panels, so the proxy can
+hold that token instead:
+
+```bash
+lunora admin-token create studio-proxy --scope studio:live
+pnpm exec wrangler secret put LUNORA_ADMIN_TOKEN
+```
+
+Paste the printed `lnat.studio-proxy.…` value when `wrangler` asks. Your app
+Worker keeps the root token; only the proxy holds the named one.
+
+What the named token gets, compared with the root token:
+
+- The ticket it requests carries that token's name and scopes. It never lasts
+  longer than the token does, and the app checks the token again each time a
+  socket opens. Once you revoke the token, or it expires, a new ticket opens
+  nothing.
+- A socket opened this way can read the same admin data the token can already read
+  over HTTP, and nothing else: it refuses user queries, table subscriptions,
+  streams and whispers, and the admin reads that only the root token may run.
+- A socket keeps its access for at most two minutes, or until the token expires,
+  whichever comes first. After that it is sent nothing more, and it closes the next
+  time the app writes or the Studio sends a frame. The Studio then reconnects and
+  requests a new ticket, which a revoked token can no longer get. So a token you
+  revoke stops delivering live data within two minutes. Plain HTTP calls stop within
+  30 seconds. An open socket does not renew its access in place, so a call to
+  re-authenticate it closes it and the Studio reconnects.
+- The live scheduled-jobs list (`/_lunora/admin/scheduled/ws`) still needs the root
+  token. With a named token, that one panel shows no live updates.
+- A named token still cannot manage tokens. Without `studio:live` it is refused
+  with `ADMIN_SCOPE_REQUIRED`.
+
+Create the token with `--expires-days` and rotate it on a schedule, as for any
+named token.
 
 ## 7. Check the result
 
@@ -284,7 +317,9 @@ and not the person. Cloudflare Access keeps its own log of who signed in.
 The Studio sends its token in the `Authorization` header, never in a URL. A
 browser cannot set that header on a WebSocket, so the Studio first requests a
 ticket from `/_lunora/admin/ws-token`. The ticket is valid for 60 seconds, and it
-is the only credential that appears in a URL.
+is the only credential that appears in a URL. A ticket requested with a named
+token also stops when that token does, and the app refuses it at once if the token
+was revoked.
 
 The Studio calls these routes:
 
