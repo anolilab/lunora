@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createKvIntrospector, createKvIntrospectorFromEnv } from "../../src/kv/kv-introspector";
 import type { KVNamespaceLike } from "../../src/kv/types";
+import kvGet from "./kv-get-double";
 
 /** Minimal in-memory `KVNamespaceLike` double — enough surface for the introspector + the duck-type guard. */
 const fakeNamespace = (seed: Record<string, string> = {}): KVNamespaceLike => {
@@ -11,7 +12,7 @@ const fakeNamespace = (seed: Record<string, string> = {}): KVNamespaceLike => {
         delete: async (key) => {
             store.delete(key);
         },
-        get: async (key) => store.get(key) ?? null,
+        get: kvGet(async (key) => store.get(key) ?? null),
         getWithMetadata: async (key) => {
             return { metadata: null, value: store.get(key) ?? null };
         },
@@ -104,7 +105,7 @@ describe("createKvIntrospectorFromEnv", () => {
         const store = new Map<string, Uint8Array>();
         const namespace: KVNamespaceLike = {
             delete: async () => {},
-            get: async () => null,
+            get: kvGet(async () => null),
             // Only the `arrayBuffer` read is exercised here.
             getWithMetadata: async (key) => {
                 const value = store.get(key);

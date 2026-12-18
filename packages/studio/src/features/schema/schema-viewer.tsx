@@ -206,7 +206,10 @@ export const SchemaViewer = ({ initialShardKey, initialTable, schemaEditable }: 
     const shardTableNames = (tables ?? []).map((table) => table.name);
 
     return (
-        <div className="flex flex-col gap-4" data-testid="lunora-schema">
+        // Full-height tab (see `FULL_HEIGHT_TABS`): the shell hands over the whole
+        // panel without padding, so this owns both — the graph fills what is left
+        // and the table list scrolls on its own.
+        <div className="flex min-h-0 flex-1 flex-col gap-4 p-6" data-testid="lunora-schema">
             <div className="flex flex-wrap items-center gap-3">
                 <ShardInput onChange={setShardKey} testId="sc-shard-input" value={shardKey} />
 
@@ -251,7 +254,7 @@ export const SchemaViewer = ({ initialShardKey, initialTable, schemaEditable }: 
             )}
 
             {view === "graph" && (
-                <div className="flex flex-col gap-2" data-testid="sc-graph-view">
+                <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="sc-graph-view">
                     {error !== null && (
                         <p className="text-sm text-destructive" data-testid="sc-error" role="alert">
                             {error}
@@ -262,12 +265,12 @@ export const SchemaViewer = ({ initialShardKey, initialTable, schemaEditable }: 
                             {globalError}
                         </p>
                     )}
-                    <SchemaDiagram columnsError={shardColumnsError[shardKey] === true} tables={diagramTables} testIdPrefix="sc-graph" />
+                    <SchemaDiagram columnsError={shardColumnsError[shardKey] === true} fill tables={diagramTables} testIdPrefix="sc-graph" />
                 </div>
             )}
 
             {view === "list" && (
-                <div className="flex flex-col gap-4">
+                <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-auto">
                     <Card data-testid="sc-shard-section" size="sm">
                         <CardHeader>
                             <div className="flex items-center gap-2">

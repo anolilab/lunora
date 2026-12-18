@@ -1,3 +1,23 @@
+## @lunora/codegen [1.0.0-alpha.480](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.479...@lunora/codegen@1.0.0-alpha.480) (2026-12-18)
+
+- fix(codegen): follow assignments to a let that holds a sink key (#1954)
+
+## @lunora/codegen [1.0.0-alpha.479](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.478...@lunora/codegen@1.0.0-alpha.479) (2026-12-18)
+
+- fix(codegen): judge getMany batches built by filter, flat and flatMap (#1952)
+
+## @lunora/codegen [1.0.0-alpha.478](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.477...@lunora/codegen@1.0.0-alpha.478) (2026-12-18)
+
+- feat(bindings): read many KV keys in one operation with ctx.kv.getMany (#1942)
+
+## @lunora/codegen [1.0.0-alpha.477](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.476...@lunora/codegen@1.0.0-alpha.477) (2026-12-18)
+
+- fix(auth): stop sharing in-flight migration promises across requests (#1948)
+
+## @lunora/codegen [1.0.0-alpha.476](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.475...@lunora/codegen@1.0.0-alpha.476) (2026-12-18)
+
+- fix(shard-engine): replay remote-write updates as the rows the mirror stored (#1939)
+
 ## @lunora/codegen [1.0.0-alpha.475](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.474...@lunora/codegen@1.0.0-alpha.475) (2026-12-17)
 
 - feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)

@@ -1,6 +1,6 @@
 {
     "name": "@lunora/codegen",
-    "version": "1.0.0-alpha.475",
+    "version": "1.0.0-alpha.480",
     "description": "Code generator for Lunora: emits _generated/{api,server,dataModel}.ts from your schema",
     "keywords": [
         "cloudflare",
@@ -67,11 +67,11 @@
         "fallow:health": "fallow health --score"
     },
     "dependencies": {
-        "@lunora/advisor": "^1.0.0-alpha.304",
+        "@lunora/advisor": "^1.0.0-alpha.305",
         "@lunora/agent": "^1.0.0-alpha.293",
         "@lunora/container": "^1.0.0-alpha.114",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
-        "@lunora/platform": "^1.0.0-alpha.89",
+        "@lunora/platform": "^1.0.0-alpha.90",
         "@lunora/queue": "^1.0.0-alpha.152",
         "@lunora/scheduler": "^1.0.0-alpha.181",
         "@lunora/values": "^1.0.0-alpha.100",
@@ -83,12 +83,12 @@
     },
     "devDependencies": {
         "@codspeed/vitest-plugin": "catalog:test",
-        "@lunora/bindings": "^1.0.0-alpha.155",
+        "@lunora/bindings": "^1.0.0-alpha.156",
         "@lunora/client": "^1.0.0-alpha.316",
-        "@lunora/do": "^1.0.0-alpha.322",
+        "@lunora/do": "^1.0.0-alpha.323",
         "@lunora/payment": "^1.0.0-alpha.288",
         "@lunora/server": "^1.0.0-alpha.303",
-        "@lunora/shard-engine": "^1.0.0-alpha.229",
+        "@lunora/shard-engine": "^1.0.0-alpha.230",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",

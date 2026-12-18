@@ -138,7 +138,7 @@ let freeLoaded = false;
 
 // Single-flight per list, evicted on rejection so a transient failure doesn't brick the
 // gate for the isolate's life — a memoised rejection would make `emailGateMiddleware`
-// answer 500 forever. Mirrors `audit.ts`'s `ensured` and `migrate.ts`'s `migrating`.
+// answer 500 forever. Mirrors `audit.ts`'s `ensured`.
 const loadOnce = (current: Promise<void> | undefined, load: () => Promise<void>, evict: () => void): Promise<void> => {
     if (current) {
         return current;

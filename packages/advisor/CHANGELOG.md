@@ -1,3 +1,7 @@
+## @lunora/advisor [1.0.0-alpha.305](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.304...@lunora/advisor@1.0.0-alpha.305) (2026-12-18)
+
+- feat(bindings): read many KV keys in one operation with ctx.kv.getMany (#1942)
+
 ## @lunora/advisor [1.0.0-alpha.304](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.303...@lunora/advisor@1.0.0-alpha.304) (2026-12-16)
 
 - feat(server): add typed application events (#1898)

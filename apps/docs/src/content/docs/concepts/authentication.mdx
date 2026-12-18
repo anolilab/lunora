@@ -255,9 +255,12 @@ const provision = (env) => (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec
 // Each backfill runs unless switched off, for an app that runs its own.
 const backfills = { canonicalEmail: true, invitationEmail: true };
 
-// One init per isolate, held as a promise so concurrent first requests share it;
-// a failure is dropped so the next request retries.
-let authInit;
+// One init per isolate. Remember only the finished instance: an in-flight promise
+// held here would never settle if the request that started it were cancelled
+// (on Workers a promise only settles inside its own request), and every later
+// request would fail awaiting it. Concurrent first requests each run the init,
+// which is safe; a failure is not remembered, so the next request retries.
+let auth;
 let options;
 
 const initAuth = async (env) => {
@@ -276,12 +279,9 @@ const initAuth = async (env) => {
 
 export default {
     async fetch(request, env, ctx) {
-        authInit ??= initAuth(env).catch((error) => {
-            authInit = undefined;
-            throw error;
-        });
+        auth ??= await initAuth(env);
 
-        const authResponse = await handleAuthRequest(await authInit, request);
+        const authResponse = await handleAuthRequest(auth, request);
         if (authResponse) return authResponse;
 
         // … hand off to your Lunora worker
@@ -313,7 +313,7 @@ const authWorkerOptions = (env, auth) => {
 };
 
 // … spread it into the options you give `createWorker`:
-// createWorker({ ...yourOptions, ...authWorkerOptions(env, await authInit) })
+// createWorker({ ...yourOptions, ...authWorkerOptions(env, auth) })
 ```
 
 - `provision` creates the `.global()` tables before auth's first statement.

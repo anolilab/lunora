@@ -244,18 +244,43 @@ Decision 2. The handler-facing `ctx.db` on a mirror is wrapped (`recordRemoteWri
 / `insertManyUnsafe` / `patch` / `patchIf` / `patchMany` / `patchWhere` / `replace` / `delete` /
 `deleteMany` / `deleteWhere` / `deleteAll` / `restore` call is recorded after it ran on the mirror, with the id
 the mirror minted. The writer's own derived writes (triggers, cascades, companions) go through its internal
-reference and are not recorded; the deployed writer derives them again. `patchIf` is recorded as a `patch` only
-when it applied (validation keeps its condition's row unchanged until the replay). Each recorded write is a copy
+reference and are not recorded; the deployed writer derives them again. An update call (`patch`, `patchIf`,
+`patchMany`, `patchWhere`, `replace`, `restore`) is recorded as one `update` per row it stored (`storedUpdateOf`,
+fed by `ShardDO.recordRemoteWriteDelta` from the writer's `broadcast` before the `after` triggers ran), carrying
+only the columns that write set (`RowWriteDetail.written`: its patch's, an `$onUpdateFn` value included, even one
+equal to the stored value) or otherwise changed against the row it started from (a `before` trigger's in-place
+nested change, which the `asStored` replay keeps from running twice by handing that trigger a copy), and the
+columns it removed. A column only an earlier trigger set (an id it minted locally) does not ship: the deployed
+replay runs that trigger again. The broadcast's second argument marks a trigger's or an `onDelete` action's write
+(`RowWriteDetail.derived`), which is left out. A `patchIf` whose
+condition failed stores nothing and ships nothing (validation keeps its row unchanged until the replay). Each recorded write is a copy
 taken when the call returns, so a handler that reuses one document object across writes ships each write's own
 state. Only a `ctx.db` built for a mutation records (`ShardDO.handlerDb`, given the function kind by the
 generated `buildCtx`); an action's `ctx.db` refuses even while a mutation's capture is open beside it.
+
+A soft delete (`delete` / `deleteMany` / `deleteWhere` / `deleteAll` on a `.softDelete()` table) is an update of the
+marker, which the writer reports like one. Each row the call soft-deleted ships as a by-id `delete` carrying that
+update's columns as `set`: the marker and the `$onUpdateFn` values it stamped. So a `deleteWhere` or `deleteAll` no
+longer ships its `where`, and one that names a row a trigger inserted during the mutation is refused at commit, as a
+`patchWhere` is. A row an `onDelete` cascade soft-deleted is derived and ships nothing: the deployed cascade
+soft-deletes it again and stamps its own marker and update hooks, the same rule as a trigger's write. A hard delete,
+and a soft one that stored nothing (no row matched, or each was deleted already), ships as the call.
 
 `__lunora_admin__:commitRemoteWrites` validates and replays in **one** transaction under the deployed writer gate,
 through the generated `adminWriter(headroom, auth)` (now `protected override`, with an `auth` parameter so
 `.serverDefault()` columns stamp the dev caller's user). An insert replays the row the mirror stored, before its
 `after` triggers, through `allowExplicitId` with `checkForeignKeys`, so its id, defaults and `_creationTime` are the
-ones the handler saw. A foreign-key check is reported as a read of the parent's table. Then `flushChangedTables()`
-re-runs deployed live queries.
+ones the handler saw. An `update` replays as `replace` with `asStored`, which merges its columns over the deployed row:
+an `$onUpdateFn` value is the one the handler may have returned or copied, a `v.from` column is not parsed again, a
+server default keeps the value the update left it, and an optional field's stored `null` passes as on `patch`.
+Validators, the foreign-key check, triggers and unique indexes still run deployed-side. A soft delete's `delete`
+replays with `asStored: { set }`, which writes the marker and update-hook values given instead of computing them,
+checks them against their columns' validators as a stored `replace` does, and refuses a table without
+`.softDelete()`, a missing marker or any other column (`DeleteOptions` cannot express it on a hard delete, and the
+wire parser refuses a hard delete carrying `set`); its delete triggers, `onDelete` actions and
+companion removals run as on any soft delete. The `.global()` writer (`sql-store`) refuses `asStored` on
+`replace` and `delete` alike. Hard deletes still ship as calls. A foreign-key check is
+reported as a read of the parent's table. Then `flushChangedTables()` re-runs deployed live queries.
 
 ### 7.3 The local transaction
 
@@ -274,8 +299,8 @@ committing twice. When a re-run refuses or writes nothing, the mirror sends a pr
 replay key): the deployed shard answers the stored result if the key exists, so a commit whose reply was lost is
 not reported as a failure. A mutation an action composed carries its own `TransactionCaller` (the ctx's identity,
 the system-dispatch check and a key derived as `<action key>/runMutation/<n>`), passed into the span rather than
-read from the shard's per-request fields, which a sibling request may have overwritten. Patches that
-`.dropStalePatches()` dropped locally are left out of the set (`patchWhere` excludes them by id). Inserts that
+read from the shard's per-request fields, which a sibling request may have overwritten. A patch
+`.dropStalePatches()` dropped locally stores no row, so it ships nothing. Inserts that
 skip the `v.from` transform (trusted ids, `insertManyUnsafe`) ship the stored row. The validation epoch is read
 live, not from the view's construction. The follower's own replay calls `runLocalTransaction`
 directly. A commit whose pull-back fails is reported (`recordShapeError`), not thrown: the write stands, and a
@@ -330,7 +355,11 @@ harmless if repeated). RLS stays local-only (§8).
 ### 7.6 Tests
 
 - `packages/shard-engine/__tests__/remote-writes.test.ts`: validation (each conflict), parsing, replay order and id
-  handling, the recording proxy (expansions, no-capture / `wipeShard` / `.global()` refusals, RLS unwrap).
+  handling, the recording proxy (expansions, no-capture / `wipeShard` / `.global()` refusals, RLS unwrap), and
+  updates replayed between two real writers (`$onUpdateFn` value, `patchWhere`, trigger-made updates, a column an
+  earlier trigger set, a removed column, a missing parent, a transform column and a stored `null`), and soft deletes
+  replayed the same way (the marker and `$onUpdateFn` value under a different deployed clock, `deleteWhere` per row,
+  the delete trigger and the `onDelete` cascade running again deployed-side, a hard delete shipped as the call).
 - `packages/shard-engine/__tests__/remote-data.test.ts`: the commit transport (wire encoding, conflict data,
   errors), the writes verdict and env flag.
 - `packages/do/__tests__/shard-do.remote-writes.test.ts`: mirror → proxy → deployed commit end to end with
@@ -377,6 +406,12 @@ Resolved by the user on 2026-12-16 (built in the phase-2 follow-up):
 4. **Vector sync on admin writes:** the generated `adminWriter` syncs Vectorize after commit like the normal writer
    (Studio row edits included); CDC apply (the owner already synced) and bulk import (`backfillVectors`) opt out.
    `ctx.vectors` writes on a mirror are refused (§7.4).
-5. **`.dropStalePatches()` tables:** only applied patches are recorded (§7.3).
+5. **`.dropStalePatches()` tables:** only applied patches are recorded (§7.3); a dropped patch stores no row.
 6. **Caller fields on a composed mutation:** threaded through `TransactionCaller` (§7.3).
 7. **Side effects of a re-run:** refused with `REMOTE_DATA_SIDE_EFFECT` (§7.4).
+
+Resolved after #1934 (update images):
+
+8. **Soft-delete stamps** (#1938). A soft delete ships per row with the marker image the mirror stored and replays
+   through `delete`'s `asStored`, so triggers, cascades and companion removals still run (§7.2). A cascaded row's
+   stamps are computed deployed-side, as a trigger's are.

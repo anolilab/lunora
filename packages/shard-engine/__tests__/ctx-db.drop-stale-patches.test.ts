@@ -97,17 +97,22 @@ describe("ctx-db .dropStalePatches()", () => {
         expect(dropped[0]).toEqual({ fields: ["title"], id, table: "documents" });
     });
 
-    it("marks a drop made by a trigger's patch, so it is not taken for the drop of the call that fired it", async () => {
+    it("drops a trigger's stale patch of the row the firing patch just wrote, which stays as the call left it", async () => {
         expect.assertions(3);
 
         runShardMigrations(harness.sql, schema, { cdc: true });
 
         let baseline: number | undefined;
         const dropped: Harness["dropped"] = [];
+        const updates: { id: string; title: unknown }[] = [];
         const { documents } = schema.tables;
         const writer = createShardContextDatabase({
             baselineSeq: () => baseline,
-            broadcast: () => undefined,
+            broadcast: (delta) => {
+                if (delta.op === "update") {
+                    updates.push({ id: delta.key, title: delta.row?.["title"] });
+                }
+            },
             cdc: true,
             clock: () => 1_700_000_000_000,
             onStalePatchDropped: (event) => dropped.push(event),
@@ -137,8 +142,9 @@ describe("ctx-db .dropStalePatches()", () => {
         await writer.patch("documents", id, { title: "mine" });
 
         await expect(writer.get("documents", id)).resolves.toMatchObject({ title: "mine" });
-        expect(dropped).toHaveLength(1);
-        expect(dropped[0]).toStrictEqual({ fields: ["title"], id, table: "documents", triggered: true });
+        // The trigger's patch was dropped as stale, so the only update stored is the call's own.
+        expect(dropped).toStrictEqual([{ fields: ["title"], id, table: "documents" }]);
+        expect(updates).toStrictEqual([{ id, title: "mine" }]);
     });
 
     it("reports a stale conditional patch as not applied and leaves the row alone", async () => {

@@ -136,7 +136,8 @@ data export/import, migrations, the Studio, scheduled-job admin.
       which lands in access logs and browser history. Instead of the raw
       master token, the worker mints a short-lived (60s) HMAC-signed sub-token
       via `POST /_lunora/admin/ws-token` (itself gated by the master token in
-      the `Authorization` header). The worker accepts only a minted sub-token in
+      the `Authorization` header, or by a named token with the `studio:live`
+      scope, whose ticket also ends when that token is revoked or expires). The worker accepts only a minted sub-token in
       `?token=`, never the master token. It forwards the request as it arrived, and
       the Durable Object refuses a raw master token or raw session bearer in
       `?token=`. Only minted sub-tokens (or the master token in the `Authorization`

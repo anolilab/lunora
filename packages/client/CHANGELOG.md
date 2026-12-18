@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.318](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.317...@lunora/client@1.0.0-alpha.318) (2026-12-18)
+
+- fix(errors): warn on a custom code with no status (#1947)
+
 ## @lunora/client [1.0.0-alpha.317](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.316...@lunora/client@1.0.0-alpha.317) (2026-12-17)
 
 - fix(do): run a client's mutations on a shard in the order it sent them (#1923)

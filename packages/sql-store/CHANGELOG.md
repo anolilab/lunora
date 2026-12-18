@@ -1,3 +1,11 @@
+## @lunora/sql-store [1.0.0-alpha.258](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.257...@lunora/sql-store@1.0.0-alpha.258) (2026-12-18)
+
+- fix(shard-engine)!: replay soft-delete stamps as the mirror stored them (#1941)
+
+## @lunora/sql-store [1.0.0-alpha.257](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.256...@lunora/sql-store@1.0.0-alpha.257) (2026-12-18)
+
+- fix(shard-engine): replay remote-write updates as the rows the mirror stored (#1939)
+
 ## @lunora/sql-store [1.0.0-alpha.256](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.255...@lunora/sql-store@1.0.0-alpha.256) (2026-12-16)
 
 - feat(server): add forbid() policies and nudge towards rls("required") (#1901)

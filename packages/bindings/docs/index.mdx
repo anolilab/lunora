@@ -42,6 +42,18 @@ export const setFlag = mutation
 export const getFlag = query.input({ name: v.string() }).query(async ({ ctx, args: { name } }) => ctx.kv.get(`flag:${name}`));
 ```
 
+`ctx.kv.getMany(keys)` reads up to 100 keys as a single KV operation, where 100 `get` calls would spend 100 of a Worker's 1,000-operation budget. It resolves to a `Map` with an entry per distinct key (`null` when absent), keyed by the keys you passed:
+
+```ts
+export const getFlags = query.input({ names: v.array(v.string()) }).query(async ({ ctx, args: { names } }) => {
+    const found = await ctx.kv.getMany(names.map((name) => `${ctx.auth.userId}:flag:${name}`));
+
+    return names.map((name) => found.get(`${ctx.auth.userId}:flag:${name}`) ?? null);
+});
+```
+
+A repeated key is read once, an empty list never reaches KV, and more than 100 distinct keys throws. KV also fails the whole call when the combined values exceed 25 MB. As with `get`, a key taken from `args` needs a server-trusted identity prefix; `kv_unscoped_user_key_idor` flags a `getMany` whose keys do not have one.
+
 ## Images — `@lunora/bindings/images`
 
 Cloudflare Images transforms (resize / format / optimize) plus signed and unsigned delivery URLs. Action-only (non-deterministic compute). Add an `images` binding (`env.IMAGES`):

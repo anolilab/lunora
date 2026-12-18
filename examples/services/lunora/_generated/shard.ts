@@ -1221,8 +1221,8 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                         return readUserId() ?? null;
                     },
                 },
-                broadcast: (delta) => {
-                    this.recordRemoteWriteDelta(delta);
+                broadcast: (delta, write) => {
+                    this.recordRemoteWriteDelta(delta, write);
                     this.recordChangedTable(delta.table, delta.indexKeys);
                 },
                 // Read at call time, not captured: the baseline belongs to the

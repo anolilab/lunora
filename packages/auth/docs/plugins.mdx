@@ -805,23 +805,23 @@ import { createMigrationAuth, ensureMigrated } from "@lunora/auth/migrate";
 
 import { authOptions, buildAuth } from "../../lunora/auth";
 
-// Per isolate, not per request: better-auth's migrator emits a bare
-// `CREATE TABLE`, so two concurrent runs against a fresh database leave the
-// loser with `table user already exists`. Holding the PROMISE (not a boolean)
-// is what makes concurrent cold requests share one run; clearing it on failure
-// is what lets a transient error retry.
-let migrated: Promise<void> | null = null;
+// Per isolate, not per request. Remember only a FINISHED migration: a promise
+// held in module state would never settle if the request that started it were
+// cancelled (on Workers a promise can only settle inside its own request), and
+// every later request in the isolate would then fail awaiting it. Two concurrent
+// cold requests both migrate; `ensureMigrated` recovers when one loses the race
+// to create a table, index or column.
+let migrated = false;
 
 export default {
     async fetch(request, env, ctx) {
         const auth = buildAuth(env);
 
         // Raw D1 for the migrator; every other option is the serving instance's.
-        migrated ??= ensureMigrated(createMigrationAuth({ ...authOptions(env), database: env.DB })).catch((error) => {
-            migrated = null;
-            throw error;
-        });
-        await migrated;
+        if (!migrated) {
+            await ensureMigrated(createMigrationAuth({ ...authOptions(env), database: env.DB }));
+            migrated = true;
+        }
 
         const authResponse = await handleAuthRequest(auth, request);
         if (authResponse) return authResponse;
@@ -852,6 +852,15 @@ import('node:sqlite').then(async ({ DatabaseSync }) => {
 
 wrangler d1 execute my-db --file schema.sql
 ```
+
+The compiled `CREATE TABLE` / `CREATE INDEX` statements carry `IF NOT EXISTS`
+(SQLite and Postgres), so applying the file again, or while a running worker
+migrates, is harmless. It does not add columns to tables that already exist:
+after enabling a plugin that extends `user` or `session`, compile against the
+live database so the output contains the missing `ALTER TABLE ... ADD COLUMN`
+statements, which are applied once. An index or table that already exists
+under the same name counts as applied: its definition is not compared with the
+one in the file.
 
 The migration runner discovers every loaded plugin's tables, so adding
 `organization()` / `admin()` / Polar / etc. picks them up for free.

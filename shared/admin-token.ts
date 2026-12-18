@@ -100,9 +100,10 @@ const mintAdminSignal = async (
     now: number = Date.now(),
     notAfter: number = Number.POSITIVE_INFINITY,
     scopes: ReadonlyArray<AdminTokenScope> = [],
+    ttlMs: number = ADMIN_SIGNAL_TTL_MS,
 ): Promise<string> => {
     // Whole milliseconds: a fractional expiry would add a `.` to the dot-separated signal.
-    const head = `${ADMIN_SIGNAL_VERSION}.${String(Math.floor(Math.min(now + ADMIN_SIGNAL_TTL_MS, notAfter)))}.${name}`;
+    const head = `${ADMIN_SIGNAL_VERSION}.${String(Math.floor(Math.min(now + ttlMs, notAfter)))}.${name}`;
     const canonical = scopes.length === 0 ? head : `${head}.${[...new Set(scopes)].toSorted().join(",")}`;
 
     return `${canonical}.${await signCanonical(rootToken, canonical)}`;
@@ -116,7 +117,7 @@ const verifyAdminSignalGrant = async (
     rootToken: string,
     signal: string,
     now: number = Date.now(),
-): Promise<undefined | { name: string; scopes: AdminTokenScope[] }> => {
+): Promise<undefined | { expiresAtMs: number; name: string; scopes: AdminTokenScope[] }> => {
     if (rootToken.length === 0) {
         return undefined;
     }
@@ -148,7 +149,7 @@ const verifyAdminSignalGrant = async (
         return undefined;
     }
 
-    return { name, scopes: scopeList === undefined ? [] : scopeList.split(",").filter(isAdminTokenScope) };
+    return { expiresAtMs, name, scopes: scopeList === undefined ? [] : scopeList.split(",").filter(isAdminTokenScope) };
 };
 
 /** {@link verifyAdminSignalGrant}'s token name alone. Never throws. */

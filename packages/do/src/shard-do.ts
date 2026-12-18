@@ -112,6 +112,7 @@ import type {
     ReplicaReadiness,
     ResolvedShape,
     RlsPoliciesResult,
+    RowWriteDetail,
     RpcRequest,
     ScheduleOutbox,
     SchedulerLike,
@@ -130,6 +131,7 @@ import type {
     SocketAttachment,
     SqlExec,
     StorageRulesResult,
+    StoredUpdate,
     StudioFeaturesResult,
     SubscriptionEnvelope,
     SubscriptionIdentity,
@@ -261,6 +263,7 @@ import {
     siblingSecretOf,
     stableStringify,
     stableWireKey,
+    storedUpdateOf,
     subscriptionFrames,
     summarizeFanoutTopics,
     summarizeSubscriptions,
@@ -464,6 +467,33 @@ const ROOT_ONLY_ADMIN_OPS: ReadonlySet<string> = new Set([
     ADMIN_FUNCTIONS.runAs,
     ADMIN_FUNCTIONS.verifyAdminToken,
 ]);
+
+/**
+ * The frames a named token's admin socket may send: its handshake and unsubscribes, and subscriptions to admin reads that
+ * are not root-only. Anything else (a user query, a table `shape_subscribe`, a `stream`, a whisper) would run beside the
+ * admin reads on a socket that skipped the tenant gate at upgrade, and does more than that token's HTTP admin calls can.
+ */
+const namedAdminFrameAllowed = (envelope: SubscriptionEnvelope): boolean => {
+    if (envelope.type === "connect" || envelope.type === "unsubscribe") {
+        return true;
+    }
+
+    const functionPath = envelope.query?.functionPath;
+
+    return (
+        envelope.type === "subscribe" &&
+        typeof functionPath === "string" &&
+        functionPath.startsWith(ADMIN_FUNCTION_PREFIX) &&
+        !ROOT_ONLY_ADMIN_OPS.has(functionPath)
+    );
+};
+
+/** An upgrade carrying an admin signal that no credential here accepted. */
+const refusesUnacceptedSignal = (request: Request, admitted: boolean): boolean => !admitted && request.headers.has(ADMIN_SIGNAL_HEADER);
+
+/** The attachment fields that mark a socket as a named token's, and when its authority ends. A root socket carries neither. */
+const namedAdminStamp = (grant: undefined | { name?: string; until?: number }): Pick<SocketAttachment, "adminToken" | "adminUntil"> =>
+    grant?.name === undefined || grant.until === undefined ? {} : { adminToken: grant.name, adminUntil: grant.until };
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/u;
 
@@ -2195,8 +2225,6 @@ const assertRemoteWritable = (link: RemoteDataLink, system: boolean): void => {
 
 /** One mutation run's `--allow-remote-writes` capture: what its `ctx.db` wrote and the tables it read. */
 interface RemoteWriteCapture {
-    /** The patches `.dropStalePatches()` dropped during the run, which must not ship. */
-    dropped: { id: string; table: string }[];
     /** The function whose `ctx.db` made the first write, named in the deployed audit entry. */
     functionPath?: string;
     /** Every row an insert stored during the run, a trigger's included, as stored before its `after` triggers ran. */
@@ -2206,6 +2234,8 @@ interface RemoteWriteCapture {
     /** Why the set must not commit though the handler returned: a bulk write it caught had partly applied. */
     refused?: Error;
     tables: Set<string>;
+    /** Every update stored outside a trigger during the run, in order, as `storedUpdateOf` reads it. */
+    updated: StoredUpdate[];
     writes: RemoteWrite[];
 }
 
@@ -2228,6 +2258,15 @@ interface RemoteWriteRun<T> extends RemoteWriteCapture {
     position: { appliedSeq: number; epoch: string };
     result: T;
 }
+
+/** The replay key of a write set whose ops did not parse, when the rest of it does. */
+const replayKeyOf = (args: Record<string, unknown>): RemoteWriteSet["replay"] => {
+    try {
+        return parseRemoteWriteSet({ ...args, writes: [] }).replay;
+    } catch {
+        return undefined;
+    }
+};
 
 /** The local caller a remote write set replays as, or `undefined` for an anonymous one. */
 const remoteWriteCaller = (userId: string | undefined, identity: Record<string, unknown> | undefined): RemoteWriteSet["identity"] =>
@@ -4869,12 +4908,7 @@ abstract class ShardDO {
      * both worlds. This is the trace: table, row and the fields the caller tried
      * to write, on the request log the studio and `ctx.log` readers already show.
      */
-    protected recordStalePatchDropped(event: { fields: string[]; id: string; table: string; triggered?: true }): void {
-        // A trigger's drop is not the handler's: the handler's own patch of that row still changed it and must ship.
-        if (event.triggered !== true) {
-            this.remoteWriteCapture?.dropped.push({ id: event.id, table: event.table });
-        }
-
+    protected recordStalePatchDropped(event: { fields: string[]; id: string; table: string }): void {
         this.logs.push({
             level: "warn",
             message: `dropStalePatches: discarded a stale patch on "${event.table}" row ${event.id} (fields: ${event.fields.join(", ")}) — those fields changed after the caller's baseline`,
@@ -4884,10 +4918,10 @@ abstract class ShardDO {
 
     /**
      * Note a row write while a remote-write capture is open. The generated handler ctx calls it from the writer's
-     * `broadcast`, which reports an insert after the row is stored and before its `after` triggers run: that image is
+     * `broadcast`, which reports an insert or update after the row is stored and before its `after` triggers run:
      * what a trusted replay must store, since the deployed writer runs those triggers again.
      */
-    protected recordRemoteWriteDelta(delta: MutationDelta): void {
+    protected recordRemoteWriteDelta(delta: MutationDelta, write: RowWriteDetail): void {
         const capture = this.remoteWriteCapture;
 
         if (capture === undefined) {
@@ -4898,6 +4932,12 @@ abstract class ShardDO {
         // that emits no changelog entry, so the mirror would never see it.
         if (this.memoryTables().has(delta.table)) {
             capture.memoryWrite ??= delta.table;
+        }
+
+        const update = storedUpdateOf(delta, write);
+
+        if (update !== undefined) {
+            capture.updated.push(update);
         }
 
         if (delta.op !== "insert" || delta.row === undefined) {
@@ -8631,6 +8671,21 @@ abstract class ShardDO {
             return;
         }
 
+        // A named token's admin socket reads admin introspection and does nothing else (see `namedAdminFrameAllowed`).
+        if (inboundAttachment.adminToken !== undefined && !namedAdminFrameAllowed(envelope)) {
+            this.sendFrame(
+                ws,
+                JSON.stringify({
+                    id: (envelope as { id?: string }).id,
+                    message: "a named admin token's socket may only subscribe to admin reads",
+                    type: "error",
+                }),
+                "control",
+            );
+
+            return;
+        }
+
         // The topics whose refusal this socket's cleanup did send, so the gate below does not send one a second time.
         const retiredTopics = new Set<string>();
 
@@ -9737,6 +9792,11 @@ abstract class ShardDO {
         // (or duplicate) frame must not re-fire `onConnect`, or it would
         // out-number the single `onDisconnect` at close.
         if (attachment.connected === true) {
+            return;
+        }
+
+        // A named token's socket reads admin data only: it answers the handshake but runs no app `onConnect`/`onDisconnect` hook.
+        if (attachment.adminToken !== undefined) {
             return;
         }
 
@@ -11945,10 +12005,9 @@ abstract class ShardDO {
 
             const { run } = local;
 
+            const committedKey = this.remoteWriteReplayKey(run.functionPath, caller, options?.caller !== undefined);
             // eslint-disable-next-line no-await-in-loop -- see above
-            const answer = await link.commit(
-                remoteWriteSetOf(run, identity, this.remoteWriteReplayKey(run.functionPath, caller, options?.caller !== undefined)),
-            );
+            const answer = await link.commit(remoteWriteSetOf(run, identity, committedKey));
 
             if ("committed" in answer) {
                 // eslint-disable-next-line no-await-in-loop -- the reply waits for the mirror to hold the commit
@@ -11966,7 +12025,12 @@ abstract class ShardDO {
             }
 
             if ("error" in answer) {
-                throw answer.error;
+                // eslint-disable-next-line no-await-in-loop -- answers this attempt; no further attempt follows
+                const stored = await this.storedResultOfRefusal(link, answer, committedKey);
+
+                options?.onRetry?.();
+
+                return stored.result as T;
             }
 
             if (attempt > link.retries) {
@@ -12019,6 +12083,25 @@ abstract class ShardDO {
         options?.onRetry?.();
 
         return { answered: stored.result as T };
+    }
+
+    /**
+     * The result a refused set's key already committed, or the refusal. A shard on an older protocol refuses ops it
+     * cannot read before it looks the key up, and a set refused here (`unsent`: too large, or unencodable) never
+     * reached the key at all, so a retry of a set that committed there asks before taking the refusal.
+     */
+    private async storedResultOfRefusal(
+        link: RemoteDataLink,
+        { error, unsent }: { error: LunoraError; unsent?: true },
+        replay: TransactionCaller["replay"],
+    ): Promise<{ result: unknown }> {
+        const stored = unsent === true || error.code === "BAD_REQUEST" ? await this.storedRemoteResult(link, replay) : undefined;
+
+        if (stored === undefined) {
+            throw error;
+        }
+
+        return stored;
     }
 
     /** The caller of the request in flight, for a span opened without one of its own. */
@@ -12098,7 +12181,7 @@ abstract class ShardDO {
                     throw remoteDataUnavailableError(link);
                 }
 
-                const capture: RemoteWriteCapture = { dropped: [], inserted: new Map(), tables: new Set<string>(), writes: [] };
+                const capture: RemoteWriteCapture = { inserted: new Map(), tables: new Set<string>(), updated: [], writes: [] };
 
                 this.remoteWriteCapture = capture;
 
@@ -12365,10 +12448,22 @@ abstract class ShardDO {
         return functionPath === ADMIN_FUNCTIONS.commitRemoteWrites ? this.serveRemoteWrites(args) : undefined;
     }
 
-    private parseAuditedRemoteWriteSet(args: Record<string, unknown>): RemoteWriteSet {
+    /**
+     * The write set, or the answer a set with its replay key already committed here. A retry whose ops this shard
+     * cannot read (a mirror on another protocol version) still carries the key of a commit that stood, so the stored
+     * result is looked up before the ops refuse it: refused, the caller may take it as proof nothing committed.
+     */
+    private async parseRemoteWriteSetOrReplay(args: Record<string, unknown>): Promise<RemoteWriteSet | Response> {
         try {
             return parseRemoteWriteSet(args);
         } catch (error) {
+            const replay = replayKeyOf(args);
+            const previous = replay === undefined ? undefined : await this.storedRemoteWrite(replay);
+
+            if (replay !== undefined && previous !== undefined) {
+                return this.answerStoredRemoteWrite(args, replay, previous);
+            }
+
             // Refused before anything ran, and still an authorized caller's attempt: audited with what is safe to keep.
             this.recordAudit(args, "remoteDevWriteFailed", {
                 detail: {
@@ -12402,7 +12497,11 @@ abstract class ShardDO {
             );
         }
 
-        const set = this.parseAuditedRemoteWriteSet(args);
+        const set = await this.parseRemoteWriteSetOrReplay(args);
+
+        if (set instanceof Response) {
+            return set;
+        }
 
         if (set.writes.length === 0) {
             return this.serveRemoteWriteProbe(args, set);
@@ -12505,18 +12604,24 @@ abstract class ShardDO {
      * is audited, as the replay it stands for.
      */
     private async serveRemoteWriteProbe(args: Record<string, unknown>, set: RemoteWriteSet): Promise<Response> {
-        const sql = this.sql as SqlExec;
         const replay = set.replay as NonNullable<RemoteWriteSet["replay"]>;
-        const previous = await this.runInTransaction(() => {
+        const previous = await this.storedRemoteWrite(replay);
+
+        return previous === undefined ? adminResponse({ cursor: this.currentCdcCursor() ?? 0 }) : this.answerStoredRemoteWrite(args, replay, previous);
+    }
+
+    private async storedRemoteWrite(replay: { mutationId: string; namespace: string }): Promise<{ resultJson: string } | undefined> {
+        const sql = this.sql as SqlExec;
+
+        return this.runInTransaction(() => {
             migrateIdempotency(sql);
 
             return readIdempotent(sql, `remote-dev:${replay.namespace}`, replay.mutationId);
         });
-        const cursor = this.currentCdcCursor() ?? 0;
+    }
 
-        if (previous === undefined) {
-            return adminResponse({ cursor });
-        }
+    private answerStoredRemoteWrite(args: Record<string, unknown>, replay: { mutationId: string }, previous: { resultJson: string }): Response {
+        const cursor = this.currentCdcCursor() ?? 0;
 
         // Best-effort, as on a replayed set: a mirror told "failed" treats the probe as a miss and answers its re-run.
         try {
@@ -19412,7 +19517,11 @@ abstract class ShardDO {
      * Takes the verdict of {@link isUpgradeAuthenticated} rather than re-reading the
      * credential, so the route gate and the attachment stamp cannot disagree.
      */
-    private isUpgradeAllowed(request: Request, isRouteSocket: boolean, authenticated: boolean): boolean {
+    private upgradeRefusal(
+        request: Request,
+        isRouteSocket: boolean,
+        authenticated: boolean,
+    ): "WS_BEARER_REFUSED" | "WS_ORIGIN_REFUSED" | "WS_TOKEN_IN_URL" | undefined {
         const env = (this.env ?? {}) as { LUNORA_ADMIN_TOKEN?: string; LUNORA_ALLOWED_ORIGINS?: string; LUNORA_WS_BEARER?: string };
         const allowedOrigins = env.LUNORA_ALLOWED_ORIGINS;
 
@@ -19420,7 +19529,7 @@ abstract class ShardDO {
             const origin = request.headers.get("origin");
 
             if (!origin) {
-                return false;
+                return "WS_ORIGIN_REFUSED";
             }
 
             const list = new Set(
@@ -19431,7 +19540,7 @@ abstract class ShardDO {
             );
 
             if (!list.has("*") && !list.has(origin)) {
-                return false;
+                return "WS_ORIGIN_REFUSED";
             }
         }
 
@@ -19443,9 +19552,13 @@ abstract class ShardDO {
             rawCredentials.some((raw) => raw !== undefined && raw.length > 0 && constantTimeEqual(queryToken, raw)),
         );
 
+        if (rawInQuery) {
+            return "WS_TOKEN_IN_URL";
+        }
+
         // A route socket has no `connect` frame to present the session credential in,
         // so the upgrade itself must authenticate it.
-        return !rawInQuery && (!isRouteSocket || authenticated);
+        return isRouteSocket && !authenticated ? "WS_BEARER_REFUSED" : undefined;
     }
 
     /**
@@ -19486,6 +19599,30 @@ abstract class ShardDO {
      * path so admin streaming is opt-in rather than exposed by default.
      */
     private async isAdminSocket(request: Request): Promise<boolean> {
+        return (await this.adminSocketGrant(request)) !== undefined;
+    }
+
+    /**
+     * Who the upgrade's admin credential is: `{}` for root authority, `{ name, until }` for a named token the worker vouched
+     * for with a signed signal (set only after it checked the token's ticket and revocation), or `undefined`. The signal's
+     * own expiry is when the socket's authority ends. A named token's secret never reaches a shard, nor does its ticket
+     * admit anything here: the signal is the only way in, so a revoked token's ticket opens at most an ordinary socket.
+     */
+    private async adminSocketGrant(request: Request): Promise<undefined | { name?: string; until?: number }> {
+        if (await this.hasRootAdminCredential(request)) {
+            return {};
+        }
+
+        const root = ((this.env ?? {}) as { LUNORA_ADMIN_TOKEN?: string }).LUNORA_ADMIN_TOKEN;
+        const signal = request.headers.get(ADMIN_SIGNAL_HEADER);
+        const grant = root === undefined || root.length === 0 || signal === null ? undefined : await verifyAdminSignalGrant(root, signal);
+
+        // The worker signs the scopes its ticket carried; `studio:live` is what let that token mint one. Checked here too, as
+        // `commitRemoteWrites` checks its scope, so a signal made for any other purpose never opens an admin socket.
+        return grant?.scopes.includes("studio:live") === true ? { name: grant.name, until: grant.expiresAtMs } : undefined;
+    }
+
+    private async hasRootAdminCredential(request: Request): Promise<boolean> {
         const adminToken = ((this.env ?? {}) as { LUNORA_ADMIN_TOKEN?: string }).LUNORA_ADMIN_TOKEN;
 
         if (!adminToken || adminToken.length === 0) {
@@ -19546,6 +19683,11 @@ abstract class ShardDO {
      */
     private async attachmentAdminAuthorized(attachment: SocketAttachment): Promise<boolean> {
         if (attachment.admin !== true) {
+            return false;
+        }
+
+        // A named token's socket holds its authority only until the deadline the worker set from the token's own expiry.
+        if (attachment.adminUntil !== undefined && Date.now() >= attachment.adminUntil) {
             return false;
         }
 
@@ -19801,6 +19943,35 @@ abstract class ShardDO {
         return undefined;
     }
 
+    /**
+     * What an accepted upgrade owes once it is stamped: the alarm that closes a named token's socket at its deadline (not
+     * only on the next write or frame; it only ever moves the wake earlier), and a route socket's `onOpen`.
+     */
+    private async startAcceptedSocket(
+        accepted: ShardSocketLike,
+        route: undefined | { functionPath: string },
+        path: string,
+        adminUntil: number | undefined,
+    ): Promise<void> {
+        if (adminUntil !== undefined) {
+            await this.scheduleGlobalPoll(adminUntil);
+        }
+
+        // Fire the route's `onOpen` under the socket's verified identity, exactly as `onConnect` fires for the
+        // subscription socket. Not awaited: a slow or stuck handler must not hold the handshake, and the per-socket
+        // chain in `dispatchSocketEvent` still runs it before any frame the socket sends. A throwing handler is
+        // logged and swallowed there. Handed to the host's `waitUntil`, so an eviction cannot cut the handler's mutation off.
+        if (route !== undefined) {
+            // Created before the hand-off: `waitUntil?.(…)` would skip evaluating its argument on a host without one.
+            const opened = this.dispatchSocketEvent(accepted, { functionPath: route.functionPath, path }, "open").catch(() => undefined);
+
+            this.shardHost.waitUntil?.(opened);
+            // A route socket joins its reserved topic here and sends no `connect` frame, so on a relay this is where
+            // the relay announces itself. Without it the owner never forwards route broadcasts to this relay.
+            this.relay?.announce().catch(() => undefined);
+        }
+    }
+
     private async handleWebSocketUpgrade(request: Request): Promise<Response> {
         // A replica has no live pipeline: its rows advance only when a READ
         // happens to trigger a catch-up, so a subscription served from here
@@ -19826,8 +19997,13 @@ abstract class ShardDO {
         // waits for `connect.token`, except a route socket, which has no `connect` frame and is refused here.
         const authenticated = await this.isUpgradeAuthenticated(request);
 
-        if (!this.isUpgradeAllowed(request, route !== undefined, authenticated)) {
-            return new Response("Forbidden", { status: 403 });
+        const refusal = this.upgradeRefusal(request, route !== undefined, authenticated);
+
+        if (refusal) {
+            // The body stays a bare "Forbidden"; the reason code rides a header so
+            // the worker can log which gate refused the upgrade (and strip it
+            // before the response reaches the client).
+            return new Response("Forbidden", { headers: { "x-lunora-ws-refusal": refusal }, status: 403 });
         }
 
         // Capture the verified identity the runtime forwarded on the upgrade
@@ -19856,7 +20032,15 @@ abstract class ShardDO {
         // Resolve the admin flag BEFORE accepting the socket: the (async)
         // sub-token HMAC verify must not sit between `acceptWebSocket` and the
         // attachment stamp, or an early frame could race an unstamped socket.
-        const admin = await this.isAdminSocket(request);
+        const adminGrant = await this.adminSocketGrant(request);
+        const admin = adminGrant !== undefined;
+
+        // Only the worker sets this header (it strips a client's), and it skips the tenant gate on the strength of it. A signal
+        // this shard does not accept (lapsed in transit, another key, no `studio:live`) must not leave an ordinary socket
+        // behind, on a shard the tenant gate would have refused.
+        if (refusesUnacceptedSignal(request, admin)) {
+            return new Response("Forbidden", { status: 403 });
+        }
 
         const acceptedAt = Date.now();
 
@@ -19904,6 +20088,7 @@ abstract class ShardDO {
             subs: {},
             ...pendingAttachment(authenticated, acceptedAt),
             ...(adminBinding === undefined ? {} : { adminBinding }),
+            ...namedAdminStamp(adminGrant),
             ...(expiresAt === undefined ? {} : { expiresAt }),
             ...(identity === undefined ? {} : { identity }),
             ...(ip === undefined ? {} : { ip }),
@@ -19915,19 +20100,7 @@ abstract class ShardDO {
 
         this.liveSocketsByConnection.set(connectionId, accepted);
 
-        // Fire the route's `onOpen` under the socket's verified identity, exactly as `onConnect` fires for the
-        // subscription socket. Not awaited: a slow or stuck handler must not hold the handshake, and the per-socket
-        // chain in `dispatchSocketEvent` still runs it before any frame the socket sends. A throwing handler is
-        // logged and swallowed there. Handed to the host's `waitUntil`, so an eviction cannot cut the handler's mutation off.
-        if (route !== undefined) {
-            // Created before the hand-off: `waitUntil?.(…)` would skip evaluating its argument on a host without one.
-            const opened = this.dispatchSocketEvent(accepted, { functionPath: route.functionPath, path: url.pathname }, "open").catch(() => undefined);
-
-            this.shardHost.waitUntil?.(opened);
-            // A route socket joins its reserved topic here and sends no `connect` frame, so on a relay this is where
-            // the relay announces itself. Without it the owner never forwards route broadcasts to this relay.
-            this.relay?.announce().catch(() => undefined);
-        }
+        await this.startAcceptedSocket(accepted, route, url.pathname, adminGrant?.until);
 
         return this.socketHost.upgradeResponse(client);
     }
@@ -19964,9 +20137,16 @@ abstract class ShardDO {
      * @returns whether the socket was dropped
      */
     private dropIfLapsed(ws: ShardSocketLike, attachment: SocketAttachment = this.readAttachment(ws), now: number = Date.now()): boolean {
-        const { expiresAt, revalidateAt } = attachment;
+        const { adminUntil, expiresAt, revalidateAt } = attachment;
 
-        // No expiry, no window, no user to give one: nothing here can lapse (an anonymous socket, a user-less admin socket).
+        // A named token's admin socket ends at its deadline; the client reconnects with a ticket the token must still be able to mint.
+        if (adminUntil !== undefined && now >= adminUntil) {
+            this.dropLapsedSocket(ws, 4001, "token_expired");
+
+            return true;
+        }
+
+        // No expiry, no window, no user to give one: nothing here can lapse (an anonymous socket, a user-less root admin socket).
         if (expiresAt === undefined && revalidateAt === undefined && attachment.userId === undefined) {
             return false;
         }

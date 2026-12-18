@@ -324,7 +324,7 @@ const BIGINT_KEY_DIGITS = 39;
 ### `BroadcastDelta` (type)
 
 ```ts
-type BroadcastDelta = (delta: MutationDelta) => void;
+type BroadcastDelta = (delta: MutationDelta, write: RowWriteDetail) => void;
 ```
 
 ### `CDC_LOG_TABLE` (const)
@@ -605,7 +605,6 @@ interface CtxDbOptions {
         fields: string[];
         id: string;
         table: string;
-        triggered?: true;
     }) => void;
     onWrite?: WriteHook;
     relationExistsPushDown?: "always" | "auto" | "never";
@@ -704,12 +703,7 @@ interface DatabaseWriterLike {
         tables: string[];
     } | undefined>;
     count: (tableName: string, where?: RestrictableQueryOptions | WhereInput) => Promise<number>;
-    delete: (table: string, id: string, options?: {
-        hard?: boolean;
-        skipOnDelete?: boolean;
-        verify?: DeleteVerifier;
-        verifyCascade?: CascadeVerifier;
-    }) => Promise<void>;
+    delete: (table: string, id: string, options?: DeleteOptions) => Promise<void>;
     deleteAll?: (tableName: string, options?: {
         chunkSize?: number;
         hard?: boolean;
@@ -795,10 +789,7 @@ interface DatabaseWriterLike {
     related?: (start: RelatedStart, options?: RelatedOptions) => Promise<RelatedPage>;
     relationEdges?: ReadonlyArray<RelationEdge>;
     relationWrites?: RelationWriteMap;
-    replace: (table: string, id: string, document: Record<string, unknown>, options?: {
-        allowExplicitId?: boolean;
-        verify?: PatchVerifier;
-    }) => Promise<void>;
+    replace: (table: string, id: string, document: Record<string, unknown>, options?: ReplaceOptions) => Promise<void>;
     restore?: (table: string, id: string, options?: {
         verify?: PatchVerifier;
     }) => Promise<void>;
@@ -813,6 +804,24 @@ interface DatabaseWriterLike {
         tables: Record<string, number>;
     }>;
 }
+```
+
+### `DeleteOptions` (type)
+
+```ts
+type DeleteOptions = ({
+    asStored?: never;
+    hard?: boolean;
+} | {
+    asStored: {
+        set: Readonly<Record<string, unknown>>;
+    };
+    hard?: false;
+}) & {
+    skipOnDelete?: boolean;
+    verify?: DeleteVerifier;
+    verifyCascade?: CascadeVerifier;
+};
 ```
 
 ### `DeleteVerifier` (type)
@@ -2627,6 +2636,7 @@ type RemoteCommitAnswer = {
     cursor?: number;
 } | {
     error: LunoraError;
+    unsent?: true;
 };
 ```
 
@@ -2658,10 +2668,11 @@ type RemoteWrite = {
     op: "insert";
     table: string;
 } | {
-    doc: Record<string, unknown>;
     id: string;
-    op: "replace";
+    op: "update";
+    set: Record<string, unknown>;
     table: string;
+    unset?: string[];
 } | {
     docs: Record<string, unknown>[];
     limit?: number;
@@ -2671,6 +2682,14 @@ type RemoteWrite = {
     hard?: boolean;
     id: string;
     op: "delete";
+    set?: never;
+    skipOnDelete?: boolean;
+    table: string;
+} | {
+    hard?: false;
+    id: string;
+    op: "delete";
+    set: Record<string, unknown>;
     skipOnDelete?: boolean;
     table: string;
 } | {
@@ -2678,23 +2697,8 @@ type RemoteWrite = {
     op: "deleteAll";
     table: string;
 } | {
-    id: string;
-    op: "patch";
-    patch: Record<string, unknown>;
-    table: string;
-} | {
-    id: string;
-    op: "restore";
-    table: string;
-} | {
     limit?: number;
     op: "deleteWhere";
-    table: string;
-    where: WhereInput;
-} | {
-    limit?: number;
-    op: "patchWhere";
-    patch: Record<string, unknown>;
     table: string;
     where: WhereInput;
 };
@@ -2704,12 +2708,9 @@ type RemoteWrite = {
 
 ```ts
 interface RemoteWriteCaptureLike {
-    dropped: {
-        id: string;
-        table: string;
-    }[];
     inserted?: ReadonlyMap<string, ReadonlyMap<string, Record<string, unknown>>>;
     refused?: Error;
+    updated: ReadonlyArray<StoredUpdate>;
     writes: RemoteWrite[];
 }
 ```
@@ -2771,6 +2772,22 @@ interface RenderedSql {
     params: unknown[];
     sql: string;
 }
+```
+
+### `ReplaceOptions` (type)
+
+```ts
+type ReplaceOptions = {
+    allowExplicitId?: boolean;
+    asStored?: never;
+    verify?: PatchVerifier;
+} | {
+    allowExplicitId?: never;
+    asStored: {
+        unset?: ReadonlyArray<string>;
+    };
+    verify?: PatchVerifier;
+};
 ```
 
 ### `ReplicaFollowerHost` (interface)
@@ -2912,6 +2929,16 @@ interface RlsRoleMetadata {
     description?: string;
     name: string;
     permissions: string[];
+}
+```
+
+### `RowWriteDetail` (interface)
+
+```ts
+interface RowWriteDetail {
+    derived: boolean;
+    previous?: Record<string, unknown>;
+    written?: ReadonlyArray<string>;
 }
 ```
 
@@ -3321,6 +3348,8 @@ interface ShardSocketLike {
 interface SocketAttachment {
     admin?: boolean;
     adminBinding?: string;
+    adminToken?: string;
+    adminUntil?: number;
     authenticated?: boolean;
     broadcastSubs?: Record<string, string>;
     clientId?: string;
@@ -3487,6 +3516,14 @@ interface StorageRuleMetadata {
 interface StorageRulesResult {
     rules: StorageRuleMetadata[];
 }
+```
+
+### `StoredUpdate` (type)
+
+```ts
+type StoredUpdate = Extract<RemoteWrite, {
+    op: "update";
+}>;
 ```
 
 ### `StudioFeaturesResult` (interface)
@@ -5960,6 +5997,12 @@ const stagedImportPage: (sql: SqlExec, session: string, options: {
 };
 ```
 
+### `storedUpdateOf` (const)
+
+```ts
+const storedUpdateOf: (delta: MutationDelta, write: RowWriteDetail) => StoredUpdate | undefined;
+```
+
 ### `stripReservedPatchFields` (const)
 
 ```ts
@@ -6386,7 +6429,8 @@ public API and is gated as one. Listed once per package, sorted by name.
 ```ts
 const ADMIN_TOKEN_SCOPES: readonly [
     "migrations",
-    "remote-dev:write"
+    "remote-dev:write",
+    "studio:live"
 ];
 ```
 

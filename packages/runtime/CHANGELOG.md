@@ -1,3 +1,9 @@
+## @lunora/runtime [1.0.0-alpha.320](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.319...@lunora/runtime@1.0.0-alpha.320) (2026-12-18)
+
+- fix(errors): warn on a custom code with no status (#1947)
+- feat(runtime): log why a request was refused (#1949)
+- feat(runtime): let a named token open the live connection (#1950)
+
 ## @lunora/runtime [1.0.0-alpha.319](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.318...@lunora/runtime@1.0.0-alpha.319) (2026-12-17)
 
 - feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)
