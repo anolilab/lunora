@@ -136,88 +136,35 @@ dependency_manifests:
     - ".github/file-filters.yml"
 
 # Files a generator owns are regenerated and diffed. The generators read package
-# manifests and project metadata, so any of those can stale a committed output.
-# `packages/codegen` is the emitter behind every example's committed
-# `lunora/_generated` tree — an emit change stales all 13 at once and matches none
-# of the manifest globs above, which is how they drifted unnoticed.
+# manifests, project metadata, the docs pages and a few source files, so any of those
+# can stale a committed output.
 #
-# `shared/**` for the same reason one level down: those files are not a package,
-# they are inlined into each consumer's bundle, so a `shared/` edit reaches the
-# emitted output without any `packages/codegen/**` path being touched. That is
-# not hypothetical — `shared/schema-snapshot.ts` decides the `LUNORA_SCHEMA_SNAPSHOT`
-# literal in every example's `shard.ts`, so a change confined to it stales all 13
-# while this job is skipped and its required check stays green.
-#
-# `packages/codegen/**` alone was not enough either. The sweep runs the real
-# `lunora codegen`, so every package in the CLI's dependency closure is behind the
-# committed output, and several put their own text INTO it verbatim:
-# `@lunora/advisor`'s lint messages are embedded character-for-character in every
-# example's `shard.ts`, and `@lunora/platform`'s capability matrix decides
-# `studioFeatures.vectors`. A PR editing only an advisor remediation string
-# matched no filter, so the job was skipped, `Check Lint Run` went green, all 13
-# examples drifted, and the NEXT unrelated codegen PR failed `lint:generated` for
-# changes it did not make.
-#
-# The list below is `scripts/check-generated-files.mjs`'s own `emitterClosure()`
-# — the packages it already refuses to run against when their `dist/` is stale.
-# That script asserts this filter still covers the closure, so a new dependency
-# edge fails the sweep loudly instead of silently un-gating it.
+# `lunora codegen` is not among them: the apps' and examples' `lunora/_generated` trees
+# are gitignored and rebuilt by the `codegen` target, so an emitter change cannot leave a
+# committed copy behind. The job still runs the guard that fails when such a tree is
+# committed again, and that guard is in `scripts/check-generated-files.mjs`, listed below.
 generated_files:
     - "**/package.json"
     - "**/project.json"
     - "apps/docs/src/data/packages-metadata.json"
     - "apps/docs/scripts/generate-*.js"
     # The generated error-code reference itself: a hand edit to the output is drift
-    # too, and its generator's only other input (packages/errors) is listed below.
+    # too, and its generator's inputs are the catalog and hints in packages/errors.
     - "apps/docs/src/content/docs/errors.mdx"
+    - "packages/errors/**"
     # The bring-your-own capability tables, and the contract they are generated from.
+    # The generator also reads the celld sources in packages/config.
     - "apps/docs/src/content/docs/cloud/your-own-*.mdx"
     - "apps/cloud/src/provision-contract.ts"
-    # Any app that commits a `lunora/_generated` tree — its schema and functions
-    # are what codegen reads, so a change here is a change to generated output.
-    # Listed because the sweep walks `apps/*` as well as `examples/*`:
-    # `apps/cloud` commits its tree and went stale with nothing to catch it.
-    - "apps/*/lunora/**"
-    - "scripts/generate-*.js"
-    - "scripts/check-generated-files.mjs"
-    - "packages/advisor/**"
-    - "packages/agent/**"
-    - "packages/ai/**"
-    - "packages/bindings/**"
-    - "packages/cli/**"
-    - "packages/client/**"
-    - "packages/codegen/**"
     - "packages/config/**"
-    - "packages/container/**"
-    - "packages/d1/**"
-    - "packages/do/**"
-    - "packages/errors/**"
-    - "packages/fingerprint/**"
-    - "packages/flags/**"
-    - "packages/lunora/**"
-    - "packages/mail/**"
-    - "packages/mcp/**"
-    - "packages/observability/**"
-    - "packages/platform/**"
-    - "packages/platform-cloudflare/**"
-    - "packages/queue/**"
-    - "packages/ratelimit/**"
-    - "packages/runtime/**"
-    - "packages/scheduler/**"
-    - "packages/seed/**"
-    - "packages/server/**"
-    - "packages/shard-engine/**"
-    - "packages/sql-store/**"
-    - "packages/values/**"
-    - "packages/wire/**"
-    - "packages/workflow/**"
-    - "shared/**"
-    - "examples/**"
-    # Self-listed, per the rule at the top of this file: the job's own workflow now
-    # carries a `build:packages` step the codegen sweep cannot run without. A PR that
-    # edited only `lint.yml` to drop it would match `frontend_lintable` (so eslint
-    # still ran) but not this filter, so the generated-files job would be skipped and
-    # its required check would stay green while the guard it protects was removed.
+    # The generated documentation index the AI tooling reads, and the docs pages it is built from.
+    - "shared/ai-knowledge-data.ts"
+    - "apps/docs/src/content/docs/**"
+    - "scripts/generate-*.js"
+    - "scripts/build-ai-knowledge.js"
+    - "scripts/check-generated-files.mjs"
+    # Self-listed, per the rule at the top of this file: a PR that only edited the job's own
+    # workflow, or this filter, would otherwise skip the job while its required check stays green.
     - ".github/workflows/lint.yml"
     - ".github/file-filters.yml"
 
