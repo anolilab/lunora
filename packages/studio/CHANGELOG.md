@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.403](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.402...@lunora/studio@1.0.0-alpha.403) (2026-12-18)
+
+- fix(container): log routine container stops at info, keep crashes at error (#1961)
+
 ## @lunora/studio [1.0.0-alpha.402](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.401...@lunora/studio@1.0.0-alpha.402) (2026-12-18)
 
 - fix(studio): let the schema graph fill the panel height (#1951)

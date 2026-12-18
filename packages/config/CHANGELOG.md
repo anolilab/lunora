@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.497](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.496...@lunora/config@1.0.0-alpha.497) (2026-12-18)
+
+- fix(container): log routine container stops at info, keep crashes at error (#1961)
+
 ## @lunora/config [1.0.0-alpha.496](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.495...@lunora/config@1.0.0-alpha.496) (2026-12-17)
 
 - fix(cli)!: stop the secrets gate asking for keys the app does not use (#1919)

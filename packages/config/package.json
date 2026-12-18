@@ -1,6 +1,6 @@
 {
     "name": "@lunora/config",
-    "version": "1.0.0-alpha.496",
+    "version": "1.0.0-alpha.497",
     "description": "Internal shared CLI + Vite config layer for Lunora: wrangler.jsonc validation, binding inference, and .dev.vars scaffolding",
     "keywords": [
         "bindings",
@@ -79,7 +79,7 @@
     },
     "dependencies": {
         "@lunora/codegen": "^1.0.0-alpha.473",
-        "@lunora/container": "^1.0.0-alpha.114",
+        "@lunora/container": "^1.0.0-alpha.115",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/seed": "^1.0.0-alpha.284",
         "@visulima/colorize": "catalog:cli",

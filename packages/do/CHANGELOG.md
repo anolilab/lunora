@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.326](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.325...@lunora/do@1.0.0-alpha.326) (2026-12-18)
+
+- fix(container): log routine container stops at info, keep crashes at error (#1961)
+
 ## @lunora/do [1.0.0-alpha.325](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.324...@lunora/do@1.0.0-alpha.325) (2026-12-18)
 
 - feat(runtime): log why a request was refused (#1949)
