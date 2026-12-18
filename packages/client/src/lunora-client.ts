@@ -4587,13 +4587,13 @@ class LunoraClient {
         }
     }
 
-    /** Park `conn`'s open socket unless live work needs it; whether it was kept for that. */
+    /** Park `conn`'s open socket unless live work needs it, or its own delay has not passed; whether it was kept. */
     private parkIdleShard(key: string, conn: ShardConnection): boolean {
         if (conn.wsState !== "open" || conn.parked === true) {
             return false;
         }
 
-        if (this.shardHasLiveWork(key) || this.effectiveConnectionContext(key) !== undefined) {
+        if (this.shardHasLiveWork(key) || this.effectiveConnectionContext(key) !== undefined || Date.now() < (conn.releaseNotBefore ?? 0)) {
             return true;
         }
 
@@ -7328,6 +7328,7 @@ class LunoraClient {
             return;
         }
 
+        conn.releaseNotBefore = this.releaseHiddenAfterMs === undefined ? undefined : Date.now() + this.releaseHiddenAfterMs;
         conn.wsState = "connecting";
         this.emitConnectionStatus();
 

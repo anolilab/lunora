@@ -265,6 +265,32 @@ describe("releaseHiddenAfterMs", () => {
         expect(client.expectsPush()).toBe(true);
     });
 
+    it("gives a shard reopened on demand its full delay even when a retry for a busy shard is pending", () => {
+        expect.assertions(3);
+
+        client = connect({ releaseHiddenAfterMs: 1000 });
+        client.whisperSubscribe("typing", () => undefined);
+        client.subscribe(list, {}, () => undefined, { shardKey: "b" });
+        sockets[1]?.open();
+        setVisibility("hidden");
+        // The busy first shard is kept and a retry is armed for 2000; the second is released.
+        vi.advanceTimersByTime(1000);
+
+        expect(sockets[1]?.readyState).toBe(3);
+
+        // Reopened at 1500, so it is owed a delay until 2500 and the retry at 2000 must leave it alone.
+        vi.advanceTimersByTime(500);
+        client.subscribe(fnRef("messages:unread"), {}, () => undefined, { shardKey: "b" });
+        sockets[2]?.open();
+        vi.advanceTimersByTime(500);
+
+        expect(sockets[2]?.readyState).toBe(1);
+
+        vi.advanceTimersByTime(1000);
+
+        expect(sockets[2]?.readyState).toBe(3);
+    });
+
     it("keeps a socket that carries the client's default connection context", () => {
         expect.assertions(1);
 

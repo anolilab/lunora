@@ -137,6 +137,13 @@ interface ShardConnection {
     reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
     /**
+     * The earliest time the hidden-tab release may take this socket: a delay of its own from the demand that
+     * started it. The release timer is shared by every shard, so without it a socket opened on demand could be
+     * released by a sweep that was armed for another shard, a fraction of its delay after it opened.
+     */
+    releaseNotBefore?: number;
+
+    /**
      * Set when the hidden-tab release skipped this socket because it was still connecting. The tab has been
      * hidden for the whole delay by then, so the socket is released as soon as it opens. A socket opened later
      * on demand never carries it: it gets a delay of its own.
