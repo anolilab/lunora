@@ -4373,6 +4373,11 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         async delete(table, id, deleteOptions) {
+            // A remote-write replay runs on the shard-local writer only; this one would stamp its own marker over the image.
+            if (deleteOptions?.asStored !== undefined) {
+                throw new LunoraError("NOT_IMPLEMENTED", `ctx.db.delete("${table}"): asStored is not supported on a .global() table's writer`);
+            }
+
             const tableName = await resolveGlobalTable(table);
 
             if (!tableName) {

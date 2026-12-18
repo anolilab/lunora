@@ -1732,6 +1732,12 @@ const buildReader = (
     return reader;
 };
 
+/** The columns an update stamps with their `.$onUpdateFn()`: a `.serverDefault()` column is stamped from `auth` instead. */
+const onUpdateStamps = (definition: TableDefinitionLike): (readonly [string, () => unknown])[] =>
+    tableColumns(definition).flatMap(([field, column]) =>
+        column.onUpdateFn !== undefined && column.serverDefault === undefined ? [[field, column.onUpdateFn] as const] : [],
+    );
+
 /**
  * Recompute every `.$onUpdateFn()` field the caller did not set explicitly,
  * mutating `target` in place — so timestamps refresh on `patch`/`replace`
@@ -1748,19 +1754,17 @@ const applyOnUpdate = (
     const stamped: string[] = [];
 
     for (const [field, column] of tableColumns(definition)) {
-        if (column.serverDefault) {
-            // Server-trusted: if the client tried to set this field, overwrite it
-            // with the server value so the column is never client-controllable. An
-            // untouched field keeps its stored value (no re-stamp to the caller).
-            if (field in provided) {
-                out[field] = column.serverDefault({ auth });
-            }
-
-            continue;
+        // Server-trusted: if the client tried to set this field, overwrite it
+        // with the server value so the column is never client-controllable. An
+        // untouched field keeps its stored value (no re-stamp to the caller).
+        if (column.serverDefault && field in provided) {
+            out[field] = column.serverDefault({ auth });
         }
+    }
 
-        if (column.onUpdateFn && !(field in provided)) {
-            out[field] = column.onUpdateFn();
+    for (const [field, stamp] of onUpdateStamps(definition)) {
+        if (!(field in provided)) {
+            out[field] = stamp();
             stamped.push(field);
         }
     }
@@ -2563,8 +2567,11 @@ const meterGlobalDatabase = (global: DatabaseWriterLike | undefined, headroom: T
 /** A writer and its unmetered twin allocate from one commit sequence, keyed by the twin's options. */
 const commitSequences = new WeakMap<CtxDbOptions, { value: number | undefined }>();
 
-/** ...and count one trigger-recursion depth, so an erase started inside a trigger does not reset the guard. */
-const triggerDepths = new WeakMap<CtxDbOptions, { value: number }>();
+/**
+ * ...and count one trigger-recursion depth, so an erase started inside a trigger does not reset the guard, and how
+ * many `onDelete` actions are running: a write made under either is reported as derived.
+ */
+const derivedDepths = new WeakMap<CtxDbOptions, { cascades: number; triggers: number }>();
 
 /** Holder rows one page of a `.global()` cascade pre-read loads; only their ids are kept between pages. */
 const CASCADE_HOLDER_PAGE = 500;
@@ -2578,6 +2585,49 @@ const assertDeleteAllowed = (verify: DeleteVerifier | undefined, row: Record<str
     if (verify !== undefined && !verify(row)) {
         throw new LunoraError("FORBIDDEN", "delete denied by policy");
     }
+};
+
+/**
+ * Refuse a `delete` `asStored` image that is not a soft delete's: on a table without `.softDelete()`, without its
+ * marker, with a column a soft delete does not write (only the marker and the `$onUpdateFn` columns are stamped by
+ * one), or with a value its column's validator rejects. The types keep it off a hard delete, and the wire parser
+ * refuses one there.
+ */
+const assertStoredSoftDelete = (
+    definition: TableDefinitionLike | undefined,
+    tableName: string,
+    asStored: { set: Readonly<Record<string, unknown>> } | undefined,
+    existing: Record<string, unknown>,
+): void => {
+    if (asStored === undefined) {
+        return;
+    }
+
+    const { set } = asStored;
+    const field = definition?.softDeleteMode?.field;
+
+    if (definition === undefined || field === undefined) {
+        throw new LunoraError("BAD_REQUEST", `ctx.db.delete("${tableName}"): asStored is a soft delete's stored image, and this is not a soft delete`);
+    }
+
+    if (set[field] === null || set[field] === undefined) {
+        throw new LunoraError("BAD_REQUEST", `ctx.db.delete("${tableName}"): asStored carries no "${field}" marker`);
+    }
+
+    const stamped = new Set(onUpdateStamps(definition).map(([column]) => column));
+    const foreign = Object.keys(set).find((column) => column !== field && !stamped.has(column));
+
+    if (foreign !== undefined) {
+        throw new LunoraError("BAD_REQUEST", `ctx.db.delete("${tableName}"): asStored holds "${foreign}", which a soft delete does not write`);
+    }
+
+    // Its values are output already, as a stored `replace`'s are, but still have to fit their columns. Checked before
+    // any trigger or `onDelete` action runs; an update hook stamps the columns it leaves out.
+    runRowValidators(
+        definition,
+        { ...existing, ...set },
+        { previous: () => existing, supplied: set, table: tableName, tolerateStoredNull: true, trusted: true },
+    );
 };
 
 const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
@@ -2594,14 +2644,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
      * bounded by one row's side effects per iteration.
      */
     const commitSequence = commitSequences.get(options) ?? { value: undefined };
-    const triggerDepth = triggerDepths.get(options) ?? { value: 0 };
+    const derivedDepth = derivedDepths.get(options) ?? { cascades: 0, triggers: 0 };
     let erasureWriter: DatabaseWriterLike | undefined;
     const unmeteredWriter = (): DatabaseWriterLike => {
         if (erasureWriter === undefined) {
             const twinOptions: CtxDbOptions = { ...options, enforceRls: false, headroom: undefined };
 
             commitSequences.set(twinOptions, commitSequence);
-            triggerDepths.set(twinOptions, triggerDepth);
+            derivedDepths.set(twinOptions, derivedDepth);
             erasureWriter = createShardCtxDb(twinOptions);
         }
 
@@ -2609,10 +2659,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     };
     const sql = meterReadBytes(options.sql, headroom, options.schema);
     const { schema } = options;
-    // An update passes its `previous` row and the columns it wrote. `triggered` lets a consumer that keeps a call's own
-    // row images (a remote-write capture) tell a trigger's write apart from them.
+    // An update passes its `previous` row and the columns it wrote. `derived` lets a consumer that keeps a call's own
+    // row images (a remote-write capture) tell a trigger's or a cascade's write apart from them.
     const broadcast = (delta: MutationDelta, update?: Pick<RowWriteDetail, "previous" | "written">): void => {
-        options.broadcast?.(delta, { triggered: triggerDepth.value > 0, ...update });
+        options.broadcast?.(delta, { derived: derivedDepth.triggers > 0 || derivedDepth.cascades > 0, ...update });
     };
 
     /**
@@ -3460,10 +3510,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
     /** Fire matching triggers with a depth guard against runaway self-triggering. */
     const fireTriggers = async (timing: TriggerTimingLike, op: TriggerOpLike, event: TriggerEventLike): Promise<void> => {
-        triggerDepth.value += 1;
+        derivedDepth.triggers += 1;
 
-        if (triggerDepth.value > MAX_TRIGGER_DEPTH) {
-            triggerDepth.value -= 1;
+        if (derivedDepth.triggers > MAX_TRIGGER_DEPTH) {
+            derivedDepth.triggers -= 1;
 
             throw new ConflictError(
                 `trigger recursion exceeded ${String(MAX_TRIGGER_DEPTH)} levels on "${event.table}" — check for a self-triggering write`,
@@ -3477,7 +3527,18 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure read of post-construction `triggerCtx`
             await runTriggers({ ctx: triggerContext, event, op, schema, tableName: event.table, timing });
         } finally {
-            triggerDepth.value -= 1;
+            derivedDepth.triggers -= 1;
+        }
+    };
+
+    /** Run an `onDelete` action, whose writes the broadcast reports as derived. */
+    const asCascade = async (work: () => Promise<void>): Promise<void> => {
+        derivedDepth.cascades += 1;
+
+        try {
+            await work();
+        } finally {
+            derivedDepth.cascades -= 1;
         }
     };
 
@@ -4176,6 +4237,11 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         async delete(table, id, deleteOptions) {
             assertSchemaTable(table, "ctx.db.delete(table, id)");
 
+            // A cascaded delete stamps its own row: `asStored` is the targeted row's image alone.
+            const { asStored, ...cascadeOptions } = deleteOptions ?? {};
+            const { skipOnDelete, verify, verifyCascade } = cascadeOptions;
+            const hard = cascadeOptions.hard === true;
+
             // One lookup returns the table and the row together.
             const located = locateRowById(id, table);
 
@@ -4198,9 +4264,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             const definition = schema.tables[tableName];
             // Soft delete unless the caller forced a physical removal (`hard`).
             // `softField` undefined ⇒ the legacy physical path.
-            const hard = deleteOptions?.hard === true;
             const softDeleteTable = !hard && definition?.softDeleteMode ? definition : undefined;
             const softField = softDeleteTable?.softDeleteMode?.field;
+
+            assertStoredSoftDelete(definition, tableName, asStored, existing);
 
             // Idempotent: a second soft delete of an already-soft-deleted row is a
             // no-op (re-running the cascade + broadcast would be spurious).
@@ -4210,7 +4277,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             // The caller's verdict, on the row as it stands now: an earlier write of the same mutation (a trigger
             // of a row deleted before this one) may have changed it since the caller's own check.
-            assertDeleteAllowed(deleteOptions?.verify, existing);
+            assertDeleteAllowed(verify, existing);
 
             // `before` fires ahead of cascade resolution so a throwing guard
             // aborts the delete before any holder rows are touched.
@@ -4230,29 +4297,35 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // The callbacks pass through `routeForHolder` so a holder living
             // on a global (`.global()`) table is reached through the supplied
             // D1-backed `globalDb` writer, not this DO's local SQLite.
-            if (deleteOptions?.skipOnDelete !== true) {
-                await applyOnDelete({
-                    deletedId: id,
-                    deletedReference: (references) => existing[references],
-                    findHolders: async (holderTable, field, value, page) => {
-                        const holders = await routeForHolder(holderTable).findMany(holderTable, { ...page, includeDeleted: hard, where: { [field]: value } });
+            if (skipOnDelete !== true) {
+                await asCascade(async () =>
+                    applyOnDelete({
+                        deletedId: id,
+                        deletedReference: (references) => existing[references],
+                        findHolders: async (holderTable, field, value, page) => {
+                            const holders = await routeForHolder(holderTable).findMany(holderTable, {
+                                ...page,
+                                includeDeleted: hard,
+                                where: { [field]: value },
+                            });
 
-                        return holders.page;
-                    },
-                    // `verify` judges the row this delete targets; a holder is judged by `verifyCascade`, for its own table.
-                    onCascade: (holderTable, holderId) =>
-                        routeForHolder(holderTable).delete(holderTable, holderId, {
-                            ...deleteOptions,
-                            verify: holderVerify(deleteOptions?.verifyCascade, holderTable),
-                        }),
-                    onRestrict: (message) => {
-                        throw new ConflictError(message, "restrict");
-                    },
-                    // eslint-disable-next-line unicorn/no-null -- `set null` onDelete: the FK column is set to SQL NULL, the documented semantics of the action
-                    onSetNull: (holderTable, holderId, field) => routeForHolder(holderTable).patch(holderTable, holderId, { [field]: null }),
-                    schema,
-                    tableName,
-                });
+                            return holders.page;
+                        },
+                        // `verify` judges the row this delete targets; a holder is judged by `verifyCascade`, for its own table.
+                        onCascade: (holderTable, holderId) =>
+                            routeForHolder(holderTable).delete(holderTable, holderId, {
+                                ...cascadeOptions,
+                                verify: holderVerify(verifyCascade, holderTable),
+                            }),
+                        onRestrict: (message) => {
+                            throw new ConflictError(message, "restrict");
+                        },
+                        // eslint-disable-next-line unicorn/no-null -- `set null` onDelete: the FK column is set to SQL NULL, the documented semantics of the action
+                        onSetNull: (holderTable, holderId, field) => routeForHolder(holderTable).patch(holderTable, holderId, { [field]: null }),
+                        schema,
+                        tableName,
+                    }),
+                );
             }
 
             ensureBackfilledForTable(tableName);
@@ -4272,11 +4345,12 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 // the row and advances `_commitSeq` like any other — otherwise a
                 // changefeed paging on the sequence would never observe the
                 // tombstone and would keep serving a row its source considers gone.
-                const marker = { [softField]: clock() };
-                const merged: Record<string, unknown> = { ...existing, ...commitSeqFields(tableName), ...marker, _id: id };
+                // A remote-write replay writes the marker and update-hook values the mirror stored instead of new ones.
+                const deleteSet: Record<string, unknown> = { ...(asStored?.set ?? { [softField]: clock() }) };
+                const merged: Record<string, unknown> = { ...existing, ...commitSeqFields(tableName), ...deleteSet, _id: id };
 
                 // The marker is this write's explicit field; every other `$onUpdateFn` column restamps like any other update.
-                const stamped = applyOnUpdate(softDeleteTable, marker, merged, auth);
+                const stamped = applyOnUpdate(softDeleteTable, deleteSet, merged, auth);
 
                 runGuardedWrite(sql, tableName, patchRowSql(tableName), [encodeDocJson(merged), id, existingJson]);
 
@@ -4300,7 +4374,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 cache?.invalidate(tableName, id, indexKeys);
 
                 recordCdc(tableName, id, "update", merged);
-                broadcast({ indexKeys, key: id, op: "update", row: merged, table: tableName }, { previous: existing, written: [softField, ...stamped] });
+                broadcast(
+                    { indexKeys, key: id, op: "update", row: merged, table: tableName },
+                    { previous: existing, written: [...Object.keys(deleteSet), ...stamped] },
+                );
 
                 // `delete()` was called, so fire the DELETE triggers (the flag flip
                 // is an implementation detail of how the delete is recorded).

@@ -207,6 +207,13 @@ export type DeleteVerifier = (row: Record<string, unknown>) => boolean;
 /** A {@link DeleteVerifier} for each row an `onDelete: "cascade"` removes, given the table that row is in. */
 export type CascadeVerifier = (table: string, row: Record<string, unknown>) => boolean;
 
+/** `delete`'s options (see {@link DatabaseWriterLike.delete}). A stored soft-delete image (`asStored`) is never hard. */
+export type DeleteOptions = ({ asStored?: never; hard?: boolean } | { asStored: { set: Readonly<Record<string, unknown>> }; hard?: false }) & {
+    skipOnDelete?: boolean;
+    verify?: DeleteVerifier;
+    verifyCascade?: CascadeVerifier;
+};
+
 /**
  * Decides whether a row may be inserted, given the row the store is about to write: the caller's document with every
  * default filled in and each transform column parsed. The RLS gate passes one so its insert policy is taken on what
@@ -788,10 +795,14 @@ export interface IndexRangeBuilderLike {
  * client merge see: only the shard's own remote-write capture reads it.
  */
 export interface RowWriteDetail {
+    /**
+     * A trigger's write, or an `onDelete` action's (a cascaded delete, a `set null` patch), rather than one the call
+     * stored itself: a write the writer derives from another, and so derives again wherever that write is replayed.
+     */
+    derived: boolean;
+
     /** An update's row as it stood before the write. */
     previous?: Record<string, unknown>;
-    /** A trigger's write, rather than one the call that fired the trigger stored itself. */
-    triggered: boolean;
 
     /**
      * An update's columns the write set itself, whatever their value: its patch's (a replace's whole row) and the ones
@@ -919,17 +930,13 @@ export interface DatabaseWriterLike {
      *
      * `verifyCascade` is taken the same way on each row an `onDelete: "cascade"` removes, named by its own table,
      * and is carried on to the cascades below it. `verify` judges only the row the call targets.
+     *
+     * `asStored` is a soft delete's columns as a remote-write mirror stored them: the marker and the `$onUpdateFn`
+     * values it stamped, written as given instead of computed again, each checked against its column. Triggers,
+     * `onDelete` actions and companion removals run as on any soft delete; a cascaded delete stamps its own row.
+     * Refused on a table without `.softDelete()`; a hard delete cannot carry one.
      */
-    delete: (
-        table: string,
-        id: string,
-        options?: {
-            hard?: boolean;
-            skipOnDelete?: boolean;
-            verify?: DeleteVerifier;
-            verifyCascade?: CascadeVerifier;
-        },
-    ) => Promise<void>;
+    delete: (table: string, id: string, options?: DeleteOptions) => Promise<void>;
 
     deleteAll?: (tableName: string, options?: { chunkSize?: number; hard?: boolean }) => Promise<{ deleted: number }>;
 

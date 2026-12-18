@@ -1318,6 +1318,17 @@ describe("createSqlCtxDb — _creationTime is server-authoritative", () => {
         await expect(writer.replace("notes", "row1", { body: "y" }, { asStored: {} })).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
         expect(calls.some((call) => /^\s*(?:update|insert|delete)\b/iu.test(call.sql))).toBe(false);
     });
+
+    it("delete() refuses asStored before it writes, rather than stamping its own marker over the image", async () => {
+        expect.assertions(2);
+
+        const snapshotRow = { _creationTime: 42, archived: 0, body: "x", id: "row1", priority: 1, slug: "s" };
+        const { calls, exec } = recordingExecWithParams([snapshotRow]);
+        const writer = createSqlCtxDb({ clock: () => CLOCK, dialect: makeSqliteDialect(), exec, schema });
+
+        await expect(writer.delete("notes", "row1", { asStored: { set: { deletedAt: 5 } } })).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
+        expect(calls.some((call) => /^\s*(?:update|insert|delete)\b/iu.test(call.sql))).toBe(false);
+    });
 });
 
 describe("createSqlCtxDb — the `.global()` changelog", () => {

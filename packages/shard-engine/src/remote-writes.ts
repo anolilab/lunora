@@ -33,7 +33,9 @@ type RemoteWrite =
     /** `set` and `unset`: the columns one update wrote on the mirror, as it stored them, and the ones it removed. */
     | { id: string; op: "update"; set: Record<string, unknown>; table: string; unset?: string[] }
     | { docs: Record<string, unknown>[]; limit?: number; op: "insertManyUnsafe"; table: string }
-    | { hard?: boolean; id: string; op: "delete"; skipOnDelete?: boolean; table: string }
+    | { hard?: boolean; id: string; op: "delete"; set?: never; skipOnDelete?: boolean; table: string }
+    /** `set`: a soft delete's marker and update-hook columns, as the mirror stored them. */
+    | { hard?: false; id: string; op: "delete"; set: Record<string, unknown>; skipOnDelete?: boolean; table: string }
     | { hard?: boolean; op: "deleteAll"; table: string }
     | { limit?: number; op: "deleteWhere"; table: string; where: WhereInput };
 
@@ -153,13 +155,19 @@ const parseRemoteWrite = (raw: unknown): RemoteWrite => {
 
     switch (write["op"]) {
         case "delete": {
-            return {
-                id: requireString(write["id"], "id"),
-                op: "delete",
-                table,
-                ...optionalFlag(write["hard"], "hard"),
-                ...optionalFlag(write["skipOnDelete"], "skipOnDelete"),
-            };
+            const hard = optionalFlag(write["hard"], "hard");
+            const common = { id: requireString(write["id"], "id"), op: "delete", table, ...optionalFlag(write["skipOnDelete"], "skipOnDelete") } as const;
+
+            if (write["set"] === undefined) {
+                return { ...common, ...hard };
+            }
+
+            // The one runtime check of what the delete options' types rule out: wire input is untyped.
+            if (hard.hard === true) {
+                throw new LunoraError("BAD_REQUEST", "remote write: a hard delete carries no `set`");
+            }
+
+            return { ...common, set: requireRecord(write["set"], "set") };
         }
         case "deleteAll": {
             return { op: "deleteAll", table, ...optionalFlag(write["hard"], "hard") };
@@ -250,15 +258,22 @@ const parseRemoteWriteSet = (args: Record<string, unknown>): RemoteWriteSet => {
     };
 };
 
+const optionalHard = (options: unknown): { hard?: boolean } => {
+    const { hard } = (options ?? {}) as { hard?: boolean };
+
+    return hard === undefined ? {} : { hard };
+};
+
 const unsupported = (op: string): LunoraError => new LunoraError("NOT_IMPLEMENTED", `remote write: this shard's writer has no ${op}`);
 
 type Replayers = { [Op in RemoteWrite["op"]]: (writer: DatabaseWriterLike, write: Extract<RemoteWrite, { op: Op }>) => Promise<unknown> };
 
 /** How each op replays; the optional writer methods refuse when this shard's writer lacks them. */
 const REPLAYERS: Replayers = {
+    // A soft delete's marker and update-hook values as the mirror stored them; its triggers and cascades run again.
     delete: async (writer, write) =>
         writer.delete(write.table, write.id, {
-            ...(write.hard === undefined ? {} : { hard: write.hard }),
+            ...(write.set === undefined ? optionalHard(write) : { asStored: { set: write.set } }),
             ...(write.skipOnDelete === undefined ? {} : { skipOnDelete: write.skipOnDelete }),
         }),
     deleteAll: async (writer, write) => {
@@ -314,7 +329,8 @@ const SYSTEM_FIELDS: ReadonlySet<string> = new Set(["_commitSeq", "_creationTime
 
 /**
  * The update a remote-write capture keeps from one row write the writer broadcast, or `undefined` when it keeps none:
- * an insert, a delete, or a trigger's update, which the deployed replay derives again.
+ * an insert, a delete, or a derived update (a trigger's or an `onDelete` action's), which the deployed replay derives
+ * again.
  *
  * Only the columns the write set ship, an update hook's value included, even where the row already held that value: an
  * earlier trigger may have stored it on the mirror, and the deployed run of that trigger can store another. So does a
@@ -328,7 +344,7 @@ const storedUpdateOf = (delta: MutationDelta, write: RowWriteDetail): StoredUpda
     const { previous, written } = write;
     const { row } = delta;
 
-    if (delta.op !== "update" || row === undefined || previous === undefined || written === undefined || write.triggered) {
+    if (delta.op !== "update" || row === undefined || previous === undefined || written === undefined || write.derived) {
         return undefined;
     }
 
@@ -360,9 +376,9 @@ interface RemoteWriteCaptureLike {
     refused?: Error;
 
     /**
-     * Every update stored outside a trigger while the capture ran, in order, as {@link storedUpdateOf} reads it. Filled
-     * by the shard's broadcast hook, like `inserted`. A patch `.dropStalePatches()` dropped stores nothing, so it
-     * adds none.
+     * Every update the calls stored themselves (none derived) while the capture ran, in order, as
+     * {@link storedUpdateOf} reads it. Filled by the shard's broadcast hook, like `inserted`. A patch
+     * `.dropStalePatches()` dropped stores nothing, so it adds none.
      */
     updated: ReadonlyArray<StoredUpdate>;
     writes: RemoteWrite[];
@@ -410,8 +426,7 @@ const PARTIAL_WRITE_METHODS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The writer methods that write: each is recorded by {@link RECORDERS} or {@link UPDATE_METHODS}, or refused. Everything
- * else passes through.
+ * The writer methods that write: each is recorded by {@link RECORDERS}, or refused. Everything else passes through.
  */
 const WRITE_METHODS: ReadonlySet<string> = new Set([
     "delete",
@@ -432,13 +447,8 @@ const WRITE_METHODS: ReadonlySet<string> = new Set([
 
 type WriterCall = (...args: unknown[]) => Promise<unknown>;
 
-type Recorder = (table: string, args: unknown[], result: unknown) => RemoteWrite[];
-
-const optionalHard = (options: unknown): { hard?: boolean } => {
-    const { hard } = (options ?? {}) as { hard?: boolean };
-
-    return hard === undefined ? {} : { hard };
-};
+/** `stored`: the updates the writer reported while the call ran, a soft delete's marker update among them. */
+type Recorder = (table: string, args: unknown[], result: unknown, stored: ReadonlyArray<StoredUpdate>) => RemoteWrite[];
 
 const optionalLimitOf = (options: unknown): { limit?: number } => {
     const { limit } = (options ?? {}) as { limit?: number };
@@ -453,27 +463,50 @@ const withoutDeployedStamps = (row: Record<string, unknown>): Record<string, unk
     Object.fromEntries(Object.entries(row).filter(([key]) => !DEPLOYED_STAMPED_FIELDS.has(key)));
 
 /**
- * The writer methods that update rows. Each ships the updates it stored ({@link storedUpdateOf}), one per row, rather
- * than its arguments: replayed as a patch, an update hook would run again deployed-side and store another value than
- * the one the handler may have returned or copied, and a bulk call would match and patch afresh. Validation holds the
- * call's tables unchanged until the replay, so each update applies to the row the mirror's update started from. A
- * `patchIf` whose condition failed, and a patch `.dropStalePatches()` dropped, stored nothing.
+ * An update method's record: the updates it stored ({@link storedUpdateOf}), one per row, rather than its arguments.
+ * Replayed as a patch, an update hook would run again deployed-side and store another value than the one the handler
+ * may have returned or copied, and a bulk call would match and patch afresh. Validation holds the call's tables
+ * unchanged until the replay, so each update applies to the row the mirror's update started from. A `patchIf` whose
+ * condition failed, and a patch `.dropStalePatches()` dropped, stored nothing.
  */
-const UPDATE_METHODS: ReadonlySet<string> = new Set(["patch", "patchIf", "patchMany", "patchWhere", "replace", "restore"]);
+const storedUpdates: Recorder = (_table, _args, _result, stored) => [...stored];
+
+/**
+ * A delete method's record. On a `.softDelete()` table a delete is an update of the marker, which the writer reports
+ * like one, and each row it soft-deleted ships as a by-id `delete` carrying that update's columns: replayed as a
+ * call, the marker time and the `$onUpdateFn` values would be computed again deployed-side, and replayed as an
+ * update, the delete triggers, `onDelete` actions and companion removals would not run. A cascade's soft delete is
+ * derived, so it ships nothing and stamps its own row deployed-side. A hard delete, and a soft one that stored
+ * nothing (no row matched, or each was deleted already), ships as the call, which `asCall` records.
+ */
+const storedDeletes =
+    (asCall: Recorder, skipOnDeleteAt?: number): Recorder =>
+    (table, args, result, stored) => {
+        if (stored.length === 0) {
+            return asCall(table, args, result, stored);
+        }
+
+        const { skipOnDelete } = (skipOnDeleteAt === undefined ? {} : (args[skipOnDeleteAt] ?? {})) as { skipOnDelete?: boolean };
+
+        return stored.map(({ id, set, table: deleted }) => {
+            return { id, op: "delete", set, table: deleted, ...(skipOnDelete === undefined ? {} : { skipOnDelete }) };
+        });
+    };
 
 /** How each completed call is recorded; `result` is what it returned (the ids an insert minted). */
 const RECORDERS: Readonly<Record<string, Recorder>> = {
-    delete: (table, args) => {
+    delete: storedDeletes((table, args) => {
         const { skipOnDelete } = (args[2] ?? {}) as { skipOnDelete?: boolean };
 
         return [{ id: args[1] as string, op: "delete", table, ...optionalHard(args[2]), ...(skipOnDelete === undefined ? {} : { skipOnDelete }) }];
-    },
-    deleteAll: (table, args) => [{ op: "deleteAll", table, ...optionalHard(args[1]) }],
-    deleteMany: (table, args) =>
+    }, 2),
+    deleteAll: storedDeletes((table, args) => [{ op: "deleteAll", table, ...optionalHard(args[1]) }]),
+    deleteMany: storedDeletes((table, args) =>
         (args[1] as ReadonlyArray<string>).map((id) => {
             return { id, op: "delete", table };
         }),
-    deleteWhere: (table, args) => [{ op: "deleteWhere", table, where: args[1] as WhereInput, ...optionalLimitOf(args[2]) }],
+    ),
+    deleteWhere: storedDeletes((table, args) => [{ op: "deleteWhere", table, where: args[1] as WhereInput, ...optionalLimitOf(args[2]) }]),
     insert: (table, args, result) => [{ doc: args[1] as Record<string, unknown>, id: result as string, op: "insert", table }],
     // `null` is a row `skipDuplicates` left out, so the deployed writer must leave it out too.
     insertMany: (table, args, result) =>
@@ -492,6 +525,12 @@ const RECORDERS: Readonly<Record<string, Recorder>> = {
             ...optionalLimitOf(args[2]),
         },
     ],
+    patch: storedUpdates,
+    patchIf: storedUpdates,
+    patchMany: storedUpdates,
+    patchWhere: storedUpdates,
+    replace: storedUpdates,
+    restore: storedUpdates,
 };
 
 /**
@@ -731,7 +770,7 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
                     }
                     // The rows as stored, read past any RLS or mask wrapper: they are the mirror's own, just written.
                     const reader = ((Reflect.get(target, RLS_UNWRAP_SYMBOL) as object | undefined) ?? target) as Partial<Pick<DatabaseWriterLike, "get">>;
-                    const recorded = UPDATE_METHODS.has(property) ? capture.updated.slice(updatedBefore) : (RECORDERS[property]?.(table, args, result) ?? []);
+                    const recorded = RECORDERS[property]?.(table, args, result, capture.updated.slice(updatedBefore)) ?? [];
                     const writes = await withStoredDocuments(recorded, async (name, id) => capture.inserted?.get(name)?.get(id) ?? reader.get?.(name, id));
 
                     // Copied now: the set ships after the handler returns, and a handler that reuses one document or patch

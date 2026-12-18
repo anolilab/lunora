@@ -703,12 +703,7 @@ interface DatabaseWriterLike {
         tables: string[];
     } | undefined>;
     count: (tableName: string, where?: RestrictableQueryOptions | WhereInput) => Promise<number>;
-    delete: (table: string, id: string, options?: {
-        hard?: boolean;
-        skipOnDelete?: boolean;
-        verify?: DeleteVerifier;
-        verifyCascade?: CascadeVerifier;
-    }) => Promise<void>;
+    delete: (table: string, id: string, options?: DeleteOptions) => Promise<void>;
     deleteAll?: (tableName: string, options?: {
         chunkSize?: number;
         hard?: boolean;
@@ -809,6 +804,24 @@ interface DatabaseWriterLike {
         tables: Record<string, number>;
     }>;
 }
+```
+
+### `DeleteOptions` (type)
+
+```ts
+type DeleteOptions = ({
+    asStored?: never;
+    hard?: boolean;
+} | {
+    asStored: {
+        set: Readonly<Record<string, unknown>>;
+    };
+    hard?: false;
+}) & {
+    skipOnDelete?: boolean;
+    verify?: DeleteVerifier;
+    verifyCascade?: CascadeVerifier;
+};
 ```
 
 ### `DeleteVerifier` (type)
@@ -2669,6 +2682,14 @@ type RemoteWrite = {
     hard?: boolean;
     id: string;
     op: "delete";
+    set?: never;
+    skipOnDelete?: boolean;
+    table: string;
+} | {
+    hard?: false;
+    id: string;
+    op: "delete";
+    set: Record<string, unknown>;
     skipOnDelete?: boolean;
     table: string;
 } | {
@@ -2915,8 +2936,8 @@ interface RlsRoleMetadata {
 
 ```ts
 interface RowWriteDetail {
+    derived: boolean;
     previous?: Record<string, unknown>;
-    triggered: boolean;
     written?: ReadonlyArray<string>;
 }
 ```
