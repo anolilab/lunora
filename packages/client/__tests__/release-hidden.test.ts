@@ -192,6 +192,36 @@ describe("releaseHiddenAfterMs", () => {
         expect(sockets[0]?.readyState).toBe(1);
     });
 
+    it("releases a late-opening shard alone, leaving a shard reopened on demand its own delay", () => {
+        expect.assertions(5);
+
+        // Shard A is still connecting when the tab's deadline passes, so it is released when it opens.
+        client = connect({ releaseHiddenAfterMs: 1000 }, { open: false });
+        client.subscribe(list, {}, () => undefined, { shardKey: "b" });
+        sockets[1]?.open();
+        setVisibility("hidden");
+        vi.advanceTimersByTime(1000);
+
+        // Shard B was released by the sweep; a new subscription reopens it with a delay of its own.
+        client.subscribe(fnRef("messages:unread"), {}, () => undefined, { shardKey: "b" });
+        sockets[2]?.open();
+        vi.advanceTimersByTime(300);
+        sockets[0]?.open();
+        vi.advanceTimersByTime(0);
+
+        expect(sockets[0]?.readyState).toBe(3);
+        expect(sockets[2]?.readyState).toBe(1);
+
+        vi.advanceTimersByTime(699);
+
+        expect(sockets[2]?.readyState).toBe(1);
+
+        vi.advanceTimersByTime(1);
+
+        expect(sockets[2]?.readyState).toBe(3);
+        expect(sockets).toHaveLength(3);
+    });
+
     it("keeps a socket that carries the client's default connection context", () => {
         expect.assertions(1);
 

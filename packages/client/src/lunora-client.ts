@@ -980,9 +980,6 @@ class LunoraClient {
     /** Armed while the tab is hidden; fires `parkHiddenSockets`. See `releaseHiddenAfterMs`. */
     private hiddenReleaseTimer: ReturnType<typeof setTimeout> | undefined;
 
-    /** When `hiddenReleaseTimer` fires, so an earlier deadline can replace it. */
-    private hiddenReleaseDueAt: number | undefined;
-
     /** Removes the visibility listener on close (see `installHiddenRelease`). */
     private releaseHiddenListener: (() => void) | undefined;
 
@@ -4543,40 +4540,30 @@ class LunoraClient {
         this.scheduleHiddenRelease();
     }
 
-    /**
-     * Arm the release for a hidden tab, after `delay` (a full `releaseHiddenAfterMs` by default); a no-op when the
-     * option is off, the tab is visible, or a release already armed is due as soon. An earlier deadline replaces a
-     * later one: a retry for a busy shard must not hold back a socket that opened after the tab's deadline.
-     */
-    private scheduleHiddenRelease(delay: number | undefined = this.releaseHiddenAfterMs): void {
-        if (delay === undefined || this.closed || !isPageHidden()) {
+    /** Arm the release for a hidden tab; a no-op when the option is off, the tab is visible, or one is armed. */
+    private scheduleHiddenRelease(): void {
+        if (this.releaseHiddenAfterMs === undefined || this.hiddenReleaseTimer !== undefined || this.closed || !isPageHidden()) {
             return;
         }
 
-        const dueAt = Date.now() + delay;
-
-        if (this.hiddenReleaseTimer !== undefined) {
-            if (this.hiddenReleaseDueAt !== undefined && this.hiddenReleaseDueAt <= dueAt) {
-                return;
-            }
-
-            clearTimeout(this.hiddenReleaseTimer);
-        }
-
-        this.hiddenReleaseDueAt = dueAt;
         this.hiddenReleaseTimer = setTimeout(() => {
             this.hiddenReleaseTimer = undefined;
             this.parkHiddenSockets();
-        }, delay);
+        }, this.releaseHiddenAfterMs);
+    }
+
+    /** Whether a hidden tab may give sockets back now. With cross-tab sync the leader's socket may be the only one other tabs read through, and a hidden leader does not know that, so nothing is released. */
+    private canReleaseHidden(): boolean {
+        return !this.closed && this.tabCoordinator === undefined && isPageHidden();
     }
 
     /**
-     * Park every open shard socket nothing holds live work on. With cross-tab sync the leader's socket may be
-     * the only one other tabs read through, and a hidden leader does not know that, so nothing is released.
-     * A socket kept for live work is looked at again after another delay, since that work may have ended.
+     * Park every open shard socket nothing holds live work on. A socket still connecting is left to release itself
+     * when it opens, since the tab has been hidden for the whole delay by then. A socket kept for live work is
+     * looked at again after another delay, since that work may have ended.
      */
     private parkHiddenSockets(): void {
-        if (this.closed || this.tabCoordinator !== undefined || !isPageHidden()) {
+        if (!this.canReleaseHidden()) {
             return;
         }
 
@@ -4585,26 +4572,29 @@ class LunoraClient {
         for (const [key, conn] of this.connections) {
             if (conn.wsState === "connecting") {
                 conn.releaseOnOpen = true;
-
-                continue;
-            }
-
-            if (conn.wsState !== "open" || conn.parked === true) {
-                continue;
-            }
-
-            if (this.shardHasLiveWork(key) || this.effectiveConnectionContext(key) !== undefined) {
+            } else if (this.parkIdleShard(key, conn)) {
                 kept = true;
-
-                continue;
             }
-
-            this.parkShard(conn);
         }
 
         if (kept) {
             this.scheduleHiddenRelease();
         }
+    }
+
+    /** Park `conn`'s open socket unless live work needs it; whether it was kept for that. */
+    private parkIdleShard(key: string, conn: ShardConnection): boolean {
+        if (conn.wsState !== "open" || conn.parked === true) {
+            return false;
+        }
+
+        if (this.shardHasLiveWork(key) || this.effectiveConnectionContext(key) !== undefined) {
+            return true;
+        }
+
+        this.parkShard(conn);
+
+        return false;
     }
 
     /**
@@ -7544,7 +7534,13 @@ class LunoraClient {
                 // again; the tab has been hidden for the whole delay by now.
                 if (conn.releaseOnOpen === true) {
                     conn.releaseOnOpen = false;
-                    this.scheduleHiddenRelease(0);
+                    // This socket alone, after the rest of the open handler has run: a client-wide sweep would also take a
+                    // shard that was reopened on demand a moment ago, before its subscriber has an answer.
+                    setTimeout(() => {
+                        if (this.canReleaseHidden() && this.parkIdleShard(connectionKey(conn.shardKey), conn)) {
+                            this.scheduleHiddenRelease();
+                        }
+                    }, 0);
                 }
 
                 // A new socket has confirmed no identity and rejoined no room yet.
