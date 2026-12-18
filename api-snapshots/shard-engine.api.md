@@ -2623,6 +2623,7 @@ type RemoteCommitAnswer = {
     cursor?: number;
 } | {
     error: LunoraError;
+    unsent?: true;
 };
 ```
 
