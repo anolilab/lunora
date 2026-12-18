@@ -1,10 +1,17 @@
-import type { CallExpression, Node as TsNode, Project } from "ts-morph";
-import { Node } from "ts-morph";
+import type { CallExpression, Node as TsNode, Project, VariableDeclaration } from "ts-morph";
+import { Node, SyntaxKind } from "ts-morph";
 
-import { isArgumentDerived, isGuardedByIdentityCheck, isScopedByContext, isScopedByIdentity, isUnmodifiedArgumentPassthrough } from "../argument-taint";
+import {
+    isArgumentDerived,
+    isGuardedByIdentityCheck,
+    isScopedByContext,
+    isScopedByIdentity,
+    isUnmodifiedArgumentPassthrough,
+    unrepointedInitializerOf,
+} from "../argument-taint";
 import type { CallSiteScope } from "../ir";
 import { collectCallRows } from "./ast";
-import { callSiteScopeOf } from "./attribution";
+import { callSiteScopeOf, declarationOf } from "./attribution";
 import { matchesContextReceiver } from "./context-root";
 
 /**
@@ -29,7 +36,120 @@ const sinkMethod = (node: TsNode, config: ArgumentDerivedAccessConfig): string |
     return matchesContextReceiver(node.getExpression(), config.matchReceiver) ? method : undefined;
 };
 
-/** The IR row for a sink call whose `config.argIndex` argument is arg-derived and unscoped, or `undefined`. */
+/** `node` without the parentheses, `as` / `satisfies` casts and `!` that change its type but not its value. */
+const unwrapTypeWrappers = (node: TsNode): TsNode => {
+    let current = node;
+
+    while (
+        Node.isParenthesizedExpression(current) ||
+        Node.isAsExpression(current) ||
+        Node.isSatisfiesExpression(current) ||
+        Node.isNonNullExpression(current)
+    ) {
+        current = current.getExpression();
+    }
+
+    return current;
+};
+
+/** Array methods that add entries to the array they are called on. `splice` adds what follows its first two arguments. */
+const ADDING_METHODS = new Map<string, number>([
+    ["push", 0],
+    ["splice", 2],
+    ["unshift", 0],
+]);
+
+/**
+ * The expressions added to the batch `declaration` holds after its initializer ran: `keys.push(x)`, `keys.unshift(x)`,
+ * `keys.splice(i, n, x)` and `keys[i] = x`, found by symbol anywhere in the function. Not followed: the array handed to
+ * a helper that mutates it, or mutated through an alias.
+ */
+const addedEntriesOf = (declaration: VariableDeclaration): TsNode[] => {
+    const nameNode = declaration.getNameNode();
+
+    if (!Node.isIdentifier(nameNode)) {
+        return [];
+    }
+
+    const scope =
+        declaration.getFirstAncestor(
+            (ancestor) =>
+                Node.isArrowFunction(ancestor) ||
+                Node.isFunctionExpression(ancestor) ||
+                Node.isFunctionDeclaration(ancestor) ||
+                Node.isMethodDeclaration(ancestor),
+        ) ?? declaration.getSourceFile();
+
+    return scope.getDescendantsOfKind(SyntaxKind.Identifier).flatMap((identifier) => {
+        if (identifier === nameNode || identifier.getText() !== nameNode.getText() || declarationOf(identifier)?.compilerNode !== declaration.compilerNode) {
+            return [];
+        }
+
+        const access = identifier.getParent();
+
+        if (Node.isPropertyAccessExpression(access) && access.getExpression() === identifier) {
+            const call = access.getParent();
+            const skipped = ADDING_METHODS.get(access.getName());
+
+            return Node.isCallExpression(call) && call.getExpression() === access && skipped !== undefined ? call.getArguments().slice(skipped) : [];
+        }
+
+        if (Node.isElementAccessExpression(access) && access.getExpression() === identifier) {
+            const assignment = access.getParent();
+
+            return Node.isBinaryExpression(assignment) && assignment.getLeft() === access && assignment.getOperatorToken().getKind() === SyntaxKind.EqualsToken
+                ? [assignment.getRight()]
+                : [];
+        }
+
+        return [];
+    });
+};
+
+/**
+ * The key expressions a batch stands for, for a sink whose argument is an array of keys (`getMany`). The scoping
+ * predicates ask whether an expression contains a scoped reference anywhere, so judged as a whole one identity-prefixed
+ * entry would vouch for a caller's key beside it; each entry is judged on its own instead. The entries are:
+ * - an array literal's elements, spreads expanded;
+ * - `own.concat(a, b)`: the receiver's entries and each argument's. The argument is an array by contract, so `concat`
+ * is the array method, never a string's;
+ * - the same through one local `const` (or a `let` never reassigned), resolved by symbol, plus whatever is later
+ * `push`ed, `unshift`ed, `splice`d or index-assigned into it.
+ *
+ * Anything else is its own single entry, judged whole.
+ */
+const keyEntries = (key: TsNode, hopsLeft = 1): TsNode[] => {
+    const direct = unwrapTypeWrappers(key);
+    // The hop follows a plain `const`, or a `let` never reassigned, resolved by symbol: a spelling-based hop would
+    // hand back the initial array of a reassigned binding.
+    const initializer = hopsLeft > 0 ? unrepointedInitializerOf(direct) : undefined;
+    const held = initializer === undefined ? undefined : unwrapTypeWrappers(initializer);
+    const source = held ?? direct;
+    const remaining = held === undefined ? hopsLeft : hopsLeft - 1;
+    // A spread lends its operand's entries; any other element stands for itself.
+    const elementEntries = (element: TsNode): TsNode[] => (Node.isSpreadElement(element) ? keyEntries(element.getExpression(), remaining) : [element]);
+    // A `concat` part is itself a batch or a single key, spread or not.
+    const partEntries = (part: TsNode): TsNode[] => keyEntries(Node.isSpreadElement(part) ? part.getExpression() : part, remaining);
+    const callee = Node.isCallExpression(source) ? source.getExpression() : undefined;
+    let parts: TsNode[] | undefined;
+
+    if (Node.isArrayLiteralExpression(source)) {
+        parts = source.getElements().flatMap((element) => elementEntries(element));
+    } else if (Node.isCallExpression(source) && Node.isPropertyAccessExpression(callee) && callee.getName() === "concat") {
+        parts = [callee.getExpression(), ...source.getArguments()].flatMap((part) => partEntries(part));
+    }
+
+    if (parts === undefined) {
+        return [key];
+    }
+
+    const declaration = held !== undefined && Node.isIdentifier(direct) ? declarationOf(direct) : undefined;
+    const added = Node.isVariableDeclaration(declaration) ? addedEntriesOf(declaration) : [];
+
+    return [...parts, ...added.flatMap((entry) => elementEntries(entry))];
+};
+
+/** The IR row for a sink call where an entry of the `config.argIndex` argument is arg-derived and unscoped, or `undefined`. */
 const accessInCall = (call: CallExpression, relativePath: string, config: ArgumentDerivedAccessConfig): ArgumentDerivedAccessIR | undefined => {
     const method = sinkMethod(call.getExpression(), config);
 
@@ -46,17 +166,23 @@ const accessInCall = (call: CallExpression, relativePath: string, config: Argume
     const isScoped = (node: TsNode): boolean =>
         config.scope === "identity" ? isScopedByIdentity(node) || isGuardedByIdentityCheck(call, node) : isScopedByContext(node);
 
-    if (!key || !isArgumentDerived(key) || isScoped(key)) {
-        return undefined;
-    }
-
     // Some sinks (storage keys) only care about caller-controlled input reaching
     // the sink UNMODIFIED — a value rebuilt by an intervening call (a
     // content-addressed hash, an encoder) is no longer the bytes the caller chose,
     // even though it textually references `args`.
     // eslint-disable-next-line no-secrets/no-secrets -- the referenced helper name below, not a credential
     // See `isUnmodifiedArgumentPassthrough`.
-    if (config.requireUnmodifiedReach === true && !isUnmodifiedArgumentPassthrough(key)) {
+    const isCallerChosen = (entry: TsNode): boolean =>
+        isArgumentDerived(entry) && !isScoped(entry) && (config.requireUnmodifiedReach !== true || isUnmodifiedArgumentPassthrough(entry));
+
+    if (key === undefined) {
+        return undefined;
+    }
+
+    // A list-taking sink (`getMany`) is judged entry by entry; every other sink's argument is one key, judged whole.
+    const entries = config.listMethods?.has(method) === true ? keyEntries(key) : [key];
+
+    if (!entries.some((entry) => isCallerChosen(entry))) {
         return undefined;
     }
 
@@ -91,8 +217,17 @@ export interface ArgumentDerivedAccessIR {
 export interface ArgumentDerivedAccessConfig {
     /** 0-based index of the call argument checked for arg-derived, unscoped taint. */
     argIndex: number;
+
+    /**
+     * The subset of `methods` whose `argIndex` argument is an array of keys rather than one key. Such an
+     * argument is read entry by entry, because the scoping predicates ask whether an expression contains a scoped
+     * reference anywhere and so would let one identity-prefixed entry vouch for a caller's key beside it. The array
+     * type is what makes `a.concat(b)` there an array operation and not a string's.
+     */
+    listMethods?: ReadonlySet<string>;
     /** `true` when `receiverText` — the property access's receiver, as source text — is this binding's sink receiver. */
     matchReceiver: (receiverText: string) => boolean;
+
     /** The sink methods this binding cares about (the property-access name). */
     methods: ReadonlySet<string>;
 

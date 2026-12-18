@@ -42,6 +42,219 @@ describe("discoverKvKeyAccesses", () => {
         expect(found[0]).toMatchObject({ scope: { kind: "export", name: "read" }, file: "read", line: 1, method: "get" });
     });
 
+    it("flags a getMany handed the caller's key list", () => {
+        expect.assertions(2);
+
+        write("many.ts", `export const readMany = query(async ({ ctx, args }) => { return ctx.kv.getMany(args.keys); });`);
+
+        const found = discoverKvKeyAccesses(project, join(workdir, "lunora"));
+
+        expect(found).toHaveLength(1);
+        expect(found[0]).toMatchObject({ scope: { kind: "export", name: "readMany" }, method: "getMany" });
+    });
+
+    it("flags a getMany whose mapped keys carry no identity prefix", () => {
+        expect.assertions(1);
+
+        write("many-unscoped.ts", `export const readMany = query(async ({ ctx, args }) => { return ctx.kv.getMany(args.ids.map((id) => \`item:\${id}\`)); });`);
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
+    });
+
+    it("ignores a getMany whose every key is prefixed by the caller's identity", () => {
+        expect.assertions(1);
+
+        write(
+            "many-scoped.ts",
+            `export const readMany = query(async ({ ctx, args }) => { return ctx.kv.getMany(args.ids.map((id) => \`\${ctx.auth.userId}:\${id}\`)); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+    });
+
+    it("flags a getMany that mixes an identity-prefixed key with a caller's key", () => {
+        expect.assertions(2);
+
+        write(
+            "many-mixed.ts",
+            `export const readMany = query(async ({ ctx, args }) => { return ctx.kv.getMany([\`\${ctx.auth.userId}:settings\`, args.key]); });`,
+        );
+
+        const found = discoverKvKeyAccesses(project, join(workdir, "lunora"));
+
+        expect(found).toHaveLength(1);
+        expect(found[0]).toMatchObject({ scope: { kind: "export", name: "readMany" }, method: "getMany" });
+    });
+
+    it("flags a mixed batch built in a local const", () => {
+        expect.assertions(1);
+
+        write(
+            "many-mixed-const.ts",
+            `export const readMany = query(async ({ ctx, args }) => { const keys = [\`\${ctx.auth.userId}:settings\`, args.key]; return ctx.kv.getMany(keys); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
+    });
+
+    it("flags a spread of the caller's list next to an identity-prefixed key", () => {
+        expect.assertions(1);
+
+        write(
+            "many-spread.ts",
+            `export const readMany = query(async ({ ctx, args }) => { return ctx.kv.getMany([\`\${ctx.auth.userId}:settings\`, ...args.keys]); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
+    });
+
+    it("flags a mixed batch wrapped in `as const` or parentheses", () => {
+        expect.assertions(1);
+
+        write(
+            "many-asconst.ts",
+            `export const readMany = query(async ({ ctx, args }) => { return ctx.kv.getMany([\`\${ctx.auth.userId}:settings\`, args.key] as const); });`,
+        );
+        write(
+            "many-parens.ts",
+            `export const readParens = query(async ({ ctx, args }) => { const keys = ([\`\${ctx.auth.userId}:settings\`, args.key]); return ctx.kv.getMany(keys); });`,
+        );
+
+        const found = discoverKvKeyAccesses(project, join(workdir, "lunora"));
+
+        expect(found.map((access) => access.file).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["many-asconst", "many-parens"]);
+    });
+
+    it("flags a caller key inside an array spread into a batch, inline or through a const", () => {
+        expect.assertions(2);
+
+        write(
+            "many-nested.ts",
+            `export const readNested = query(async ({ ctx, args }) => { return ctx.kv.getMany([...[\`\${ctx.auth.userId}:own\`, args.other]]); });`,
+        );
+        write(
+            "many-nested-const.ts",
+            `export const readConst = query(async ({ ctx, args }) => { const mixed = [\`\${ctx.auth.userId}:own\`, args.other]; return ctx.kv.getMany([...mixed]); });`,
+        );
+
+        const found = discoverKvKeyAccesses(project, join(workdir, "lunora"));
+
+        expect(found).toHaveLength(2);
+        expect(found.map((access) => access.file).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["many-nested", "many-nested-const"]);
+    });
+
+    it("flags a caller key concatenated onto an identity-prefixed batch", () => {
+        expect.assertions(2);
+
+        write(
+            "many-concat.ts",
+            `export const readConcat = query(async ({ ctx, args }) => { return ctx.kv.getMany([\`\${ctx.auth.userId}:own\`].concat(args.keys)); });`,
+        );
+        write(
+            "many-concat-const.ts",
+            `export const readConcatConst = query(async ({ ctx, args }) => { const own = [\`\${ctx.auth.userId}:own\`]; return ctx.kv.getMany(own.concat([args.other])); });`,
+        );
+
+        const found = discoverKvKeyAccesses(project, join(workdir, "lunora"));
+
+        expect(found).toHaveLength(2);
+        expect(found.map((access) => access.file).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["many-concat", "many-concat-const"]);
+    });
+
+    it("flags a caller's list used as the receiver of a concat of identity-prefixed keys", () => {
+        expect.assertions(1);
+
+        write(
+            "many-concat-receiver.ts",
+            `export const readConcat = query(async ({ ctx, args }) => { return ctx.kv.getMany(args.keys.concat([\`\${ctx.auth.userId}:own\`])); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
+    });
+
+    describe("a batch passed to getMany by contract is an array", () => {
+        const discover = (body: string): number => {
+            write("batch.ts", `export const read = query(async ({ ctx, args }) => { ${body} });`);
+
+            return discoverKvKeyAccesses(project, join(workdir, "lunora")).length;
+        };
+
+        it.each([
+            ["a caller key pushed onto a const batch", `const keys = [\`\${ctx.auth.userId}:own\`]; keys.push(args.key); return ctx.kv.getMany(keys);`],
+            ["a caller key unshifted onto a const batch", `const keys = [\`\${ctx.auth.userId}:own\`]; keys.unshift(args.key); return ctx.kv.getMany(keys);`],
+            [
+                "a caller key spliced into a const batch",
+                `const keys = [\`\${ctx.auth.userId}:own\`]; keys.splice(0, 0, args.key); return ctx.kv.getMany(keys);`,
+            ],
+            [
+                "a caller key written by index into a const batch",
+                `const keys = [\`\${ctx.auth.userId}:own\`]; keys[1] = args.key; return ctx.kv.getMany(keys);`,
+            ],
+            ["a caller list spread into a push", `const keys = [\`\${ctx.auth.userId}:own\`]; keys.push(...args.keys); return ctx.kv.getMany(keys);`],
+            ["a concat held in a const", `const keys = [\`\${ctx.auth.userId}:own\`].concat(args.keys); return ctx.kv.getMany(keys);`],
+            ["a spread argument of a concat", `return ctx.kv.getMany(["fixed"].concat(...[\`\${ctx.auth.userId}:own\`, args.key]));`],
+            ["a concat of a single identity-prefixed key onto the caller's list", `return ctx.kv.getMany(args.keys.concat(\`\${ctx.auth.userId}:own\`));`],
+        ])("flags %s", (_name, body) => {
+            expect.assertions(1);
+
+            expect(discover(body)).toBe(1);
+        });
+
+        it.each([
+            [
+                "identity-prefixed keys pushed onto a const batch",
+                `const keys = [\`\${ctx.auth.userId}:own\`]; keys.push(\`\${ctx.auth.userId}:\${args.name}\`); return ctx.kv.getMany(keys);`,
+            ],
+            [
+                "a held concat of identity-prefixed keys",
+                `const keys = [\`\${ctx.auth.userId}:a\`].concat([\`\${ctx.auth.userId}:\${args.name}\`]); return ctx.kv.getMany(keys);`,
+            ],
+            ["a concat of only identity-prefixed keys", `return ctx.kv.getMany([\`\${ctx.auth.userId}:a\`].concat(\`\${ctx.auth.userId}:b\`));`],
+        ])("ignores %s", (_name, body) => {
+            expect.assertions(1);
+
+            expect(discover(body)).toBe(0);
+        });
+    });
+
+    it("ignores a concatenation whose every entry is identity-prefixed", () => {
+        expect.assertions(1);
+
+        write(
+            "many-concat-scoped.ts",
+            `export const readConcat = query(async ({ ctx, args }) => { return ctx.kv.getMany([\`\${ctx.auth.userId}:own\`].concat([\`\${ctx.auth.userId}:\${args.name}\`])); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+    });
+
+    it("ignores a scalar key built by string concat after the caller's identity", () => {
+        expect.assertions(1);
+
+        write("scalar-concat.ts", `export const read = query(async ({ ctx, args }) => { return ctx.kv.get(ctx.auth.userId.concat(":", args.name)); });`);
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+    });
+
+    it("flags a scalar read whose key comes from a destructure default the caller supplies", () => {
+        expect.assertions(1);
+
+        write("scalar-default.ts", `export const read = query(async ({ ctx, args }) => { const [key = args.key] = [undefined]; return ctx.kv.get(key); });`);
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
+    });
+
+    it("ignores a batch whose every entry is identity-prefixed, listed or spread", () => {
+        expect.assertions(1);
+
+        write(
+            "many-all-scoped.ts",
+            `export const readMany = query(async ({ ctx, args }) => { const keys = [\`\${ctx.auth.userId}:settings\`, \`\${ctx.auth.userId}:\${args.name}\`, ...args.ids.map((id) => \`\${ctx.auth.userId}:\${id}\`)]; return ctx.kv.getMany(keys); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+    });
+
     it("flags a put with an args-derived key", () => {
         expect.assertions(2);
 
