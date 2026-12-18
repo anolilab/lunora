@@ -176,7 +176,8 @@ export interface CreateAccessResolverOptions extends AccessJwtFallbackOptions {
      * Re-key a verified Access visitor to the local account that proved the same email, so both sign-in
      * methods resolve to one `ctx.auth.userId`. Return the account's id, or `undefined` to keep the Access
      * id. Return only accounts whose email is verified: Access verifies the address at the identity
-     * provider, but a password account can claim an address nobody has confirmed.
+     * provider, but a password account can claim an address nobody has confirmed. A lookup that throws
+     * or rejects fails the request: running as the unlinked Access id would write under the wrong account.
      *
      * Runs on every resolution, which the runtime repeats per RPC and per fan-out leg. The builder's
      * `.access()` memoises the resolver per request; wrap it yourself when you call `createAccessResolver`

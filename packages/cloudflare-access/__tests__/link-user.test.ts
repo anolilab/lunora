@@ -34,18 +34,15 @@ describe("createAccessResolver — linkUserId", () => {
         expect(identity?.email).toBe("dana@acme.test");
     });
 
-    it("keeps the Access id when the lookup fails, so a broken lookup cannot block the request", async () => {
-        expect.assertions(2);
+    it("fails the request when the lookup fails, rather than writing under the unlinked Access id", async () => {
+        expect.assertions(1);
 
         const resolve = createAccessResolver({ linkUserId: () => Promise.reject(new Error("database unavailable")) });
 
-        const identity = await resolve(new Request("https://app.test/"), undefined, contextWith(visitor));
-
-        expect(identity?.userId).toBe("access-sub-1");
-        expect(identity?.email).toBe("dana@acme.test");
+        await expect(resolve(new Request("https://app.test/"), undefined, contextWith(visitor))).rejects.toThrow("database unavailable");
     });
 
-    it("keeps the Access id when the lookup throws before it returns a promise", async () => {
+    it("fails the request when the lookup throws before it returns a promise", async () => {
         expect.assertions(1);
 
         const resolve = createAccessResolver({
@@ -54,9 +51,7 @@ describe("createAccessResolver — linkUserId", () => {
             },
         });
 
-        const identity = await resolve(new Request("https://app.test/"), undefined, contextWith(visitor));
-
-        expect(identity?.userId).toBe("access-sub-1");
+        await expect(resolve(new Request("https://app.test/"), undefined, contextWith(visitor))).rejects.toThrow("binding missing");
     });
 
     it("does not consult the lookup for an anonymous request", async () => {
