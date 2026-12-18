@@ -112,6 +112,7 @@ import type {
     ReplicaReadiness,
     ResolvedShape,
     RlsPoliciesResult,
+    RowWriteDetail,
     RpcRequest,
     ScheduleOutbox,
     SchedulerLike,
@@ -262,6 +263,7 @@ import {
     siblingSecretOf,
     stableStringify,
     stableWireKey,
+    storedUpdateOf,
     subscriptionFrames,
     summarizeFanoutTopics,
     summarizeSubscriptions,
@@ -2205,7 +2207,7 @@ interface RemoteWriteCapture {
     /** Why the set must not commit though the handler returned: a bulk write it caught had partly applied. */
     refused?: Error;
     tables: Set<string>;
-    /** Every row an update stored outside a trigger during the run, in order, as stored before its `after` triggers ran. */
+    /** Every update stored outside a trigger during the run, in order, as `storedUpdateOf` reads it. */
     updated: StoredUpdate[];
     writes: RemoteWrite[];
 }
@@ -4881,9 +4883,9 @@ abstract class ShardDO {
     /**
      * Note a row write while a remote-write capture is open. The generated handler ctx calls it from the writer's
      * `broadcast`, which reports an insert or update after the row is stored and before its `after` triggers run:
-     * that image is what a trusted replay must store, since the deployed writer runs those triggers again.
+     * what a trusted replay must store, since the deployed writer runs those triggers again.
      */
-    protected recordRemoteWriteDelta(delta: MutationDelta): void {
+    protected recordRemoteWriteDelta(delta: MutationDelta, write: RowWriteDetail): void {
         const capture = this.remoteWriteCapture;
 
         if (capture === undefined) {
@@ -4896,21 +4898,13 @@ abstract class ShardDO {
             capture.memoryWrite ??= delta.table;
         }
 
-        if (delta.row === undefined) {
-            return;
+        const update = storedUpdateOf(delta, write);
+
+        if (update !== undefined) {
+            capture.updated.push(update);
         }
 
-        // A trigger's update is derived again by the deployed replay; only an image a handler call stored ships.
-        if (delta.op === "update") {
-            if (delta.triggered !== true) {
-                // Copied: the `after` triggers receive this same object and may change it in place.
-                capture.updated.push({ id: delta.key, row: structuredClone(delta.row), table: delta.table });
-            }
-
-            return;
-        }
-
-        if (delta.op !== "insert") {
+        if (delta.op !== "insert" || delta.row === undefined) {
             return;
         }
 

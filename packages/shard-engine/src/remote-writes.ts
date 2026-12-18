@@ -19,17 +19,19 @@
  * scheduler) is not validated, exactly as such reads are not transactional with a shard write in production.
  */
 import { LunoraError } from "@lunora/errors";
+import { stableWireKey } from "@lunora/wire";
 
 import type { SqlExec } from "./ctx-db";
 import { COMMIT_SEQ_TABLE, readCommitSeq } from "./ctx-db-commit-seq";
 import { RLS_UNWRAP_SYMBOL } from "./rls-guard";
-import type { DatabaseWriterLike } from "./schema-types";
+import type { DatabaseWriterLike, MutationDelta, RowWriteDetail } from "./schema-types";
 import type { WhereInput } from "./where-types";
 
 /** One logical write, as the deployed writer replays it. Every member is plain data (wire-encoded on the way). */
 type RemoteWrite =
     | { doc: Record<string, unknown>; id: string; op: "insert"; table: string }
-    | { doc: Record<string, unknown>; id: string; op: "replace"; table: string }
+    /** `set` and `unset`: the columns one update changed on the mirror, as it stored them, and the ones it removed. */
+    | { id: string; op: "update"; set: Record<string, unknown>; table: string; unset?: string[] }
     | { docs: Record<string, unknown>[]; limit?: number; op: "insertManyUnsafe"; table: string }
     | { hard?: boolean; id: string; op: "delete"; skipOnDelete?: boolean; table: string }
     | { hard?: boolean; op: "deleteAll"; table: string }
@@ -180,8 +182,20 @@ const parseRemoteWrite = (raw: unknown): RemoteWrite => {
                 ...optionalLimit(write["limit"]),
             };
         }
-        case "replace": {
-            return { doc: requireRecord(write["doc"], "doc"), id: requireString(write["id"], "id"), op: "replace", table };
+        case "update": {
+            const { unset } = write;
+
+            if (unset !== undefined && !(Array.isArray(unset) && unset.every((field) => typeof field === "string"))) {
+                throw new LunoraError("BAD_REQUEST", "remote write: `unset` must be an array of strings");
+            }
+
+            return {
+                id: requireString(write["id"], "id"),
+                op: "update",
+                set: requireRecord(write["set"], "set"),
+                table,
+                ...(unset === undefined ? {} : { unset }),
+            };
         }
         default: {
             throw new LunoraError("BAD_REQUEST", `remote write: unknown op ${JSON.stringify(write["op"])}`);
@@ -272,10 +286,10 @@ const REPLAYERS: Replayers = {
         // The cap the local call raised, so a batch above the default one the mirror accepted replays too.
         return writer.insertManyUnsafe(write.table, write.docs, { allowExplicitId: true, ...(write.limit === undefined ? {} : { limit: write.limit }) });
     },
-    // Every update the handler made, as the row the mirror stored before its `after` triggers ran: an update hook's
-    // value is the one the handler saw, a `v.from` column holds output, and a server default keeps the value the
-    // update left it. The foreign-key check the trusted path skips is asked back, as for an insert.
-    replace: async (writer, write) => writer.replace(write.table, write.id, write.doc, { allowExplicitId: true, asStored: true, checkForeignKeys: true }),
+    // The columns one update of the handler's changed, as the mirror stored them before its `after` triggers ran: an
+    // update hook's value is the one the handler saw, a `v.from` column holds output, and a server default keeps the
+    // value the update left it. A column only an earlier trigger changed keeps the deployed trigger's value.
+    update: async (writer, write) => writer.replace(write.table, write.id, write.set, { asStored: write.unset === undefined ? {} : { unset: write.unset } }),
 };
 
 /**
@@ -292,12 +306,41 @@ const replayRemoteWrites = async (writer: DatabaseWriterLike, writes: ReadonlyAr
     }
 };
 
-/** A row image an update stored, as the shard's broadcast hook reported it. */
-interface StoredUpdate {
-    id: string;
-    row: Record<string, unknown>;
-    table: string;
-}
+/** What one update the handler made stored on the mirror, as {@link storedUpdateOf} reads it off the writer's broadcast. */
+type StoredUpdate = Extract<RemoteWrite, { op: "update" }>;
+
+/** Columns that are the row's identity or that the deployed writer stamps itself. */
+const SYSTEM_FIELDS: ReadonlySet<string> = new Set(["_commitSeq", "_creationTime", "_id"]);
+
+/**
+ * The update a remote-write capture keeps from one row write the writer broadcast, or `undefined` when it keeps none:
+ * an insert, a delete, or a trigger's update, which the deployed replay derives again.
+ *
+ * Only the columns the write changed ship, an update hook's value included. The rest of the stored row may hold what
+ * an earlier trigger of the same mutation wrote (a row id it minted locally, which the deployed shard mints afresh),
+ * and the deployed shard reruns that trigger, so shipping it would overwrite the deployed value. The broadcast comes
+ * before the `after` triggers, which receive the same row and may change it in place, so the values are copied.
+ */
+const storedUpdateOf = (delta: MutationDelta, write: RowWriteDetail): StoredUpdate | undefined => {
+    const { previous } = write;
+    const { row } = delta;
+
+    if (delta.op !== "update" || row === undefined || previous === undefined || write.triggered) {
+        return undefined;
+    }
+
+    const set: Record<string, unknown> = {};
+
+    for (const [field, value] of Object.entries(row)) {
+        if (!SYSTEM_FIELDS.has(field) && (!(field in previous) || stableWireKey(value) !== stableWireKey(previous[field]))) {
+            set[field] = structuredClone(value);
+        }
+    }
+
+    const unset = Object.keys(previous).filter((field) => !SYSTEM_FIELDS.has(field) && !(field in row));
+
+    return { id: delta.key, op: "update", set, table: delta.table, ...(unset.length === 0 ? {} : { unset }) };
+};
 
 /** The writes one capture has recorded, and the rows the mirror stored while it ran. */
 interface RemoteWriteCaptureLike {
@@ -311,11 +354,11 @@ interface RemoteWriteCaptureLike {
     refused?: Error;
 
     /**
-     * Every row an update stored outside a trigger while the capture ran, in order, as stored before its `after`
-     * triggers. Filled by the shard's broadcast hook, like `inserted`. A patch `.dropStalePatches()` dropped
-     * stores nothing, so it adds none.
+     * Every update stored outside a trigger while the capture ran, in order, as {@link storedUpdateOf} reads it. Filled
+     * by the shard's broadcast hook, like `inserted`. A patch `.dropStalePatches()` dropped stores nothing, so it
+     * adds none.
      */
-    updated?: ReadonlyArray<StoredUpdate>;
+    updated: ReadonlyArray<StoredUpdate>;
     writes: RemoteWrite[];
 }
 
@@ -360,7 +403,10 @@ const PARTIAL_WRITE_METHODS: ReadonlySet<string> = new Set([
     "patchWhere",
 ]);
 
-/** The writer methods that write: each is recorded by {@link RECORDERS} or refused. Everything else passes through. */
+/**
+ * The writer methods that write: each is recorded by {@link RECORDERS} or {@link UPDATE_METHODS}, or refused. Everything
+ * else passes through.
+ */
 const WRITE_METHODS: ReadonlySet<string> = new Set([
     "delete",
     "deleteAll",
@@ -380,8 +426,7 @@ const WRITE_METHODS: ReadonlySet<string> = new Set([
 
 type WriterCall = (...args: unknown[]) => Promise<unknown>;
 
-/** `updated`: the rows this call stored as updates, outside any trigger. */
-type Recorder = (table: string, args: unknown[], result: unknown, updated: ReadonlyArray<StoredUpdate>) => RemoteWrite[];
+type Recorder = (table: string, args: unknown[], result: unknown) => RemoteWrite[];
 
 const optionalHard = (options: unknown): { hard?: boolean } => {
     const { hard } = (options ?? {}) as { hard?: boolean };
@@ -402,15 +447,13 @@ const withoutDeployedStamps = (row: Record<string, unknown>): Record<string, unk
     Object.fromEntries(Object.entries(row).filter(([key]) => !DEPLOYED_STAMPED_FIELDS.has(key)));
 
 /**
- * An update call ships the rows it stored, one `replace` each, rather than its arguments: replayed as a patch, an
- * update hook would run again deployed-side and store another value than the one the handler may have returned or
- * copied, and a bulk call would match and patch afresh. Validation holds the call's tables unchanged until the
- * replay, so each replace starts from the row the mirror's update started from.
+ * The writer methods that update rows. Each ships the updates it stored ({@link storedUpdateOf}), one per row, rather
+ * than its arguments: replayed as a patch, an update hook would run again deployed-side and store another value than
+ * the one the handler may have returned or copied, and a bulk call would match and patch afresh. Validation holds the
+ * call's tables unchanged until the replay, so each update applies to the row the mirror's update started from. A
+ * `patchIf` whose condition failed, and a patch `.dropStalePatches()` dropped, stored nothing.
  */
-const storedUpdates: Recorder = (_table, _args, _result, updated) =>
-    updated.map(({ id, row, table }) => {
-        return { doc: withoutDeployedStamps(row), id, op: "replace", table };
-    });
+const UPDATE_METHODS: ReadonlySet<string> = new Set(["patch", "patchIf", "patchMany", "patchWhere", "replace", "restore"]);
 
 /** How each completed call is recorded; `result` is what it returned (the ids an insert minted). */
 const RECORDERS: Readonly<Record<string, Recorder>> = {
@@ -443,13 +486,6 @@ const RECORDERS: Readonly<Record<string, Recorder>> = {
             ...optionalLimitOf(args[2]),
         },
     ],
-    // A `patchIf` whose condition failed, and a patch `.dropStalePatches()` dropped, stored nothing.
-    patch: storedUpdates,
-    patchIf: storedUpdates,
-    patchMany: storedUpdates,
-    patchWhere: storedUpdates,
-    replace: storedUpdates,
-    restore: storedUpdates,
 };
 
 /**
@@ -667,7 +703,7 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
                 writing.add(capture);
 
                 try {
-                    const updatedBefore = capture.updated?.length ?? 0;
+                    const updatedBefore = capture.updated.length;
                     const changesBefore = hooks.rowChanges();
                     let result: unknown;
 
@@ -689,7 +725,7 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
                     }
                     // The rows as stored, read past any RLS or mask wrapper: they are the mirror's own, just written.
                     const reader = ((Reflect.get(target, RLS_UNWRAP_SYMBOL) as object | undefined) ?? target) as Partial<Pick<DatabaseWriterLike, "get">>;
-                    const recorded = RECORDERS[property]?.(table, args, result, capture.updated?.slice(updatedBefore) ?? []) ?? [];
+                    const recorded = UPDATE_METHODS.has(property) ? capture.updated.slice(updatedBefore) : (RECORDERS[property]?.(table, args, result) ?? []);
                     const writes = await withStoredDocuments(recorded, async (name, id) => capture.inserted?.get(name)?.get(id) ?? reader.get?.(name, id));
 
                     // Copied now: the set ships after the handler returns, and a handler that reuses one document or patch
@@ -868,6 +904,7 @@ export {
     remoteWriteConflictError,
     remoteWriteRefusals,
     replayRemoteWrites,
+    storedUpdateOf,
     triggerInsertedIdIn,
     validateRemoteWriteSet,
     VECTOR_WRITE_METHODS,

@@ -182,6 +182,22 @@ export interface SchemaLike {
 export type PatchVerifier = (previous: Record<string, unknown>, next: Record<string, unknown>) => boolean;
 
 /**
+ * How `replace` treats `document`, one mode per call. With no mode it is a caller's whole row, with defaults, update
+ * hooks, validators and `v.id` checks. `allowExplicitId` is a trusted whole-row replay (CDC, an import), stored as
+ * given with its `v.id` references unchecked. `asStored` is the columns one update stored on a remote-write mirror,
+ * merged over the row this writer holds: they already hold what that update's hooks and server defaults produced, so
+ * neither runs again, an optional field's `null` passes as on `patch`, and `v.id` references are checked.
+ */
+export type ReplaceOptions =
+    | { allowExplicitId?: boolean; asStored?: never; verify?: PatchVerifier }
+    | {
+          allowExplicitId?: never;
+          /** `unset`: the columns that update removed. */
+          asStored: { unset?: ReadonlyArray<string> };
+          verify?: PatchVerifier;
+      };
+
+/**
  * Decides whether a row may be deleted, given the row as the store read it just before deleting it. The RLS gate
  * passes one so its delete policy is taken again on that read: the row can change after the gate's own read.
  */
@@ -766,8 +782,19 @@ export interface IndexRangeBuilderLike {
     lte: (field: string, value: unknown) => IndexRangeBuilderLike;
 }
 
+/**
+ * What the writer knows of a row write beyond its delta. Kept off {@link MutationDelta}, which subscribers and the
+ * client merge see: only the shard's own remote-write capture reads it.
+ */
+export interface RowWriteDetail {
+    /** An update's row as it stood before the write. */
+    previous?: Record<string, unknown>;
+    /** A trigger's write, rather than one the call that fired the trigger stored itself. */
+    triggered: boolean;
+}
+
 /** Notifies hibernated subscribers that a row in `table` changed. */
-export type BroadcastDelta = (delta: MutationDelta) => void;
+export type BroadcastDelta = (delta: MutationDelta, write: RowWriteDetail) => void;
 
 /**
  * Records that a query touched `table`. `exact` marks a point read whose result
@@ -811,8 +838,6 @@ export interface MutationDelta {
     op: "insert" | "update" | "delete";
     row?: Record<string, unknown>;
     table: string;
-    /** A trigger's write: the call that fired the trigger did not store this row image itself. */
-    triggered?: true;
 }
 
 /** Structural surface the RLS guard wraps. */
@@ -1102,25 +1127,7 @@ export interface DatabaseWriterLike {
     relationWrites?: RelationWriteMap;
 
     /** `verify` is taken on the row the replace writes, after defaults and update hooks; `false` raises FORBIDDEN. */
-    replace: (
-        table: string,
-        id: string,
-        document: Record<string, unknown>,
-        options?: {
-            allowExplicitId?: boolean;
-
-            /**
-             * Under `allowExplicitId`: `document` is a row image this writer's schema stored, its update hooks' and
-             * server defaults' values included, so neither runs again and an optional field's stored `null` passes as
-             * on `patch`.
-             */
-            asStored?: boolean;
-
-            /** Check `v.id` references under `allowExplicitId` too, which skips them for an import's rows. */
-            checkForeignKeys?: boolean;
-            verify?: PatchVerifier;
-        },
-    ) => Promise<void>;
+    replace: (table: string, id: string, document: Record<string, unknown>, options?: ReplaceOptions) => Promise<void>;
     /** `verify` is taken on the restored row, after update hooks, as `patch`'s is; `false` raises FORBIDDEN. */
     restore?: (table: string, id: string, options?: { verify?: PatchVerifier }) => Promise<void>;
 

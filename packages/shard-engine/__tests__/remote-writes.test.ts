@@ -13,6 +13,7 @@ import {
     remoteWriteConflictError,
     remoteWriteRefusals,
     replayRemoteWrites,
+    storedUpdateOf,
     triggerInsertedIdIn,
     validateRemoteWriteSet,
 } from "../src/remote-writes";
@@ -115,6 +116,14 @@ describe("parseRemoteWriteSet", () => {
         expect(parseRemoteWriteSet({ ...valid, identity: { extra: 1, userId: "u1" } })).toStrictEqual({ ...valid, identity: { userId: "u1" } });
     });
 
+    it("keeps an update's changed and removed columns", () => {
+        expect.assertions(1);
+
+        const writes = [{ id: "p1", op: "update", set: { title: "b" }, table: "posts", unset: ["memo"] }];
+
+        expect(parseRemoteWriteSet({ ...valid, writes }).writes).toStrictEqual(writes);
+    });
+
     it("keeps the cap a bulk insert raised", () => {
         expect.assertions(1);
 
@@ -140,9 +149,11 @@ describe("parseRemoteWriteSet", () => {
         [{ ...valid, tables: [1] }, /tables/u],
         [{ ...valid, epoch: "" }, /epoch/u],
         [{ ...valid, writes: [{ op: "wipeShard", table: "posts" }] }, /unknown op/u],
-        [{ ...valid, writes: [{ doc: "x", id: "p1", op: "replace", table: "posts" }] }, /doc/u],
-        // Updates ship as the rows they stored, so a patch is no op a set carries.
+        [{ ...valid, writes: [{ id: "p1", op: "update", set: "x", table: "posts" }] }, /set/u],
+        [{ ...valid, writes: [{ id: "p1", op: "update", set: {}, table: "posts", unset: [1] }] }, /unset/u],
+        // Updates ship as the columns they stored, so neither a patch nor a whole-row replace is an op a set carries.
         [{ ...valid, writes: [{ id: "p1", op: "patch", patch: {}, table: "posts" }] }, /unknown op "patch"/u],
+        [{ ...valid, writes: [{ doc: {}, id: "p1", op: "replace", table: "posts" }] }, /unknown op "replace"/u],
         [{ ...valid, writes: [{ limit: -1, op: "deleteWhere", table: "posts", where: {} }] }, /limit/u],
         [{ ...valid, writes: [{ limit: 1.5, op: "deleteWhere", table: "posts", where: {} }] }, /limit/u],
     ])("refuses a malformed set: %o", (args, message) => {
@@ -171,7 +182,7 @@ describe("replayRemoteWrites", () => {
         await replayRemoteWrites(writer, [
             { doc: { title: "a" }, id: uuid, op: "insert", table: "posts" },
             { doc: { title: "b" }, id: "k57abc", op: "insert", table: "posts" },
-            { doc: { _creationTime: 100, title: "c" }, id: uuid, op: "replace", table: "posts" },
+            { id: uuid, op: "update", set: { title: "c" }, table: "posts", unset: ["memo"] },
             { hard: true, id: "k57abc", op: "delete", table: "posts" },
             { docs: [{ _id: "u1" }], limit: 5000, op: "insertManyUnsafe", table: "posts" },
         ]);
@@ -179,8 +190,8 @@ describe("replayRemoteWrites", () => {
         expect(calls).toStrictEqual([
             ["insert", "posts", { _id: uuid, title: "a" }, { allowExplicitId: true, checkForeignKeys: true }],
             ["insert", "posts", { _id: "k57abc", title: "b" }, { allowExplicitId: true, checkForeignKeys: true }],
-            // The row the mirror's update stored, its hook values and server defaults kept as they are.
-            ["replace", "posts", uuid, { _creationTime: 100, title: "c" }, { allowExplicitId: true, asStored: true, checkForeignKeys: true }],
+            // The columns the mirror's update stored, merged over the deployed row with no hook or server default rerun.
+            ["replace", "posts", uuid, { title: "c" }, { asStored: { unset: ["memo"] } }],
             ["delete", "posts", "k57abc", { hard: true }],
             // The cap the local call raised: without it a batch over the default limit fails deployed-side.
             ["insertManyUnsafe", "posts", [{ _id: "u1" }], { allowExplicitId: true, limit: 5000 }],
@@ -244,7 +255,7 @@ describe("a mirror's insert replayed through a deployed writer", () => {
     const capture = (writes: RemoteWrite[]) => {
         return {
             capture: () => {
-                return { writes };
+                return { updated: [], writes };
             },
             globalTables: new Set<string>(),
             memoryTables: new Set<string>(),
@@ -261,7 +272,7 @@ describe("a mirror's insert replayed through a deployed writer", () => {
         runShardMigrations(harness.sql, schema);
 
         const writer = createShardContextDatabase({ schema, sql: harness.sql });
-        const held: { refused?: Error; writes: RemoteWrite[] } = { writes: [] };
+        const held: { refused?: Error; updated: StoredUpdate[]; writes: RemoteWrite[] } = { updated: [], writes: [] };
         const database = recordRemoteWrites(writer, {
             ...capture([]),
             capture: () => held,
@@ -294,9 +305,11 @@ describe("a mirror's insert replayed through a deployed writer", () => {
 
         const held: { refused?: Error; updated: StoredUpdate[]; writes: RemoteWrite[] } = { updated: [], writes: [] };
         const mirror = createShardContextDatabase({
-            broadcast: (delta) => {
-                if (delta.op === "update" && delta.row !== undefined) {
-                    held.updated.push({ id: delta.key, row: structuredClone(delta.row), table: delta.table });
+            broadcast: (delta, write) => {
+                const update = storedUpdateOf(delta, write);
+
+                if (update !== undefined) {
+                    held.updated.push(update);
                 }
             },
             inTransaction: () => true,
@@ -315,9 +328,7 @@ describe("a mirror's insert replayed through a deployed writer", () => {
         await database.patch("events", "e1", { name: "fallback" });
 
         expect(held.refused).toBeUndefined();
-        expect(held.writes).toStrictEqual([
-            { doc: { _creationTime: expect.any(Number), _id: "e1", name: "fallback" }, id: "e1", op: "replace", table: "events" },
-        ]);
+        expect(held.writes).toStrictEqual([{ id: "e1", op: "update", set: { name: "fallback" }, table: "events" }]);
 
         harness.close();
     });
@@ -452,12 +463,44 @@ describe("a mirror's update replayed through a deployed writer", () => {
     };
 
     /**
+     * An invoices table, and an after-insert trigger on orders that inserts an invoice and stores its id on the order,
+     * as a derived row a handler never writes itself.
+     */
+    const withInvoiceTrigger = (base: SchemaLike): SchemaLike => {
+        const orders = base.tables["orders"] as NonNullable<SchemaLike["tables"][string]>;
+
+        return {
+            tables: {
+                ...base.tables,
+                invoices: { indexes: [], shape: { orderId: v.string() } },
+                orders: {
+                    ...orders,
+                    shape: { ...orders.shape, invoiceId: v.optional(v.id("invoices")) },
+                    triggerMap: {
+                        invoice: {
+                            handler: async (context: { db: DatabaseWriterLike }, event: { id: string }) => {
+                                const invoiceId = await context.db.insert("invoices", { orderId: event.id });
+
+                                await context.db.patch("orders", event.id, { invoiceId });
+                            },
+                            op: "insert",
+                            timing: "after",
+                        },
+                    },
+                },
+            },
+        } as unknown as SchemaLike;
+    };
+
+    /**
      * A shard writer over its own SQLite holding customer "c1" (and "c2" when asked) and orders "o1" / "o2" that
-     * user "alice" created, with every update image it stores outside a trigger reported to `updated`.
+     * user "alice" created, with every update it stores outside a trigger reported to `updated` and every row an
+     * insert stores to `inserted`, as the shard's broadcast hook reports them.
      */
     const shard = async (options: { customers?: string[]; schema?: SchemaLike; userId: string }) => {
         const harness = createSqliteExec();
         const shardSchema = options.schema ?? schema;
+        const inserted = new Map<string, Map<string, Record<string, unknown>>>();
         const updated: StoredUpdate[] = [];
 
         runShardMigrations(harness.sql, shardSchema);
@@ -465,9 +508,18 @@ describe("a mirror's update replayed through a deployed writer", () => {
         const writerFor = (userId: string) =>
             createShardContextDatabase({
                 auth: { identity: null, userId },
-                broadcast: (delta) => {
-                    if (delta.op === "update" && delta.row !== undefined && delta.triggered !== true) {
-                        updated.push({ id: delta.key, row: structuredClone(delta.row), table: delta.table });
+                broadcast: (delta, write) => {
+                    const update = storedUpdateOf(delta, write);
+
+                    if (update !== undefined) {
+                        updated.push(update);
+                    }
+
+                    if (delta.op === "insert" && delta.row !== undefined) {
+                        const rows = inserted.get(delta.table) ?? new Map<string, Record<string, unknown>>();
+
+                        rows.set(delta.key, structuredClone(delta.row));
+                        inserted.set(delta.table, rows);
                     }
                 },
                 clock: () => 1000,
@@ -486,16 +538,19 @@ describe("a mirror's update replayed through a deployed writer", () => {
             await seed.insert("orders", { _id: id, customerId: "c1", note: "new", views: 0 }, { allowExplicitId: true });
         }
 
+        inserted.clear();
         updated.length = 0;
 
-        return { close: harness.close, updated, writer: writerFor(options.userId) };
+        return { close: harness.close, inserted, updated, writer: writerFor(options.userId) };
     };
 
+    type Shard = Awaited<ReturnType<typeof shard>>;
+
     /** The handler-facing writer of a mirror shard, recording into `writes`. */
-    const recording = (mirror: { updated: StoredUpdate[]; writer: DatabaseWriterLike }, writes: RemoteWrite[]): DatabaseWriterLike =>
+    const recording = (mirror: Shard, writes: RemoteWrite[]): DatabaseWriterLike =>
         recordRemoteWrites(mirror.writer, {
             capture: () => {
-                return { updated: mirror.updated, writes };
+                return { inserted: mirror.inserted, updated: mirror.updated, writes };
             },
             globalTables: new Set<string>(),
             memoryTables: new Set<string>(),
@@ -543,8 +598,8 @@ describe("a mirror's update replayed through a deployed writer", () => {
         const rows = async (writer: DatabaseWriterLike) => Promise.all(["o1", "o2"].map(async (id) => writer.get("orders", id)));
 
         expect(writes.map((write) => [write.op, (write as { id: string }).id])).toStrictEqual([
-            ["replace", "o1"],
-            ["replace", "o2"],
+            ["update", "o1"],
+            ["update", "o2"],
         ]);
         await expect(rows(deployed.writer)).resolves.toStrictEqual(await rows(mirror.writer));
 
@@ -582,6 +637,58 @@ describe("a mirror's update replayed through a deployed writer", () => {
             { note: "b", views: 1 },
         ]);
         await expect(rows(deployed.writer)).resolves.toStrictEqual(await rows(mirror.writer));
+
+        mirror.close();
+        deployed.close();
+    });
+
+    it("ships only the columns a handler's update changed, not a column an earlier trigger set on the row", async () => {
+        expect.assertions(4);
+
+        const invoiced = withInvoiceTrigger(schema);
+        const mirror = await shard({ schema: invoiced, userId: "bob" });
+        const deployed = await shard({ schema: invoiced, userId: "bob" });
+        const writes: RemoteWrite[] = [];
+        const database = recording(mirror, writes);
+
+        // The trigger stores an invoice the mirror minted an id for, which the deployed shard mints afresh.
+        const id = await database.insert("orders", { customerId: "c1", note: "new", views: 0 });
+
+        await database.patch("orders", id, { note: "paid" });
+
+        // The update hook's value ships with the handler's column; the trigger's `invoiceId` does not.
+        const { revision } = (await mirror.writer.get("orders", id)) ?? {};
+
+        expect(triggerInsertedIdIn({ inserted: mirror.inserted, updated: mirror.updated, writes }, id)).toBeUndefined();
+
+        expect(writes[1]).toStrictEqual({ id, op: "update", set: { note: "paid", revision }, table: "orders" });
+
+        await replayRemoteWrites(deployed.writer, writes);
+
+        const order = await deployed.writer.get("orders", id);
+
+        // The deployed trigger's own invoice, not the mirror's.
+        expect(order).toMatchObject({ note: "paid", revision });
+        await expect(deployed.writer.get("invoices", order?.["invoiceId"] as string)).resolves.toMatchObject({ orderId: id });
+
+        mirror.close();
+        deployed.close();
+    });
+
+    it("removes a column a handler's replace left out, as the mirror's replace did", async () => {
+        expect.assertions(2);
+
+        const mirror = await shard({ userId: "bob" });
+        const deployed = await shard({ userId: "bob" });
+        const writes: RemoteWrite[] = [];
+        const database = recording(mirror, writes);
+
+        await database.patch("orders", "o1", { memo: "x" });
+        await database.replace("orders", "o1", { customerId: "c1", note: "redone", views: 0 });
+        await replayRemoteWrites(deployed.writer, writes);
+
+        expect(writes[1]).toMatchObject({ op: "update", unset: expect.arrayContaining(["memo"]) });
+        await expect(deployed.writer.get("orders", "o1")).resolves.toStrictEqual(await mirror.writer.get("orders", "o1"));
 
         mirror.close();
         deployed.close();
@@ -625,7 +732,7 @@ describe("a mirror's update replayed through a deployed writer", () => {
 describe("recordRemoteWrites", () => {
     const hooks = (writes: RemoteWrite[] | undefined, globalTables: string[] = [], memoryTables: string[] = []) => {
         return {
-            capture: () => (writes === undefined ? undefined : { writes }),
+            capture: () => (writes === undefined ? undefined : { updated: [], writes }),
             globalTables: new Set(globalTables),
             memoryTables: new Set(memoryTables),
             refuse: (reason: string) => new Error(`refused: ${reason}`),
@@ -659,7 +766,7 @@ describe("recordRemoteWrites", () => {
         ]);
     });
 
-    it("ships each update as one replace per row it stored, and nothing for a call that stored none", async () => {
+    it("ships each update as one write per row it stored, and nothing for a call that stored none", async () => {
         expect.assertions(1);
 
         const updated: StoredUpdate[] = [];
@@ -668,7 +775,7 @@ describe("recordRemoteWrites", () => {
         // condition store nothing, and a patchMany naming a row twice stores it twice.
         const store = (table: string, id: string, n: unknown): void => {
             if (id !== "stale") {
-                updated.push({ id, row: { _commitSeq: 9, _id: id, n }, table });
+                updated.push({ id, op: "update", set: { n }, table });
             }
         };
         const { writer } = fakeWriter({
@@ -719,19 +826,19 @@ describe("recordRemoteWrites", () => {
         await database.replace("posts", "r1", { n: 8 });
         await database.restore?.("posts", "d1");
 
-        const replace = (id: string, n: unknown): RemoteWrite => {
-            return { doc: { _id: id, n }, id, op: "replace", table: "posts" };
+        const update = (id: string, n: unknown): RemoteWrite => {
+            return { id, op: "update", set: { n }, table: "posts" };
         };
 
         expect(writes).toStrictEqual([
-            replace("fresh", 2),
-            replace("hit", 4),
-            replace("x", 5),
-            replace("x", 6),
-            replace("w1", 7),
-            replace("w2", 7),
-            replace("r1", 8),
-            replace("d1", "restored"),
+            update("fresh", 2),
+            update("hit", 4),
+            update("x", 5),
+            update("x", 6),
+            update("w1", 7),
+            update("w2", 7),
+            update("r1", 8),
+            update("d1", "restored"),
         ]);
     });
 
@@ -754,7 +861,7 @@ describe("recordRemoteWrites", () => {
         const database = recordRemoteWrites(writer, {
             ...hooks(writes),
             capture: () => {
-                return { inserted, writes };
+                return { inserted, updated: [], writes };
             },
         });
 
@@ -788,7 +895,7 @@ describe("recordRemoteWrites", () => {
         };
         const { calls, writer } = fakeWriter({
             patch: async (table: string, id: string) => {
-                capture.updated.push({ id, row: { _id: id, title: "b" }, table });
+                capture.updated.push({ id, op: "update", set: { title: "b" }, table });
             },
         });
         const database = recordRemoteWrites(writer, { ...hooks(writes), capture: () => capture });
@@ -801,7 +908,7 @@ describe("recordRemoteWrites", () => {
         expect(capture.refused?.message).toMatch(/patch of "posts"/u);
         // The patch of the trigger's row never reached the writer.
         expect([calls.map((call) => call[0]), capture.updated.map((update) => update.id)]).toStrictEqual([["insert"], ["minted-1"]]);
-        expect(writes.map((write) => write.op)).toStrictEqual(["insert", "replace"]);
+        expect(writes.map((write) => write.op)).toStrictEqual(["insert", "update"]);
     });
 
     it("finds a trigger-inserted id in the result or a write, and ignores the rows the set ships", () => {
@@ -813,13 +920,14 @@ describe("recordRemoteWrites", () => {
                 ["audit", new Map([["t1", {}]])],
                 ["posts", new Map([["p1", {}]])],
             ]),
+            updated: [],
             writes: [{ doc: {}, id: "p1", op: "insert", table: "posts" }] as RemoteWrite[],
         };
 
         expect(triggerInsertedIdIn(capture, { auditId: "t1", postId: "p1" })).toStrictEqual({ id: "t1", table: "audit" });
         expect(triggerInsertedIdIn(capture, ["p1"])).toBeUndefined();
         expect(
-            triggerInsertedIdIn({ ...capture, writes: [...capture.writes, { doc: { auditId: "t1" }, id: "p1", op: "replace", table: "posts" }] }, "ok"),
+            triggerInsertedIdIn({ ...capture, writes: [...capture.writes, { id: "p1", op: "update", set: { auditId: "t1" }, table: "posts" }] }, "ok"),
         ).toStrictEqual({
             id: "t1",
             table: "audit",
@@ -838,7 +946,7 @@ describe("recordRemoteWrites", () => {
     it("finds a trigger-inserted id among a Set's members and a Map's keys and values", () => {
         expect.assertions(4);
 
-        const capture = { inserted: new Map([["audit", new Map([["t1", {}]])]]), writes: [] as RemoteWrite[] };
+        const capture = { inserted: new Map([["audit", new Map([["t1", {}]])]]), updated: [], writes: [] as RemoteWrite[] };
         const cyclic = new Map<unknown, unknown>([["self", undefined]]);
 
         cyclic.set("self", cyclic);
@@ -852,7 +960,7 @@ describe("recordRemoteWrites", () => {
     it("refuses a write that starts while another is in flight, as the set replays them in the order they finished", async () => {
         expect.assertions(3);
 
-        const capture: { refused?: Error; writes: RemoteWrite[] } = { writes: [] };
+        const capture: { refused?: Error; updated: StoredUpdate[]; writes: RemoteWrite[] } = { updated: [], writes: [] };
         let release: () => void = () => {};
         const stored = new Promise<void>((resolve) => {
             release = resolve;
@@ -924,7 +1032,7 @@ describe("recordRemoteWrites", () => {
     it("marks the capture refused when a bulk call fails part-way, even if the handler catches it", async () => {
         expect.assertions(4);
 
-        const capture: { refused?: Error; writes: RemoteWrite[] } = { writes: [] };
+        const capture: { refused?: Error; updated: StoredUpdate[]; writes: RemoteWrite[] } = { updated: [], writes: [] };
         const { writer } = fakeWriter({
             insert: async () => {
                 throw new Error("duplicate key");
@@ -949,7 +1057,7 @@ describe("recordRemoteWrites", () => {
         expect.assertions(2);
 
         let changes = 0;
-        const capture: { refused?: Error; writes: RemoteWrite[] } = { writes: [] };
+        const capture: { refused?: Error; updated: StoredUpdate[]; writes: RemoteWrite[] } = { updated: [], writes: [] };
         const { writer } = fakeWriter({
             // The row is stored, then an `after` trigger throws.
             patch: async () => {

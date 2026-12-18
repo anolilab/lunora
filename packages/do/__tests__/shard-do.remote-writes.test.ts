@@ -145,13 +145,16 @@ class MirrorShard extends ShardDO {
                             }
 
                             if (this.afterTriggerTouchesPresence) {
-                                this.recordRemoteWriteDelta({ key: "u1", op: "update", row: { _id: "u1" }, table: "presence" });
+                                this.recordRemoteWriteDelta(
+                                    { key: "u1", op: "update", row: { _id: "u1" }, table: "presence" },
+                                    { previous: { _id: "u1" }, triggered: true },
+                                );
                             }
 
                             if (this.afterTrigger) {
                                 const row = { _creationTime: 1, _id: id, ...document };
 
-                                this.recordRemoteWriteDelta({ key: id, op: "insert", row, table });
+                                this.recordRemoteWriteDelta({ key: id, op: "insert", row, table }, { triggered: false });
                                 this.stored.set(id, { ...row, views: 1 });
                             }
 
@@ -174,16 +177,13 @@ class MirrorShard extends ShardDO {
                                 return;
                             }
 
-                            this.recordRemoteWriteDelta({ key: id, op: "update", row: { _commitSeq: 3, _creationTime: 1, _id: id, ...patch }, table });
+                            const previous = { _commitSeq: 2, _creationTime: 1, _id: id, text: "old", views: 0 };
+                            const row = { ...previous, _commitSeq: 3, ...patch };
+
+                            this.recordRemoteWriteDelta({ key: id, op: "update", row, table }, { previous, triggered: false });
 
                             if (id === "triggered") {
-                                this.recordRemoteWriteDelta({
-                                    key: id,
-                                    op: "update",
-                                    row: { _creationTime: 1, _id: id, ...patch, views: 1 },
-                                    table,
-                                    triggered: true,
-                                });
+                                this.recordRemoteWriteDelta({ key: id, op: "update", row: { ...row, views: 1 }, table }, { previous: row, triggered: true });
                             }
                         },
                     },
@@ -269,7 +269,7 @@ class MirrorShard extends ShardDO {
             return this.runInTransaction(async () => {
                 const id = await database.insert("messages", { text: "hi" });
 
-                this.recordRemoteWriteDelta({ key: "t1", op: "insert", row: { _id: "t1" }, table: "audit" });
+                this.recordRemoteWriteDelta({ key: "t1", op: "insert", row: { _id: "t1" }, table: "audit" }, { triggered: true });
 
                 return { auditId: "t1", id };
             });
@@ -872,7 +872,7 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         expect(deployed.replayed.map((entry) => entry.call[0])).toStrictEqual(["insert"]);
     });
 
-    it("ships a patch as the row it stored, not as the row its after trigger then left", async () => {
+    it("ships a patch as the columns it stored, not as the row its after trigger then left", async () => {
         expect.assertions(2);
 
         const shard = mirror();
@@ -880,15 +880,7 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
 
         expect(response.status).toBe(200);
         // The deployed replay runs the trigger again; the mirror's `_commitSeq` is the deployed writer's to stamp.
-        expect(deployed.replayed.map((entry) => entry.call)).toStrictEqual([
-            [
-                "replace",
-                "messages",
-                "triggered",
-                { _creationTime: 1, _id: "triggered", text: "new" },
-                { allowExplicitId: true, asStored: true, checkForeignKeys: true },
-            ],
-        ]);
+        expect(deployed.replayed.map((entry) => entry.call)).toStrictEqual([["replace", "messages", "triggered", { text: "new" }, { asStored: {} }]]);
     });
 
     it("runs an action's composed mutation for the caller its ctx resolved, not the request fields", async () => {

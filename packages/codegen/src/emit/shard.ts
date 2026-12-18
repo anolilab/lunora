@@ -613,8 +613,8 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
     // trigger inserted and a `.memory()` write a trigger or cascade made.
     const databaseOptions = `{
                 ...this.ctxDbTuning(),${authField}
-                broadcast: (delta) => {
-                    this.recordRemoteWriteDelta(delta);
+                broadcast: (delta, write) => {
+                    this.recordRemoteWriteDelta(delta, write);
 ${broadcastBody}
                 },
                 // Read at call time, not captured: the baseline belongs to the

@@ -245,9 +245,11 @@ Decision 2. The handler-facing `ctx.db` on a mirror is wrapped (`recordRemoteWri
 `deleteMany` / `deleteWhere` / `deleteAll` / `restore` call is recorded after it ran on the mirror, with the id
 the mirror minted. The writer's own derived writes (triggers, cascades, companions) go through its internal
 reference and are not recorded; the deployed writer derives them again. An update call (`patch`, `patchIf`,
-`patchMany`, `patchWhere`, `replace`, `restore`) is recorded as one `replace` per row it stored, carrying the row
-as the writer's `broadcast` reported it before the `after` triggers ran (`ShardDO.recordRemoteWriteDelta`); a delta
-a trigger's write broadcast carries `triggered` and is left out, as the replay derives it again. A `patchIf` whose
+`patchMany`, `patchWhere`, `replace`, `restore`) is recorded as one `update` per row it stored (`storedUpdateOf`,
+fed by `ShardDO.recordRemoteWriteDelta` from the writer's `broadcast` before the `after` triggers ran), carrying
+only the columns that write changed against the row it started from, an `$onUpdateFn` value included, and the
+columns it removed. A column only an earlier trigger set (an id it minted locally) does not ship: the deployed
+replay runs that trigger again. The broadcast's second argument marks a trigger's write, which is left out. A `patchIf` whose
 condition failed stores nothing and ships nothing (validation keeps its row unchanged until the replay). Each recorded write is a copy
 taken when the call returns, so a handler that reuses one document object across writes ships each write's own
 state. Only a `ctx.db` built for a mutation records (`ShardDO.handlerDb`, given the function kind by the
@@ -257,7 +259,7 @@ generated `buildCtx`); an action's `ctx.db` refuses even while a mutation's capt
 through the generated `adminWriter(headroom, auth)` (now `protected override`, with an `auth` parameter so
 `.serverDefault()` columns stamp the dev caller's user). An insert replays the row the mirror stored, before its
 `after` triggers, through `allowExplicitId` with `checkForeignKeys`, so its id, defaults and `_creationTime` are the
-ones the handler saw. An update's `replace` goes through `allowExplicitId` with `asStored` and `checkForeignKeys`:
+ones the handler saw. An `update` replays as `replace` with `asStored`, which merges its columns over the deployed row:
 an `$onUpdateFn` value is the one the handler may have returned or copied, a `v.from` column is not parsed again, a
 server default keeps the value the update left it, and an optional field's stored `null` passes as on `patch`.
 Validators, the foreign-key check, triggers and unique indexes still run deployed-side. Deletes ship as calls, so a
@@ -338,8 +340,8 @@ harmless if repeated). RLS stays local-only (§8).
 
 - `packages/shard-engine/__tests__/remote-writes.test.ts`: validation (each conflict), parsing, replay order and id
   handling, the recording proxy (expansions, no-capture / `wipeShard` / `.global()` refusals, RLS unwrap), and
-  updates replayed between two real writers (`$onUpdateFn` value, `patchWhere`, trigger-made updates, a missing
-  parent, a transform column and a stored `null`).
+  updates replayed between two real writers (`$onUpdateFn` value, `patchWhere`, trigger-made updates, a column an
+  earlier trigger set, a removed column, a missing parent, a transform column and a stored `null`).
 - `packages/shard-engine/__tests__/remote-data.test.ts`: the commit transport (wire encoding, conflict data,
   errors), the writes verdict and env flag.
 - `packages/do/__tests__/shard-do.remote-writes.test.ts`: mirror → proxy → deployed commit end to end with

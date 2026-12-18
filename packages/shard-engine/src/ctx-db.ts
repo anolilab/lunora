@@ -131,6 +131,7 @@ import type {
     GroupByEntry,
     IndexRangeBuilderLike,
     InsertVerifier,
+    MutationDelta,
     NestedWith,
     PaginationOptions,
     PatchWriteOptions,
@@ -2550,16 +2551,6 @@ const meterGlobalDatabase = (global: DatabaseWriterLike | undefined, headroom: T
 /** A writer and its unmetered twin allocate from one commit sequence, keyed by the twin's options. */
 const commitSequences = new WeakMap<CtxDbOptions, { value: number | undefined }>();
 
-/**
- * The writer's `broadcast`, tagging each delta a trigger's write reports: a consumer that keeps a call's own row
- * images (a remote-write capture) must not take the trigger's for them.
- */
-const markTriggerWrites =
-    (report: BroadcastDelta | undefined, depth: { value: number }): BroadcastDelta =>
-    (delta) => {
-        report?.(depth.value > 0 ? { ...delta, triggered: true } : delta);
-    };
-
 /** ...and count one trigger-recursion depth, so an erase started inside a trigger does not reset the guard. */
 const triggerDepths = new WeakMap<CtxDbOptions, { value: number }>();
 
@@ -2606,7 +2597,11 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     };
     const sql = meterReadBytes(options.sql, headroom, options.schema);
     const { schema } = options;
-    const broadcast = markTriggerWrites(options.broadcast, triggerDepth);
+    // An update passes its `previous` row. `triggered` lets a consumer that keeps a call's own row images (a
+    // remote-write capture) tell a trigger's write apart from them.
+    const broadcast = (delta: MutationDelta, previous?: Record<string, unknown>): void => {
+        options.broadcast?.(delta, { triggered: triggerDepth.value > 0, ...(previous === undefined ? {} : { previous }) });
+    };
 
     /**
      * Both by-id arguments are `string`, so the compiler cannot tell a swapped `(id, table)` call from a valid one.
@@ -4293,7 +4288,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 cache?.invalidate(tableName, id, indexKeys);
 
                 recordCdc(tableName, id, "update", merged);
-                broadcast({ indexKeys, key: id, op: "update", row: merged, table: tableName });
+                broadcast({ indexKeys, key: id, op: "update", row: merged, table: tableName }, existing);
 
                 // `delete()` was called, so fire the DELETE triggers (the flag flip
                 // is an implementation detail of how the delete is recorded).
@@ -5262,7 +5257,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             cache?.invalidate(tableName, id, indexKeys);
 
             recordCdc(tableName, id, "update", merged);
-            broadcast({ indexKeys, key: id, op: "update", row: merged, table: tableName });
+            broadcast({ indexKeys, key: id, op: "update", row: merged, table: tableName }, existing);
 
             if (hasMatchingTrigger(tableName, "after", "update")) {
                 await fireTriggers("after", "update", { doc: merged, id, op: "update", previous: existing, table: tableName });
@@ -5706,6 +5701,13 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         async replace(table, id, document, replaceOptions) {
             assertSchemaTable(table, "ctx.db.replace(table, id, document)");
 
+            // The mode, resolved once (see `ReplaceOptions`): a caller's replace, a trusted whole-row replay
+            // (`allowExplicitId`), or the columns one update stored on a remote-write mirror (`asStored`).
+            const asStored = replaceOptions?.asStored;
+            const trusted = asStored !== undefined || replaceOptions?.allowExplicitId === true;
+            // An import's rows may name parents it writes later; a caller's and a remote-write replay's may not.
+            const checkForeignKeys = !trusted || asStored !== undefined;
+
             // Single probe that also captures the read-time `__doc__` blob.
             // The before-update trigger below spans an `await`, so the write
             // must compare-and-swap on this snapshot (see `runGuardedWrite`)
@@ -5761,32 +5763,31 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // rewrite — both replay a row's original creation time); a forged one
             // on the default mutation path cannot overwrite the persisted
             // timestamp.
-            const replayed = replaceOptions?.allowExplicitId && typeof document["_creationTime"] === "number" ? document["_creationTime"] : undefined;
+            const replayed = replaceOptions?.allowExplicitId === true && typeof document["_creationTime"] === "number" ? document["_creationTime"] : undefined;
             const stored = typeof previous["_creationTime"] === "number" ? previous["_creationTime"] : undefined;
             // `clock()` is the last resort, for a row with no readable stored
             // timestamp; the `??` chain keeps it unevaluated on the normal paths.
             const creationTime = replayed ?? stored ?? clock();
-            const replacement: Record<string, unknown> = { ...document, ...commitSeqFields(tableName), _creationTime: creationTime, _id: id };
-            const trusted = replaceOptions?.allowExplicitId === true;
-            const asStored = trusted && replaceOptions.asStored === true;
+            // An `asStored` document holds only the columns its update changed; every other column stays as stored here.
+            const kept = asStored === undefined ? {} : Object.fromEntries(Object.entries(previous).filter(([field]) => !asStored.unset?.includes(field)));
+            const replacement: Record<string, unknown> = { ...kept, ...document, ...commitSeqFields(tableName), _creationTime: creationTime, _id: id };
 
             // A stored image already holds what its update hooks and server defaults produced; running them again
             // would restamp a server default to this caller where the write that stored it left the column alone.
-            if (!asStored) {
+            if (asStored === undefined) {
                 applyOnUpdate(tableDefinition, document, replacement, auth);
             }
 
-            // Refinement checks fire on the post-onUpdate row so a defaulted
-            // field still has to satisfy its `.check()` predicate. A `v.from` column
-            // the caller wrote is stored as its parsed output; an update hook's value
-            // is already that output, and so is a trusted replay's document.
-            // `replace` takes an insert document, so a column it leaves out takes its schema's default as on insert,
-            // except on a trusted replay, which restores a stored row as it was.
+            // Refinement checks run on the row that lands, so a defaulted field still has to satisfy its `.check()`
+            // predicate. A `v.from` column the caller wrote is stored as its parsed output; an update hook's value is
+            // already that output, and so is every column of a trusted replay. `replace` takes an insert document, so
+            // a column it leaves out takes its schema's default as on insert, except on a trusted replay, which stores
+            // the row as it was.
             const replaced = runRowValidators(tableDefinition, trusted ? replacement : applySchemaDefaults(tableDefinition, replacement), {
                 previous: () => previous,
                 supplied: document,
                 table: tableName,
-                ...(asStored ? { tolerateStoredNull: true } : {}),
+                ...(asStored === undefined ? {} : { tolerateStoredNull: true }),
                 trusted,
             });
 
@@ -5798,7 +5799,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             }
 
             // After the `before` trigger, which may create the referenced parent.
-            if (!trusted || replaceOptions.checkForeignKeys === true) {
+            if (checkForeignKeys) {
                 assertForeignKeysExist(tableName, replaced, previous);
             }
 
@@ -5820,7 +5821,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             cache?.invalidate(tableName, id, rowIndexKeys(tableName, previous, replaced));
 
             recordCdc(tableName, id, "update", replaced);
-            broadcast({ indexKeys: rowIndexKeys(tableName, previous, replaced), key: id, op: "update", row: replaced, table: tableName });
+            broadcast({ indexKeys: rowIndexKeys(tableName, previous, replaced), key: id, op: "update", row: replaced, table: tableName }, previous);
 
             if (hasMatchingTrigger(tableName, "after", "update")) {
                 await fireTriggers("after", "update", { doc: replaced, id, op: "update", previous, table: tableName });
