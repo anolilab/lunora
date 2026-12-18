@@ -142,7 +142,7 @@ Better Auth's sign-out posts to `/api/auth/sign-out`, which an app with no Bette
 <AuthUIProvider authClient={authClient} nav={nav} redirects={{ afterSignOut: "/signed-out" }} signOutUrl="/cdn-cgi/access/logout">
 ```
 
-The redirect must be a path on the app's own site, such as `/signed-out`; sign-out refuses an absolute URL, even one on the same origin, and reports it through `onError` and a toast. Cloudflare separately validates `returnTo` against the account's own domains. Point it at a page that does not itself need a sign-in, or the visitor is sent straight back to the Access login.
+The redirect must be a path on the app's own site, such as `/signed-out`; sign-out refuses an absolute URL, even one on the same origin, and reports it through `onError` and a toast. The toast shows only where `ErrorToaster` is mounted in your app shell, so mount it or pass `onError`, or a refused redirect leaves the visitor on the page with no message. Cloudflare separately validates `returnTo` against the account's own domains. Point it at a page that does not itself need a sign-in, or the visitor is sent straight back to the Access login.
 
 > Signing out here signs the visitor out of every Access application in the account. Cloudflare's session-management page says logout clears the authorization cookie and revokes the user's session across all applications, not only this one. Tell users before you put a sign-out button in an app that shares an account with others.
 
