@@ -116,6 +116,9 @@ class MirrorShard extends ShardDO {
     /** An `after` trigger on `messages` that updates a `.memory()` row, past the handler-facing `ctx.db`. */
     public afterTriggerTouchesPresence = false;
 
+    /** The text `messages:send` inserts, so a retry's re-run can capture a larger set than its first run. */
+    public sendText = "hi";
+
     /** While set, `messages:send` holds its handler open until it settles, so a second mutation overlaps it. */
     public hold: Promise<void> | undefined;
     /** Settled once `messages:send`'s handler is running. */
@@ -205,7 +208,7 @@ class MirrorShard extends ShardDO {
                     this.started.shift()?.();
                     await this.hold;
 
-                    return database.insert("messages", { text: "hi" });
+                    return database.insert("messages", { text: this.sendText });
                 },
                 {
                     independent: true,
@@ -861,6 +864,43 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
 
         await expect(retried.json()).resolves.toStrictEqual({ result: "n1" });
         expect(deployed.replayed).toHaveLength(1);
+    });
+
+    it("answers a retry whose re-run is too large to send with the result the first run committed", async () => {
+        expect.assertions(3);
+
+        const shard = mirror();
+        const send = async (): Promise<Response> => shard.fetch(new Request(rpc("messages:send"), { headers: { "x-lunora-mutation-id": "m-1" } }));
+
+        loseNextCommitReply = true;
+
+        const first = await send();
+
+        expect(first.ok).toBe(false);
+
+        // The re-run captures a set past the proxy's write limit, which is refused before it is sent.
+        shard.sendText = "x".repeat(2 * 1024 * 1024);
+
+        const retried = await send();
+
+        await expect(retried.json()).resolves.toStrictEqual({ result: "n1" });
+        expect(deployed.replayed).toHaveLength(1);
+    });
+
+    it("refuses a first run too large to send when its key committed nothing", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+
+        shard.sendText = "x".repeat(2 * 1024 * 1024);
+
+        const response = await shard.fetch(new Request(rpc("messages:send"), { headers: { "x-lunora-mutation-id": "m-1" } }));
+
+        await expect(errorOf(response)).resolves.toMatchObject({
+            code: "REMOTE_DATA_READ_ONLY",
+            message: expect.stringMatching(/nothing from this run was sent; split the mutation/u),
+        });
+        expect(deployed.replayed).toStrictEqual([]);
     });
 
     it("answers a retry whose re-run writes nothing with the result the first run committed", async () => {

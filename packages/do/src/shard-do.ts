@@ -11979,7 +11979,7 @@ abstract class ShardDO {
 
             if ("error" in answer) {
                 // eslint-disable-next-line no-await-in-loop -- answers this attempt; no further attempt follows
-                const stored = await this.storedResultOfRefusal(link, answer.error, committedKey);
+                const stored = await this.storedResultOfRefusal(link, answer, committedKey);
 
                 options?.onRetry?.();
 
@@ -12040,10 +12040,15 @@ abstract class ShardDO {
 
     /**
      * The result a refused set's key already committed, or the refusal. A shard on an older protocol refuses ops it
-     * cannot read before it looks the key up, so a retry of a set that committed there asks before taking the refusal.
+     * cannot read before it looks the key up, and a set refused here (`unsent`: too large, or unencodable) never
+     * reached the key at all, so a retry of a set that committed there asks before taking the refusal.
      */
-    private async storedResultOfRefusal(link: RemoteDataLink, error: LunoraError, replay: TransactionCaller["replay"]): Promise<{ result: unknown }> {
-        const stored = error.code === "BAD_REQUEST" ? await this.storedRemoteResult(link, replay) : undefined;
+    private async storedResultOfRefusal(
+        link: RemoteDataLink,
+        { error, unsent }: { error: LunoraError; unsent?: true },
+        replay: TransactionCaller["replay"],
+    ): Promise<{ result: unknown }> {
+        const stored = unsent === true || error.code === "BAD_REQUEST" ? await this.storedRemoteResult(link, replay) : undefined;
 
         if (stored === undefined) {
             throw error;

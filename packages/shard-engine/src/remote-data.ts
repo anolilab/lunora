@@ -84,9 +84,10 @@ const readRemoteDataConfig = (env: unknown): RemoteDataConfig | undefined => {
 /**
  * What the deployed shard made of a write set: committed at a changelog cursor (`replayed`: by an earlier request
  * with the same replay key, whose result it answers), refused as a conflict (pull and retry; `cursor` is the
- * deployed position to pull to, when it said), or failed for any other reason.
+ * deployed position to pull to, when it said), or failed for any other reason. `unsent`: refused here, before the
+ * request, so the deployed shard never saw this set (an earlier run with the same key may still have committed).
  */
-type RemoteCommitAnswer = { committed: number; replayed?: { result: unknown } } | { conflict: string; cursor?: number } | { error: LunoraError };
+type RemoteCommitAnswer = { committed: number; replayed?: { result: unknown } } | { conflict: string; cursor?: number } | { error: LunoraError; unsent?: true };
 
 /** A transport that also remembers why its last frame failed, so a refused read can say what to change. */
 interface RemoteDataTransport {
@@ -186,8 +187,23 @@ const createRemoteDataTransport = (config: RemoteDataConfig, shardKey: string, f
     };
 
     const commit = async (set: RemoteWriteSet): Promise<RemoteCommitAnswer> => {
-        // Wire-encoded: a written document can hold a bigint or bytes, which plain JSON would break.
-        const frame = JSON.stringify({ frame: { set: encodeWire(set), type: "remote_write" }, shardKey });
+        let frame: string;
+
+        // Wire-encoded: a written document can hold a bigint or bytes, which plain JSON would break. The codec refuses
+        // a value nested past its depth cap or a non-plain object, which may sit in the handler's result.
+        try {
+            frame = JSON.stringify({ frame: { set: encodeWire(set), type: "remote_write" }, shardKey });
+        } catch (error) {
+            return {
+                error: new LunoraError(
+                    "WIRE_ENCODE_FAILED",
+                    `the write set could not be encoded for ${config.environment}, so nothing from this run was sent: ${error instanceof Error ? error.message : String(error)}`,
+                    { cause: error },
+                ),
+                unsent: true,
+            };
+        }
+
         const bytes = new TextEncoder().encode(frame).byteLength;
 
         // The proxy reads no more than this, so a larger set would only come back as a malformed frame.
@@ -195,8 +211,9 @@ const createRemoteDataTransport = (config: RemoteDataConfig, shardKey: string, f
             return {
                 error: new LunoraError(
                     "REMOTE_DATA_READ_ONLY",
-                    `a write set of ${String(set.writes.length)} row(s) encodes to ${String(bytes)} bytes, above the ${String(REMOTE_DATA_MAX_WRITE_BYTES)}-byte limit this dev session replays to ${config.environment} in one commit, so nothing was written; split the mutation into smaller ones`,
+                    `a write set of ${String(set.writes.length)} row(s) encodes to ${String(bytes)} bytes, above the ${String(REMOTE_DATA_MAX_WRITE_BYTES)}-byte limit this dev session replays to ${config.environment} in one commit, so nothing from this run was sent; split the mutation into smaller ones`,
                 ),
+                unsent: true,
             };
         }
 

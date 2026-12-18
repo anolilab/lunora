@@ -534,6 +534,23 @@ describe("remote-data write commits", () => {
                 code: "REMOTE_DATA_READ_ONLY",
                 message: expect.stringMatching(/^a write set of 20 row\(s\) encodes to \d+ bytes, above the 1048576-byte limit .*split the mutation/u),
             }),
+            unsent: true,
+        });
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("refuses a write set the wire codec cannot encode before sending it", async () => {
+        expect.assertions(2);
+
+        const fetchImpl = vi.fn<typeof fetch>(async () => Response.json(encodeWire({ cursor: 9 })));
+        const transport = createRemoteDataTransport(config, "tenant-7", fetchImpl);
+
+        await expect(transport.commit({ ...set, writes: [{ id: "p1", op: "update", set: { at: new Headers() }, table: "posts" }] })).resolves.toStrictEqual({
+            error: expect.objectContaining({
+                code: "WIRE_ENCODE_FAILED",
+                message: expect.stringMatching(/^the write set could not be encoded .*nothing from this run was sent/u),
+            }),
+            unsent: true,
         });
         expect(fetchImpl).not.toHaveBeenCalled();
     });
