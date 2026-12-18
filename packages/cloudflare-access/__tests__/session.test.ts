@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import accessSessionResponse from "../src/session";
+import { accessSessionResponse, answerSession } from "../src/session";
 import type { ResolvedIdentityLike, ResolveIdentityFunction } from "../src/types";
 
 const PROBE = "https://app.test/api/auth/get-session";
@@ -116,5 +116,50 @@ describe("accessSessionResponse", () => {
         await accessSessionResponse(new Request("https://app.test/_lunora/rpc"), resolve);
 
         expect(calls).toBe(0);
+    });
+
+    it("answers the probe with a better-auth session before the Access identity", async () => {
+        expect.assertions(2);
+
+        const betterAuth = Response.json({ session: { id: "s-1" }, user: { id: "ba-1" } });
+        const resolve = resolverReturning({ email: "dana@acme.test", userId: "u-1" });
+
+        const response = await answerSession(probe(), resolve, undefined, undefined, betterAuth);
+
+        expect(response).toBe(betterAuth);
+        await expect(response?.json()).resolves.toMatchObject({ user: { id: "ba-1" } });
+    });
+
+    it("answers with the Access identity when better-auth has no user", async () => {
+        expect.assertions(1);
+
+        const betterAuth = Response.json(null);
+        const resolve = resolverReturning({ email: "dana@acme.test", userId: "u-1" });
+
+        const response = await answerSession(probe(), resolve, undefined, undefined, betterAuth);
+
+        await expect(response?.json()).resolves.toMatchObject({ user: { id: "u-1" } });
+    });
+
+    it("answers null for an anonymous visitor only when there is no better-auth handler", async () => {
+        expect.assertions(2);
+
+        const anonymous = resolverReturning(null);
+
+        await expect(answerSession(probe(), anonymous, undefined, undefined, undefined).then((r) => r?.json())).resolves.toBeNull();
+
+        const previous = Response.json(null);
+
+        await expect(answerSession(probe(), anonymous, undefined, undefined, previous)).resolves.toBe(previous);
+    });
+
+    it("passes every other request through to the previous handler", async () => {
+        expect.assertions(1);
+
+        const previous = Response.json({ ok: true });
+
+        await expect(
+            answerSession(new Request("https://app.test/api/auth/sign-in/email", { method: "POST" }), resolverReturning(null), undefined, undefined, previous),
+        ).resolves.toBe(previous);
     });
 });

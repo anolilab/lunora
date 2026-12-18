@@ -174,13 +174,11 @@ ${
             options.resolveIdentity = fallback ? composeResolvers(accessResolver, fallback) : accessResolver;`
         : "            options.resolveIdentity = accessResolver;"
 }
-            // Answers the browser's \`/api/auth/get-session\` probe from the Access identity. Anything else under the
-            // auth base path falls through to the previous handler: better-auth when \`.auth()\` is set, otherwise the app.
+            // Answers the browser's \`/api/auth/get-session\` probe: a better-auth session first, then the Access identity.
+            // Anything else under the auth base path is the previous handler's, or the app's when there is none.
             const previousAuthHandler = options.authHandler;
             options.authHandler = async (request, context) =>
-                (await accessSessionResponse(request, accessResolver, env, context${
-                    options.hasAuth ? "" : ", { answerAnonymous: true }"
-                })) ?? previousAuthHandler?.(request, context);
+                answerSession(request, accessResolver, env, context, await previousAuthHandler?.(request, context));
         }`,
           ]
         : [];

@@ -231,8 +231,9 @@ export default defineApp()
 - `createAccessResolver(options?)`: a `resolveIdentity` adapter — reads the platform-supplied identity when the Access policy is attached to the Worker, otherwise verifies the header/cookie JWT (`teamDomain` + `aud`, required together).
 - `composeResolvers(...resolvers)`: first non-null identity wins.
 - `linkUserId(email)` _(option on `createAccessResolver` and the builder's `.access()` selector)_: returns the local account's id for a verified email, or `undefined` to keep the Access id. Return only accounts whose email is verified. The lookup runs per resolution, so it is memoised per request.
-- `accessVisitors` _(schema extension)_: the `access_users` table, one row per visitor. Wire it with `.extend(accessVisitors.extension)`.
-- `accessSessionResponse(request, resolveIdentity, env?, context?)`: answers the browser's `/api/auth/get-session` probe from the Access identity; `undefined` for any other request.
+- `accessVisitors` _(schema extension, from `@lunora/cloudflare-access/visitors`)_: the `access_users` table, one row per visitor. Wire it with `.extend(accessVisitors.extension)`.
+- `accessSessionResponse(request, resolveIdentity, env?, context?, options?)`: answers the browser's `/api/auth/get-session` probe from the Access identity; `undefined` for a signed-out visitor, unless `answerAnonymous` is set, and for any other request.
+- `answerSession(request, resolveIdentity, env, context, previous)`: the probe for an app that also runs Better Auth. A better-auth session answers first, and the Access identity answers only when there is none. `previous` is better-auth's answer to the same request.
 - `verifyAccessJwt(token, options)`: low-level; verify a token, return its claims (throws on failure).
 - `accessIssuer(teamDomain)`: normalize a team domain to its canonical issuer URL.
 - `ctx.access` _(codegen-wired)_: read it in a handler and codegen attaches a typed, synchronous facade over the verified identity to every ctx.

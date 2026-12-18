@@ -34,6 +34,17 @@ describe("createAccessResolver — linkUserId", () => {
         expect(identity?.email).toBe("dana@acme.test");
     });
 
+    it("keeps the Access id when the lookup fails, so a broken lookup cannot block the request", async () => {
+        expect.assertions(2);
+
+        const resolve = createAccessResolver({ linkUserId: () => Promise.reject(new Error("database unavailable")) });
+
+        const identity = await resolve(new Request("https://app.test/"), undefined, contextWith(visitor));
+
+        expect(identity?.userId).toBe("access-sub-1");
+        expect(identity?.email).toBe("dana@acme.test");
+    });
+
     it("does not consult the lookup for an anonymous request", async () => {
         expect.assertions(2);
 

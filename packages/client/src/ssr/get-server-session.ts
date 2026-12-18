@@ -78,8 +78,7 @@ const getServerSession = async <Result>(request: HeadersSource, auth: AuthLike<R
  *
  * The status is 302 for GET and HEAD and 303 otherwise, so a rejected form POST is not repeated on
  * sign-in. `redirectTo` is a path your app controls, not something taken from the request. Only
- * frameworks that treat a thrown `Response` as a redirect can use it as is; `@lunora/react/server`
- * re-exports it for React Router and Remix, and the other adapters do not.
+ * `@lunora/react/server` re-exports this helper; the other adapters do not.
  */
 const requireServerSession = async <Result>(
     request: Request,

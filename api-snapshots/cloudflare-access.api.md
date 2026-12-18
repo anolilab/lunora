@@ -99,22 +99,18 @@ interface VerifyAccessJwtOptions {
 const accessIssuer: (teamDomain: string) => string;
 ```
 
-### `accessSessionResponse` (function)
+### `accessSessionResponse` (const)
 
 ```ts
-function accessSessionResponse(request: Request, resolveIdentity: ResolveIdentityFunction, env?: unknown, context?: ExecutionContextLike, options?: {
+const accessSessionResponse: (request: Request, resolveIdentity: ResolveIdentityFunction, env?: unknown, context?: ExecutionContextLike, options?: {
     readonly answerAnonymous?: boolean;
-}): Promise<Response | undefined>;
+}) => Promise<Response | undefined>;
 ```
 
-### `accessVisitors` (const)
+### `answerSession` (const)
 
 ```ts
-const accessVisitors: {
-    extension: SchemaExtension<{
-        users: TableDefinition;
-    }, "access">;
-};
+const answerSession: (request: Request, resolveIdentity: ResolveIdentityFunction, env: unknown, context: ExecutionContextLike | undefined, previous: Response | undefined) => Promise<Response | undefined>;
 ```
 
 ### `composeResolvers` (const)
@@ -202,6 +198,18 @@ const accessFacade: (identity: Record<string, unknown> | null | undefined, userI
 
 ```ts
 const lazyAccessFacade: (readIdentity: () => Record<string, unknown> | null | undefined, readUserId: () => string | null | undefined) => AccessFacade;
+```
+
+## `@lunora/cloudflare-access/visitors`
+
+### `default` (const)
+
+```ts
+const accessVisitors: {
+    extension: SchemaExtension<{
+        users: TableDefinition;
+    }, "access">;
+};
 ```
 
 ## Referenced internal declarations

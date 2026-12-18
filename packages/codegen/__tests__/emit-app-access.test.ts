@@ -12,7 +12,7 @@ describe("emitApp — Cloudflare Access", () => {
         expect(output).toContain("public access(selector?: Selector<Env, CreateAccessResolverOptions>): this");
         expect(output).toContain("private accessSelector?: Selector<Env, CreateAccessResolverOptions | undefined>;");
         expect(output).toContain('import type { CreateAccessResolverOptions } from "@lunora/cloudflare-access";');
-        expect(output).toContain('import { accessSessionResponse, createAccessResolver } from "@lunora/cloudflare-access";');
+        expect(output).toContain('import { answerSession, createAccessResolver } from "@lunora/cloudflare-access";');
     });
 
     it("makes the selector optional so a Worker-scoped Access policy needs no JWT config", () => {
@@ -43,9 +43,7 @@ describe("emitApp — Cloudflare Access", () => {
 
         const output = emitApp({ ...baseOptions, hasAccess: true });
 
-        expect(output).toContain(
-            "(await accessSessionResponse(request, accessResolver, env, context, { answerAnonymous: true })) ?? previousAuthHandler?.(request, context);",
-        );
+        expect(output).toContain("answerSession(request, accessResolver, env, context, await previousAuthHandler?.(request, context));");
     });
 
     it("composes Access ahead of the better-auth resolver when both are present", () => {
@@ -53,11 +51,11 @@ describe("emitApp — Cloudflare Access", () => {
 
         const output = emitApp({ ...baseOptions, hasAccess: true, hasAuth: true });
 
-        expect(output).toContain('import { accessSessionResponse, createAccessResolver, composeResolvers } from "@lunora/cloudflare-access";');
+        expect(output).toContain('import { answerSession, createAccessResolver, composeResolvers } from "@lunora/cloudflare-access";');
         expect(output).toContain("const fallback = options.resolveIdentity;");
         expect(output).toContain("options.resolveIdentity = fallback ? composeResolvers(accessResolver, fallback) : accessResolver;");
-        // Access answers the probe first; a signed-out visitor falls through to the better-auth handler it wraps.
-        expect(output).toContain("(await accessSessionResponse(request, accessResolver, env, context)) ?? previousAuthHandler?.(request, context);");
+        // A better-auth session answers the probe first; the Access identity answers only when there is none.
+        expect(output).toContain("answerSession(request, accessResolver, env, context, await previousAuthHandler?.(request, context));");
     });
 
     it("emits nothing Access-related when the package is not a dependency", () => {

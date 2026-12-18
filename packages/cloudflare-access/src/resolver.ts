@@ -76,7 +76,8 @@ const withLinkedUser =
             return identity;
         }
 
-        const linked = await linkUserId(identity.email);
+        // A failed lookup is an unknown link: the visitor keeps the Access id, as an unlinked visitor does.
+        const linked = await linkUserId(identity.email).catch(() => undefined);
 
         return linked === undefined ? identity : { ...identity, userId: linked };
     };

@@ -57,13 +57,13 @@ const toUser = (identity: ResolvedIdentityLike | null) => {
  * from its own handler. `answerAnonymous` makes it answer `null` instead, which an app with no other
  * handler needs for the browser to learn that nobody is signed in.
  */
-export default async function accessSessionResponse(
+const accessSessionResponse = async (
     request: Request,
     resolveIdentity: ResolveIdentityFunction,
     env?: unknown,
     context?: ExecutionContextLike,
     options?: { readonly answerAnonymous?: boolean },
-): Promise<Response | undefined> {
+): Promise<Response | undefined> => {
     if (request.method !== "GET" || new URL(request.url).pathname !== GET_SESSION_PATH) {
         return undefined;
     }
@@ -82,4 +82,41 @@ export default async function accessSessionResponse(
 
     // The client reads `body?.user`, so a signed-in answer is wrapped the way Better Auth wraps it.
     return Response.json({ user }, { headers });
-}
+};
+
+/** Whether a Better Auth answer carries a signed-in user. A body that is not JSON carries none. */
+const carriesUser = async (response: Response): Promise<boolean> => {
+    const body = await response
+        .clone()
+        .json()
+        .catch(() => undefined);
+
+    return Boolean((body as { user?: unknown } | undefined)?.user);
+};
+
+/**
+ * The probe for a worker that may also run Better Auth. A Better Auth session answers first, and the
+ * Access identity answers only when Better Auth has none, so an existing session keeps its answer.
+ * `previous` is Better Auth's answer to the same request, or `undefined` when the app has no Better Auth.
+ */
+const answerSession = async (
+    request: Request,
+    resolveIdentity: ResolveIdentityFunction,
+    env: unknown,
+    context: ExecutionContextLike | undefined,
+    previous: Response | undefined,
+): Promise<Response | undefined> => {
+    if (request.method !== "GET" || new URL(request.url).pathname !== GET_SESSION_PATH) {
+        return previous;
+    }
+
+    if (previous !== undefined && (await carriesUser(previous))) {
+        return previous;
+    }
+
+    const access = await accessSessionResponse(request, resolveIdentity, env, context, { answerAnonymous: previous === undefined });
+
+    return access ?? previous;
+};
+
+export { accessSessionResponse, answerSession };

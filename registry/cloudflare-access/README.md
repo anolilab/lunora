@@ -66,11 +66,11 @@ With the builder, `.access()` answers the browser's `get-session` probe, so `use
 
 ### Visitors table
 
-`accessVisitors` from `@lunora/cloudflare-access` defines an `access_users` table, one row per visitor. Wire it into your schema with `.extend`:
+`accessVisitors` from `@lunora/cloudflare-access/visitors` defines an `access_users` table, one row per visitor. Wire it into your schema with `.extend`:
 
 ```ts
 // lunora/schema.ts
-import { accessVisitors } from "@lunora/cloudflare-access";
+import accessVisitors from "@lunora/cloudflare-access/visitors";
 
 export default defineSchema({
     // ...your tables
