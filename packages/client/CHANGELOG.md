@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.319](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.318...@lunora/client@1.0.0-alpha.319) (2026-12-18)
+
+- feat(client): let a hidden tab give its sockets back with releaseHiddenAfterMs (#1943)
+
 ## @lunora/client [1.0.0-alpha.318](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.317...@lunora/client@1.0.0-alpha.318) (2026-12-18)
 
 - fix(errors): warn on a custom code with no status (#1947)
