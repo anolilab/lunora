@@ -749,10 +749,10 @@ const refuseUnnamedToken = (token: unknown, subject: unknown): void => {
     }
 };
 
-/** Whether the tab is hidden. `false` where there is no page (SSR, workers, React Native). */
 /** The longest delay `setTimeout` holds: a larger one overflows and fires at once, so such an option is read as off. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
+/** Whether the tab is hidden. `false` where there is no page (SSR, workers, React Native). */
 const isPageHidden = (): boolean => (globalThis as { document?: { visibilityState?: string } }).document?.visibilityState === "hidden";
 
 class LunoraClient {
@@ -2850,8 +2850,8 @@ class LunoraClient {
 
     /**
      * Current status of the one socket for `shardKey` (`undefined` and `""` are the same shard). `"idle"` when
-     * the client holds no connection for it, or released it for a hidden tab (`releaseHiddenAfterMs`). Unlike {@link connectionStatus}, a drop on this shard shows here even
-     * while another shard's socket stays open.
+     * the client holds no connection for it, or released it for a hidden tab (`releaseHiddenAfterMs`). Unlike
+     * {@link connectionStatus}, a drop on this shard shows here even while another shard's socket stays open.
      */
     public shardConnectionStatus(shardKey?: string): ConnectionStatus {
         return this.computeShardStatus(shardKey ?? "");
