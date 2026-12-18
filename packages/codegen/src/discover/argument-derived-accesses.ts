@@ -11,7 +11,7 @@ import {
 } from "../argument-taint";
 import type { CallSiteScope } from "../ir";
 import { collectCallRows } from "./ast";
-import { callSiteScopeOf, declarationOf } from "./attribution";
+import { assignedValuesOf, callSiteScopeOf, declarationOf, isReassignedBinding } from "./attribution";
 import { matchesContextReceiver } from "./context-root";
 
 /**
@@ -257,6 +257,39 @@ const keyEntries = (key: TsNode, hopsLeft = 1): TsNode[] => {
     return [...parts, ...added.flatMap((entry) => elementEntries(entry))];
 };
 
+/** What a reassigned binding may hold: the values written to it, and what is appended to whichever of them is live. */
+interface ReassignedValues {
+    extensions: ReadonlyArray<TsNode>;
+    values: ReadonlyArray<TsNode>;
+}
+
+/**
+ * The values a reassigned `let` / `var` may hold when read: its initializer and every plain assignment to it, with
+ * what is appended to it (`key += x`). `undefined` when `node` is not such a binding, a write is not modelled, or no
+ * value is visible. Which write is live at the read is a question of control flow, so each is a candidate and the
+ * key is reported when any of them is caller-chosen and unscoped.
+ */
+const reassignedValuesOf = (node: TsNode): ReassignedValues | undefined => {
+    const direct = unwrapTypeWrappers(node);
+    const declaration = Node.isIdentifier(direct) ? declarationOf(direct) : undefined;
+
+    if (!Node.isVariableDeclaration(declaration) || !Node.isIdentifier(declaration.getNameNode()) || !isReassignedBinding(declaration)) {
+        return undefined;
+    }
+
+    const assigned = assignedValuesOf(declaration);
+
+    // A write that is not modelled leaves the candidates partial: judge the key as before instead of as incomplete.
+    if (!assigned.complete) {
+        return undefined;
+    }
+
+    const initializer = declaration.getInitializer();
+    const values = [...(initializer === undefined ? [] : [initializer]), ...assigned.values];
+
+    return values.length === 0 && assigned.extensions.length === 0 ? undefined : { extensions: assigned.extensions, values };
+};
+
 /** The IR row for a sink call where an entry of the `config.argIndex` argument is arg-derived and unscoped, or `undefined`. */
 const accessInCall = (call: CallExpression, relativePath: string, config: ArgumentDerivedAccessConfig): ArgumentDerivedAccessIR | undefined => {
     const method = sinkMethod(call.getExpression(), config);
@@ -290,7 +323,22 @@ const accessInCall = (call: CallExpression, relativePath: string, config: Argume
     }
 
     // A list-taking sink (`getMany`) is judged entry by entry; every other sink's argument is one key, judged whole.
-    const entries = config.listMethods?.has(method) === true ? keyEntries(key) : [key];
+    // Either way a key held in a reassigned binding stands for each value that binding may hold.
+    const splitsBatch = config.listMethods?.has(method) === true;
+    // What is appended keeps the prefix of the value it extends, so it is only as scoped as that prefix: it is a
+    // candidate of its own when some value it may extend is not scoped.
+    const candidatesOf = (entry: TsNode): TsNode[] => {
+        const held = reassignedValuesOf(entry);
+
+        if (held === undefined) {
+            return [entry];
+        }
+
+        const prefixScoped = held.values.length > 0 && held.values.every((value) => isScoped(value));
+
+        return [...held.values, ...(prefixScoped ? [] : held.extensions)].flatMap((value) => (splitsBatch ? keyEntries(value, 0) : [value]));
+    };
+    const entries = (splitsBatch ? keyEntries(key) : [key]).flatMap((entry) => candidatesOf(entry));
 
     if (!entries.some((entry) => isCallerChosen(entry))) {
         return undefined;
