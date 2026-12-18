@@ -2232,7 +2232,6 @@ interface RemoteWriteRun<T> extends RemoteWriteCapture {
     result: T;
 }
 
-/** The local caller a remote write set replays as, or `undefined` for an anonymous one. */
 /** The replay key of a write set whose ops did not parse, when the rest of it does. */
 const replayKeyOf = (args: Record<string, unknown>): RemoteWriteSet["replay"] => {
     try {
@@ -2242,6 +2241,7 @@ const replayKeyOf = (args: Record<string, unknown>): RemoteWriteSet["replay"] =>
     }
 };
 
+/** The local caller a remote write set replays as, or `undefined` for an anonymous one. */
 const remoteWriteCaller = (userId: string | undefined, identity: Record<string, unknown> | undefined): RemoteWriteSet["identity"] =>
     userId === undefined && identity === undefined
         ? undefined
