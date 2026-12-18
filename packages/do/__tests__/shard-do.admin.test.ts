@@ -2049,20 +2049,19 @@ describe("shardDO admin introspection", () => {
         expect(issue?.count).toBe(2);
     });
 
-    it("folds a non-zero-exit `stop` (level info) into the getIssues stream", async () => {
+    it("folds an error-level `stop` (a crash) into the getIssues stream", async () => {
         expect.assertions(3);
 
         const shard = new AdminShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
-        // A crash-loop's normal signal is a `stop` with a non-zero exit code —
-        // NOT an `error`-level event. The lifecycle envelope carries it as
-        // `level: "info"` with `(exit <n>)` in the message, so the handler must
-        // treat the parsed non-zero exit code as a crash and append an error row.
+        // A crash-loop's normal signal is a `stop` with a non-zero exit code. The
+        // Container DO classifies it and sends it as `level: "error"`; the shard
+        // trusts that level rather than re-deriving it from the exit code.
         const crashStop = {
             container: "transcoder",
             event: "stop",
             instance: "do-a",
-            level: "info",
+            level: "error",
             message: "runtime_signal (exit 137)",
             source: "lunora",
             ts: 1_700_000_000_000,
@@ -2078,6 +2077,39 @@ describe("shardDO admin introspection", () => {
 
         expect(issues.status).toBe(200);
         expect(body.result.issues.find((candidate) => candidate.culprit === "container:transcoder")?.count).toBe(1);
+    });
+
+    it("does NOT fold an info-level SIGTERM `stop` (exit 143) into Issues, and logs it at info", async () => {
+        expect.assertions(4);
+
+        const shard = new AdminShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
+
+        const idleStop = {
+            container: "transcoder",
+            event: "stop",
+            instance: "do-a",
+            level: "info",
+            message: "idle timeout (exit 143)",
+            source: "lunora",
+            ts: 1_700_000_000_000,
+            type: "container",
+        };
+
+        const recorded = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.recordContainerEvent, { event: idleStop }, ADMIN_TOKEN));
+
+        expect(recorded.status).toBe(200);
+
+        const issues = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.getIssues, {}, ADMIN_TOKEN));
+        const issuesBody = await issues.json<{ result: { issues: { culprit: string }[] } }>();
+
+        expect(issuesBody.result.issues.some((candidate) => candidate.culprit === "container:transcoder")).toBe(false);
+
+        const logs = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.getLogs, {}, ADMIN_TOKEN));
+        const logsBody = await logs.json<{ result: { entries: { exitCode?: number; level: string; message: string }[] } }>();
+        const row = logsBody.result.entries.find((entry) => entry.message.includes("idle timeout"));
+
+        expect(row).toMatchObject({ exitCode: 143, level: "info" });
+        expect(row?.message).toBe("stop: idle timeout (exit 143)");
     });
 
     it("does NOT fold a clean `stop` (exit 0) into the getIssues stream", async () => {

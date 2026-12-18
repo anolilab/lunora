@@ -35,4 +35,17 @@ describe(emitContainerLifecycle, () => {
         expect(spy).toHaveBeenCalledTimes(1);
         expect(JSON.parse(spy.mock.calls[0]![0] as string)).toMatchObject({ event: "error", level: "error", message: "boom" });
     });
+
+    it("lets a stop carry an explicit error level and routes it to console.error", () => {
+        expect.assertions(3);
+
+        const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+        emitContainerLifecycle("transcoder", "abc123", "stop", "exit (exit 1)", "error");
+
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        expect(logSpy).not.toHaveBeenCalled();
+        expect(JSON.parse(errorSpy.mock.calls[0]![0] as string)).toMatchObject({ event: "stop", level: "error" });
+    });
 });

@@ -835,6 +835,20 @@ describe("lunoraContainer lifecycle logging", () => {
         return new LunoraContainer(fakeDurableObjectContext() as never, {}, definition, "transcoder");
     };
 
+    const signalSpy = vi.fn<(signal: number) => void>();
+
+    /** An instance whose container is running, so the stop hooks have something to signal. */
+    const buildRunning = (): InstanceType<typeof LunoraContainer> => {
+        signalSpy.mockClear();
+
+        return new LunoraContainer(
+            fakeDurableObjectContext({ container: { monitor: async () => new Promise<never>(() => {}), running: true, signal: signalSpy } }) as never,
+            {},
+            defineContainer({ image: "./app" }),
+            "transcoder",
+        );
+    };
+
     /**
      * Stub the base's `startAndWaitForPorts` down to the one part that matters
      * here: `@cloudflare/containers` ends it (and `start()`) with
@@ -900,14 +914,130 @@ describe("lunoraContainer lifecycle logging", () => {
         });
     });
 
-    it("emits on stop with the exit reason", async () => {
-        expect.assertions(1);
+    it("logs a crash stop (exit 137) at error level on the error channel", async () => {
+        expect.assertions(3);
 
-        const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+        const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
         await build().onStop({ exitCode: 137, reason: "runtime_signal" });
 
-        expect(JSON.parse((spy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ event: "stop", message: "runtime_signal (exit 137)" });
+        expect(JSON.parse((errorSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({
+            event: "stop",
+            level: "error",
+            message: "runtime_signal (exit 137)",
+        });
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        expect(logSpy).not.toHaveBeenCalled();
+    });
+
+    it("logs a non-zero app exit at error level", async () => {
+        expect.assertions(1);
+
+        const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+        await build().onStop({ exitCode: 1, reason: "exit" });
+
+        expect(JSON.parse((errorSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ level: "error", message: "exit (exit 1)" });
+    });
+
+    it("logs an idle stop (SIGTERM, exit 143) at info level and names the cause", async () => {
+        expect.assertions(3);
+
+        const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+        const instance = buildRunning();
+
+        await instance.onActivityExpired();
+        await instance.onStop({ exitCode: 143, reason: "exit" });
+
+        expect(JSON.parse((logSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({
+            event: "stop",
+            level: "info",
+            message: "idle timeout (exit 143)",
+        });
+        expect(errorSpy).not.toHaveBeenCalled();
+        expect(signalSpy).toHaveBeenCalledWith(15);
+    });
+
+    it("names a hard-timeout stop and an app-called stop() as routine", async () => {
+        expect.assertions(3);
+
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+        const hardTimeout = buildRunning();
+
+        await hardTimeout.onHardTimeoutExpired();
+        await hardTimeout.onStop({ exitCode: 143, reason: "exit" });
+
+        expect(JSON.parse((logSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ level: "info", message: "hard timeout (exit 143)" });
+
+        const requested = buildRunning();
+
+        await requested.stop();
+        await requested.onStop({ exitCode: 143, reason: "exit" });
+
+        expect(JSON.parse((logSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ level: "info", message: "stop requested (exit 143)" });
+        expect(logSpy.mock.calls.every(([line]) => !(line as string).includes('"level":"error"'))).toBe(true);
+    });
+
+    it("keeps an idle-timeout stop that was killed (exit 137) an error", async () => {
+        expect.assertions(1);
+
+        const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.spyOn(console, "log").mockImplementation(() => {});
+
+        const instance = buildRunning();
+
+        await instance.onActivityExpired();
+        await instance.onStop({ exitCode: 137, reason: "exit" });
+
+        expect(JSON.parse((errorSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ level: "error", message: "idle timeout (exit 137)" });
+    });
+
+    it("does not blame a later crash on an earlier idle stop", async () => {
+        expect.assertions(1);
+
+        const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.spyOn(console, "log").mockImplementation(() => {});
+
+        const instance = buildRunning();
+
+        await instance.onActivityExpired();
+        await instance.onStop({ exitCode: 143, reason: "exit" });
+        await instance.onStop({ exitCode: 137, reason: "exit" });
+
+        expect(JSON.parse((errorSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ message: "exit (exit 137)" });
+    });
+
+    it("keeps the idle cause when the base delivers the stop from inside the next start", async () => {
+        expect.assertions(2);
+
+        const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+        const instance = buildRunning();
+
+        await instance.onActivityExpired();
+
+        // The container has exited; the base reports it only when the next start
+        // syncs pending stop events, i.e. after `beginStart` has already run.
+        (instance as unknown as { ctx: { container: { running: boolean } } }).ctx.container.running = false;
+        baseStartGate(undefined, async (self) => self.onStop({ exitCode: 143, reason: "exit" }));
+        await instance.startAndWaitForPorts();
+
+        expect(logSpy.mock.calls.some(([line]) => (line as string).includes('"message":"idle timeout (exit 143)"'))).toBe(true);
+        expect(errorSpy).not.toHaveBeenCalled();
+    });
+
+    it("reports a SIGTERM exit with no recorded cause as SIGTERM, still at info", async () => {
+        expect.assertions(1);
+
+        const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+        await build().onStop({ exitCode: 143, reason: "exit" });
+
+        expect(JSON.parse((logSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ level: "info", message: "SIGTERM (exit 143)" });
     });
 
     it("emits a sleep event when activity expires", async () => {

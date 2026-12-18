@@ -31,7 +31,12 @@ interface ContainerLifecycleEvent {
     event: ContainerLifecycle;
     /** Per-instance correlation id (the Durable Object id / `CLOUDFLARE_DURABLE_OBJECT_ID`). */
     instance: string;
-    /** Severity — `"error"` for the error transition, `"info"` otherwise. */
+
+    /**
+     * Severity. The `error` transition is always `"error"`; any other transition
+     * is `"info"` unless the caller says otherwise (a `stop` that was a crash).
+     * The shard keys its Issues row off this, so it is the one source of truth.
+     */
     level: "error" | "info";
     /** Optional human-readable detail (an error message, the stop reason/exit code). */
     message?: string;
@@ -48,12 +53,18 @@ interface ContainerLifecycleEvent {
  * I/O), so it can feed both the console print and the best-effort ShardDO push
  * from a single source of truth — the two never diverge.
  */
-const buildContainerLifecycleEvent = (container: string, instance: string, event: ContainerLifecycle, message?: string): ContainerLifecycleEvent => {
+const buildContainerLifecycleEvent = (
+    container: string,
+    instance: string,
+    event: ContainerLifecycle,
+    message?: string,
+    level: ContainerLifecycleEvent["level"] = event === "error" ? "error" : "info",
+): ContainerLifecycleEvent => {
     return {
         container,
         event,
         instance,
-        level: event === "error" ? "error" : "info",
+        level,
         message,
         source: LUNORA_EVENT_SOURCE,
         ts: Date.now(),
@@ -70,11 +81,17 @@ const buildContainerLifecycleEvent = (container: string, instance: string, event
  * Returns the envelope it printed so the caller can also forward it
  * (best-effort) to the ShardDO log buffer without rebuilding it.
  */
-const emitContainerLifecycle = (container: string, instance: string, event: ContainerLifecycle, message?: string): ContainerLifecycleEvent => {
-    const envelope = buildContainerLifecycleEvent(container, instance, event, message);
+const emitContainerLifecycle = (
+    container: string,
+    instance: string,
+    event: ContainerLifecycle,
+    message?: string,
+    level?: ContainerLifecycleEvent["level"],
+): ContainerLifecycleEvent => {
+    const envelope = buildContainerLifecycleEvent(container, instance, event, message, level);
     const line = JSON.stringify(envelope);
 
-    if (event === "error") {
+    if (envelope.level === "error") {
         // eslint-disable-next-line no-console -- structured lifecycle event for the dev log stream
         console.error(line);
     } else {

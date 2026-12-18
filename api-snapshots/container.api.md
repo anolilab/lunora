@@ -709,6 +709,7 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
     override startAndWaitForPorts(...args: Parameters<Container<Env>["startAndWaitForPorts"]>): Promise<void>;
     override start(options?: LunoraStartOptions, waitOptions?: Parameters<Container<Env>["start"]>[1]): Promise<void>;
     override destroy(): Promise<void>;
+    override stop(signal?: Parameters<Container<Env>["stop"]>[0]): Promise<void>;
     override onActivityExpired(): Promise<void>;
     override onError(error: unknown): unknown;
     override onStart(): Promise<void>;

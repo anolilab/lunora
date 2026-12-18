@@ -13139,8 +13139,8 @@ abstract class ShardDO {
      * `handleAdminRpc`'s caller (the same `LUNORA_ADMIN_TOKEN` bearer as every
      * other admin write).
      *
-     * An `error`-level lifecycle event (a crash/`onError`, or a non-zero-exit
-     * `stop`) is ALSO appended as an `error`-outcome row to the durable
+     * An `error`-level lifecycle event (an `onError`, or a `stop` the container
+     * classified as a crash) is ALSO appended as an `error`-outcome row to the durable
      * `__lunora_reqlog__` — the same readout `getIssues` groups over — so a
      * crash-looping container folds into the Issues list right beside Worker
      * errors (they share the `fingerprintError` hash over `functionPath ::
@@ -13152,13 +13152,12 @@ abstract class ShardDO {
 
         this.logs.push(entry);
 
-        // A crash is either an explicit `error`-level event (an `onError`) OR a
-        // `stop` that exited non-zero — the normal crash-loop signal. The exit
-        // code rides the `stop` message as `(exit <n>)` and is parsed onto
-        // `entry.exitCode`; a `stop` is always `level: "info"`, so without the
-        // exit-code arm the common crash path would never fold into Issues (only
-        // `onError` would), contradicting this method's contract.
-        const crashed = entry.level === "error" || (entry.exitCode !== undefined && entry.exitCode !== 0);
+        // The Container DO decides the severity: it knows why it stopped, which a
+        // bare exit code does not say (SIGTERM from `sleepAfter`, `hardTimeout` or
+        // `stop()` exits 143 and is routine). Only an `error`-level event is a
+        // crash; inferring one from a non-zero exit would file every idle stop
+        // under Issues.
+        const crashed = entry.level === "error";
 
         if (crashed) {
             const logEntry: AppendRequestLogEntry = {

@@ -39,6 +39,9 @@ interface AcquiredContainer {
 /** Interval between `readyOn` probe attempts while waiting for the app to come up. */
 const READINESS_POLL_INTERVAL_MS = 500;
 
+/** Exit code of a process ended by SIGTERM (128 + 15): what `sleepAfter`, `hardTimeout` and `stop()` produce. */
+const SIGTERM_EXIT_CODE = 143;
+
 /**
  * Upper bound on how long the `readyOn` probes block container start before failing.
  *
@@ -163,6 +166,19 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
      * whatever the `running` flag said at snapshot time. See `beginStart`.
      */
     private lunoraStops = 0;
+
+    /**
+     * Why Lunora asked the running container to stop, kept until `onStop` reports
+     * the exit so that row can name the cause. In memory on purpose: if the DO is
+     * evicted before the exit is reported the row falls back to the exit code.
+     * The first cause wins — `onActivityExpired` and `onHardTimeoutExpired` both
+     * end in `stop()`, which must not relabel them as an explicit stop. A start
+     * does not clear it: the base can deliver the previous run's `onStop` from
+     * inside the next `startAndWaitForPorts`, and that is when the cause is needed.
+     * It is only ever set against a running container, so a `stop()` on a stopped
+     * one leaves nothing behind to mislabel a later run.
+     */
+    private lunoraStopCause?: string;
 
     public constructor(
         context: DurableObjectContext,
@@ -410,7 +426,19 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
         this.lunoraOverride = undefined;
     }
 
+    /**
+     * Send SIGTERM (or `signal`) to the container. Records that the stop was
+     * requested so the `onStop` row reads as the routine event it is.
+     */
+    public override async stop(signal?: Parameters<Container<Env>["stop"]>[0]): Promise<void> {
+        this.noteStopCause("stop requested");
+
+        await super.stop(signal);
+    }
+
     public override async onActivityExpired(): Promise<void> {
+        this.noteStopCause("idle timeout");
+
         // The container slept after its `sleepAfter` idle window elapsed with no
         // proxied request or WebSocket frame. Surfacing it in the dev log +
         // Studio turns a silent disappearance into an observable event.
@@ -469,13 +497,27 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
         const envelope = emitContainerLifecycle(this.lunoraName, this.instanceId(), "stop", "hard timeout reached");
 
         this.surfaceInStudioLogs(envelope);
+        this.noteStopCause("hard timeout");
 
         await this.stop();
     }
 
     public override async onStop(parameters: StopParams): Promise<void> {
-        const envelope = emitContainerLifecycle(this.lunoraName, this.instanceId(), "stop", `${parameters.reason} (exit ${String(parameters.exitCode)})`);
+        // The exit code decides the severity, the recorded cause only the wording:
+        // an idle or requested stop that still ends in 137 was killed, not stopped.
+        // The `(exit <n>)` suffix is parsed back out by the shard for Studio's
+        // exit-code column, so it stays in the text.
+        const routine = parameters.exitCode === 0 || parameters.exitCode === SIGTERM_EXIT_CODE;
+        const cause = this.lunoraStopCause ?? (parameters.exitCode === SIGTERM_EXIT_CODE ? "SIGTERM" : parameters.reason);
+        const envelope = emitContainerLifecycle(
+            this.lunoraName,
+            this.instanceId(),
+            "stop",
+            `${cause} (exit ${String(parameters.exitCode)})`,
+            routine ? "info" : "error",
+        );
 
+        this.lunoraStopCause = undefined;
         this.surfaceInStudioLogs(envelope);
 
         // The gate belongs to the run that just ended; drop it at the earliest
@@ -672,6 +714,13 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
         }
 
         return wasRunning;
+    }
+
+    /** Record why a running container is being stopped; the first cause wins. */
+    private noteStopCause(cause: string): void {
+        if (this.ctx.container?.running === true) {
+            this.lunoraStopCause ??= cause;
+        }
     }
 
     /**

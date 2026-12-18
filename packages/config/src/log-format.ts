@@ -182,7 +182,7 @@ const formatContainer = (event: LunoraEvent): LunoraFormattedLine => {
         parts.push(message);
     }
 
-    return { kind: "log", level: event.event === "error" ? "error" : "info", text: parts.join("  ") };
+    return { kind: "log", level: event.level === "error" || event.event === "error" ? "error" : "info", text: parts.join("  ") };
 };
 
 /**
