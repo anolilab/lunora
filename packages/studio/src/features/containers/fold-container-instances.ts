@@ -5,7 +5,7 @@ import type { LogEntry, LogLevel } from "../../lib/admin";
  * lifecycle transition seen in the shard's log buffer. `unknown` covers a
  * transition token the buffer folds but this view doesn't map.
  */
-type ContainerLifecycleState = "error" | "running" | "sleeping" | "stopped" | "unknown";
+type ContainerLifecycleState = "error" | "running" | "sleeping" | "stopped" | "stopping" | "unknown";
 
 /** The `functionPath` prefix `@lunora/do` tags every container lifecycle log entry with. */
 const CONTAINER_LOG_PREFIX = "container:";
@@ -16,6 +16,7 @@ const EVENT_STATE: Record<string, ContainerLifecycleState> = {
     sleep: "sleeping",
     start: "running",
     stop: "stopped",
+    stopping: "stopping",
 };
 
 /**
@@ -53,7 +54,7 @@ interface ContainerInstanceRow {
 /**
  * Split a folded container log message into its transition token + optional
  * detail. `@lunora/do` writes `"<event>"` or `"<event>: <detail>"` (e.g.
- * `"stop: hard timeout reached"`), so the first `:` bounds the token.
+ * `"stopping: hard timeout reached"`), so the first `:` bounds the token.
  */
 const parseContainerMessage = (message: string): { detail?: string; event: string } => {
     const separator = message.indexOf(":");

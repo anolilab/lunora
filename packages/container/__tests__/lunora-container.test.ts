@@ -1492,7 +1492,7 @@ describe("lunoraContainer lifecycle logging", () => {
         await instance.onHardTimeoutExpired({ generation: 3 });
 
         expect(stopSpy).toHaveBeenCalledTimes(1);
-        expect(JSON.parse((spy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ event: "stop", message: "hard timeout reached" });
+        expect(JSON.parse((spy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ event: "stopping", message: "hard timeout reached" });
     });
 
     it("onHardTimeoutExpired ignores a stale generation or an already-stopped instance", async () => {
