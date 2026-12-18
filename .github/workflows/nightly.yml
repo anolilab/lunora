@@ -27,7 +27,7 @@
         "strategy":
             "fail-fast": false
             "matrix":
-                "node_version": ["22.23.4", "24.15.0"]
+                "node_version": ["22.24.0", "24.24.0"]
         "steps":
             - "name": "Harden Runner"
               "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
@@ -109,7 +109,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.23.4"
+                  "node-version": "22.24.0"
                   "cache-prefix": "test-workerd"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -206,7 +206,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.23.4"
+                  "node-version": "22.24.0"
                   "cache-prefix": "e2e"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -307,7 +307,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.23.4"
+                  "node-version": "22.24.0"
                   "cache-prefix": "e2e-cloud"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -373,7 +373,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.23.4"
+                  "node-version": "22.24.0"
                   "cache-prefix": "test-celld"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -441,7 +441,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.23.4"
+                  "node-version": "22.24.0"
                   "cache-prefix": "test-mysql"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
@@ -722,7 +722,7 @@
             - "name": "Setup node"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.23.4"
+                  "node-version": "22.24.0"
                   "cache-prefix": "sdk-generate"
                   "skip-playwright": "true"
                   "enable-nx-cache": "false"
@@ -778,7 +778,7 @@
             - "name": "Setup resources and environment"
               "uses": "anolilab/workflows/step/node@1f3a7f7e561f7690fe19dea5d2ed225def53c908" # v26.0.6
               "with":
-                  "node-version": "22.23.4"
+                  "node-version": "22.24.0"
                   "cache-prefix": "nightly-templates"
                   "install-node-gyp": "true"
                   "skip-playwright": "true"
