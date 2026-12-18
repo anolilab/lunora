@@ -8,6 +8,9 @@ import type { ResolvedIdentityLike, ResolveIdentityFunction } from "./types";
  */
 const GET_SESSION_PATH = "/api/auth/get-session";
 
+/** Whether a request is the browser's session probe. */
+const isProbe = (request: Request): boolean => request.method === "GET" && new URL(request.url).pathname === GET_SESSION_PATH;
+
 const stringField = (record: unknown, key: string): string | undefined => {
     if (typeof record !== "object" || record === null) {
         return undefined;
@@ -64,7 +67,7 @@ const accessSessionResponse = async (
     context?: ExecutionContextLike,
     options?: { readonly answerAnonymous?: boolean },
 ): Promise<Response | undefined> => {
-    if (request.method !== "GET" || new URL(request.url).pathname !== GET_SESSION_PATH) {
+    if (!isProbe(request)) {
         return undefined;
     }
 
@@ -106,7 +109,7 @@ const answerSession = async (
     context: ExecutionContextLike | undefined,
     previous: Response | undefined,
 ): Promise<Response | undefined> => {
-    if (request.method !== "GET" || new URL(request.url).pathname !== GET_SESSION_PATH) {
+    if (!isProbe(request)) {
         return previous;
     }
 
