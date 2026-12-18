@@ -6,7 +6,7 @@ import type { ConsentRecord, DecisionWrite } from "@lunora/privacy/consent";
 import { lunoraTest } from "@lunora/testing";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import type { MutationCtx } from "../lunora/_generated/server.js";
+import type { MutationCtx } from "../lunora/_generated/server";
 import { consentReads, consentWrites } from "../lunora/consent";
 import schema from "../lunora/schema";
 
@@ -25,6 +25,7 @@ const decision = (overrides: Partial<ConsentRecord> = {}): ConsentRecord => {
         givenAt: 1000,
         policyId: "pol_1",
         preferences: { marketing: false, necessary: true },
+        recordedAt: 2000,
         subjectId: SUBJECT_ID,
         type: "cookie_banner",
         ...overrides,

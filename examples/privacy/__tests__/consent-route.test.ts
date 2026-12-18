@@ -9,7 +9,7 @@ import { lunoraTest } from "@lunora/testing";
 import type { HttpActionCtx } from "lunorash/server";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import type { MutationCtx } from "../lunora/_generated/server.js";
+import type { MutationCtx } from "../lunora/_generated/server";
 import { findRecord, findSubject, findSubjectsByExternalId, linkSubject, listRecords, recordDecision } from "../lunora/consent";
 import { app } from "../lunora/http";
 import schema from "../lunora/schema";

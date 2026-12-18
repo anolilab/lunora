@@ -15,10 +15,10 @@ import { createConsentApi } from "@lunora/privacy/consent";
 import type { HttpActionCtx } from "lunorash/server";
 import { v } from "lunorash/values";
 
-import type { Doc as Document_ } from "./_generated/dataModel.js";
-import { internal } from "./_generated/internal.js";
-import type { MutationCtx, QueryCtx } from "./_generated/server.js";
-import { internalMutation, internalQuery } from "./_generated/server.js";
+import type { Doc as Document_ } from "./_generated/dataModel";
+import { internal } from "./_generated/internal";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery } from "./_generated/server";
 
 type Reader = Pick<QueryCtx, "db">;
 type Writer = Pick<MutationCtx, "db">;
