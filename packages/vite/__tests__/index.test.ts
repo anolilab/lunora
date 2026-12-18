@@ -94,7 +94,7 @@ describe("index", () => {
             const plugin = lunora({ cloudflare: false, overlay: false, projectRoot: workdir, validateWrangler: false }).find(
                 (entry) => entry.name === "lunora:codegen",
             );
-            (plugin?.configResolved as (this: unknown) => void).call(undefined);
+            (plugin?.configResolved as (this: unknown, config: { root: string }) => void).call(undefined, { root: workdir });
 
             const functions = readFileSync(join(workdir, "lunora", "_generated", "functions.ts"), "utf8");
 

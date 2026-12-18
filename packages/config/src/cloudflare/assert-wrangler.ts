@@ -21,6 +21,9 @@ interface AssertWranglerOptions {
     /** Memoises the schema discovery, shared with binding inference. */
     cache?: DiscoveryCache;
 
+    /** A celld dev session: the top level, with celld's vars — see the project validator options. */
+    celldDev?: boolean;
+
     /** The wrangler config the worker runs, when not the project's own — see the project validator options. */
     configPath?: string;
 
@@ -54,6 +57,7 @@ interface AssertWranglerOptions {
 const assertWranglerSatisfiesSchema = (options: AssertWranglerOptions, warn: (message: string) => void, remedy: string): void => {
     const result = validateWranglerProject({
         cache: options.cache,
+        celldDev: options.celldDev,
         configPath: options.configPath,
         includeLocalEnv: options.includeLocalEnv,
         localConfigPath: options.localConfigPath,

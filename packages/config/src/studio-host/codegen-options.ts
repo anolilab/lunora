@@ -26,6 +26,8 @@ interface StudioCodegenRequest {
     readonly projectRoot: string;
     /** Override the lunora subdirectory name. Defaults to `"lunora"`. */
     readonly schemaDirectory?: string;
+    /** The wrangler config (absolute) the dev worker runs, whose queues and assets a studio edit regenerates from. */
+    readonly workerConfigPath?: string;
 }
 
 /**
@@ -49,7 +51,7 @@ const studioCodegenOptions = (request: StudioCodegenRequest): CodegenOptions => 
         lazyFunctions: request.lazyFunctions,
         lunoraDirectory: request.schemaDirectory ?? "lunora",
         projectRoot: request.projectRoot,
-        ...wranglerCodegenInputs(request.projectRoot),
+        ...wranglerCodegenInputs(request.projectRoot, undefined, request.workerConfigPath),
     };
 };
 

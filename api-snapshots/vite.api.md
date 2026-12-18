@@ -218,7 +218,7 @@ const checkLunoraProxy: (proxy: Record<string, unknown> | undefined, label: stri
 ### `codegenPlugin` (const)
 
 ```ts
-const codegenPlugin: (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache) => Plugin;
+const codegenPlugin: (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache, runsOnCelld?: () => boolean) => Plugin;
 ```
 
 ### `containerLogsPlugin` (const)
@@ -319,7 +319,7 @@ const resolveOverlayOption: (overlay: LunoraPluginOptions["overlay"]) => false |
 ### `studioPlugin` (const)
 
 ```ts
-const studioPlugin: (options: ResolvedLunoraPluginOptions) => Plugin;
+const studioPlugin: (options: ResolvedLunoraPluginOptions, runsOnCelld?: () => boolean) => Plugin;
 ```
 
 ### `withRemoteBindings` (const)
@@ -337,7 +337,7 @@ const withWorkerStartupHint: (plugins: ReadonlyArray<Plugin>) => Plugin[];
 ### `wranglerValidatorPlugin` (const)
 
 ```ts
-const wranglerValidatorPlugin: (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache) => Plugin;
+const wranglerValidatorPlugin: (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache, runsOnCelld?: () => boolean) => Plugin;
 ```
 
 ## Referenced internal declarations

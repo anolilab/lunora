@@ -204,6 +204,14 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     let sessionWorker: Parameters<typeof devStatePlugin>[1];
     // The root the Cloudflare plugin's `config` hook resolved its worker config against; a later plugin can still move it.
     let cloudflareRoot: string | undefined;
+    // A host with its own dev server (celld): `vite dev` runs the Worker on
+    // it when it can — the Cloudflare plugin then builds only — and falls back
+    // to workerd, saying why, when it can't (a Vite virtual `main`). Only with
+    // Lunora's own Cloudflare plugin, which is the one it can take out of dev.
+    const ownDevServer = resolved.cloudflare !== false && targetRunsOwnDevServer(resolved.target);
+    const celld = celldDevSupport(resolved.projectRoot, resolved.target);
+    const onCelld = (): boolean => ownDevServer && celld().runs;
+
     // `devVariablesPlugin` is `enforce: "pre"` + `apply: "serve"`: it offers to
     // scaffold `.dev.vars` before `@cloudflare/vite-plugin` boots the worker.
     // The framework-detect plugin runs early (its `config` hook) so the
@@ -230,7 +238,7 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
         // not validation, and gating it on `validateWrangler` took the write back
         // out of `config` for anyone who turned the CHECKS off.
         bindingsProvisionPlugin(resolved, discovery),
-        codegenPlugin(resolved, discovery),
+        codegenPlugin(resolved, discovery, onCelld),
         // Build-only: writes the server bundle's metafile for `lunora build`, which
         // cannot otherwise see what a Vite-built worker contains.
         bundleMetaPlugin(resolved.projectRoot),
@@ -255,11 +263,11 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     ];
 
     if (resolved.studio) {
-        plugins.push(studioPlugin(resolved));
+        plugins.push(studioPlugin(resolved, onCelld));
     }
 
     if (resolved.validateWrangler) {
-        plugins.push(wranglerValidatorPlugin(resolved, discovery));
+        plugins.push(wranglerValidatorPlugin(resolved, discovery, onCelld));
     }
 
     if (resolved.overlay !== false) {
@@ -312,15 +320,6 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
     }
 
     if (cloudflareOptions !== undefined) {
-        plugins.push(serviceWorkersPlugin(cloudflareOptions, resolved.projectRoot));
-
-        // A host with its own dev server (celld): `vite dev` runs the Worker on
-        // it when it can — the Cloudflare plugin then builds only — and falls back
-        // to workerd, saying why, when it can't (a Vite virtual `main`).
-        const ownDevServer = targetRunsOwnDevServer(resolved.target);
-        const celld = celldDevSupport(resolved.projectRoot, resolved.target);
-        const onCelld = (): boolean => ownDevServer && celld().runs;
-
         // Only `config` is taken now: `localAiBinding`'s `config` hook swaps in its own customizer before anything
         // reads it, while the remote-bindings hook injects the `configPath` the worker boots later, so that is read live.
         const declaredConfig = cloudflareOptions["config"];
@@ -337,12 +336,13 @@ const lunora = (options?: LunoraPluginOptions): LunoraPlugins => {
             return cloudflareRoot === undefined || cloudflareRoot === selection.root ? worker : { ...worker, externalSql: undefined };
         };
 
-        // Without a Cloudflare login, drop the `ai` binding from the dev worker so
-        // its remote proxy session can't stop the dev server from booting.
-        // Wrap the Cloudflare plugins' startup hooks so a Worker-entry evaluation
-        // failure (e.g. a circular import in `lunora/`) surfaces an actionable
-        // hint instead of a bare, file-less `runner-worker` TypeError.
         plugins.push(
+            serviceWorkersPlugin(cloudflareOptions, resolved.projectRoot),
+            // Without a Cloudflare login, drop the `ai` binding from the dev worker so
+            // its remote proxy session can't stop the dev server from booting.
+            // Wrap the Cloudflare plugins' startup hooks so a Worker-entry evaluation
+            // failure (e.g. a circular import in `lunora/`) surfaces an actionable
+            // hint instead of a bare, file-less `runner-worker` TypeError.
             ...withoutDevWhen(
                 [
                     localHyperdrive({ projectRoot: resolved.projectRoot, wranglerConfigPath: workerConfigPath }),

@@ -3,6 +3,7 @@
  * that writes `_generated/` spreads this into its options, so the CLI, the Vite
  * and Rspack plugins and the studio all emit the same files.
  */
+import { existsSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 
 import type { WranglerQueueProducerIR, WranglerVariableIR } from "@lunora/codegen";
@@ -63,14 +64,18 @@ const producersOf = (queues: QueuesShape | null | undefined, env?: string): Wran
 
 /**
  * The wrangler inputs are empty when there is no wrangler config or it does not parse; `workerEntry` is still probed. Pass the `target` codegen runs with, so
- * an explicit `--target` decides the Studio documents' placement the same way `reconcileStudioAssets` does.
+ * an explicit `--target` decides the Studio documents' placement the same way `reconcileStudioAssets` does. Pass
+ * `configPath` (absolute) when the worker runs another wrangler config than the project's own (`cloudflare({ configPath })`):
+ * its queue names and assets are the ones the deployed worker receives.
  */
-const wranglerCodegenInputs = (projectRoot: string, target?: string): WranglerCodegenInputs => {
-    const wranglerPath = findWranglerFile(projectRoot);
+const wranglerCodegenInputs = (projectRoot: string, target?: string, configPath?: string): WranglerCodegenInputs => {
+    // A named config that is missing reads as no config, as a missing default does: the validator reports it.
+    const namedPath = configPath !== undefined && existsSync(configPath) ? configPath : undefined;
+    const wranglerPath = configPath === undefined ? findWranglerFile(projectRoot) : namedPath;
     const read = wranglerPath === undefined ? undefined : readWranglerJsonc<WranglerCodegenShape>(wranglerPath);
     const parsed = read?.parsed;
     // Read whether or not wrangler parses: with no `main` the entry is the first fallback file.
-    const workerEntry = resolveWorkerEntry(projectRoot).path;
+    const workerEntry = resolveWorkerEntry(projectRoot, configPath).path;
     const entry = workerEntry === undefined ? {} : { workerEntry };
 
     if (wranglerPath === undefined || read?.text === undefined || parsed === undefined) {

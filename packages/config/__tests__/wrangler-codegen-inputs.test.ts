@@ -53,6 +53,48 @@ describe("wranglerCodegenInputs — wranglerQueueProducers", () => {
         expect(wranglerCodegenInputs(root).wranglerQueueProducers).toStrictEqual([]);
     });
 
+    it("reads a named config in place of the project's own", () => {
+        expect.assertions(2);
+
+        writeFileSync(join(root, "wrangler.jsonc"), `{ "name": "app", "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs" }] } }`, "utf8");
+        mkdirSync(join(root, "worker"));
+        writeFileSync(
+            join(root, "worker", "wrangler.byo.jsonc"),
+            `{
+                "name": "app",
+                "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs-renamed" }] },
+                "assets": { "binding": "SPA", "directory": "./dist", "not_found_handling": "single-page-application" },
+            }`,
+            "utf8",
+        );
+
+        const inputs = wranglerCodegenInputs(root, undefined, join(root, "worker", "wrangler.byo.jsonc"));
+
+        expect(inputs.wranglerQueueProducers).toStrictEqual([{ binding: "QUEUE_JOBS", queue: "jobs-renamed" }]);
+        expect(inputs.spaAssetsBindings).toStrictEqual(["SPA"]);
+    });
+
+    it("reads the worker entry from a named config's main, relative to that config", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "wrangler.jsonc"), `{ "name": "app", "main": "src/default.ts" }`, "utf8");
+        mkdirSync(join(root, "src"));
+        writeFileSync(join(root, "src", "default.ts"), "export default {};\n", "utf8");
+        mkdirSync(join(root, "worker", "src"), { recursive: true });
+        writeFileSync(join(root, "worker", "src", "entry.ts"), "export default {};\n", "utf8");
+        writeFileSync(join(root, "worker", "wrangler.byo.jsonc"), `{ "name": "app", "main": "src/entry.ts" }`, "utf8");
+
+        expect(wranglerCodegenInputs(root, undefined, join(root, "worker", "wrangler.byo.jsonc")).workerEntry).toBe(join(root, "worker", "src", "entry.ts"));
+    });
+
+    it("returns empty inputs for a named config that does not exist", () => {
+        expect.assertions(1);
+
+        writeFileSync(join(root, "wrangler.jsonc"), `{ "name": "app", "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs" }] } }`, "utf8");
+
+        expect(wranglerCodegenInputs(root, undefined, join(root, "missing.jsonc"))).toStrictEqual({ wranglerQueueProducers: [], wranglerVariables: [] });
+    });
+
     it("returns empty inputs without a wrangler config", () => {
         expect.assertions(1);
 
