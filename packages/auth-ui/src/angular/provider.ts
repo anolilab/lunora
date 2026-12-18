@@ -10,7 +10,7 @@ import type { EnvironmentProviders, Signal } from "@angular/core";
 import { computed, DestroyRef, inject, InjectionToken, makeEnvironmentProviders, signal, untracked } from "@angular/core";
 import { LunoraError } from "@lunora/errors";
 
-import type { AuthUIConfig, ControllerContext, NavAdapter } from "../core/config";
+import type { AuthUIConfig, ControllerContext, ForwardedConfig, NavAdapter } from "../core/config";
 import { DEFAULT_BASE_PATH, resolveContext } from "../core/config";
 import { defaultNav } from "../core/default-nav";
 import type { DiscoveredConfig } from "../core/discovery";
@@ -111,7 +111,7 @@ const provideAuthUI = (config: AuthUIAngularConfig): EnvironmentProviders =>
                     social: config.social,
                     theme: config.theme,
                     viewPaths: config.viewPaths,
-                };
+                } satisfies ForwardedConfig;
 
                 const discovered = signal<DiscoveredConfig | undefined>(undefined);
                 // A fresh object per answer, on purpose: the controller bridge

@@ -250,6 +250,15 @@ interface AuthUIConfig {
     viewPaths?: ViewPaths;
 }
 
+/**
+ * Every {@link AuthUIConfig} key a framework provider hands to {@link resolveContext}, each one required.
+ * The providers list the config by name rather than spreading their props, because they wrap `nav` and
+ * the callbacks in stable functions, so a key one of them leaves out compiles and is silently dropped.
+ * Annotating that literal with `satisfies ForwardedConfig` turns the omission into a type error.
+ * `discover` is the one key the providers read themselves.
+ */
+type ForwardedConfig = { [K in Exclude<keyof AuthUIConfig, "discover">]: AuthUIConfig[K] | undefined };
+
 /** The fully-resolved context every controller receives. */
 interface ControllerContext {
     authClient: AuthClient;
@@ -507,5 +516,5 @@ type ViewName = Exclude<keyof ViewPaths, "base">;
  */
 const viewHref = (context: Pick<ControllerContext, "viewPaths">, view: ViewName): string => `${context.viewPaths.base}/${context.viewPaths[view]}`;
 
-export type { AuthUIConfig, AvatarConfig, ControllerContext, NavAdapter, PluginFlags, RedirectConfig, ViewName, ViewPaths };
+export type { AuthUIConfig, AvatarConfig, ControllerContext, ForwardedConfig, NavAdapter, PluginFlags, RedirectConfig, ViewName, ViewPaths };
 export { DEFAULT_AVATAR_MAX_SIZE, DEFAULT_BASE_PATH, resolveContext, viewHref };

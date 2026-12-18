@@ -1489,6 +1489,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `ForwardedConfig` (type)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `LAST_LOGIN_METHOD_COOKIE` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -5338,6 +5342,14 @@ interface FormSubmitResult {
 }
 ```
 
+### `ForwardedConfig` (type)
+
+```ts
+type ForwardedConfig = {
+    [K in Exclude<keyof AuthUIConfig, "discover">]: AuthUIConfig[K] | undefined;
+};
+```
+
 ### `LAST_LOGIN_METHOD_COOKIE` (const)
 
 ```ts
@@ -7472,6 +7484,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `ForwardedConfig` (type)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `LAST_LOGIN_METHOD_COOKIE` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -9151,6 +9167,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `FormSubmitResult` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ForwardedConfig` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -10836,6 +10856,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `ForwardedConfig` (type)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `LAST_LOGIN_METHOD_COOKIE` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -12402,6 +12426,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `ForwardedConfig` (type)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `LAST_LOGIN_METHOD_COOKIE` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -13849,6 +13877,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `FormSubmitResult` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ForwardedConfig` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 

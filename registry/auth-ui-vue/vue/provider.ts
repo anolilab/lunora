@@ -1,7 +1,7 @@
 import type { App, Component, InjectionKey, ShallowRef } from "vue";
 import { inject, provide, shallowRef, watch } from "vue";
 
-import type { AuthUIConfig, AvatarConfig, ControllerContext, NavAdapter, PluginFlags, RedirectConfig, ViewPaths } from "../core/config";
+import type { AuthUIConfig, AvatarConfig, ControllerContext, ForwardedConfig, NavAdapter, PluginFlags, RedirectConfig, ViewPaths } from "../core/config";
 import { DEFAULT_BASE_PATH, resolveContext } from "../core/config";
 import { defaultNav } from "../core/default-nav";
 import type { DiscoveredConfig } from "../core/discovery";
@@ -144,7 +144,7 @@ const buildContext = (config: AuthUIProviderProps): { context: AuthUIVueContext;
                 social: config.social,
                 theme: config.theme,
                 viewPaths: config.viewPaths,
-            },
+            } satisfies ForwardedConfig,
             discovered,
         );
 

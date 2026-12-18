@@ -4,7 +4,7 @@ import { LunoraError } from "@lunora/errors";
 import type { ComponentType, ReactElement, ReactNode } from "react";
 import { createContext, use, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import type { AuthUIConfig, ControllerContext, DiscoveryState } from "../core";
+import type { AuthUIConfig, ControllerContext, DiscoveryState, ForwardedConfig } from "../core";
 import { DEFAULT_BASE_PATH, resolveContext } from "../core/config";
 import { defaultNav } from "../core/default-nav";
 import { discoverAuthConfig } from "../core/discovery";
@@ -196,7 +196,7 @@ const AuthUIProvider = ({
                     social,
                     theme,
                     viewPaths,
-                },
+                } satisfies ForwardedConfig,
                 discovery.config,
             ),
         // eslint-disable-next-line react-hooks/exhaustive-deps -- object props are folded into configKey/themeKey/discoveryKey; callbacks are ref-backed and stable.
