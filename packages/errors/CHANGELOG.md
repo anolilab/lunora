@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.104](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.103...@lunora/errors@1.0.0-alpha.104) (2026-12-18)
+
+- fix(shard-engine): replay remote-write updates as the rows the mirror stored (#1939)
+
 ## @lunora/errors [1.0.0-alpha.103](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.102...@lunora/errors@1.0.0-alpha.103) (2026-12-17)
 
 - feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)

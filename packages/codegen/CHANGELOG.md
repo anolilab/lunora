@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.476](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.475...@lunora/codegen@1.0.0-alpha.476) (2026-12-18)
+
+- fix(shard-engine): replay remote-write updates as the rows the mirror stored (#1939)
+
 ## @lunora/codegen [1.0.0-alpha.475](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.474...@lunora/codegen@1.0.0-alpha.475) (2026-12-17)
 
 - feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)

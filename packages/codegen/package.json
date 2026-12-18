@@ -1,6 +1,6 @@
 {
     "name": "@lunora/codegen",
-    "version": "1.0.0-alpha.475",
+    "version": "1.0.0-alpha.476",
     "description": "Code generator for Lunora: emits _generated/{api,server,dataModel}.ts from your schema",
     "keywords": [
         "cloudflare",
@@ -85,10 +85,10 @@
         "@codspeed/vitest-plugin": "catalog:test",
         "@lunora/bindings": "^1.0.0-alpha.155",
         "@lunora/client": "^1.0.0-alpha.316",
-        "@lunora/do": "^1.0.0-alpha.322",
+        "@lunora/do": "^1.0.0-alpha.323",
         "@lunora/payment": "^1.0.0-alpha.288",
         "@lunora/server": "^1.0.0-alpha.303",
-        "@lunora/shard-engine": "^1.0.0-alpha.229",
+        "@lunora/shard-engine": "^1.0.0-alpha.230",
         "@types/node": "catalog:types",
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
