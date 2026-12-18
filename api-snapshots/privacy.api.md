@@ -587,8 +587,8 @@ interface ConsentRecord {
     readonly region?: string;
     readonly subjectId: string;
     readonly type: string;
-    readonly userAgent?: string;
     readonly uiSource?: string;
+    readonly userAgent?: string;
 }
 ```
 
