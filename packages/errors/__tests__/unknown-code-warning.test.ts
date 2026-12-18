@@ -98,4 +98,17 @@ describe("lunoraError unknown code warning", () => {
 
         expect(warn).not.toHaveBeenCalled();
     });
+
+    it("stays silent, and does not throw, when `process` has no `env`", async () => {
+        expect.assertions(2);
+
+        const { LunoraError: Loaded } = await import("../src/base");
+
+        vi.stubGlobal("process", {});
+
+        expect(() => new Loaded("PLAN_LIMIT")).not.toThrow();
+        expect(warn).not.toHaveBeenCalled();
+
+        vi.unstubAllGlobals();
+    });
 });
