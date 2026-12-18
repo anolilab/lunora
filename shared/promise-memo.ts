@@ -27,6 +27,19 @@
  * the next caller starts a third run. Comparing identity before deleting makes
  * an entry only ever able to evict itself.
  *
+ * ## Why a waiter must be able to outlive the request that started the work
+ *
+ * On Workers a promise can only settle inside the request that created it. If that request is
+ * cancelled (a client disconnecting during a cold start) while the work is in flight, the entry
+ * stays in the map for good: the creator's own eviction handler never runs. A later request that
+ * awaits it is then failed by the runtime ("This promise was created by a request that has since
+ * ended, so it can never settle"), and so is every request after it, for the life of the isolate.
+ * A caller that finds an entry in that state evicts it and starts the work itself.
+ *
+ * The runtime's wording is the only handle there is: the check matches that message, so it is inert
+ * on a runtime that reports the condition differently. It has been seen in production but not
+ * reproduced against the `workerd` the repository ships, so it is exercised with a simulated error.
+ *
  * The FIFO bound is `evictOldestEntry`'s, not a second implementation. That
  * helper's contract — "every caller inserts exactly one entry immediately after
  * calling" — is structurally true here, where it used to be a promise each
@@ -50,14 +63,20 @@ interface PromiseCache<K, V> {
     set: (key: K, value: Promise<V>) => unknown;
 }
 
+/** The runtime's error for awaiting a promise whose creating request has ended (see the module docblock). */
+const ORPHANED_PROMISE = /created by a request that has since ended/iu;
+
+const isOrphanedPromise = (error: unknown): boolean => error instanceof Error && ORPHANED_PROMISE.test(error.message);
+
 /**
  * The promise stored under `key`, starting (and storing) one via `start` on the
  * first call.
  *
- * Concurrent callers for the same key receive the same promise. A rejection
- * removes the entry — but only while the entry is still the one this call
- * installed — so the next caller retries instead of being handed the old
- * failure.
+ * Concurrent callers for the same key share one run. A rejection removes the
+ * entry — but only while the entry is still the one this call installed — so the
+ * next caller retries instead of being handed the old failure. A caller that
+ * finds the entry orphaned by a request that has ended evicts it and starts its
+ * own run (see the module docblock).
  *
  * `maxEntries` bounds the map: the oldest entry is evicted immediately before a
  * new one is stored, never on a hit (a hit adds no entry). Omit it for a cache
@@ -73,7 +92,17 @@ const memoizePromise = <K, V>(map: PromiseCache<K, V>, key: K, start: () => Prom
     const cached = map.get(key);
 
     if (cached !== undefined) {
-        return cached;
+        return cached.catch((error: unknown) => {
+            if (!isOrphanedPromise(error)) {
+                throw error;
+            }
+
+            if (map.get(key) === cached) {
+                map.delete(key);
+            }
+
+            return memoizePromise(map, key, start, maxEntries);
+        });
     }
 
     if (maxEntries !== undefined) {

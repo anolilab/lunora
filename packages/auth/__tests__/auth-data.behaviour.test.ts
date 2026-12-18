@@ -123,16 +123,46 @@ describe("lunoraD1Adapter — provisioning `.global()` auth tables", () => {
         await expect(signUp(buildAuth(), "ada@example.com")).rejects.toThrow(/no such table|rateLimit|user/iu);
     });
 
-    it("creates the tables before the first statement, once per binding however many instances are built", async () => {
+    it("creates the tables before the first statement, and not again once that has finished, however many instances are built", async () => {
         expect.hasAssertions();
 
         const provision = vi.fn<(executor: SqlExecutor) => Promise<void>>(provisionSchema);
 
         await expect(signUp(buildAuth(provision), "ada@example.com")).resolves.toEqual(expect.any(String));
-        // A per-request `createAuth` over the same binding shares the run.
+
+        // The first sign-up's statements run concurrently, so each of them may start its own pass; what is kept is
+        // the finished one.
+        const afterFirst = provision.mock.calls.length;
+
+        // A per-request `createAuth` over the same binding does not provision again.
         await expect(signUp(buildAuth(provision), "grace@example.com")).resolves.toEqual(expect.any(String));
 
-        expect(provision).toHaveBeenCalledTimes(1);
+        expect(provision).toHaveBeenCalledTimes(afterFirst);
+    });
+
+    it("is not held by an earlier statement whose provisioning never settles", async () => {
+        // A request cancelled mid-provisioning leaves its run neither resolved nor rejected; the binding's
+        // later statements must start their own instead of waiting for it.
+        expect.hasAssertions();
+
+        let reached: () => void = () => {};
+        const stopped = new Promise<void>((resolve) => {
+            reached = resolve;
+        });
+        const provision = vi
+            .fn<(executor: SqlExecutor) => Promise<void>>()
+            .mockImplementationOnce(async () => {
+                reached();
+
+                return new Promise<never>(() => {});
+            })
+            .mockImplementation(provisionSchema);
+
+        signUp(buildAuth(provision), "ada@example.com").catch(() => {});
+
+        await stopped;
+
+        await expect(signUp(buildAuth(provision), "grace@example.com")).resolves.toEqual(expect.any(String));
     });
 
     it("re-takes a missing-table verdict cached before provisioning created the tables", async () => {
@@ -158,7 +188,8 @@ describe("lunoraD1Adapter — provisioning `.global()` auth tables", () => {
 
         await expect(signUp(auth, "ada@example.com")).rejects.toThrow("D1 unavailable");
         await expect(signUp(auth, "ada@example.com")).resolves.toEqual(expect.any(String));
-        expect(provision).toHaveBeenCalledTimes(2);
+        // The failed run was retried rather than kept.
+        expect(provision.mock.calls.length).toBeGreaterThan(1);
     });
 });
 

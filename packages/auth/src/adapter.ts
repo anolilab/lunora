@@ -179,18 +179,22 @@ const lunoraAuthAdapter = (store: AuthStore, runInTransaction?: TransactionRunne
  * as a mismatch for the isolate. With `provision`, every statement this adapter
  * sends — the schema check's included — waits until it has run once over the
  * binding: one catalog read per isolate on a provisioned database. A failed run
- * is retried by the next statement rather than kept.
+ * is retried by the next statement rather than kept. Statements that arrive while
+ * a run is in flight each start their own (an in-flight promise shared across
+ * requests would hang the isolate if the request that created it were cancelled),
+ * so pass a `provision` that coalesces them, as the `Once` variant of the sweep in `@lunora/d1` does.
  *
  * ```ts
- * lunoraD1Adapter(env.DB, { provision: (exec) => runD1GlobalTableMigrations(exec, schema) });
+ * lunoraD1Adapter(env.DB, { provision: (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec, schema) });
  * ```
  */
 /** Options for {@link lunoraD1Adapter}. */
 interface LunoraD1AdapterOptions {
     /**
      * Create the tables auth uses if they are missing, before its first statement: typically
-     * `(executor) => runD1GlobalTableMigrations(executor, schema)` from `@lunora/d1`. Runs once per
-     * isolate per binding, shared with `prepareAuthData(…, { provision })` over the same binding.
+     * `(executor) => runD1GlobalTableMigrationsOnce(binding, executor, schema)` from `@lunora/d1`, which also
+     * coalesces concurrent runs. Not run again once it has finished for the binding, whichever of this adapter and
+     * `prepareAuthData(…, { provision })` ran it.
      */
     provision?: (executor: SqlExecutor) => Promise<void>;
 }

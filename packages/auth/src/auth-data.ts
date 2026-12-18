@@ -391,8 +391,8 @@ interface PrepareAuthDataOptions {
 
     /**
      * Create the auth tables if they are missing, before anything reads them: for an app whose auth
-     * tables are `.global()` tables in its Lunora schema, `(executor) => runD1GlobalTableMigrations(executor, schema)`.
-     * Shared with `lunoraD1Adapter(db, { provision })` over the same binding, so it runs once per isolate across both.
+     * tables are `.global()` tables in its Lunora schema, `(executor) => runD1GlobalTableMigrationsOnce(binding, executor, schema)`.
+     * Not run again once it has finished for the binding, whether here or through `lunoraD1Adapter(db, { provision })`.
      */
     provision?: (executor: SqlExecutor) => Promise<void>;
 
@@ -437,7 +437,7 @@ interface PrepareAuthDataOptions {
  * object and the same settings on every call; a fresh options object per request repeats the work.
  *
  * ```ts
- * await prepareAuthData(d1Executor(env.DB), authOptions, { provision: (exec) => runD1GlobalTableMigrations(exec, schema), schema });
+ * await prepareAuthData(d1Executor(env.DB), authOptions, { provision: (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec, schema), schema });
  * ```
  */
 const prepareAuthData = async (executor: SqlExecutor, options: LunoraAuthOptions, settings: PrepareAuthDataOptions = {}): Promise<void> => {
