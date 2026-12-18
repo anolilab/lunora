@@ -1,3 +1,11 @@
+## @lunora/codegen [1.0.0-alpha.480](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.479...@lunora/codegen@1.0.0-alpha.480) (2026-12-18)
+
+- fix(codegen): follow assignments to a let that holds a sink key (#1954)
+
+## @lunora/codegen [1.0.0-alpha.479](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.478...@lunora/codegen@1.0.0-alpha.479) (2026-12-18)
+
+- fix(codegen): judge getMany batches built by filter, flat and flatMap (#1952)
+
 ## @lunora/codegen [1.0.0-alpha.478](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.477...@lunora/codegen@1.0.0-alpha.478) (2026-12-18)
 
 - feat(bindings): read many KV keys in one operation with ctx.kv.getMany (#1942)

@@ -319,6 +319,72 @@ describe("discoverKvKeyAccesses", () => {
         expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
     });
 
+    describe("a key held in a reassigned binding", () => {
+        const discover = (body: string): number => {
+            write("reassigned.ts", `export const read = query(async ({ ctx, args }) => { ${body} });`);
+
+            return discoverKvKeyAccesses(project, join(workdir, "lunora")).length;
+        };
+
+        it.each([
+            ["a let declared empty and assigned the caller's key", "let key; key = args.key; return ctx.kv.get(key);"],
+            ["a let whose default is replaced by the caller's key on one path", 'let key = "default"; if (args.n) { key = args.key; } return ctx.kv.get(key);'],
+            ["a batch reassigned to the caller's list", `let keys = [\`\${ctx.auth.userId}:own\`]; keys = args.keys; return ctx.kv.getMany(keys);`],
+            ["a key filled in by a logical assignment", 'let key = ""; key ||= args.key; return ctx.kv.get(key);'],
+            ["a parenthesised write of the caller's key", 'let key = "default"; (key) = args.key; return ctx.kv.get(key);'],
+            ["a shared prefix extended by a self-concatenation of the caller's input", 'let key = "shared:"; key = key + args.name; return ctx.kv.get(key);'],
+            ["a shared prefix extended by a compound assignment of the caller's input", 'let key = "shared:"; key += args.name; return ctx.kv.get(key);'],
+            [
+                "an identity prefix that one branch replaces with a shared one before the caller's input is appended",
+                `let key = \`\${ctx.auth.userId}:\`; if (args.shared) { key = "shared:"; } key += args.name; return ctx.kv.get(key);`,
+            ],
+            [
+                "a destructuring write beside an initializer that holds the caller's value",
+                `let key = \`\${ctx.auth.userId}:\${args.name}\`; ({ key } = args); return ctx.kv.get(key);`,
+            ],
+            [
+                "a for-of write beside an initializer that holds the caller's value",
+                `let key = \`\${ctx.auth.userId}:\${args.name}\`; for (key of ["a"]) { await ctx.kv.get("x"); } return ctx.kv.get(key);`,
+            ],
+            [
+                "a batch assigned a filtered mix of an identity-prefixed key and the caller's",
+                `let keys; keys = [\`\${ctx.auth.userId}:own\`, args.key].filter(Boolean); return ctx.kv.getMany(keys);`,
+            ],
+        ])("flags %s", (_name, body) => {
+            expect.assertions(1);
+
+            expect(discover(body)).toBe(1);
+        });
+
+        it.each([
+            [
+                "a let reassigned only to an identity-prefixed key",
+                `let key = "default"; if (args.n) { key = \`\${ctx.auth.userId}:\${args.n}\`; } return ctx.kv.get(key);`,
+            ],
+            ["a let reassigned only to other literals", 'let key = "a"; key = "b"; return ctx.kv.get(key);'],
+            [
+                "a let whose identity prefix is extended by a self-concatenation",
+                `let key = \`\${ctx.auth.userId}:\`; key = key + args.name; return ctx.kv.get(key);`,
+            ],
+            [
+                "a let whose identity prefix is extended by a self-referencing template",
+                `let key = \`\${ctx.auth.userId}:\`; key = \`\${key}\${args.name}\`; return ctx.kv.get(key);`,
+            ],
+            [
+                "a batch assigned only filtered identity-prefixed keys",
+                `let keys; keys = [\`\${ctx.auth.userId}:a\`, \`\${ctx.auth.userId}:\${args.name}\`].filter(Boolean); return ctx.kv.getMany(keys);`,
+            ],
+            [
+                "a let whose identity prefix is extended by a compound assignment",
+                `let key = \`\${ctx.auth.userId}:\`; key += args.name; return ctx.kv.get(key);`,
+            ],
+        ])("ignores %s", (_name, body) => {
+            expect.assertions(1);
+
+            expect(discover(body)).toBe(0);
+        });
+    });
+
     it("flags a put with an args-derived key", () => {
         expect.assertions(2);
 
