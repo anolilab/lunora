@@ -480,8 +480,8 @@ catalogs:
       specifier: 2.3.1
       version: 2.3.1
     '@visulima/email':
-      specifier: 4.2.1
-      version: 4.2.1
+      specifier: 4.2.3
+      version: 4.2.3
     postal-mime:
       specifier: 4.2.1
       version: 4.2.1
@@ -513,8 +513,8 @@ catalogs:
       version: 7.8.6
   notify:
     '@visulima/notification':
-      specifier: 2.0.3
-      version: 2.0.3
+      specifier: 2.0.4
+      version: 2.0.4
   og:
     '@resvg/resvg-wasm':
       specifier: 2.6.2
@@ -3717,7 +3717,7 @@ importers:
         specifier: workspace:*
         version: link:../seed
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.9
         version: link:../wire
       '@visulima/cerebro':
         specifier: catalog:cli
@@ -3844,7 +3844,7 @@ importers:
         specifier: workspace:*
         version: link:../errors
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.8
+        specifier: ^1.0.0-alpha.9
         version: link:../wire
       '@visulima/storage-client':
         specifier: catalog:storage
@@ -3904,6 +3904,9 @@ importers:
       '@lunora/errors':
         specifier: workspace:*
         version: link:../errors
+      '@lunora/server':
+        specifier: workspace:*
+        version: link:../server
       jose:
         specifier: 6.2.18
         version: 6.2.18
@@ -3911,9 +3914,6 @@ importers:
       '@cloudflare/workers-types':
         specifier: catalog:cloudflare
         version: 5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd)
-      '@lunora/server':
-        specifier: workspace:*
-        version: link:../server
       '@types/node':
         specifier: catalog:types
         version: 26.6.11
@@ -4632,7 +4632,7 @@ importers:
         version: 2.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@visulima/email':
         specifier: catalog:mail
-        version: 4.2.1(@opentelemetry/api@1.10.0)(@react-email/render@2.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.11)(asn1js@3.0.10)(dayjs@1.11.21)(fast-xml-parser@5.12.1)(handlebars@4.7.10)(luxon@3.7.2)(moment@2.31.0)(unstorage@1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2)))
+        version: 4.2.3(@opentelemetry/api@1.10.0)(@react-email/render@2.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.11)(asn1js@3.0.10)(dayjs@1.11.21)(fast-xml-parser@5.12.1)(handlebars@4.7.10)(luxon@3.7.2)(moment@2.31.0)(unstorage@1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2)))
       postal-mime:
         specifier: catalog:mail
         version: 4.2.1
@@ -4739,7 +4739,7 @@ importers:
         version: link:../errors
       '@visulima/notification':
         specifier: catalog:notify
-        version: 2.0.3(258e44184ff119a477cc0f8335c71d96)
+        version: 2.0.4(1cfa70c3b83e7921e118138396b07b43)
     devDependencies:
       '@cloudflare/workers-types':
         specifier: catalog:cloudflare
@@ -5605,7 +5605,7 @@ importers:
         specifier: workspace:*
         version: link:../platform
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.8
+        specifier: ^1.0.0-alpha.9
         version: link:../wire
       '@noble/hashes':
         specifier: catalog:storage
@@ -5729,7 +5729,7 @@ importers:
         specifier: workspace:*
         version: link:../runtime
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.8
+        specifier: ^1.0.0-alpha.9
         version: link:../wire
       '@visulima/cron-parser':
         specifier: catalog:tooling
@@ -5858,7 +5858,7 @@ importers:
         specifier: workspace:*
         version: link:../values
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.8
+        specifier: ^1.0.0-alpha.9
         version: link:../wire
       drizzle-orm:
         specifier: catalog:drizzle
@@ -6372,14 +6372,14 @@ importers:
         specifier: workspace:*
         version: link:../server
       '@lunora/wire':
-        specifier: ^1.0.0-alpha.7
+        specifier: ^1.0.0-alpha.9
         version: link:../wire
       '@playwright/test':
         specifier: ^1.61.1
         version: 1.63.0
       '@visulima/notification':
         specifier: catalog:notify
-        version: 2.0.3(258e44184ff119a477cc0f8335c71d96)
+        version: 2.0.4(1cfa70c3b83e7921e118138396b07b43)
       ai:
         specifier: catalog:ai
         version: 7.0.184(zod@4.6.7)
@@ -15142,8 +15142,53 @@ packages:
     resolution: {integrity: sha512-5ZTGMiJDNKpVEfdwBFh6FT479+barpRQ65wmW+J2RFt2FRXj4DOguwEgC3yGalQdf00/Y2pQ5Wkaer08cqop0w==}
     engines: {node: ^22.14.0 || >=24.10.0}
 
-  '@visulima/email@4.2.1':
-    resolution: {integrity: sha512-lZ50/f2DgrTXMzN1WcR1z98RvhVSVdzcDqSzXR1u4WkdA3NSG8g1HHSsFPYaZBG7FVJuc+285VRv3F6qXJMWcA==}
+  '@visulima/email@4.2.2':
+    resolution: {integrity: sha512-KXob6YMODe/JPuHKvaX6h19KxQsHEhc3gVnB73/0FPM5IWfCpNOsIImO1fiLvJiXRLMkP2wSXMKoM7WHIxmeUA==}
+    engines: {node: ^22.14.0 || >=24.10.0}
+    peerDependencies:
+      '@opentelemetry/api': 1.10.0
+      '@react-email/render': ^2.2.0
+      '@vue-email/render': 0.0.9
+      asn1js: '>=3.0.10'
+      fast-xml-parser: ^5.7.0
+      handlebars: '>=4.7.10'
+      jsx-email: ^2.0.0
+      juice: ^11.0.0 || ^12.0.0
+      liquidjs: ^10.0.0
+      mjml: '>=5.4.0'
+      nodemailer: '>=7'
+      pkijs: '>=3.4.0'
+      unstorage: ^1.13.0
+    peerDependenciesMeta:
+      '@opentelemetry/api':
+        optional: true
+      '@react-email/render':
+        optional: true
+      '@vue-email/render':
+        optional: true
+      asn1js:
+        optional: true
+      fast-xml-parser:
+        optional: true
+      handlebars:
+        optional: true
+      jsx-email:
+        optional: true
+      juice:
+        optional: true
+      liquidjs:
+        optional: true
+      mjml:
+        optional: true
+      nodemailer:
+        optional: true
+      pkijs:
+        optional: true
+      unstorage:
+        optional: true
+
+  '@visulima/email@4.2.3':
+    resolution: {integrity: sha512-2NssDOKxMuUPcNcoC5BAMunjxyb+pygMnbWg2XHBMUEUivsRul+GnrYcSS/Df1a1zbRWI+JvjMt8zNFBGaadNg==}
     engines: {node: ^22.14.0 || >=24.10.0}
     peerDependencies:
       '@opentelemetry/api': 1.10.0
@@ -15290,13 +15335,13 @@ packages:
     resolution: {integrity: sha512-Caur/+7Y1HezQZut6GwDzQ+UOG4upzTXYDy29rbVc+Xo8p6x4gvNtPrZk8vxIr0y77OcOASFYVFB2rfv+wKTQQ==}
     engines: {node: ^22.14.0 || >=24.10.0}
 
-  '@visulima/notification@2.0.3':
-    resolution: {integrity: sha512-fjdBEufp2foj+STXFK3W+tw5zp3SZjqTCbCpqFDAlNSqzmrIK7LMhrvET4gGm4CoD/q6t5CmFlpPW/3QaqgUqw==}
+  '@visulima/notification@2.0.4':
+    resolution: {integrity: sha512-qVfmPcPsholSqXSYaMOBsIY2dHv1oeSbBJcW/pEk29H8CLPwkBKJgnydIoutCpPLX+B6Nf6QiyCaOO6jpSiDcw==}
     engines: {node: ^22.14.0 || >=24.10.0}
     peerDependencies:
       '@aws-sdk/client-sqs': ^3.0.0
       '@opentelemetry/api': 1.10.0
-      '@visulima/email': 4.2.1
+      '@visulima/email': 4.2.2
       '@visulima/workflow': 4.0.0
       bullmq: ^5.0.0
       croner: ^10.0.1
@@ -19806,6 +19851,7 @@ packages:
 
   fontfaceobserver@2.3.0:
     resolution: {integrity: sha512-6FPvD/IVyT4ZlNe7Wcn5Fb/4ChigpucKYSvD6a+0iMoLn2inpo711eyIcKjmDtE5XNcgAkSH9uN/nfAeZzHEfg==}
+    deprecated: No longer maintained. All modern browsers support the CSS Font Loading API (document.fonts and FontFace); use that instead.
 
   fontkitten@1.0.3:
     resolution: {integrity: sha512-Wp1zXWPVUPBmfoa3Cqc9ctaKuzKAV6uLstRqlR56kSjplf5uAce+qeyYym7F+PHbGTk+tCEdkCW6RD7DX/gBZw==}
@@ -24241,6 +24287,7 @@ packages:
 
   tw-animate-css@1.4.0:
     resolution: {integrity: sha512-7bziOlRqH0hJx80h/3mbicLW7o8qLsH5+RaLR2t+OHM3D0JlWGODQKQ4cxbK7WlvmUxpcj6Kgu6EKqjrGFe3QQ==}
+    deprecated: Versions prior to 1.5.0 are no longer maintained. Please update to version 1.5.0+
 
   tweetnacl@0.14.5:
     resolution: {integrity: sha512-KXXFFdAbFXY4geFIwoyNK+f5Z1b7swfXABfL7HXCmoIWMKU3dmS26672A4EeQtDzLKy7SXmfBu51JolvEKwtGA==}
@@ -35492,7 +35539,32 @@ snapshots:
       '@visulima/free-email-domains': 2.0.0
       lru-cache: 11.5.3
 
-  '@visulima/email@4.2.1(@opentelemetry/api@1.10.0)(@react-email/render@2.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.11)(asn1js@3.0.10)(dayjs@1.11.21)(fast-xml-parser@5.12.1)(handlebars@4.7.10)(luxon@3.7.2)(moment@2.31.0)(unstorage@1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2)))':
+  '@visulima/email@4.2.2(@opentelemetry/api@1.10.0)(@react-email/render@2.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.11)(asn1js@3.0.10)(dayjs@1.11.21)(fast-xml-parser@5.12.1)(handlebars@4.7.10)(luxon@3.7.2)(moment@2.31.0)(unstorage@1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2)))':
+    dependencies:
+      html-to-text: 10.0.1
+      ical-generator: 11.1.3(@types/node@26.6.11)(dayjs@1.11.21)(luxon@3.7.2)(moment@2.31.0)
+      lru-cache: 11.5.3
+      mime: 4.1.2
+    optionalDependencies:
+      '@opentelemetry/api': 1.10.0
+      '@react-email/render': 2.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      asn1js: 3.0.10
+      fast-xml-parser: 5.12.1
+      handlebars: 4.7.10
+      unstorage: 1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2))
+    transitivePeerDependencies:
+      - '@touch4it/ical-timezones'
+      - '@types/luxon'
+      - '@types/mocha'
+      - '@types/node'
+      - dayjs
+      - luxon
+      - moment
+      - moment-timezone
+      - rrule
+    optional: true
+
+  '@visulima/email@4.2.3(@opentelemetry/api@1.10.0)(@react-email/render@2.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.11)(asn1js@3.0.10)(dayjs@1.11.21)(fast-xml-parser@5.12.1)(handlebars@4.7.10)(luxon@3.7.2)(moment@2.31.0)(unstorage@1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2)))':
     dependencies:
       html-to-text: 10.0.1
       ical-generator: 11.1.3(@types/node@26.6.11)(dayjs@1.11.21)(luxon@3.7.2)(moment@2.31.0)
@@ -35565,10 +35637,10 @@ snapshots:
 
   '@visulima/is-ansi-color-supported@5.0.0': {}
 
-  '@visulima/notification@2.0.3(258e44184ff119a477cc0f8335c71d96)':
+  '@visulima/notification@2.0.4(1cfa70c3b83e7921e118138396b07b43)':
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
-      '@visulima/email': 4.2.1(@opentelemetry/api@1.10.0)(@react-email/render@2.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.11)(asn1js@3.0.10)(dayjs@1.11.21)(fast-xml-parser@5.12.1)(handlebars@4.7.10)(luxon@3.7.2)(moment@2.31.0)(unstorage@1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2)))
+      '@visulima/email': 4.2.2(@opentelemetry/api@1.10.0)(@react-email/render@2.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/node@26.6.11)(asn1js@3.0.10)(dayjs@1.11.21)(fast-xml-parser@5.12.1)(handlebars@4.7.10)(luxon@3.7.2)(moment@2.31.0)(unstorage@1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2)))
       '@visulima/workflow': 4.0.0(unstorage@1.17.6(@netlify/blobs@11.0.3(supports-color@10.2.2))(aws4fetch@1.0.20)(db0@0.3.4(@electric-sql/pglite@0.6.1)(better-sqlite3@13.2.0)(drizzle-orm@0.45.3(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@electric-sql/pglite@0.6.1)(@opentelemetry/api@1.10.0)(@types/better-sqlite3@9.6.0)(@types/pg@8.23.1)(better-sqlite3@13.2.0)(kysely@0.29.9)(mysql2@3.24.6(@types/node@26.6.11))(pg@8.23.1)(postgres@4.2.0)(sql.js@1.14.1))(mysql2@3.24.6(@types/node@26.6.11)))(ioredis@5.11.1(supports-color@10.2.2)))
       croner: 10.0.1
       handlebars: 4.7.10
