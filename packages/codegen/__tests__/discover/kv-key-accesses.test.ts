@@ -172,6 +172,51 @@ describe("discoverKvKeyAccesses", () => {
         expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
     });
 
+    describe("a batch passed to getMany by contract is an array", () => {
+        const discover = (body: string): number => {
+            write("batch.ts", `export const read = query(async ({ ctx, args }) => { ${body} });`);
+
+            return discoverKvKeyAccesses(project, join(workdir, "lunora")).length;
+        };
+
+        it.each([
+            ["a caller key pushed onto a const batch", `const keys = [\`\${ctx.auth.userId}:own\`]; keys.push(args.key); return ctx.kv.getMany(keys);`],
+            ["a caller key unshifted onto a const batch", `const keys = [\`\${ctx.auth.userId}:own\`]; keys.unshift(args.key); return ctx.kv.getMany(keys);`],
+            [
+                "a caller key spliced into a const batch",
+                `const keys = [\`\${ctx.auth.userId}:own\`]; keys.splice(0, 0, args.key); return ctx.kv.getMany(keys);`,
+            ],
+            [
+                "a caller key written by index into a const batch",
+                `const keys = [\`\${ctx.auth.userId}:own\`]; keys[1] = args.key; return ctx.kv.getMany(keys);`,
+            ],
+            ["a caller list spread into a push", `const keys = [\`\${ctx.auth.userId}:own\`]; keys.push(...args.keys); return ctx.kv.getMany(keys);`],
+            ["a concat held in a const", `const keys = [\`\${ctx.auth.userId}:own\`].concat(args.keys); return ctx.kv.getMany(keys);`],
+            ["a spread argument of a concat", `return ctx.kv.getMany(["fixed"].concat(...[\`\${ctx.auth.userId}:own\`, args.key]));`],
+            ["a concat of a single identity-prefixed key onto the caller's list", `return ctx.kv.getMany(args.keys.concat(\`\${ctx.auth.userId}:own\`));`],
+        ])("flags %s", (_name, body) => {
+            expect.assertions(1);
+
+            expect(discover(body)).toBe(1);
+        });
+
+        it.each([
+            [
+                "identity-prefixed keys pushed onto a const batch",
+                `const keys = [\`\${ctx.auth.userId}:own\`]; keys.push(\`\${ctx.auth.userId}:\${args.name}\`); return ctx.kv.getMany(keys);`,
+            ],
+            [
+                "a held concat of identity-prefixed keys",
+                `const keys = [\`\${ctx.auth.userId}:a\`].concat([\`\${ctx.auth.userId}:\${args.name}\`]); return ctx.kv.getMany(keys);`,
+            ],
+            ["a concat of only identity-prefixed keys", `return ctx.kv.getMany([\`\${ctx.auth.userId}:a\`].concat(\`\${ctx.auth.userId}:b\`));`],
+        ])("ignores %s", (_name, body) => {
+            expect.assertions(1);
+
+            expect(discover(body)).toBe(0);
+        });
+    });
+
     it("ignores a concatenation whose every entry is identity-prefixed", () => {
         expect.assertions(1);
 

@@ -34,6 +34,7 @@ const discoverKvKeyAccesses = (project: Project, lunoraDirectory: string, functi
         argIndex: 0,
         scope: "identity",
         matchReceiver: (receiver) => receiver === "ctx.kv" || receiver.startsWith("ctx.kv."),
+        listMethods: new Set(["getMany"]),
         methods: KV_KEY_METHODS,
     });
 
