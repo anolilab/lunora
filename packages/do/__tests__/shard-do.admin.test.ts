@@ -2049,34 +2049,34 @@ describe("shardDO admin introspection", () => {
         expect(issue?.count).toBe(2);
     });
 
-    it("folds an error-level `stop` (a crash) into the getIssues stream", async () => {
+    it("does NOT infer a crash from a non-zero exit code on an info-level `stop`", async () => {
         expect.assertions(3);
 
         const shard = new AdminShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
 
-        // A crash-loop's normal signal is a `stop` with a non-zero exit code. The
-        // Container DO classifies it and sends it as `level: "error"`; the shard
-        // trusts that level rather than re-deriving it from the exit code.
-        const crashStop = {
+        // The Container DO owns the classification and sends a crash as
+        // `level: "error"`. The shard used to read the exit code instead, which
+        // filed every idle stop (exit 143) as a crash.
+        const infoStop = {
             container: "transcoder",
             event: "stop",
             instance: "do-a",
-            level: "error",
+            level: "info",
             message: "runtime_signal (exit 137)",
             source: "lunora",
             ts: 1_700_000_000_000,
             type: "container",
         };
 
-        const recorded = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.recordContainerEvent, { event: crashStop }, ADMIN_TOKEN));
+        const recorded = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.recordContainerEvent, { event: infoStop }, ADMIN_TOKEN));
 
         expect(recorded.status).toBe(200);
 
         const issues = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.getIssues, {}, ADMIN_TOKEN));
-        const body = await issues.json<{ result: { issues: { count: number; culprit: string }[] } }>();
+        const body = await issues.json<{ result: { issues: { culprit: string }[] } }>();
 
         expect(issues.status).toBe(200);
-        expect(body.result.issues.find((candidate) => candidate.culprit === "container:transcoder")?.count).toBe(1);
+        expect(body.result.issues.some((candidate) => candidate.culprit === "container:transcoder")).toBe(false);
     });
 
     it("does NOT fold an info-level SIGTERM `stop` (exit 143) into Issues, and logs it at info", async () => {

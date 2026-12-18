@@ -963,8 +963,7 @@ describe("lunoraContainer lifecycle logging", () => {
     it("names a hard-timeout stop and an app-called stop() as routine", async () => {
         expect.assertions(3);
 
-        vi.spyOn(console, "error").mockImplementation(() => {});
-
+        const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
         const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
         const hardTimeout = buildRunning();
 
@@ -979,7 +978,7 @@ describe("lunoraContainer lifecycle logging", () => {
         await requested.onStop({ exitCode: 143, reason: "exit" });
 
         expect(JSON.parse((logSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ level: "info", message: "stop requested (exit 143)" });
-        expect(logSpy.mock.calls.every(([line]) => !(line as string).includes('"level":"error"'))).toBe(true);
+        expect(errorSpy).not.toHaveBeenCalled();
     });
 
     it("keeps an idle-timeout stop that was killed (exit 137) an error and does not name the idle cause", async () => {
@@ -996,19 +995,49 @@ describe("lunoraContainer lifecycle logging", () => {
         expect(JSON.parse((errorSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ level: "error", message: "exit (exit 137)" });
     });
 
-    it("does not blame a later crash on an earlier idle stop", async () => {
+    it("does not carry a consumed cause over to the next stop", async () => {
         expect.assertions(1);
 
-        const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-        vi.spyOn(console, "log").mockImplementation(() => {});
-
+        const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
         const instance = buildRunning();
 
         await instance.onActivityExpired();
         await instance.onStop({ exitCode: 143, reason: "exit" });
-        await instance.onStop({ exitCode: 137, reason: "exit" });
+        await instance.onStop({ exitCode: 143, reason: "exit" });
 
-        expect(JSON.parse((errorSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ message: "exit (exit 137)" });
+        expect(JSON.parse((logSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ message: "SIGTERM (exit 143)" });
+    });
+
+    it("records no cause for a stop() on a container that is not running", async () => {
+        expect.assertions(1);
+
+        const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+        const instance = build();
+
+        await instance.stop();
+        await instance.onStop({ exitCode: 143, reason: "exit" });
+
+        expect(JSON.parse((logSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ message: "SIGTERM (exit 143)" });
+    });
+
+    it("drops a cause left from the previous run when start() begins a new one", async () => {
+        expect.assertions(1);
+
+        const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+        const instance = buildRunning();
+
+        await instance.onActivityExpired();
+
+        // `start()` never syncs the previous run's `onStop`, so the idle cause
+        // would otherwise label this run's hard-timeout exit.
+        (instance as unknown as { ctx: { container: { running: boolean } } }).ctx.container.running = false;
+        baseStartGate();
+        await instance.start();
+        (instance as unknown as { ctx: { container: { running: boolean } } }).ctx.container.running = true;
+        await instance.onHardTimeoutExpired();
+        await instance.onStop({ exitCode: 143, reason: "exit" });
+
+        expect(JSON.parse((logSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ message: "hard timeout (exit 143)" });
     });
 
     it("keeps the idle cause when the base delivers the stop from inside the next start", async () => {

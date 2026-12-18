@@ -836,12 +836,16 @@ with your `ctx.log` and RPC lines:
 [lunora] container:transcoder#a1b2c3d4  error  exited unexpectedly
 ```
 
-A **stop** row names why the container stopped (`idle timeout`, `hard timeout`
-or `stop requested`) and ends with the exit code, for example
-`stop  idle timeout (exit 143)`. A stop that ends in exit code 0 or 143 (SIGTERM,
-which is how `sleepAfter`, `hardTimeout` and `stop()` end a container) is routine
-and logs at `info`. Any other exit code, such as an out-of-memory kill (137) or a
-non-zero exit of your app, logs at `error` and is filed under Studio's **Issues**.
+A **stop** row ends with the exit code. A stop that ends in exit code 0 or 143
+(SIGTERM, which is how `sleepAfter`, `hardTimeout` and `stop()` end a container)
+is routine and logs at `info`, naming why it stopped where Lunora knows
+(`idle timeout`, `hard timeout` or `stop requested`), for example
+`stop  idle timeout (exit 143)`; it reads `SIGTERM` when that cause was lost, for
+example after the Durable Object was evicted. Any other exit code logs at `error`,
+carries the runtime's reason, and is filed under Studio's **Issues**: an
+out-of-memory kill (137), a non-zero exit of your app, or a `stop("SIGKILL")` or
+`destroy()` you called yourself. A `hardTimeout` also logs a `stop` row when the
+signal is sent, before the container exits.
 
 The same events also appear in the Studio **Logs** panel: each lifecycle
 transition is best-effort pushed into the root shard's log buffer under the

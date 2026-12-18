@@ -116,12 +116,23 @@ describe("foldContainerInstances", () => {
         expect.assertions(3);
 
         const rows = foldContainerInstances([
-            { exitCode: 137, functionPath: "container:transcoder", instance: "do-a", level: "error", message: "stop: killed (exit 137)", timestamp: 200 },
+            { exitCode: 143, functionPath: "container:transcoder", instance: "do-a", level: "info", message: "stop: idle timeout (exit 143)", timestamp: 200 },
             { exitCode: undefined, functionPath: "container:transcoder", instance: "do-a", level: "info", message: "start", timestamp: 100 },
         ]);
 
         expect(rows).toHaveLength(1);
         expect(rows[0]?.state).toBe("stopped");
+        expect(rows[0]?.exitCode).toBe(143);
+    });
+
+    it("shows a stop the container classified as a crash as an error", () => {
+        expect.assertions(2);
+
+        const rows = foldContainerInstances([
+            { exitCode: 137, functionPath: "container:transcoder", instance: "do-a", level: "error", message: "stop: exit (exit 137)", timestamp: 200 },
+        ]);
+
+        expect(rows[0]?.state).toBe("error");
         expect(rows[0]?.exitCode).toBe(137);
     });
 

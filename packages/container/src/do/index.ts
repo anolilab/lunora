@@ -13,7 +13,7 @@ import { LunoraError } from "@lunora/errors";
 import { abortDeadline } from "../../../../shared/abort-deadline";
 import { parseDurationSeconds, resolveContainerEnvVars as resolveContainerEnvVariables } from "../define-container";
 import { CONTAINER_EXEC_PATH, pathMatchesAnyDecoding } from "../exec";
-import { emitContainerLifecycle } from "../lifecycle-event";
+import { classifyContainerStop, emitContainerLifecycle } from "../lifecycle-event";
 import type { ContainerSpawnRequest } from "../spawn";
 import type { ContainerDefinition, ContainerReadinessCheck, ContainerSnapshot } from "../types";
 import runNativeExec from "./native-exec";
@@ -38,9 +38,6 @@ interface AcquiredContainer {
 
 /** Interval between `readyOn` probe attempts while waiting for the app to come up. */
 const READINESS_POLL_INTERVAL_MS = 500;
-
-/** Exit code of a process ended by SIGTERM (128 + 15): what `sleepAfter`, `hardTimeout` and `stop()` produce. */
-const SIGTERM_EXIT_CODE = 143;
 
 /**
  * Upper bound on how long the `readyOn` probes block container start before failing.
@@ -171,8 +168,9 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
      * Why Lunora asked the running container to stop, kept until `onStop` names it
      * in the row. In memory only: after an eviction the row falls back to the exit
      * code. The first cause wins, because the idle and hard-timeout hooks both end
-     * in `stop()`. A start must not clear it: the base can deliver the previous
-     * run's `onStop` from inside the next `startAndWaitForPorts`.
+     * in `stop()`. `startAndWaitForPorts` must not clear it: the base can deliver the
+     * previous run's `onStop` from inside that call. `start()` does clear it, because
+     * it never delivers one.
      */
     private lunoraStopCause?: string;
 
@@ -405,6 +403,12 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
         const stops = this.lunoraStops;
         const wasRunning = this.beginStart();
 
+        // `start()` never syncs the previous run's pending `onStop`, so a cause
+        // recorded against that run would otherwise label the next run's exit.
+        if (!wasRunning) {
+            this.lunoraStopCause = undefined;
+        }
+
         // The patched base forwards `containerSnapshot` to `ctx.container.start()`,
         // where it replaces the image for this one start.
         await super.start({ ...baseOptions, ...(snapshot === undefined ? {} : { containerSnapshot: snapshot }) }, waitOptions);
@@ -499,21 +503,8 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
     }
 
     public override async onStop(parameters: StopParams): Promise<void> {
-        // The exit code decides the severity. The recorded cause names only a
-        // routine exit: an app that traps SIGTERM keeps running, so a later crash
-        // must not read as the stop that was asked for earlier. The `(exit <n>)`
-        // suffix is parsed back out by the shard for Studio's exit-code column,
-        // so it stays in the text.
-        const routine = parameters.exitCode === 0 || parameters.exitCode === SIGTERM_EXIT_CODE;
-        const routineCause = this.lunoraStopCause ?? (parameters.exitCode === SIGTERM_EXIT_CODE ? "SIGTERM" : parameters.reason);
-        const cause = routine ? routineCause : parameters.reason;
-        const envelope = emitContainerLifecycle(
-            this.lunoraName,
-            this.instanceId(),
-            "stop",
-            `${cause} (exit ${String(parameters.exitCode)})`,
-            routine ? "info" : "error",
-        );
+        const { level, message } = classifyContainerStop(parameters, this.lunoraStopCause);
+        const envelope = emitContainerLifecycle(this.lunoraName, this.instanceId(), "stop", message, level);
 
         this.lunoraStopCause = undefined;
         this.surfaceInStudioLogs(envelope);

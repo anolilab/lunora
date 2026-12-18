@@ -13147,7 +13147,7 @@ abstract class ShardDO {
      * bucket(message)`). The in-memory buffer stays the live Logs feed; the
      * durable row is what survives hibernation for triage.
      */
-    private async handleRecordContainerEvent(args: Record<string, unknown>): Promise<Response> {
+    private handleRecordContainerEvent(args: Record<string, unknown>): Response {
         const entry = parseRecordContainerEventArgs(args);
 
         this.logs.push(entry);
@@ -13158,40 +13158,33 @@ abstract class ShardDO {
         // crash; inferring one from a non-zero exit would file every idle stop
         // under Issues.
         const crashed = entry.level === "error";
+        let deferred = false;
 
-        if (!crashed) {
-            // No row of its own, but the Containers panel reads the buffer entry
-            // pushed above through the live `getLogs` subscription, which re-runs
-            // only on a refresh.
-            this.refreshLogSubscriptions();
+        if (crashed) {
+            const logEntry: AppendRequestLogEntry = {
+                durationMs: 0,
+                errorMessage: entry.message,
+                functionPath: entry.functionPath,
+                outcome: "error",
+                shardKey: this.runner.shardKey,
+                ts: entry.timestamp,
+            };
 
-            return adminResponse({ recorded: true });
+            // Shared seam with `recordRequestLog` — persists the durable row AND
+            // streams the Logpush event, so a container crash reaches external
+            // sinks like every other error (best-effort throughout).
+            deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
         }
 
-        const logEntry: AppendRequestLogEntry = {
-            durationMs: 0,
-            errorMessage: entry.message,
-            functionPath: entry.functionPath,
-            outcome: "error",
-            shardKey: this.runner.shardKey,
-            ts: entry.timestamp,
-        };
-
-        // Shared seam with `recordRequestLog` — persists the durable row AND
-        // streams the Logpush event, so a container crash reaches external
-        // sinks like every other error (best-effort throughout).
-        const deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
-
-        // The row lands through raw SQL the change-tracker can't observe, and
-        // a container push carries no other write — so without this the live
-        // `getIssues`/`getLogs` subscriptions (admin-wildcard memos, re-run
-        // only when a flush finds a changed table) would show the crash only
-        // once some unrelated write happened to flush. A row the host refused
-        // and put back is marked by the retry that writes it instead.
+        // The buffer entry and a crash row both land outside the change-tracker,
+        // and a container push carries no other write, so the live `getLogs` and
+        // `getIssues` subscriptions would show the event only once some unrelated
+        // write happened to flush. A routine stop needs this too: the Containers
+        // panel reads the buffer entry. A crash row the host refused and put back
+        // is marked by the retry that writes it instead.
         if (!deferred) {
-            this.recordChangedTable(REQUEST_LOG_TABLE);
+            this.refreshLogSubscriptions();
         }
-        await this.flushChangedTables();
 
         return adminResponse({ recorded: true });
     }
@@ -14507,7 +14500,7 @@ abstract class ShardDO {
 
     /**
      * Re-run the live Logs/Issues subscriptions after a retried error row landed, or
-     * for a container event that writes no row.
+     * after a container event reached the log buffer.
      * Merged straight into the refresh state, as the global poll tick does, rather
      * than through `recordChangedTable` + `flushChangedTables`: this can run from the
      * timer or inside another dispatch, and draining the shared changed-table set

@@ -58,13 +58,13 @@ const buildContainerLifecycleEvent = (
     instance: string,
     event: ContainerLifecycle,
     message?: string,
-    level: ContainerLifecycleEvent["level"] = event === "error" ? "error" : "info",
+    level?: ContainerLifecycleEvent["level"],
 ): ContainerLifecycleEvent => {
     return {
         container,
         event,
         instance,
-        level,
+        level: event === "error" ? "error" : (level ?? "info"),
         message,
         source: LUNORA_EVENT_SOURCE,
         ts: Date.now(),
@@ -102,5 +102,32 @@ const emitContainerLifecycle = (
     return envelope;
 };
 
+/** Exit code of a process ended by SIGTERM (128 + 15): what `sleepAfter`, `hardTimeout` and `stop()` produce. */
+const SIGTERM_EXIT_CODE = 143;
+
+/**
+ * Severity and wording of a container's `stop` row.
+ *
+ * The exit code decides the severity: 0 and SIGTERM are the routine ways a
+ * container ends, anything else is a crash. `recordedCause` (why Lunora asked
+ * the container to stop) names only a routine exit: an app that traps SIGTERM
+ * keeps running, so a later crash must not read as the stop that was asked for
+ * earlier. The `(exit <n>)` suffix is parsed back out by the shard for Studio's
+ * exit-code column, so it stays in the text.
+ */
+const classifyContainerStop = (
+    stop: { exitCode: number; reason: string },
+    recordedCause?: string,
+): { level: ContainerLifecycleEvent["level"]; message: string } => {
+    const routine = stop.exitCode === 0 || stop.exitCode === SIGTERM_EXIT_CODE;
+    let cause = stop.reason;
+
+    if (routine) {
+        cause = recordedCause ?? (stop.exitCode === SIGTERM_EXIT_CODE ? "SIGTERM" : stop.reason);
+    }
+
+    return { level: routine ? "info" : "error", message: `${cause} (exit ${String(stop.exitCode)})` };
+};
+
 export type { ContainerLifecycleEvent };
-export { buildContainerLifecycleEvent, emitContainerLifecycle };
+export { buildContainerLifecycleEvent, classifyContainerStop, emitContainerLifecycle };

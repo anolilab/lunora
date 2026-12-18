@@ -221,7 +221,7 @@ describe("formatLunoraEvent", () => {
             expect.assertions(2);
 
             const line = formatLunoraEvent(
-                event({ container: "transcoder", event: "error", instance: "do-instance-0001", message: "boom", type: "container" }),
+                event({ container: "transcoder", event: "error", instance: "do-instance-0001", level: "error", message: "boom", type: "container" }),
             );
 
             expect(line?.level).toBe("error");
