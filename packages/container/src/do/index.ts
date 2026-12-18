@@ -168,15 +168,11 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
     private lunoraStops = 0;
 
     /**
-     * Why Lunora asked the running container to stop, kept until `onStop` reports
-     * the exit so that row can name the cause. In memory on purpose: if the DO is
-     * evicted before the exit is reported the row falls back to the exit code.
-     * The first cause wins — `onActivityExpired` and `onHardTimeoutExpired` both
-     * end in `stop()`, which must not relabel them as an explicit stop. A start
-     * does not clear it: the base can deliver the previous run's `onStop` from
-     * inside the next `startAndWaitForPorts`, and that is when the cause is needed.
-     * It is only ever set against a running container, so a `stop()` on a stopped
-     * one leaves nothing behind to mislabel a later run.
+     * Why Lunora asked the running container to stop, kept until `onStop` names it
+     * in the row. In memory only: after an eviction the row falls back to the exit
+     * code. The first cause wins, because the idle and hard-timeout hooks both end
+     * in `stop()`. A start must not clear it: the base can deliver the previous
+     * run's `onStop` from inside the next `startAndWaitForPorts`.
      */
     private lunoraStopCause?: string;
 
