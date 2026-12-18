@@ -102,7 +102,7 @@ export default {
 };
 ```
 
-A verified person gets `{ user: { id, email, name } }`. Nobody signed in, a service token (no email) and an expired token all get `null`. `answerAnonymous` is what makes the `null` answer; leave it out when another handler answers the probe, so signed-out visitors fall through to it. An app that also runs `@lunora/auth` should mount Better Auth's handler first, since both answer `/api/auth/get-session`.
+A verified person gets `{ user: { id, email, name } }`. Nobody signed in, a service token (no email) and an expired token all get `null`. `answerAnonymous` is what makes the `null` answer; leave it out when another handler answers the probe, so signed-out visitors fall through to it. An app that also runs `@lunora/auth` should use `answerSession` instead. It asks Better Auth first and falls back to Access. Mounting Better Auth's handler in front would hide Access visitors, because its `null` answer would win.
 
 ## Composing with `@lunora/auth`
 
@@ -125,6 +125,41 @@ export default defineApp<Env>()
 > Composition is for the **hostname-scoped** shape, which is why the example configures the JWT fallback. An Access policy attached to the Worker authenticates _every_ request that reaches your code — there is no "everyone else" left to fall through to the app session, so the second resolver would be unreachable. Use one or the other, not a Worker-scoped policy in front of an app that also signs users in itself.
 
 > `.access()` composes Access ahead of `.auth(...)` for you when both are configured, so you rarely write this by hand.
+
+## One identity system per host
+
+Access and Better Auth can share one Worker, but most apps don't need that. Give each host one identity system instead:
+
+- **Public host** (for example `app.example.com`): `.auth()` only.
+- **Staff host** (for example `admin.example.com`): `.access()` only, behind a hostname-scoped Access application that covers every path on the host.
+
+```ts
+// Public host
+export default defineApp<Env>()
+    .shard((env) => env.SHARD)
+    .auth({ d1: (env) => env.DB, options: authOptions })
+    .build();
+```
+
+```ts
+// Staff host
+export default defineApp<Env>()
+    .shard((env) => env.SHARD)
+    .access((env) => ({
+        teamDomain: env.CF_ACCESS_TEAM_DOMAIN,
+        aud: env.CF_ACCESS_AUD,
+    }))
+    .build();
+```
+
+Deploy each as its own Worker, bound to its hostname. Each then has one identity system, and the precedence and linking rules for mixed apps never apply.
+
+Plan for two consequences:
+
+- **Accounts on the two hosts are separate.** Nothing links a staff member's Access identity to a Better Auth account on the public host unless you configure `linkUserId`, which a split does not need.
+- **Paths outside the Access application are anonymous.** A request that the staff application does not cover carries no Access identity, so it resolves as anonymous on that host.
+
+Use the mixed setup, `.auth()` and `.access()` in one Worker, only when one host must serve both populations.
 
 ## Claims on `ctx.auth`
 

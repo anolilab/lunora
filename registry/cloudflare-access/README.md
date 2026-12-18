@@ -64,6 +64,10 @@ export default createWorker({
 
 With the builder, `.access()` answers the browser's `get-session` probe, so `useAuth()` sees the visitor. A hand-wired `createWorker` needs the wrapper in the [package docs](../../packages/cloudflare-access/docs/index.mdx#the-browsers-signed-in-user).
 
+### One identity system per host
+
+Use one identity system for each host. A public host runs `.auth()` alone, and a staff host runs `.access()` alone behind a hostname-scoped Access application. Deploy them as separate Workers. The [package docs](../../packages/cloudflare-access/docs/index.mdx#one-identity-system-per-host) show both builders and the consequences.
+
 ### Visitors table
 
 `accessVisitors` from `@lunora/cloudflare-access/visitors` defines an `access_users` table, one row per visitor. Wire it into your schema with `.extend`:
