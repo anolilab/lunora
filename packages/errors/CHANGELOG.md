@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.106](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.105...@lunora/errors@1.0.0-alpha.106) (2026-12-18)
+
+- fix(errors): warn on a custom code with no status (#1947)
+
 ## @lunora/errors [1.0.0-alpha.105](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.104...@lunora/errors@1.0.0-alpha.105) (2026-12-18)
 
 - fix(shard-engine)!: replay soft-delete stamps as the mirror stored them (#1941)

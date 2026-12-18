@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.544](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.543...@lunora/cli@1.0.0-alpha.544) (2026-12-18)
+
+- feat(runtime): let a named token open the live connection (#1950)
+
 ## @lunora/cli [1.0.0-alpha.543](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.542...@lunora/cli@1.0.0-alpha.543) (2026-12-18)
 
 - fix(shard-engine): replay remote-write updates as the rows the mirror stored (#1939)

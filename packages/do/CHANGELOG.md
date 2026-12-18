@@ -1,3 +1,8 @@
+## @lunora/do [1.0.0-alpha.325](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.324...@lunora/do@1.0.0-alpha.325) (2026-12-18)
+
+- feat(runtime): log why a request was refused (#1949)
+- feat(runtime): let a named token open the live connection (#1950)
+
 ## @lunora/do [1.0.0-alpha.324](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.323...@lunora/do@1.0.0-alpha.324) (2026-12-18)
 
 - fix(shard-engine)!: replay soft-delete stamps as the mirror stored them (#1941)
