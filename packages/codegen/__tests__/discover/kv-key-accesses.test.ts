@@ -125,6 +125,32 @@ describe("discoverKvKeyAccesses", () => {
         expect(found.map((access) => access.file).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["many-asconst", "many-parens"]);
     });
 
+    it("flags a caller key inside an array spread into a batch, inline or through a const", () => {
+        expect.assertions(2);
+
+        write(
+            "many-nested.ts",
+            `export const readNested = query(async ({ ctx, args }) => { return ctx.kv.getMany([...[\`\${ctx.auth.userId}:own\`, args.other]]); });`,
+        );
+        write(
+            "many-nested-const.ts",
+            `export const readConst = query(async ({ ctx, args }) => { const mixed = [\`\${ctx.auth.userId}:own\`, args.other]; return ctx.kv.getMany([...mixed]); });`,
+        );
+
+        const found = discoverKvKeyAccesses(project, join(workdir, "lunora"));
+
+        expect(found).toHaveLength(2);
+        expect(found.map((access) => access.file).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["many-nested", "many-nested-const"]);
+    });
+
+    it("flags a scalar read whose key comes from a destructure default the caller supplies", () => {
+        expect.assertions(1);
+
+        write("scalar-default.ts", `export const read = query(async ({ ctx, args }) => { const [key = args.key] = [undefined]; return ctx.kv.get(key); });`);
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
+    });
+
     it("ignores a batch whose every entry is identity-prefixed, listed or spread", () => {
         expect.assertions(1);
 

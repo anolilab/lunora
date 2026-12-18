@@ -7,7 +7,7 @@ import {
     isScopedByContext,
     isScopedByIdentity,
     isUnmodifiedArgumentPassthrough,
-    singleHopInitializer,
+    unrepointedInitializerOf,
 } from "../argument-taint";
 import type { CallSiteScope } from "../ir";
 import { collectCallRows } from "./ast";
@@ -58,16 +58,22 @@ const unwrapTypeWrappers = (node: TsNode): TsNode => {
  * expression contains a scoped reference anywhere, so judged as a whole one identity-prefixed
  * entry would vouch for a caller's key beside it. Any other argument is its own single entry.
  */
-const keyEntries = (key: TsNode): TsNode[] => {
+const keyEntries = (key: TsNode, hopsLeft = 1): TsNode[] => {
     const direct = unwrapTypeWrappers(key);
-    const hopped = Node.isArrayLiteralExpression(direct) ? undefined : singleHopInitializer(direct);
-    const list = Node.isArrayLiteralExpression(direct) ? direct : hopped && unwrapTypeWrappers(hopped);
+    // The hop follows a plain `const`, or a `let` never reassigned, resolved by symbol: a spelling-based hop would
+    // hand back the initial array of a reassigned binding, or the whole array behind a destructured scalar
+    // (`const [key = args.key] = [...]`) and so lose the default that actually supplies the key.
+    const initializer = hopsLeft > 0 ? unrepointedInitializerOf(direct) : undefined;
+    const held = initializer === undefined ? undefined : unwrapTypeWrappers(initializer);
+    const list = Node.isArrayLiteralExpression(direct) ? direct : held;
 
     if (list === undefined || !Node.isArrayLiteralExpression(list)) {
         return [key];
     }
 
-    return list.getElements().map((element) => (Node.isSpreadElement(element) ? element.getExpression() : element));
+    const remaining = list === direct ? hopsLeft : hopsLeft - 1;
+
+    return list.getElements().flatMap((element) => (Node.isSpreadElement(element) ? keyEntries(element.getExpression(), remaining) : [element]));
 };
 
 /** The IR row for a sink call where an entry of the `config.argIndex` argument is arg-derived and unscoped, or `undefined`. */
