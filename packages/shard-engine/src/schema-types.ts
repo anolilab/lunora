@@ -932,9 +932,9 @@ export interface DatabaseWriterLike {
      * and is carried on to the cascades below it. `verify` judges only the row the call targets.
      *
      * `asStored` is a soft delete's columns as a remote-write mirror stored them: the marker and the `$onUpdateFn`
-     * values it stamped, written as given instead of computed again, each checked against its column. Triggers, `onDelete` actions and companion
-     * removals run as on any soft delete; a cascaded delete stamps its own row. Refused on a table without
-     * `.softDelete()`; a hard delete cannot carry one.
+     * values it stamped, written as given instead of computed again, each checked against its column. Triggers,
+     * `onDelete` actions and companion removals run as on any soft delete; a cascaded delete stamps its own row.
+     * Refused on a table without `.softDelete()`; a hard delete cannot carry one.
      */
     delete: (table: string, id: string, options?: DeleteOptions) => Promise<void>;
 

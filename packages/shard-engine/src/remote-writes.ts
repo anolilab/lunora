@@ -329,7 +329,8 @@ const SYSTEM_FIELDS: ReadonlySet<string> = new Set(["_commitSeq", "_creationTime
 
 /**
  * The update a remote-write capture keeps from one row write the writer broadcast, or `undefined` when it keeps none:
- * an insert, a delete, or a derived update (a trigger's or an `onDelete` action's), which the deployed replay derives again.
+ * an insert, a delete, or a derived update (a trigger's or an `onDelete` action's), which the deployed replay derives
+ * again.
  *
  * Only the columns the write set ship, an update hook's value included, even where the row already held that value: an
  * earlier trigger may have stored it on the mirror, and the deployed run of that trigger can store another. So does a
@@ -375,9 +376,9 @@ interface RemoteWriteCaptureLike {
     refused?: Error;
 
     /**
-     * Every update the calls stored themselves (none derived) while the capture ran, in order, as {@link storedUpdateOf} reads it. Filled
-     * by the shard's broadcast hook, like `inserted`. A patch `.dropStalePatches()` dropped stores nothing, so it
-     * adds none.
+     * Every update the calls stored themselves (none derived) while the capture ran, in order, as
+     * {@link storedUpdateOf} reads it. Filled by the shard's broadcast hook, like `inserted`. A patch
+     * `.dropStalePatches()` dropped stores nothing, so it adds none.
      */
     updated: ReadonlyArray<StoredUpdate>;
     writes: RemoteWrite[];
