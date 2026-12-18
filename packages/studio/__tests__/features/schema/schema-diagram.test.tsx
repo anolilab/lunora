@@ -288,6 +288,17 @@ const renderViewer = (mock: MockClientHooks) => (
 );
 
 describe("schemaDiagram (viewer integration)", () => {
+    it("sizes the graph canvas to the panel instead of a fixed height", async () => {
+        expect.assertions(2);
+
+        render(renderViewer(createClient()));
+
+        const canvas = await screen.findByTestId("sc-graph-canvas");
+
+        expect(canvas.className).toContain("flex-1");
+        expect(canvas.className).not.toContain("h-[560px]");
+    });
+
     it("renders the diagram node with a typed column when switched to graph view", async () => {
         expect.assertions(1);
 
