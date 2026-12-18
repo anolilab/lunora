@@ -54,6 +54,7 @@ import type { OptimisticUpdate } from "./local-store";
 import { createLocalStore } from "./local-store";
 import type { ManagedSocketOptions } from "./managed-socket";
 import { openManagedSocket, stopHeartbeat } from "./managed-socket";
+import onNetworkWake from "./network-wake";
 import type { QueuedMutation } from "./offline-queue";
 import { nextId, OfflineQueue } from "./offline-queue";
 import type { OptimisticLayerHandle } from "./optimistic-layers";
@@ -1375,6 +1376,9 @@ class LunoraClient {
      * reconnects under the current credential. Run when the credential changes.
      */
     private readonly supplementaryBounces = new Set<() => void>();
+
+    /** Cuts short the pending reconnect of each supplementary socket; see `wakeConnections`. */
+    private readonly supplementaryWakes = new Set<() => void>();
 
     /**
      * The in-flight offline-queue replay per shard (`connectionKey`), while one
@@ -4212,6 +4216,7 @@ class LunoraClient {
 
         this.adminSocketTeardowns.clear();
         this.supplementaryBounces.clear();
+        this.supplementaryWakes.clear();
 
         // Rate-limit retry flushes are the one timer that outlives the socket
         // teardown above (they fire against an open connection, not a reconnect).
@@ -4559,38 +4564,14 @@ class LunoraClient {
      * lifecycle events only: a runtime without a `document` installs nothing.
      */
     private installWakeListeners(): void {
-        const target = globalThis as {
-            addEventListener?: EventTarget["addEventListener"];
-            document?: EventTarget & { visibilityState?: string };
-            removeEventListener?: EventTarget["removeEventListener"];
-        };
-        const page = target.document;
-
-        if (page === undefined || typeof page.addEventListener !== "function" || typeof target.addEventListener !== "function") {
-            return;
-        }
-
-        const onOnline = (): void => {
+        this.releaseWakeListeners = onNetworkWake(() => {
             this.wakeConnections();
-        };
-        const onVisibilityChange = (): void => {
-            if (!isPageHidden()) {
-                this.wakeConnections();
-            }
-        };
-
-        target.addEventListener("online", onOnline);
-        page.addEventListener("visibilitychange", onVisibilityChange);
-
-        this.releaseWakeListeners = (): void => {
-            target.removeEventListener?.("online", onOnline);
-            page.removeEventListener("visibilitychange", onVisibilityChange);
-        };
+        });
     }
 
     /**
-     * Cut short the backoff of every shard socket that is waiting to reconnect, and start over from the shortest
-     * delay. Only a connection with a timer armed is touched: an open or connecting socket is already doing what a
+     * Cut short the backoff of every shard and supplementary socket that is waiting to reconnect, and start over from
+     * the shortest delay. Only a connection with a timer armed is touched: an open or connecting socket is already doing what a
      * wake would ask for, and a parked one is reopened by {@link resumeParkedSockets}.
      */
     private wakeConnections(): void {
@@ -4607,6 +4588,10 @@ class LunoraClient {
             conn.reconnectTimer = undefined;
             conn.reconnect.reset();
             this.ensureSocket(conn.shardKey);
+        }
+
+        for (const wake of this.supplementaryWakes) {
+            wake();
         }
     }
 
@@ -6586,8 +6571,11 @@ class LunoraClient {
                 return;
             }
 
-            // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: the reconnect re-enters `connect`, declared just below with `openWith` in scope
-            timer = setTimeout(connect, reconnect.next());
+            timer = setTimeout(() => {
+                timer = undefined;
+                // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: the reconnect re-enters `connect`, declared just below with `openWith` in scope
+                connect();
+            }, reconnect.next());
         };
 
         const openWith = (token: string | undefined): void => {
@@ -6752,13 +6740,27 @@ class LunoraClient {
             scheduleReconnect();
         };
 
+        // `timer` is set only while a reconnect waits, so an open or connecting channel is left alone.
+        const wake = (): void => {
+            if (closed || this.closed || timer === undefined) {
+                return;
+            }
+
+            clearTimeout(timer);
+            timer = undefined;
+            reconnect.reset();
+            connect();
+        };
+
         this.supplementaryBounces.add(bounce);
+        this.supplementaryWakes.add(wake);
 
         return {
             close: () => {
                 teardown();
                 this.adminSocketTeardowns.delete(teardown);
                 this.supplementaryBounces.delete(bounce);
+                this.supplementaryWakes.delete(wake);
             },
             resetBackoff: () => {
                 reconnect.reset();

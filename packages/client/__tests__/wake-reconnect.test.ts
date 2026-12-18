@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { LiveStream } from "../src/live-stream";
+import { connectLiveStream } from "../src/live-stream";
 import { LunoraClient } from "../src/lunora-client";
 import type { HarnessSocket } from "./lib/harness";
-import { createSocketHarness, fnRef, jsonResponse } from "./lib/harness";
+import { createSocketHarness, fnRef, jsonResponse, settle } from "./lib/harness";
 
 /**
  * A socket waiting out its reconnect backoff retries at once when the network returns or the tab becomes visible.
@@ -127,5 +129,126 @@ describe("reconnect wake", () => {
         setVisibility("visible");
 
         expect(sockets).toHaveLength(1);
+    });
+
+    it("reconnects a dropped route socket at once, and only one", () => {
+        expect.assertions(4);
+
+        const harness = createSocketHarness();
+
+        ({ sockets } = harness);
+        client = new LunoraClient({
+            heartbeatIntervalMs: 0,
+            reconnect: { initialDelayMs: BACKOFF_MS, jitter: false, maxDelayMs: BACKOFF_MS },
+            url: "https://app.example",
+            WebSocket: harness.WebSocket,
+        });
+        client.connectWebSocket("/chat", { onMessage: () => undefined });
+        sockets[0]?.open();
+        sockets[0]?.triggerClose();
+        vi.advanceTimersByTime(1000);
+
+        expect(sockets).toHaveLength(1);
+
+        windowStub.dispatchEvent(new Event("online"));
+
+        expect(sockets).toHaveLength(2);
+
+        // A second wake while this socket is connecting must not open another.
+        windowStub.dispatchEvent(new Event("online"));
+
+        expect(sockets).toHaveLength(2);
+
+        vi.advanceTimersByTime(BACKOFF_MS);
+
+        expect(sockets).toHaveLength(2);
+    });
+});
+
+describe("live stream wake", () => {
+    const RETRY_MS = 10_000;
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.stubGlobal("document", documentStub);
+        vi.stubGlobal("addEventListener", windowStub.addEventListener.bind(windowStub));
+        vi.stubGlobal("removeEventListener", windowStub.removeEventListener.bind(windowStub));
+        documentStub.visibilityState = "visible";
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+    });
+
+    /** A stream whose first connect fails and whose later ones never answer, so the loop sleeps once and then waits. */
+    const sleeping = (): { fetchImpl: ReturnType<typeof vi.fn<typeof fetch>>; stream: LiveStream } => {
+        const fetchImpl = vi
+            .fn<typeof fetch>()
+            .mockRejectedValueOnce(new TypeError("offline"))
+            .mockReturnValue(
+                new Promise<Response>(() => {
+                    // Never answers: the loop stays in this connect, so a wake that is not asleep has nothing to cut short.
+                }),
+            );
+
+        return {
+            fetchImpl,
+            stream: connectLiveStream("https://app.example/live/posts/connect", { fetch: fetchImpl, maxDelayMs: RETRY_MS, retryDelay: RETRY_MS }),
+        };
+    };
+
+    it("retries at once when the browser comes back online", async () => {
+        expect.assertions(3);
+
+        const { fetchImpl, stream } = sleeping();
+
+        await settle();
+        vi.advanceTimersByTime(1000);
+
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+        windowStub.dispatchEvent(new Event("online"));
+        await settle();
+
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+        // The sleep the wake replaced must not start a third connect when it would have ended.
+        await vi.advanceTimersByTimeAsync(RETRY_MS);
+
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+        stream.close();
+    });
+
+    it("retries when a hidden tab becomes visible", async () => {
+        expect.assertions(2);
+
+        const { fetchImpl, stream } = sleeping();
+
+        await settle();
+        setVisibility("hidden");
+
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+
+        setVisibility("visible");
+        await settle();
+
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+        stream.close();
+    });
+
+    it("stops listening once the stream is closed", async () => {
+        expect.assertions(1);
+
+        const { fetchImpl, stream } = sleeping();
+
+        await settle();
+        stream.close();
+        windowStub.dispatchEvent(new Event("online"));
+        await settle();
+
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
     });
 });
