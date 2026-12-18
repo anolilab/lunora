@@ -172,6 +172,26 @@ describe("releaseHiddenAfterMs", () => {
         expect(sockets).toHaveLength(1);
     });
 
+    it("releases a late-opening socket at once even while a retry for a busy shard is pending", () => {
+        expect.assertions(3);
+
+        client = connect({ releaseHiddenAfterMs: 1000 });
+        client.whisperSubscribe("typing", () => undefined);
+        client.subscribe(list, {}, () => undefined, { shardKey: "b" });
+        setVisibility("hidden");
+        // The first shard is kept for its whisper topic, so a retry is armed a full delay out; the second is still connecting.
+        vi.advanceTimersByTime(1000);
+
+        expect(sockets[0]?.readyState).toBe(1);
+
+        vi.advanceTimersByTime(500);
+        sockets[1]?.open();
+        vi.advanceTimersByTime(0);
+
+        expect(sockets[1]?.readyState).toBe(3);
+        expect(sockets[0]?.readyState).toBe(1);
+    });
+
     it("keeps a socket that carries the client's default connection context", () => {
         expect.assertions(1);
 

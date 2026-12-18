@@ -980,6 +980,9 @@ class LunoraClient {
     /** Armed while the tab is hidden; fires `parkHiddenSockets`. See `releaseHiddenAfterMs`. */
     private hiddenReleaseTimer: ReturnType<typeof setTimeout> | undefined;
 
+    /** When `hiddenReleaseTimer` fires, so an earlier deadline can replace it. */
+    private hiddenReleaseDueAt: number | undefined;
+
     /** When the tab became hidden, so a socket that opens late is released after what is left of the delay, not a fresh one. */
     private hiddenSince: number | undefined;
 
@@ -4544,13 +4547,25 @@ class LunoraClient {
 
     /**
      * Arm the release for a hidden tab, after `delay` (a full `releaseHiddenAfterMs` by default); a no-op when the
-     * option is off, the tab is visible, or one is armed.
+     * option is off, the tab is visible, or a release already armed is due as soon. An earlier deadline replaces a
+     * later one: a retry for a busy shard must not hold back a socket that opened after the tab's deadline.
      */
     private scheduleHiddenRelease(delay: number | undefined = this.releaseHiddenAfterMs): void {
-        if (delay === undefined || this.hiddenReleaseTimer !== undefined || this.closed || !isPageHidden()) {
+        if (delay === undefined || this.closed || !isPageHidden()) {
             return;
         }
 
+        const dueAt = Date.now() + delay;
+
+        if (this.hiddenReleaseTimer !== undefined) {
+            if (this.hiddenReleaseDueAt !== undefined && this.hiddenReleaseDueAt <= dueAt) {
+                return;
+            }
+
+            clearTimeout(this.hiddenReleaseTimer);
+        }
+
+        this.hiddenReleaseDueAt = dueAt;
         this.hiddenReleaseTimer = setTimeout(() => {
             this.hiddenReleaseTimer = undefined;
             this.parkHiddenSockets();
