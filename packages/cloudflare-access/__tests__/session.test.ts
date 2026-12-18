@@ -93,7 +93,7 @@ describe("accessSessionResponse", () => {
         await expect(response?.json()).resolves.toBeNull();
     });
 
-    it("falls through, returning null, for any other request", async () => {
+    it("falls through, returning undefined, for any other request", async () => {
         expect.assertions(3);
 
         const resolve = resolverReturning({ email: "dana@acme.test", userId: "u-1" });

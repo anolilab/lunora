@@ -1,4 +1,4 @@
-import type { SchemaExtension } from "@lunora/server";
+import type { SchemaExtension, TableDefinition } from "@lunora/server";
 import { defineSchemaExtension, defineTable, v } from "@lunora/server";
 
 /**
@@ -8,7 +8,7 @@ import { defineSchemaExtension, defineTable, v } from "@lunora/server";
  * Wire it into `lunora/schema.ts` with `.extend(accessVisitors.extension)`. The table is merged as
  * `access_users`.
  */
-const accessVisitors: { extension: SchemaExtension } = {
+const accessVisitors: { extension: SchemaExtension<{ users: TableDefinition }, "access"> } = {
     extension: defineSchemaExtension("access", {
         tables: {
             users: defineTable({

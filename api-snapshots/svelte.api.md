@@ -907,10 +907,6 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
-### `requireServerSession` (const)
-
-Re-exported from `@lunora/client` — signature tracked at its source.
-
 ### `serializePreloaded` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.

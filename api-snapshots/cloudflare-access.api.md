@@ -111,7 +111,9 @@ function accessSessionResponse(request: Request, resolveIdentity: ResolveIdentit
 
 ```ts
 const accessVisitors: {
-    extension: SchemaExtension;
+    extension: SchemaExtension<{
+        users: TableDefinition;
+    }, "access">;
 };
 ```
 

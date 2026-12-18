@@ -1,5 +1,6 @@
 import { rls } from "@lunora/server";
 
+import type { Id } from "#lunora/_generated/server.js";
 import { mutation } from "#lunora/_generated/server.js";
 
 import { accessPolicies } from "./policies";
@@ -10,9 +11,11 @@ import { accessPolicies } from "./policies";
  */
 export const ensureUser = mutation.use(rls(accessPolicies)).mutation(async ({ ctx }) => {
     const userId = ctx.auth.userId;
-    const email = (await ctx.auth.getIdentity())?.email;
+    const identity = await ctx.auth.getIdentity();
+    const email = identity?.email;
 
-    if (userId === null || typeof email !== "string") {
+    // Only a verified Access identity records a visit. A Better Auth fallback caller has no `access` claim set.
+    if (userId === null || identity?.access === undefined || typeof email !== "string") {
         return;
     }
 
@@ -27,5 +30,5 @@ export const ensureUser = mutation.use(rls(accessPolicies)).mutation(async ({ ct
         return;
     }
 
-    await ctx.db.patch("access_users", existing._id, { email, lastSeen: ctx.now });
+    await ctx.db.patch("access_users", existing["_id"] as Id<"access_users">, { email, lastSeen: ctx.now });
 });

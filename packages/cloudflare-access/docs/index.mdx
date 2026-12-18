@@ -97,11 +97,12 @@ const resolveIdentity = createAccessResolver();
 const worker = createWorker({ resolveIdentity /* ... */ });
 
 export default {
-    fetch: async (request, env, context) => (await accessSessionResponse(request, resolveIdentity, env, context)) ?? worker.fetch(request, env, context),
+    fetch: async (request, env, context) =>
+        (await accessSessionResponse(request, resolveIdentity, env, context, { answerAnonymous: true })) ?? worker.fetch(request, env, context),
 };
 ```
 
-A verified person gets `{ user: { id, email, name } }`. Nobody signed in, a service token (no email) and an expired token all get `null`. An app that also runs `@lunora/auth` should mount Better Auth's handler first, since both answer `/api/auth/get-session`.
+A verified person gets `{ user: { id, email, name } }`. Nobody signed in, a service token (no email) and an expired token all get `null`. `answerAnonymous` is what makes the `null` answer; leave it out when another handler answers the probe, so signed-out visitors fall through to it. An app that also runs `@lunora/auth` should mount Better Auth's handler first, since both answer `/api/auth/get-session`.
 
 ## Composing with `@lunora/auth`
 
