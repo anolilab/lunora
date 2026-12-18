@@ -185,7 +185,8 @@ Either way, an anonymous request gets the anonymous facade (`authenticated: fals
     **The gate does not replace `LUNORA_ADMIN_TOKEN` for the Studio's live views.** `/_lunora/ws` is not an admin path, so the gate never runs on it; the Studio
     authenticates its socket with a short-lived sub-token minted at `/_lunora/admin/ws-token`, and that token is **signed with the admin token itself**. With no
     static token configured, minting refuses (`ADMIN_TOKEN_NOT_CONFIGURED`) and every live panel — Logs, Metrics, realtime — fails while the HTTP pages work.
-    Configure `LUNORA_ADMIN_TOKEN` as well and treat the Access gate as the extra factor on the HTTP plane, not as the whole story.
+    Configure `LUNORA_ADMIN_TOKEN` as well and treat the Access gate as the extra factor on the HTTP plane, not as the whole story. A host that should not hold
+    the root token can hold a named token with the `studio:live` scope instead; the app still needs `LUNORA_ADMIN_TOKEN` to sign the ticket.
 </Callout>
 
 To host the Studio itself behind Access, with the admin token added by a proxy Worker and the live views working, see [Host the Studio in production](/docs/concepts/host-the-studio).

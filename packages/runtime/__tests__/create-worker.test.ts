@@ -561,6 +561,170 @@ describe("createWorker", () => {
         expect(shard.calls).toHaveLength(0);
     });
 
+    describe("refused-request log line", () => {
+        const secrets = ["s3cret-bearer", "session=abc123", "user_secret_id", "claim-secret-value"];
+        const resolved = { claims: { tenant: "claim-secret-value" }, userId: "user_secret_id" };
+
+        const refusedLines = (warn: { mock: { calls: unknown[][] } }): unknown[][] => warn.mock.calls.filter((call) => call[0] === "[lunora:refused]");
+
+        const upgradeRequest = (): Request =>
+            new Request("https://app.example/_lunora/ws?shard=tenant-a&token=s3cret-bearer", {
+                headers: { Authorization: "Bearer s3cret-bearer", Upgrade: "websocket" },
+            });
+
+        const rpcRequest = (body: Record<string, unknown>, headers: Record<string, string> = {}): Request =>
+            new Request("https://app.example/_lunora/rpc?token=s3cret-bearer", {
+                body: JSON.stringify({ args: {}, functionPath: "messages:list", ...body }),
+                headers: { Authorization: "Bearer s3cret-bearer", "content-type": "application/json", ...headers },
+                method: "POST",
+            });
+
+        /** Run `request` against `worker` and return the response with the `[lunora:refused]` lines it logged. */
+        const refused = async (worker: ReturnType<typeof createWorker>, request: Request): Promise<{ lines: unknown[][]; res: Response }> => {
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            const res = await worker.fetch(request, {}, fakeContext);
+            const lines = refusedLines(warn);
+
+            warn.mockRestore();
+
+            return { lines, res };
+        };
+
+        const expectNoSecrets = (lines: unknown[][]): void => {
+            const serialized = JSON.stringify(lines);
+
+            for (const secret of secrets) {
+                expect(serialized).not.toContain(secret);
+            }
+        };
+
+        it("logs WS_NO_IDENTITY for an anonymous caller refused by authorizeShard", async () => {
+            expect.hasAssertions();
+
+            const { lines, res } = await refused(createWorker({ authorizeShard: () => false, shardDO: shard.namespace }), upgradeRequest());
+
+            expect(res.status).toBe(403);
+            expect(lines).toStrictEqual([["[lunora:refused]", { code: "WS_NO_IDENTITY", hasIdentity: false, shardKey: "tenant-a", transport: "ws" }]]);
+            expect(shard.calls).toHaveLength(0);
+
+            expectNoSecrets(lines);
+        });
+
+        it("logs FORBIDDEN_SHARD with hasIdentity for a resolved caller on the wrong shard", async () => {
+            expect.hasAssertions();
+
+            const worker = createWorker({ authorizeShard: () => false, resolveIdentity: () => resolved, shardDO: shard.namespace });
+            const { lines, res } = await refused(worker, upgradeRequest());
+
+            expect(res.status).toBe(403);
+            expect(lines).toStrictEqual([["[lunora:refused]", { code: "FORBIDDEN_SHARD", hasIdentity: true, shardKey: "tenant-a", transport: "ws" }]]);
+            expect(shard.calls).toHaveLength(0);
+
+            expectNoSecrets(lines);
+        });
+
+        it("logs the shard's refusal code for an upgrade it refuses and strips the header from the response", async () => {
+            expect.hasAssertions();
+
+            shard.response = new Response("Forbidden", { headers: { "x-lunora-ws-refusal": "WS_ORIGIN_REFUSED" }, status: 403 });
+
+            const worker = createWorker({ allowUnauthenticatedShardAccess: true, resolveIdentity: () => resolved, shardDO: shard.namespace });
+            const { lines, res } = await refused(worker, upgradeRequest());
+
+            expect(res.status).toBe(403);
+            expect(res.headers.get("x-lunora-ws-refusal")).toBeNull();
+            expect(lines).toStrictEqual([["[lunora:refused]", { code: "WS_ORIGIN_REFUSED", hasIdentity: true, shardKey: "tenant-a", transport: "ws" }]]);
+
+            expectNoSecrets(lines);
+        });
+
+        it("falls back to WS_UPGRADE_REFUSED when the shard gives no reason", async () => {
+            expect.hasAssertions();
+
+            shard.response = new Response("Forbidden", { status: 403 });
+
+            const { lines } = await refused(createWorker({ allowUnauthenticatedShardAccess: true, shardDO: shard.namespace }), upgradeRequest());
+
+            expect(lines).toStrictEqual([["[lunora:refused]", { code: "WS_UPGRADE_REFUSED", hasIdentity: false, shardKey: "tenant-a", transport: "ws" }]]);
+
+            expectNoSecrets(lines);
+        });
+
+        it("logs FORBIDDEN_ORIGIN for a cross-origin cookie upgrade", async () => {
+            expect.hasAssertions();
+
+            const request = new Request("https://app.example/_lunora/ws?shard=tenant-a&token=s3cret-bearer", {
+                headers: { Cookie: "session=abc123", Origin: "https://evil.example", Upgrade: "websocket" },
+            });
+            const { lines, res } = await refused(createWorker({ allowUnauthenticatedShardAccess: true, shardDO: shard.namespace }), request);
+
+            expect(res.status).toBe(403);
+            expect(lines).toStrictEqual([["[lunora:refused]", { code: "FORBIDDEN_ORIGIN", shardKey: "tenant-a", transport: "ws" }]]);
+
+            expectNoSecrets(lines);
+        });
+
+        it("logs nothing for an accepted upgrade", async () => {
+            expect.hasAssertions();
+
+            const { lines } = await refused(createWorker({ authorizeShard: () => true, shardDO: shard.namespace }), upgradeRequest());
+
+            expect(lines).toHaveLength(0);
+        });
+
+        it("logs the same line for a Forbidden shard on /_lunora/rpc", async () => {
+            expect.hasAssertions();
+
+            const { lines, res } = await refused(createWorker({ authorizeShard: () => false, shardDO: shard.namespace }), rpcRequest({ shardKey: "tenant-a" }));
+
+            expect(res.status).toBe(403);
+            expect(lines).toStrictEqual([["[lunora:refused]", { code: "FORBIDDEN_SHARD", hasIdentity: false, shardKey: "tenant-a", transport: "rpc" }]]);
+
+            expectNoSecrets(lines);
+        });
+
+        it("logs FORBIDDEN_FANOUT with the table for a refused fan-out", async () => {
+            expect.hasAssertions();
+
+            const worker = createWorker({ authorizeFanOut: () => false, queryCoordinator: {} as never, shardDO: shard.namespace });
+            const { lines, res } = await refused(worker, rpcRequest({ fanOut: { merge: { kind: "concat" }, table: "messages" } }));
+
+            expect(res.status).toBe(403);
+            expect(lines).toStrictEqual([["[lunora:refused]", { code: "FORBIDDEN_FANOUT", hasIdentity: false, table: "messages", transport: "rpc" }]]);
+
+            expectNoSecrets(lines);
+        });
+
+        it("logs an admin refusal once, with the path and no query string", async () => {
+            expect.hasAssertions();
+
+            const request = new Request("https://app.example/_lunora/admin/cron-jobs/run?token=s3cret-bearer", {
+                headers: { Authorization: "Bearer wrong" },
+                method: "POST",
+            });
+            const { lines, res } = await refused(createWorker({ adminToken: "admin-secret", shardDO: shard.namespace }), request);
+
+            expect(res.status).toBe(403);
+            expect(lines).toStrictEqual([
+                ["[lunora:refused]", { code: "ADMIN_FORBIDDEN", method: "POST", path: "/_lunora/admin/cron-jobs/run", transport: "http" }],
+            ]);
+
+            expectNoSecrets(lines);
+        });
+
+        it("logs FORBIDDEN_ORIGIN when the CSRF guard rejects a cookie request", async () => {
+            expect.hasAssertions();
+
+            const request = rpcRequest({}, { Cookie: "session=abc123", Origin: "https://evil.example" });
+            const { lines, res } = await refused(createWorker({ shardDO: shard.namespace }), request);
+
+            expect(res.status).toBe(403);
+            expect(lines).toStrictEqual([["[lunora:refused]", { code: "FORBIDDEN_ORIGIN", method: "POST", path: "/_lunora/rpc", transport: "csrf" }]]);
+
+            expectNoSecrets(lines);
+        });
+    });
+
     it("rejects /_lunora/ws without upgrade header", async () => {
         expect.assertions(1);
 

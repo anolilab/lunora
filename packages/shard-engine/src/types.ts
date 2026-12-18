@@ -242,6 +242,20 @@ export interface SocketAttachment {
     adminBinding?: string;
 
     /**
+     * Name of the named admin token that opened this admin socket, absent for a root socket. Such a socket may only
+     * subscribe to non-root-only admin reads: every other frame is refused, so it can do no more than that token's
+     * HTTP admin reads.
+     */
+    adminToken?: string;
+
+    /**
+     * Epoch ms at which a named token's admin socket loses its authority and is closed (`4001`), so the client
+     * reconnects with a ticket the token must still be able to mint. Absent on a root socket. Not `expiresAt`, which is the
+     * credential expiry of the user the socket carries.
+     */
+    adminUntil?: number;
+
+    /**
      * `false` on a socket that upgraded without proving the session credential
      * while `LUNORA_WS_BEARER` is set. Such a socket may send only `connect`,
      * which must carry the matching `token`. Absent on every other socket, so the

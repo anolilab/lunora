@@ -2455,16 +2455,21 @@ exporting or importing the auth section, and most auth admin writes. Each needs 
 ```bash
 lunora admin-token create ci-deploy --expires-days 90   # prints lnat.ci-deploy.<secret> once
 lunora admin-token list                                 # created / last used / expiry, never the secret
-lunora admin-token revoke ci-deploy                     # refused everywhere within 30 seconds
+lunora admin-token revoke ci-deploy                     # refused on HTTP within 30 seconds; a live Studio socket within 2 minutes
 lunora admin-token rotate ci-deploy --output ~/ci.token # creates ci-deploy-2; ci-deploy stops in an hour
 lunora admin-token create ci-migrate --scope migrations # may run additive SQL migrations
 lunora admin-token create dev-laptop --scope remote-dev:write # may commit `lunora dev --allow-remote-writes` mutations
+lunora admin-token create studio-proxy --scope studio:live # may open the Studio's live panels (see "Host the Studio")
 ```
 
 `--scope` takes a comma-separated list; `migrations` lets the token run additive
 SQL migrations (`lunora migrate apply`), and `remote-dev:write` lets
 [`lunora dev --remote-data <env> --allow-remote-writes`](#writing-the-deployed-environment---allow-remote-writes)
-commit its mutations to the deployed shards.
+commit its mutations to the deployed shards. `studio:live` lets the token request
+the ticket that opens the Studio's live connection, so a host in front of the
+Studio can hold a named token instead of the root one. The socket it opens ends
+when the token is revoked or expires, and can only read admin data;
+[Host the Studio](/docs/concepts/host-the-studio) lists the limits.
 
 The secret is shown only at creation; the store keeps its SHA-256 digest.
 

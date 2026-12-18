@@ -36,7 +36,7 @@ const adminTokenCommand: Command = {
         },
         {
             description:
-                "For `create` — a scope the token gets, comma-separated: `migrations` runs additive SQL migrations; `remote-dev:write` lets `lunora dev --remote-data --allow-remote-writes` commit mutations",
+                "For `create` — a scope the token gets, comma-separated: `migrations` runs additive SQL migrations; `remote-dev:write` lets `lunora dev --remote-data --allow-remote-writes` commit mutations; `studio:live` lets the token request the ticket for the Studio's live panels",
             name: "scope",
             type: String,
         },
