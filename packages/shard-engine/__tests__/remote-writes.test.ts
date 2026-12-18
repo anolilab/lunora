@@ -719,32 +719,34 @@ describe("a mirror's update replayed through a deployed writer", () => {
         deployed.close();
     });
 
-    it("stores a nested value a before trigger changed in place once, as the mirror stored it", async () => {
-        expect.assertions(2);
+    /** Orders whose before-update trigger bumps `stats.count` in place, through a nested object its shallow copy shares. */
+    const counted = {
+        tables: {
+            ...schema.tables,
+            orders: {
+                ...schema.tables["orders"],
+                shape: { ...schema.tables["orders"]?.shape, stats: v.optional(v.object({ count: v.number() })) },
+                triggerMap: {
+                    count: {
+                        // Changes the row through a nested object the trigger's shallow copy shares with it.
+                        handler: async (_context: unknown, event: { doc: { stats?: { count: number } } }) => {
+                            const { stats } = event.doc;
 
-        const counted = {
-            tables: {
-                ...schema.tables,
-                orders: {
-                    ...schema.tables["orders"],
-                    shape: { ...schema.tables["orders"]?.shape, stats: v.optional(v.object({ count: v.number() })) },
-                    triggerMap: {
-                        count: {
-                            // Changes the row through a nested object the trigger's shallow copy shares with it.
-                            handler: async (_context: unknown, event: { doc: { stats?: { count: number } } }) => {
-                                const { stats } = event.doc;
-
-                                if (stats !== undefined) {
-                                    stats.count += 1;
-                                }
-                            },
-                            op: "update",
-                            timing: "before",
+                            if (stats !== undefined) {
+                                stats.count += 1;
+                            }
                         },
+                        op: "update",
+                        timing: "before",
                     },
                 },
             },
-        } as unknown as SchemaLike;
+        },
+    } as unknown as SchemaLike;
+
+    it("stores a nested value a before trigger changed in place once, as the mirror stored it", async () => {
+        expect.assertions(2);
+
         const mirror = await shard({ schema: counted, userId: "bob" });
         const deployed = await shard({ schema: counted, userId: "bob" });
         const writes: RemoteWrite[] = [];
@@ -753,6 +755,28 @@ describe("a mirror's update replayed through a deployed writer", () => {
         await replayRemoteWrites(deployed.writer, writes);
 
         await expect(mirror.writer.get("orders", "o1")).resolves.toMatchObject({ stats: { count: 11 } });
+        await expect(deployed.writer.get("orders", "o1")).resolves.toStrictEqual(await mirror.writer.get("orders", "o1"));
+
+        mirror.close();
+        deployed.close();
+    });
+
+    it("ships a nested value a before trigger changed in place on a column the handler's patch left alone", async () => {
+        expect.assertions(2);
+
+        const mirror = await shard({ schema: counted, userId: "bob" });
+        const deployed = await shard({ schema: counted, userId: "bob" });
+        const writes: RemoteWrite[] = [];
+
+        // Both shards hold `stats.count` 11 before the handler runs.
+        await mirror.writer.patch("orders", "o1", { stats: { count: 10 } });
+        await deployed.writer.patch("orders", "o1", { stats: { count: 10 } });
+        mirror.updated.length = 0;
+
+        await recording(mirror, writes).patch("orders", "o1", { note: "paid" });
+        await replayRemoteWrites(deployed.writer, writes);
+
+        await expect(mirror.writer.get("orders", "o1")).resolves.toMatchObject({ note: "paid", stats: { count: 12 } });
         await expect(deployed.writer.get("orders", "o1")).resolves.toStrictEqual(await mirror.writer.get("orders", "o1"));
 
         mirror.close();

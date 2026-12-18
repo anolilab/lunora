@@ -5209,7 +5209,16 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // Atomic field operators (`{ increment: 1 }`, …) resolve against the row just
             // read; the DO runs one mutation at a time, so no other write can land between.
             const effectivePatch = resolvePatch(tableDefinition, patch, existing);
-            const mergedRow = { ...existing, ...stripReservedPatchFields(effectivePatch), ...commitSeqFields(tableName), _id: id };
+            const beforeTrigger = hasMatchingTrigger(tableName, "before", "update");
+            // The merge shares nested values with `existing`, and a `before` trigger may change one in place; merging a
+            // copy keeps `existing` the row as stored, which the companions' before-image and the broadcast's
+            // `previous` (what a remote-write capture diffs against) both need.
+            const mergedRow = {
+                ...(beforeTrigger ? structuredClone(existing) : existing),
+                ...stripReservedPatchFields(effectivePatch),
+                ...commitSeqFields(tableName),
+                _id: id,
+            };
 
             const stamped = applyOnUpdate(tableDefinition, effectivePatch, mergedRow, auth);
 
@@ -5234,7 +5243,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // `merged` carries each transform column's parsed OUTPUT, which is what lands.
             assertPatchAllowed(patchOptions, existing, merged);
 
-            if (hasMatchingTrigger(tableName, "before", "update")) {
+            if (beforeTrigger) {
                 await fireTriggers("before", "update", { doc: { ...merged }, id, op: "update", previous: existing, table: tableName });
             }
 
