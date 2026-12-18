@@ -103,11 +103,20 @@ interface ShardConnection {
      */
     lastFrameAt: number;
 
+    /**
+     * Set while this tab is hidden and the client released the socket on purpose (see
+     * `releaseHiddenAfterMs`). The connection record, its subscriptions and their resume cursors stay; no
+     * reconnect is armed, and writes go over HTTP as they do for an idle-closed shard. Cleared when the tab
+     * is visible again or anything needs the socket.
+     */
+    parked?: boolean;
+
     /** Stream-start frames buffered while the socket was (re)connecting. Flushed on `open`. */
     pendingStreams?: ClientMessage[];
 
     /** Unsubscribes that couldn't be sent while the socket was down, each tagged with its wire type so a shape sub is torn down as `shape_unsubscribe`, never the legacy `unsubscribe`. */
     pendingUnsubscribes: { id: string; type: "shape_unsubscribe" | "unsubscribe" }[];
+
     /** HTTP polling fallback for this shard's live queries (see `polling-fallback.ts`). */
     readonly polling: PollingFallback;
 
@@ -118,14 +127,28 @@ interface ShardConnection {
      * retry that replaced it.
      */
     providerAttempt?: symbol;
+
     /** Counts the socket's re-auth requests; only the latest one may act on its answer, so an older refusal cannot undo a newer success. */
     reauthAttempt?: number;
     /** A re-auth request is awaiting its answer: its answer re-arms the schedule, so a repeated identity frame must not. */
     reauthPending?: boolean;
-
     reconnect: ReconnectCalculator;
 
     reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /**
+     * The earliest time the hidden-tab release may take this socket: a delay of its own from the demand that
+     * started it. The release timer is shared by every shard, so without it a socket opened on demand could be
+     * released by a sweep that was armed for another shard, a fraction of its delay after it opened.
+     */
+    releaseNotBefore?: number;
+
+    /**
+     * Set when the hidden-tab release skipped this socket because it was still connecting. The tab has been
+     * hidden for the whole delay by then, so the socket is released as soon as it opens. A socket opened later
+     * on demand never carries it: it gets a delay of its own.
+     */
+    releaseOnOpen?: boolean;
 
     /** Subscriptions waiting their turn to be re-sent on this shard (see `RESUBSCRIBE_CONCURRENCY`). */
     resubscribeQueue: SubscriptionState[];
@@ -286,7 +309,8 @@ const flushPendingStreams = (conn: ShardConnection): void => {
 
 /**
  * Aggregate live-socket health across every shard connection, for a UI status
- * indicator. `idle` = no socket opened yet; `connecting` = at least one socket
+ * indicator. `idle` = no socket opened yet, or every socket was released while the
+ * tab is hidden (`releaseHiddenAfterMs`); `connecting` = at least one socket
  * is (re)connecting and none is open; `connected` = at least one socket is open;
  * `polling` = no socket would open, so live queries are being refreshed over HTTP
  * instead (see `polling-fallback.ts` — live but slower, and shapes
@@ -305,6 +329,11 @@ type ConnectionStatus = "connected" | "connecting" | "idle" | "offline" | "polli
 
 /** One connection's {@link ConnectionStatus}, in the precedence the aggregate uses. */
 const connectionStatusOf = (conn: ShardConnection): ConnectionStatus => {
+    // A parked socket is closed on purpose, not down: `offline` would raise an app's connectivity banner.
+    if (conn.parked === true) {
+        return "idle";
+    }
+
     if (conn.wsState === "open") {
         return "connected";
     }

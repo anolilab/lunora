@@ -615,6 +615,22 @@ export interface LunoraClientOptions {
     reconnect?: ReconnectOptions;
 
     /**
+     * Close the subscription sockets once the tab has been hidden this many milliseconds, and reopen them
+     * the moment it is visible again. Off by default: a hidden tab keeps receiving, which is what unread
+     * counts and notifications rely on. Turn it on for a dashboard or an admin view nobody watches in the
+     * background, where an idle socket per tab is the cost.
+     *
+     * While released, a subscription keeps its place: its cursor survives, so the return resumes where it
+     * stopped when the server can, and re-seeds when it cannot. Writes go over HTTP and
+     * `connectionStatus()` reads `"idle"`, not `"offline"`. A socket is kept open while a stream, a room,
+     * a whisper topic, presence (`connectionContext`) or a queued write needs it, and always when
+     * `crossTabSync` is on, since another tab may be reading through this one. A new subscription, stream
+     * or queued write on a released socket reopens it at once. Browser tabs only; a no-op without a `document`.
+     * A value above 2_147_483_647 (the longest a timer holds) is read as off.
+     */
+    releaseHiddenAfterMs?: number;
+
+    /**
      * Deadline (ms) for one HTTP RPC round trip (`query`, `mutation`, a replayed
      * write), covering the response body as well as the connection. A request
      * that stalls past it fails with a retryable `TransportError` — and a durable
