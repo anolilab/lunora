@@ -143,6 +143,43 @@ describe("discoverKvKeyAccesses", () => {
         expect(found.map((access) => access.file).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["many-nested", "many-nested-const"]);
     });
 
+    it("flags a caller key concatenated onto an identity-prefixed batch", () => {
+        expect.assertions(2);
+
+        write(
+            "many-concat.ts",
+            `export const readConcat = query(async ({ ctx, args }) => { return ctx.kv.getMany([\`\${ctx.auth.userId}:own\`].concat(args.keys)); });`,
+        );
+        write(
+            "many-concat-const.ts",
+            `export const readConcatConst = query(async ({ ctx, args }) => { const own = [\`\${ctx.auth.userId}:own\`]; return ctx.kv.getMany(own.concat([args.other])); });`,
+        );
+
+        const found = discoverKvKeyAccesses(project, join(workdir, "lunora"));
+
+        expect(found).toHaveLength(2);
+        expect(found.map((access) => access.file).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["many-concat", "many-concat-const"]);
+    });
+
+    it("ignores a concatenation whose every entry is identity-prefixed", () => {
+        expect.assertions(1);
+
+        write(
+            "many-concat-scoped.ts",
+            `export const readConcat = query(async ({ ctx, args }) => { return ctx.kv.getMany([\`\${ctx.auth.userId}:own\`].concat([\`\${ctx.auth.userId}:\${args.name}\`])); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+    });
+
+    it("ignores a scalar key built by string concat after the caller's identity", () => {
+        expect.assertions(1);
+
+        write("scalar-concat.ts", `export const read = query(async ({ ctx, args }) => { return ctx.kv.get(ctx.auth.userId.concat(":", args.name)); });`);
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+    });
+
     it("flags a scalar read whose key comes from a destructure default the caller supplies", () => {
         expect.assertions(1);
 

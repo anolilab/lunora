@@ -67,13 +67,28 @@ const keyEntries = (key: TsNode, hopsLeft = 1): TsNode[] => {
     const held = initializer === undefined ? undefined : unwrapTypeWrappers(initializer);
     const list = Node.isArrayLiteralExpression(direct) ? direct : held;
 
-    if (list === undefined || !Node.isArrayLiteralExpression(list)) {
-        return [key];
+    if (list !== undefined && Node.isArrayLiteralExpression(list)) {
+        const remaining = list === direct ? hopsLeft : hopsLeft - 1;
+
+        return list.getElements().flatMap((element) => (Node.isSpreadElement(element) ? keyEntries(element.getExpression(), remaining) : [element]));
     }
 
-    const remaining = list === direct ? hopsLeft : hopsLeft - 1;
+    // `own.concat(args.keys)` is the batch `[...own, ...args.keys]`: `concat` flattens an array argument and appends
+    // anything else as one entry, which is how `keyEntries` reads an argument. Only when the receiver is itself a batch:
+    // a string's `concat` builds one key, and that is judged whole like a template literal.
+    if (Node.isCallExpression(direct)) {
+        const callee = direct.getExpression();
 
-    return list.getElements().flatMap((element) => (Node.isSpreadElement(element) ? keyEntries(element.getExpression(), remaining) : [element]));
+        if (Node.isPropertyAccessExpression(callee) && callee.getName() === "concat") {
+            const receiver = keyEntries(callee.getExpression(), hopsLeft);
+
+            if (receiver.length !== 1 || receiver[0] !== callee.getExpression()) {
+                return [...receiver, ...direct.getArguments().flatMap((argument) => keyEntries(argument, hopsLeft))];
+            }
+        }
+    }
+
+    return [key];
 };
 
 /** The IR row for a sink call where an entry of the `config.argIndex` argument is arg-derived and unscoped, or `undefined`. */
