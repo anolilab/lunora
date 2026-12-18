@@ -1,5 +1,5 @@
 diff --git a/dist/lib/container.d.ts b/dist/lib/container.d.ts
-index 83e084ff646b52054db0f389652531880491518d..1ea521cd25bef2e95a05347c0beb7045998c70dd 100644
+index 83e084ff646b52054db0f389652531880491518d..03a74d2fe5412fd9caa97f21c875f86d2832ad4a 100644
 --- a/dist/lib/container.d.ts
 +++ b/dist/lib/container.d.ts
 @@ -245,7 +245,7 @@ export declare class Container<Env = Cloudflare.Env> extends DurableObject<Env>
@@ -11,13 +11,16 @@ index 83e084ff646b52054db0f389652531880491518d..1ea521cd25bef2e95a05347c0beb7045
      /**
       * Schedule a task to be executed in the future.
       *
-@@ -287,10 +287,13 @@ export declare class Container<Env = Cloudflare.Env> extends DurableObject<Env>
+@@ -287,10 +287,16 @@ export declare class Container<Env = Cloudflare.Env> extends DurableObject<Env>
      private onStopCalled;
      private state;
      private monitor;
 -    private startInFlight;
 +    protected startInFlight?: Promise<unknown>;
      private monitoredPromise;
++    private monitorDuringStartup;
++    private proxyResponseBody;
++    private pumpResponseBody;
      private sleepAfterMs;
 -    private inflightRequests;
 +    protected inflightRequests: number;
@@ -28,12 +31,16 @@ index 83e084ff646b52054db0f389652531880491518d..1ea521cd25bef2e95a05347c0beb7045
      private outboundHandlerOverride?;
      private allowedHostsOverride?;
 diff --git a/dist/lib/container.js b/dist/lib/container.js
-index b7567e230cf5d6168a3b6d5e1fbb1fc009eaf235..33d5bd400a54866e7a6a4dcbeb69e967c24550a8 100644
+index b7567e230cf5d6168a3b6d5e1fbb1fc009eaf235..51111cf35447fbf64ccde8eb1ee19285e47db33f 100644
 --- a/dist/lib/container.js
 +++ b/dist/lib/container.js
-@@ -9,13 +9,15 @@ const NO_CONTAINER_INSTANCE_ERROR = 'there is no container instance that can be
+@@ -7,15 +7,21 @@ import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
+ // ====================
+ const NO_CONTAINER_INSTANCE_ERROR = 'there is no container instance that can be provided to this durable object';
  const RATE_LIMITED_ERROR = 'you are requesting too many containers per second';
- const RUNTIME_SIGNALLED_ERROR = 'runtime signalled the container to exit:';
+-const RUNTIME_SIGNALLED_ERROR = 'runtime signalled the container to exit:';
++const RUNTIME_SIGNALLED_ERROR = 'runtime signalled the container to exit';
++const RUNTIME_SIGNALLED_EXIT_CODE = /runtime signalled the container to exit.*:\s*(-?\d+)\s*$/i;
  const UNEXPECTED_EXIT_ERROR = 'container exited with unexpected exit code:';
 -const NOT_LISTENING_ERROR = 'the container is not listening';
 +const NOT_LISTENING_ERROR = 'container is not listening';
@@ -43,12 +50,182 @@ index b7567e230cf5d6168a3b6d5e1fbb1fc009eaf235..33d5bd400a54866e7a6a4dcbeb69e967
  // as according to DO docs at https://developers.cloudflare.com/durable-objects/api/alarms/
  // the maximum amount for alarm retries is 6.
  const MAX_ALARM_RETRIES = 3;
++// Buffer size for each read of a proxied response body. Smaller than upstream's 256 KiB on purpose: every
++// parked body holds one buffer, and each read gets a fresh one.
++const PROXY_BODY_READ_BYTES = 64 * 1024;
 +const MIN_ALARM_REARM_MS = 100; // Floor for alarm re-arm times
 +const MAX_ALARM_REARM_MS = 3 * 60 * 1000; // Default heartbeat
  const PING_TIMEOUT_MS = 5000;
  const DEFAULT_SLEEP_AFTER = '10m'; // Default sleep after inactivity time
  const INSTANCE_POLL_INTERVAL_MS = 300; // Default interval for polling container state
-@@ -1340,6 +1342,17 @@ export class Container extends DurableObject {
+@@ -64,11 +70,9 @@ function getExitCodeFromError(error) {
+         return null;
+     }
+     if (isRuntimeSignalledError(error)) {
+-        return +error.message
+-            .toLowerCase()
+-            .slice(error.message.toLowerCase().indexOf(RUNTIME_SIGNALLED_ERROR) +
+-            RUNTIME_SIGNALLED_ERROR.length +
+-            1);
++        // Two known forms: `... to exit: <code>` and `... to exit due to a new version rollout: <code>`.
++        const match = error.message.match(RUNTIME_SIGNALLED_EXIT_CODE);
++        return match ? Number(match[1]) : null;
+     }
+     if (isContainerExitNonZeroError(error)) {
+         return +error.message
+@@ -369,6 +373,12 @@ export class Container extends DurableObject {
+             }
+             if (this.container.running) {
+                 this.applyOutboundInterceptionPromise = this.applyOutboundInterception();
++                // Nothing awaits this promise, so observe a failure here to keep it from
++                // surfacing as an unhandled rejection. refreshOutboundInterception() re-applies
++                // and awaits its own copy, so callers on that path still see the error.
++                this.applyOutboundInterceptionPromise.catch(e => {
++                    console.error(`Error applying outbound interception for container ${this.ctx.id}:`, e);
++                });
+             }
+         });
+         this.container = ctx.container;
+@@ -782,6 +792,53 @@ export class Container extends DurableObject {
+             this.renewActivityTimeout();
+         }
+     }
++    /**
++     * Forward a container response body to the client, renewing the activity timeout as bytes
++     * move. The output side is an `IdentityTransformStream`, which the runtime pumps natively and
++     * which resolves a write only once the client has taken the bytes, so a body nobody reads
++     * parks here without renewing anything and the container can sleep.
++     */
++    proxyResponseBody(body, headers) {
++        const contentLength = Number(headers.get('Content-Length'));
++        const bufferSize = contentLength > 0 ? Math.min(contentLength, PROXY_BODY_READ_BYTES) : PROXY_BODY_READ_BYTES;
++        const { readable, writable } = new IdentityTransformStream();
++        void this.pumpResponseBody(body, writable, bufferSize);
++        return readable;
++    }
++    async pumpResponseBody(body, writable, bufferSize) {
++        const writer = writable.getWriter();
++        // A byte stream is read into a sized buffer, which keeps the number of trips through
++        // JavaScript low. Fall back to the default reader for a body that is not one, so a proxied
++        // response is never lost to a reader mismatch.
++        let byob = true;
++        let reader;
++        try {
++            reader = body.getReader({ mode: 'byob' });
++        }
++        catch {
++            byob = false;
++            reader = body.getReader();
++        }
++        try {
++            for (;;) {
++                // A fresh buffer per read: the previous chunk may still be queued for the client, so
++                // reusing its backing store would corrupt it.
++                const { done, value } = byob ? await reader.read(new Uint8Array(bufferSize)) : await reader.read();
++                if (done) {
++                    break;
++                }
++                this.renewActivityTimeout();
++                await writer.write(value);
++            }
++            await writer.close();
++        }
++        catch (e) {
++            // Either side failing tears down the other: a client cancel errors the writable and
++            // rejects the pending write, and an error from the container rejects the read.
++            // Cancelling the source stops the container producing into a body nobody receives.
++            await Promise.allSettled([writer.abort(e), reader.cancel(e)]);
++        }
++    }
+     // ==================
+     //     SCHEDULING
+     // ==================
+@@ -885,6 +942,27 @@ export class Container extends DurableObject {
+         // Create URL for the container request
+         const containerUrl = request.url.replace('https:', 'http:');
+         this.inflightRequests++;
++        // Whichever of these happens first releases the count and the rest are no-ops: the
++        // container answers, the proxied fetch throws, the WebSocket closes or errors, the
++        // client aborts. More than one can fire.
++        const { signal } = request;
++        let settled = false;
++        const settleInflight = () => {
++            if (!settled) {
++                settled = true;
++                signal.removeEventListener('abort', settleInflight);
++                this.decrementInflight();
++            }
++        };
++        // If the client disconnects and the proxied fetch never settles, this listener is the
++        // only thing that releases the count. The runtime fires abort on an incoming request's
++        // signal only with the `enable_request_signal` compatibility flag.
++        if (signal.aborted) {
++            settleInflight();
++        }
++        else {
++            signal.addEventListener('abort', settleInflight);
++        }
+         try {
+             // Renew the activity timeout whenever a request is proxied
+             this.renewActivityTimeout();
+@@ -893,15 +971,6 @@ export class Container extends DurableObject {
+                 // WebSocket response: proxy by accepting both sides and forwarding messages
+                 const containerWs = res.webSocket;
+                 const [client, server] = Object.values(new WebSocketPair());
+-                // Guard to ensure we only decrement inflight once per WebSocket,
+-                // since both close and error events can fire.
+-                let settled = false;
+-                const settleInflight = () => {
+-                    if (!settled) {
+-                        settled = true;
+-                        this.decrementInflight();
+-                    }
+-                };
+                 // Accept both WebSocket ends
+                 containerWs.accept();
+                 server.accept();
+@@ -952,18 +1021,22 @@ export class Container extends DurableObject {
+                 });
+                 return new Response(null, { status: res.status, webSocket: client, headers: res.headers });
+             }
+-            if (res.body !== null) {
+-                const { readable, writable } = new IdentityTransformStream();
+-                res.body?.pipeTo(writable).finally(() => {
+-                    this.decrementInflight();
+-                });
+-                return new Response(readable, res);
++            // A response is no longer in flight once the container has answered. Waiting for the
++            // body to finish would pin `inflightRequests` above zero whenever nobody reads it,
++            // because the stream stalls on backpressure and `sleepAfter` never fires. Bytes moving
++            // through the body renew the timeout instead. WebSockets keep the count until close,
++            // because the runtime guarantees a close or error event for them.
++            settleInflight();
++            // 204, 205 and 304 responses must not carry a body, and `new Response()` throws if
++            // given one, even an empty stream.
++            const hasNullBodyStatus = [204, 205, 304].includes(res.status);
++            if (res.body !== null && !hasNullBodyStatus) {
++                return new Response(this.proxyResponseBody(res.body, res.headers), res);
+             }
+-            this.decrementInflight();
+-            return res;
++            return hasNullBodyStatus ? new Response(null, res) : res;
+         }
+         catch (e) {
+-            this.decrementInflight();
++            settleInflight();
+             if (!(e instanceof Error)) {
+                 throw e;
+             }
+@@ -1296,7 +1369,7 @@ export class Container extends DurableObject {
+         // Fast path: container is already running and no start is in flight.
+         if (this.container.running) {
+             if (!this.monitor) {
+-                this.monitor = this.container.monitor();
++                this.monitor = this.monitorDuringStartup();
+             }
+             return 0;
+         }
+@@ -1340,6 +1413,17 @@ export class Container extends DurableObject {
                  startConfig.entrypoint = entrypoint;
              if (labels && Object.keys(labels).length > 0)
                  startConfig.labels = labels;
@@ -66,7 +243,37 @@ index b7567e230cf5d6168a3b6d5e1fbb1fc009eaf235..33d5bd400a54866e7a6a4dcbeb69e967
              this.renewActivityTimeout();
              const handleError = async () => {
                  const err = await this.monitor?.catch(err => err);
-@@ -1482,11 +1495,6 @@ export class Container extends DurableObject {
+@@ -1376,7 +1460,7 @@ export class Container extends DurableObject {
+             if (!this.container.running) {
+                 await this.refreshOutboundInterception();
+                 this.container.start(startConfig);
+-                this.monitor = this.container.monitor();
++                this.monitor = this.monitorDuringStartup();
+                 await this.state.setRunning();
+             }
+             else {
+@@ -1385,13 +1469,18 @@ export class Container extends DurableObject {
+             this.renewActivityTimeout();
+             // TODO: Make this the port I'm trying to get!
+             const port = this.container.getTcpPort(waitOptions.portToCheck);
++            const combinedSignal = addTimeoutSignal(waitOptions.signal, PING_TIMEOUT_MS);
+             try {
+-                const combinedSignal = addTimeoutSignal(waitOptions.signal, PING_TIMEOUT_MS);
+                 await port.fetch('http://containerstarthealthcheck', { signal: combinedSignal });
+                 return tries;
+             }
+             catch (error) {
+-                if (isNotListeningError(error) && this.container.running) {
++                const probeTimedOut = combinedSignal.aborted &&
++                    !waitOptions.signal?.aborted &&
++                    error instanceof Error &&
++                    error.name === 'AbortError';
++                // A slow app can still become ready. Waiting on the monitor here would block until exit.
++                if (this.container.running && (isNotListeningError(error) || probeTimedOut)) {
+                     return tries;
+                 }
+                 if (!this.container.running && isNotListeningError(error)) {
+@@ -1482,13 +1571,19 @@ export class Container extends DurableObject {
              }
              this.monitoredPromise = undefined;
              this.monitor = undefined;
@@ -77,8 +284,21 @@ index b7567e230cf5d6168a3b6d5e1fbb1fc009eaf235..33d5bd400a54866e7a6a4dcbeb69e967
 -            }
          });
      }
++    /**
++     * Start the container monitor and keep a rejection from surfacing as unhandled while a start is
++     * still probing a port or waiting to retry.
++     */
++    monitorDuringStartup() {
++        const monitor = this.container.monitor();
++        // The monitor can reject while start-up is probing a port or waiting to retry.
++        // Keep the original promise for handleError or setupMonitorCallbacks.
++        void monitor.catch(() => undefined);
++        return monitor;
++    }
      deleteSchedules(name) {
-@@ -1510,18 +1518,11 @@ export class Container extends DurableObject {
+         this.sql `DELETE FROM container_schedules WHERE callback = ${name}`;
+     }
+@@ -1510,18 +1605,11 @@ export class Container extends DurableObject {
              }
              return;
          }
@@ -98,7 +318,7 @@ index b7567e230cf5d6168a3b6d5e1fbb1fc009eaf235..33d5bd400a54866e7a6a4dcbeb69e967
          const now = Date.now() / 1000;
          // Process each due schedule
          for (const row of result) {
-@@ -1567,29 +1568,18 @@ export class Container extends DurableObject {
+@@ -1567,29 +1655,18 @@ export class Container extends DurableObject {
              await this.onActivityExpired();
              // renewActivityTimeout makes sure we don't spam calls here
              this.renewActivityTimeout();
@@ -135,7 +355,7 @@ index b7567e230cf5d6168a3b6d5e1fbb1fc009eaf235..33d5bd400a54866e7a6a4dcbeb69e967
      // synchronises container state with the container source of truth to process events
      async syncPendingStoppedEvents() {
          const state = await this.state.getState();
-@@ -1622,12 +1612,13 @@ export class Container extends DurableObject {
+@@ -1622,12 +1699,13 @@ export class Container extends DurableObject {
       * Schedule the next alarm based on upcoming tasks
       */
      async scheduleNextAlarm(ms = 1000) {

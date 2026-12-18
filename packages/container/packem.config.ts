@@ -8,8 +8,9 @@ export default defineConfig({
     // `@cloudflare/containers` is a devDependency, NOT a runtime dependency, so
     // packem inlines its source into our `dist/do` chunk instead of leaving an
     // `import … from "@cloudflare/containers"` edge. Two reasons:
-    //   1. We carry a `pnpm patch` backport of upstream alarm-spinloop +
-    //      not-listening fixes (cloudflare/containers#191, #230). A patch only
+    //   1. We carry a `pnpm patch` backport of upstream fixes (the list is in
+    //      docs/index.mdx, "What the bundled base class carries", and each fix has a
+    //      test named after its issue in __tests__/base-patch.test.ts). A patch only
     //      rewrites *our* node_modules — a published runtime dep would resolve to
     //      the pristine, still-buggy npm release on a consumer's machine. Bundling
     //      the patched source bakes the fixes into what we ship.

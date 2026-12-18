@@ -1290,3 +1290,88 @@ listed here.
 - **Local dev can't pull from the Cloudflare Registry.** `lunora dev` builds
   from a local Dockerfile; `FROM` a registry image inside it if you need one.
   (cloudflare/containers#155)
+- **Bytes between a Worker and a container can arrive reordered.** A few reports
+  describe a response (or a request) that reaches its destination with the right
+  length and one block of bytes moved earlier in the body. It was seen in both
+  directions, through `containerFetch`, `getTcpPort().fetch()` and
+  [outbound interception](#egress-firewall), at about 1% under bursts of
+  concurrent requests. It is open at Cloudflare and nothing in this package can
+  patch it. Where silent corruption would matter (JSON that still parses,
+  archives, package installs), send a SHA-256 of the body in a header, verify it
+  on the receiving side and retry on a mismatch. The backup restore above
+  verifies its downloads this way. (cloudflare/containers#270)
+- **A call into an evicted Durable Object restarts the idle timer.** When the
+  object has been evicted while its container still runs, any call that
+  re-creates it, such as a custom RPC that never touches the container, resets
+  `sleepAfter`, so the container stays up, and bills, for another full window.
+  Keep unrelated polling off the container's Durable Object.
+  (cloudflare/containers#264)
+- **`destroy()` during a retried start may leave an instance behind.** A report
+  describes a start that is being retried (for example after it was refused at
+  `max_instances`), a `destroy()`, and then a later retry that succeeds, bringing
+  up an instance with no `onStart` and no sleep alarm, so `sleepAfter` cannot stop
+  it. We have not reproduced it. Wait for a start to settle before you tear the
+  container down, and watch for containers that outlive their object.
+  (cloudflare/containers#277)
+- **Outbound interception has a few sharp edges.** A subclass that declares
+  `static outbound = handler` as a class field is not registered under ES2022
+  class-field semantics, which is the default for `target: "ES2022"` and later, and
+  every outbound request then fails closed; assign it after the class instead
+  (`MyContainer.outbound = handler`) (cloudflare/containers#247). The platform
+  allows 128 intercept entries per container, and one report counts four of them
+  per static host in intercept-all mode (cloudflare/containers#260). Once
+  interception has been applied, a rollback to Worker code that no longer exports
+  `ContainerProxy` cannot start the container, so keep that export while any
+  instance may still hold the persisted setting (cloudflare/containers#263).
+  Lunora's generated entry exports it for you.
+- **Image limits are stricter than the docs say.** A first image layer above
+  roughly 504 MiB uncompressed fails with a generic `ImagePullError` whatever the
+  instance disk size (cloudflare/containers#265), and large images (reported at
+  about 1.2 GiB expanded) can fail remote preparation with only `runtime image
+  build failed` (cloudflare/containers#272). Keep the base layer small and spread
+  large content across later layers.
+- **POSIX shared memory is missing for non-root images.** `/dev/shm` is reported
+  to be mounted and then shadowed by a later mount on `/dev`, so `sem_open()` and
+  Python's `multiprocessing` fail with `FileNotFoundError` when the image runs as
+  a non-root user. Run as root, or avoid shared memory.
+  (cloudflare/containers#252)
+- **A completed rollout may not replace a single Durable Object-addressed
+  instance.** One report has the old image served for over an hour after the
+  rollout was reported complete. If a deploy must take effect now, `destroy()`
+  the instance. (cloudflare/containers#233)
+
+### What the bundled base class carries
+
+`@lunora/container/do` inlines `@cloudflare/containers` with a patch, so these
+upstream fixes reach your Worker before they are released upstream. Each item
+names the upstream issue it fixes:
+
+- A proxied response releases its in-flight count as soon as the container has
+  answered, and the response body renews `sleepAfter` as bytes move. A client
+  that disconnects, or a body nobody reads, no longer keeps the container awake
+  indefinitely. A cancelled body no longer raises an unhandled rejection. A
+  client that aborts while the container is still working is only noticed when
+  the Worker has the `enable_request_signal` compatibility flag, which Lunora does
+  not set for you: add `"enable_request_signal"` to `compatibility_flags` in
+  `wrangler.jsonc` if your containers serve slow requests.
+  (cloudflare/containers#241, cloudflare/containers#242, cloudflare/containers#258)
+- Because a response no longer holds the container awake once the container has
+  answered, a body that goes quiet for longer than `sleepAfter` (a build log or an
+  event stream with nothing to say, or a client that stops reading) can have the
+  container stopped under it. Send data more often than `sleepAfter`, or raise it.
+- A `204`, `205` or `304` answer from the container is proxied instead of
+  throwing. (cloudflare/containers#268)
+- `onStop` fires when a deploy rollout replaces the container, with exit code 0,
+  which reads as a routine stop. (cloudflare/containers#253)
+- A start whose first health probe times out goes on to the port checks instead of
+  waiting for the container to exit. (cloudflare/containers#273)
+- A monitor rejection while a start is retrying, and a failed interception when a
+  running container is re-attached, are observed instead of surfacing as unhandled
+  rejections. (cloudflare/containers#262, cloudflare/containers#259)
+- The alarm no longer spins at sub-second cadence under concurrent callers.
+  (cloudflare/containers#191)
+- A container that is running but not yet listening is recognised across the
+  runtime's two wordings of that error. (cloudflare/containers#230)
+- Not from upstream: a start under the `durable_object` scheduling policy can pick
+  its image, instance size or snapshot, which the base class does not forward on
+  its own. See [Per-instance images and snapshots](#per-instance-images-and-snapshots).
