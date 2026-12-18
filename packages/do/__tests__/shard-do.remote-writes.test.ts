@@ -453,6 +453,8 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
     let onCommit: (() => void) | undefined;
     /** While set, the deployed shard cannot be reached for a pull. */
     let pullsFail: boolean;
+    /** While set, the deployed shard refuses every set that carries writes, as one on another protocol version would. */
+    let refuseOps: boolean;
 
     /**
      * The workerd input gate as `runSerialized` sees it: a call from inside the gated callback runs in place, any
@@ -549,6 +551,10 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         const { frame } = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { frame: { set?: Record<string, unknown>; type: string } };
         let request: Request;
 
+        if (frame.type === "remote_write" && refuseOps && Array.isArray(frame.set?.["writes"]) && frame.set["writes"].length > 0) {
+            return Response.json({ error: { code: "BAD_REQUEST", message: 'remote write: unknown op "update"' } }, { status: 400 });
+        }
+
         if (frame.type === "remote_write") {
             commits += 1;
             onCommit?.();
@@ -606,6 +612,7 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         pullHeld = undefined;
         onCommit = undefined;
         pullsFail = false;
+        refuseOps = false;
         proxy.mockClear();
         vi.stubGlobal("fetch", proxy);
         deployed = new DeployedShard(state(deployedDatabase, "tenant-7"), { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
@@ -833,6 +840,27 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
 
         await expect(retried.json()).resolves.toStrictEqual({ result: "n1" });
         expect(shard.retries).toBe(1);
+    });
+
+    it("answers a retry the deployed shard refuses as unreadable with the result the first run committed", async () => {
+        expect.assertions(3);
+
+        const shard = mirror();
+        const send = async (): Promise<Response> => shard.fetch(new Request(rpc("messages:send"), { headers: { "x-lunora-mutation-id": "m-1" } }));
+
+        loseNextCommitReply = true;
+
+        const first = await send();
+
+        expect(first.ok).toBe(false);
+
+        // The deployed shard changed versions before the retry, and refuses the re-run's ops before its key.
+        refuseOps = true;
+
+        const retried = await send();
+
+        await expect(retried.json()).resolves.toStrictEqual({ result: "n1" });
+        expect(deployed.replayed).toHaveLength(1);
     });
 
     it("answers a retry whose re-run writes nothing with the result the first run committed", async () => {
@@ -1493,6 +1521,32 @@ describe("shardDO __lunora_admin__:commitRemoteWrites (deployed side)", () => {
         expect(error).toHaveBeenCalledWith(expect.stringContaining("remoteDevWriteReplayed audit write failed"), expect.any(Error));
 
         error.mockRestore();
+    });
+
+    it("answers a keyed set whose ops it cannot read with the result the key already committed", async () => {
+        expect.assertions(3);
+
+        const keyed = { ...set, replay: { mutationId: "m-1", namespace: "user-1", result: "n1" } };
+
+        await shard.fetch(rpc(ADMIN_FUNCTIONS.commitRemoteWrites, keyed, asRoot));
+
+        // A mirror on another protocol version retries the same key with an op this shard does not know.
+        const retried = await shard.fetch(
+            rpc(ADMIN_FUNCTIONS.commitRemoteWrites, { ...keyed, writes: [{ id: "n1", op: "patch", table: "messages", value: { text: "hi" } }] }, asRoot),
+        );
+
+        expect(retried.status).toBe(200);
+        await expect(retried.json()).resolves.toMatchObject({ result: { replayed: true, result: "n1" } });
+
+        const unknownKey = await shard.fetch(
+            rpc(
+                ADMIN_FUNCTIONS.commitRemoteWrites,
+                { ...keyed, replay: { mutationId: "m-2", namespace: "user-1", result: "n2" }, writes: [{ id: "n1", op: "patch", table: "messages" }] },
+                asRoot,
+            ),
+        );
+
+        expect(unknownKey.status).toBe(400);
     });
 
     it("sweeps replay keys past the retention window when it stores one", async () => {
