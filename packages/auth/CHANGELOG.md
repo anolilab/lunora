@@ -1,3 +1,7 @@
+## @lunora/auth [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.294...@lunora/auth@1.0.0-alpha.295) (2026-12-18)
+
+- fix(auth): stop in-flight provisioning, audit and sweep promises hanging a cancelled request's isolate (#1958)
+
 ## @lunora/auth [1.0.0-alpha.294](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.293...@lunora/auth@1.0.0-alpha.294) (2026-12-18)
 
 - fix(auth): stop sharing in-flight migration promises across requests (#1948)

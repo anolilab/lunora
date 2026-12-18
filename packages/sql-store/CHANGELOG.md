@@ -1,3 +1,7 @@
+## @lunora/sql-store [1.0.0-alpha.259](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.258...@lunora/sql-store@1.0.0-alpha.259) (2026-12-18)
+
+- fix(auth): stop in-flight provisioning, audit and sweep promises hanging a cancelled request's isolate (#1958)
+
 ## @lunora/sql-store [1.0.0-alpha.258](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.257...@lunora/sql-store@1.0.0-alpha.258) (2026-12-18)
 
 - fix(shard-engine)!: replay soft-delete stamps as the mirror stored them (#1941)
