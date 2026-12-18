@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +30,20 @@ vi.mock(import("../../src/studio-host/assets"), async (importOriginal) => {
     };
 });
 
+/** Set to hold the skill probe of the next render until the test releases it. */
+const probe = vi.hoisted(() => {
+    return { gate: undefined as Promise<boolean> | undefined };
+});
+
+vi.mock(import("../../src/agent-rules"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return {
+        ...actual,
+        probeAgentRulesInstalled: async (root: string) => probe.gate ?? actual.probeAgentRulesInstalled(root),
+    };
+});
+
 /* eslint-disable sonarjs/no-hardcoded-ip -- loopback/LAN fixtures for the bind and transport checks; no real connection is made */
 
 const roots: string[] = [];
@@ -47,25 +61,34 @@ const request = (url: string, remoteAddress = "127.0.0.1", extra: { headers?: Re
 
 interface CapturedResponse {
     body: () => string;
+    /** Settles once the response is ended: the document is sent after its render resolves. */
+    ended: Promise<void>;
     response: ServerResponse;
     status: () => number;
 }
 
 const capture = (): CapturedResponse => {
     let body = "";
+    let markEnded = (): void => undefined;
+    const ended = new Promise<void>((resolve) => {
+        markEnded = resolve;
+    });
     const response = {
         end: (chunk?: Buffer | string) => {
             body = chunk === undefined ? "" : String(chunk);
+            markEnded();
         },
         setHeader: () => response,
         statusCode: 0,
     };
 
-    return { body: () => body, response: response as unknown as ServerResponse, status: () => response.statusCode };
+    return { body: () => body, ended, response: response as unknown as ServerResponse, status: () => response.statusCode };
 };
 
 describe(createStudioMiddleware, () => {
     afterEach(() => {
+        vi.unstubAllEnvs();
+
         for (const root of roots.splice(0)) {
             rmSync(root, { force: true, recursive: true });
         }
@@ -86,7 +109,7 @@ describe(createStudioMiddleware, () => {
         expect(STUDIO_PATH).toBe("/__lunora");
     });
 
-    it("answers a deep link under the mount with the studio document", () => {
+    it("answers a deep link under the mount with the studio document", async () => {
         expect.assertions(3);
 
         const middleware = createStudioMiddleware({ isNonLoopbackBind: false, projectRoot: projectRoot() });
@@ -94,13 +117,14 @@ describe(createStudioMiddleware, () => {
         const captured = capture();
 
         middleware(request("/__lunora/data?table=messages"), captured.response, next);
+        await captured.ended;
 
         expect(next).not.toHaveBeenCalled();
         expect(captured.status()).toBe(200);
         expect(captured.body()).toContain("/__lunora/studio.js");
     });
 
-    it("re-renders the document with the new admin token after `.dev.vars` changes", () => {
+    it("re-renders the document with the new admin token after `.dev.vars` changes", async () => {
         expect.assertions(2);
 
         const root = projectRoot();
@@ -112,6 +136,7 @@ describe(createStudioMiddleware, () => {
         const first = capture();
 
         middleware(request("/__lunora"), first.response, vi.fn<() => void>());
+        await first.ended;
 
         // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
         writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=tokenB\n");
@@ -119,12 +144,104 @@ describe(createStudioMiddleware, () => {
         const second = capture();
 
         middleware(request("/__lunora"), second.response, vi.fn<() => void>());
+        await second.ended;
 
         expect(first.body()).toContain("tokenA");
         expect(second.body()).toContain("tokenB");
     });
 
-    it("matches the mount under a non-root base, as the dev server announces it", () => {
+    it("reads the admin token from devVariablesDirectory and re-renders when that file changes", async () => {
+        expect.assertions(3);
+
+        const root = projectRoot();
+        const worker = join(root, "worker");
+
+        mkdirSync(worker);
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=rootToken\n");
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(worker, ".dev.vars"), "LUNORA_ADMIN_TOKEN=workerA\n");
+
+        const middleware = createStudioMiddleware({ devVariablesDirectory: worker, isNonLoopbackBind: false, projectRoot: root });
+        const first = capture();
+
+        middleware(request("/__lunora"), first.response, vi.fn<() => void>());
+        await first.ended;
+
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(worker, ".dev.vars"), "LUNORA_ADMIN_TOKEN=workerBB\n");
+
+        const second = capture();
+
+        middleware(request("/__lunora"), second.response, vi.fn<() => void>());
+        await second.ended;
+
+        expect(first.body()).toContain("workerA");
+        expect(first.body()).not.toContain("rootToken");
+        expect(second.body()).toContain("workerBB");
+    });
+
+    it("reads the admin token from the .dev.vars.<env> CLOUDFLARE_ENV selects, and re-renders when that file changes", async () => {
+        expect.assertions(3);
+
+        vi.stubEnv("CLOUDFLARE_ENV", "staging");
+        vi.stubEnv("LUNORA_ADMIN_TOKEN", "");
+
+        const root = projectRoot();
+
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=baseToken\n");
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(root, ".dev.vars.staging"), "LUNORA_ADMIN_TOKEN=stagingA\n");
+
+        const middleware = createStudioMiddleware({ isNonLoopbackBind: false, projectRoot: root });
+        const first = capture();
+
+        middleware(request("/__lunora"), first.response, vi.fn<() => void>());
+        await first.ended;
+
+        // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+        writeFileSync(join(root, ".dev.vars.staging"), "LUNORA_ADMIN_TOKEN=stagingBB\n");
+
+        const second = capture();
+
+        middleware(request("/__lunora"), second.response, vi.fn<() => void>());
+        await second.ended;
+
+        expect(first.body()).toContain("stagingA");
+        expect(first.body()).not.toContain("baseToken");
+        expect(second.body()).toContain("stagingBB");
+    });
+
+    it("embeds the token current when the skill probe finishes, not when the render started", async () => {
+        expect.assertions(1);
+
+        const root = projectRoot();
+        const middleware = createStudioMiddleware({ isNonLoopbackBind: false, projectRoot: root });
+        const held = Promise.withResolvers<boolean>();
+
+        probe.gate = held.promise;
+
+        try {
+            // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=tokenA\n");
+
+            const captured = capture();
+
+            middleware(request("/__lunora"), captured.response, vi.fn<() => void>());
+
+            // eslint-disable-next-line no-secrets/no-secrets -- a throwaway .dev.vars fixture in a temp directory, not a credential
+            writeFileSync(join(root, ".dev.vars"), "LUNORA_ADMIN_TOKEN=tokenB\n");
+            held.resolve(false);
+            await captured.ended;
+
+            expect(captured.body()).toContain("tokenB");
+        } finally {
+            probe.gate = undefined;
+        }
+    });
+
+    it("matches the mount under a non-root base, as the dev server announces it", async () => {
         expect.assertions(2);
 
         const middleware = createStudioMiddleware({ base: "/app/", isNonLoopbackBind: false, projectRoot: projectRoot() });
@@ -132,6 +249,7 @@ describe(createStudioMiddleware, () => {
         const captured = capture();
 
         middleware(request("/app/__lunora"), captured.response, next);
+        await captured.ended;
 
         expect(next).not.toHaveBeenCalled();
         expect(captured.status()).toBe(200);

@@ -49,7 +49,24 @@ const jsonOf = async (pending: Promise<Response>): Promise<unknown> => {
 const revoke = async (target: AdminRevocationDO, name: string, createdAt: number): Promise<number> =>
     statusOf(send(target, "/revoke", { bearer: ROOT, body: JSON.stringify({ createdAt, name }), method: "POST" }));
 
+const expire = async (target: AdminRevocationDO, expiresAt: unknown): Promise<Response> =>
+    send(target, "/expire", { bearer: ROOT, body: JSON.stringify({ createdAt: 5, expiresAt, name: "ci" }), method: "POST" });
+
 describe(AdminRevocationDO, () => {
+    it("records when one issuance ends, and only ever moves it closer", async () => {
+        expect.assertions(6);
+
+        const target = new AdminRevocationDO(createStore().state, { LUNORA_ADMIN_TOKEN: ROOT });
+
+        await expect(jsonOf(expire(target, 900))).resolves.toStrictEqual({ expiresAt: 900 });
+        await expect(jsonOf(expire(target, 2000))).resolves.toStrictEqual({ expiresAt: 900 });
+        await expect(jsonOf(expire(target, 400))).resolves.toStrictEqual({ expiresAt: 400 });
+        await expect(jsonOf(send(target, "/revoked?name=ci&createdAt=5", { bearer: ROOT }))).resolves.toStrictEqual({ expiresAt: 400, revoked: false });
+        await expect(jsonOf(send(target, "/revoked?name=ci&createdAt=6", { bearer: ROOT }))).resolves.toStrictEqual({ revoked: false });
+        // An ending is not a revocation, so it does not move what a re-created token must be issued past.
+        await expect(jsonOf(send(target, "/latest?name=ci", { bearer: ROOT }))).resolves.toStrictEqual({ latest: null });
+    });
+
     it("answers whether one exact issuance is revoked, by direct lookup", async () => {
         expect.assertions(4);
 
@@ -108,7 +125,7 @@ describe(AdminRevocationDO, () => {
     });
 
     it("refuses a malformed revocation or lookup", async () => {
-        expect.assertions(4);
+        expect.assertions(6);
 
         const target = new AdminRevocationDO(createStore().state, { LUNORA_ADMIN_TOKEN: ROOT });
 
@@ -116,6 +133,8 @@ describe(AdminRevocationDO, () => {
             400,
         );
         await expect(statusOf(send(target, "/revoke", { bearer: ROOT, body: "not json", method: "POST" }))).resolves.toBe(400);
+        await expect(statusOf(send(target, "/revoke", { bearer: ROOT, body: "null", method: "POST" }))).resolves.toBe(400);
+        await expect(statusOf(expire(target, "900"))).resolves.toBe(400);
         await expect(statusOf(send(target, "/revoked?name=ci", { bearer: ROOT }))).resolves.toBe(400);
         await expect(statusOf(send(target, "/latest", { bearer: ROOT }))).resolves.toBe(400);
     });

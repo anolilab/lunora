@@ -56,6 +56,15 @@ const importStandardWebhookKey = async (secret: string): Promise<CryptoKey> =>
         BASE64_KEY_CACHE_MAX,
     );
 
+/** `base64(HMAC_SHA256(key, "{id}.{timestamp}.{payload}"))`, the digest both signing and verifying compare. */
+const standardWebhookDigest = async (
+    input: Pick<VerifyStandardWebhookInput, "keyEncoding" | "payload" | "secret" | "webhookId" | "webhookTimestamp">,
+): Promise<string> => {
+    const key = input.keyEncoding === "utf8" ? await importHmacKey(input.secret) : await importStandardWebhookKey(input.secret);
+
+    return hmacSha256Base64(key, `${input.webhookId}.${input.webhookTimestamp}.${input.payload}`);
+};
+
 /**
  * Fail closed on an empty/missing webhook secret. A zero-length HMAC key is attacker-known, so a
  * deployment whose secret is bound-but-empty (an unset `.dev.vars` line, a wrangler var set to `""`,
@@ -122,6 +131,18 @@ export interface VerifyStandardWebhookInput {
 }
 
 /**
+ * The `webhook-signature` header value (`v1,<base64>`) for a Standard Webhooks delivery: the signing
+ * counterpart of {@link verifyStandardWebhook}, used by simulators and tests. Fails closed on an empty secret.
+ */
+export const signStandardWebhook = async (
+    input: Pick<VerifyStandardWebhookInput, "keyEncoding" | "payload" | "secret" | "webhookId" | "webhookTimestamp">,
+): Promise<string> => {
+    assertWebhookSecret(input.secret);
+
+    return `v1,${await standardWebhookDigest(input)}`;
+};
+
+/**
  * Verify a Standard Webhooks signature (the scheme Polar and svix use):
  * `base64(HMAC_SHA256(key, "{id}.{timestamp}.{payload}"))` compared against the header's `v1`
  * entries, with a replay-window check. Throws a {@link LunoraPaymentError} on any failure.
@@ -141,9 +162,7 @@ export const verifyStandardWebhook = async (input: VerifyStandardWebhookInput): 
         throw new LunoraPaymentError("WEBHOOK_TIMESTAMP_INVALID", "signature timestamp outside tolerance");
     }
 
-    const key = input.keyEncoding === "utf8" ? await importHmacKey(input.secret) : await importStandardWebhookKey(input.secret);
-
-    const expected = await hmacSha256Base64(key, `${input.webhookId}.${input.webhookTimestamp}.${input.payload}`);
+    const expected = await standardWebhookDigest(input);
     const provided = input.webhookSignature
         .split(" ")
         .map((entry) => {

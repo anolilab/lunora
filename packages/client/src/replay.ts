@@ -23,9 +23,8 @@ import { retryAfterHeaderMs, slotError, undecodableResultError, withResponseHead
  *
  * `SHARD_UNAVAILABLE` / `SHARD_ERROR` mean the worker couldn't reach the shard,
  * or its response was unusable/partial — for a single-shard outbox flush these
- * fail every entry uniformly. `RATE_LIMITED` / `TOO_MANY_REQUESTS` mean a limiter
- * refused to look at the write at all (both are 429 in the catalog; the runtime's
- * REST limiter mints the first). `DELIVERY_FENCED` means the response lost its
+ * fail every entry uniformly. `TOO_MANY_REQUESTS` means a limiter refused to
+ * look at the write at all. `DELIVERY_FENCED` means the response lost its
  * authority after the operation may have committed. Retry under the original
  * idempotency key: the server can return its cached result or refuse the caller's
  * now-stale authorization. A receipt from a different authority epoch returns
@@ -39,7 +38,7 @@ import { retryAfterHeaderMs, slotError, undecodableResultError, withResponseHead
  * Every other coded error is a server verdict (terminal) — replaying it would
  * re-trigger the same failure (a poison-message loop).
  */
-const TRANSIENT_REPLAY_ERROR_CODES = new Set(["DELIVERY_FENCED", "RATE_LIMITED", "SHARD_ERROR", "SHARD_UNAVAILABLE", "TOO_MANY_REQUESTS"]);
+const TRANSIENT_REPLAY_ERROR_CODES = new Set(["DELIVERY_FENCED", "SHARD_ERROR", "SHARD_UNAVAILABLE", "TOO_MANY_REQUESTS"]);
 
 /**
  * Whether a single-call replay failure leaves the durable write eligible for

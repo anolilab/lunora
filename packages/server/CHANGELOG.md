@@ -1,3 +1,49 @@
+## @lunora/server [1.0.0-alpha.303](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.302...@lunora/server@1.0.0-alpha.303) (2026-12-17)
+
+- feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)
+
+## @lunora/server [1.0.0-alpha.302](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.301...@lunora/server@1.0.0-alpha.302) (2026-12-17)
+
+- fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)
+
+## @lunora/server [1.0.0-alpha.301](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.300...@lunora/server@1.0.0-alpha.301) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
+## @lunora/server [1.0.0-alpha.300](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.299...@lunora/server@1.0.0-alpha.300) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+- feat: explain an RLS decision from Studio, MCP and the CLI (#1895)
+- feat(server): let lock work extend its lease (#1892)
+
+## @lunora/server [1.0.0-alpha.299](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.298...@lunora/server@1.0.0-alpha.299) (2026-12-10)
+
+- feat!: add migrate and report-bug skills, default error docsUrl (#1869)
+
+## @lunora/server [1.0.0-alpha.298](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.297...@lunora/server@1.0.0-alpha.298) (2026-12-10)
+
+- feat(server)!: explain an rls decision with explainAccess (#1867)
+
+## @lunora/server [1.0.0-alpha.297](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.296...@lunora/server@1.0.0-alpha.297) (2026-12-09)
+
+- feat(server)!: add defineLock for non-blocking action locks (#1868)
+
+## @lunora/server [1.0.0-alpha.296](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.295...@lunora/server@1.0.0-alpha.296) (2026-12-06)
+
+- fix(server): judge write policies on the row the store writes (#1865)
+
+## @lunora/server [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.294...@lunora/server@1.0.0-alpha.295) (2026-12-06)
+
+- fix(values)!: type a write by what a v.from schema accepts (#1862)
+
+## @lunora/server [1.0.0-alpha.294](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.293...@lunora/server@1.0.0-alpha.294) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
+## @lunora/server [1.0.0-alpha.293](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.292...@lunora/server@1.0.0-alpha.293) (2026-12-04)
+
+- fix(server): name the cause when a route lands on a served router (#1822)
+
 ## @lunora/server [1.0.0-alpha.292](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.291...@lunora/server@1.0.0-alpha.292) (2026-12-01)
 
 - perf(server): batch checked bulk deletes and patches under RLS (#1809)

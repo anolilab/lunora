@@ -36,7 +36,7 @@
 
 [Model Context Protocol](https://modelcontextprotocol.io) servers for Lunora, in two flavours:
 
-- **Deployment** (the main entry) — exposes a deployed Lunora app to AI agents: introspection tools (`lunora_list_functions`, `lunora_list_tables`, `lunora_get_function_schema`) and invocation tools (`lunora_run_query`, `lunora_run_mutation`, `lunora_run_action`), each backed by `@lunora/client` over HTTP RPC. Needs an admin token.
+- **Deployment** (the main entry) — exposes a deployed Lunora app to AI agents: introspection tools (`lunora_list_functions`, `lunora_list_tables`, `lunora_get_function_schema`, `lunora_explain_access`) and invocation tools (`lunora_run_query`, `lunora_run_mutation`, `lunora_run_action`), each backed by `@lunora/client` over HTTP RPC. Needs an admin token.
 - **Documentation** ([`@lunora/mcp/docs`](#documentation-server)) — exposes the framework's _docs_ so an agent writing Lunora code can look up the real API instead of guessing. Credential-free, and safe to host publicly; Lunora runs it at `https://lunora.sh/mcp`.
 
 Most users never install this package directly — `lunora mcp install` wires both servers into their editor. See [`@lunora/cli`](https://www.npmjs.com/package/@lunora/cli).
@@ -45,22 +45,25 @@ Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-sa
 
 ## Tools
 
-| Tool                          | Description                                                                                                                                                   |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lunora_list_functions`       | List the deployment's public functions (queries, mutations, actions) with their kinds.                                                                        |
-| `lunora_list_tables`          | List the deployment's `.global()` tables with their row counts.                                                                                               |
-| `lunora_get_function_schema`  | Return a function's argument descriptors and kind by path, so a caller can construct a valid arguments object.                                                |
-| `lunora_run_query`            | Run a query and return its result. Read-only.                                                                                                                 |
-| `lunora_run_mutation`         | Run a mutation. Writes data. Two-step: propose, then confirm with the returned `actionDigest`.                                                                |
-| `lunora_run_action`           | Run an action. May call external services. Two-step: propose, then confirm with the returned `actionDigest`.                                                  |
-| `lunora_get_logs`             | Read the deployment's recent log entries (newest first). Requires an admin token.                                                                             |
-| `lunora_get_issues`           | List errors grouped into Issues by fingerprint, with counts and triage status. Requires an admin token.                                                       |
-| `lunora_get_advisories`       | List the deployment's schema/query advisories. Requires an admin token.                                                                                       |
-| `lunora_get_query_insights`   | Per-statement execution counts and latency over a recent window. Requires an admin token.                                                                     |
-| `lunora_get_migration_status` | Which migrations are applied and which are pending. Requires an admin token.                                                                                  |
-| `lunora_get_schedule_outbox`  | Deferred `ctx.scheduler` jobs the scheduler has not accepted yet, retrying or parked. Requires an admin token.                                                |
-| `agent_<name>`                | Start a durable [`@lunora/agent`](https://www.npmjs.com/package/@lunora/agent) run and await its answer. One tool per exposed agent. Requires agents enabled. |
-| `lunora_agent_status`         | Poll a running agent by `threadKey` and return its answer once finished. Requires agents enabled.                                                             |
+| Tool                          | Description                                                                                                                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lunora_list_functions`       | List the deployment's public functions (queries, mutations, actions) with their kinds.                                                                                          |
+| `lunora_list_tables`          | List the deployment's `.global()` tables with their row counts.                                                                                                                 |
+| `lunora_get_function_schema`  | Return a function's argument descriptors and kind by path, so a caller can construct a valid arguments object.                                                                  |
+| `lunora_explain_access`       | Explain whether RLS lets a caller read or write a table through a procedure, and which policies matched. Runs the policies and mask() bypass predicates only; reads no rows.    |
+| `lunora_run_query`            | Run a query and return its result. Read-only.                                                                                                                                   |
+| `lunora_explain_error`        | Explain a Lunora error code or message from the static error catalog. Needs no deployment.                                                                                      |
+| `lunora_run_mutation`         | Run a mutation. Writes data. Two-step: propose, then confirm with the returned `actionDigest`.                                                                                  |
+| `lunora_run_action`           | Run an action. May call external services. Two-step: propose, then confirm with the returned `actionDigest`.                                                                    |
+| `lunora_get_logs`             | Read the deployment's recent log entries (newest first). Requires an admin token.                                                                                               |
+| `lunora_get_issues`           | List errors grouped into Issues by fingerprint, with counts and triage status. Requires an admin token.                                                                         |
+| `lunora_get_advisories`       | List the deployment's schema/query advisories. Requires an admin token.                                                                                                         |
+| `lunora_get_query_insights`   | Per-statement execution counts and latency over a recent window. Requires an admin token.                                                                                       |
+| `lunora_get_migration_status` | Which migrations are applied and which are pending. Requires an admin token.                                                                                                    |
+| `lunora_get_schedule_outbox`  | Deferred `ctx.scheduler` jobs the scheduler has not accepted yet, retrying or parked. Requires an admin token.                                                                  |
+| `lunora_find_related`         | Follow foreign keys out of one row and return the connected rows. Reads through the admin writer, so RLS and column masks do not apply. Requires `LUNORA_MCP_ALLOW_DATA_READS`. |
+| `agent_<name>`                | Start a durable [`@lunora/agent`](https://www.npmjs.com/package/@lunora/agent) run and await its answer. One tool per exposed agent. Requires agents enabled.                   |
+| `lunora_agent_status`         | Poll a running agent by `threadKey` and return its answer once finished. Requires agents enabled.                                                                               |
 
 ### Recommended agent flow
 
@@ -145,14 +148,14 @@ Two more scope limits, stated rather than implied:
 
 ### Observability tools (privileged)
 
-The five `lunora_get_*` observability tools are read-only, but they surface the
+The six `lunora_get_*` observability tools are read-only, but they surface the
 deployment's **operational data** — log lines, request metadata, and grouped
 error messages, all of which may contain user data, and all of which land in the
 model's context (and therefore at its provider). They are therefore **off by
 default**: set `LUNORA_MCP_ALLOW_OBSERVABILITY=1` (or pass
 `allowObservability: true`) to expose them. Without it they are omitted from
 `ListTools` entirely and refused at dispatch, the same omit-don't-refuse rule the
-write tools use. They are independent of `--allow-writes`, which is about
+write tools use. They are independent of `LUNORA_MCP_ALLOW_WRITES` (`lunora mcp serve --allow-writes`), which is about
 changing data, not reading operational data — and independent of the admin
 bearer, which every tool already needs, so holding it is not the opt-in.
 
@@ -163,6 +166,17 @@ clamped server-side; migration status takes only `shardKey` and returns every
 migration, because truncating that list would hide the pending one. Each also
 takes an optional `shardKey` — on a `.shardBy()`-partitioned deployment these
 reads are **per-shard**, not deployment-wide.
+
+### Raw row reads (privileged)
+
+`lunora_find_related` is off by default and gated separately by
+`LUNORA_MCP_ALLOW_DATA_READS=1` (or `allowDataReads: true`). It reads through the
+deployment's admin writer, so RLS policies and column masks do **not** apply to the
+rows it returns. It walks everything reachable within `depth` hops (maximum 4) of the
+start row and returns it a page at a time (`limit`, default 50, maximum 200); pass the
+returned `continueCursor` back as `cursor` until `isDone` is `true` to get the rest. Log lines and table rows are different data classes, so enabling
+observability does not enable it. It takes `table` and `id`, and optionally `depth`,
+`direction`, `edges`, `limit`, `cursor` and `shardKey`.
 
 `lunora_get_function_schema` returns a JSON object with three fields:
 
@@ -209,7 +223,7 @@ Or build a transport-agnostic server programmatically:
 ```ts
 import { createLunoraMcpServer } from "@lunora/mcp";
 
-const server = createLunoraMcpServer({ url: "https://app.example.workers.dev", token: "..." });
+const server = await createLunoraMcpServer({ url: "https://app.example.workers.dev", token: "..." });
 await server.connect(myTransport);
 ```
 

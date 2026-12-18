@@ -22,13 +22,13 @@ export { ContainerProxy } from "@lunora/container/do";
 /** Container DO for the `buildBox` definition (binding `CONTAINER_BUILD_BOX`). */
 export class BuildBoxContainer extends LunoraContainer {
     public constructor(ctx: ConstructorParameters<typeof LunoraContainer>[0], env: Record<string, unknown>) {
-        super(ctx, env, buildBox, "buildBox");
+        super(ctx, env, buildBox, "buildBox", false);
     }
 }
 
 /** Container DO for the `provisionBox` definition (binding `CONTAINER_PROVISION_BOX`). */
 export class ProvisionBoxContainer extends LunoraContainer {
     public constructor(ctx: ConstructorParameters<typeof LunoraContainer>[0], env: Record<string, unknown>) {
-        super(ctx, env, provisionBox, "provisionBox");
+        super(ctx, env, provisionBox, "provisionBox", false);
     }
 }

@@ -203,7 +203,7 @@ export interface AiRunOptions {
     /**
      * Fail at once instead of waiting in the Workers AI capacity queue when no
      * capacity is free. The rejection surfaces as a `LunoraError` with code
-     * `RATE_LIMITED` (Workers AI error `3040`, HTTP 429).
+     * `TOO_MANY_REQUESTS` (Workers AI error `3040`, HTTP 429).
      */
     rejectIfBusy?: boolean;
 }

@@ -1,5 +1,5 @@
 import { createFcmProvider } from "@visulima/notification/providers/fcm";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { fcmFromEnv, webPushFromEnv } from "../src/config";
 
@@ -30,12 +30,34 @@ describe("webPushFromEnv", () => {
 });
 
 describe("fcmFromEnv", () => {
-    it("resolves a config from projectId + access token", () => {
+    it("resolves a config from projectId + access token in development", () => {
         expect.hasAssertions();
 
-        const config = fcmFromEnv({ FCM_ACCESS_TOKEN: "tok", FCM_PROJECT_ID: "proj" });
+        const config = fcmFromEnv({ FCM_ACCESS_TOKEN: "tok", FCM_PROJECT_ID: "proj", WORKER_ENV: "development" });
 
         expect(config).toStrictEqual({ accessToken: "tok", projectId: "proj" });
+    });
+
+    it("ignores a static access token outside development, warning once", async () => {
+        expect.assertions(4);
+
+        // The warning is once per isolate, so a fresh module keeps an earlier test from having used it up.
+        vi.resetModules();
+
+        const { fcmFromEnv: freshFcmFromEnv } = await import("../src/config");
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        try {
+            expect(freshFcmFromEnv({ FCM_ACCESS_TOKEN: "tok", FCM_PROJECT_ID: "proj", WORKER_ENV: "production" })).toStrictEqual({
+                accessToken: undefined,
+                projectId: "proj",
+            });
+            expect(freshFcmFromEnv({ FCM_ACCESS_TOKEN: "tok", FCM_PROJECT_ID: "proj" })?.accessToken).toBeUndefined();
+            expect(warn).toHaveBeenCalledTimes(1);
+            expect(String(warn.mock.calls[0]?.[0])).toContain("FCM_SERVICE_ACCOUNT");
+        } finally {
+            warn.mockRestore();
+        }
     });
 
     it("returns undefined without a project id", () => {

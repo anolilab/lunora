@@ -10,7 +10,7 @@ import { warnUnwiredComponents } from "../../../src/discover/functions/internal/
 import { emitApi } from "../../../src/emit/api";
 import { emitFunctions } from "../../../src/emit/functions";
 import type { FunctionIR } from "../../../src/ir";
-import { validatorIrToJsonSchema } from "../../../src/schema-ir";
+import { objectSchema, validatorIrToJsonSchema } from "../../../src/schema-ir";
 
 // The built `@lunora/server`. Linked into a scratch project, its `definePresence`
 // reaches the checker only as `dist/*.d.ts`, the way it does from npm: the
@@ -189,6 +189,85 @@ export const { save } = functions;
         });
     });
 
+    it("types a published argument by what the caller sends, not what the handler receives", () => {
+        expect.assertions(1);
+
+        mkdirSync(join(workdir, "node_modules/defaulting-component"), { recursive: true });
+        writeFileSync(join(workdir, "node_modules/defaulting-component/package.json"), JSON.stringify({ name: "defaulting-component", types: "index.d.ts" }));
+        // A `v.from(...)` over a schema with a default: the handler always sees `draft`, the caller may leave it out.
+        writeFileSync(
+            join(workdir, "node_modules/defaulting-component/index.d.ts"),
+            `import type { RegisteredMutation } from "@lunora/server";
+import type { Validator } from "@lunora/values";
+export declare const functions: {
+    save: RegisteredMutation<{ post: Validator<{ draft: boolean }, { draft?: boolean }> }, void>;
+};
+`,
+        );
+
+        const [save] = discover({
+            "defaulting.ts": `import { functions } from "defaulting-component";
+export const { save } = functions;
+`,
+        });
+
+        expect(save?.args).toStrictEqual({ post: { kind: "object", shape: { draft: { inner: { kind: "boolean" }, kind: "optional" } } } });
+    });
+
+    it("does not name a brand the generated file cannot reach in a published argument's input", () => {
+        expect.assertions(2);
+
+        mkdirSync(join(workdir, "node_modules/branded-component"), { recursive: true });
+        writeFileSync(join(workdir, "node_modules/branded-component/package.json"), JSON.stringify({ name: "branded-component", types: "index.d.ts" }));
+        // The input is a string branded by a symbol only the package declares; the handler receives a number.
+        writeFileSync(
+            join(workdir, "node_modules/branded-component/index.d.ts"),
+            `import type { RegisteredMutation } from "@lunora/server";
+import type { Validator } from "@lunora/values";
+declare const emailBrand: unique symbol;
+export declare const functions: {
+    save: RegisteredMutation<{ email: Validator<number, string & { readonly [emailBrand]: true }> }, void>;
+};
+`,
+        );
+
+        const functions = discover({
+            "branded.ts": `import { functions } from "branded-component";
+export const { save } = functions;
+`,
+        });
+
+        expect(functions[0]?.args).toStrictEqual({ email: { kind: "from" } });
+        expect(emitApi({ functions })).not.toContain("emailBrand");
+    });
+
+    it("keeps a published argument required when its schema coerces from a bare unknown", () => {
+        expect.assertions(3);
+
+        mkdirSync(join(workdir, "node_modules/coercing-component"), { recursive: true });
+        writeFileSync(join(workdir, "node_modules/coercing-component/package.json"), JSON.stringify({ name: "coercing-component", types: "index.d.ts" }));
+        // `z.coerce.number()` declares an input of `unknown` and refuses `undefined`; `loose` takes anything, absent too.
+        writeFileSync(
+            join(workdir, "node_modules/coercing-component/index.d.ts"),
+            `import type { RegisteredMutation } from "@lunora/server";
+import type { Validator } from "@lunora/values";
+export declare const functions: {
+    save: RegisteredMutation<{ count: Validator<number, unknown>; loose: Validator<unknown, unknown> }, void>;
+};
+`,
+        );
+
+        const functions = discover({
+            "coercing.ts": `import { functions } from "coercing-component";
+export const { save } = functions;
+`,
+        });
+
+        expect(functions[0]?.args).toStrictEqual({ count: { kind: "from" }, loose: { kind: "any" } });
+        expect(emitApi({ functions })).toMatch(/count: unknown;/u);
+        expect(objectSchema(functions[0]?.args ?? {}, "input")).toMatchObject({ required: ["count"] });
+    });
+
     it("discovers a published stream with its chunk type", () => {
         expect.assertions(1);
 
@@ -315,6 +394,30 @@ export declare const functions: { lobby: RegisteredRoom<{ text: string }> };
         );
     });
 
+    it("refuses a published listener, which no emit of this app could reach", () => {
+        expect.assertions(1);
+
+        mkdirSync(join(workdir, "node_modules/listener-component"), { recursive: true });
+        writeFileSync(join(workdir, "node_modules/listener-component/package.json"), JSON.stringify({ name: "listener-component", types: "index.d.ts" }));
+        writeFileSync(
+            join(workdir, "node_modules/listener-component/index.d.ts"),
+            `export declare const functions: {
+    onCreated: {
+        readonly args: { payload: { readonly kind: "string" } };
+        readonly handler: (context: unknown, args: { payload: string }) => Promise<void>;
+        readonly kind: "action";
+        readonly listener: { readonly event: "created" };
+        readonly visibility: "internal";
+    };
+};
+`,
+        );
+
+        expect(() => discover({ "events-relay.ts": `import { functions } from "listener-component";\nexport const { onCreated } = functions;\n` })).toThrow(
+            /re-exports an event listener from a published package/u,
+        );
+    });
+
     it("refuses an internal function whose type lets the value omit its marker", () => {
         expect.assertions(1);
 
@@ -348,7 +451,7 @@ export declare const functions: { unlock: RegisteredMutation<{ key: Validator<"s
 
         const [unlock] = discover({ "unlock.ts": `import { functions } from "key-component";\nexport const { unlock } = functions;\n` });
         // `v.sensitive` cannot be seen in a type, so the value could be the secret it guards.
-        const schema = JSON.stringify(validatorIrToJsonSchema(unlock?.args["key"] ?? { kind: "unknown" }));
+        const schema = JSON.stringify(validatorIrToJsonSchema(unlock?.args["key"] ?? { kind: "unknown" }, "input"));
 
         expect(schema).not.toContain("sk_live_secret");
         expect(schema).toContain('"type":"string"');

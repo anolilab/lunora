@@ -127,7 +127,8 @@ const verifySchedulerDispatch = async (request: Request, rawBody: string, creden
     const signature = request.headers.get(SCHEDULER_SIGNATURE_HEADER);
     const { schedulerSecret } = credentials;
 
-    if (signature !== null && signature.length > 0 && schedulerSecret !== undefined && schedulerSecret.length > 0) {
+    // A blank secret is a key anyone can guess: never verify a signature against one.
+    if (signature !== null && signature.length > 0 && schedulerSecret !== undefined && schedulerSecret.trim().length > 0) {
         const timestampHeader = request.headers.get(SCHEDULER_TIMESTAMP_HEADER);
 
         if (timestampHeader === null || !/^\d+$/u.test(timestampHeader)) {

@@ -1,6 +1,6 @@
 import { LunoraError } from "@lunora/errors";
 
-import { STATUS_BY_REASON } from "./middleware";
+import { retryAfterHint, STATUS_BY_REASON } from "./middleware";
 import type { RateLimitReason, RateLimitStatus } from "./types";
 
 const describe = (status: RateLimitStatus): string => {
@@ -28,7 +28,15 @@ export default class RateLimitError extends LunoraError {
     public constructor(status: RateLimitStatus, message?: string) {
         const { code, status: httpStatus } = STATUS_BY_REASON[status.reason ?? "rate"];
 
-        super(code, message ?? describe(status), { name: "RateLimitError", status: httpStatus });
+        const retryAfterMs = retryAfterHint(status);
+
+        // The same `retryAfterMs` hint the middleware sends: a handler that throws this error would otherwise give
+        // the client, and a durable write's retry scheduler, nothing to wait on.
+        super(code, message ?? describe(status), {
+            data: retryAfterMs === undefined ? undefined : { retryAfterMs },
+            name: "RateLimitError",
+            status: httpStatus,
+        });
         this.reason = status.reason;
         this.retryAfter = status.retryAfter;
     }

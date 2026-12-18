@@ -1,6 +1,6 @@
 import type { Page, WebSocket } from "@playwright/test";
 
-import { expect, test } from "../fixtures/lunora.js";
+import { expect, test } from "../fixtures/lunora";
 
 /**
  * A cookie-session sign-out in one tab, seen from another.

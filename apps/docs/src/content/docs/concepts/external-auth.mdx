@@ -168,7 +168,7 @@ function ClerkTokenBridge({ children }) {
 
     useEffect(() => {
         if (!isLoaded) return undefined;
-        if (!isSignedIn) return void client.setAuthToken(null);
+        if (!isSignedIn) return void client.setAuthToken(null, null);
 
         return setAuthTokenProvider(client, getToken, { subject: userId });
     }, [getToken, isLoaded, isSignedIn, orgId, userId]);

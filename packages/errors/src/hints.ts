@@ -55,6 +55,34 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
         "- If several matches are legitimate, use `.first()` (take one) or `.collect()` (take all) instead.",
         "- Otherwise tighten the query (e.g. filter on a unique/indexed field) so it can only match one row.",
     ],
+    REMOTE_DATA_READ_ONLY: [
+        "This `lunora dev` session was started with `--remote-data <env>`: shard reads come live from that deployed environment, and writes are refused so the local copy can never disagree with it.",
+        "",
+        "Restart `lunora dev` without `--remote-data` to write local data. To write a copy of the deployed rows, restart it without `--remote-data` first, then copy them in with `lunora pull --from <env>`: this session refuses the import too.",
+        "",
+        "To write the deployed environment from local mutation code, restart with `--allow-remote-writes` and an admin token minted with `--scope remote-dev:write`. Even then, a write made outside a mutation (an action's direct `ctx.db` write), a scheduled or lifecycle-hook mutation, a `.global()` table write, two `ctx.db` writes running at once (await each before the next) and `ctx.scheduler` inside a mutation stay refused.",
+        "",
+        "A mutation whose write set encodes to more than 1 MiB (each row it updates or soft-deletes is sent on its own, so one bulk update or delete of many rows can reach it) is refused before it is sent, so nothing from that run reaches the deployed shard: split it into smaller mutations.",
+    ],
+    REMOTE_DATA_SIDE_EFFECT: [
+        "This `lunora dev` session runs your local code against a deployed environment's shard rows (`--remote-data <env>`), and the call named in the message reaches past the local copy:",
+        "",
+        "- *`ctx.vectors` writes* (any function): the deployed shard keeps its Vectorize index in sync from the rows it commits, so a vector written here would land in the deployed index beside that sync. Let the row write sync the vector, or run the write without `--remote-data`.",
+        "- *storage and KV writes, `ctx.scheduler.cancel` and `deadRetry`, and any call on a queue, topic, workflow, agent, container, notification, payment or other external surface inside a mutation* (`--allow-remote-writes`, an action's `ctx.runMutation` included): the mutation runs against the local copy and is run again on a write conflict, and none of these calls can be rolled back, so each retry would repeat it. Move the call into an action that runs the mutation with `ctx.runMutation` and then does the I/O, or use `ctx.storage.deleteAfterCommit`, which waits for the commit.",
+    ],
+    REMOTE_DATA_UNAVAILABLE: [
+        "The local shard could not bring its copy of the deployed shard up to date, so it will not answer from a copy it cannot vouch for. The message says why.",
+        "",
+        "- *no changelog*: the deployed app needs `.cdc()` on `defineApp()` (and a deploy) before its shards can be followed.",
+        "- *refused* with `ADMIN_FORBIDDEN`: `LUNORA_ADMIN_TOKEN` in the shell that ran `lunora dev` is not that environment's admin token.",
+        "- *restored or reset, or rows that do not fit the local schema*: the deployed shard's timeline changed under the session, or its rows fail the local schema's validation (a required field they lack); align the schema, then restart `lunora dev --remote-data <env>`.",
+        "- A shard larger than the deployed worker's `LUNORA_REPLICA_MAX_BOOTSTRAP_ROWS` (default 50,000) cannot be mirrored; restart `lunora dev` without `--remote-data`, then copy the tables you need with `lunora pull --from <env> --tables ...`.",
+    ],
+    REMOTE_WRITE_CONFLICT: [
+        "A `lunora dev --remote-data <env> --allow-remote-writes` mutation was validated against the deployed shard, and a table it read or wrote had changed there since its reads (or the deployed changelog was compacted past that point, or the shard was reset). Nothing was written.",
+        "",
+        "The local shard already pulled and re-ran the mutation a few times before giving up; retry it. If it keeps conflicting, the deployed table is being written faster than a round trip from your machine.",
+    ],
     RLS_REQUIRED: [
         "This table is secure-by-default: it has no `.public()` marker and no RLS policy resolved for the caller, so the read fails closed.",
         "",
@@ -102,6 +130,8 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
         // eslint-disable-next-line no-secrets/no-secrets -- admin op names, not credentials
         'Acknowledge with `.jurisdiction("eu", { pinAuth: true })` and deploy, then copy the auth tables across with the `__lunora_admin__:copyAuthToJurisdiction` admin op and, once the counts check out, purge the unpinned copy with `__lunora_admin__:purgeUnpinnedAuth` (see [Pinning auth and voice](/docs/concepts/data-residency#pinning-auth-and-voice)). For D1-mode auth the acknowledgement changes nothing.',
     ],
+    LISTENER_EVENT_UNRESOLVED:
+        "Codegen reads the event a `defineListener` call listens to from its first argument, so write it as `events.<name>` on the default export of `lunora/events.ts`, and declare that file.",
     INDEX_FIELD_NESTED_PATH:
         "Indexes cover top-level columns only. Denormalise the nested value into its own column, index that, and keep it in sync with a table `.triggers()` beforeInsert/beforeUpdate.",
     EMAIL_DOMAIN_BLOCKED: [
@@ -126,7 +156,7 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
     AUTH_CIMD_FETCH_NOT_PUBLIC:
         'Add "global_fetch_strictly_public" to "compatibility_flags" in wrangler.jsonc, so CIMD metadata fetches cannot reach private addresses. `lunora doctor` reports it as `cimd-fetch-not-strictly-public`.',
     AUTH_MCP_RESOURCE_AMBIGUOUS:
-        'Use `mcp` from "@lunora/auth/plugins" (not `@better-auth/mcp`) and pass the plugin object as is: it records its `resource`, which the worker needs to serve the protected-resource metadata when the provider names several resources.',
+        'Use `mcp` from "@lunora/auth/plugins/mcp" (not `@better-auth/mcp`) and pass the plugin object as is: it records its `resource`, which the worker needs to serve the protected-resource metadata when the provider names several resources.',
     AUTH_MCP_RESOURCE_INVALID:
         "Pass `resource` to `requireMcpAuth` (and `mcp()`) as the absolute URL of the MCP route, e.g. `https://app.example.com/mcp`: issued tokens are audience-bound to it.",
     MCP_STEP_UP_MISCONFIGURED:
@@ -171,7 +201,7 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
         "This is what changing a RAG index's `embeddingModel` (or a provider's `dimensions` option) without reindexing looks like. Either put the previous model back, or reindex the namespace under the new one — bump `embeddingModelVersion` so the index rebuilds instead of mixing widths.",
     ],
     AUTH_MOVE_NOT_CONFIGURED:
-        "The copy needs DO-backed auth (`.auth({ namespace })`) pinned with `.jurisdiction(…, { pinAuth: true })`, and the auth object's `internalSecret` set.",
+        "The copy needs DO-backed auth (`.auth({ namespace })`) pinned with `.jurisdiction(…, { pinAuth: true })`, and the auth object's `internalSecret` set. The local development runtime cannot pin jurisdictions, so the pinned and un-pinned auth objects are one object there and the move is only available on a deployed worker.",
     AUTH_MOVE_TARGET_NOT_EMPTY:
         "The pinned auth object holds users the copy did not write (someone signed up there), so copying into it would merge two user bases. Pass `force: true` to copy anyway: a copied row that collides with one of the pinned object's rows is left out and counted under `conflicts`.",
     AUTH_MOVE_CONFLICT:

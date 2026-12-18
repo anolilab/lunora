@@ -97,7 +97,7 @@ export interface UseInfiniteQueryResult<T> {
 }
 
 export interface UseAuthResult {
-    setToken: (token: string | null) => void;
+    setToken: (token: string | null, subject: string | null) => void;
 
     /**
      * The resolved auth state. Branch on this, not on `user === null` — see the

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { isSecretKeyName } from "../../../shared/secret-key";
-import { PACKAGE_SECRETS_REGISTRY, secretsForPackages } from "../src/package-secrets-registry";
+import { DEVELOPMENT_ONLY_SECRET_KEYS, MINTABLE_SECRET_KEYS, PACKAGE_SECRETS_REGISTRY, secretsForPackages } from "../src/package-secrets-registry";
 import { buildPackageSecretsBlock, ensureDevVariables, ensureDevVarsExample, isPlaceholderValue } from "../src/scaffold-dev-variables";
 
 /** Strip one layer of surrounding quotes from a raw value string. */
@@ -104,6 +104,26 @@ describe("packageSecretsRegistry", () => {
         const entries = Object.values(PACKAGE_SECRETS_REGISTRY).flat();
 
         expect(entries.every((entry) => entry.description.length > 0 && entry.docsUrl.startsWith("https://"))).toBe(true);
+    });
+
+    it("stripe and polar link to their own docs pages, not anchors on the payment index", () => {
+        expect.assertions(2);
+
+        for (const provider of ["stripe", "polar"]) {
+            const urls = new Set(PACKAGE_SECRETS_REGISTRY[`@lunora/payment/${provider}`]?.map((entry) => entry.docsUrl));
+
+            expect([...urls]).toStrictEqual([`https://lunora.sh/docs/packages/payment/${provider}`]);
+        }
+    });
+
+    it("every payment provider names its webhook secret *_WEBHOOK_SECRET", () => {
+        expect.assertions(4);
+
+        for (const provider of ["creem", "dodopayments", "polar", "stripe"]) {
+            const keys = PACKAGE_SECRETS_REGISTRY[`@lunora/payment/${provider}`]?.map((entry) => entry.key) ?? [];
+
+            expect(keys.filter((key) => key.includes("WEBHOOK"))).toStrictEqual([expect.stringMatching(/_WEBHOOK_SECRET$/)]);
+        }
     });
 });
 
@@ -267,6 +287,22 @@ describe("ensureDevVarsExample", () => {
         const content = readFileSync(join(dir, ".dev.vars.example"), "utf8");
 
         expect(content).toContain("AUTH_SECRET=");
+    });
+
+    it("scaffolds the dev payment provider's webhook secret", () => {
+        expect.assertions(1);
+
+        expect(ensureDevVarsExample(dir, ["@lunora/payment/dev"])).toContain("LUNORA_DEV_PAYMENT_SECRET");
+    });
+
+    it("marks the dev payment provider's secret development-only, yet still scaffolded and mintable", () => {
+        expect.assertions(4);
+
+        expect(DEVELOPMENT_ONLY_SECRET_KEYS.has("LUNORA_DEV_PAYMENT_SECRET")).toBe(true);
+        expect(MINTABLE_SECRET_KEYS.has("LUNORA_DEV_PAYMENT_SECRET")).toBe(true);
+        expect(ensureDevVarsExample(dir, ["@lunora/payment/dev"])).toContain("LUNORA_DEV_PAYMENT_SECRET");
+        // Only the entries marked so: a provider's real secret is never withheld from a deploy.
+        expect([...DEVELOPMENT_ONLY_SECRET_KEYS]).toStrictEqual(["LUNORA_DEV_PAYMENT_SECRET"]);
     });
 
     it("emits only the configured notify channel's secrets (#1039)", () => {

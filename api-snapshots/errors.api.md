@@ -351,7 +351,7 @@ const ERROR_CATALOG: {
     };
     readonly ADMIN_SCOPE_REQUIRED: {
         readonly status: 403;
-        readonly title: "Migrations scope required";
+        readonly title: "Admin token scope required";
     };
     readonly ADMIN_TOKEN_EXISTS: {
         readonly status: 409;
@@ -699,6 +699,10 @@ const ERROR_CATALOG: {
         readonly status: 500;
         readonly title: "Socket route path is not a string literal";
     };
+    readonly LISTENER_EVENT_UNRESOLVED: {
+        readonly status: 500;
+        readonly title: "Listener event cannot be resolved";
+    };
     readonly LIVE_STREAM_DUPLICATE: {
         readonly status: 500;
         readonly title: "Duplicate live stream id or export name";
@@ -860,10 +864,6 @@ const ERROR_CATALOG: {
         readonly status: 400;
         readonly title: "Invalid schedule id";
     };
-    readonly RATE_LIMITED: {
-        readonly status: 429;
-        readonly title: "Rate limited";
-    };
     readonly REPLICA_NOT_READY: {
         readonly status: 421;
         readonly title: "Replica not caught up";
@@ -871,6 +871,22 @@ const ERROR_CATALOG: {
     readonly REPLICA_READ_ONLY: {
         readonly status: 421;
         readonly title: "Replica is read-only";
+    };
+    readonly REMOTE_DATA_READ_ONLY: {
+        readonly status: 403;
+        readonly title: "Remote data is read-only";
+    };
+    readonly REMOTE_DATA_SIDE_EFFECT: {
+        readonly status: 403;
+        readonly title: "Side effect refused on remote data";
+    };
+    readonly REMOTE_DATA_UNAVAILABLE: {
+        readonly status: 503;
+        readonly title: "Remote data unavailable";
+    };
+    readonly REMOTE_WRITE_CONFLICT: {
+        readonly status: 409;
+        readonly title: "Remote write conflict";
     };
     readonly SEARCH_INDEX_BUILDING: {
         readonly status: 503;
@@ -1105,6 +1121,12 @@ const ERROR_CATALOG: {
 const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>>;
 ```
 
+### `ERROR_REFERENCE_URL` (const)
+
+```ts
+const ERROR_REFERENCE_URL = "https://lunora.sh/docs/errors";
+```
+
 ### `ErrorBody` (interface)
 
 ```ts
@@ -1322,6 +1344,15 @@ const isLunoraError: (error: unknown) => error is LunoraErrorLike;
 
 ```ts
 const raise: (code: LunoraErrorCodeInput, message?: string, options?: LunoraErrorOptions) => never;
+```
+
+### `resolveDocumentationUrl` (const)
+
+```ts
+const resolveDocumentationUrl: (error: {
+    code?: string;
+    docsUrl?: unknown;
+}) => string | undefined;
 ```
 
 ### `resolveHint` (const)

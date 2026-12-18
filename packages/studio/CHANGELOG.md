@@ -1,3 +1,40 @@
+## @lunora/studio [1.0.0-alpha.403](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.402...@lunora/studio@1.0.0-alpha.403) (2026-12-18)
+
+- fix(container): log routine container stops at info, keep crashes at error (#1961)
+
+## @lunora/studio [1.0.0-alpha.402](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.401...@lunora/studio@1.0.0-alpha.402) (2026-12-18)
+
+- fix(studio): let the schema graph fill the panel height (#1951)
+
+## @lunora/studio [1.0.0-alpha.401](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.400...@lunora/studio@1.0.0-alpha.401) (2026-12-17)
+
+- feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)
+
+## @lunora/studio [1.0.0-alpha.400](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.399...@lunora/studio@1.0.0-alpha.400) (2026-12-17)
+
+- fix(runtime): keep a rotated admin token ended after a restore (#1933)
+
+## @lunora/studio [1.0.0-alpha.399](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.398...@lunora/studio@1.0.0-alpha.399) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+
+## @lunora/studio [1.0.0-alpha.398](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.397...@lunora/studio@1.0.0-alpha.398) (2026-12-17)
+
+- feat(studio): show remote-data sessions in Studio and run them under vite (#1928)
+
+## @lunora/studio [1.0.0-alpha.397](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.396...@lunora/studio@1.0.0-alpha.397) (2026-12-16)
+
+- feat(studio)!: switch between named deployments and host the Studio safely (#1921)
+
+## @lunora/studio [1.0.0-alpha.396](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.395...@lunora/studio@1.0.0-alpha.396) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+- feat: explain an RLS decision from Studio, MCP and the CLI (#1895)
+
+## @lunora/studio [1.0.0-alpha.395](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.394...@lunora/studio@1.0.0-alpha.395) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/studio [1.0.0-alpha.394](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.393...@lunora/studio@1.0.0-alpha.394) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7

@@ -5,6 +5,18 @@ import type { DatabaseWriterLike, SchemaLike } from "../src/ctx-db";
 import { createShardCtxDb as createShardContextDatabase, runShardMigrations } from "../src/ctx-db";
 import createSqliteExec from "./_helpers/node-sqlite";
 
+/** A schema whose default is one object, handed out by every parse that receives `undefined`. */
+const sharedSettings = { tags: [] as string[] };
+const settingsSchema = {
+    "~standard": {
+        validate: (value: unknown) => {
+            return { value: value ?? sharedSettings };
+        },
+        vendor: "test",
+        version: 1 as const,
+    },
+};
+
 /**
  * A `.default(value)` literal that is an object or array is declared once, in the
  * schema, and applied to every insert that omits the column. If each insert
@@ -15,6 +27,7 @@ import createSqliteExec from "./_helpers/node-sqlite";
 const schema = {
     tables: {
         notes: { indexes: [], shape: { tags: v.array(v.string()).default([]), title: v.string() } },
+        profiles: { indexes: [], shape: { settings: v.from(settingsSchema), title: v.string() } },
         // Values the wire codec round-trips but `structuredClone` cannot copy (a `URL`) or copies lossily.
         links: {
             indexes: [],
@@ -62,6 +75,19 @@ describe("insert applies an object default without sharing it", () => {
 
         expect(row?.["tags"]).toStrictEqual([]);
         expect(seen?.["tags"]).toStrictEqual([]);
+    });
+
+    it("a hook that mutates one row does not change a schema's shared default for the next", async () => {
+        expect.assertions(2);
+
+        await writer.insert("profiles", { title: "first" });
+        (seen?.["settings"] as { tags: string[] }).tags.push("leaked");
+
+        const id = await writer.insert("profiles", { title: "second" });
+        const row = await writer.get("profiles", id);
+
+        expect(row?.["settings"]).toStrictEqual({ tags: [] });
+        expect(sharedSettings.tags).toStrictEqual([]);
     });
 
     it("keeps a URL default a URL, on its own and inside a plain object", async () => {

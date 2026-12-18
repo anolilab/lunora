@@ -1,15 +1,17 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
-import { DEFAULT_TARGET, readProjectTarget } from "@lunora/codegen";
+import { DEFAULT_TARGET, readProjectTarget, readServiceBindings } from "@lunora/codegen";
 import {
     D1_PLACEHOLDER_ID,
-    DEV_VARS_FILE,
+    DEV_VARS_EXAMPLE_FILE,
     discoverSchemaInfo,
     inferLunoraBindings,
     isPlaceholderValue,
+    isUnfilledValue,
     parseDevVariableEntries,
     probeCelldToolchain,
+    readAppSecretDeclarations,
     readProjectDependencies,
     resolveSchemaDirectory,
 } from "@lunora/config";
@@ -30,8 +32,11 @@ import { checkArtifactsJurisdiction } from "../../util/artifacts-jurisdiction";
 import { nonEmpty } from "../../util/cloudflare-credentials";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
+import { devVariablesFileFor } from "../../util/dev-variables-file";
 import type { DurableObjectBudget } from "../../util/durable-object-budget";
 import { checkDurableObjectBudget } from "../../util/durable-object-budget";
+import effectiveEnvironment from "../../util/effective-environment";
+import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import type { OutputFormat } from "../../util/output-format";
 import isInsideDirectory from "../../util/path-containment";
@@ -39,12 +44,13 @@ import { createMetadataIndexArgs, metadataTypeFor } from "../../util/vectorize-m
 import checkAi from "./ai-checks";
 import checkCimdFetchFlag from "./cimd-checks";
 import { checkCloudflareToken } from "./cloudflare-token-checks";
-import { applyDoctorFixes, isD1PlaceholderId, isUnfinishedD1Id } from "./fix";
+import { applyDoctorFixes, d1IdVariable, isD1PlaceholderId, isUnfinishedD1Id, suppliedD1Id } from "./fix";
 import type { DoctorOptions } from "./index";
 import checkObservabilitySampling from "./observability-checks";
 import checkQueryStringRedaction from "./observability-redaction-checks";
 import checkPaidProducts from "./paid-product-checks";
 import checkServices from "./service-checks";
+import checkSubdomains from "./subdomain-checks";
 
 /** Severity of a single doctor check. `fail` drives a non-zero exit; `warn`/`info`/`pass` don't. */
 type FindingLevel = "fail" | "info" | "pass" | "warn";
@@ -82,7 +88,14 @@ const DOCTOR_CODES = [
     "declared-export-missing",
     "declared-export-ok",
     "declared-export-unchecked",
+    "dev-vars-example-unreadable",
+    "dev-vars-extra",
+    "dev-vars-missing",
+    "dev-vars-missing-key",
     "dev-vars-missing-secret",
+    "dev-vars-ok",
+    "dev-vars-placeholder",
+    "dev-vars-unreadable",
     "do-class-budget-full",
     "do-class-budget-near",
     "do-class-budget-ok",
@@ -102,6 +115,9 @@ const DOCTOR_CODES = [
     "version-counter-spread",
     "version-skew-channels",
     "version-skew-cores",
+    "workers-subdomain-missing",
+    "workers-subdomain-ok",
+    "workers-subdomain-unchecked",
     "wrangler-advisory",
     "wrangler-class-unexported",
     "wrangler-invalid",
@@ -137,6 +153,9 @@ interface DoctorResult {
 interface RunDoctorOptions {
     cwd?: string;
 
+    /** The wrangler environment whose `.dev.vars.<env>` is checked, as `lunora env --env <name>` reads it; the bare `.dev.vars` when absent. */
+    env?: string;
+
     /** Where the Cloudflare credentials for the account checks are read from (defaults to `process.env`). */
     environment?: Readonly<Record<string, string | undefined>>;
 
@@ -150,6 +169,9 @@ interface RunDoctorOptions {
     /** The `fetch` the account checks call the Cloudflare API with — injectable so tests stay offline. */
     fetch?: typeof globalThis.fetch;
     logger: Logger;
+
+    /** Exit 1 on a warning too, so a CI job can gate on `.dev.vars` and the other advisories. */
+    strict?: boolean;
 }
 
 /**
@@ -416,23 +438,48 @@ const declaredD1Databases = (config: unknown): D1Declaration[] => {
     return Array.isArray(declared) ? ((declared as (D1Declaration | null | undefined)[]).filter(Boolean) as D1Declaration[]) : [];
 };
 
-const d1PlaceholderFindings = (config: unknown, suffix: string, celld: boolean): Finding[] => {
+/** `lunora deploy` and `lunora prepare` write a supplied id into the config before they check it. Cloudflare only: celld takes the id from the file. */
+const isSuppliedByEnvironment = (binding: string, celld: boolean): boolean =>
+    !celld && binding !== "<unnamed>" && suppliedD1Id(process.env, binding) !== undefined;
+
+const d1Label = (database: D1Declaration): string => (typeof database.binding === "string" && database.binding.length > 0 ? database.binding : "<unnamed>");
+
+const isBlockingPlaceholder = (database: D1Declaration, celld: boolean): boolean => {
+    const databaseId = typeof database.database_id === "string" ? database.database_id : "";
+
+    return celld ? isUnfinishedD1Id(databaseId) && databaseId !== D1_PLACEHOLDER_ID : isD1PlaceholderId(databaseId);
+};
+
+/**
+ * `placeholdersByVariable` counts the placeholders in every scope, since `--fix` refuses a variable that fills two of them, wherever they are.
+ */
+const d1PlaceholderFindings = (
+    config: unknown,
+    suffix: string,
+    celld: boolean,
+    placeholdersByVariable: ReadonlyMap<string, ReadonlyArray<D1Declaration>>,
+): Finding[] => {
     const databases = declaredD1Databases(config);
     const found: Finding[] = [];
+    // Two bindings that read one variable are refused by `deploy` and `--fix`, so the variable is no answer for either.
+    const variableCounts = Map.groupBy(databases, (database) => d1IdVariable(d1Label(database)));
 
     for (const database of databases) {
         const databaseId = typeof database.database_id === "string" ? database.database_id : "";
-        const blocks = celld ? isUnfinishedD1Id(databaseId) && databaseId !== D1_PLACEHOLDER_ID : isD1PlaceholderId(databaseId);
+        const label = d1Label(database);
+        const variable = d1IdVariable(label);
+        const supplied =
+            isSuppliedByEnvironment(label, celld) &&
+            (variableCounts.get(variable)?.length ?? 0) === 1 &&
+            (placeholdersByVariable.get(variable)?.length ?? 0) === 1;
 
-        if (blocks) {
-            const label = typeof database.binding === "string" && database.binding.length > 0 ? database.binding : "<unnamed>";
-
+        if (isBlockingPlaceholder(database, celld) && !supplied) {
             found.push({
                 code: "d1-placeholder-id",
                 // celld takes the id as the database's identity, so there is no Cloudflare database to create.
                 fix: celld
                     ? "Set database_id to the database celld should use."
-                    : "Run `lunora doctor --fix` to create the database and write its id into wrangler.jsonc, or run `wrangler d1 create <name>` and paste the returned database_id in yourself.",
+                    : `Set ${d1IdVariable(label)} to the database's id (an IaC program's output works) and \`lunora deploy\` writes it into wrangler.jsonc, run \`lunora doctor --fix\` to create the database, or run \`wrangler d1 create <name>\` and paste the returned database_id in yourself.`,
                 level: "fail",
                 message: `D1 binding "${label}"${suffix} has a placeholder database_id ("${databaseId || "<empty>"}").`,
             });
@@ -459,8 +506,13 @@ const checkD1Placeholders = (cwd: string, parsed: WranglerConfig | undefined, fi
         }),
     ];
 
+    const placeholdersByVariable = Map.groupBy(
+        scopes.flatMap(({ config }) => declaredD1Databases(config).filter((database) => isBlockingPlaceholder(database, celld))),
+        (database) => d1IdVariable(d1Label(database)),
+    );
+
     for (const { config, suffix } of scopes) {
-        findings.push(...d1PlaceholderFindings(config, suffix, celld));
+        findings.push(...d1PlaceholderFindings(config, suffix, celld, placeholdersByVariable));
     }
 };
 
@@ -488,11 +540,132 @@ const checkEmailDestination = (parsed: WranglerConfig | undefined, findings: Fin
     }
 };
 
-/** `.dev.vars` secret-looking keys whose values are still placeholders → WARN. */
-const checkDevVariables = (cwd: string, findings: Finding[]): void => {
-    const devVariablesPath = join(cwd, DEV_VARS_FILE);
+/**
+ * The keys `.dev.vars.example` lists, or `undefined` when there is no example (an example that lists none is different: its extras
+ * are still reported), or the reason it exists but cannot be read.
+ */
+const readExampleKeys = (cwd: string): { keys: string[] | undefined; problem?: never } | { keys?: never; problem: string } => {
+    const examplePath = join(cwd, DEV_VARS_EXAMPLE_FILE);
+
+    if (!existsSync(examplePath)) {
+        return { keys: undefined };
+    }
+
+    try {
+        return { keys: parseDevVariableEntries(readFileSync(examplePath, "utf8")).map((entry) => entry.key) };
+    } catch (error: unknown) {
+        return { problem: (error as NodeJS.ErrnoException).code ?? "read failed" };
+    }
+};
+
+/** What `.dev.vars` says against what `.dev.vars.example` lists: keys it lacks, placeholder values, strays. */
+const devVariablesFindings = (
+    file: string,
+    entries: ReadonlyArray<{ key: string; value: string }>,
+    exampleKeys: ReadonlyArray<string> | undefined,
+    optional: ReadonlySet<string>,
+    environmentFlag: string,
+): Finding[] => {
+    const listed = exampleKeys ?? [];
+    const present = new Set(entries.map((entry) => entry.key));
+    // An optional key may be left out or empty: it is the app's say, in the example or `env.optional`, that nothing needs it.
+    const missing = listed.filter((key) => !present.has(key) && !optional.has(key));
+    const unfilled = entries.filter((entry) => isUnfilledValue(entry.key, entry.value, optional)).map((entry) => entry.key);
+    const unfilledSecrets = unfilled.filter((key) => isSecretKeyName(key));
+    const unfilledOther = unfilled.filter((key) => !isSecretKeyName(key));
+    const listedSet = new Set(listed);
+    // Without an example nothing says which keys belong, so no key is a stray.
+    const extra = exampleKeys === undefined ? [] : [...present].filter((key) => !listedSet.has(key));
+    const findings: Finding[] = [];
+
+    if (missing.length > 0) {
+        findings.push({
+            code: "dev-vars-missing-key",
+            // A secret typed on a command line stays in shell history, so secrets are filled in the file.
+            fix: `Add them to ${file} by hand, or set a non-secret one with \`lunora env set${environmentFlag} <KEY> <VALUE>\`.`,
+            level: "warn",
+            message: `${file} lacks key(s) that ${DEV_VARS_EXAMPLE_FILE} lists: ${missing.join(", ")}.`,
+        });
+    }
+
+    if (unfilledSecrets.length > 0) {
+        findings.push({
+            code: "dev-vars-missing-secret",
+            // `lunora dev` fills the bare `.dev.vars` only, so a named environment's file is filled by hand.
+            fix:
+                environmentFlag === ""
+                    ? "Run `lunora dev` to auto-generate secrets, or fill them in by hand."
+                    : `Fill them in ${file} by hand (a value typed on a command line stays in shell history), or mint one with \`lunora env generate <KEY> --set${environmentFlag}\`.`,
+            level: "warn",
+            message: `${file} has unfilled secret value(s): ${unfilledSecrets.join(", ")}.`,
+        });
+    }
+
+    if (unfilledOther.length > 0) {
+        findings.push({
+            code: "dev-vars-placeholder",
+            fix: `Set them with \`lunora env set${environmentFlag} <KEY> <VALUE>\`.`,
+            level: "warn",
+            message: `${file} has placeholder value(s): ${unfilledOther.join(", ")}.`,
+        });
+    }
+
+    if (extra.length > 0) {
+        findings.push({
+            code: "dev-vars-extra",
+            level: "info",
+            message: `${file} sets key(s) that ${DEV_VARS_EXAMPLE_FILE} does not list: ${extra.join(", ")}.`,
+        });
+    }
+
+    if (listed.length > 0 && missing.length === 0 && unfilled.length === 0) {
+        findings.push({ code: "dev-vars-ok", level: "pass", message: `${file} covers ${DEV_VARS_EXAMPLE_FILE} (${String(present.size)} var(s)).` });
+    }
+
+    return findings;
+};
+
+/** `.dev.vars` against its `.dev.vars.example`: the file itself, keys it lacks, placeholder values, strays. Every finding is a WARN or INFO. */
+const checkDevVariables = (cwd: string, environment: string | undefined, findings: Finding[]): void => {
+    const file = devVariablesFileFor(environment);
+
+    if (file === undefined) {
+        return;
+    }
+
+    const example = readExampleKeys(cwd);
+
+    if (example.problem !== undefined) {
+        findings.push({
+            code: "dev-vars-example-unreadable",
+            fix: `Make ${DEV_VARS_EXAMPLE_FILE} a readable file, or delete it.`,
+            level: "warn",
+            message: `${DEV_VARS_EXAMPLE_FILE} could not be read (${example.problem}), so ${file} was not compared with it.`,
+        });
+
+        return;
+    }
+
+    const exampleKeys = example.keys ?? [];
+    const devVariablesPath = join(cwd, file);
+    const environmentFlag = environment === undefined ? "" : ` --env ${environment}`;
 
     if (!existsSync(devVariablesPath)) {
+        // An example of only optional keys needs no file: its keys may all be left out.
+        const { optional } = readAppSecretDeclarations({ environment, projectRoot: cwd });
+
+        if (exampleKeys.some((key) => !optional.has(key))) {
+            findings.push({
+                code: "dev-vars-missing",
+                fix:
+                    environment === undefined
+                        ? "Run `lunora dev` to scaffold it, or create it by hand with one KEY=value per line."
+                        : `Create ${file} by hand with one KEY=value per line.`,
+                level: "warn",
+                message: `${file} is missing; ${DEV_VARS_EXAMPLE_FILE} lists ${exampleKeys.join(", ")}.`,
+            });
+        }
+
         return;
     }
 
@@ -500,22 +673,21 @@ const checkDevVariables = (cwd: string, findings: Finding[]): void => {
 
     try {
         content = readFileSync(devVariablesPath, "utf8");
-    } catch {
+    } catch (error: unknown) {
+        // Passing here would let `--strict` succeed on a file nothing was checked in.
+        findings.push({
+            code: "dev-vars-unreadable",
+            fix: `Make ${file} a readable file.`,
+            level: "warn",
+            message: `${file} could not be read (${(error as NodeJS.ErrnoException).code ?? "read failed"}), so it was not checked.`,
+        });
+
         return;
     }
 
-    const unfilled = parseDevVariableEntries(content)
-        .filter((entry) => isSecretKeyName(entry.key) && isPlaceholderValue(entry.value))
-        .map((entry) => entry.key);
+    const { optional } = readAppSecretDeclarations({ environment, projectRoot: cwd });
 
-    if (unfilled.length > 0) {
-        findings.push({
-            code: "dev-vars-missing-secret",
-            fix: "Run `lunora dev` to auto-generate secrets, or fill them in by hand.",
-            level: "warn",
-            message: `${DEV_VARS_FILE} has unfilled secret value(s): ${unfilled.join(", ")}.`,
-        });
-    }
+    findings.push(...devVariablesFindings(file, parseDevVariableEntries(content), example.keys, optional, environmentFlag));
 };
 
 /**
@@ -976,7 +1148,7 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     checkR2Lifecycle(parsed, findings);
     checkObservabilitySampling(parsed, findings);
     checkQueryStringRedaction(parsed, findings);
-    checkDevVariables(cwd, findings);
+    checkDevVariables(cwd, options.env, findings);
     checkAdminToken(cwd, findings);
     checkVersionSkew(cwd, findings);
     checkVectorMetadataIndexes(cwd, findings);
@@ -996,6 +1168,12 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
     await checkDurableObjectClassBudget(cwd, parsed, options, findings);
     if ((readProjectTarget(cwd) ?? DEFAULT_TARGET) === "cloudflare") {
         await checkCloudflareToken(parsed, options, findings);
+        await checkSubdomains(
+            parsed,
+            readServiceBindings(cwd).services.map((service) => service.wranglerPath),
+            options,
+            findings,
+        );
     }
     await checkArtifactsJurisdictions(cwd, parsed, inferred?.jurisdiction, options, findings);
     checkCimdFetchFlag(parsed, inferred?.usesCimdWorkers === true, findings);
@@ -1006,7 +1184,7 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
         summary[finding.level] += 1;
     }
 
-    const code = summary.fail > 0 ? 1 : 0;
+    const code = summary.fail > 0 || (options.strict === true && summary.warn > 0) ? 1 : 0;
 
     return { code, findings, ok: code === 0, summary };
 };
@@ -1014,7 +1192,7 @@ const runDoctor = async (options: RunDoctorOptions): Promise<DoctorResult> => {
 const LEVEL_LABEL: Record<FindingLevel, string> = { fail: "FAIL", info: "INFO", pass: "PASS", warn: "WARN" };
 
 /** Print the doctor report, then a one-line summary; routes FAIL→error, WARN→warn, else info. */
-const renderReport = (result: DoctorResult, logger: Logger): void => {
+const renderReport = (result: DoctorResult, logger: Logger, strict: boolean): void => {
     logger.info("lunora doctor — project preflight");
 
     for (const finding of result.findings) {
@@ -1037,6 +1215,8 @@ const renderReport = (result: DoctorResult, logger: Logger): void => {
 
     if (fails > 0) {
         logger.error(`${String(fails)} failure(s), ${String(warns)} warning(s).`);
+    } else if (warns > 0 && strict) {
+        logger.error(`0 failures, ${String(warns)} warning(s), which --strict counts as a failure.`);
     } else if (warns > 0) {
         logger.warn(`0 failures, ${String(warns)} warning(s).`);
     } else {
@@ -1066,13 +1246,31 @@ const runDoctorCommand = async (options: DoctorCommandOptions): Promise<DoctorRe
     const { logger } = options;
     const result = await runDoctor({ ...options, logger });
 
-    renderReport(result, logger);
+    renderReport(result, logger, options.strict === true);
 
     return result;
 };
 
 /** `lunora doctor` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<DoctorOptions> = defineHandler<DoctorOptions, DoctorData>(async ({ cwd, format, logger, options }) => {
+    const environment = effectiveEnvironment(options.env, cwd);
+
+    // A name `lunora env` refuses (`example`, or one that is not a file name) has no `.dev.vars.<name>`, so the check would silently look at nothing.
+    if (environment !== undefined && devVariablesFileFor(environment) === undefined) {
+        logger.error(`doctor: environment "${environment}" is not a usable name`);
+
+        return { code: EXIT_CODE.USAGE };
+    }
+
+    // `--fix` reads and writes the bare `.dev.vars`; with an environment the report would check one file while the fix changed another.
+    if (options.fix === true && environment !== undefined) {
+        logger.error(
+            "doctor: --fix works on the bare .dev.vars, so it cannot be combined with --env or CLOUDFLARE_ENV. Run `lunora doctor --env <name>` and `lunora doctor --fix` separately.",
+        );
+
+        return { code: EXIT_CODE.USAGE };
+    }
+
     if (options.fix === true) {
         const { path } = readWrangler(cwd);
         const fixes = await applyDoctorFixes({ configPath: path, cwd, dryRun: options.dryRun === true, logger });
@@ -1086,7 +1284,7 @@ const execute: CommandHandler<DoctorOptions> = defineHandler<DoctorOptions, Doct
         }
     }
 
-    const result = await runDoctorCommand({ cwd, format, logger });
+    const result = await runDoctorCommand({ cwd, env: environment, format, logger, strict: options.strict });
 
     // `ok` is not in the document: the envelope's `code` already says whether
     // the preflight passed, and two fields answering that can disagree.

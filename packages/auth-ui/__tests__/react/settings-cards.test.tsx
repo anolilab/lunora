@@ -78,6 +78,10 @@ describe("heading levels in a composed settings page", () => {
 });
 
 describe("signOutButton", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
     it("signs out and navigates to the sign-out target", async () => {
         const client = stubClient();
         const { nav } = renderWith(client, <SignOutButton />);
@@ -89,5 +93,34 @@ describe("signOutButton", () => {
         });
 
         expect(client.signOut as ReturnType<typeof vi.fn>).toHaveBeenCalled();
+    });
+
+    // The provider lists the config it forwards by hand, so a field added to `AuthUIConfig` that it forgets never arrives.
+    it("sends the browser to the signOutUrl the provider was given, instead of calling Better Auth", async () => {
+        const assign = vi.fn();
+
+        vi.stubGlobal("location", { assign, origin: "https://app.test" });
+
+        const client = stubClient();
+
+        render(
+            <AuthUIProvider
+                authClient={client}
+                discover={false}
+                nav={{ navigate: vi.fn(), replace: vi.fn() }}
+                redirects={{ afterSignOut: "/bye" }}
+                signOutUrl="/cdn-cgi/access/logout"
+            >
+                <SignOutButton />
+            </AuthUIProvider>,
+        );
+
+        fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+        await waitFor(() => {
+            expect(assign).toHaveBeenCalledWith("https://app.test/cdn-cgi/access/logout?returnTo=https%3A%2F%2Fapp.test%2Fbye");
+        });
+
+        expect(client.signOut as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
     });
 });

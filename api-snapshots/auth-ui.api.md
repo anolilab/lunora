@@ -767,6 +767,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `BUILT_IN_LOCALIZATIONS` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `BackupCodeSignInField` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -1028,7 +1032,7 @@ class ConsentCardComponent implements OnInit {
     protected readonly t = this.context().localization;
     protected state!: Signal<ConsentState>;
     protected readonly application = computed(() => this.state().request?.clientName ?? this.state().request?.clientId);
-    protected readonly scopes = computed(() => scopeLabels(this.state().request?.scope));
+    protected readonly scopes = computed(() => scopeLabels(this.state().request?.scope, this.context().localization));
     ngOnInit(): void {
         const resolved = this.consentId() ?? queryParameter("consent_id");
         const bridge = controllerSignal((context) => createConsentController(context, { autoLoad: this.enabled(), consentId: resolved }), {
@@ -1346,7 +1350,7 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
             @for (toast of toasts(); track toast.id) {
                 <div class="lunora-auth-toast" role="status">
                     <span class="lunora-auth-toast__message">{{ toast.message }}</span>
-                    <button class="lunora-auth-toast__dismiss" type="button" [attr.aria-label]="dismissLabel()" (click)="dismiss(toast.id)">×</button>
+                    <button class="lunora-auth-toast__dismiss" type="button" [attr.aria-label]="label()" (click)="dismiss(toast.id)">×</button>
                 </div>
             }
         </div>
@@ -1354,7 +1358,9 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 })
 class ErrorToasterComponent {
     protected readonly toasts = signal<ReadonlyArray<Toast>>(getToasts());
-    readonly dismissLabel = input(DEFAULT_LOCALIZATION.dismiss);
+    readonly dismissLabel = input<string>();
+    private readonly optionalContext = inject(AUTH_UI_CONTEXT, { optional: true });
+    protected readonly label = computed(() => this.dismissLabel() ?? this.optionalContext?.core().localization.dismiss ?? DEFAULT_LOCALIZATION.dismiss);
     protected readonly dismiss = dismissToast;
     constructor() {
         const unsubscribe = subscribeToasts(() => {
@@ -1480,6 +1486,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `FormSubmitResult` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ForwardedConfig` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -2571,10 +2581,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `ResourceState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `SCOPE_LABELS` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -4836,7 +4842,9 @@ interface AuthUIConfig {
     forgotPassword?: {
         method?: "link" | "otp";
     };
+    locale?: string;
     localization?: Partial<Localization>;
+    localizations?: Record<string, Partial<Localization>>;
     nav: NavAdapter;
     onError?: (error: unknown) => void;
     onSessionChange?: () => void;
@@ -4848,6 +4856,7 @@ interface AuthUIConfig {
     password?: PasswordPolicy;
     plugins?: PluginFlags;
     redirects?: RedirectConfig;
+    signOutUrl?: string;
     social?: ReadonlyArray<string>;
     theme?: (defaults: ThemeTokens) => ThemeTokens;
     viewPaths?: ViewPaths;
@@ -4919,6 +4928,12 @@ interface AvatarUploadState {
     imageUrl?: string;
     status: FlowStatus;
 }
+```
+
+### `BUILT_IN_LOCALIZATIONS` (const)
+
+```ts
+const BUILT_IN_LOCALIZATIONS: Readonly<Record<string, Localization>>;
 ```
 
 ### `BackupCodeSignInField` (type)
@@ -5045,6 +5060,7 @@ interface ControllerContext {
     password: PasswordPolicy;
     plugins: Required<PluginFlags>;
     redirects: Required<RedirectConfig>;
+    signOutUrl?: string;
     signUp: boolean;
     social: ReadonlyArray<string>;
     themeVariables: Readonly<Record<string, string>>;
@@ -5326,6 +5342,14 @@ interface FormSubmitResult {
 }
 ```
 
+### `ForwardedConfig` (type)
+
+```ts
+type ForwardedConfig = {
+    [K in Exclude<keyof AuthUIConfig, "discover">]: AuthUIConfig[K] | undefined;
+};
+```
+
 ### `LAST_LOGIN_METHOD_COOKIE` (const)
 
 ```ts
@@ -5487,6 +5511,10 @@ interface Localization {
     revokeOthers: string;
     roleLabel: string;
     saveChanges: string;
+    scopeEmail: string;
+    scopeOfflineAccess: string;
+    scopeOpenid: string;
+    scopeProfile: string;
     sendNewCode: string;
     sessionNotFresh: string;
     sessions: string;
@@ -5909,12 +5937,6 @@ interface ResourceState<T, TExtra extends object = Record<never, never>> {
     loading: boolean;
     status: FlowStatus;
 }
-```
-
-### `SCOPE_LABELS` (const)
-
-```ts
-const SCOPE_LABELS: Readonly<Record<string, string>>;
 ```
 
 ### `SessionActions` (interface)
@@ -6777,7 +6799,7 @@ const resolveContext: (config: AuthUIConfig, discovered?: DiscoveredConfig) => C
 ### `resolveLocalization` (const)
 
 ```ts
-const resolveLocalization: (overrides?: Partial<Localization>) => Localization;
+const resolveLocalization: (overrides?: Partial<Localization>, locale?: string, localizations?: Readonly<Record<string, Partial<Localization>>>) => Localization;
 ```
 
 ### `resolveThemeVariables` (const)
@@ -6795,7 +6817,7 @@ const rowActionLabel: (action: string, subject: string | undefined) => string;
 ### `scopeLabels` (const)
 
 ```ts
-const scopeLabels: (scope?: string) => ReadonlyArray<string>;
+const scopeLabels: (scope?: string, localization?: Localization) => ReadonlyArray<string>;
 ```
 
 ### `sessionLabel` (const)
@@ -7077,7 +7099,7 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 ### `AuthUIProvider` (const)
 
 ```ts
-const AuthUIProvider: ({ authClient, avatar, basePath, children, discover, forgotPassword, Link, localization, nav, onError, onSessionChange, organization, password, plugins, redirects, social, theme, viewPaths, }: AuthUIProviderProps) => ReactElement;
+const AuthUIProvider: ({ authClient, avatar, basePath, children, discover, forgotPassword, Link, locale, localization, localizations, nav, onError, onSessionChange, organization, password, plugins, redirects, signOutUrl, social, theme, viewPaths, }: AuthUIProviderProps) => ReactElement;
 ```
 
 ### `AuthUIProviderProps` (interface)
@@ -7149,6 +7171,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `AvatarUploadState` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `BUILT_IN_LOCALIZATIONS` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -7455,6 +7481,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `FormSubmitResult` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ForwardedConfig` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -7778,10 +7808,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `ResourceState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `SCOPE_LABELS` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -8834,6 +8860,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `BUILT_IN_LOCALIZATIONS` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `BackupCodeSignInField` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -9137,6 +9167,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `FormSubmitResult` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ForwardedConfig` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -9460,10 +9494,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `ResourceState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `SCOPE_LABELS` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -10516,6 +10546,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `BUILT_IN_LOCALIZATIONS` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `BackupCodeSignInField` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -10819,6 +10853,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `FormSubmitResult` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ForwardedConfig` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -11142,10 +11180,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `ResourceState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `SCOPE_LABELS` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -12147,6 +12181,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
+### `BUILT_IN_LOCALIZATIONS` (const)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
 ### `BackupCodeSignInField` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
@@ -12385,6 +12423,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `FormSubmitResult` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ForwardedConfig` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -12637,10 +12679,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `ResourceState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `SCOPE_LABELS` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -13506,7 +13544,9 @@ interface AuthUIProviderProps {
     discover?: boolean;
     forgotPassword?: AuthUIConfig["forgotPassword"];
     Link?: Component;
+    locale?: string;
     localization?: Partial<Localization>;
+    localizations?: Record<string, Partial<Localization>>;
     nav?: NavAdapter;
     onError?: (error: unknown) => void;
     onSessionChange?: () => void;
@@ -13514,6 +13554,7 @@ interface AuthUIProviderProps {
     password?: PasswordPolicy;
     plugins?: PluginFlags;
     redirects?: RedirectConfig;
+    signOutUrl?: string;
     social?: ReadonlyArray<string>;
     theme?: AuthUIConfig["theme"];
     viewPaths?: ViewPaths;
@@ -13576,6 +13617,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `AvatarUploadState` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `BUILT_IN_LOCALIZATIONS` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -13832,6 +13877,10 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `FormSubmitResult` (interface)
+
+Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
+
+### `ForwardedConfig` (type)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -14114,10 +14163,6 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
 ### `ResourceState` (interface)
-
-Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
-
-### `SCOPE_LABELS` (const)
 
 Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 
@@ -14876,15 +14921,6 @@ interface AuthUIReactContext {
         className?: string;
         href: string;
     }>;
-}
-```
-
-### `AuthUISolidContext` (interface)
-
-```ts
-interface AuthUISolidContext {
-    core: ControllerContext;
-    Link?: AuthUILink;
 }
 ```
 

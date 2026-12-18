@@ -34,7 +34,7 @@
 
 ---
 
-Testing toolkit for Lunora: an in-memory harness for queries, mutations, and actions. Today it surfaces the dev mail-catcher helpers — in `lunora dev`, `@lunora/mail` captures every outbound email into the studio's root-shard inbox, and these helpers read that inbox over the admin RPC so a Playwright (or any HTTP) test can drive "request reset → read the email → follow the link" deterministically.
+Testing toolkit for Lunora: an in-memory harness for queries, mutations, and actions, plus the dev mail-catcher helpers, eval scorers and a Playwright double for the browser protocol (`@lunora/testing/playwright`). In `lunora dev`, `@lunora/mail` captures every outbound email into the studio's root-shard inbox, and these helpers read that inbox over the admin RPC so a Playwright (or any HTTP) test can drive "request reset → read the email → follow the link" deterministically.
 
 Part of the [Lunora](https://github.com/anolilab/lunora) framework — a type-safe, real-time backend on Cloudflare Workers + Durable Objects with a Vite-first DX.
 
@@ -58,7 +58,7 @@ pnpm add @lunora/testing
 
 `lunoraTest(schema)` runs your `query` / `mutation` / `action` functions against
 an in-memory `node:sqlite` backend — no Durable Object, no `wrangler`, no
-network. It mirrors Convex's `convexTest`: `query` / `mutation` / `action` /
+network. It exposes `query` / `mutation` / `action` /
 `run` / `withIdentity`, all sharing one database so a write is visible to a
 later read.
 
@@ -239,7 +239,7 @@ const resetLink = extractLink(mail, { match: "/reset-password" });
 // → visit `resetLink`, set a new password, assert success.
 ```
 
-> This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs)**.
+> This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/packages/testing)**.
 
 ## Related
 

@@ -3,6 +3,7 @@ import type { AppMethodFacet, CapabilityKey } from "../capabilities";
 import { APP_METHOD_CAPABILITIES } from "../capabilities";
 import type { IdentityIR, JurisdictionIR, LiveStreamIR, TableIR } from "../ir";
 import { isShardByTable } from "../ir";
+import { jurisdictionLiteral } from "./shared";
 
 /** Which capability methods the generated `defineApp` builder exposes — one flag per package-backed feature the app actually uses. */
 interface EmitAppOptions {
@@ -151,6 +152,13 @@ interface EmitAppOptions {
     liveStreamsWithheld?: boolean;
 
     /**
+     * Under `.rls("required")`, the tables the guarded `ctx.db` protects: every table not
+     * `.public()`. Emitted as `rlsProtectedTables` so `explainAccess` refuses what the guard
+     * refuses. Absent (no mode) emits nothing.
+     */
+    rlsProtectedTables?: ReadonlyArray<string>;
+
+    /**
      * `lunora.config`'s `security.headers`, already validated. Emitted as
      * `LUNORA_SECURITY_HEADERS` and applied by `buildWorkerOptions` when code
      * set no `security.headers` of its own; `undefined` emits `undefined`, so the
@@ -249,7 +257,9 @@ const buildSchedulerHelper = (options: ResolvedAppOptions): string => {
         return "";
     }
 
-    const jurisdiction = options.jurisdiction ? ` jurisdiction: ${JSON.stringify(options.jurisdiction)},` : "";
+    // `env` rides along with the jurisdiction so the scheduler judges its pin by the env of the app that owns the binding, not by
+    // whatever another worker in the isolate recorded. Spread, so an older `@lunora/scheduler` without the option still typechecks.
+    const jurisdiction = ` jurisdiction: ${jurisdictionLiteral(options.jurisdiction)},${options.jurisdiction ? " ...{ env }," : ""}`;
 
     return `
     /** Resolve the \`SchedulerDO\`-backed scheduler for this env; \`undefined\` until the namespace is wired. */
@@ -259,6 +269,44 @@ const buildSchedulerHelper = (options: ResolvedAppOptions): string => {
         return namespace ? createScheduler({${jurisdiction} namespace }) : undefined;
     }
 `;
+};
+
+/**
+ * The D1 bindings, each resolved once per \`env\`. A selector may build a new wrapper on every call (a timing or
+ * tracing proxy around \`env.DB\`), and everything that has to agree on "the same database" compares or scopes by object
+ * identity: the auth path against the \`.global()\` ctx-db, and the once-per-binding provisioning sweep. Routing every
+ * read through one memo makes them one object. Empty when the app has neither a D1 \`.global()\` nor \`.auth()\`.
+ */
+const buildD1Helpers = (options: ResolvedAppOptions): string => {
+    const global = options.hasGlobal
+        ? `
+    /** The \`.global()\` D1 binding for this env, resolved once. */
+    private resolveGlobalD1(env: Env): D1DatabaseLike | undefined {
+        if (!this.globalD1Memo.has(env)) {
+            this.globalD1Memo.set(env, this.globalDeclaration?.d1(env));
+        }
+
+        return this.globalD1Memo.get(env);
+    }
+`
+        : "";
+    const fallback = options.hasGlobal ? "this.resolveGlobalD1(env)" : "undefined";
+    const auth = options.hasAuth
+        ? `
+    /** The D1 binding \`.auth()\` uses for this env, resolved once: its own \`d1\`, else the \`.global()\` binding. */
+    private resolveAuthD1(env: Env): unknown {
+        if (!this.authD1Memo.has(env)) {
+            const declared = this.authDeclaration?.d1;
+
+            this.authD1Memo.set(env, declared === undefined ? ${fallback} : declared(env));
+        }
+
+        return this.authD1Memo.get(env);
+    }
+`
+        : "";
+
+    return `${global}${auth}`;
 };
 
 /** The storage resolver + studio-admin deriver (private builder methods, DO + worker sides). */
@@ -274,6 +322,9 @@ const buildStorageHelpers = (hasStorage: boolean): string =>
      * outright. Hence \`"default"\` for the bare \`ctx.storage\` bucket and the
      * \`buckets\` key for every other.
      *
+     * \`s3\` goes to the default bucket only: \`.storage({ s3 })\` names ONE R2 bucket, so signing a presigned
+     * URL with it for any other bucket would mint a URL for the wrong one.
+     *
      * \`origin\` is the request's own origin, the base when no \`publicBaseUrl\` is
      * declared.
      */
@@ -286,7 +337,7 @@ const buildStorageHelpers = (hasStorage: boolean): string =>
             bucket,
             bucketName,
             ...(publicBaseUrl === undefined ? {} : { publicBaseUrl }),
-            ...(s3 === undefined ? {} : { s3 }),
+            ...(s3 === undefined || bucketName !== "default" ? {} : { s3 }),
             ...(signingSecret === undefined ? {} : { signingSecret }),
         });
     }
@@ -678,6 +729,7 @@ const buildGlobalCdcApplier =
         : "";
 
 export {
+    buildD1Helpers,
     buildGlobalHelpers,
     buildSchedulerHelper,
     buildStorageHelpers,

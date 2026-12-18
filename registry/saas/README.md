@@ -76,6 +76,18 @@ fails closed with a 401 instead of silently downgrading to anonymous, which in a
 multi-tenant app would turn "your credential is broken" into "you have no
 organisation" — a bug that reads as data loss.
 
+## Row-level security
+
+Every procedure carries `.use(rls(...))`, so the item works on a `.rls("required")` schema (the
+mode `lunora init --here` scaffolds) as well as without one. `saasPolicies` in
+`lunora/saas/index.ts` scopes the per-tenant tables to the caller's `activeOrganizationId` claim
+(owners and admins write projects; activity is recorded under the caller's own id) and lets a
+platform admin read the whole `saas_organizations` projection while a member reads only their own
+organisation's row. The internal `syncOrganization` / `syncOrganizationPlan` get a separate grant
+on the projection, because the auth hooks and the billing webhook call them for no user. The
+rate-limited mutations stack `rls(ratelimitPolicies)` from the `ratelimit` item ahead of the
+limiter. Change a rule in the policies and in the handler check beside it together.
+
 ## Wiring
 
 1. **Re-export the functions** from your `lunora/` entry so codegen emits
@@ -88,7 +100,10 @@ organisation" — a bug that reads as data loss.
    `identity.activeOrganizationId`'s shard and `__root__`, nothing else.
 4. **Enable better-auth's `organization()` and `admin()` plugins** in
    `lunora/auth/index.ts` — they own the records this item projects — in the
-   options both the request and the migration instance are built from.
+   options both the request and the migration instance are built from. Add
+   `defaultActiveOrganization()` from `@lunora/auth/plugins` beside them: a new
+   session otherwise starts with no active organization, so a returning member
+   signs in to an empty dashboard.
 5. **Call `internal.saas.syncOrganization`** from the organization plugin's
    `organizationHooks` (create, update, delete, member added/removed) so the
    admin projection stays current. From Worker code, that is

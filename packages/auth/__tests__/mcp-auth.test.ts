@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { mcpDiscoveryPaths, requireMcpAuth } from "../src/mcp-auth";
-import { jwt, mcp } from "../src/plugins";
+import { jwt } from "../src/plugins";
+import { mcp } from "../src/plugins-mcp";
 import createMemoryAuth from "./helpers/memory-auth";
 
 const ORIGIN = "https://api.example.com";

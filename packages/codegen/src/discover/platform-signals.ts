@@ -1,10 +1,20 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
 import type { CallExpression, SourceFile } from "ts-morph";
 import { Node, Project, SyntaxKind } from "ts-morph";
 
+import { defaultExportObject } from "../project-config-file";
 import { PROJECT_CONFIG_FILENAMES } from "../project-config-path";
-import { chainRootOf, descendantsOfKind, listLunoraSourceFiles, memberAccessOf, propertyKeyName, unwrapExpression } from "./ast";
+import {
+    chainRootOf,
+    descendantsOfKind,
+    isSameNode,
+    listLunoraSourceFiles,
+    memberAccessOf,
+    propertyKeyName,
+    returningFunctionOf,
+    unwrapExpression,
+} from "./ast";
 import { callsServerFactory } from "./callee";
 import { contextPropertiesRead } from "./feature-usage";
 
@@ -18,6 +28,8 @@ import { contextPropertiesRead } from "./feature-usage";
  * `crossShardFanout` are read straight off the schema/queue IR by the caller.
  */
 interface PlatformCodeSignals {
+    /** A `.browser(...)` call on the app builder, the thunk that builds `ctx.browser`. Without it the generated stub throws on first use. */
+    browserConfigured: boolean;
     /** A `defineContainer` call carrying an egress policy (`allowedHosts` / `deniedHosts` / `interceptHttps`). */
     containerEgressPolicy: boolean;
     /** A `.deliveryAuthorization(...)` call on the app builder, matched by receiver. The shard answers its authority-fenced routes under it, and with `liveStreams` it answers every live route 501. */
@@ -96,7 +108,8 @@ const declaresKey = (node: Node | undefined, keys: ReadonlySet<string>): boolean
     node !== undefined &&
     Node.isObjectLiteralExpression(node) &&
     node.getProperties().some((property) => {
-        if (Node.isShorthandPropertyAssignment(property)) {
+        // A method (`browser(env) { … }`, `rollback(step) { … }`) is a declared function like a shorthand.
+        if (Node.isShorthandPropertyAssignment(property) || Node.isMethodDeclaration(property)) {
             return keys.has(propertyKeyName(property));
         }
 
@@ -111,6 +124,7 @@ const declaresKey = (node: Node | undefined, keys: ReadonlySet<string>): boolean
 
 const DURABLE_KEY = new Set(["durable"]);
 const ROLLBACK_KEY = new Set(["rollback"]);
+const BROWSER_KEY = new Set(["browser"]);
 
 /** The called function's name: `stream`, `defineStep`, also through a namespace (`workflow.defineStep`). */
 const calleeName = (call: CallExpression): string => {
@@ -121,6 +135,9 @@ const calleeName = (call: CallExpression): string => {
 
 /** The app builder's factory: `defineApp().ai(…).deliveryAuthorization(…)` is a builder chain rooted here. */
 const APP_FACTORY = "defineApp";
+
+/** A specifier naming the generated `_generated/app` module, by any relative path or alias, with or without an extension. */
+const GENERATED_APP_MODULE = /(?:^|\/)_generated\/app(?:\.[cm]?[jt]s)?$/u;
 
 /** The `lunora.config` hook whose function receives the generated `defineApp()` builder. */
 const APP_HOOK_KEY = "app";
@@ -194,19 +211,87 @@ const isAppBuilderType = (node: Node): boolean => {
 
 /**
  * True when the identifier `root` names the app factory: it is spelled
- * `defineApp` and is not a local binding of that name. An import, or a name
- * the file never declares, still counts.
+ * `defineApp` and is not a local binding of that name, or it is an import of
+ * `defineApp` under another name. An import, or a name the file never
+ * declares, still counts.
  */
-const isAppFactory = (root: Node): boolean =>
-    root.getText() === APP_FACTORY &&
-    (root.getSymbol()?.getDeclarations() ?? []).every(
-        (declaration) => Node.isImportSpecifier(declaration) || Node.isImportClause(declaration) || isGeneratedAppDeclaration(declaration),
+const isAppFactory = (root: Node): boolean => {
+    const declarations = root.getSymbol()?.getDeclarations() ?? [];
+
+    // Under another name only when imported from the generated app module: a renamed `defineApp` from any other
+    // package is not this one.
+    if (
+        declarations.some(
+            (declaration) =>
+                Node.isImportSpecifier(declaration) &&
+                declaration.getName() === APP_FACTORY &&
+                GENERATED_APP_MODULE.test(declaration.getImportDeclaration().getModuleSpecifierValue()),
+        )
+    ) {
+        return true;
+    }
+
+    return (
+        root.getText() === APP_FACTORY &&
+        declarations.every((declaration) => Node.isImportSpecifier(declaration) || Node.isImportClause(declaration) || isGeneratedAppDeclaration(declaration))
     );
+};
+
+/** What `helper` returns: an arrow's expression body, or the value of each `return` that leaves `helper` itself. */
+const returnedValues = (helper: Node): Node[] => {
+    const body = Node.isArrowFunction(helper) || Node.isFunctionExpression(helper) || Node.isFunctionDeclaration(helper) ? helper.getBody() : undefined;
+
+    if (body === undefined) {
+        return [];
+    }
+
+    if (!Node.isBlock(body)) {
+        return [body];
+    }
+
+    return body.getDescendantsOfKind(SyntaxKind.ReturnStatement).flatMap((statement) => {
+        const value = statement.getExpression();
+
+        return value !== undefined && isSameNode(returningFunctionOf(value), helper) ? [value] : [];
+    });
+};
+
+/** True when the identifier `root` is called right here: `root(…)`, not a reference passed along. */
+const isCalled = (root: Node): boolean => {
+    const parent = root.getParent();
+
+    return Node.isCallExpression(parent) && isSameNode(parent.getExpression(), root);
+};
+
+/**
+ * What `name` stands for where `scope` binds it: a variable's initializer or, when `root` calls it, the values the
+ * helper returns. `undefined` when `scope` does not bind `name`.
+ */
+const boundValues = (scope: Node, name: string, root: Node): (Node | undefined)[] | undefined => {
+    if (!Node.isBlock(scope) && !Node.isSourceFile(scope)) {
+        return undefined;
+    }
+
+    const declaration = scope
+        .getVariableStatements()
+        .flatMap((statement) => statement.getDeclarations())
+        .find((candidate) => candidate.getName() === name);
+
+    if (declaration !== undefined) {
+        const initializer = declaration.getInitializer();
+
+        return isCalled(root) && (Node.isArrowFunction(initializer) || Node.isFunctionExpression(initializer)) ? returnedValues(initializer) : [initializer];
+    }
+
+    const helper = isCalled(root) ? scope.getFunction(name) : undefined;
+
+    return helper === undefined ? undefined : returnedValues(helper);
+};
 
 /**
  * True when `receiver` denotes the app builder by name: a chain rooted at
- * `defineApp()`, a local variable initialised from one, or the parameter of an
- * `app` hook. Typed builders are matched at the call by {@link isAppBuilderType}.
+ * `defineApp()`, a local variable initialised from one, a call of a local
+ * helper whose every return is one, or the parameter of an `app` hook. Typed builders are matched at the call by {@link isAppBuilderType}.
  *
  * The root identifier is resolved the way the language resolves it: the
  * innermost enclosing scope that binds its name decides. A same-named object in
@@ -227,44 +312,47 @@ const isAppBuilderReceiver = (sourceFile: SourceFile, receiver: Node | undefined
 
     const name = root.getText();
 
-    if (seen.has(name)) {
-        return false;
-    }
-
-    seen.add(name);
-
     for (const scope of root.getAncestors()) {
         if (Node.isParametered(scope) && scope.getParameters().some((parameter) => parameter.getName() === name)) {
             return isAppHookFunction(scope);
         }
 
-        if (Node.isBlock(scope) || Node.isSourceFile(scope)) {
-            const declaration = scope
-                .getVariableStatements()
-                .flatMap((statement) => statement.getDeclarations())
-                .find((candidate) => candidate.getName() === name);
+        const values = boundValues(scope, name, root);
 
-            if (declaration !== undefined) {
-                return isAppBuilderReceiver(sourceFile, declaration.getInitializer(), seen);
+        if (values !== undefined) {
+            // By binding, not spelling: a helper's own `builder` is not the outer `builder` that calls it.
+            const binding = `${String(scope.getStart())}:${name}`;
+
+            if (seen.has(binding)) {
+                return false;
             }
+
+            seen.add(binding);
+
+            // A copy per value: two returns of the same builder variable are not a cycle.
+            return values.length > 0 && values.every((value) => isAppBuilderReceiver(sourceFile, value, new Set(seen)));
         }
     }
 
     return false;
 };
 
-/** True when `call` is `<app builder>.deliveryAuthorization(…)`. A bare call of that name, or a method on any other object, is not. */
-const isDeliveryAuthorizationCall = (sourceFile: SourceFile, call: CallExpression): boolean => {
+/** True when `call` is `<app builder>.<method>(…)`. A bare call of that name, or a method on any other object, is not. */
+const isAppBuilderCall = (sourceFile: SourceFile, call: CallExpression, method: string): boolean => {
     const access = memberAccessOf(call.getExpression());
 
-    return access?.member === "deliveryAuthorization" && (isAppBuilderReceiver(sourceFile, access.object) || isAppBuilderType(access.object));
+    return access?.member === method && (isAppBuilderReceiver(sourceFile, access.object) || isAppBuilderType(access.object));
 };
+
+const isDeliveryAuthorizationCall = (sourceFile: SourceFile, call: CallExpression): boolean => isAppBuilderCall(sourceFile, call, "deliveryAuthorization");
 
 /** The option keys that make each signal call a declaration. */
 const SIGNAL_CALLS: ReadonlyMap<string, { keys: ReadonlySet<string>; signal: Exclude<keyof PlatformCodeSignals, "secrets"> }> = new Map([
     ["defineContainer", { keys: EGRESS_POLICY_KEYS, signal: "containerEgressPolicy" }],
     // `defineStep(name, { handler, rollback })` — the compensation
     // `@lunora/workflow` forwards to the host's `step.do`.
+    // A hand-written worker hands `createShardDO` the thunk the builder's `.browser(...)` would otherwise emit.
+    ["createShardDO", { keys: BROWSER_KEY, signal: "browserConfigured" }],
     ["defineStep", { keys: ROLLBACK_KEY, signal: "workflowRollback" }],
     ["stream", { keys: DURABLE_KEY, signal: "durableStreams" }],
 ] as const);
@@ -284,9 +372,83 @@ const callSignal = (sourceFile: SourceFile, call: CallExpression): keyof Platfor
     return call.getArguments().some((argument) => declaresKey(resolveObjectLiteral(sourceFile, argument), match.keys)) ? match.signal : undefined;
 };
 
-/** The signal a call declares by name, or by receiver for the app builder's `.deliveryAuthorization(...)`. */
-const declarationSignal = (sourceFile: SourceFile, call: CallExpression): keyof PlatformCodeSignals | undefined =>
-    DECLARATION_SIGNALS[calleeName(call)] ?? (isDeliveryAuthorizationCall(sourceFile, call) ? "deliveryAuthorization" : undefined);
+/** The signal a call declares by name, or by receiver for the app builder's `.deliveryAuthorization(...)` and `.browser(...)`. */
+const declarationSignal = (sourceFile: SourceFile, call: CallExpression): keyof PlatformCodeSignals | undefined => {
+    const name = calleeName(call);
+
+    // By the member, not the callee text: `defineApp()["browser"](…)` has the whole element access as its text.
+    if (memberAccessOf(call.getExpression())?.member === "browser") {
+        // Name check first: resolving the receiver walks declarations, which is quadratic over every call in a large file.
+        return isAppBuilderCall(sourceFile, call, "browser") ? "browserConfigured" : undefined;
+    }
+
+    return DECLARATION_SIGNALS[name] ?? (isDeliveryAuthorizationCall(sourceFile, call) ? "deliveryAuthorization" : undefined);
+};
+
+/** The local names a file's imports bind: `import a, { b as c } from …` and `import * as d from …`. */
+const importedNames = (file: SourceFile): Set<string> =>
+    new Set(
+        file
+            .getImportDeclarations()
+            .flatMap((declaration) => [
+                declaration.getDefaultImport(),
+                declaration.getNamespaceImport(),
+                ...declaration.getNamedImports().map((specifier) => specifier.getAliasNode() ?? specifier.getNameNode()),
+            ])
+            .flatMap((node) => (node === undefined ? [] : [node.getText()])),
+    );
+
+/**
+ * True when the config's top-level `app` hook is imported (`app: configureApp`, `{ app }`), so the builder calls it
+ * makes sit in a module this scan does not read. Nothing can be said about them, so they must not read as absent.
+ * Only the default-exported config object counts: an `app` key nested in another setting is not the hook.
+ */
+const isAppHookImported = (configFile: SourceFile): boolean => {
+    if (!PROJECT_CONFIG_FILENAMES.includes(configFile.getBaseName())) {
+        return false;
+    }
+
+    // By runtime key, so a quoted `"app"` or `["app"]` is the hook too: `getProperty` compares source text. The last
+    // one wins, as it does at runtime when a key repeats.
+    const hook = defaultExportObject(configFile)
+        ?.getProperties()
+        .findLast(
+            (property) => (Node.isPropertyAssignment(property) || Node.isShorthandPropertyAssignment(property)) && propertyKeyName(property) === APP_HOOK_KEY,
+        );
+    const imported = importedNames(configFile);
+
+    if (Node.isShorthandPropertyAssignment(hook)) {
+        return imported.has(APP_HOOK_KEY);
+    }
+
+    return Node.isPropertyAssignment(hook) && imported.has(chainRootOf(hook.getInitializer())?.getText() ?? "");
+};
+
+/**
+ * The `app` hook lives in `lunora.config.*` at the project root, and a worker entry may sit outside `lunora/`
+ * too, so the source walk never reaches either. Only the builder calls are read here: the name-only declarations
+ * are a `lunora/` concern.
+ */
+const readOutsideFileSignals = (project: Project, outsideFile: string): Pick<PlatformCodeSignals, "browserConfigured" | "deliveryAuthorization"> => {
+    // Syntax only, in a throwaway Project: a file added to the shared Project after it is built
+    // throws the program and its type checker away, and the next refresh would drop it again.
+    const configFile =
+        project.getSourceFile(outsideFile) ??
+        new Project({
+            compilerOptions: { allowJs: true },
+            skipFileDependencyResolution: true,
+            skipLoadingLibFiles: true,
+            useInMemoryFileSystem: true,
+        }).createSourceFile(outsideFile, readFileSync(outsideFile, "utf8"), { overwrite: true });
+    const configCalls = configFile.getDescendantsOfKind(SyntaxKind.CallExpression);
+
+    return {
+        browserConfigured:
+            isAppHookImported(configFile) ||
+            configCalls.some((call) => isAppBuilderCall(configFile, call, "browser") || callSignal(configFile, call) === "browserConfigured"),
+        deliveryAuthorization: configCalls.some((call) => isDeliveryAuthorizationCall(configFile, call)),
+    };
+};
 
 /**
  * Discover the AST-only platform signals in one pass over the `lunora/`
@@ -307,8 +469,9 @@ const declarationSignal = (sourceFile: SourceFile, call: CallExpression): keyof 
  * feature does not run the declaration without it — it fails — so a missed
  * declaration is worse than an over-reported one.
  */
-const discoverPlatformSignals = (project: Project, lunoraDirectory: string, projectConfigFile?: string): PlatformCodeSignals => {
+const discoverPlatformSignals = (project: Project, lunoraDirectory: string, projectConfigFile?: string, workerEntry?: string): PlatformCodeSignals => {
     const signals: PlatformCodeSignals = {
+        browserConfigured: false,
         containerEgressPolicy: false,
         deliveryAuthorization: false,
         durableStreams: false,
@@ -360,24 +523,15 @@ const discoverPlatformSignals = (project: Project, lunoraDirectory: string, proj
     // A route is a typed WebSocket too: the capability gate keys on `typedWebSockets`, which rooms also set.
     signals.typedWebSockets = signals.typedWebSockets || signals.socketRoutes;
 
-    // The `app` hook lives in `lunora.config.*` at the project root, outside
-    // `lunora/`, so the walk above never reaches it. Only the builder call is
-    // read here: the name-only declarations are a `lunora/` concern.
-    if (!signals.deliveryAuthorization && projectConfigFile !== undefined) {
-        // Syntax only, in a throwaway Project: a file added to the shared Project after it is built
-        // throws the program and its type checker away, and the next refresh would drop it again.
-        const configFile =
-            project.getSourceFile(projectConfigFile) ??
-            new Project({
-                compilerOptions: { allowJs: true },
-                skipFileDependencyResolution: true,
-                skipLoadingLibFiles: true,
-                useInMemoryFileSystem: true,
-            }).createSourceFile(projectConfigFile, readFileSync(projectConfigFile, "utf8"), { overwrite: true });
+    for (const outsideFile of new Set([projectConfigFile, workerEntry])) {
+        if (outsideFile === undefined || !existsSync(outsideFile) || (signals.deliveryAuthorization && signals.browserConfigured)) {
+            continue;
+        }
 
-        signals.deliveryAuthorization = configFile
-            .getDescendantsOfKind(SyntaxKind.CallExpression)
-            .some((call) => isDeliveryAuthorizationCall(configFile, call));
+        const fromFile = readOutsideFileSignals(project, outsideFile);
+
+        signals.browserConfigured = signals.browserConfigured || fromFile.browserConfigured;
+        signals.deliveryAuthorization = signals.deliveryAuthorization || fromFile.deliveryAuthorization;
     }
 
     return signals;

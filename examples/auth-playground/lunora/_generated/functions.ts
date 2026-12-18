@@ -55,20 +55,28 @@ export interface RegisteredLunoraFunction {
 }
 
 /**
+ * Drops the entry of a function whose export is missing. A dev server can
+ * evaluate this file against a module saved after codegen last ran, and one
+ * removed export must not fail every request until codegen catches up.
+ */
+const presentFunctions = (table: Record<string, RegisteredLunoraFunction>): Record<string, RegisteredLunoraFunction> =>
+    Object.fromEntries(Object.entries(table).filter(([, registered]) => registered !== undefined));
+
+/**
  * Static dispatch table. The key matches the `__lunoraRef` the client
  * emits (`api[namespace][fn].__lunoraRef === "namespace:fn"`).
  */
-export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
+export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = presentFunctions({
     "documents:create": lunora_documents_0.create as unknown as RegisteredLunoraFunction,
     "documents:list": lunora_documents_0.list as unknown as RegisteredLunoraFunction,
-};
+});
 
 /**
  * AOT-compiled argument validators (Worker-safe, no `eval`). Each is installed
  * onto its function's live `.args` object and consulted by the interpreted
  * parser as a zero-allocation fast path; anything it can't model is deferred.
  */
-installCompiledValidatorMap(lunora_documents_0.create.args, (source) => {
+if (lunora_documents_0.create !== undefined) installCompiledValidatorMap(lunora_documents_0.create.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["title"] !== "string") return DEFER;

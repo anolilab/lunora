@@ -1,3 +1,56 @@
+## @lunora/shard-engine [1.0.0-alpha.232](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.231...@lunora/shard-engine@1.0.0-alpha.232) (2026-12-18)
+
+- feat(runtime): let a named token open the live connection (#1950)
+
+## @lunora/shard-engine [1.0.0-alpha.231](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.230...@lunora/shard-engine@1.0.0-alpha.231) (2026-12-18)
+
+- fix(shard-engine)!: replay soft-delete stamps as the mirror stored them (#1941)
+
+## @lunora/shard-engine [1.0.0-alpha.230](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.229...@lunora/shard-engine@1.0.0-alpha.230) (2026-12-18)
+
+- fix(shard-engine): replay remote-write updates as the rows the mirror stored (#1939)
+
+## @lunora/shard-engine [1.0.0-alpha.229](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.228...@lunora/shard-engine@1.0.0-alpha.229) (2026-12-17)
+
+- feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)
+
+## @lunora/shard-engine [1.0.0-alpha.228](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.227...@lunora/shard-engine@1.0.0-alpha.228) (2026-12-17)
+
+- fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)
+
+## @lunora/shard-engine [1.0.0-alpha.227](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.226...@lunora/shard-engine@1.0.0-alpha.227) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
+## @lunora/shard-engine [1.0.0-alpha.226](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.225...@lunora/shard-engine@1.0.0-alpha.226) (2026-12-16)
+
+- feat(studio)!: switch between named deployments and host the Studio safely (#1921)
+
+## @lunora/shard-engine [1.0.0-alpha.225](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.224...@lunora/shard-engine@1.0.0-alpha.225) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+- feat: explain an RLS decision from Studio, MCP and the CLI (#1895)
+
+## @lunora/shard-engine [1.0.0-alpha.224](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.223...@lunora/shard-engine@1.0.0-alpha.224) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
+## @lunora/shard-engine [1.0.0-alpha.223](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.222...@lunora/shard-engine@1.0.0-alpha.223) (2026-12-10)
+
+- feat!: add migrate and report-bug skills, default error docsUrl (#1869)
+
+## @lunora/shard-engine [1.0.0-alpha.222](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.221...@lunora/shard-engine@1.0.0-alpha.222) (2026-12-06)
+
+- fix(server): judge write policies on the row the store writes (#1865)
+
+## @lunora/shard-engine [1.0.0-alpha.221](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.220...@lunora/shard-engine@1.0.0-alpha.221) (2026-12-06)
+
+- fix(values)!: type a write by what a v.from schema accepts (#1862)
+
+## @lunora/shard-engine [1.0.0-alpha.220](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.219...@lunora/shard-engine@1.0.0-alpha.220) (2026-12-05)
+
+- fix: treat a deploy as development only when every env var says so (#1843)
+
 ## @lunora/shard-engine [1.0.0-alpha.219](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.218...@lunora/shard-engine@1.0.0-alpha.219) (2026-12-01)
 
 - perf(server): batch checked bulk deletes and patches under RLS (#1809)

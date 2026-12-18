@@ -102,6 +102,22 @@ describe("retained rooms when delivery authorization is enabled", () => {
         expect(shard.roomCalls).toEqual([]);
     });
 
+    it.each(["whisper", "whisper_subscribe"])("refuses a retained topic named by a %s frame once, and a fresh topic too", async (type) => {
+        expect.hasAssertions();
+
+        const test = await retainedRooms();
+        const shard = test.enable();
+        const [sender] = test.members();
+
+        await send(shard, sender, type);
+        await send(shard, sender, type, "typing");
+
+        expect(sender.frames.filter((frame) => frame.type === "error")).toEqual([
+            expect.objectContaining({ code: "NOT_IMPLEMENTED", topic: "room:chat" }),
+            expect.objectContaining({ code: "NOT_IMPLEMENTED", topic: "typing" }),
+        ]);
+    });
+
     it("includes a closing socket even after the host stopped enumerating it", async () => {
         expect.hasAssertions();
 

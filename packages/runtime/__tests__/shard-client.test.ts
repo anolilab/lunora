@@ -6,7 +6,7 @@
  * the abstraction is that an adopter never has to reproduce it (and cannot get the
  * trust-boundary header subtly wrong).
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { encodeIdentityHeader, isByteStringSafe } from "../../../shared/identity-header";
 import { ORIGIN_PAYWALL_APPLIED, ORIGIN_PAYWALL_HEADER } from "../../../shared/origin-paywall";
@@ -212,6 +212,23 @@ describe("createShardClient", () => {
 
         await expect(call).rejects.toMatchObject({ code: "FORBIDDEN" });
         await expect(call).rejects.toThrow("not your shard");
+    });
+
+    it("keeps the shard's status on a custom code and does not warn that it lacks one", async () => {
+        expect.assertions(3);
+
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { namespace } = createNamespace(() => Response.json({ error: { code: "SHARD_CLIENT_CUSTOM_CODE", message: "over the limit" } }, { status: 402 }));
+
+        const error = (await createShardClient(namespace, { shardKey: "u1" })
+            .call("mcp:listNodes", {})
+            .catch((error_: unknown) => error_)) as { code?: string; status?: number };
+
+        expect(error.code).toBe("SHARD_CLIENT_CUSTOM_CODE");
+        expect(error.status).toBe(402);
+        expect(warn).not.toHaveBeenCalled();
+
+        warn.mockRestore();
     });
 
     it("surfaces a non-2xx with no error envelope instead of reading it as success", async () => {

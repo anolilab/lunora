@@ -19,7 +19,7 @@ import type { ConnectLiveStreamOptions, LiveStream, LiveStreamSubscribeError } f
 import { connectLiveStream } from "./live-stream";
 
 /** Options for {@link subscribeLiveTopic}. */
-interface SubscribeLiveTopicOptions extends Omit<ConnectLiveStreamOptions, "fetch"> {
+interface SubscribeLiveTopicOptions extends ConnectLiveStreamOptions {
     /** Called when the shard refuses this subscription (403, 409, 429 and similar). */
     onError?: (error: LiveStreamSubscribeError) => void;
     /** Called for every event on `topic`. */
@@ -45,10 +45,33 @@ interface SharedStream {
 
 const shared = new Map<string, SharedStream>();
 
+const fetchIds = new WeakMap<object, number>();
+let fetchCount = 0;
+
+/** A stable number for a `fetch` function, so connections that use different transports are never shared. */
+const fetchId = (fetchImpl: typeof fetch | undefined): number => {
+    if (fetchImpl === undefined) {
+        return 0;
+    }
+
+    let id = fetchIds.get(fetchImpl);
+
+    if (id === undefined) {
+        fetchCount += 1;
+        id = fetchCount;
+        fetchIds.set(fetchImpl, id);
+    }
+
+    return id;
+};
+
 /** Connections are shared only when they would be configured identically. */
 const keyFor = (options: SubscribeLiveTopicOptions): string =>
     JSON.stringify([
         options.url,
+        // The transport the stream will use: it falls back to the global `fetch` as it is now, so an omitted
+        // `fetch` and an explicit global one share, and a global replaced since opens a new stream.
+        fetchId(options.fetch ?? globalThis.fetch),
         options.sessionKey,
         options.withCredentials === true,
         options.retryDelay,
@@ -65,9 +88,13 @@ const subscribeLiveTopic = (options: SubscribeLiveTopicOptions): (() => void) =>
     let entry = shared.get(key);
 
     if (entry === undefined) {
-        const { headers, maxDelayMs, retryDelay, withCredentials } = options;
+        const { fetch: fetchImpl, headers, maxDelayMs, retryDelay, withCredentials } = options;
 
-        entry = { closeTimer: undefined, refs: 0, stream: connectLiveStream(options.url, { headers, maxDelayMs, retryDelay, withCredentials }) };
+        entry = {
+            closeTimer: undefined,
+            refs: 0,
+            stream: connectLiveStream(options.url, { fetch: fetchImpl, headers, maxDelayMs, retryDelay, withCredentials }),
+        };
         shared.set(key, entry);
     }
 
@@ -104,7 +131,7 @@ const subscribeLiveTopic = (options: SubscribeLiveTopicOptions): (() => void) =>
  * What a framework hook takes besides the topic reference: the transport tuning of
  * {@link SubscribeLiveTopicOptions}, with `onEvent` typed by the topic's declared payload.
  */
-interface LiveTopicOptions<Payload = unknown> extends Omit<SubscribeLiveTopicOptions, "onEvent" | "topic" | "url"> {
+interface LiveTopicOptions<Payload = unknown> extends Omit<SubscribeLiveTopicOptions, "fetch" | "onEvent" | "topic" | "url"> {
     /** Called for every event on the topic. The payload is the type the topic declares. */
     onEvent?: (payload: Payload) => void;
 
@@ -121,15 +148,18 @@ interface LiveTopicOptions<Payload = unknown> extends Omit<SubscribeLiveTopicOpt
  * hook goes through this, so they all build the same connection (and so share it).
  */
 const liveTopicSubscription = <Payload>(
-    client: { readonly url: string },
+    client: { readonly configuredFetch?: typeof fetch; readonly url: string },
     ref: LiveTopicRef<Payload>,
     options: LiveTopicOptions<Payload> = {},
 ): SubscribeLiveTopicOptions => {
     const { onEvent, shardKey, ...transport } = options;
     const { __lunoraLive: stream, topic } = ref;
+    // The client's own `fetch`, when it was given one: the global may not stream (React Native).
+    const fetchImpl = client.configuredFetch;
 
     return {
         ...transport,
+        ...(fetchImpl === undefined ? {} : { fetch: fetchImpl }),
         onEvent: onEvent as ((payload: unknown) => void) | undefined,
         topic,
         url: joinUrl(client.url, withQuery(liveConnectPath(stream), { shard: shardKey })),

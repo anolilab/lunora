@@ -43,6 +43,16 @@ To scope by something else (a team, a workspace), change `presenceTenant` — it
 
 Tune the time-to-live by editing `PRESENCE_TTL_MS` in `lunora/presence/schema.ts` (default 30s), and the `.ttl()` `after` beside it to match. Keep your client heartbeat cadence well under it.
 
+## Row-level security
+
+Each function carries `.use(rls(...))`, so presence works on a `.rls("required")` schema (the mode
+`lunora init --here` scaffolds) as well as without one. `presencePolicies` in
+`lunora/presence/index.ts` states the rules above as policies: a caller reads only their tenant's
+rows, writes only a row they may own (an anonymous row can be claimed by its session's signed-in
+user), and deletes their own row or an expired one. `sweep` gets `presenceSweepPolicies`, which
+reaches expired rows of any tenant and nothing live. Change `presenceTenant` and the policies
+follow, since they call it.
+
 ## Use it from React
 
 The client half ships in `@lunora/react` as the `usePresence` hook — it calls `heartbeat` on an interval (and on tab-visibility changes), subscribes to `listPresent`, and calls `leave` when the room changes or the component unmounts:

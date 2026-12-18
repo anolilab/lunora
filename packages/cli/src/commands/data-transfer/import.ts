@@ -3,7 +3,7 @@
  * POST batches to `POST /_lunora/admin/import`.
  *
  * Authentication mirrors `vis migrate`: an admin bearer via `--token` or
- * `LUNORA_ADMIN_TOKEN`. `--prod` (with an explicit `--url`) is the guardrail
+ * `LUNORA_ADMIN_TOKEN`. `--prod` (with `--url` or a production link) is the guardrail
  * against accidentally targeting localhost in production scripts.
  */
 import { createReadStream } from "node:fs";
@@ -71,11 +71,27 @@ interface ImportCommandOptions {
      * anything else a user might point at.
      */
     from?: ImportSourceName;
+
     logger: Logger;
+    /** Logged when `prod` is set with no `url`. The CLI names `--url` and `lunora link`; other callers get the bare refusal. */
+    missingUrlHint?: string;
 
     /** How the rows the target already holds are treated. Defaults to `append`; see {@link ImportMode}. */
     mode?: ImportMode;
+
+    /**
+     * Called once, just before the first write reaches the target: after the plan, the confirmation and every
+     * refusal, so a caller can record that the target may now be partly written whatever happens next. Gets the
+     * tables the file has rows for and the {@link ImportCommandOptions.replaceTables}, the only ones the import writes.
+     */
+    onWriteStart?: (tables: string[]) => void;
     prod?: boolean;
+
+    /**
+     * Tables `--mode replace` makes match the file even when it has no row of them, so their stored rows are deleted.
+     * Without it a table the file has no rows for is not compared, and keeps its rows.
+     */
+    replaceTables?: ReadonlyArray<string>;
 
     /**
      * Scan the export for columns holding `_storage` ids and write a candidate
@@ -185,9 +201,15 @@ interface ImportRequest {
  * different buckets (a flag combination is usage, a missing bearer is auth), and
  * a bare `undefined` left the caller unable to tell them apart.
  */
+const IMPORT_MISSING_URL = "--prod needs a Worker url (refusing to import to the implicit localhost worker)";
+
+/** The result's error for a refused request: a missing --prod url keeps the caller's hint. */
+const importRefusalError = (options: ImportCommandOptions): string =>
+    options.prod && options.url === undefined ? (options.missingUrlHint ?? IMPORT_MISSING_URL) : "import: could not resolve the worker URL and admin token";
+
 const resolveImportRequest = async (options: ImportCommandOptions): Promise<ImportRequest | Refusal> => {
     if (options.prod && options.url === undefined) {
-        options.logger.error("--prod requires an explicit --url (refusing to import to the implicit localhost worker)");
+        options.logger.error(options.missingUrlHint ?? IMPORT_MISSING_URL);
 
         return { refused: EXIT_CODE.USAGE };
     }
@@ -1206,6 +1228,10 @@ const needsPlan = (options: Pick<ImportCommandOptions, "dryRun" | "yes">, mode: 
 const writeIndexing = (mode: ImportMode, written: SourceIndex): { index: SourceIndex; keepIds: boolean } | undefined =>
     mode === "replace" ? { index: written, keepIds: true } : undefined;
 
+/** The index the file's rows are counted into, holding `replace`'s {@link ImportCommandOptions.replaceTables} before any row. */
+const initialSourceIndex = (mode: ImportMode, replaceTables: ReadonlyArray<string> = []): SourceIndex =>
+    new Map(mode === "replace" ? replaceTables.map((table) => [table, { duplicates: 0, ids: new Set<string>(), rows: 0, unkeyed: 0 }]) : []);
+
 /** The plan the run acts on, or the result to stop on. */
 const planUnlessAppend = async (
     options: ImportCommandOptions,
@@ -1259,7 +1285,7 @@ const runImportCommand = async (options: ImportCommandOptions): Promise<ImportCo
 
     if (isRefusal(request)) {
         // `resolveImportRequest` logged the reason; its code says which kind.
-        return { body: undefined, code: request.refused, error: "import: could not resolve the worker URL and admin token", inserted: 0 };
+        return { body: undefined, code: request.refused, error: importRefusalError(options), inserted: 0 };
     }
 
     const { baseUrl, fetchImpl, token } = request;
@@ -1288,7 +1314,7 @@ const runImportCommand = async (options: ImportCommandOptions): Promise<ImportCo
 
     // The check carries the mode too: a worker whose global importer cannot replace refuses those rows here,
     // before any blob or shard row is written, rather than after the shard plane has already been overwritten.
-    const sourceIndex: SourceIndex = new Map();
+    const sourceIndex = initialSourceIndex(mode, options.replaceTables);
     const check = await runImportPass(
         quietOptions(options),
         source,
@@ -1324,6 +1350,8 @@ const runImportCommand = async (options: ImportCommandOptions): Promise<ImportCo
 
         return { body: undefined, code: 1, error, inserted: 0 };
     }
+
+    options.onWriteStart?.([...sourceIndex.keys()]);
 
     // Phase 2: move the files, so no imported document can reference an object
     // that is not there yet.

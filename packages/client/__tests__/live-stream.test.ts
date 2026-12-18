@@ -2,6 +2,7 @@ import { encodeWire } from "@lunora/wire";
 import { describe, expect, it, vi } from "vitest";
 
 import { RESUBSCRIBE_CONCURRENCY } from "../src/client-tuning";
+import type { LiveStreamSubscribeError } from "../src/live-stream";
 import { connectLiveStream } from "../src/live-stream";
 
 /**
@@ -101,6 +102,110 @@ const flush = async (turns = 12): Promise<void> => {
 };
 
 describe("connectLiveStream", () => {
+    it("refuses a re-subscribe made from an error callback on a later task, not in the same pass", async () => {
+        expect.hasAssertions();
+
+        let calls = 0;
+        let firstPassOver = false;
+        let secondCallAfterFirstPass: boolean | undefined;
+        const bufferedFetch = (): Promise<Response> =>
+            Promise.resolve({ body: undefined, headers: new Headers(), ok: true, status: 200 } as unknown as Response);
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: bufferedFetch });
+        const resubscribe = (): void => {
+            calls += 1;
+
+            if (calls === 1) {
+                queueMicrotask(() => {
+                    firstPassOver = true;
+                });
+            }
+
+            if (calls === 2) {
+                secondCallAfterFirstPass = firstPassOver;
+            }
+
+            if (calls < 3) {
+                live.subscribe({ id: "s1", onError: resubscribe, topic: "feed" });
+            }
+        };
+
+        live.subscribe({ id: "s1", onError: resubscribe, topic: "feed" });
+        await vi.waitFor(() => {
+            expect(calls).toBe(3);
+        });
+
+        // Iterating the live map would have visited the re-subscribed entry again in the same pass, forever.
+        expect(secondCallAfterFirstPass).toBe(true);
+
+        live.close();
+    });
+
+    it("stops reconnecting and rejects ready once the runtime's fetch shows it cannot stream", async () => {
+        expect.hasAssertions();
+
+        let connects = 0;
+        const bufferedFetch = (): Promise<Response> => {
+            connects += 1;
+
+            return Promise.resolve({ body: undefined, headers: new Headers(), ok: true, status: 200 } as unknown as Response);
+        };
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: bufferedFetch, retryDelay: 1 });
+
+        await expect(live.ready).rejects.toThrow(/streaming-capable fetch/u);
+
+        // A subscriber arriving after the failure hears the same refusal instead of waiting forever.
+        const late = await new Promise<LiveStreamSubscribeError>((resolve) => {
+            live.subscribe({ id: "late", onError: resolve, topic: "feed" });
+        });
+
+        expect(late.message).toMatch(/streaming-capable fetch/u);
+        expect(connects).toBe(1);
+
+        live.close();
+    });
+
+    it("reconnects on a 204 instead of refusing the subscriptions", async () => {
+        expect.hasAssertions();
+
+        const errors: LiveStreamSubscribeError[] = [];
+        let connects = 0;
+        const noContentFetch = (): Promise<Response> => {
+            connects += 1;
+
+            return Promise.resolve(new Response(null, { status: 204 }));
+        };
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: noContentFetch, retryDelay: 1 });
+
+        live.subscribe({ id: "s1", onError: (error) => errors.push(error), topic: "feed" });
+        await vi.waitFor(() => {
+            expect(connects).toBeGreaterThan(1);
+        });
+
+        expect(errors).toStrictEqual([]);
+
+        live.close();
+    });
+
+    it("tells a subscriber when the runtime's fetch returns no stream body", async () => {
+        expect.hasAssertions();
+
+        const errors: LiveStreamSubscribeError[] = [];
+        // A buffering fetch (React Native's) hands back a response whose `body` is missing.
+        const bufferedFetch = (): Promise<Response> =>
+            Promise.resolve({ body: undefined, headers: new Headers(), ok: true, status: 200 } as unknown as Response);
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: bufferedFetch });
+
+        live.subscribe({ id: "s1", onError: (error) => errors.push(error), topic: "feed" });
+        await vi.waitFor(() => {
+            expect(errors).toHaveLength(1);
+        });
+
+        expect(errors[0]?.status).toBe(0);
+        expect(errors[0]?.message).toMatch(/streaming-capable fetch/u);
+
+        live.close();
+    });
+
     it("subscribes, delivers events, and unsubscribes over one connection", async () => {
         expect.assertions(5);
 

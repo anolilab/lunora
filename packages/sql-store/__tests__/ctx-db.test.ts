@@ -746,6 +746,29 @@ describe("createSqlCtxDb — soft-delete + rank companion", () => {
         expect(afterRestore.page.map((row) => row.slug)).toStrictEqual(["a", "b"]);
     });
 
+    it("restore() takes the caller's verdict on the restored row and keeps the row deleted when refused", async () => {
+        expect.assertions(3);
+
+        const writer = makeSoftRankWriter();
+        const id = await writer.insert("notes", { archived: false, body: "a", priority: 30, slug: "a" });
+
+        await writer.delete("notes", id);
+
+        const seen: unknown[] = [];
+
+        await expect(
+            writer.restore?.("notes", id, {
+                verify: (_previous, next) => {
+                    seen.push(next["deletedAt"]);
+
+                    return false;
+                },
+            }),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(seen).toStrictEqual([null]);
+        await expect(writer.findFirst("notes", { where: { slug: "a" } })).resolves.toBeNull();
+    });
+
     it("patching a rank field of a soft-deleted row does not resurrect it in rank (regression)", async () => {
         expect.assertions(1);
 
@@ -1283,6 +1306,28 @@ describe("createSqlCtxDb — _creationTime is server-authoritative", () => {
 
         expect(update).toBeDefined();
         expect(update?.params[0]).toBe(5);
+    });
+
+    it("replace() refuses asStored before it writes, rather than clearing the columns the document leaves out", async () => {
+        expect.assertions(2);
+
+        const snapshotRow = { _creationTime: 42, archived: 0, body: "x", id: "row1", priority: 1, slug: "s" };
+        const { calls, exec } = recordingExecWithParams([snapshotRow]);
+        const writer = createSqlCtxDb({ clock: () => CLOCK, dialect: makeSqliteDialect(), exec, schema });
+
+        await expect(writer.replace("notes", "row1", { body: "y" }, { asStored: {} })).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
+        expect(calls.some((call) => /^\s*(?:update|insert|delete)\b/iu.test(call.sql))).toBe(false);
+    });
+
+    it("delete() refuses asStored before it writes, rather than stamping its own marker over the image", async () => {
+        expect.assertions(2);
+
+        const snapshotRow = { _creationTime: 42, archived: 0, body: "x", id: "row1", priority: 1, slug: "s" };
+        const { calls, exec } = recordingExecWithParams([snapshotRow]);
+        const writer = createSqlCtxDb({ clock: () => CLOCK, dialect: makeSqliteDialect(), exec, schema });
+
+        await expect(writer.delete("notes", "row1", { asStored: { set: { deletedAt: 5 } } })).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
+        expect(calls.some((call) => /^\s*(?:update|insert|delete)\b/iu.test(call.sql))).toBe(false);
     });
 });
 

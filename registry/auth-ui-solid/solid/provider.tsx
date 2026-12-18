@@ -2,7 +2,7 @@ import { LunoraError } from "@lunora/errors";
 import type { Component, Context, JSX } from "solid-js";
 import { createContext, createMemo, createSignal, onCleanup, Show, useContext } from "solid-js";
 
-import type { AuthUIConfig, ControllerContext } from "../core/config";
+import type { AuthUIConfig, ControllerContext, ForwardedConfig } from "../core/config";
 import { DEFAULT_BASE_PATH, resolveContext } from "../core/config";
 import { defaultNav } from "../core/default-nav";
 import type { DiscoveredConfig } from "../core/discovery";
@@ -120,7 +120,9 @@ const AuthUIProvider = (props: AuthUIProviderProps): JSX.Element => {
                 avatar: { maxSize: props.avatar?.maxSize, upload: props.avatar?.upload === undefined ? undefined : handlers.upload },
                 basePath: props.basePath,
                 forgotPassword: props.forgotPassword,
+                locale: props.locale,
                 localization: props.localization,
+                localizations: props.localizations,
                 nav: handlers.nav,
                 onError: handlers.onError,
                 onSessionChange: handlers.onSessionChange,
@@ -128,10 +130,11 @@ const AuthUIProvider = (props: AuthUIProviderProps): JSX.Element => {
                 password: props.password,
                 plugins: props.plugins,
                 redirects: props.redirects,
+                signOutUrl: props.signOutUrl,
                 social: props.social,
                 theme: props.theme,
                 viewPaths: props.viewPaths,
-            },
+            } satisfies ForwardedConfig,
             discovered(),
         ),
     );
@@ -173,8 +176,15 @@ const useAuthUI = (): ControllerContext => {
     return value.core;
 };
 
+/**
+ * Like {@link useAuthUI} but `undefined` outside a provider, for the few pieces
+ * (the app-shell toaster) that must keep working without one. Not part of the
+ * package surface.
+ */
+const useOptionalAuthUI = (): ControllerContext | undefined => useContext(AuthUIContext)?.core;
+
 /** Read the optional framework `Link` from the nearest provider. */
 const useAuthUILink = (): AuthUILink | undefined => useContext(AuthUIContext)?.Link;
 
 export type { AuthUILink, AuthUIProviderProps };
-export { AuthUIProvider, useAuthUI, useAuthUILink };
+export { AuthUIProvider, useAuthUI, useAuthUILink, useOptionalAuthUI };

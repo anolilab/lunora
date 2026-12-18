@@ -5,7 +5,14 @@
     "description": "Copy-in, user-owned Solid auth screens on top of the base `auth` item and @lunora/solid: sign in/up, forgot/reset password, magic link, email OTP, two-factor (verify + setup), account & security settings, and organizations. Framework-agnostic controllers under lunora/auth-ui/core, thin Solid views under lunora/auth-ui/solid, and minimal token-aligned CSS — no Tailwind. Edit anything; upgrades are 3-way merged.",
     "docs": "Import lunora/auth-ui/styles.css once and mount the provider from lunora/auth-ui/solid, passing the authClient from lunora/auth-ui/client.ts plus your router into the nav adapter. Requires the base `auth` server item (auto-added). Enable optional flows by also running `lunora add auth-magic-link` / `auth-otp` and flipping the matching `plugins` in lunora/auth-ui/client.ts.",
     "requires": ["auth"],
-    "deps": { "@lunora/solid": "workspace:*", "@lunora/auth": "workspace:*", "@lunora/errors": "workspace:*", "better-auth": "1.7.29" },
+    "deps": {
+        "@lunora/solid": "workspace:*",
+        "@lunora/auth": "workspace:*",
+        "@lunora/errors": "workspace:*",
+        "@better-auth/oauth-provider": "1.7.29",
+        "@better-auth/passkey": "1.7.29",
+        "better-auth": "1.7.29"
+    },
     "files": [
         { "from": "client.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/client.ts" },
         { "from": "core/accounts.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/accounts.ts" },
@@ -33,6 +40,7 @@
         { "from": "core/invitations.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/invitations.ts" },
         { "from": "core/labels.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/labels.ts" },
         { "from": "core/last-login-method.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/last-login-method.ts" },
+        { "from": "core/localization-de.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/localization-de.ts" },
         { "from": "core/localization.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/localization.ts" },
         { "from": "core/magic-link.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/magic-link.ts" },
         { "from": "core/map-error.ts", "merge": "create-or-skip", "to": "lunora/auth-ui/core/map-error.ts" },

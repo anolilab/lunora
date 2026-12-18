@@ -51,6 +51,24 @@ describe("ensureGitignoreEntries", () => {
         expect(read().split("\n")).toEqual(expect.arrayContaining(PATTERNS));
     });
 
+    it("appends nothing on a dry run, and returns what is missing", () => {
+        expect.hasAssertions();
+
+        writeFileSync(join(directory, ".gitignore"), ".celld/\n");
+
+        expect(ensureGitignoreEntries(directory, PATTERNS, { dryRun: true })).toEqual(PATTERNS.slice(1));
+        expect(read()).toBe(".celld/\n");
+    });
+
+    // Root may write to every file, whatever its mode.
+    it.skipIf(process.getuid?.() === 0)("throws on a dry run when the patterns could not be appended", () => {
+        expect.hasAssertions();
+
+        writeFileSync(join(directory, ".gitignore"), "", { mode: 0o444 });
+
+        expect(() => ensureGitignoreEntries(directory, PATTERNS, { dryRun: true })).toThrow(/EACCES|EPERM/u);
+    });
+
     it("keeps an edit another process made between the read and the write", () => {
         expect.hasAssertions();
 

@@ -4,7 +4,7 @@ import { AuthUIProvider, ForgotPasswordCard, SignInCard, SignUpCard } from "@lun
 import type { CSSProperties, ReactElement } from "react";
 import { useState } from "react";
 
-import { authClient } from "./auth-client.js";
+import { authClient } from "./auth-client";
 
 type Screen = "forgot" | "sign-in" | "sign-up";
 

@@ -38,6 +38,9 @@ vi.mock("@lunora/auth/plugins", () => {
         admin: () => {
             return {};
         },
+        defaultActiveOrganization: () => {
+            return {};
+        },
         emailOTP: (options: unknown) => options,
         magicLink: (options: unknown) => options,
         organization: () => {
@@ -48,12 +51,29 @@ vi.mock("@lunora/auth/plugins", () => {
         },
     };
 });
+const mailSend = vi.hoisted(() => vi.fn<(message: unknown) => Promise<{ id: string }>>());
+
 // eslint-disable-next-line vitest/prefer-import-in-mock -- the package is not a dependency of this one, so it cannot be resolved as a type
 vi.mock("@lunora/mail", () => {
-    return {
-        createMailerFromEnv: () => {
-            return { send: vi.fn<() => void>() };
+    // Renders html as well as text, as the `auth-emails` item's styled templates do, so a call site
+    // that drops the html shows up in what reaches `send`.
+    const template = {
+        locales: ["en"],
+        render: async (variables: { code?: string; url?: string }) => {
+            const credential = variables.url ?? variables.code ?? "";
+
+            return { html: `<p>${credential}</p>`, locale: "en", subject: "Subject", text: credential };
         },
+    };
+
+    return {
+        createAuthEmails: () => {
+            return { magicLink: template, organizationInvitation: template, otp: template, resetPassword: template, verifyEmail: template };
+        },
+        createMailerFromEnv: () => {
+            return { send: mailSend };
+        },
+        negotiateLocale: () => undefined,
     };
 });
 // eslint-disable-next-line vitest/prefer-import-in-mock -- the package is not a dependency of this one, so it cannot be resolved as a type
@@ -167,6 +187,22 @@ describe("auth items log a credential only in a development deployment", () => {
             expect(calls).toBe(1);
             expect(String(log.mock.calls[0]?.[0])).toContain(LINK);
         });
+    });
+});
+
+describe("auth items send the rendered mail", () => {
+    // The `auth-emails` item documents swapping in styled templates as the whole change, so every
+    // call site must hand the mailer the html its template rendered, not only the text.
+    it.each(items)("$name passes the rendered html to the mailer", async ({ send }) => {
+        expect.assertions(1);
+
+        mailSend.mockReset().mockResolvedValue({ id: "id" });
+
+        await (
+            await send({ MAIL_FROM: "noreply@x.test" })
+        )(credential);
+
+        expect(mailSend).toHaveBeenCalledWith(expect.objectContaining({ html: `<p>${LINK}</p>`, subject: "Subject", text: LINK }));
     });
 });
 

@@ -99,3 +99,21 @@ describe("svelte AuthorizedAppsCard", () => {
         expect(screen.queryByText("Authorized applications")).toBeNull();
     });
 });
+
+describe("svelte locale", () => {
+    it("re-renders the cards in the new language when `locale` changes", async () => {
+        expect.assertions(2);
+
+        const { rerender } = render(OAuthHarness, { props: { authClient: oauthClient().client, card: "consent", consentId: "c1", nav: fakeNav() } });
+
+        await waitFor(() => {
+            expect(screen.getByText("Authorize application")).toBeDefined();
+        });
+
+        await rerender({ locale: "de" });
+
+        await waitFor(() => {
+            expect(screen.getByText("Anwendung autorisieren")).toBeDefined();
+        });
+    });
+});

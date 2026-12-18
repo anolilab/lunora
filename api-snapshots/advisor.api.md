@@ -756,6 +756,7 @@ interface AdvisorRlsProcedure {
     file: string;
     line?: number;
     rlsTables: ReadonlyArray<string>;
+    rlsUnresolved?: boolean;
     tablesRead: ReadonlyArray<string>;
     tablesWritten: ReadonlyArray<string>;
     usesRls: boolean;
@@ -883,6 +884,7 @@ interface AdvisorStorageUpload {
 interface AdvisorTable {
     columnKinds?: Record<string, string>;
     commitOrdered?: boolean;
+    componentInternal?: boolean;
     externallyManaged?: boolean;
     externalSource?: AdvisorExternalSource;
     fields: ReadonlyArray<string>;
@@ -1944,6 +1946,12 @@ const relationReferencesUnknownField: Lint;
 
 ```ts
 const relationReferencesUnknownTable: Lint;
+```
+
+### `rlsNotRequired` (const)
+
+```ts
+const rlsNotRequired: Lint;
 ```
 
 ### `rlsUncoveredTable` (const)

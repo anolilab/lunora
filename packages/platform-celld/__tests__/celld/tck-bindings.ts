@@ -131,6 +131,23 @@ const checkKv = async (env: BindingEnv): Promise<void> => {
     await kv.delete("doc");
 
     same(await kv.get("doc"), null, "get() after delete()");
+
+    // The bulk read is one binding call over an array of keys, so a host whose `get` ignores arrays fails here.
+    await kv.put("many-a", { n: 1 });
+    await kv.put("many-b", { n: 2 });
+
+    same(
+        [...(await kv.getMany(["many-a", "many-b", "many-gone"]))],
+        [
+            ["many-a", { n: 1 }],
+            ["many-b", { n: 2 }],
+            ["many-gone", null],
+        ],
+        "getMany()",
+    );
+
+    await kv.delete("many-a");
+    await kv.delete("many-b");
 };
 
 /**

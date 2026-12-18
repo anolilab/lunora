@@ -82,8 +82,8 @@
  *
  * The consequence is the important part: **`select` sees every row in the
  * table.** Scope it yourself — by shard key, tenant column, or an explicit
- * predicate — exactly as you would in a migration or a cron job, which run in
- * this same tier.
+ * predicate — exactly as you would in a migration, which runs in this same
+ * tier. A cron job does not: it runs RLS-guarded like any other procedure.
  *
  * Its first ever run always fires, with whatever the read returns (often an
  * empty list), because "no baseline" is read as "changed" and never as

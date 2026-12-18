@@ -1,3 +1,19 @@
+## @lunora/solid [1.0.0-alpha.300](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.299...@lunora/solid@1.0.0-alpha.300) (2026-12-18)
+
+- fix(errors): warn on a custom code with no status (#1947)
+
+## @lunora/solid [1.0.0-alpha.299](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.298...@lunora/solid@1.0.0-alpha.299) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+
+## @lunora/solid [1.0.0-alpha.298](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.297...@lunora/solid@1.0.0-alpha.298) (2026-12-06)
+
+- feat(flags): validate object flags against a schema (#1861)
+
+## @lunora/solid [1.0.0-alpha.297](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.296...@lunora/solid@1.0.0-alpha.297) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/solid [1.0.0-alpha.296](https://github.com/anolilab/lunora/compare/@lunora/solid@1.0.0-alpha.295...@lunora/solid@1.0.0-alpha.296) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7

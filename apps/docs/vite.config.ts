@@ -70,7 +70,9 @@ export default defineConfig(async ({ mode }) => {
         },
         plugins: [
             // Must come first so it owns the `ssr` environment before `tanstackStart()` configures it.
-            cloudflare({ viteEnvironment: { name: "ssr" } }),
+            // A deploy (alchemy.run.ts) injects alchemy's own Cloudflare plugin, which carries the
+            // deployed bindings; a second instance from here would claim the same environment.
+            ...(process.env.ALCHEMY_CLOUDFLARE_VITE_INJECTED === "1" ? [] : [cloudflare({ viteEnvironment: { name: "ssr" } })]),
             ...plugins,
             mdx(await import("./source.config")),
             tailwindcss(),

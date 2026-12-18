@@ -9,11 +9,13 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { runCodegen } from "@lunora/codegen";
+import { discoverRlsProcedures, runCodegen } from "@lunora/codegen";
 import { applyEdits, modify, parse as parseJsonc } from "jsonc-parser";
+import type { Node as TsNode } from "ts-morph";
+import { Node, Project, ts } from "ts-morph";
 import { ScriptTarget, transpileModule } from "typescript";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -36,6 +38,9 @@ export const schema = defineSchema({
     messages: defineTable({ text: v.string() }),
 });
 `;
+
+/** {@link BASE_SCHEMA} in the mode `lunora init --here` scaffolds. */
+const REQUIRED_SCHEMA = BASE_SCHEMA.replace("});\n", '}).rls("required");\n');
 
 /** Every item directory under `registry/` that ships a manifest. */
 const itemNames = readdirSync(registryRoot).filter((entry) => {
@@ -231,6 +236,137 @@ const emittedDependencies = (): { needed: string[]; undeclared: string[] } => {
     return { needed, undeclared };
 };
 
+/** Whether `node` itself reads `.db`: `ctx.db`, or `db` destructured out of something. */
+const readsDatabase = (node: TsNode): boolean =>
+    (Node.isPropertyAccessExpression(node) && node.getName() === "db") ||
+    (Node.isBindingElement(node) && (node.getPropertyNameNode()?.getText() ?? node.getName()) === "db");
+
+/** The declarations inside `lunoraDirectory` an identifier names, through an import alias too. */
+const declarationsNamedBy = (identifier: TsNode, lunoraDirectory: string): TsNode[] => {
+    const symbol = identifier.getSymbol();
+    const target = symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol;
+
+    return (target?.getDeclarations() ?? []).filter(
+        (declaration) =>
+            declaration.getSourceFile().getFilePath().startsWith(lunoraDirectory) &&
+            (Node.isVariableDeclaration(declaration) || Node.isFunctionDeclaration(declaration)),
+    );
+};
+
+/** Whether `root`, or a declaration it names anywhere in `lunoraDirectory`, reads `.db`. */
+const reachesDatabase = (root: TsNode, lunoraDirectory: string): boolean => {
+    const seen = new Set<TsNode>();
+    const queue: TsNode[] = [root];
+
+    while (queue.length > 0) {
+        const node = queue.pop() as TsNode;
+
+        if (!seen.has(node)) {
+            seen.add(node);
+
+            const descendants = [node, ...node.getDescendants()];
+
+            if (descendants.some((descendant) => readsDatabase(descendant))) {
+                return true;
+            }
+
+            queue.push(
+                ...descendants.filter((descendant) => Node.isIdentifier(descendant)).flatMap((identifier) => declarationsNamedBy(identifier, lunoraDirectory)),
+            );
+        }
+    }
+
+    return false;
+};
+
+/** A procedure's builder chain, root first: `.input(…)`, each `.use(…)`, then the terminal `.query/.mutation/.action(handler)`. */
+const chainSteps = (initializer: TsNode): { args: TsNode[]; method: string }[] => {
+    const steps: { args: TsNode[]; method: string }[] = [];
+
+    for (let call: TsNode = initializer; Node.isCallExpression(call);) {
+        const callee = call.getExpression();
+
+        if (!Node.isPropertyAccessExpression(callee)) {
+            break;
+        }
+
+        steps.unshift({ args: call.getArguments(), method: callee.getName() });
+        call = callee.getExpression();
+    }
+
+    return steps;
+};
+
+const isRlsStep = ({ args, method }: { args: TsNode[]; method: string }): boolean =>
+    method === "use" && Node.isCallExpression(args[0]) && args[0].getExpression().getText() === "rls";
+
+/**
+ * Every `.rls("required")` refusal an item would hit on its first call, found statically.
+ *
+ * Under that mode the generated `ctx.db` throws `RLS_REQUIRED` for any non-`.public()` table a
+ * procedure reaches before a `.use(rls(...))` step has wrapped it — internal procedures, crons and
+ * actions included, since only `onShardInit` and reactors dispatch trusted. `lunora init --here`
+ * scaffolds that mode, so an item that reaches `ctx.db` unguarded breaks the project it lands in.
+ *
+ * Codegen's own table discovery cannot answer this: it reads table names only from string
+ * literals inside the procedure, so a table named through a constant, a same-file helper that is
+ * handed `ctx`, or a rate-limit store bound to `ctx.db` inside a middleware are all invisible to
+ * it. So this walks the procedure's builder chain in order and follows every identifier into its
+ * declaration inside the project's `lunora/` directory (imports included), and reports a step
+ * that touches `.db` before any `rls(...)` step. It does not judge whether the policies cover the
+ * tables; that is what the item's own policy tests are for.
+ */
+const unguardedDatabaseReaches = (lunoraDirectory: string): string[] => {
+    const project = new Project({
+        compilerOptions: { module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, noEmit: true },
+        skipAddingFilesFromTsConfig: true,
+    });
+
+    project.addSourceFilesAtPaths(join(lunoraDirectory, "**/*.ts"));
+
+    return discoverRlsProcedures(project, lunoraDirectory)
+        .flatMap((procedure) => {
+            const initializer = project
+                .getSourceFileOrThrow(join(lunoraDirectory, `${procedure.file}.ts`))
+                .getVariableDeclarationOrThrow(procedure.exportName)
+                .getInitializerOrThrow();
+            const steps = chainSteps(initializer);
+            const firstRls = steps.findIndex((step) => isRlsStep(step));
+            const unguarded = firstRls === -1 ? steps : steps.slice(0, firstRls);
+
+            return unguarded
+                .filter(({ args, method }) => method !== "input" && args.some((argument) => reachesDatabase(argument, lunoraDirectory)))
+                .map(({ method }) => `${procedure.file}:${procedure.exportName} (.${method})`);
+        })
+        .toSorted((a, b) => a.localeCompare(b));
+};
+
+/** Every named import from a relative module under `directory` that the module it names does not export. */
+const missingRelativeImports = (directory: string): string[] => {
+    const project = new Project({
+        compilerOptions: { module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, noEmit: true },
+        skipAddingFilesFromTsConfig: true,
+    });
+
+    project.addSourceFilesAtPaths(join(directory, "**/*.ts"));
+
+    return project.getSourceFiles().flatMap((sourceFile) =>
+        sourceFile
+            .getImportDeclarations()
+            .filter((declaration) => declaration.getModuleSpecifierValue().startsWith("."))
+            .flatMap((declaration) => {
+                const target = declaration.getModuleSpecifierSourceFile();
+                const exported = target?.getExportedDeclarations();
+
+                return declaration
+                    .getNamedImports()
+                    .map((named) => named.getName())
+                    .filter((name) => exported?.has(name) !== true)
+                    .map((name) => `${sourceFile.getBaseName()}: ${name} from ${declaration.getModuleSpecifierValue()}`);
+            }),
+    );
+};
+
 /** The message shapes that mark a throw as an authorization refusal rather than a server fault. */
 const AUTHORIZATION_MESSAGE = /requires an authenticated user|belongs to a different user|is not allowed/iu;
 
@@ -264,13 +400,13 @@ const uncodedAuthorizationThrows = (): string[] =>
 
 let workdir: string;
 
-const seedProject = (): void => {
+const seedProject = (schema: string = BASE_SCHEMA): void => {
     const lunoraDirectory = join(workdir, "lunora");
 
     mkdirSync(lunoraDirectory, { recursive: true });
     writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: {}, name: "demo" }, undefined, 4), "utf8");
     writeFileSync(join(workdir, "wrangler.jsonc"), '{\n    // demo\n    "name": "demo"\n}\n', "utf8");
-    writeFileSync(join(lunoraDirectory, "schema.ts"), BASE_SCHEMA, "utf8");
+    writeFileSync(join(lunoraDirectory, "schema.ts"), schema, "utf8");
 };
 
 describe("shipped registry items", () => {
@@ -463,6 +599,149 @@ describe("shipped registry items", () => {
         expect(passed?.filter((field) => !new RegExp(String.raw`\b${field}\??:`, "u").test(signature))).toStrictEqual([]);
     });
 
+    it("auth mail call sites pass the rendered html through, so the styled swap is an import change", () => {
+        expect.assertions(2);
+
+        // The `auth-emails` item documents swapping `createAuthEmails()` for
+        // `createStyledAuthEmails()` as the whole change. A call site that keeps only
+        // `{ subject, text }` from `render()` would silently send the plain-text mail.
+        const callSites = [
+            join(registryRoot, "auth", "index.ts"),
+            join(registryRoot, "auth-magic-link", "magic-link.ts"),
+            join(registryRoot, "auth-otp", "otp.ts"),
+            join(registryRoot, "..", "templates", "saas", "lunora", "auth", "index.ts"),
+        ];
+        const renders = callSites.flatMap((path) =>
+            [...readFileSync(path, "utf8").matchAll(/const \{(?<fields>[^}]*)\} = await [\w.]+\.render\(/gu)].map((match) => {
+                return { fields: match.groups?.["fields"] ?? "", site: `${relative(registryRoot, path)}: ${match[0]}` };
+            }),
+        );
+
+        // Guard the guard: a pattern that stops matching would pass by finding nothing.
+        expect(renders).toHaveLength(6);
+        expect(renders.filter(({ fields }) => !/\bhtml\b/u.test(fields)).map(({ site }) => site)).toStrictEqual([]);
+    });
+
+    it.each(["auth", "auth-emails", "auth-magic-link", "auth-otp", "mail"])(
+        "`%s` refuses an app pinned to a mail release without the localized templates it imports",
+        async (name) => {
+            expect.assertions(2);
+
+            writeFileSync(
+                join(workdir, "package.json"),
+                JSON.stringify({ dependencies: { "@lunora/mail": "1.0.0-alpha.144" }, name: "demo" }, undefined, 4),
+                "utf8",
+            );
+
+            const lines: string[] = [];
+            const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+            const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: [name], yes: true });
+
+            expect(result.code).toBe(1);
+            expect(lines.join("\n")).toContain("Install a @lunora/mail version in that range first");
+        },
+    );
+
+    it.each([
+        [">=1.0.0-alpha.144 <1.0.0-alpha.145", 1],
+        ["^1.0.0-alpha.144", 0],
+    ])("checks a declared mail range %s against the localized templates' minimum", async (range, code) => {
+        expect.assertions(2);
+
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/mail": range }, name: "demo" }, undefined, 4), "utf8");
+
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+
+        expect(result.code).toBe(code);
+        expect(lines.join("\n").includes("Install a @lunora/mail version in that range first")).toBe(code === 1);
+    });
+
+    it.each([
+        ["workspace:1.0.0-alpha.144", 1],
+        ["workspace:>=1.0.0-alpha.144 <1.0.0-alpha.145", 1],
+        ["workspace:^1.0.0-alpha.145", 0],
+        ["workspace:*", 0],
+    ])("checks the version a declared %s carries against the localized templates' minimum", async (range, code) => {
+        expect.assertions(2);
+
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/mail": range }, name: "demo" }, undefined, 4), "utf8");
+
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+
+        expect(result.code).toBe(code);
+        expect(lines.join("\n").includes("Install a @lunora/mail version in that range first")).toBe(code === 1);
+    });
+
+    it.each([
+        ["24.0.0", 1],
+        ["^24.0.0", 1],
+        ["23.2.0", 0],
+        [">=23.5.0", 0],
+        ["^22.0.0", 1],
+    ])("checks a declared stripe %s against the whole range payment peers on", async (range, code) => {
+        expect.assertions(2);
+
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { stripe: range }, name: "demo" }, undefined, 4), "utf8");
+
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["payment"], yes: true });
+
+        expect(result.code).toBe(code);
+        expect(lines.join("\n").includes("Install a stripe version in that range first")).toBe(code === 1);
+    });
+
+    it.each([
+        ["^1.0.0-alpha.144", "1.0.0-alpha.144", 1],
+        ["^1.0.0-alpha.144", "1.0.0-alpha.145", 0],
+        ["workspace:^1.0.0-alpha.144", "1.0.0-alpha.144", 1],
+        ["workspace:*", "1.0.0-alpha.144", 1],
+        ["^1.0.0-alpha.145", "1.0.0-alpha.144", 0],
+        ["file:../mail", "1.0.0-alpha.144", 1],
+        ["link:../mail", "1.0.0-alpha.144", 1],
+        ["file:../mail", "1.0.0-alpha.145", 0],
+        ["npm:@lunora/mail@^1.0.0-alpha.144", "1.0.0-alpha.144", 1],
+        ["npm:@lunora/mail@^1.0.0-alpha.144", "1.0.0-alpha.145", 0],
+    ])("checks a declared mail %s through the installed %s it keeps, before writing", async (range, installed, code) => {
+        expect.assertions(3);
+
+        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/mail": range }, name: "demo" }, undefined, 4), "utf8");
+        mkdirSync(join(workdir, "node_modules", "@lunora", "mail"), { recursive: true });
+        writeFileSync(join(workdir, "node_modules", "@lunora", "mail", "package.json"), JSON.stringify({ name: "@lunora/mail", version: installed }), "utf8");
+
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+
+        expect(result.code).toBe(code);
+        expect(lines.join("\n").includes(`which keeps the installed ${installed}`)).toBe(code === 1);
+        expect(existsSync(join(workdir, "lunora", "mail", "index.ts"))).toBe(code === 0);
+    });
+
+    it("refuses an app whose catalog pins a mail release without the localized templates, before writing", async () => {
+        expect.assertions(3);
+
+        writeFileSync(
+            join(workdir, "package.json"),
+            JSON.stringify({ dependencies: { "@lunora/mail": "catalog:lunora" }, name: "demo" }, undefined, 4),
+            "utf8",
+        );
+        writeFileSync(join(workdir, "pnpm-workspace.yaml"), 'catalogs:\n    lunora:\n        "@lunora/mail": 1.0.0-alpha.143\n', "utf8");
+
+        const before = readdirSync(workdir, { recursive: true });
+        const lines: string[] = [];
+        const capturing: Logger = { error: (m) => lines.push(m), info: (m) => lines.push(m), success: (m) => lines.push(m), warn: (m) => lines.push(m) };
+        const result = await runAddCommand({ cwd: workdir, from: registryRoot, logger: capturing, names: ["mail"], yes: true });
+
+        expect(result.code).toBe(1);
+        expect(lines.join("\n")).toContain('the "lunora" catalog pins @lunora/mail to 1.0.0-alpha.143');
+        expect(readdirSync(workdir, { recursive: true })).toStrictEqual(before);
+    });
+
     it("`list` reads the catalog and reports every item", async () => {
         // eslint-disable-next-line vitest/prefer-expect-assertions -- one assertion per discovered item; data-driven, so not a literal
         expect.assertions(itemNames.length);
@@ -513,6 +792,71 @@ describe("shipped registry items", () => {
             const { advisories } = runCodegen({ dryRun: true, projectRoot: workdir, wranglerQueueProducers: [] });
 
             expect(advisories.filter((finding) => finding.level === "ERROR").map((finding) => `${finding.name}: ${finding.detail}`)).toStrictEqual([]);
+        });
+    });
+
+    describe('under a .rls("required") schema', () => {
+        it("the static check sees a procedure that reaches ctx.db through a helper and one that is guarded", async () => {
+            expect.assertions(2);
+
+            // Guard the guard: the sweep below passes by finding nothing, so prove the walk still
+            // follows an identifier into a helper (`limiter` binds a store to `ctx.db` one hop away)
+            // and still credits an `rls(...)` step.
+            seedProject(REQUIRED_SCHEMA);
+            writeFileSync(
+                join(workdir, "lunora", "probe.ts"),
+                [
+                    'import { mutation, query } from "./_generated/server";',
+                    "const limiter = (ctx: { db: unknown }) => ({ store: ctx.db });",
+                    "const policies = [] as never[];",
+                    "export const open = mutation.use(rateLimit(limiter)).mutation(async () => {});",
+                    'export const closed = query.use(rls(policies)).query(async ({ ctx }) => ctx.db.query("messages").collect());',
+                    "declare const rateLimit: (factory: unknown) => never;",
+                    "declare const rls: (policies: unknown) => never;",
+                    "",
+                ].join("\n"),
+            );
+
+            const offenders = unguardedDatabaseReaches(join(workdir, "lunora"));
+
+            expect(offenders).toContain("probe:open (.use)");
+            expect(offenders.filter((entry) => entry.startsWith("probe:closed"))).toStrictEqual([]);
+        });
+
+        it("re-adding ratelimit over an install that predates its policies leaves no import unresolved", async () => {
+            expect.assertions(3);
+
+            seedProject(REQUIRED_SCHEMA);
+
+            const add = async (): Promise<unknown> =>
+                runAddCommand({ cwd: workdir, from: registryRoot, logger: silentLogger(), names: ["ratelimit"], yes: true });
+
+            await add();
+
+            // The earlier install: a schema.ts the user has edited, with no policy export, and no
+            // policies file. Re-adding never rewrites schema.ts, so the upgraded procedures cannot
+            // import anything new from it.
+            const directory = join(workdir, "lunora", "ratelimit");
+            const schemaPath = join(directory, "schema.ts");
+            const earlierSchema = `${readFileSync(schemaPath, "utf8").replace(/export const ratelimitPolicies[\s\S]*?\]\);\n/u, "")}\nexport const appLimit = 1;\n`;
+
+            writeFileSync(schemaPath, earlierSchema);
+            rmSync(join(directory, "policies.ts"), { force: true });
+
+            await add();
+
+            expect(readFileSync(schemaPath, "utf8")).toBe(earlierSchema);
+            expect(earlierSchema).not.toContain("ratelimitPolicies =");
+            expect(missingRelativeImports(join(workdir, "lunora"))).toStrictEqual([]);
+        });
+
+        it.each(advisorSweepItems)("`%s` reaches ctx.db only behind an rls() step", async (name) => {
+            expect.assertions(1);
+
+            seedProject(REQUIRED_SCHEMA);
+            await runAddCommand({ cwd: workdir, from: registryRoot, logger: silentLogger(), names: [name], yes: true });
+
+            expect(unguardedDatabaseReaches(join(workdir, "lunora"))).toStrictEqual([]);
         });
     });
 

@@ -1,16 +1,11 @@
-import type {
-    ChatPayload,
-    InAppPayload,
-    NotificationMessage as ChannelNotificationMessage,
-    PushPayload,
-    Receipt,
-    SuccessReceipt,
-    WebhookPayload,
-} from "@visulima/notification";
+import type { InAppPayload, NotificationMessage as ChannelNotificationMessage, PushPayload, Receipt, SuccessReceipt } from "@visulima/notification";
 import type { FcmConfig } from "@visulima/notification/providers/fcm";
 import type { PushSubscriptionLike, WebPushConfig } from "@visulima/notification/providers/web-push";
 
+import type { ChatConfig, LunoraChatPayload } from "./chat";
+import type { DeliveryFailureReason } from "./destination";
 import type { FcmPlatformConfig } from "./fcm-transport";
+import type { LunoraWebhookPayload, WebhookConfig } from "./webhook";
 
 /**
  * A Worker `env` projected as a plain record (vars, secrets and bindings are
@@ -451,17 +446,29 @@ export type PushContent = Omit<PushPayload, "to"> & {
  * single-channel convenience senders for the edge-safe channels.
  */
 export interface LunoraNotify {
-    /** Post to a chat channel (Slack/Discord/Teams/Telegram). */
-    chat: (payload: ChatPayload) => Promise<Receipt>;
+    /**
+     * Post to a chat service (Slack, Teams, Discord, Telegram, Google Chat). `to` is the destination: a webhook
+     * URL, or a chat id for Telegram and Slack's bot API. It may be a tenant's own, so the destination guard
+     * applies to it (see {@link ChatConfig}).
+     */
+    chat: (payload: LunoraChatPayload) => Promise<DeliveryReceipt>;
     /** Deliver an in-app inbox notification. */
-    inApp: (payload: InAppPayload) => Promise<Receipt>;
+    inApp: (payload: InAppPayload) => Promise<DeliveryReceipt>;
     /** The device-push sub-facade (identical object to `ctx.push`). */
     push: LunoraPush;
     /** Deliver a multi-channel message (one payload per channel). */
-    send: (message: NotificationMessage) => Promise<Receipt[]>;
-    /** Send an outbound webhook. */
-    webhook: (payload: WebhookPayload) => Promise<Receipt>;
+    send: (message: NotificationMessage) => Promise<DeliveryReceipt[]>;
+    /** Send an outbound webhook, signed when the payload carries a `secret`. The destination guard applies. */
+    webhook: (payload: LunoraWebhookPayload) => Promise<DeliveryReceipt>;
 }
+
+/**
+ * A send receipt. A failed one says why in `reason` when the failure came from a chat or webhook
+ * destination (or the circuit shedding it): `gone` (HTTP 404/410: stop sending there), `rejected` (any other
+ * 4xx, a redirect, or a destination the guard refused: fix the request or the configuration), `unavailable`
+ * (5xx, 408, 429, a timeout, an open circuit: retry later). `errorMessages` stays the human text.
+ */
+export type DeliveryReceipt = Receipt & { reason?: DeliveryFailureReason };
 
 /**
  * Resolves a channel provider factory from the Worker `env`. Receiving `env`
@@ -470,6 +477,8 @@ export interface LunoraNotify {
  */
 export type WebPushConfigFactory = (env: NotifyEnv) => WebPushConfig | undefined;
 export type FcmConfigFactory = (env: NotifyEnv) => FcmConfig | undefined;
+export type ChatConfigFactory = (env: NotifyEnv) => ChatConfig | undefined;
+export type WebhookConfigFactory = (env: NotifyEnv) => WebhookConfig | undefined;
 
 /** Options accepted by `defineNotify`. */
 export interface NotifyConfig {
@@ -507,10 +516,13 @@ export interface NotifyConfig {
     broadcastPageSize?: number;
 
     /**
-     * Optional chat provider factory (Slack/Discord/Teams/Telegram). Wire with a
-     * provider from `@visulima/notification/providers/*`. Edge-safe (fetch-based).
+     * The chat services `ctx.notify.chat` can post to (Slack, Teams, Discord, Telegram, Google Chat), as an
+     * object or an `(env) => config` function. Several can be wired at once; a send names one with `provider`.
+     * Each may carry a default destination, and a send's own `to` (a tenant's webhook URL or chat id) wins.
+     * Every request goes through the destination guard: https only, no IP literals, the host resolved over
+     * DoH and refused if any address is private, redirects not followed, a timeout and a body cap.
      */
-    chat?: (env: NotifyEnv) => unknown;
+    chat?: ChatConfig | ChatConfigFactory;
 
     /**
      * Max concurrent sends during a `push.broadcast` (default 10, minimum 1).
@@ -528,8 +540,13 @@ export interface NotifyConfig {
      * binding). Defaults to a non-durable in-memory store with a dev warning.
      */
     store?: (env: NotifyEnv) => SubscriptionStore;
-    /** Optional outbound-webhook provider factory. Edge-safe (fetch-based). */
-    webhook?: (env: NotifyEnv) => unknown;
+
+    /**
+     * Outbound webhooks for `ctx.notify.webhook`, as an object or an `(env) => config` function. The same
+     * destination guard as `chat` applies, a send carrying a `secret` is signed, and each destination has its
+     * own circuit breaker.
+     */
+    webhook?: WebhookConfig | WebhookConfigFactory;
     /** Web Push (VAPID + RFC 8291) config. Fully edge-safe (Web Crypto only). */
     webPush?: WebPushConfig | WebPushConfigFactory;
 }
@@ -553,6 +570,10 @@ export type { ChatPayload, InAppPayload, PushPayload, Receipt, WebhookPayload } 
 export type PushMessage = PushPayload & { fcmOverrides?: FcmPlatformConfig };
 
 /** A multi-channel message whose `push` entry accepts `fcmOverrides`. */
-export type NotificationMessage = Omit<ChannelNotificationMessage, "push"> & { push?: PushMessage };
+export type NotificationMessage = Omit<ChannelNotificationMessage, "chat" | "push" | "webhook"> & {
+    chat?: LunoraChatPayload;
+    push?: PushMessage;
+    webhook?: LunoraWebhookPayload;
+};
 export type { FcmConfig } from "@visulima/notification/providers/fcm";
 export type { PushSubscriptionLike, WebPushConfig } from "@visulima/notification/providers/web-push";

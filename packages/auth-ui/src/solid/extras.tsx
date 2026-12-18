@@ -10,7 +10,7 @@ import { createOrganizationLogoController } from "../core/organization-logo";
 import type { Toast } from "../core/toast";
 import { dismissToast, getToasts, subscribeToasts } from "../core/toast";
 import { AuthCard, FormBanner } from "./primitives";
-import { useAuthUI } from "./provider";
+import { useAuthUI, useOptionalAuthUI } from "./provider";
 import { createController } from "./use-controller";
 
 /**
@@ -28,14 +28,14 @@ import { createController } from "./use-controller";
  */
 interface ErrorToasterProps {
     /**
-     * The dismiss button's accessible name. A prop rather than a read of the
-     * provider's `localization`, because the toaster is mounted in the app
-     * shell and must keep working outside `<AuthUIProvider>`.
+     * The dismiss button's accessible name. Defaults to the provider's
+     * `localization.dismiss`, or English when mounted outside `<AuthUIProvider>`.
      */
     dismissLabel?: string;
 }
 
 const ErrorToaster = (props: ErrorToasterProps = {}): JSX.Element => {
+    const optionalContext = useOptionalAuthUI();
     // The store is module-level (see `core/toast.ts`), so this mirrors it into a
     // signal rather than going through `createController` — there is no
     // per-provider controller to build.
@@ -56,7 +56,7 @@ const ErrorToaster = (props: ErrorToasterProps = {}): JSX.Element => {
                     <div class="lunora-auth-toast" role="status">
                         <span class="lunora-auth-toast__message">{toast.message}</span>
                         <button
-                            aria-label={props.dismissLabel ?? DEFAULT_LOCALIZATION.dismiss}
+                            aria-label={props.dismissLabel ?? optionalContext?.localization.dismiss ?? DEFAULT_LOCALIZATION.dismiss}
                             class="lunora-auth-toast__dismiss"
                             onClick={() => {
                                 dismissToast(toast.id);

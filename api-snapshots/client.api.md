@@ -18,6 +18,10 @@ interface ActionCallOptions {
 }
 ```
 
+### `AdminTokenIdentity` (type)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
 ### `AdminTokenSummary` (interface)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
@@ -87,7 +91,7 @@ type AuthTokenFetcher = () => Promise<string | null>;
 
 ```ts
 interface AuthTokenProviderOptions {
-    subject?: string | null;
+    subject: string;
 }
 ```
 
@@ -512,6 +516,7 @@ interface LiveStreamEvent {
 
 ```ts
 interface LiveStreamSubscribeError {
+    message?: string;
     status: number;
     subscriptionId: string;
     topic: string;
@@ -532,7 +537,7 @@ interface LiveStreamSubscribeOptions {
 ### `LiveTopicOptions` (interface)
 
 ```ts
-interface LiveTopicOptions<Payload = unknown> extends Omit<SubscribeLiveTopicOptions, "onEvent" | "topic" | "url"> {
+interface LiveTopicOptions<Payload = unknown> extends Omit<SubscribeLiveTopicOptions, "fetch" | "onEvent" | "topic" | "url"> {
     onEvent?: (payload: Payload) => void;
     shardKey?: string;
 }
@@ -553,11 +558,12 @@ interface LiveTopicRef<Payload = unknown> {
 ```ts
 class LunoraClient {
     static createClientQuery<T>(key: string, defaultValue: T): ClientQueryRef<T>;
+    readonly configuredFetch: typeof fetch | undefined;
     readonly url: string;
     readonly wsUrl: string;
     protected readonly adminHost: AdminHost;
     constructor(options: LunoraClientOptions);
-    setAuthToken(token: string | null, subject?: string | null): void;
+    setAuthToken(token: string | null, subject: string | null): void;
     getAuthToken(): string | null;
     currentIdentity(): string | null;
     writeIdentityStamp(): string | null;
@@ -586,6 +592,7 @@ class LunoraClient {
         shardKey?: string;
     }): Unsubscribe;
     whisperSubscribe(topic: string, handler: (data: unknown, from?: string) => void, options?: {
+        onError?: SubscriptionErrorCallback;
         shardKey?: string;
     }): Unsubscribe;
     subscribeLiveTopic(options: {
@@ -602,6 +609,7 @@ class LunoraClient {
         shardKey?: string;
     }): boolean;
     connectRoom<Message>(room: RoomRef<Message>, handlers: {
+        onError?: SubscriptionErrorCallback;
         onMessage: (message: Message) => void;
     }, options?: {
         shardKey?: string;
@@ -751,6 +759,7 @@ interface LunoraClientOptions {
     };
     queryCache?: QueryCacheAdapter | false;
     reconnect?: ReconnectOptions;
+    releaseHiddenAfterMs?: number;
     rpcTimeoutMs?: number;
     url: string;
     WebSocket?: typeof WebSocket;
@@ -1158,6 +1167,7 @@ interface ScheduleRecord {
     pool?: string;
     retry?: ScheduleRetryPolicy;
     scheduledFor: number;
+    sensitive?: true;
     shardKey?: string;
     workflow?: string;
 }
@@ -1334,7 +1344,7 @@ interface StreamIterable<T> extends AsyncIterable<T> {
 ### `SubscribeLiveTopicOptions` (interface)
 
 ```ts
-interface SubscribeLiveTopicOptions extends Omit<ConnectLiveStreamOptions, "fetch"> {
+interface SubscribeLiveTopicOptions extends ConnectLiveStreamOptions {
     onError?: (error: LiveStreamSubscribeError) => void;
     onEvent?: (payload: unknown) => void;
     sessionKey?: string;
@@ -1354,6 +1364,7 @@ type SubscriptionCallback = (data: unknown) => void;
 ```ts
 interface SubscriptionError {
     code?: LunoraErrorCodeInput;
+    docsUrl?: string;
     hint?: string | string[];
     message: string;
     why?: string;
@@ -1746,6 +1757,7 @@ const isUnauthorizedError: (error: unknown) => error is Error & {
 
 ```ts
 const liveTopicSubscription: <Payload>(client: {
+    readonly configuredFetch?: typeof fetch;
     readonly url: string;
 }, ref: LiveTopicRef<Payload>, options?: LiveTopicOptions<Payload>) => SubscribeLiveTopicOptions;
 ```
@@ -1787,7 +1799,7 @@ const reconcileOptimistic: (optimistic: ReadonlyArray<OptimisticMessage>, durabl
 ### `setAuthTokenProvider` (const)
 
 ```ts
-const setAuthTokenProvider: (client: LunoraClient, fetchToken: AuthTokenFetcher, options?: AuthTokenProviderOptions) => Unsubscribe;
+const setAuthTokenProvider: (client: LunoraClient, fetchToken: AuthTokenFetcher, options: AuthTokenProviderOptions) => Unsubscribe;
 ```
 
 ### `subscribeLiveTopic` (const)
@@ -1909,6 +1921,7 @@ class LunoraAdminClient extends LunoraClient {
     }): Promise<VectorQueryMatch[]>;
     queryLogArchive(query?: PipelineLogQuery): Promise<PipelineLogPage>;
     listAdminTokens(): Promise<AdminTokenSummary[]>;
+    getAdminTokenIdentity(): Promise<AdminTokenIdentity>;
     createAdminToken(options: {
         expiresAt?: number;
         name: string;
@@ -2593,14 +2606,13 @@ Re-exported from `@lunora/client` — signature tracked in that section.
 
 Re-exported from `@lunora/client` — signature tracked in that section.
 
-### `ServerClientOptions` (interface)
+### `ServerClientOptions` (type)
 
 ```ts
-interface ServerClientOptions {
-    fetch?: typeof fetch;
-    token?: string;
-    url: string;
-}
+type ServerClientOptions = ServerClientBaseOptions & (ServerClientCredentials | {
+    subject?: never;
+    token?: never;
+});
 ```
 
 ### `ServerSession` (interface)
@@ -2637,6 +2649,14 @@ Re-exported from `@lunora/client` — signature tracked in that section.
 ### `preloadedQueryResult` (const)
 
 Re-exported from `@lunora/client` — signature tracked in that section.
+
+### `requireServerSession` (const)
+
+```ts
+const requireServerSession: <Result>(request: Request, auth: AuthLike<Result>, options: {
+    readonly redirectTo: string;
+}) => Promise<NonNullable<Result>>;
+```
 
 ### `serializePreloaded` (const)
 
@@ -2980,6 +3000,24 @@ interface ServerChunkMessage {
 }
 ```
 
+### `ServerClientBaseOptions` (interface)
+
+```ts
+interface ServerClientBaseOptions {
+    fetch?: typeof fetch;
+    url: string;
+}
+```
+
+### `ServerClientCredentials` (interface)
+
+```ts
+interface ServerClientCredentials {
+    subject: string;
+    token: string;
+}
+```
+
 ### `ServerCompleteMessage` (interface)
 
 ```ts
@@ -3011,6 +3049,7 @@ interface ServerErrorMessage {
     error?: unknown;
     id?: string;
     message?: string;
+    topic?: string;
     type: "error";
 }
 ```

@@ -1,3 +1,19 @@
+## @lunora/payment [1.0.0-alpha.288](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.287...@lunora/payment@1.0.0-alpha.288) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+
+## @lunora/payment [1.0.0-alpha.287](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.286...@lunora/payment@1.0.0-alpha.287) (2026-12-05)
+
+- fix: make names, errors and signatures consistent across packages (#1844)
+
+## @lunora/payment [1.0.0-alpha.286](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.285...@lunora/payment@1.0.0-alpha.286) (2026-12-04)
+
+- feat(payment)!: gate the dev provider on the shared dev rule (#1841)
+
+## @lunora/payment [1.0.0-alpha.285](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.284...@lunora/payment@1.0.0-alpha.285) (2026-12-04)
+
+- feat(payment): add an offline dev payment provider (#1838)
+
 ## @lunora/payment [1.0.0-alpha.284](https://github.com/anolilab/lunora/compare/@lunora/payment@1.0.0-alpha.283...@lunora/payment@1.0.0-alpha.284) (2026-12-01)
 
 - deps(payment)!: move the Polar adapter to @polar-sh/sdk 1 (#1800)

@@ -1,10 +1,10 @@
 import { rateLimit } from "lunorash/ratelimit";
 import { LunoraError } from "lunorash/server";
 
-import type { ActionCtx, Id, MutationCtx } from "./_generated/server.js";
-import { action, mutation, query, v } from "./_generated/server.js";
-import { embedText } from "./embed.js";
-import { makeRateLimiter } from "./ratelimit/schema.js";
+import type { ActionCtx, Id, MutationCtx } from "./_generated/server";
+import { action, mutation, query, v } from "./_generated/server";
+import { embedText } from "./embed";
+import { makeRateLimiter } from "./ratelimit/schema";
 
 /**
  * One limiter per context kind: a middleware's context type flows into the

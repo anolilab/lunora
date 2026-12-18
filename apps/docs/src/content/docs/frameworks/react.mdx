@@ -148,7 +148,7 @@ only the subscription registered under the **mutation's own** reference and args
 ## Auth
 
 `useAuth()` returns `{ status, user, token, setToken(next) }`. Call
-`setToken(jwt)` after a sign-in flow, and every subsequent RPC carries the token
+`setToken(jwt, userId)` after a sign-in flow, and every subsequent RPC carries the token
 automatically.
 
 Gate on `status` (`"loading"` / `"authenticated"` / `"unauthenticated"` /

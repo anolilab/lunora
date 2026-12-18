@@ -56,8 +56,8 @@ const isShardNamespace = (value: unknown): value is ShardNamespaceLike => {
 };
 
 /** Resolve the root-shard stub, preferring `getByName` when present. Pins to `jurisdiction` when set. */
-const resolveRootShard = (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction): ShardStubLike => {
-    const pinned = applyJurisdiction(namespace, jurisdiction);
+const resolveRootShard = (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction | false, env?: unknown): ShardStubLike => {
+    const pinned = applyJurisdiction(namespace, jurisdiction, env);
 
     if (typeof pinned.getByName === "function") {
         return pinned.getByName(ROOT_SHARD_NAME);
@@ -74,7 +74,7 @@ const resolveRootShard = (namespace: ShardNamespaceLike, jurisdiction?: DurableO
  * failure path (missing binding, missing token, fetch error) resolves to
  * `undefined` — so the caller can `void` it from a lifecycle hook safely.
  */
-const reportContainerLifecycle = async (env: unknown, envelope: ContainerLifecycleEvent, jurisdiction?: DurableObjectJurisdiction): Promise<void> => {
+const reportContainerLifecycle = async (env: unknown, envelope: ContainerLifecycleEvent, jurisdiction?: DurableObjectJurisdiction | false): Promise<void> => {
     try {
         const envRecord = (env ?? {}) as Record<string, unknown>;
         const namespace = envRecord["SHARD"];
@@ -98,7 +98,7 @@ const reportContainerLifecycle = async (env: unknown, envelope: ContainerLifecyc
             method: "POST",
         });
 
-        await resolveRootShard(namespace, jurisdiction).fetch(request);
+        await resolveRootShard(namespace, jurisdiction, env).fetch(request);
     } catch {
         // Best-effort: the console path (emitContainerLifecycle) is the source of
         // truth. A push failure must never break a container lifecycle hook.

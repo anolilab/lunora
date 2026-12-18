@@ -22,6 +22,7 @@ import { listLunoraSourceFiles, withSourceListMemo } from "./discover/ast";
 import discoverCallEdges from "./discover/call-edges";
 import type { ErasedReturn } from "./discover/erased-returns";
 import { collectErasures, erasedReturnFindings } from "./discover/erased-returns";
+import collectEventListeners from "./discover/event-listeners";
 import { discoverFlagKeys } from "./discover/flag-keys";
 import discoverFunctions from "./discover/functions";
 import { warnUnwiredComponents } from "./discover/functions/internal/registered-type";
@@ -46,6 +47,7 @@ import { buildStudioFeatures } from "./discover/studio-features";
 import discoverTableWrites from "./discover/table-writes";
 import discoverUnreadableArguments from "./discover/unreadable-arguments";
 import discoverUnregisteredProcedures from "./discover/unregistered-procedures";
+import untracedListenerFindings from "./discover/untraced-listeners";
 import discoverWorkflowCalls from "./discover/workflow-calls";
 import discoverWorkflowEvents from "./discover/workflow-events";
 import {
@@ -446,11 +448,13 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         containers,
         crons,
         dataModelContent,
+        declaresEvents,
         dependencies,
         entryCronTriggers,
         workerEntryCrons,
         env,
         featureUsage,
+        hasEvents,
         hasFlags,
         hasNotify,
         identity,
@@ -635,6 +639,8 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
                       ...erasedReturnFindings(erased, lunoraDirectory),
                       // A wrangler.jsonc queue rename the registry cannot route as written.
                       ...queueAliasFindings(queues, options.wranglerQueueProducers),
+                      // A listener codegen wired by its type but whose payload it could not read.
+                      ...untracedListenerFindings(functions),
                   ]),
               );
 
@@ -693,6 +699,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         containerCount: containers.length,
         cronCount: crons.length,
         dependencies,
+        hasEvents,
         // Payments gates on the store tables the panel reads being declared, not on a
         // bare `@lunora/payment` dependency (which may be present only to reuse the
         // package's pure webhook helpers) — see `hasPaymentStoreTables`.
@@ -734,6 +741,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     // client-side data with no host dependency, so a user module importing `_generated/live.ts` keeps resolving. Only the shard's
     // publish check and `ctx.live` follow the verdict (`liveStreams` below).
     const liveStreams = discoverLiveStreams(project, lunoraDirectory);
+    const eventListeners = collectEventListeners(functions, declaresEvents);
     const shardContent = emitShard({
         // `_generated/shard.ts` is committed, and this finding is a fact about
         // the machine codegen ran on rather than about the app — regenerating
@@ -749,6 +757,11 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         capabilities,
         containers,
         env,
+        // Withheld with `ctx.events` on a target that rates events unsupported. No target does
+        // today; one that did would also drop the typed `defineListener` from `_generated/server`,
+        // so listener modules would stop compiling, with the gate's
+        // `platform_unsupported_feature` diagnostic naming the cause.
+        eventListeners: hasEvents ? eventListeners : undefined,
         flagKeys,
         hasFlags,
         hasNotify,
@@ -825,7 +838,11 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
     // each fanned into both the DO-side `createShardDO` factory and the worker-side
     // `createWorker` options. Lives in generated code (not the dependency-free
     // `@lunora/runtime`) so it can import the add-on packages the app installed.
-    const authModuleContent = emitAuthModule(dependencies.has("@lunora/auth"));
+    const hasD1Global = schema.tables.some((table) => isD1GlobalTable(table));
+    const authModuleContent = emitAuthModule(
+        dependencies.has("@lunora/auth"),
+        schema.tables.some((table) => isD1GlobalTable(table)),
+    );
     const appContent = emitApp({
         agentWorkflows: agents.map((agent) => agent.className),
         // Forwarded to the object route and the D1 resolver, which pick the same
@@ -862,7 +879,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         // `hasGlobal` means **D1-backed** global tables (the `.global()` / D1
         // app-builder wiring); Hyperdrive-backed globals are gated separately by
         // `hasHyperdriveGlobal` so an app picks the right binding+package.
-        hasGlobal: schema.tables.some((table) => isD1GlobalTable(table)),
+        hasGlobal: hasD1Global,
         hasHyperdriveGlobal: schema.tables.some((table) => isHyperdriveGlobalTable(table)),
         // Auto-wire the studio's KV introspector on the SAME condition the nav
         // gates its tab on (`studioFeatures.kv` = ctx.kv usage OR a declared
@@ -899,6 +916,8 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         // `{ pinAuth: true }` — only then is DO-backed auth pinned too.
         jurisdictionPinsAuth: schema.jurisdictionPinsAuth === true,
         lazyFunctions,
+        // The guard's rule (`guardWriter`'s `isProtected`): under the mode, every table not `.public()`.
+        rlsProtectedTables: schema.rlsMode === "required" ? schema.tables.filter((table) => table.isPublic !== true).map((table) => table.name) : undefined,
         // Drives the emitted `listSchemaTables` and `resolveTableSharding`.
         tables: schema.tables.map((table) => {
             return { name: table.name, shardMode: table.shardMode };

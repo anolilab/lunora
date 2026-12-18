@@ -1,3 +1,4 @@
+import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
 import { VERSION_METADATA_BINDING } from "../../../shared/worker-version";
 import type { DeployInfo, SettingEntry, SettingsResult } from "./introspect";
 
@@ -137,9 +138,6 @@ const readDeployInfo = (rawEnv: unknown): DeployInfo => {
     return deploy;
 };
 
-/** Environment-name values that denote a development deployment (where the request log may capture raw, un-redacted args). Anchored so `production`/`staging` never match. */
-const DEV_ENVIRONMENT_PATTERN = /^(?:dev(?:elopment)?|local(?:host)?|test)$/iu;
-
 /**
  * Whether the worker is running in a development environment, derived from the
  * same `CF_ENV`/`ENVIRONMENT`/`WORKER_ENV`/`NODE_ENV` vars the Settings view
@@ -147,23 +145,12 @@ const DEV_ENVIRONMENT_PATTERN = /^(?:dev(?:elopment)?|local(?:host)?|test)$/iu;
  * (dev) or redacts them (prod — PLAN3 §3.3 PII open question).
  *
  * Defaults to FALSE (production-safe): a real deploy that sets none of these
- * vars is treated as production and stays redacted. Only an explicit dev-like
- * value (`development`, `local`, `test`, …) — which the lunora dev server sets —
- * flips it on, so PII can never leak from a misdetected production environment.
+ * vars is treated as production and stays redacted. Every var that is set must
+ * name development (the rule mail capture and the dev payment provider use), so
+ * a production deploy that also carries a leftover `NODE_ENV=development` keeps
+ * redacting rather than writing raw arguments and identity to its request log.
  */
-const isDevEnvironment = (rawEnv: unknown): boolean => {
-    const env = (rawEnv ?? {}) as Record<string, unknown>;
-
-    for (const key of ENVIRONMENT_VARS) {
-        const value = env[key];
-
-        if (typeof value === "string" && DEV_ENVIRONMENT_PATTERN.test(value)) {
-            return true;
-        }
-    }
-
-    return false;
-};
+const isDevEnvironment = (rawEnv: unknown): boolean => isDevelopmentEnvironment(rawEnv);
 
 /**
  * Build the read-only settings view from the Worker `env`. String entries are

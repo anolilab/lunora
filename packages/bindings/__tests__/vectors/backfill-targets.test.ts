@@ -33,6 +33,20 @@ describe(vectorBackfillTargets, () => {
         expect(after?.profile).not.toBe(before?.profile);
     });
 
+    it("changes the fingerprint of a sharded table only, whose stored ids carry the shard", () => {
+        expect.assertions(2);
+
+        const profileOf = (kind?: "root" | "shardBy") => {
+            const { tables, vectorIndexes } = schemaWith();
+
+            return vectorBackfillTargets({ tables: { posts: { ...tables.posts, shardMode: kind === undefined ? undefined : { kind } } }, vectorIndexes })[0]
+                ?.profile;
+        };
+
+        expect(profileOf("root")).toBe(profileOf());
+        expect(profileOf("shardBy")).not.toBe(profileOf());
+    });
+
     it("changes the fingerprint when a table's soft-delete field changes, for both index shapes", () => {
         expect.assertions(4);
 

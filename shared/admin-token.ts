@@ -5,7 +5,11 @@
  *
  *     token  = "lnat." + name + "." + base64url(32 random bytes)
  *     digest = hex(SHA-256(secret))
- *     signal = "as1." + expEpochMs + "." + name + "." + base64url(HMAC_SHA256(key = LUNORA_ADMIN_TOKEN, msg = "as1." + expEpochMs + "." + name))
+ *     signal = "as1." + expEpochMs + "." + name + ["." + scopes] + "." + base64url(HMAC_SHA256(key = LUNORA_ADMIN_TOKEN, msg = everything before it))
+ *
+ * `scopes` is the token's comma-joined scope list, present only when it has one, so a scoped token's signal carries
+ * its scopes to the shard under the same HMAC: a shard-served op a scope unlocks (`commitRemoteWrites`) is checked
+ * where it runs, not only by the worker that forwarded it.
  *
  * A plain SHA-256 is enough for the digest: the secret is 256 random bits, so
  * there is nothing for a slow hash to stretch. The name rides the token so a
@@ -20,6 +24,8 @@
  * Not a package: `@lunora/runtime` and `@lunora/do` import it by relative path
  * and the bundler inlines it. Keep it zero-dependency.
  */
+import type { AdminTokenScope } from "./admin-token-scope";
+import { isAdminTokenScope } from "./admin-token-scope";
 import { fromBase64Url, toBase64Url } from "./base64";
 import { signCanonical, verifyCanonical } from "./hmac-url";
 
@@ -84,30 +90,47 @@ const digestAdminTokenSecret = async (secret: string): Promise<string> => {
     return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 };
 
-/** `notAfter` caps the signal at the token's own validity, so a signal never outlives the token it vouches for. */
-const mintAdminSignal = async (rootToken: string, name: string, now: number = Date.now(), notAfter: number = Number.POSITIVE_INFINITY): Promise<string> => {
+/**
+ * `notAfter` caps the signal at the token's own validity, so a signal never outlives the token it vouches for.
+ * `scopes` are the token's verified scopes; an unscoped token's signal keeps the four-part shape.
+ */
+const mintAdminSignal = async (
+    rootToken: string,
+    name: string,
+    now: number = Date.now(),
+    notAfter: number = Number.POSITIVE_INFINITY,
+    scopes: ReadonlyArray<AdminTokenScope> = [],
+    ttlMs: number = ADMIN_SIGNAL_TTL_MS,
+): Promise<string> => {
     // Whole milliseconds: a fractional expiry would add a `.` to the dot-separated signal.
-    const canonical = `${ADMIN_SIGNAL_VERSION}.${String(Math.floor(Math.min(now + ADMIN_SIGNAL_TTL_MS, notAfter)))}.${name}`;
+    const head = `${ADMIN_SIGNAL_VERSION}.${String(Math.floor(Math.min(now + ttlMs, notAfter)))}.${name}`;
+    const canonical = scopes.length === 0 ? head : `${head}.${[...new Set(scopes)].toSorted().join(",")}`;
 
     return `${canonical}.${await signCanonical(rootToken, canonical)}`;
 };
 
 /**
- * The token name a signal carries, or `undefined` for a malformed, expired,
- * tampered or wrong-key signal. Never throws.
+ * The token name and scopes a signal carries, or `undefined` for a malformed, expired, tampered or wrong-key
+ * signal. A scope this build does not know is dropped, so it grants nothing. Never throws.
  */
-const verifyAdminSignal = async (rootToken: string, signal: string, now: number = Date.now()): Promise<string | undefined> => {
+const verifyAdminSignalGrant = async (
+    rootToken: string,
+    signal: string,
+    now: number = Date.now(),
+): Promise<undefined | { expiresAtMs: number; name: string; scopes: AdminTokenScope[] }> => {
     if (rootToken.length === 0) {
         return undefined;
     }
 
     const parts = signal.split(".");
 
-    if (parts.length !== 4) {
+    if (parts.length !== 4 && parts.length !== 5) {
         return undefined;
     }
 
-    const [version, expString, name, signature] = parts as [string, string, string, string];
+    const [version, expString, name] = parts as [string, string, string];
+    const scopeList = parts.length === 5 ? (parts[3] as string) : undefined;
+    const signature = parts.at(-1) as string;
     const expiresAtMs = Number(expString);
 
     if (version !== ADMIN_SIGNAL_VERSION || !isValidAdminTokenName(name) || !Number.isFinite(expiresAtMs) || expiresAtMs <= now || signature.length === 0) {
@@ -122,8 +145,16 @@ const verifyAdminSignal = async (rootToken: string, signal: string, now: number 
         return undefined;
     }
 
-    return (await verifyCanonical(rootToken, `${version}.${expString}.${name}`, signatureBytes)) ? name : undefined;
+    if (!(await verifyCanonical(rootToken, parts.slice(0, -1).join("."), signatureBytes))) {
+        return undefined;
+    }
+
+    return { expiresAtMs, name, scopes: scopeList === undefined ? [] : scopeList.split(",").filter(isAdminTokenScope) };
 };
+
+/** {@link verifyAdminSignalGrant}'s token name alone. Never throws. */
+const verifyAdminSignal = async (rootToken: string, signal: string, now: number = Date.now()): Promise<string | undefined> =>
+    (await verifyAdminSignalGrant(rootToken, signal, now))?.name;
 
 export {
     ADMIN_REVOCATION_DO_NAME,
@@ -137,4 +168,5 @@ export {
     parseAdminToken,
     parseAdminTokenHeader,
     verifyAdminSignal,
+    verifyAdminSignalGrant,
 };

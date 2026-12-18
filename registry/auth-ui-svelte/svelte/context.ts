@@ -52,8 +52,15 @@ const useAuthUI = (): ControllerContext => {
     return value.core;
 };
 
+/**
+ * Like {@link useAuthUI} but `undefined` outside a provider, for the few pieces
+ * (the app-shell toaster) that must keep working without one. The result's
+ * `core` is a getter, so reading it inside a `$derived` follows the provider.
+ */
+const useOptionalAuthUI = (): AuthUISvelteContext | undefined => getContext<AuthUISvelteContext | undefined>(AUTH_UI_CONTEXT_KEY);
+
 /** Read the optional framework `Link` from the nearest provider. */
 const useAuthUILink = (): AuthUILinkComponent | undefined => getContext<AuthUISvelteContext | undefined>(AUTH_UI_CONTEXT_KEY)?.Link;
 
 export type { AuthUILinkComponent, AuthUISvelteContext };
-export { setAuthUIContext, useAuthUI, useAuthUILink };
+export { setAuthUIContext, useAuthUI, useAuthUILink, useOptionalAuthUI };

@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
-import { detectAgentRules } from "../agent-rules";
+import { probeAgentRulesInstalled } from "../agent-rules";
 import { resolveAdminToken } from "./admin-token";
 import { ADVISOR_PROCEDURES_ENDPOINT, handleAdvisorProceduresRequest } from "./advisor-procedures-handler";
 import { sendStudioAsset, sendStudioDocument } from "./asset-cache";
@@ -13,7 +13,7 @@ import { handleSeedRequest, SEED_ENDPOINT } from "./seed-handler";
 import type { LocalEndpointContext, LocalEndpointHandler } from "./serve-json-handler";
 import { serveJsonHandler } from "./serve-json-handler";
 import { transportRejectionReason } from "./transport-guard";
-import type { StudioAssets, WarnLogger } from "./types";
+import type { StudioAssets, StudioRemoteData, WarnLogger } from "./types";
 
 /** Dev-server path the studio SPA is served from. */
 const STUDIO_PATH = "/__lunora";
@@ -39,6 +39,12 @@ interface StudioMiddlewareOptions extends LocalEndpointContext {
     base?: string;
 
     /**
+     * Directory holding the `.dev.vars` the admin token is read from, when it is not `projectRoot`: wrangler reads it
+     * beside the wrangler config the worker runs (`cloudflare({ configPath })`).
+     */
+    devVariablesDirectory?: string;
+
+    /**
      * The host's config binds beyond loopback — see {@link isNonLoopbackHost},
      * which both bundler hosts derive this from. Refused outright, on top of the
      * per-request transport check.
@@ -47,8 +53,11 @@ interface StudioMiddlewareOptions extends LocalEndpointContext {
 
     logger?: WarnLogger;
 
-    /** Directory holding `lunora/` and `.dev.vars`. */
+    /** Directory holding `lunora/`, and `.dev.vars` unless `devVariablesDirectory` names another. */
     projectRoot: string;
+
+    /** The `lunora dev --remote-data` session this dev server runs under, for the studio's banner. */
+    remoteData?: StudioRemoteData;
 }
 
 /** Hosts a dev server can be told to bind that stay on this machine. */
@@ -95,6 +104,7 @@ const requestPathname = (url: string): string => {
  */
 const createStudioMiddleware = (options: StudioMiddlewareOptions): ((request: IncomingMessage, response: ServerResponse, next: () => void) => void) => {
     const { logger, projectRoot } = options;
+    const devVariablesDirectory = options.devVariablesDirectory ?? projectRoot;
     const basePrefix = basePrefixOf(options.base);
 
     let assets: StudioAssets | undefined;
@@ -102,21 +112,30 @@ const createStudioMiddleware = (options: StudioMiddlewareOptions): ((request: In
 
     // The basepath is fixed, but the admin token the document embeds is not, so
     // the cache re-renders it when `.dev.vars` changes.
-    const currentDocument = createStudioDocumentCache(projectRoot, () =>
-        renderStudioHtml({
-            adminToken: resolveAdminToken(projectRoot),
-            advisorProcedures: true,
-            basePath: STUDIO_PATH,
-            // Loopback-only dev route (it 403s on a non-loopback bind), so the
-            // developer owns the data — let them edit rows, run-as a user, and edit
-            // the schema by default.
-            dataEditable: true,
-            rulesInstalled: detectAgentRules(projectRoot).installed,
-            runAsIdentity: true,
-            schemaEditable: true,
-            scriptSrc: STUDIO_SCRIPT_PATH,
-            styleHref: STUDIO_STYLE_PATH,
-        }),
+    // The probe is awaited before the token is read, so a render that waited on it embeds the token
+    // current when it finishes, not one a rotation replaced meanwhile.
+    const currentDocument = createStudioDocumentCache(
+        devVariablesDirectory,
+        async () => {
+            const rulesInstalled = await probeAgentRulesInstalled(projectRoot);
+
+            return renderStudioHtml({
+                adminToken: resolveAdminToken(devVariablesDirectory),
+                advisorProcedures: true,
+                basePath: STUDIO_PATH,
+                // Loopback-only dev route (it 403s on a non-loopback bind), so the
+                // developer owns the data — let them edit rows, run-as a user, and edit
+                // the schema by default.
+                dataEditable: true,
+                remoteData: options.remoteData,
+                rulesInstalled,
+                runAsIdentity: true,
+                schemaEditable: true,
+                scriptSrc: STUDIO_SCRIPT_PATH,
+                styleHref: STUDIO_STYLE_PATH,
+            });
+        },
+        logger,
     );
 
     // Serve a static studio asset — the compiled stylesheet, the `studio.js`

@@ -1,0 +1,225 @@
+---
+title: "@lunora/og"
+description: Render Open Graph images (an element tree to a PNG) inside a Cloudflare Worker and serve them from an httpAction route.
+related:
+    - to: /docs/concepts/http-endpoints
+      note: "`httpAction` and `httpRouter`"
+    - to: /docs/packages/server
+---
+
+`@lunora/og` renders an element tree to a PNG inside the Worker, so a route such as `/og/:slug` can answer
+with a social card built from the request. [satori](https://github.com/vercel/satori) lays the tree out to
+SVG, and [resvg-wasm](https://github.com/yisibl/resvg-js) rasterises it. It is a plain helper: it adds no
+`ctx.*` surface and needs no binding.
+
+The package is experimental: it is published as an alpha (`1.0.0-alpha.*`), and its API may still change.
+
+## Installation
+
+<Tabs items={["pnpm","npm","yarn","bun"]}>
+
+```bash tab="pnpm"
+pnpm add @lunora/og@alpha
+```
+
+```bash tab="npm"
+npm install @lunora/og@alpha
+```
+
+```bash tab="yarn"
+yarn add @lunora/og@alpha
+```
+
+```bash tab="bun"
+bun add @lunora/og@alpha
+```
+
+</Tabs>
+
+## Usage
+
+The following route answers `/og/:slug` with a 1200x630 card that shows the page's title, and with `404` for a
+slug that names no published page:
+
+```ts title="lunora/http.ts"
+import { ogImageResponse } from "@lunora/og";
+import { httpAction, httpRouter } from "@lunora/server";
+
+import geistBold from "./fonts/geist-latin-700-normal.woff.bin";
+
+// The published pages and their titles. Replace this with your own lookup.
+const pages = new Map([["hello-world", "Hello, world"]]);
+
+const app = httpRouter();
+
+app.get(
+    "/og/:slug",
+    httpAction(async (_ctx, request) => {
+        const segment = new URL(request.url).pathname.split("/").pop() ?? "";
+        let slug: string;
+
+        try {
+            slug = decodeURIComponent(segment);
+        } catch {
+            return new Response("Bad Request", { status: 400 });
+        }
+
+        const title = pages.get(slug);
+
+        // An unknown slug answers before any rendering work.
+        if (title === undefined) {
+            return new Response("Not Found", { status: 404 });
+        }
+
+        return ogImageResponse(
+            {
+                props: {
+                    children: title,
+                    style: {
+                        backgroundColor: "#0e0e11",
+                        color: "#f2f3f8",
+                        display: "flex",
+                        fontFamily: "Geist",
+                        fontSize: 64,
+                        height: "100%",
+                        padding: 80,
+                        width: "100%",
+                    },
+                },
+                type: "div",
+            },
+            {
+                fonts: [{ data: geistBold, name: "Geist", weight: 700 }],
+                // The card is the same for every visitor, so shared caches may keep it.
+                headers: { "cache-control": "public, max-age=86400, stale-while-revalidate=604800" },
+            },
+        );
+    }),
+);
+
+export default app;
+```
+
+Mount the router in the Worker entry that `main` in `wrangler.jsonc` names (`src/server.ts` in the
+standalone scaffold): add `.httpRouter(ogRouter)` to its `defineApp()` chain just before `.build()`. Keep
+the rest of the chain, the default export and every Durable Object export as they are. If the entry already
+mounts a router, add the route to that router instead.
+
+```ts title="src/server.ts"
+import { defineApp } from "../lunora/_generated/app";
+import ogRouter from "../lunora/http";
+
+const app = defineApp<Env>()
+    .shard((env) => env.SHARD)
+    // ...the rest of the existing chain
+    .httpRouter(ogRouter)
+    .build();
+```
+
+Point the page's `og:image` meta tag at the route. The element is a React element (JSX) or a plain
+`{ type, props }` object, so the Worker needs no JSX runtime. Layout follows satori's CSS subset: every
+element with more than one child needs `display: "flex"`. See satori's documentation for the supported
+properties.
+
+### How the engines load on Workers
+
+workerd refuses to compile WebAssembly from bytes at runtime. The package's `default` export condition,
+the Workers entry, therefore imports `satori/layout.wasm` and `@resvg/resvg-wasm/index_bg.wasm` as `.wasm` modules, which
+wrangler and `@cloudflare/vite-plugin` precompile at bundle time. Both engines are instantiated on the first
+render in an isolate and reused after that; a failed set-up is retried on the next render. Under Node, the
+`node` export condition reads the same two files from disk, so tests and the Node host render the same
+images.
+
+<Callout type="warn">
+    A minimal Worker that renders one card uploads about 4.6 MB (1.7 MB gzipped), almost all of it the two wasm engines and satori. That counts towards the
+    [Workers script size limit](https://developers.cloudflare.com/workers/platform/limits/#worker-size), which is smaller on the Free plan.
+</Callout>
+
+## Fonts
+
+No font is bundled, and workerd has no system fonts, so every family and weight the tree uses must be
+passed in `fonts`. A tree with text and an empty `fonts` array fails with `No fonts are loaded`. satori reads TTF, OTF and WOFF;
+it cannot decode WOFF2, so get a WOFF or TTF build of a font that ships only as WOFF2. Glyphs missing from the font render as empty boxes, so pick a subset that covers the text you
+render.
+
+- **Bundle the font.** Rename the file to end in `.bin` and import it, as in the example above: wrangler
+  and `@cloudflare/vite-plugin` load a `.bin` import as an `ArrayBuffer`. The font then counts towards the
+  script size, so use a subset (the Latin subset of one Geist weight is 17 KB as WOFF). TypeScript needs a module
+  declaration for the extension:
+
+    ```ts title="src/env.d.ts"
+    declare module "*.bin" {
+        const data: ArrayBuffer;
+        export default data;
+    }
+    ```
+
+- **Load it from R2.** Read the object once per isolate, keep the `ArrayBuffer` in a module-level variable,
+  and pass it on every render. Clear the variable when the read fails, so the next request retries.
+
+## Caching
+
+`ogImageResponse` answers with `cache-control: no-store` unless you pass another policy, because it cannot
+tell whether a card shows one caller's data. Pass a `public` policy, as the example does, only for a card
+that is the same for every visitor.
+
+Changing the header only affects new responses. If a route served cards that showed one caller's data
+under the earlier public default, purge those URLs from the caches you control, and move the route to new
+URLs where a cache outside your control may still hold them.
+
+Each render costs CPU time, and a Worker runs before the Cloudflare cache, so the `cache-control` header
+alone does not stop a re-render on the next request. To serve repeats without rendering, store the response
+with the [Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/) or write the PNG from
+`renderOgImage` to R2. When the card's content can change at the same URL, put a version in the URL
+(`/og/my-post?v=3`) rather than raising `max-age`, and key the stored copy by slug and version
+(`og/my-post/3.png`), so a new version misses the old object. The Cache API keys on the full URL, query
+included, so a new version misses there without extra work. Answer an unknown slug with `404` before
+rendering, as the example does; a public route can still be made to render on every cache miss, so put a
+rate limit in front of it if that matters.
+
+## API
+
+### `renderOgImage(element, options)`
+
+**Type:** `(element: OgNode, options: OgImageOptions) => Promise<Uint8Array<ArrayBuffer>>`
+
+Renders `element` to PNG bytes. Use it when the image goes somewhere other than a response, for example R2.
+
+### `ogImageResponse(element, options)`
+
+**Type:** `(element: OgNode, options: OgImageResponseOptions) => Promise<Response>`
+
+Renders `element` and answers `200` with the PNG, `content-type: image/png` and `cache-control: no-store`.
+
+### `OgImageOptions`
+
+**Type:** `{ fonts: ReadonlyArray<OgFont>; width?: number; height?: number }`
+
+`width` defaults to `1200` and `height` to `630`, the size social networks expect. Both must be positive
+whole numbers, and `width * height` at most 4,000,000 pixels (2400x1260 fits), so the raster stays well
+inside a Worker's memory. A size outside that throws a `RangeError` before any engine starts.
+
+### `OgImageResponseOptions`
+
+**Type:** `OgImageOptions & { headers?: HeadersInit }`
+
+`headers` are set over the defaults, so a `cache-control` here replaces `no-store`.
+
+### `OgFont`
+
+**Type:** `{ name: string; data: ArrayBuffer | Uint8Array; weight?: OgFontWeight; style?: "normal" | "italic"; lang?: string }`
+
+`name` is the family the tree's `fontFamily` styles refer to. `data` is the font file's bytes.
+
+### `OgFontWeight`
+
+**Type:** `100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900`
+
+### `OgNode` and `OgElement`
+
+**Type:** `OgElement | string | number | bigint | boolean | null | undefined | ReadonlyArray<OgNode>`, where
+`OgElement` is `{ type: string | Component; props: unknown; key?: string | number | null }`
+
+The tree to render. A React element has this shape, so JSX output can be passed directly. Components must
+be function components: `Component` admits classes because React's `ReactElement` type does, but satori
+rejects a class component with `Class component is not supported`.

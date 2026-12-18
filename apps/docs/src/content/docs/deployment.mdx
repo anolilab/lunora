@@ -43,6 +43,10 @@ The following `wrangler.jsonc` declares the Worker, its Durable Object classes, 
 }
 ```
 
+When another tool creates the database (an infrastructure program), `lunora deploy` and `lunora prepare` take its
+`database_id` from `LUNORA_D1_ID_DB` (the binding name, upper-cased) and write it into the config, so the placeholder
+need not be edited by hand. See [Deploying with Alchemy](/docs/concepts/deploying-with-alchemy#the-d1-database-id).
+
 :::note[Vite-first apps: the scheduler wires itself]
 `ctx.scheduler.runAfter` / `runAt` dispatch through a `SchedulerDO`, and wrangler
 binds only what the worker entry exports. In a Vite-first app (`"main":
@@ -123,7 +127,7 @@ generated worker entry imports for the `app` hook would not resolve.
 
 Codegen checks the file before it reads it, on every `lunora dev`, `codegen`,
 `build` and `deploy` run and in the Vite and Rspack plugins. A key that is not
-one of `advisor`, `app`, `codegen`, `durableObjects`, `remote`, `security`,
+one of `advisor`, `app`, `codegen`, `durableObjects`, `env`, `remote`, `security`,
 `services`, `studio` and `target` (or not one of a section's keys, down to an
 `advisor.accept` entry), a literal of the wrong type such as `remote: "true"`
 or `rpc: true`, and a file with only named exports and no `export default` each
@@ -132,7 +136,7 @@ closest valid spelling:
 
 ```text
 lunora.config.ts is invalid:
-  - unknown key `remot`. Did you mean `remote`? Valid keys: advisor, app, codegen, durableObjects, remote, security, services, studio, target.
+  - unknown key `remot`. Did you mean `remote`? Valid keys: advisor, app, codegen, durableObjects, env, remote, security, services, studio, target.
 ```
 
 A computed value (`remote: process.env.REMOTE === "1"`) is not checked, because
@@ -240,8 +244,9 @@ paste, and a real value is never overwritten.
 You can also manage keys by hand: `lunora env set NAME VALUE`, `lunora env list`,
 or generate strong values explicitly with `lunora env generate` (see below). To
 check a `.dev.vars` against its example for missing keys, still-unset
-placeholders, and stray extras, run `lunora env doctor`; it exits non-zero when
-anything is actionable, so it works as a CI gate or a pre-`dev` sanity check.
+placeholders, and stray extras, run `lunora doctor`; its findings are warnings,
+so add `--strict` to exit non-zero on them and use it as a CI gate or a
+pre-`dev` sanity check.
 
 ### Generating strong secrets
 
@@ -268,7 +273,9 @@ wrangler secret put AUTH_SECRET --env production
 wrangler secret put RESEND_API_KEY --env production
 ```
 
-Or push everything from `.dev.vars` at once with `lunora env push --yes`.
+Or push everything from `.dev.vars` at once with `lunora env push --yes`; it
+skips development-only keys, such as the dev payment provider's signing secret,
+which no deployed Worker reads.
 `--prod` targets the production environment and pushes `.dev.vars.production`
 instead, the file `lunora deploy --env production` records generated secrets in
 (see [Environments](/docs/concepts/environments)). Pipe a freshly generated value
@@ -277,11 +284,21 @@ straight in: `lunora env generate AUTH_SECRET | cut -d= -f2- | wrangler secret p
 `wrangler deploy` never pushes `.dev.vars` values, so `lunora deploy` checks the
 target worker's secrets first:
 
-- **Interactively**, it offers to generate + push any missing _generatable_
-  secret before shipping, and flags provider keys for you to set by hand.
-- **Non-interactively (CI)**, a missing required secret **aborts the deploy**:
-  better a failed pipeline than a worker that crashes on a missing secret. Set
-  the secrets (the error lists them) and re-deploy.
+- A missing required secret **aborts the deploy**, from a terminal and in CI alike:
+  better a failed deploy than a worker that crashes on a missing secret. The error
+  lists the names and how to set them, in CI as one
+  `wrangler secret bulk --env <name> < secrets.json`.
+- From a terminal, when every missing secret is a _generatable_ one, it first offers to
+  generate + push them. Declining aborts too.
+- A key the app does not read is not required once you
+  [mark it optional](/docs/concepts/environment-variables#declaring-your-apps-own-secrets).
+
+`lunora deploy --dry-run` makes the same check without asking, generating or pushing
+anything. It exits non-zero when the real deploy would stop, so a pull request's check
+catches the missing secret. From a terminal, when every missing secret is generatable
+and the deploy could record it, it passes with a warning that a deploy in CI would stop. Without credentials, or before the first deploy, it warns
+that the secrets were not checked, and why, and passes. On celld, where the values reach
+`vars` at deploy time, it only warns. `lunora build` does not run the check.
 
 The check is best-effort: a brand-new worker (nothing deployed yet) or an
 unauthenticated wrangler can't be queried, so the deploy proceeds. Lunora never
@@ -381,6 +398,47 @@ types:
 
 - **`lunora verify`** writes nothing and adds `tsc --noEmit`, so it is the
   lighter gate for a pull-request check.
+
+### First deploy to a new account
+
+A Cloudflare account that has never run a Worker needs a few things before the first
+`lunora deploy`:
+
+- **A workers.dev subdomain.** Cloudflare refuses every Worker upload without one
+  (`code: 10063`), even when the app sets `workers_dev: false` and uses a custom
+  domain. `lunora deploy` (also with `--dry-run`) and `lunora doctor` check for it when
+  `CLOUDFLARE_API_TOKEN` and an account id are set, and say so when they could not
+  check. It is the only item on this list a dry run checks; the dry run names the others
+  that apply to your config. Register one under a name you choose:
+
+    ```bash
+    curl -X PUT "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+        -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+        -H "Content-Type: application/json" \
+        --data '{"subdomain":"<name>"}'
+    ```
+
+    The name is public, as part of every workers.dev hostname of the account. Opening
+    the Workers page in the dashboard can register one for you, but the name may come
+    from the account's name, which can be an email address.
+
+- **R2 enabled**, when the app binds a bucket. R2 is a subscription with a free
+  allowance, added through a checkout in the dashboard
+  ([Get started](https://developers.cloudflare.com/r2/get-started/)).
+- **A token with the rights the app needs.** Workers Scripts: Edit covers the upload,
+  the workers.dev subdomain and a `custom_domain` route. Add D1, Workers R2 Storage and
+  Queues: Edit for the resources the app binds. A plain route (`app.example.com/*`)
+  belongs to the zone, so it needs Workers Routes: Edit on that zone.
+- **The domain's zone in the account**, for a custom domain. Cloudflare creates the DNS
+  record and the certificate on the first deploy, so the domain does not answer at
+  once. `lunora deploy --health-check` waits up to 120 seconds for it;
+  `--health-check-timeout <seconds>` changes that.
+- **An onboarded sending domain**, when the app sends through a `send_email` binding.
+  Cloudflare rejects a sender whose domain is not set up for sending
+  ([Send emails from Workers](https://developers.cloudflare.com/email-routing/email-workers/send-email-workers/)).
+
+Secrets can be set before the first deploy: when the Worker does not exist yet,
+`wrangler secret bulk` creates an empty one under that name and stores them on it.
 
 ### Cloudflare CLI (`cf`)
 

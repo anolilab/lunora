@@ -38,7 +38,15 @@ import type { LunoraAuth } from "@lunora/auth";
 import { createAuth, DEFAULT_AUTH_BASE_PATH, handleAuthRequest, isDevEnvironment, lunoraD1Adapter } from "@lunora/auth";
 import { createMigrationAuth, ensureMigrated } from "@lunora/auth/migrate";
 import { uiConfig } from "@lunora/auth/plugins";
-import { createMailerFromEnv } from "@lunora/mail";
+import { createAuthEmails, createMailerFromEnv, negotiateLocale } from "@lunora/mail";
+import type { CloudflareBindings } from "#lunora/_generated/server.js";
+import { env as workerEnv } from "cloudflare:workers";
+
+/**
+ * The Worker's own bindings. `SEND_EMAIL` is read here rather than off a passed `env`, so `lunora deploy` can tell that
+ * mail goes through the binding and does not ask for `RESEND_API_KEY`.
+ */
+const bindings = workerEnv as CloudflareBindings;
 
 /**
  * The Worker env bindings this module needs. Lunora generates a richer `Env`
@@ -70,11 +78,10 @@ export interface AuthEnv {
  * Cast through the full `env` since the mailer reads bindings (`SHARD`,
  * `SEND_EMAIL`) and vars (`MAIL_FROM`) outside {@link AuthEnv}'s slice.
  *
- * `html` is optional so the `auth-emails` registry item's recipe compiles as
- * documented: `renderEmail(<ResetPasswordEmail … />)` returns `{ html, text }`
- * and both are passed straight through to `@lunora/mail`.
+ * Takes what a template's `render()` returns: the plain-text templates below give
+ * `text`, the `auth-emails` item's styled ones `html` and `text`.
  */
-const sendAuthEmail = async (env: AuthEnv, message: { html?: string; subject: string; text: string; to: string }): Promise<void> => {
+const sendAuthEmail = async (env: AuthEnv, message: { html?: string; subject: string; text?: string; to: string }): Promise<void> => {
     const fullEnv = env as unknown as Record<string, unknown>;
 
     if (typeof fullEnv["MAIL_FROM"] !== "string") {
@@ -88,14 +95,14 @@ const sendAuthEmail = async (env: AuthEnv, message: { html?: string; subject: st
 
         // Dev only — surface the link so the flow still works. Run `lunora add email`.
         // eslint-disable-next-line no-console -- dev fallback: surface the auth link when no mailer is set up
-        console.log(`[auth] email → ${message.to}: ${message.subject}\n${message.text}`);
+        console.log(`[auth] email → ${message.to}: ${message.subject}\n${message.text ?? message.html ?? ""}`);
 
         return;
     }
 
     const cloudflareSend = async (from: string, to: string, raw: string): Promise<void> => {
         const { EmailMessage } = await import("cloudflare:email");
-        const binding = fullEnv["SEND_EMAIL"] as { send: (m: InstanceType<typeof EmailMessage>) => Promise<void> };
+        const binding = bindings["SEND_EMAIL"] as { send: (m: InstanceType<typeof EmailMessage>) => Promise<void> };
 
         await binding.send(new EmailMessage(from, to, raw));
     };
@@ -104,8 +111,24 @@ const sendAuthEmail = async (env: AuthEnv, message: { html?: string; subject: st
     // prefers it over `RESEND_API_KEY` whenever it is supplied, so passing it
     // unconditionally would make a Resend-only deployment (no `SEND_EMAIL`
     // binding) throw inside `cloudflareSend` instead of falling back to Resend.
-    await createMailerFromEnv(fullEnv, fullEnv["SEND_EMAIL"] === undefined ? {} : { cloudflareSend }).send(message);
+    await createMailerFromEnv(fullEnv, bindings["SEND_EMAIL"] === undefined ? {} : { cloudflareSend }).send(message);
 };
+
+/**
+ * The auth emails, in English and German. Swap in the `auth-emails` item's
+ * `createStyledAuthEmails()` for HTML mail, or pass `localizations` to reword a
+ * string or add a language — a key a table leaves out falls back to English.
+ */
+const authEmails = createAuthEmails();
+
+/**
+ * The language to write to the user in: the browser's `Accept-Language` on the
+ * request that triggered the mail, matched against the languages `email` has
+ * (an app table that translates one email offers its language for that one only).
+ * `undefined` (no header, or nothing matches) sends the English mail.
+ */
+const emailLocale = (headers: Headers | undefined, email: { locales: ReadonlyArray<string> }): string | undefined =>
+    negotiateLocale(headers?.get("accept-language"), email.locales);
 
 /**
  * Construct the better-auth instance. Edit freely — add `socialProviders`,
@@ -115,8 +138,7 @@ const sendAuthEmail = async (env: AuthEnv, message: { html?: string; subject: st
  *
  * Email/password sign-up enables verification + a forgot-password reset; both
  * deliver through {@link sendAuthEmail} (captured into the studio Mail tab in
- * dev). Edit the subjects/bodies — or swap to a React template via
- * `@lunora/mail`'s `renderEmail` — to taste.
+ * dev), localized by {@link emailLocale}.
  */
 export const buildAuth = (env: AuthEnv): LunoraAuth =>
     createAuth({
@@ -131,13 +153,20 @@ export const buildAuth = (env: AuthEnv): LunoraAuth =>
         emailAndPassword: {
             enabled: true,
             requireEmailVerification: true,
-            sendResetPassword: async ({ url, user }) => {
-                await sendAuthEmail(env, { subject: "Reset your password", text: `Reset your password:\n${url}`, to: user.email });
+            sendResetPassword: async ({ url, user }, request) => {
+                const { html, subject, text } = await authEmails.resetPassword.render(
+                    { url },
+                    { locale: emailLocale(request?.headers, authEmails.resetPassword) },
+                );
+
+                await sendAuthEmail(env, { html, subject, text, to: user.email });
             },
         },
         emailVerification: {
-            sendVerificationEmail: async ({ url, user }) => {
-                await sendAuthEmail(env, { subject: "Verify your email address", text: `Verify your email address:\n${url}`, to: user.email });
+            sendVerificationEmail: async ({ url, user }, request) => {
+                const { html, subject, text } = await authEmails.verifyEmail.render({ url }, { locale: emailLocale(request?.headers, authEmails.verifyEmail) });
+
+                await sendAuthEmail(env, { html, subject, text, to: user.email });
             },
         },
         // Publishes which plugins and social providers you enabled at

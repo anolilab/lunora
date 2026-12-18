@@ -6,7 +6,9 @@ import type {
     ActionCtx,
     ArgsValidator,
     AuthState,
-    InferArgs,
+    EventDefinition,
+    EventEmitter,
+    InferArgsInput,
     MutationCtx,
     QueryCtx,
     RegisteredAction,
@@ -16,7 +18,7 @@ import type {
     Schema,
     TableDefinition,
 } from "@lunora/server";
-import { withDeferredSchedules } from "@lunora/server";
+import { createEvents, withDeferredSchedules } from "@lunora/server";
 import { createInProcessRuntime, registeredFunctionKind, resolveInProcessIdentity, runRegisteredFunction } from "@lunora/server/in-process";
 import type { TransactionHeadroomTracker } from "@lunora/shard-engine";
 import { decodeWire, encodeWire } from "@lunora/wire";
@@ -128,6 +130,23 @@ interface LunoraTestOptions {
     env?: Record<string, unknown>;
 
     /**
+     * The app's `lunora/events.ts` default export. Enables `ctx.events` on mutation and
+     * action contexts, built by `@lunora/server`'s own `createEvents` over the fake
+     * scheduler: an emit schedules one job per listener, a mutation that rolls back drops
+     * its emits, and `harness.scheduler.advance` runs the listeners. A listener is found
+     * through `functions`, so register each `defineListener` export there under its
+     * function path. Left unset, `ctx.events` is absent, as on a project without
+     * `lunora/events.ts`.
+     * @example
+     * ```ts
+     * import events from "../lunora/events";
+     *
+     * const t = lunoraTest(schema, { events, functions: { "welcome:sendWelcome": sendWelcome } });
+     * ```
+     */
+    events?: Readonly<Record<string, EventDefinition>>;
+
+    /**
      * Injectable `fetch` implementation for action contexts. When provided,
      * `ctx.fetch` in every `action` (and `withIdentity` views) resolves to this
      * function rather than throwing the "not available in v1" stub.
@@ -147,9 +166,12 @@ interface LunoraTestOptions {
      * `ctx.scheduler.runAfter` / `ctx.scheduler.runAt`) to the corresponding
      * registered function object.
      *
-     * Only required if your handlers schedule work. Scheduled jobs for paths
-     * NOT listed here produce a `console.warn` at dispatch time (matching prod
-     * behaviour for unknown paths).
+     * Only required if your handlers schedule work. A scheduled job whose path
+     * is NOT listed here fails with `FUNCTION_NOT_FOUND` when it comes due, as
+     * in production. It is retried with backoff on the virtual clock, and once
+     * the retry budget is spent the error is recorded on `t.scheduler.failures()`
+     * and re-thrown from `advance` / `runPending`, unless they were called with
+     * `{ throwOnError: false }`.
      * @example
      * ```ts
      * const t = lunoraTest(schema, {
@@ -267,14 +289,14 @@ interface LunoraTestOptions {
 interface TestHarness {
     /** Run a registered `action` (or an inline `async (context) => …`) against the harness. */
     action: {
-        <A extends ArgsValidator, R>(reference: RegisteredAction<A, R>, args: InferArgs<A>): Promise<R>;
+        <A extends ArgsValidator, R>(reference: RegisteredAction<A, R>, args: InferArgsInput<A>): Promise<R>;
         <R>(inline: InlineActionFunction<R>): Promise<R>;
     };
     /** Close the underlying in-memory SQLite database, releasing the native handle. Idempotent; safe to call on any `withIdentity` view. */
     close: () => void;
     /** Run a registered `mutation` (or an inline `async (context) => …`) against the harness. */
     mutation: {
-        <A extends ArgsValidator, R>(reference: RegisteredMutation<A, R>, args: InferArgs<A>): Promise<R>;
+        <A extends ArgsValidator, R>(reference: RegisteredMutation<A, R>, args: InferArgsInput<A>): Promise<R>;
         <R>(inline: InlineMutationFunction<R>): Promise<R>;
     };
 
@@ -286,7 +308,7 @@ interface TestHarness {
     notify: FakeNotifyControls;
     /** Run a registered `query` (or an inline `async (context) => …`) against the harness. */
     query: {
-        <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R>, args: InferArgs<A>): Promise<R>;
+        <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R>, args: InferArgsInput<A>): Promise<R>;
         <R>(inline: InlineQueryFunction<R>): Promise<R>;
     };
 
@@ -349,7 +371,7 @@ interface TestHarness {
      * are coalesced).
      */
     subscribe: {
-        <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R>, args: InferArgs<A>): TestSubscription<R>;
+        <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R>, args: InferArgsInput<A>): TestSubscription<R>;
         <R>(inline: InlineQueryFunction<R>): TestSubscription<R>;
     };
 
@@ -769,6 +791,25 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
     // the harness would tell a test the opposite of what production does.
     const scheduler = withDeferredSchedules(fakeScheduler);
 
+    // Each listener's path, by event, read off the registry the way codegen reads it off the
+    // `defineListener` exports, so a listener missing from `functions` is never scheduled. One
+    // path per registration, as codegen keeps: a listener under two paths still runs once. A Map,
+    // so an event named `constructor` or `__proto__` starts empty and stays an own key.
+    const eventListeners = new Map<string, string[]>();
+    const scheduledListeners = new Set<unknown>();
+
+    for (const [path, registered] of Object.entries(options?.functions ?? {})) {
+        const event = (registered as { listener?: { event?: unknown } }).listener?.event;
+
+        if (typeof event === "string" && !scheduledListeners.has(registered)) {
+            scheduledListeners.add(registered);
+            eventListeners.set(event, [...(eventListeners.get(event) ?? []), path]);
+        }
+    }
+
+    const eventSurfaces: { events?: EventEmitter } =
+        options?.events === undefined ? {} : { events: createEvents(options.events, Object.fromEntries(eventListeners), scheduler) };
+
     // Schema → migrations → `ctx.db` writers → mutation transactions: the
     // in-process core from `@lunora/server/in-process`, here over `node:sqlite`. Every
     // mutation entry (`t.mutation`, `t.run`, a scheduled mutation, an action's
@@ -819,6 +860,7 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
 
         const mutationContext: HarnessMutationContext = {
             ...notifySurfaces,
+            ...eventSurfaces,
             ...queueSurfaces,
             ...topicSurfaces,
             auth,
@@ -877,13 +919,14 @@ const lunoraTest = (schema: TestSchema, options?: LunoraTestOptions): TestHarnes
         // action context when `lunora.config` declares services.
         const actionContext: ActionCtx & NotifySurfaces & QueueSurface & TopicSurface & { services: Record<string, object> } = {
             ...notifySurfaces,
+            ...eventSurfaces,
             ...queueSurfaces,
             ...topicSurfaces,
             auth,
             db: database,
             env: options?.env,
             // Use the injected fetch when provided; fall back to the v1 stub otherwise.
-            fetch: options?.fetch ?? (stubProxy("fetch") as ActionCtx["fetch"]),
+            fetch: options?.fetch ?? (stubProxy("fetch", "fetch") as ActionCtx["fetch"]),
             log: noopLog,
             metrics: noopMetrics,
             get now(): number {

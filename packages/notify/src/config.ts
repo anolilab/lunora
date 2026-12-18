@@ -1,6 +1,7 @@
 import type { FcmConfig } from "@visulima/notification/providers/fcm";
 import type { WebPushConfig } from "@visulima/notification/providers/web-push";
 
+import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
 import { fcmServiceAccountTokenSource, parseServiceAccount } from "./fcm-service-account";
 import type { NotifyEnv } from "./types";
 
@@ -73,13 +74,18 @@ const projectIdOf = (rawServiceAccount: string): string | undefined => {
  * before it expires, so `defineNotify({ fcm: (env) => fcmFromEnv(env) })` is correct as written.
  * `FCM_PROJECT_ID` overrides the project id in the key file.
  *
- * Dev: a static `FCM_ACCESS_TOKEN` is accepted when no service account is set. It
- * expires within the hour, so it is only a stopgap for local work.
+ * Dev: a static `FCM_ACCESS_TOKEN` is accepted when no service account is set, and only in
+ * development (`lunora dev` sets `WORKER_ENV=development`). It expires within the hour, so a
+ * deploy that relied on it would send for an hour and then fail every push; outside development
+ * it is ignored with a one-time warning naming `FCM_SERVICE_ACCOUNT`.
  *
  * Returns `undefined` when no project id can be resolved. A malformed key does not throw
  * here: the token source rejects with the parse error instead, so only FCM sends fail, not
  * the other channels that share this engine.
  */
+/** Whether the "static token outside development" warning has been emitted in this isolate. */
+let warnedStaticTokenOutsideDev = false;
+
 const fcmFromEnv = (env: NotifyEnv, overrides?: Partial<FcmConfig>): FcmConfig | undefined => {
     const envProjectId = readString(env, FCM_ENV_KEYS.projectId); // secret-scanner:allow -- `projectId` is a config field name, not a credential
     const rawServiceAccount = readString(env, FCM_ENV_KEYS.serviceAccount);
@@ -95,7 +101,21 @@ const fcmFromEnv = (env: NotifyEnv, overrides?: Partial<FcmConfig>): FcmConfig |
         return { getAccessToken: fcmServiceAccountTokenSource(rawServiceAccount), ...overrides, projectId };
     }
 
-    return { accessToken: readString(env, FCM_ENV_KEYS.accessToken), ...overrides, projectId };
+    const accessToken = readString(env, FCM_ENV_KEYS.accessToken);
+
+    if (accessToken !== undefined && !isDevelopmentEnvironment(env)) {
+        if (!warnedStaticTokenOutsideDev) {
+            warnedStaticTokenOutsideDev = true;
+            // eslint-disable-next-line no-console -- one-time misconfiguration warning; the token would expire within the hour
+            console.warn(
+                "@lunora/notify: FCM_ACCESS_TOKEN is ignored outside development, as it expires within the hour. Set FCM_SERVICE_ACCOUNT to a service-account key so tokens are minted on demand.",
+            );
+        }
+
+        return { accessToken: undefined, ...overrides, projectId };
+    }
+
+    return { accessToken, ...overrides, projectId };
 };
 
 export { FCM_ENV_KEYS, fcmFromEnv, WEB_PUSH_ENV_KEYS, webPushFromEnv };

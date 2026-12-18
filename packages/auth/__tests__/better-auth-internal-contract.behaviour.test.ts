@@ -1,5 +1,11 @@
+import { DatabaseSync } from "node:sqlite";
+
 import { getAuthTablesWithResolvedIndexes, getDatabaseFieldIndexName } from "@better-auth/core/db/internal";
+import { getMigrations } from "better-auth/db/migration";
 import { describe, expect, it } from "vitest";
+
+import { resolveAuthOptions } from "../src/create-auth";
+import { STATEMENT_SEPARATOR } from "../src/ddl-replay";
 
 /**
  * The shape of the two `@better-auth/core/db/internal` helpers the DO schema depends on.
@@ -112,5 +118,24 @@ describe("@better-auth/core/db/internal contract", () => {
         // Stable across calls: these names are written into DDL that better-auth's own
         // introspection later compares against.
         expect(getDatabaseFieldIndexName("user", "email", true)).toBe(unique);
+    });
+});
+
+// better-auth's `node:sqlite` dialect calls `StatementSync#columns`, which Node 22.15 does not have.
+const hasStatementColumns = typeof new DatabaseSync(":memory:").prepare("select 1").columns === "function";
+
+describe.skipIf(!hasStatementColumns)("better-auth `compileMigrations` output", () => {
+    // `replayIdempotently` splits the compiled plan on this separator. If better-auth changes how it joins
+    // statements, the replay would run the whole plan as one statement and the recovery would quietly stop working.
+    it("joins whole statements with the separator the migration replay splits on", async () => {
+        expect.assertions(3);
+
+        const { compileMigrations } = await getMigrations(resolveAuthOptions({ database: new DatabaseSync(":memory:"), ...OPTIONS }));
+        const compiled = await compileMigrations();
+        const statements = compiled.split(STATEMENT_SEPARATOR);
+
+        expect(statements.length).toBeGreaterThan(1);
+        expect(statements.every((statement) => /^create (?:unique )?(?:table|index) /u.test(statement))).toBe(true);
+        expect(statements.every((statement) => !statement.includes(";\n"))).toBe(true);
     });
 });

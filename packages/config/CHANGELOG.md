@@ -1,3 +1,82 @@
+## @lunora/config [1.0.0-alpha.497](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.496...@lunora/config@1.0.0-alpha.497) (2026-12-18)
+
+- fix(container): log routine container stops at info, keep crashes at error (#1961)
+
+## @lunora/config [1.0.0-alpha.496](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.495...@lunora/config@1.0.0-alpha.496) (2026-12-17)
+
+- fix(cli)!: stop the secrets gate asking for keys the app does not use (#1919)
+
+## @lunora/config [1.0.0-alpha.495](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.494...@lunora/config@1.0.0-alpha.495) (2026-12-17)
+
+- fix(config): check the config a configPath names (#1931)
+
+## @lunora/config [1.0.0-alpha.494](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.493...@lunora/config@1.0.0-alpha.494) (2026-12-17)
+
+- feat(studio): show remote-data sessions in Studio and run them under vite (#1928)
+
+## @lunora/config [1.0.0-alpha.493](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.492...@lunora/config@1.0.0-alpha.493) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
+## @lunora/config [1.0.0-alpha.492](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.491...@lunora/config@1.0.0-alpha.492) (2026-12-16)
+
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
+## @lunora/config [1.0.0-alpha.491](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.490...@lunora/config@1.0.0-alpha.491) (2026-12-16)
+
+- feat(cli)!: app secrets in the gate, `doctor --strict` replaces `env doctor`, `alchemy init` (#1881)
+- fix(config): harden dev-vars scaffolding against pipes, links and stale state (#1914)
+- fix(vite): prepare .dev.vars beside the worker's wrangler config (#1902)
+- feat(vite): name the BYO Cloudflare plugin's config (#1897)
+
+## @lunora/config [1.0.0-alpha.490](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.489...@lunora/config@1.0.0-alpha.490) (2026-12-15)
+
+- fix(ci): stop type checks reading their own half-built dist (#1896)
+
+## @lunora/config [1.0.0-alpha.489](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.488...@lunora/config@1.0.0-alpha.489) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
+## @lunora/config [1.0.0-alpha.488](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.487...@lunora/config@1.0.0-alpha.488) (2026-12-14)
+
+- fix!: close the remaining whisper refusal and join gaps (#1880)
+
+## @lunora/config [1.0.0-alpha.487](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.486...@lunora/config@1.0.0-alpha.487) (2026-12-13)
+
+- fix(config)!: carry jurisdiction and current-beta imports into the Alchemy program (#1877)
+
+## @lunora/config [1.0.0-alpha.486](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.485...@lunora/config@1.0.0-alpha.486) (2026-12-11)
+
+- fix!: count only files as skills, report whisper refusals (#1874)
+
+## @lunora/config [1.0.0-alpha.485](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.484...@lunora/config@1.0.0-alpha.485) (2026-12-10)
+
+- feat!: add migrate and report-bug skills, default error docsUrl (#1869)
+
+## @lunora/config [1.0.0-alpha.484](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.483...@lunora/config@1.0.0-alpha.484) (2026-12-05)
+
+- fix: make names, errors and signatures consistent across packages (#1844)
+
+## @lunora/config [1.0.0-alpha.483](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.482...@lunora/config@1.0.0-alpha.483) (2026-12-04)
+
+- feat(payment)!: gate the dev provider on the shared dev rule (#1841)
+
+## @lunora/config [1.0.0-alpha.482](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.481...@lunora/config@1.0.0-alpha.482) (2026-12-04)
+
+- feat(payment): add an offline dev payment provider (#1838)
+
+## @lunora/config [1.0.0-alpha.481](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.480...@lunora/config@1.0.0-alpha.481) (2026-12-04)
+
+- fix: follow up review findings on localization, origin check and rspack watch (#1835)
+
+## @lunora/config [1.0.0-alpha.480](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.479...@lunora/config@1.0.0-alpha.480) (2026-12-04)
+
+- fix(config): read .dev.vars when checking the scheduler origin in dev (#1824)
+
+## @lunora/config [1.0.0-alpha.479](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.478...@lunora/config@1.0.0-alpha.479) (2026-12-04)
+
+- fix(config): summarise exempted advisories in the bundler banner (#1821)
+
 ## @lunora/config [1.0.0-alpha.478](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.477...@lunora/config@1.0.0-alpha.478) (2026-12-01)
 
 - fix: close the review findings left open on merged pull requests (#1798)

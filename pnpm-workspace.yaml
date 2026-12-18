@@ -288,10 +288,10 @@ overrides:
   decode-uri-component@<=0.5.0: ^0.5.1
   follow-redirects@>=1.16.0 <1.16.1: ^1.16.1
   follow-redirects@>=1.16.0 <=1.16.1: ^1.16.2
-  # GHSA-3g3m-2fjr-6pw4 is patched only in glob 14.0.2, so the 10.x / 13.x copies that alchemy
-  # (`glob: ^10.0.0`, docs deploy) and js-beautify (`^13.0.6`, via @vue/test-utils) bring in move
-  # up a major. glob 10, 13 and 14 export the same API (glob, globSync, globIterate, Glob,
-  # hasMagic, escape, …). Drop when alchemy and js-beautify ship a glob 14 range.
+  # GHSA-3g3m-2fjr-6pw4 is patched only in glob 14.0.2, so the 13.x copy that js-beautify
+  # (`^13.0.6`, via @vue/test-utils) brings in moves up a major. glob 13 and 14 export the same
+  # API (glob, globSync, globIterate, Glob, hasMagic, escape, …). Drop when js-beautify ships a
+  # glob 14 range.
   glob@>=9.0.0 <=14.0.1: ^14.0.2
   ip-address@<=10.7.3: ^10.7.4
   launch-editor@<=2.14.1: ^2.14.2
@@ -510,8 +510,12 @@ catalogs:
     # silently disabling `no-unsafe-*` on exactly the two globals most likely to be
     # absent at runtime. The patch drops both declarations so @types/node wins.
     "@cloudflare/workers-types": 5.20261129.1
-    # Deploys the docs Worker from apps/docs/alchemy.run.ts, the same tool `lunora deploy` targets.
-    alchemy: 0.94.0
+    # Deploys the docs Worker from apps/docs/alchemy.run.ts. alchemy 2 is a beta built on Effect;
+    # alchemy, @alchemy.run/cloudflare and effect move together (alchemy peers on effect ~4.2).
+    "@alchemy.run/cloudflare": 2.0.0-beta.88
+    "@effect/platform-node": 4.2.1
+    alchemy: 2.0.0-beta.88
+    effect: 4.2.1
     # >= 4.131.0 for the containers `durable_object` scheduling policy and its
     # `images` map, >= 4.142.0 for Workflows declared in `exports` (and run on
     # `ctx.exports` locally), >= 4.145.0 for the Analytics SQL `analytics` binding
@@ -800,11 +804,11 @@ catalogs:
     react-native: 0.86.3
     react-native-safe-area-context: ~5.11.1
   mail:
-    "@visulima/email": 4.2.1
+    "@visulima/email": 4.2.3
     "@react-email/render": 2.3.1
     "postal-mime": 4.2.1
   notify:
-    "@visulima/notification": 2.0.3
+    "@visulima/notification": 2.0.4
   mcp:
     "@modelcontextprotocol/sdk": ^1.32.2
     # The SDK's eval-free JSON Schema provider (`sdk/validation/cfworker`) needs
@@ -851,6 +855,13 @@ catalogs:
     valibot: 1.4.2
   workflow:
     "@visulima/workflow": 4.0.0
+  # Open Graph images (@lunora/og at request time, apps/docs at build time): satori lays the
+  # element tree out to SVG, resvg-wasm rasterises it. satori >= 0.65 links HarfBuzz into
+  # `layout.wasm`, so its standalone build loads from one precompiled module on workerd; 0.33-0.64
+  # compiled HarfBuzz from bytes at runtime, which workerd refuses. Do not go below 0.65.
+  og:
+    satori: 0.65.0
+    "@resvg/resvg-wasm": 2.6.2
   # x402 agentic payments (@lunora/x402) — the Coinbase/x402 v2 protocol SDK
   # (Apache-2.0) plus chain signers. EXACT-pinned (saveExact); all versions are
   # >24h old so no `minimumReleaseAgeExclude` entry is needed. `@x402/core`'s
@@ -982,10 +993,6 @@ catalogs:
     react-hook-inview: 4.6.0
     react-icon-cloud: 4.1.7
     react-remove-scroll: 2.7.2
-    # OG-image renderer, run in Node at docs build time (apps/docs/scripts/generate-og-images.mjs):
-    # satori lays out the card -> SVG, resvg-wasm rasterises it.
-    satori: 0.63.2
-    "@resvg/resvg-wasm": 2.6.2
     rimraf: 6.1.4
     secretlint: 14.1.0
     shiki: ^4.6.0
@@ -1009,8 +1016,16 @@ catalogs:
     "@clerk/react": 6.19.7
     "@workos-inc/authkit-react": 0.16.3
     # EXACT-pinned (no caret). The whole better-auth family versions in lockstep —
-    # the plugin packages peer on an exact `better-auth`/`@better-auth/core`
-    # version — so a caret on one member and not another resolves a split tree.
+    # the plugin packages peer on a `better-auth`/`@better-auth/core` floor of their
+    # own version — so a caret on one member and not another resolves a split tree.
+    #
+    # These pins are what THIS repo builds and tests against. They do not reach apps:
+    # `@lunora/auth` and `@lunora/auth-ui` carry the family as peer dependencies
+    # (`>=1.7.16 <2.0.0-0`, literal — `check-peer-catalog-refs`), so an app installs
+    # the family itself and its own `better-auth` version decides which plugin
+    # versions it gets. A published exact dependency would instead put a newer plugin
+    # next to an app's older `@better-auth/core` and fail at import. Templates and
+    # registry items pin the family to this version, all members the same.
     #
     # On 1.7.29, the latest 1.7 patch (the floor stays the 1.7.16 security release, which
     # fixes 12 advisories across the family). 1.7.2 and 1.7.3 reverted the `(issuer, accountId)` account
@@ -1204,6 +1219,9 @@ allowBuilds:
 #   - 'better-auth@1.6.13 || 1.6.14'
 # When bumping a dependency, UPDATE its existing line — do not append a new one.
 minimumReleaseAgeExclude:
+  # Published 2026-12-15 15:58 UTC with the quoted-printable long-line fix; drop once it ages past the window.
+  - '@visulima/email@4.2.2'
+  - '@visulima/notification@2.0.4'
   # oxlint/oxfmt presets published 2026-10-21 and 2026-11-03; drop once they age past the window.
   # Published 2026-11-04 21:19 UTC for the vis 6.6.0 bump; drop each entry once it ages past the 24h window.
   - '@visulima/vis@6.6.0'

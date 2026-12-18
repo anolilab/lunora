@@ -33,6 +33,7 @@ export type {
     QueueRunContext,
     QueueRunFunction,
     Queues,
+    QueueSchemaLoader,
     QueueSendBatchOptions,
     QueueSendOptions,
     RunFunctionOptions,

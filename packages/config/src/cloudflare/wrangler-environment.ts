@@ -1,5 +1,6 @@
 /** Resolving the `--env` view of a wrangler config: which keys an environment inherits from the top level and which it must redeclare. */
 
+import { isPlainObject } from "./guards";
 import type { WranglerConfig } from "./wrangler-config";
 
 /**
@@ -134,6 +135,11 @@ const mergeWranglerEnvironment = (wrangler: WranglerConfig, environment: string 
         };
     }
 
+    // A hand-written `"staging": null` (or a string) has no keys to read; every reader of the merge takes the top level.
+    if (!isPlainObject(envBlock)) {
+        return { error: `env.${environment} in wrangler.jsonc must be an object`, merged: wrangler, unverifiedKeys: [] };
+    }
+
     // Baseline: the top-level config, `env` included — harmless since nothing
     // downstream reads `merged.env`, and this function is always called fresh
     // from the ORIGINAL `wrangler` (see both call sites), never from an
@@ -149,7 +155,7 @@ const mergeWranglerEnvironment = (wrangler: WranglerConfig, environment: string 
         if ((INHERITABLE_KEYS as ReadonlyArray<keyof WranglerConfig>).includes(key)) {
             // Env overrides top-level when present — exactly what "inheritable"
             // means: absent, it already fell through from the baseline above.
-            (merged as Record<string, unknown>)[key] = (envBlock as Record<string, unknown>)[key];
+            (merged as Record<string, unknown>)[key] = envBlock[key];
         }
     }
 
@@ -159,7 +165,7 @@ const mergeWranglerEnvironment = (wrangler: WranglerConfig, environment: string 
     // exactly the gap this closes (a missing SHARD binding at the top level
     // is a false negative for `--env production` if that env has its own).
     for (const key of NON_INHERITABLE_KEYS) {
-        (merged as Record<string, unknown>)[key] = (envBlock as Record<string, unknown>)[key];
+        (merged as Record<string, unknown>)[key] = envBlock[key];
     }
 
     const knownKeys = new Set<string>([...NON_INHERITABLE_KEYS, ...INHERITABLE_KEYS]);

@@ -385,6 +385,25 @@ export const createAutumnAdapter = (options: AutumnAdapterOptions): PaymentAdapt
         },
 
         createCheckout: async (input: CheckoutInput): Promise<CheckoutResult> => {
+            // Refused before the attach call, though not before the customer exists: the facade has already
+            // created it. `billing.attach` takes none of these, and dropping them would hand the buyer a
+            // different purchase than the caller asked for.
+            if (input.mode === "payment") {
+                throw new LunoraPaymentError("VALIDATION_ERROR", 'autumn checkout: `mode: "payment"` is not supported; Autumn attaches plans as subscriptions');
+            }
+
+            if (input.quantity !== undefined && input.quantity !== 1) {
+                throw new LunoraPaymentError(
+                    "VALIDATION_ERROR",
+                    `autumn checkout: \`quantity\` is not supported (got ${String(input.quantity)}); Autumn attaches one plan`,
+                );
+            }
+
+            // `?? {}`: untyped callers send `null` for "no metadata", which must not crash `Object.keys`.
+            if (Object.keys(input.metadata ?? {}).length > 0) {
+                throw new LunoraPaymentError("VALIDATION_ERROR", "autumn checkout: `metadata` is not supported; Autumn keys the purchase on the customer id");
+            }
+
             const client = await loadClient();
 
             // Autumn keys everything on the customer id (our reference id), so there is no metadata to pin;

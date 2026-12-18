@@ -13,6 +13,9 @@
  */
 import { LunoraError } from "@lunora/errors";
 
+import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
+import type { PinJurisdiction } from "../../../shared/jurisdiction-pin";
+import { pinToJurisdiction, resolveJurisdiction } from "../../../shared/jurisdiction-pin";
 import type { CapturedQueueMessage, QueueCaptureSink } from "./dispatch";
 
 /** A Worker `env` projected as a plain record (vars, secrets, and bindings are `unknown`-valued). */
@@ -22,9 +25,6 @@ type QueueEnv = Record<string, unknown>;
 const RECORD_QUEUE_MESSAGE_OP = "__lunora_admin__:recordQueueMessage";
 /** Default shard the studio's Queues panel reads the consumed-message log from (the runtime's default shard). */
 const DEFAULT_ROOT_SHARD = "__root__";
-/** Env-name values that denote a development deployment (`lunora dev` sets `WORKER_ENV=development`). */
-const DEV_ENVIRONMENT_PATTERN = /^(?:dev(?:elopment)?|local(?:host)?|test)$/iu;
-const ENVIRONMENT_VARS = ["CF_ENV", "ENVIRONMENT", "NODE_ENV", "WORKER_ENV"] as const;
 
 /**
  * Cap on the capture-sink POST to the root shard. The sink is best-effort but
@@ -53,8 +53,11 @@ interface DurableObjectNamespaceLike {
 
 /** Options for {@link createQueueCaptureSink}. */
 interface QueueCaptureOptions {
-    /** Pin the consumed-message log to a Cloudflare data-residency jurisdiction (match the worker's `jurisdiction`). */
-    jurisdiction?: string;
+    /**
+     * Pin the consumed-message log to a Cloudflare data-residency jurisdiction (match the worker's `jurisdiction`).
+     * Omit it to follow the jurisdiction the app declared on its schema; `false` keeps the un-pinned namespace.
+     */
+    jurisdiction?: string | false;
     /** Shard the consumed-message log lives on; override if the worker sets a custom `defaultShardKey`. */
     rootShard?: string;
 }
@@ -93,12 +96,16 @@ const shouldCaptureQueue = (env: QueueEnv): boolean => {
         );
     }
 
-    return ENVIRONMENT_VARS.some((key) => {
-        const value = env[key];
-
-        return typeof value === "string" && DEV_ENVIRONMENT_PATTERN.test(value);
-    });
+    // Every set environment var must name development, as for mail: a production deploy that also carries a
+    // leftover `NODE_ENV=development` would otherwise capture its real messages into the studio log.
+    return isDevelopmentEnvironment(env);
 };
+
+/**
+ * Whether the "capture has nowhere to record" warning has already been emitted in this isolate, so a
+ * consumer that runs constantly says it once rather than once per batch.
+ */
+let warnedNoCaptureTarget = false;
 
 /**
  * Build the {@link QueueCaptureSink} that records a processed batch into the
@@ -116,9 +123,18 @@ const createQueueCaptureSink = (env: QueueEnv, options: QueueCaptureOptions = {}
         }
 
         const binding = env["SHARD"] as DurableObjectNamespaceLike | undefined;
-        const adminToken = typeof env["LUNORA_ADMIN_TOKEN"] === "string" ? env["LUNORA_ADMIN_TOKEN"] : undefined;
+        // An empty token (a blank `.dev.vars` line) can authenticate nothing, so it counts as missing.
+        const adminToken = typeof env["LUNORA_ADMIN_TOKEN"] === "string" && env["LUNORA_ADMIN_TOKEN"] !== "" ? env["LUNORA_ADMIN_TOKEN"] : undefined;
 
         if (binding === undefined || adminToken === undefined) {
+            if (!warnedNoCaptureTarget) {
+                warnedNoCaptureTarget = true;
+                // eslint-disable-next-line no-console -- one-time misconfiguration warning, as mail gives for the same case
+                console.warn(
+                    "@lunora/queue: capturing consumed messages but there is nowhere to record them — the `SHARD` binding and/or `LUNORA_ADMIN_TOKEN` is missing, so the studio Queues panel stays empty. Set both, or set LUNORA_QUEUE_CAPTURE=0 to stop capturing.",
+                );
+            }
+
             return;
         }
 
@@ -127,17 +143,13 @@ const createQueueCaptureSink = (env: QueueEnv, options: QueueCaptureOptions = {}
         // silently record message bodies outside a requested residency boundary, and
         // never split the write from the jurisdiction-scoped namespace the studio
         // reads through. `dispatchQueueBatch` swallows this throw, so capture no-ops.
-        let namespace = binding;
-
-        if (options.jurisdiction !== undefined) {
-            if (typeof binding.jurisdiction !== "function") {
-                throw new TypeError(
-                    `@lunora/queue: Durable Object namespace does not support jurisdiction("${options.jurisdiction}") — update @cloudflare/workers-types or remove the jurisdiction option`,
-                );
-            }
-
-            namespace = binding.jurisdiction(options.jurisdiction);
-        }
+        //
+        // The exception is development: the local runtime cannot pin and throws "not
+        // implemented", so the message is recorded un-pinned (see `shared/jurisdiction-pin.ts`).
+        const namespace = pinToJurisdiction(binding, resolveJurisdiction(options.jurisdiction as PinJurisdiction | false | undefined), {
+            env,
+            label: "@lunora/queue",
+        });
 
         const stub = namespace.get(namespace.idFromName(rootShard));
 

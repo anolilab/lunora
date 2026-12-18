@@ -1,3 +1,19 @@
+## @lunora/values [1.0.0-alpha.100](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.99...@lunora/values@1.0.0-alpha.100) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
+## @lunora/values [1.0.0-alpha.99](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.98...@lunora/values@1.0.0-alpha.99) (2026-12-06)
+
+- fix(server): judge write policies on the row the store writes (#1865)
+
+## @lunora/values [1.0.0-alpha.98](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.97...@lunora/values@1.0.0-alpha.98) (2026-12-06)
+
+- fix(values)!: type a write by what a v.from schema accepts (#1862)
+
+## @lunora/values [1.0.0-alpha.97](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.96...@lunora/values@1.0.0-alpha.97) (2026-12-06)
+
+- feat(workflow): reject bad workflow params before the run starts (#1854)
+
 ## @lunora/values [1.0.0-alpha.96](https://github.com/anolilab/lunora/compare/@lunora/values@1.0.0-alpha.95...@lunora/values@1.0.0-alpha.96) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

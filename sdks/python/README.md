@@ -41,6 +41,7 @@ async def main():
     client = LunoraClient(
         url="https://my-app.example.com",
         auth_token="…",  # bearer for HTTP RPC (optional)
+        identity=user_id,  # who the bearer belongs to, required with it
         ws_token=lambda: session_token(),  # session credential, sent in `connect`; never in the URL
         ws_ticket=lambda: mint_ticket(),  # admin ticket for `?token=` (POST /_lunora/admin/ws-token)
         timeout=30,  # seconds; the default transport's `urlopen` timeout, raise for slow actions
@@ -91,7 +92,10 @@ set, and never puts it in the URL; `?token=` carries only the admin ticket
 (`ws_ticket`). `connect_and_run` does this for you. A caller that attaches its own
 socket calls `attach_socket(send, context=None)`, which sends `connect` (with the
 optional connection `context`) and then joins the whisper topics; it does not resend
-subscriptions, so call `resend_subscriptions()` after it when you need them.
+subscriptions, so call `resend_subscriptions()` after it when you need them. It returns
+that socket's frame handler: feed the socket's frames to it rather than to `handle_frame`,
+so a whisper topic refusal read after the socket was replaced reaches no listener and is
+not kept.
 
 `resend_subscriptions()` sends at most three query subscriptions at once, as the
 reference client does, so a reconnect does not land every query on the shard in one
@@ -116,6 +120,36 @@ with backoff.
 socket is attached (nothing is queued). Joins are sent again after every reconnect.
 `connect_room(name, listener)` joins `room:<name>` and returns a handle with `send(message)`
 and `close()`; a room join is never acknowledged, so there is nothing to wait for.
+
+A denied join is silent, but both take an optional `on_error` that receives the refusals the
+shard does report, as a `SubscriptionError`: `NOT_IMPLEMENTED` for a topic its delivery mode
+cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations
+(one per distinct topic joined and per distinct non-room topic sent to, since a room send is
+authorized on each message and takes none; a reconnect resets them), which every joined topic
+receives. Joins past the 64-topic membership limit are dropped without an error. A listener that
+joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it is handed that refusal too;
+`TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it arrives. A topic's
+callbacks go when its registration does: an unsubscribe waits for a refusal another thread is
+already handing it, so none reaches it once the unsubscribe has returned, and an `on_error` may
+unsubscribe its own registration. An unsubscribe made inside one of the client's `on_error`
+callbacks does not wait, so two callbacks may close each other's rooms; a refusal another thread is
+handing that registration may then still be running when it returns. A refusal reaches no
+registration once another socket has replaced the one that sent it. An `on_error` must not wait for
+another thread that closes one of the same client's rooms: that close waits for the `on_error` to
+return.
+
+A topic's join waits for a leave of it that is still being written, so a room opened as the
+previous one on its topic closes can return before its join goes out. Until that join is
+written, and after a reconnect until the topic is rejoined, the room's `send` (and `whisper` on
+its topic) returns `False` instead of reaching the shard ahead of the join, which would drop it.
+A join that waited like this and then failed is logged, and the next listener on the topic
+writes it again and hears that join's own verdict, not a refusal the failed one got. A leave
+whose write raises may still have reached the shard, so the topic counts as left and the next
+listener on it writes the join again. A join whose write raises may have reached the shard too:
+the call raises without a room, and the topic's leave is written once no listener is left on it;
+if that leave raises as well, the next frame written on the same socket writes it again first.
+On a socket nothing else is written on, `retry_due_subscriptions()` writes it at a deadline
+`next_subscription_retry_at()` reports.
 
 ## Optimistic updates and offline writes
 
@@ -180,45 +214,21 @@ A send that fails with no server reply while the socket is down (a refused
 connection, a DNS failure, a timeout) raises the same `OfflineError`, with the
 transport error as its `__cause__`.
 
-`client.identity` is an opaque, **non-secret** stamp — a user id, not a bearer
-token. It is persisted with every queued write and re-checked before that write
-replays, so a restart cannot push one user's queued writes as another. Left
-`None`, a write is stamped `{"tokenDigest": …}` with a digest of
-`client.auth_token` instead (the reference client's, never the token itself),
-and `None` only when there is no
-token either — so a write queued under one token is never sent with another.
-Under a different token it is rejected `OFFLINE_IDENTITY_CHANGED`; with no token
-at all it is held, unsettled, until one is set. A flush sends each write with
-the token its identity was checked against, so a token set mid-flush applies
-from the next pass, never to the rest of the current one. Setting `identity` is
-what lets a token refresh keep the queue. A record persisted by an earlier build
-with a `None` stamp is rejected the same way once a token is held, since `None`
-then said nothing about whose write it was. `identity` may be any string: a
-token stamp is a dict, so no identity, however it is spelled, can match a
-token's writes, nor a token stamp an identity's.
-Changing it FROM a set value (a sign-out, or another user signing in) evicts the
-previous session: every query and shape subscription drops its resume cursor and
-epoch, each query's callbacks receive its blanked value (`None` unless an
-optimistic layer is pending), and each shape view is emptied with its callbacks
-told `[]`. A first sign-in and re-setting the same value evict nothing. With
-`identity` unset, setting a different `auth_token` (or clearing it) evicts the
-same way, since the token's digest is then the identity. The
-eviction does not replace the socket — reconnect (`connect_and_run` again) so
-the next resubscribe is a cold one under the new credentials.
+A token needs its identity: set `identity` before `auth_token`. The client raises `ValueError` for a token set with no identity, and for clearing `identity` while a token is set. A write is stamped with its identity alone, never with a token or a digest of one, so no credential sits in the queue store.
 
 How a replayed write settles, on the single-call and the batch path alike:
 
 - A **coded** error envelope is the server's verdict and is classified by its
   code alone, whatever the HTTP status: `SHARD_UNAVAILABLE`, `SHARD_ERROR`, `DELIVERY_FENCED`,
-  `RATE_LIMITED` and `TOO_MANY_REQUESTS` re-queue, and so do the refused
+  `TOO_MANY_REQUESTS` re-queue, and so do the refused
   credentials `UNAUTHORIZED`, `TOKEN_EXPIRED` and `UNAUTHENTICATED` (the write
   is held for a fresh token, not destroyed — while `connect_and_run` is live,
   setting a different, non-`None` `client.auth_token` re-flushes its shard;
   otherwise call `flush_offline_queue` after setting it, as on a reconnect. The
   identity gate keeps that flush from sending one user's write with another's
   token: with `client.identity` set the write replays under the new token while
-  the identity is unchanged (on an account switch set the new identity first),
-  and with none set the new token is a new identity, so the write is rejected.
+  the identity is unchanged. On an account switch set the new identity first:
+  until its token is set, the new user's queued writes are held.
   One flush runs per shard: a flush asked for while one runs makes it pass over
   the queue again); every other code — a coded 500 and
   a server-sent `WIRE_DECODE_FAILED` included — settles `rejected`. An envelope

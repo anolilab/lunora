@@ -46,11 +46,11 @@ const declaredBindings = (): string[] => {
     return declaration?.type && ts.isTypeLiteralNode(declaration.type) ? propertyNames(declaration.type).toSorted((a, b) => a.localeCompare(b)) : [];
 };
 
-/** The keys of the `bindings` object alchemy.run.ts deploys the Worker with. */
+/** The keys of the `env` object alchemy.run.ts deploys the Worker with. */
 const deployedBindings = (): string[] => {
     const bindings = findFirst(
         parse("alchemy.run.ts"),
-        (node): node is ts.PropertyAssignment => ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === "bindings",
+        (node): node is ts.PropertyAssignment => ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === "env",
     );
 
     return bindings && ts.isObjectLiteralExpression(bindings.initializer) ? propertyNames(bindings.initializer).toSorted((a, b) => a.localeCompare(b)) : [];

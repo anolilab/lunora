@@ -21,6 +21,7 @@ import { LunoraPaymentError } from "../errors";
 import { idempotencyKey } from "../idempotency";
 import { asRecord, readBoolean, readEpochMs, readNumber, readString, referenceFromMetadata } from "../json";
 import { money, moneyFromMinor, zeroMoney } from "../money";
+import requireCustomerEmail from "../require-customer-email";
 import type {
     CaptureInput,
     CheckoutInput,
@@ -408,7 +409,7 @@ export const createDodoPaymentsAdapter = (options: DodoPaymentsAdapterOptions): 
             // docblock). It is passed anyway so the call is covered the day the SDK starts honouring it.
             const customer = asRecord(
                 await client.customers.create(
-                    { email: ref.email ?? "", name: ref.metadata?.name ?? ref.referenceId },
+                    { email: requireCustomerEmail("dodopayments", ref), name: ref.metadata?.name ?? ref.referenceId },
                     { idempotencyKey: idempotencyKey("customer", "dodopayments", ref.referenceId) },
                 ),
             );

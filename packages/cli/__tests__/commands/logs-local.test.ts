@@ -55,3 +55,28 @@ describe("lunora logs --local: which dev server it reads", () => {
         expect(fetch.mock.calls[0]?.[0]).toBe("http://localhost:5173/cdn-cgi/local/explorer/api/local/observability/query");
     });
 });
+
+describe("lunora logs --local: --limit", () => {
+    it.each([Number.NaN, 0, -3])("rejects %s before any request, since the parser hands a non-number over as NaN", async (limit) => {
+        expect.assertions(3);
+
+        const fetch = vi.fn<typeof globalThis.fetch>(empty);
+        const errors: string[] = [];
+
+        const result = await runLocalLogsCommand({ fetch, limit, logger: { ...logger, error: (message: string) => errors.push(message) } });
+
+        expect(result.code).toBe(1);
+        expect(fetch).not.toHaveBeenCalled();
+        expect(errors.join("\n")).toContain("--limit must be a positive number");
+    });
+
+    it("passes a numeric --limit to the query", async () => {
+        expect.assertions(1);
+
+        const fetch = vi.fn<typeof globalThis.fetch>(empty);
+
+        await runLocalLogsCommand({ fetch, limit: 7, logger });
+
+        expect(String((fetch.mock.calls[0]?.[1] as { body?: unknown } | undefined)?.body)).toContain("LIMIT 7");
+    });
+});

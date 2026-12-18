@@ -10,6 +10,7 @@
 import { createDispatchLogger, createDispatchRunner } from "@lunora/dispatch";
 import { LunoraError } from "@lunora/errors";
 import { decodeWire } from "@lunora/wire";
+import type { StandardSchemaV1 } from "@standard-schema/spec";
 
 import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
 import { dedupNamespace, pinDedupId } from "./dedup-id";
@@ -17,9 +18,10 @@ import { workflowClassName } from "./define-workflow";
 import type { NativeNonRetryableErrorConstructor } from "./errors";
 import { raiseNonRetryable } from "./errors";
 import type { WorkflowBindingResolver } from "./fan-out";
-import { createParallel, createSpawn } from "./fan-out";
+import { createParallel, createSpawn, extractBranchMarker, stripBranchMarker } from "./fan-out";
+import { parseWorkflowParams } from "./parse-params";
 import { createRunStep } from "./run-step";
-import type { WorkflowBindingLike, WorkflowEventLike, WorkflowRunContext, WorkflowRunFunction, WorkflowStepLike } from "./types";
+import type { WorkflowBindingLike, WorkflowEventLike, WorkflowLogger, WorkflowRunContext, WorkflowRunFunction, WorkflowStepLike } from "./types";
 import { createWaitForEvent } from "./wait-for-event";
 import { waitOutDeclines } from "./wait-out-declines";
 
@@ -32,12 +34,64 @@ interface RunContextOptions<Params> {
     fetchImpl?: typeof fetch;
     /** Native `cloudflare:workflows` `NonRetryableError` — injected by `src/do`; absent in Node tests. */
     nonRetryableErrorClass?: NativeNonRetryableErrorConstructor;
+    /** The params from {@link resolveWorkflowParams}; when omitted, `event.payload` is decoded without a schema check. */
+    params?: Readonly<Params>;
     step: WorkflowStepLike;
 }
 
+/** The logger a workflow's run context carries, for a host that needs one before the context exists. */
+const createWorkflowLogger = (exportName: string): WorkflowLogger => createDispatchLogger(`[workflow:${exportName}]`);
+
+/**
+ * Decode a run's wire-form params.
+ *
+ * A scheduled workflow's args travel in wire form because Workflow `params` are
+ * JSON-serialised into durable storage, and this is the first point that can
+ * hand the handler real `bigint`/`Date`/bytes values. Identity for pure JSON, so
+ * a directly created or spawned instance is unaffected.
+ *
+ * A payload the codec refuses is PERMANENT — the params are already in durable
+ * storage and no retry re-serialises them — but `decodeWire` throws a bare
+ * `TypeError` (malformed tag) or `RangeError` (past its depth bound), which the
+ * platform treats as retryable and re-runs until the budget is gone. Raise it
+ * non-retryably, naming the workflow, so it fails once and says why.
+ */
+const decodeWorkflowParams = (payload: unknown, exportName: string, nonRetryableErrorClass: NativeNonRetryableErrorConstructor | undefined): unknown => {
+    try {
+        return decodeWire(payload);
+    } catch (error) {
+        return raiseNonRetryable(
+            `@lunora/workflow: workflow "${exportName}" params could not be decoded — ${error instanceof Error ? error.message : String(error)}`,
+            error,
+            nonRetryableErrorClass,
+        );
+    }
+};
+
+/**
+ * The params a run's handler reads: the `ctx.parallel` branch marker removed, the
+ * wire form decoded, then checked against the definition's `params` schema when
+ * it declares one — in that order, so the schema sees the values the handler
+ * would and its output is not decoded a second time.
+ */
+const resolveWorkflowParams = async <Params>(options: {
+    exportName: string;
+    nonRetryableErrorClass?: NativeNonRetryableErrorConstructor;
+    payload: unknown;
+    schema?: StandardSchemaV1<unknown, Params>;
+}): Promise<Readonly<Params>> => {
+    // Only a payload with a well-formed marker is rebuilt: `stripBranchMarker` spreads
+    // its input, which would turn a root array — and so a top-level wire frame — into a
+    // plain object, and a malformed reserved key is left for the schema to reject.
+    const unmarked = extractBranchMarker(options.payload) === undefined ? options.payload : stripBranchMarker(options.payload);
+    const decoded = decodeWorkflowParams(unmarked, options.exportName, options.nonRetryableErrorClass);
+
+    return (options.schema === undefined ? decoded : await parseWorkflowParams(options.schema, decoded, options.exportName)) as Readonly<Params>;
+};
+
 /** Assemble the {@link WorkflowRunContext} passed to a `defineWorkflow` handler. */
 const createWorkflowRunContext = <Params = Record<string, unknown>>(options: RunContextOptions<Params>): WorkflowRunContext<Params> => {
-    const log = createDispatchLogger(`[workflow:${options.exportName}]`);
+    const log = createWorkflowLogger(options.exportName);
     // `@lunora/dispatch`'s runner is deliberately loose at the boundary (its
     // `ArgsOf` collapses to `Record<string, unknown>`); this package's
     // `WorkflowRunFunction` reads the reference's `__lunoraPhantom` instead, so a
@@ -124,31 +178,11 @@ const createWorkflowRunContext = <Params = Record<string, unknown>>(options: Run
         step: options.step,
     };
 
-    // `decodeWire`, not the raw payload: a scheduled workflow's args travel in
-    // wire form because Workflow `params` are JSON-serialised into durable
-    // storage, and this is the first point that can hand the handler real
-    // `bigint`/`Date`/bytes values. Identity for pure JSON, so a directly
-    // created or spawned instance is unaffected.
-    //
-    // A payload the codec refuses is PERMANENT — the params are already in
-    // durable storage and no retry re-serialises them — but `decodeWire` throws
-    // a bare `TypeError` (malformed tag) or `RangeError` (past its depth bound),
-    // which the platform treats as retryable and re-runs until the budget is
-    // gone. Raise it non-retryably, naming the workflow, so it fails once and
-    // says why.
-    const decodeParams = (): Readonly<Params> => {
-        try {
-            return decodeWire(options.event.payload) as Readonly<Params>;
-        } catch (error) {
-            return raiseNonRetryable(
-                `@lunora/workflow: workflow "${options.exportName}" params could not be decoded — ${error instanceof Error ? error.message : String(error)}`,
-                error,
-                options.nonRetryableErrorClass,
-            );
-        }
-    };
-
-    const params = decodeParams();
+    // Keyed on presence, not value: a schema may resolve the params to `undefined` or `null`.
+    const params =
+        "params" in options
+            ? (options.params as Readonly<Params>)
+            : (decodeWorkflowParams(options.event.payload, options.exportName, options.nonRetryableErrorClass) as Readonly<Params>);
 
     return {
         env: options.env,
@@ -177,5 +211,4 @@ const createWorkflowRunContext = <Params = Record<string, unknown>>(options: Run
     };
 };
 
-// eslint-disable-next-line import/prefer-default-export -- named export by package convention; index.ts re-exports it
-export { createWorkflowRunContext };
+export { createWorkflowLogger, createWorkflowRunContext, resolveWorkflowParams };

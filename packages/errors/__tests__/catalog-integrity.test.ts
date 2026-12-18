@@ -22,6 +22,13 @@ describe("error catalog integrity", () => {
         expect(codes).toContain("INTERNAL");
     });
 
+    it("has one HTTP 429 rate-limit code, TOO_MANY_REQUESTS, and no RATE_LIMITED", () => {
+        expect.assertions(2);
+
+        expect(codes).not.toContain("RATE_LIMITED");
+        expect(ERROR_CATALOG.TOO_MANY_REQUESTS.status).toBe(429);
+    });
+
     it.each(codes)("%s maps to a real HTTP status and a non-empty title", (code) => {
         expect.assertions(4);
 
@@ -84,6 +91,19 @@ describe("error catalog integrity", () => {
             // A hint keyed by a code the catalog does not register would never be resolved.
             expect(Object.hasOwn(ERROR_CATALOG, code), `${code} is not a catalog code`).toBe(true);
             expect(flattenHint(hint).trim().length, `${code} has an empty hint`).toBeGreaterThan(0);
+        }
+    });
+
+    it("sends a --remote-data session to restart without it before any lunora pull, which that session refuses", () => {
+        expect.assertions(2);
+
+        for (const code of ["REMOTE_DATA_READ_ONLY", "REMOTE_DATA_UNAVAILABLE"] as const) {
+            const pulls = [ERROR_HINTS[code] ?? []].flat().filter((line) => line.includes("lunora pull"));
+
+            expect(
+                pulls.every((line) => /without \W?--remote-data\W?[^.]*then[^.]*lunora pull/u.test(line)),
+                code,
+            ).toBe(true);
         }
     });
 

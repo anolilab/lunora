@@ -10,10 +10,13 @@ export {
     claimAgentRulesHint,
     detectAgentRules,
     LUNORA_SKILL_NAMES,
+    probeAgentRulesInstalled,
     ROOT_SKILL_NAME,
 } from "./agent-rules";
 export type { MarkedApiSpec } from "./api-spec-marker";
 export { clearApiSpecMarker, readApiSpecMarker, writeApiSpecMarker } from "./api-spec-marker";
+export type { AppSecretDeclarations } from "./app-secrets";
+export { isUnfilledValue, readAppSecretDeclarations } from "./app-secrets";
 export { MissingBuildOutputError } from "./build-output-error";
 export { default as canonicalPath } from "./canonical-path";
 export type { CelldToolchainProbe, CelldToolchainProbeOptions } from "./celld/celld-toolchain";
@@ -61,7 +64,7 @@ export type { DevEnvCheck, DevEnvCheckOptions, EnvKeyFailure } from "./dev-env-c
 export { checkDevEnv, describeDevEnvCheck, ENV_FILENAME } from "./dev-env-check";
 export type { DevProcess, DevProcessOptions, DevProcessSpawner } from "./dev-process";
 export { acceptsConnection, startDevProcess } from "./dev-process";
-export type { ClaimDevServerStateResult, DevServerMode, DevServerPhase, DevServerState } from "./dev-server-state";
+export type { ClaimDevServerStateResult, DevServerDevVariables, DevServerMode, DevServerPhase, DevServerState } from "./dev-server-state";
 export {
     claimDevServerState,
     clearDevServerState,
@@ -109,8 +112,8 @@ export {
     targetRunsOwnDevServer,
 } from "./driver-registry";
 export { default as ensureGitignoreEntries } from "./ensure-gitignore";
-export type { GitIgnoreStatus } from "./git-check-ignore";
-export { gitCheckIgnore } from "./git-check-ignore";
+export type { GitIgnoreStatus, GitSecretFileStatus } from "./git-check-ignore";
+export { gitCheckIgnore, gitSecretFileStatus } from "./git-check-ignore";
 export type { ExportedClasses, InferOptions, InferredAgent, InferredBindings, InferredContainer, InferredWorkflow } from "./infer-bindings";
 export { inferExportedClasses, inferLunoraBindings, releaseBindingScan, secretSourcesFromBindings } from "./infer-bindings";
 export type { LinkedProject } from "./linked-project";
@@ -118,7 +121,7 @@ export { LINKED_PROJECT_DIR, LINKED_PROJECT_FILE, readLinkedProject, writeLinked
 export type { LintIgnoreOutcome, LintIgnoreStatus, LintTool } from "./lint-ignores";
 export { applyLintIgnores, detectLintTools, LUNORA_IGNORED_PATHS } from "./lint-ignores";
 export type { LocalWorkerEnv, LocalWorkerEnvOptions } from "./local-worker-env";
-export { resolveLocalWorkerEnv } from "./local-worker-env";
+export { activeWranglerEnvironment, localWorkerEnvFiles, resolveLocalWorkerEnv } from "./local-worker-env";
 export type { FindingLogger } from "./log-badge";
 export { blockingFindingsMessage, reportCodegenFindings } from "./log-badge";
 export type { LunoraFormattedLine, LunoraLineLevel } from "./log-format";
@@ -137,7 +140,7 @@ export {
     toolchainExecArgs,
 } from "./package-manager";
 export type { SecretEntry } from "./package-secrets-registry";
-export { mintableSecretKeysFor, PACKAGE_SECRETS_REGISTRY, secretsForPackages } from "./package-secrets-registry";
+export { DEVELOPMENT_ONLY_SECRET_KEYS, mintableSecretKeysFor, PACKAGE_SECRETS_REGISTRY, secretsForPackages } from "./package-secrets-registry";
 export type { HookLogger, HookSpawnDescriptor, HookSpawner, PostCodegenHookResult } from "./post-codegen-hook";
 export { runPostCodegenHook } from "./post-codegen-hook";
 export type { RemotePreference } from "./project-config";
@@ -152,6 +155,9 @@ export {
 export { readProjectDependencies, readProjectDependencyNames, readProjectManifest } from "./project-manifest";
 export type { MultiSelectOption, SelectOption } from "./prompt";
 export { createConfirm, isInteractive, promptMultiSelect, promptSelect, promptText, promptYesNo } from "./prompt";
+export { default as readSchemaDirectory } from "./read-schema-directory";
+export type { RemoteDataSessionFacts } from "./remote-data-session";
+export { acknowledgeRemoteDataSession, describeRemoteDataSession, readRemoteDataSession, REMOTE_DATA_SESSION_ENV } from "./remote-data-session";
 export { default as resolveSchemaDirectory } from "./resolve-schema-directory";
 export type {
     AugmentPlan,

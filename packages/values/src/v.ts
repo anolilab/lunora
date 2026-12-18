@@ -68,7 +68,11 @@ type ValidatorKind =
     | "timestamp"
     | "union";
 
-interface Validator<T = unknown> extends StandardSchemaV1<T, T> {
+/**
+ * `T` is what parsing returns; `I` is what a caller may hand in. They differ only
+ * through a transforming {@link from} schema somewhere in the tree.
+ */
+interface Validator<T = unknown, I = T> extends StandardSchemaV1<I, T> {
     readonly __type: T;
 
     /**
@@ -95,7 +99,7 @@ interface Validator<T = unknown> extends StandardSchemaV1<T, T> {
      * escape hatch for anything the shortcuts don't cover, e.g.
      * `v.string().check(s => s.length > 0, { message: "non-empty", schema: { minLength: 1 } })`.
      */
-    check: (predicate: (value: T) => boolean, options?: CheckOptions | string) => Validator<T>;
+    check: (predicate: (value: T) => boolean, options?: CheckOptions | string) => Validator<T, I>;
 
     readonly kind: ValidatorKind;
 
@@ -105,7 +109,7 @@ interface Validator<T = unknown> extends StandardSchemaV1<T, T> {
      * validator's emitted JSON Schema node, composing with any `.check()`
      * `schema` fragments (later wins on conflicting keys).
      */
-    meta: (options: MetaOptions) => Validator<T>;
+    meta: (options: MetaOptions) => Validator<T, I>;
 
     parse: (value: unknown, options?: ParseOptions) => T;
 
@@ -113,7 +117,13 @@ interface Validator<T = unknown> extends StandardSchemaV1<T, T> {
 }
 
 /** Extract the TS type a validator describes (the **select** type). */
-type Infer<V> = V extends Validator<infer T> ? T : never;
+type Infer<V> = V extends StandardSchemaV1 ? StandardSchemaV1.InferOutput<V> : never;
+
+/**
+ * The type a validator accepts from a caller — what goes INTO `parse`. Equals
+ * {@link Infer} unless a transforming `v.from(...)` schema sits in the tree.
+ */
+type InferInput<V> = V extends StandardSchemaV1 ? StandardSchemaV1.InferInput<V> : never;
 
 /**
  * Column constraints/defaults collected from the `v.*` modifier chain used
@@ -168,17 +178,22 @@ interface Column<TSelect, TInsert> {
     readonly __column: { insert: TInsert; select: TSelect };
 }
 
+/** What a caller sends after `$type`: the override, unless a transform gave the column an input of its own. */
+type OverriddenInput<TSelect, TInput, TOverride> = [TInput] extends [TSelect] ? ([TSelect] extends [TInput] ? TOverride : TInput) : TInput;
+
 /**
  * A {@link Validator} carrying the chainable column-modifier API. The factories
  * (`v.string()`, …) return this so modifiers are available inside `defineTable`.
  * `TSelect` is the read type; `TInsert` is the write type (modifiers may make it
- * `| undefined`, marking the field optional on insert).
+ * `| undefined`, marking the field optional on insert). `TInput` is what
+ * `parse` accepts; column defaults do not touch it, because argument parsing
+ * never fills them.
  */
-interface ColumnValidator<TSelect, TInsert> extends Column<TSelect, TInsert>, Validator<TSelect> {
+interface ColumnValidator<TSelect, TInsert, TInput = TSelect> extends Column<TSelect, TInsert>, Validator<TSelect, TInput> {
     /** Default factory applied in the write layer; field becomes optional on insert. */
-    $defaultFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert | undefined>;
+    $defaultFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert | undefined, TInput>;
     /** Recompute the field on every patch/replace when not explicitly provided. */
-    $onUpdateFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert>;
+    $onUpdateFn: (function_: () => TSelect) => ColumnValidator<TSelect, TInsert, TInput>;
 
     /**
      * Override the type `Infer<>` gives this validator without changing runtime
@@ -186,17 +201,18 @@ interface ColumnValidator<TSelect, TInsert> extends Column<TSelect, TInsert>, Va
      * parser still accepts any value of the base kind, so codegen's `Doc_*` /
      * `Insert_*` / procedure-arg types keep the base type (`string`) — the one
      * the stored value is actually guaranteed to have. For a document id use
-     * `v.id("users")`, which is checked.
+     * `v.id("users")`, which is checked. On a transforming `v.from` column only
+     * the output is overridden: the schema still parses what callers send.
      */
-    $type: <TOverride>() => ColumnValidator<TOverride, TOverride>;
+    $type: <TOverride>() => ColumnValidator<TOverride, OverriddenInput<TSelect, TInput, TOverride>, OverriddenInput<TSelect, TInput, TOverride>>;
     /** Refinement predicate run after parsing — see {@link Validator.check}. Chainable; preserves column modifiers. */
-    check: (predicate: (value: TSelect) => boolean, options?: CheckOptions | string) => ColumnValidator<TSelect, TInsert>;
+    check: (predicate: (value: TSelect) => boolean, options?: CheckOptions | string) => ColumnValidator<TSelect, TInsert, TInput>;
     /** Literal default applied in the write layer; field becomes optional on insert. */
-    default: (value: TSelect) => ColumnValidator<TSelect, TInsert | undefined>;
+    default: (value: TSelect) => ColumnValidator<TSelect, TInsert | undefined, TInput>;
     /** Attach JSON Schema metadata — see {@link Validator.meta}. Chainable; preserves column modifiers. */
-    meta: (options: MetaOptions) => ColumnValidator<TSelect, TInsert>;
+    meta: (options: MetaOptions) => ColumnValidator<TSelect, TInsert, TInput>;
     /** Allow SQL NULL — widens the select type to `T | null`. */
-    nullable: () => ColumnValidator<null | TSelect, null | TInsert>;
+    nullable: () => ColumnValidator<null | TSelect, null | TInsert, null | TInput>;
 
     /**
      * Stamp this column SERVER-side from the request auth on every write,
@@ -204,9 +220,9 @@ interface ColumnValidator<TSelect, TInsert> extends Column<TSelect, TInsert>, Va
      * insert (the server fills it). Use for owner/tenant columns that must never
      * be client-controllable — e.g. `v.string().serverDefault(({ auth }) => auth.userId)`.
      */
-    serverDefault: (function_: (context: ServerDefaultContext) => TSelect) => ColumnValidator<TSelect, TInsert | undefined>;
+    serverDefault: (function_: (context: ServerDefaultContext) => TSelect) => ColumnValidator<TSelect, TInsert | undefined, TInput>;
     /** Enforce a UNIQUE constraint (synthesizes a unique index). */
-    unique: () => ColumnValidator<TSelect, TInsert>;
+    unique: () => ColumnValidator<TSelect, TInsert, TInput>;
 }
 
 /**
@@ -277,7 +293,7 @@ interface NumberColumnValidator extends ColumnValidator<number, number> {
 /**
  * A {@link ColumnValidator} for `v.object(...)`, carrying the `.strip()` opt-out.
  */
-interface ObjectColumnValidator<T> extends ColumnValidator<T, T> {
+interface ObjectColumnValidator<T, I = T> extends ColumnValidator<T, I, I> {
     /**
      * Drop keys this shape does not declare, even under `.output()`.
      *
@@ -286,25 +302,25 @@ interface ObjectColumnValidator<T> extends ColumnValidator<T, T> {
      * reaches a client); without it, an undeclared key on the way OUT is an
      * error, because the alternative is deleting server data silently.
      */
-    strip: () => ObjectColumnValidator<T>;
+    strip: () => ObjectColumnValidator<T, I>;
 }
 
 /**
  * A {@link ColumnValidator} for `v.array(...)` with ergonomic length-refinement
  * shortcuts — see {@link StringColumnValidator} for the delegation pattern.
  */
-interface ArrayColumnValidator<TItem> extends ColumnValidator<TItem[], TItem[]> {
+interface ArrayColumnValidator<TItem, TItemInput = TItem> extends ColumnValidator<TItem[], TItemInput[], TItemInput[]> {
     /** Require at most `max` items (`maxItems`). */
-    max: (max: number) => ArrayColumnValidator<TItem>;
+    max: (max: number) => ArrayColumnValidator<TItem, TItemInput>;
     /** Require at least `min` items (`minItems`). */
-    min: (min: number) => ArrayColumnValidator<TItem>;
+    min: (min: number) => ArrayColumnValidator<TItem, TItemInput>;
 }
 
 /** The type a validator/column presents on **select** (reads). */
-type InferSelect<V> = V extends Validator<infer T> ? T : never;
+type InferSelect<V> = Infer<V>;
 
 /** The type a validator/column accepts on **insert** (writes). */
-type InferInsert<V> = V extends Column<unknown, infer I> ? I : V extends Validator<infer T> ? T : never;
+type InferInsert<V> = V extends Column<unknown, infer I> ? I : InferInput<V>;
 
 /** Derive the read shape of a table's column map. */
 type SelectShape<S extends Record<string, Validator>> = {
@@ -741,8 +757,8 @@ const createValidator = <T>(
 const toInternal = <T>(validator: Validator<T>): InternalValidator<T> => validator as InternalValidator<T>;
 
 /** Bridge the loose runtime validator to the precise public column surface. */
-const asColumn = <TSelect, TInsert = TSelect>(validator: InternalColumnValidator<TSelect>): ColumnValidator<TSelect, TInsert> =>
-    validator as unknown as ColumnValidator<TSelect, TInsert>;
+const asColumn = <TSelect, TInsert = TSelect, TInput = TSelect>(validator: InternalColumnValidator<TSelect>): ColumnValidator<TSelect, TInsert, TInput> =>
+    validator as unknown as ColumnValidator<TSelect, TInsert, TInput>;
 
 /** Bridge the loose runtime validator to the public {@link StringColumnValidator} surface. */
 const asStringColumn = (validator: InternalStringColumnValidator): StringColumnValidator => validator as unknown as StringColumnValidator;
@@ -751,7 +767,7 @@ const asStringColumn = (validator: InternalStringColumnValidator): StringColumnV
 const asNumberColumn = (validator: InternalNumberColumnValidator): NumberColumnValidator => validator as unknown as NumberColumnValidator;
 
 /** Bridge the loose runtime validator to the public {@link ArrayColumnValidator} surface. */
-const asArrayColumn = <T>(validator: InternalArrayColumnValidator<T>): ArrayColumnValidator<T> => validator as unknown as ArrayColumnValidator<T>;
+const asArrayColumn = <T, I = T>(validator: InternalArrayColumnValidator<T>): ArrayColumnValidator<T, I> => validator as unknown as ArrayColumnValidator<T, I>;
 
 const string = (): StringColumnValidator =>
     asStringColumn(
@@ -973,7 +989,7 @@ const childValidatorsOf = (validator: Validator): Validator[] => {
 const containsSensitive = (validator: Validator): boolean =>
     (validator as { _meta?: Record<string, unknown> })._meta?.sensitive === true || childValidatorsOf(validator).some((child) => containsSensitive(child));
 
-const array = <V extends Validator>(inner: V): ArrayColumnValidator<Infer<V>> => {
+const array = <V extends Validator>(inner: V): ArrayColumnValidator<Infer<V>, InferInput<V>> => {
     const innerInternal = toInternal(inner as Validator<Infer<V>>);
     const sensitiveItems = containsSensitive(inner);
 
@@ -1034,6 +1050,7 @@ type OptionalizeShape<M> = {
 
 type ObjectShape = Record<string, Validator>;
 type ObjectShapeType<S extends ObjectShape> = OptionalizeShape<{ [K in keyof S]: Infer<S[K]> }>;
+type ObjectShapeInput<S extends ObjectShape> = OptionalizeShape<{ [K in keyof S]: InferInput<S[K]> }>;
 
 /** The keys of `input` absent from `declared`, in input order — allocated on the first miss only, so a clean result just scans. */
 const undeclaredKeysOf = (input: Record<string, unknown>, declared: ReadonlySet<string>): string[] | undefined => {
@@ -1049,7 +1066,7 @@ const undeclaredKeysOf = (input: Record<string, unknown>, declared: ReadonlySet<
     return undeclared;
 };
 
-const objectValidator = <S extends ObjectShape>(shape: S, stripUnknown?: boolean): ObjectColumnValidator<ObjectShapeType<S>> => {
+const objectValidator = <S extends ObjectShape>(shape: S, stripUnknown?: boolean): ObjectColumnValidator<ObjectShapeType<S>, ObjectShapeInput<S>> => {
     // Precompute the key list, per-key internal validator, and the optional flag
     // once at construction time — the shape is fixed, so the per-parse hot path
     // never re-runs Object.keys (one array alloc) or re-casts each child.
@@ -1145,7 +1162,7 @@ const objectValidator = <S extends ObjectShape>(shape: S, stripUnknown?: boolean
             },
             { shape },
         ),
-    ) as unknown as ObjectColumnValidator<ObjectShapeType<S>>;
+    ) as unknown as ObjectColumnValidator<ObjectShapeType<S>, ObjectShapeInput<S>>;
 
     // Rebuilt rather than mutated, so `.strip()` returns a NEW validator: the
     // shape it is called on may already be a const shared across procedures, and
@@ -1204,10 +1221,11 @@ const sensitive = <V extends Validator>(validator: V): V => {
 /** Path segment standing in for a record key that may be a secret (see `record`). */
 const RECORD_KEY_PLACEHOLDER = "<key>";
 
+// A key validator takes string input: the parser hands it `Object.keys`.
 const record = <K extends Validator<string>, V extends Validator>(
     keyValidator: K,
     valueValidator: V,
-): ColumnValidator<Record<Infer<K>, Infer<V>>, Record<Infer<K>, Infer<V>>> => {
+): ColumnValidator<Record<Infer<K>, Infer<V>>, Record<InferInput<K>, InferInput<V>>, Record<InferInput<K>, InferInput<V>>> => {
     // A record whose key or value tree holds a sensitive field: its keys are caller
     // text that can carry the secret, so they are kept out of the path and out of the
     // key's own diagnostic. Parsing the key through `sensitive` withholds its literal
@@ -1320,7 +1338,7 @@ const literalShortcutOf = (member: InternalValidator<unknown>): unknown => {
     return member.kind === "literal" && (meta?.column as ColumnMeta | undefined)?.notNull !== false ? meta?.value : NO_SHORTCUT;
 };
 
-const union = <Vs extends ReadonlyArray<Validator>>(...members: Vs): ColumnValidator<Infer<Vs[number]>, Infer<Vs[number]>> => {
+const union = <Vs extends ReadonlyArray<Validator>>(...members: Vs): ColumnValidator<Infer<Vs[number]>, InferInput<Vs[number]>, InferInput<Vs[number]>> => {
     if (members.length === 0) {
         throw new LunoraError("INTERNAL", "v.union requires at least one member");
     }
@@ -1389,7 +1407,7 @@ const union = <Vs extends ReadonlyArray<Validator>>(...members: Vs): ColumnValid
     );
 };
 
-const optional = <V extends Validator>(inner: V): ColumnValidator<Infer<V> | undefined, Infer<V> | undefined> => {
+const optional = <V extends Validator>(inner: V): ColumnValidator<Infer<V> | undefined, InferInput<V> | undefined, InferInput<V> | undefined> => {
     const innerInternal = toInternal(inner as Validator<Infer<V>>);
 
     return asColumn(
@@ -1402,7 +1420,9 @@ const optional = <V extends Validator>(inner: V): ColumnValidator<Infer<V> | und
 };
 
 /** Every member of a shape made optional — the result of {@link partial}. */
-type PartialShape<S extends ObjectShape> = { [K in keyof S]: ColumnValidator<Infer<S[K]> | undefined, Infer<S[K]> | undefined> };
+type PartialShape<S extends ObjectShape> = {
+    [K in keyof S]: ColumnValidator<Infer<S[K]> | undefined, InferInput<S[K]> | undefined, InferInput<S[K]> | undefined>;
+};
 
 /**
  * Wrap every member of a shape in {@link optional}.
@@ -1465,6 +1485,19 @@ type InferStandardOutput<S extends StandardSchemaV1> = StandardSchemaV1.InferOut
 type InferStandardInput<S extends StandardSchemaV1> = StandardSchemaV1.InferInput<S>;
 
 /**
+ * What a `v.from` column or argument takes from a caller. An input of bare `unknown` (or `any`) is what a
+ * coercing schema declares, and it usually still rejects `undefined`: unless the output admits `undefined`, the
+ * key stays required (see `OptionalizeShape`). The type cannot see a schema that answers `undefined` with its
+ * own default (`z.coerce.number().default(0)`), so it asks for a key the runtime would fill.
+ */
+type FromInput<S extends StandardSchemaV1> =
+    unknown extends InferStandardInput<S>
+        ? undefined extends InferStandardOutput<S>
+            ? InferStandardInput<S>
+            : NonNullable<unknown> | null
+        : InferStandardInput<S>;
+
+/**
  * Build the issue path from a Standard Schema issue's `path` segments. Each
  * segment is either a `PropertyKey` or a `{ key: PropertyKey }` object; only
  * string/number keys are kept. Typed loosely (a read-only array of `unknown`)
@@ -1486,6 +1519,21 @@ const standardIssuePath = (path: ReadonlyArray<unknown> | undefined): (number | 
     }
 
     return issuePath;
+};
+
+/**
+ * True when `value` carries a Standard Schema v1 `~standard` block with a
+ * `validate` function. A schema may be a callable (arktype's are), so a function
+ * passes as well as an object.
+ */
+const isStandardSchema = (value: unknown): value is StandardSchemaV1 => {
+    if ((typeof value !== "object" && typeof value !== "function") || value === null) {
+        return false;
+    }
+
+    const props = (value as { "~standard"?: { validate?: unknown; version?: unknown } })["~standard"];
+
+    return props?.version === 1 && typeof props.validate === "function";
 };
 
 /**
@@ -1522,105 +1570,109 @@ const standardIssuePath = (path: ReadonlyArray<unknown> | undefined): (number | 
  * post-transform value from a caller whose value the validator is there to
  * transform.
  */
-const from = <S extends StandardSchemaV1>(schema: S): ColumnValidator<InferStandardOutput<S>, InferStandardInput<S>> => {
-    // Cast through a loose shape: the static type guarantees `~standard`, but
-    // `v.from` is a runtime boundary (callers pass untyped values via `as any`),
-    // so the guard below must actually run.
-    const props = (schema as { "~standard"?: { validate?: unknown; version?: number } })["~standard"];
-
-    if (props?.version !== 1 || typeof props.validate !== "function") {
+const from = <S extends StandardSchemaV1>(schema: S): ColumnValidator<InferStandardOutput<S>, FromInput<S>, FromInput<S>> => {
+    // The static type guarantees `~standard`, but `v.from` is a runtime boundary
+    // (callers pass untyped values via `as any`), so the guard must actually run.
+    if (!isStandardSchema(schema)) {
         throw new LunoraError("INTERNAL", '@lunora/values: v.from() expects a Standard Schema v1 object (missing or invalid "~standard")');
     }
 
-    const validate = props.validate as StandardSchemaV1["~standard"]["validate"];
+    const { validate } = schema["~standard"];
+    // A wrapped Lunora validator's marker is kept, so `containsSensitive` (the scheduler's job
+    // masking, the request log's argument masking) still sees a `v.from(v.sensitive(…))`.
+    const marker = containsSensitive(schema as unknown as Validator) ? { sensitive: true } : undefined;
 
     return asColumn(
-        createValidator<InferStandardOutput<S>>("from", (value, context) => {
-            // A third-party validator may throw an error that quotes the value it was given. Under `sensitive` that
-            // error is replaced by the generic wording, as a returned issue's message is; otherwise it propagates.
-            const result = (() => {
-                try {
-                    return validate(value);
-                } catch (error: unknown) {
-                    if (context.redact === true) {
-                        throw new ValidationError("Standard Schema validation failed", {
-                            expected: "valid value",
-                            path: [...context.path],
-                            received: describeRedacted(value),
-                        });
+        createValidator<InferStandardOutput<S>>(
+            "from",
+            (value, context) => {
+                // A third-party validator may throw an error that quotes the value it was given. Under `sensitive` that
+                // error is replaced by the generic wording, as a returned issue's message is; otherwise it propagates.
+                const result = (() => {
+                    try {
+                        return validate(value);
+                    } catch (error: unknown) {
+                        if (context.redact === true) {
+                            throw new ValidationError("Standard Schema validation failed", {
+                                expected: "valid value",
+                                path: [...context.path],
+                                received: describeRedacted(value),
+                            });
+                        }
+
+                        throw error;
                     }
+                })();
 
-                    throw error;
+                // Sync-only. Reject native Promises AND non-native thenables — a
+                // thenable slips past `instanceof Promise` and would otherwise fall
+                // through to `result.value` (undefined), silently passing an
+                // unvalidated value to the handler instead of throwing.
+                if (result instanceof Promise || typeof (result as { then?: unknown } | null | undefined)?.then === "function") {
+                    throw new ValidationError("v.from(): async Standard Schema validators are not supported in args", {
+                        expected: "sync Standard Schema result",
+                        path: [...context.path],
+                        received: "Promise",
+                    });
                 }
-            })();
 
-            // Sync-only. Reject native Promises AND non-native thenables — a
-            // thenable slips past `instanceof Promise` and would otherwise fall
-            // through to `result.value` (undefined), silently passing an
-            // unvalidated value to the handler instead of throwing.
-            if (result instanceof Promise || typeof (result as { then?: unknown } | null | undefined)?.then === "function") {
-                throw new ValidationError("v.from(): async Standard Schema validators are not supported in args", {
-                    expected: "sync Standard Schema result",
-                    path: [...context.path],
-                    received: "Promise",
-                });
-            }
+                // At this point `result` is a sync StandardSchemaV1.Result (Promise
+                // was rejected above). A spec-compliant validator always returns a
+                // result object, but `v.from` is a runtime boundary: a non-object
+                // result (null / primitive) is a protocol violation that must surface
+                // as a clear ValidationError rather than a silent `undefined` `.value`
+                // read. The declared `validate` return type promises a result object,
+                // but this is a runtime boundary, so guard via a loose cast (mirroring
+                // the `then` probe above) rather than trusting the static type.
+                const looseResult = result as unknown;
 
-            // At this point `result` is a sync StandardSchemaV1.Result (Promise
-            // was rejected above). A spec-compliant validator always returns a
-            // result object, but `v.from` is a runtime boundary: a non-object
-            // result (null / primitive) is a protocol violation that must surface
-            // as a clear ValidationError rather than a silent `undefined` `.value`
-            // read. The declared `validate` return type promises a result object,
-            // but this is a runtime boundary, so guard via a loose cast (mirroring
-            // the `then` probe above) rather than trusting the static type.
-            const looseResult = result as unknown;
+                if (looseResult === null || typeof looseResult !== "object") {
+                    throw new ValidationError("v.from(): Standard Schema validator returned a non-object result", {
+                        expected: "Standard Schema result object",
+                        path: [...context.path],
+                        // A marked value's primitive result is the value itself, so it is described by its type under `sensitive`.
+                        received: context.redact === true ? describeRedacted(looseResult) : describeValue(looseResult),
+                    });
+                }
 
-            if (looseResult === null || typeof looseResult !== "object") {
-                throw new ValidationError("v.from(): Standard Schema validator returned a non-object result", {
-                    expected: "Standard Schema result object",
-                    path: [...context.path],
-                    // A marked value's primitive result is the value itself, so it is described by its type under `sensitive`.
-                    received: context.redact === true ? describeRedacted(looseResult) : describeValue(looseResult),
-                });
-            }
+                const syncResult: StandardSchemaV1.Result<InferStandardOutput<S>> = result;
 
-            const syncResult: StandardSchemaV1.Result<InferStandardOutput<S>> = result;
+                // `issues` is the spec's own discriminant — declared `readonly issues?:
+                // undefined` on the success arm and required on the failure arm — so
+                // this narrows the union on its own. An absent key and a present-but-
+                // undefined one both read as `undefined`, which is why no `in` probe is
+                // needed to tell them apart.
+                //
+                // ANY defined `issues` is a failure, empty array included. The spec's
+                // rule is that a FALSY `issues` means success, and `[]` is truthy, so a
+                // validator returning `{ issues: [] }` is reporting failure — badly, but
+                // reporting it. Letting an empty array through would fall to the success
+                // path and return a `FailureResult`'s absent `value`, handing the caller
+                // `undefined` as though it had validated.
+                if (syncResult.issues !== undefined) {
+                    const first = syncResult.issues[0];
+                    // A third-party issue message may quote the value it rejected; under
+                    // `sensitive` only the framework's generic wording is kept.
+                    const message = context.redact === true ? "Standard Schema validation failed" : (first?.message ?? "Standard Schema validation failed");
 
-            // `issues` is the spec's own discriminant — declared `readonly issues?:
-            // undefined` on the success arm and required on the failure arm — so
-            // this narrows the union on its own. An absent key and a present-but-
-            // undefined one both read as `undefined`, which is why no `in` probe is
-            // needed to tell them apart.
-            //
-            // ANY defined `issues` is a failure, empty array included. The spec's
-            // rule is that a FALSY `issues` means success, and `[]` is truthy, so a
-            // validator returning `{ issues: [] }` is reporting failure — badly, but
-            // reporting it. Letting an empty array through would fall to the success
-            // path and return a `FailureResult`'s absent `value`, handing the caller
-            // `undefined` as though it had validated.
-            if (syncResult.issues !== undefined) {
-                const first = syncResult.issues[0];
-                // A third-party issue message may quote the value it rejected; under
-                // `sensitive` only the framework's generic wording is kept.
-                const message = context.redact === true ? "Standard Schema validation failed" : (first?.message ?? "Standard Schema validation failed");
+                    throw new ValidationError(message, {
+                        expected: "valid value",
+                        // Under `sensitive` a string segment is a key the third-party schema read
+                        // from the caller's input, which can be the secret itself.
+                        path: [
+                            ...context.path,
+                            ...standardIssuePath(first?.path).map((segment) =>
+                                context.redact === true && typeof segment === "string" ? RECORD_KEY_PLACEHOLDER : segment,
+                            ),
+                        ],
+                        received: context.redact === true ? describeRedacted(value) : describeValue(value),
+                    });
+                }
 
-                throw new ValidationError(message, {
-                    expected: "valid value",
-                    // Under `sensitive` a string segment is a key the third-party schema read
-                    // from the caller's input, which can be the secret itself.
-                    path: [
-                        ...context.path,
-                        ...standardIssuePath(first?.path).map((segment) =>
-                            context.redact === true && typeof segment === "string" ? RECORD_KEY_PLACEHOLDER : segment,
-                        ),
-                    ],
-                    received: context.redact === true ? describeRedacted(value) : describeValue(value),
-                });
-            }
-
-            return syncResult.value;
-        }),
+                return syncResult.value;
+            },
+            marker,
+        ),
     );
 };
 
@@ -1772,6 +1824,7 @@ export type {
     GeoPoint,
     Id,
     Infer,
+    InferInput,
     InferInsert,
     InferSelect,
     InferStandardInput,
@@ -1791,4 +1844,4 @@ export type {
     Validator,
     ValidatorKind,
 };
-export { containsSensitive, isOrWrapsFromValidator, isStringValidator, optionalInner, sensitiveArgumentNames, v };
+export { containsSensitive, isOrWrapsFromValidator, isStandardSchema, isStringValidator, optionalInner, sensitiveArgumentNames, standardIssuePath, v };

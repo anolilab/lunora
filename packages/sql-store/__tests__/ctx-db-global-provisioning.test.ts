@@ -2,7 +2,7 @@ import type { SchemaLike, ValidatorLike } from "@lunora/shard-engine";
 import { aggregateTableName } from "@lunora/shard-engine";
 import { describe, expect, it, vi } from "vitest";
 
-import { columnNamesOfCreateTable, runSqlGlobalTableMigrations } from "../src/ctx-db-global-provisioning";
+import { columnNamesOfCreateTable, runSqlGlobalTableMigrations, runSqlGlobalTableMigrationsOnce } from "../src/ctx-db-global-provisioning";
 import { runSqlAggregateMigrations } from "../src/ctx-db-migrations";
 import type { SqlCtxExec } from "../src/sql-exec";
 import { OCC_VERSION_COLUMN } from "../src/sql-exec";
@@ -790,5 +790,53 @@ describe("columnNamesOfCreateTable", () => {
 
         expect(columnNamesOfCreateTable("not a create statement").size).toBe(0);
         expect(columnNamesOfCreateTable('CREATE TABLE "t" (').size).toBe(0);
+    });
+});
+
+describe("the shared sweep when the request that started it has ended", () => {
+    const ORPHANED = "This promise was created by a request that has since ended, so it can never settle.";
+
+    it("lets a later caller run its own sweep instead of failing on the orphaned one", async () => {
+        expect.assertions(3);
+
+        const base = createSqliteHarness();
+        const scope = {};
+        const schema = schemaOf(1);
+        let release: (error: unknown) => void = () => {};
+        const gate = new Promise<never>((_resolve, reject) => {
+            release = reject;
+        });
+        let reached: () => void = () => {};
+        const stopped = new Promise<void>((resolve) => {
+            reached = resolve;
+        });
+        const hanging: SqlCtxExec = {
+            all: async (query, parameters) => {
+                reached();
+                await gate;
+
+                return base.exec.all(query, parameters);
+            },
+            run: (query, parameters) => base.exec.run(query, parameters),
+        };
+
+        runSqlGlobalTableMigrationsOnce(scope, hanging, schema, dialect).catch(() => {});
+
+        await stopped;
+
+        const later = runSqlGlobalTableMigrationsOnce(scope, base.exec, schema, dialect);
+
+        // The runtime fails the awaiting request, and the creating one, with this once its request has ended.
+        release(new Error(ORPHANED));
+
+        await expect(later).resolves.toBeUndefined();
+
+        const tables = await base.exec.all(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'table_0'`, []);
+
+        expect(tables).toHaveLength(1);
+        // A third caller finds the finished sweep rather than running another.
+        await expect(runSqlGlobalTableMigrationsOnce(scope, base.exec, schema, dialect)).resolves.toBeUndefined();
+
+        base.close();
     });
 });

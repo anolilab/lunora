@@ -15,31 +15,64 @@
  * the project's code implies — and disposed when Vite's dev server closes (the
  * `buildEnd`/`closeBundle` hooks), so it never leaks past the dev session.
  */
-import { lunoraLine, readProjectRemotePreference } from "@lunora/config";
+import type { RemoteDataSessionFacts } from "@lunora/config";
+import {
+    acknowledgeRemoteDataSession,
+    describeRemoteDataSession,
+    lunoraLine,
+    readProjectRemotePreference,
+    readRemoteDataSession,
+    REMOTE_DATA_SESSION_ENV,
+} from "@lunora/config";
 import type { RemotePlan } from "@lunora/config/cloudflare";
 import { describeWithheld, materializeDevWranglerConfig, resolveRemoteEnabled, toRemotePlan } from "@lunora/config/cloudflare";
 import type { Plugin } from "vite";
+import { loadEnv } from "vite";
 
 import type { CloudflarePluginOptions } from "./types";
 
-/** The cloudflare-plugin option Lunora sets to point the worker at our temp config. */
+/** The cloudflare-plugin options Lunora sets: the temp config the worker runs, and where a `--remote-data` mirror persists. */
 interface RemoteCloudflareOptions {
     configPath?: string;
+    persistState?: boolean | { path: string };
+    remoteBindings?: boolean;
 }
 
 /** Inputs to the Vite remote-binding decision — injectable so tests don't touch the env/fs. */
 interface PlanViteRemoteOptions {
+    /** Injection seam — defaults to the real confirmation sent to `lunora dev`. */
+    acknowledge?: typeof acknowledgeRemoteDataSession;
     /** Injection seam — defaults to the real materializer. */
     materialize?: typeof materializeDevWranglerConfig;
     /** Project root containing `wrangler.jsonc` + the optional `lunora.config.*`. */
     projectRoot: string;
     /** Injection seam — defaults to the real `lunora.config.*` reader. */
     readPreference?: typeof readProjectRemotePreference;
+    /** The raw `LUNORA_REMOTE_DATA_SESSION` value `lunora dev --remote-data` sets; defaults to the process env. */
+    remoteDataSession?: string;
     /** The raw `LUNORA_REMOTE` env value; defaults to `process.env.LUNORA_REMOTE`. */
     remoteEnv?: string;
 }
 
 const noopCleanup = (): void => {};
+
+/**
+ * The `CLOUDFLARE_ENV` this module exported, so a later `config` pass can tell it from the developer's own. Module
+ * state, not the plugin instance's: `process.env` outlives the instance, and a `vite.config` reload builds fresh ones.
+ */
+let exportedEnvironment: string | undefined;
+
+/** The `lunora dev --remote-data` session this dev server was started under, or `undefined`. Throws on an unreadable one. */
+const sessionOf = (options: PlanViteRemoteOptions): RemoteDataSessionFacts | undefined =>
+    readRemoteDataSession(options.remoteDataSession ?? process.env[REMOTE_DATA_SESSION_ENV]);
+
+/** The refusal when a `--remote-data` session cannot be wired into the worker this dev server runs. */
+const unwiredSession = (session: RemoteDataSessionFacts, why: string): Error =>
+    new Error(
+        lunoraLine(
+            `lunora dev --remote-data ${session.environment} cannot follow the deployed shards here: ${why}. Restart without --remote-data to run on local data.`,
+        ),
+    );
 
 /**
  * Decide whether the Vite dev worker uses remote bindings and, if so,
@@ -54,10 +87,16 @@ const noopCleanup = (): void => {};
  */
 const planViteRemoteBindings = (options: PlanViteRemoteOptions): RemotePlan => {
     const readPreference = options.readPreference ?? readProjectRemotePreference;
-    const enabled = resolveRemoteEnabled({
-        configPreference: readPreference(options.projectRoot),
-        envValue: options.remoteEnv ?? process.env["LUNORA_REMOTE"],
-    });
+    // `--remote-data` implies remote bindings, as on `lunora dev`: deployed shard rows beside local D1 rows would be a
+    // view of the data that exists nowhere.
+    const session = sessionOf(options);
+    const worker = session?.worker;
+    const enabled =
+        worker !== undefined ||
+        resolveRemoteEnabled({
+            configPreference: readPreference(options.projectRoot),
+            envValue: options.remoteEnv ?? process.env["LUNORA_REMOTE"],
+        });
 
     if (!enabled) {
         return { bindings: [], cleanup: noopCleanup, enabled: false, withheld: [] };
@@ -65,7 +104,86 @@ const planViteRemoteBindings = (options: PlanViteRemoteOptions): RemotePlan => {
 
     const materialize = options.materialize ?? materializeDevWranglerConfig;
 
-    return toRemotePlan(materialize({ projectRoot: options.projectRoot, remote: true }), true);
+    return toRemotePlan(
+        materialize({
+            projectRoot: options.projectRoot,
+            remote: true,
+            ...(session === undefined || worker === undefined ? {} : { environment: session.environment, vars: worker.vars }),
+        }),
+        true,
+    );
+};
+
+/**
+ * Announce a `--remote-data` session, and refuse one whose worker this plugin cannot configure: the session's vars
+ * ride the temp config, so a worker Lunora does not configure would serve local rows under a banner naming the
+ * deployed environment. `options` is `undefined` on the BYO path (`cloudflare: false`).
+ */
+const admitSession = (session: RemoteDataSessionFacts | undefined, options: RemoteCloudflareOptions | undefined): void => {
+    if (session === undefined) {
+        return;
+    }
+
+    // eslint-disable-next-line no-console -- the dev server's logger isn't available in the `config` hook.
+    console.warn(lunoraLine(`Data: ${describeRemoteDataSession(session)}`));
+
+    if (session.worker === undefined) {
+        return;
+    }
+
+    if (options === undefined) {
+        throw unwiredSession(session, "this project adds @cloudflare/vite-plugin itself (`cloudflare: false`)");
+    }
+
+    if (typeof options.configPath === "string") {
+        throw unwiredSession(session, `the Cloudflare plugin runs ${options.configPath} (\`cloudflare.configPath\`), which Lunora does not copy`);
+    }
+
+    // The Cloudflare plugin then ignores every `remote: true` the temp config carries, so D1 / KV / R2 stay local.
+    if (options.remoteBindings === false) {
+        throw unwiredSession(session, "the Cloudflare plugin runs with remote bindings off (`cloudflare.remoteBindings: false`)");
+    }
+};
+
+/**
+ * Persist a `--remote-data` mirror apart from `.wrangler/state`, so local dev data is neither read nor overwritten.
+ * `unwired` says why the temp config carrying the session vars is not what the worker runs, which refuses the start.
+ */
+const persistSessionMirror = (session: RemoteDataSessionFacts | undefined, target: RemoteCloudflareOptions, unwired: string | undefined): void => {
+    if (session?.worker === undefined) {
+        return;
+    }
+
+    if (unwired !== undefined) {
+        throw unwiredSession(session, unwired);
+    }
+
+    // eslint-disable-next-line no-param-reassign -- the Cloudflare plugin reads its options object lazily, after this hook
+    target.persistState = { path: session.worker.persistDirectory };
+};
+
+/**
+ * Make the Cloudflare plugin run the wrangler environment whose bindings carry the session (`env.<env>` when the config
+ * declares it, else the top level): it reads `CLOUDFLARE_ENV` from `process.env` and `.env*` in its own `config` hook,
+ * after this one. The top-level bindings may be another deployment's D1 and KV, so a mismatch refuses the start rather
+ * than run the shards against one deployment and the actions against another. Returns the value it exported, if any.
+ */
+const followSessionEnvironment = (session: RemoteDataSessionFacts, plan: RemotePlan, ambient: string | undefined): string | undefined => {
+    const selected = ambient === "" ? undefined : ambient;
+
+    if (selected === plan.environment) {
+        return undefined;
+    }
+
+    if (selected !== undefined) {
+        const carried = plan.environment === undefined ? "the top-level bindings" : `env.${plan.environment}`;
+
+        throw unwiredSession(session, `CLOUDFLARE_ENV selects "${selected}", but the session's vars and remote bindings are on ${carried}`);
+    }
+
+    process.env["CLOUDFLARE_ENV"] = plan.environment;
+
+    return plan.environment;
 };
 
 /**
@@ -167,6 +285,8 @@ const remoteBindingsPlugin = (
     let plan: RemotePlan = { bindings: [], cleanup: noopCleanup, enabled: false, withheld: [] };
     /** The path THIS plugin injected, so a re-entrant `config` can tell it from a user-supplied one. */
     let injected: string | undefined;
+    /** The `--remote-data` session whose vars and mirror the last `config` pass wired into the worker. */
+    let wired: RemoteDataSessionFacts | undefined;
 
     const dispose = (): void => {
         plan.cleanup();
@@ -175,7 +295,7 @@ const remoteBindingsPlugin = (
     return {
         buildEnd: dispose,
         closeBundle: dispose,
-        config(_userConfig, env) {
+        config(userConfig, env) {
             if (env.command !== "serve") {
                 return;
             }
@@ -184,6 +304,35 @@ const remoteBindingsPlugin = (
             // re-runs `config` on the same plugin instance, where replacing the
             // plan without disposing would orphan the previous temp file.
             plan.cleanup();
+            wired = undefined;
+
+            const supplied = options as RemoteCloudflareOptions | undefined;
+            const session = sessionOf(planOptions);
+
+            // Forget our OWN injection from a previous `config` pass before
+            // deciding: on a re-entrant pass it is the temp file `plan.cleanup()`
+            // just unlinked, not a path the user chose.
+            if (injected !== undefined && supplied?.configPath === injected) {
+                delete supplied.configPath;
+            }
+
+            if (exportedEnvironment !== undefined && process.env["CLOUDFLARE_ENV"] === exportedEnvironment) {
+                delete process.env["CLOUDFLARE_ENV"];
+            }
+
+            exportedEnvironment = undefined;
+
+            admitSession(session, supplied);
+
+            // A user-supplied `configPath` runs their file: a copy of the project's
+            // config would be written (and gitignored) for nothing, and withholds nothing.
+            if (typeof supplied?.configPath === "string") {
+                plan = { bindings: [], cleanup: noopCleanup, enabled: false, withheld: [] };
+                onPlan?.(plan);
+
+                return;
+            }
+
             plan = planViteRemoteBindings(planOptions);
 
             /** Report what the plan withholds — only when its temp config is what the worker runs. */
@@ -205,21 +354,20 @@ const remoteBindingsPlugin = (
             }
 
             const target = options as RemoteCloudflareOptions;
-
-            // Forget our OWN injection from a previous `config` pass before
-            // deciding. `withRemoteBindings` treats any `configPath` already on the
-            // options as the user's explicit choice and leaves it alone — but on a
-            // re-entrant pass the one it finds is the temp file `plan.cleanup()`
-            // just unlinked, so the cloudflare plugin was pointed at a deleted path.
-            if (injected !== undefined && target.configPath === injected) {
-                delete target.configPath;
-            }
-
             const merged = withRemoteBindings(options, plan) as RemoteCloudflareOptions;
-            const injecting = merged.configPath !== undefined && target.configPath === undefined;
+            const injecting = merged.configPath !== undefined;
 
-            // A user-supplied `configPath` runs their file, which withholds nothing of the plan's.
             report(injecting);
+
+            persistSessionMirror(session, target, injecting ? undefined : (plan.reason ?? "no temp wrangler config was written"));
+            wired = session?.worker === undefined ? undefined : session;
+
+            if (wired !== undefined) {
+                // Read as the Cloudflare plugin reads it: `process.env` first, then the mode's `.env*` files.
+                const ambient = loadEnv(env.mode, userConfig.root ?? process.cwd(), "CLOUDFLARE_")["CLOUDFLARE_ENV"];
+
+                exportedEnvironment = followSessionEnvironment(wired, plan, ambient);
+            }
 
             if (injecting) {
                 target.configPath = merged.configPath;
@@ -233,6 +381,13 @@ const remoteBindingsPlugin = (
             } else if (plan.enabled && plan.configPath === undefined && plan.reason !== undefined) {
                 // eslint-disable-next-line no-console -- surface the silent degradation; the dev server's logger isn't available in the `config` hook.
                 console.info(lunoraLine(`remote bindings requested but not applied: ${plan.reason}`));
+            }
+        },
+        // Once every `config` hook has run, so the Cloudflare plugin has read the options this one set. Throwing here
+        // stops the dev server, which is what `lunora dev` would otherwise do when the confirmation never comes.
+        async configureServer() {
+            if (wired !== undefined) {
+                await (planOptions.acknowledge ?? acknowledgeRemoteDataSession)(wired);
             }
         },
         enforce: "pre",

@@ -2,8 +2,9 @@ import { LunoraError } from "@lunora/errors";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { defineStep } from "../src/define-step";
+import { isNonRetryableError } from "../src/errors";
 import { createWorkflowRunContext } from "../src/run-context";
-import type { WorkflowEventLike, WorkflowStepConfigLike, WorkflowStepLike } from "../src/types";
+import type { RunFunctionOptions, WorkflowEventLike, WorkflowStepConfigLike, WorkflowStepLike } from "../src/types";
 
 const ENV = { LUNORA_ADMIN_TOKEN: "secret", LUNORA_ORIGIN_URL: "https://app.example.com" };
 const EVENT: WorkflowEventLike<Record<string, never>> = { instanceId: "inst-1", payload: {}, timestamp: new Date(0), workflowName: "order-pipeline" };
@@ -101,9 +102,9 @@ describe("ctx.run — a DISPATCH_IN_PROGRESS decline", () => {
                 (callback as (context: unknown) => Promise<unknown>)({ attempt: 1, config, step: { count: 1, name } }),
         } as unknown as WorkflowStepLike;
 
-        const runCharge = (fetchImpl: typeof fetch, config: WorkflowStepConfigLike) =>
+        const runCharge = (fetchImpl: typeof fetch, config: WorkflowStepConfigLike, runOptions?: RunFunctionOptions) =>
             createWorkflowRunContext({ env: ENV, event: EVENT, exportName: "orderPipeline", fetchImpl, step: stepApi }).runStep(
-                defineStep("charge", { args: {}, handler: async (context) => context.run({ __lunoraRef: "orders:charge" }) }),
+                defineStep("charge", { args: {}, handler: async (context) => context.run({ __lunoraRef: "orders:charge" }, undefined, runOptions) }),
                 {},
                 { config },
             );
@@ -131,6 +132,102 @@ describe("ctx.run — a DISPATCH_IN_PROGRESS decline", () => {
             await vi.advanceTimersByTimeAsync(60 * 60_000);
 
             expect(fetchImpl).toHaveBeenCalledTimes(dispatches);
+        });
+
+        /** A fetch that never answers; a real fetch rejects when its signal aborts. */
+        const hangingUntilAborted = (signals: AbortSignal[], decline: number) => {
+            let calls = 0;
+
+            return vi.fn<typeof fetch>(async (_url, init) => {
+                calls += 1;
+
+                if (calls <= decline) {
+                    return declined();
+                }
+
+                signals.push(init?.signal as AbortSignal);
+
+                return new Promise<Response>((_resolve, reject) => {
+                    init?.signal?.addEventListener("abort", () => {
+                        reject(init.signal?.reason as Error);
+                    });
+                });
+            });
+        };
+
+        it.each([2_147_483_648, Number.NaN, -1])("fails the step for good on timeoutMs %j, without dispatching", async (timeoutMs) => {
+            expect.assertions(3);
+
+            const fetchImpl = vi.fn<typeof fetch>();
+            const error: unknown = await runCharge(fetchImpl, { timeout: "5 seconds" }, { timeoutMs }).catch((error_: unknown) => error_);
+
+            // The same value fails every attempt, so the engine must not retry the step.
+            expect(isNonRetryableError(error)).toBe(true);
+            expect((error as Error).cause).toMatchObject({ code: "VALIDATION_ERROR" });
+            expect(fetchImpl).not.toHaveBeenCalled();
+        });
+
+        it.each([[{ timeoutMs: 5000 }], [undefined]])(
+            "leaves the first dispatch its requested or default timeout in a step too short to cap it (%j)",
+            async (runOptions) => {
+                expect.assertions(2);
+
+                // A 1s step is already past its deadline (timeout minus the 2s margin), so a cap
+                // would be 0ms and abort the dispatch at once.
+                const signals: AbortSignal[] = [];
+                const fetchImpl = vi.fn<typeof fetch>(async (_url, init) => {
+                    signals.push(init?.signal as AbortSignal);
+
+                    return new Promise<Response>((resolve) => {
+                        setTimeout(() => {
+                            resolve(Response.json({ result: "ok" }));
+                        }, 500);
+                    });
+                });
+                const pending = runCharge(fetchImpl, { timeout: "1 second" }, runOptions);
+
+                await vi.advanceTimersByTimeAsync(500);
+
+                expect(signals.map((signal) => signal.aborted)).toStrictEqual([false]);
+                await expect(pending).resolves.toBeDefined();
+            },
+        );
+
+        it("keeps the requested timeoutMs on the first dispatch, past the step deadline", async () => {
+            expect.assertions(2);
+
+            const signals: AbortSignal[] = [];
+            // Deadline: 5s step timeout minus the 2s margin, so 3s. The Node host does not enforce step
+            // timeouts, so capping here would abort a call the step would still have let finish.
+            const pending = runCharge(hangingUntilAborted(signals, 0), { timeout: "5 seconds" }, { timeoutMs: 10_000 }).catch((error: unknown) => error);
+
+            await vi.advanceTimersByTimeAsync(3000);
+
+            expect(signals.map((signal) => signal.aborted)).toStrictEqual([false]);
+
+            await vi.advanceTimersByTimeAsync(7000);
+
+            expect(signals.map((signal) => signal.aborted)).toStrictEqual([true]);
+
+            await pending;
+        });
+
+        it("keeps a requested timeoutMs shorter than the time left on a re-check after a decline", async () => {
+            expect.assertions(2);
+
+            const signals: AbortSignal[] = [];
+            const pending = runCharge(hangingUntilAborted(signals, 1), { timeout: "60 seconds" }, { timeoutMs: 1500 }).catch((error: unknown) => error);
+
+            // Declined at 0s, re-dispatched at 1s: the requested 1.5s ends it at 2.5s, not after the ~57s left.
+            await vi.advanceTimersByTimeAsync(2499);
+
+            expect(signals.map((signal) => signal.aborted)).toStrictEqual([false]);
+
+            await vi.advanceTimersByTimeAsync(1);
+
+            expect(signals.map((signal) => signal.aborted)).toStrictEqual([true]);
+
+            await pending;
         });
 
         it("gives a re-check that may run the call no more timeoutMs than the attempt has left", async () => {

@@ -111,7 +111,7 @@ describe("every tool a server exposes declares annotations (runtime)", () => {
             query: vi.fn<() => Promise<unknown>>(),
         } as unknown as LunoraAdminClient;
         const tools = await listedTools(
-            createLunoraMcpServer({
+            await createLunoraMcpServer({
                 agents: [{ description: "Answers support questions", name: "support" }],
                 allowAgents: true,
                 allowDataReads: true,
@@ -158,7 +158,7 @@ describe("tool errors carry structuredContent and a text block", () => {
 
         const query = vi.fn<() => Promise<unknown>>();
         const client = { listFunctions: vi.fn<() => Promise<unknown[]>>(async () => []), query } as unknown as LunoraAdminClient;
-        const server = createLunoraMcpServer({ client });
+        const server = await createLunoraMcpServer({ client });
         const result = (await handlerFor(
             server as unknown as { _requestHandlers: Map<string, unknown> },
             CallToolRequestSchema.shape.method.value,

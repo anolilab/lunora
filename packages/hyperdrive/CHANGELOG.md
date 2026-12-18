@@ -1,3 +1,12 @@
+## @lunora/hyperdrive [1.0.0-alpha.236](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.235...@lunora/hyperdrive@1.0.0-alpha.236) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+- fix(vite): prepare .dev.vars beside the worker's wrangler config (#1902)
+
+## @lunora/hyperdrive [1.0.0-alpha.235](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.234...@lunora/hyperdrive@1.0.0-alpha.235) (2026-12-04)
+
+- fix(hyperdrive): read pglite timestamps as UTC in the test harness (#1836)
+
 ## @lunora/hyperdrive [1.0.0-alpha.234](https://github.com/anolilab/lunora/compare/@lunora/hyperdrive@1.0.0-alpha.233...@lunora/hyperdrive@1.0.0-alpha.234) (2026-12-01)
 
 - deps!: update pglite, es-module-lexer, creem and @c15t/react to their latest majors (#1794)

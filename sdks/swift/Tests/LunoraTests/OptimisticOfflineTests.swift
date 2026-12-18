@@ -655,7 +655,7 @@ extension ConformanceTests {
             }
 
             XCTAssertEqual(
-                stamped.replayVerdict(current: .stamp(identity: spec["current"] as? String, token: nil), token: nil) == .match,
+                stamped.replayVerdict(current: .stamp(identity: spec["current"] as? String)) == .match,
                 try XCTUnwrap(spec["replays"] as? Bool),
                 "identity gate: \(spec["name"] as? String ?? "?")"
             )
@@ -1523,10 +1523,10 @@ extension ConformanceTests {
 
                 return sent["authorization"] == stale ? (status, refused) : (200, Data(#"{"result":null}"#.utf8))
             },
+            identity: identity,
             authToken: block["staleToken"] as? String
         )
 
-        client.identity = identity
         client.offlineQueue = LunoraOfflineQueue(persistence: store)
         client.onMutationSettled { settled.append($0) }
 

@@ -400,7 +400,7 @@ class TestIdentityGate < Minitest::Test
     case_data["cases"].each do |spec|
       stamped = spec["stamped"] == "absent" ? Lunora::ABSENT_IDENTITY : spec["stamped"]
 
-      assert_equal spec["replays"], Lunora.replay_identity_verdict(stamped, spec["current"], nil) == :match, spec["name"]
+      assert_equal spec["replays"], Lunora.replay_identity_verdict(stamped, spec["current"]) == :match, spec["name"]
     end
   end
 

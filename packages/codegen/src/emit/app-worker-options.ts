@@ -1,7 +1,7 @@
 import type { TableIR } from "../ir";
 import type { ResolvedAppOptions } from "./app-helpers";
 import { hasLiveStreamMounts, hasShardedTables } from "./app-helpers";
-import { assertIdentifier, IMPORT_PATH_RE } from "./shared";
+import { assertIdentifier, IMPORT_PATH_RE, jurisdictionLiteral } from "./shared";
 
 /** The declared claim names as a TS array literal, or `undefined` when the app declares none. */
 const authClaimsLiteral = (options: ResolvedAppOptions): string | undefined =>
@@ -32,7 +32,10 @@ const doAuthClaimsLine = (options: ResolvedAppOptions): string => {
 const doAuthJurisdictionLine = (options: ResolvedAppOptions): string =>
     options.jurisdiction && options.jurisdictionPinsAuth === true
         ? `
-                // The schema's jurisdiction pins the auth object like every other DO.
+                // The schema's jurisdiction pins the auth object like every other DO. \`env\` lets
+                // the local runtime, which cannot pin, tell development from a deployed worker
+                // (spread, so an older \`@lunora/auth\` without the option still typechecks).
+                ...{ env },
                 jurisdiction: ${JSON.stringify(options.jurisdiction)},`
         : "";
 
@@ -74,7 +77,7 @@ ${options.tables.map((table) => `            [${JSON.stringify(table.name)}, ${s
               `        const shardRegistry = this.shardRegistrySelector?.(env);
 
         if (shardRegistry) {
-            options.queryCoordinator = createQueryCoordinator({ registry: createDynamicShardRegistry({ ${options.jurisdiction ? `jurisdiction: ${JSON.stringify(options.jurisdiction)}, ` : ""}env, namespace: shardRegistry }) });
+            options.queryCoordinator = createQueryCoordinator({ registry: createDynamicShardRegistry({ jurisdiction: ${jurisdictionLiteral(options.jurisdiction)}, env, namespace: shardRegistry }) });
         }`,
           ]
         : []),
@@ -153,6 +156,33 @@ const buildFrameworkHostLine = (options: ResolvedAppOptions): string =>
 const buildAgentWorkflowLines = (options: ResolvedAppOptions): string[] =>
     options.agentWorkflows === undefined ? [] : [`        options.agentWorkflows = ${JSON.stringify(options.agentWorkflows)};`];
 
+/** The Cloudflare Access wiring of `buildWorkerOptions`: the resolver, and the get-session probe in front of any auth handler. */
+const buildAccessWorkerLines = (options: ResolvedAppOptions): string[] =>
+    // Cloudflare Access — runs AFTER the auth block so it can compose ahead of
+    // the better-auth resolver rather than clobber it. With `.auth()` present,
+    // a request carrying a verified Access JWT is authenticated by Access and
+    // everyone else falls through to the app session; without it, Access is the
+    // sole resolver.
+    options.hasAccess
+        ? [
+              `        if (this.accessSelector) {
+            const accessResolver = memoizeIdentityPerRequest(createAccessResolver(this.accessSelector(env)));
+${
+    options.hasAuth
+        ? `            const fallback = options.resolveIdentity;
+
+            options.resolveIdentity = fallback ? composeResolvers(accessResolver, fallback) : accessResolver;`
+        : "            options.resolveIdentity = accessResolver;"
+}
+            // Answers the browser's \`/api/auth/get-session\` probe: a better-auth session first, then the Access identity.
+            // Anything else under the auth base path is the previous handler's, or the app's when there is none.
+            const previousAuthHandler = options.authHandler;
+            options.authHandler = async (request, context) =>
+                answerSession(request, accessResolver, env, context, await previousAuthHandler?.(request, context));
+        }`,
+          ]
+        : [];
+
 /** The per-capability blocks of `buildWorkerOptions` (the worker-side fan-out). */
 const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
     ...buildTableShardingLines(options),
@@ -183,7 +213,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
     ...(options.hasGlobal
         ? [
               `        if (this.globalDeclaration) {
-            const database = this.globalDeclaration.d1(env);
+            const database = this.resolveGlobalD1(env);
 
             if (database) {
                 options.globalIntrospector = buildGlobalIntrospector(database);
@@ -350,15 +380,20 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
         const authDeclaration = this.authDeclaration;
         const { authCanonicalEmailColumn, authCredentialColumns, authCredentialTableNames, authDiscoveryPathsFor, authTableNames, createAuthAdmin, createAuthAuditReader, createAuthAuditWriter, createDoAuthWiring, createSqlAuthDataPort, d1Executor, effectiveCookieCache, handleAuthDiscoveryRequest, handleAuthRequest, resolveSessionIdentity } = deferred.auth;
         const authNamespace = authDeclaration?.namespace;
-        const authD1 = authDeclaration?.d1;
+        // One object per env, whether \`d1\` was declared or taken from \`.global()\`. Absent when the binding is missing from \`env\`:
+        // the auth wiring is then left out, so an event-only worker still builds (\`initAuth\` reports the missing binding).
+        const authD1Binding = authDeclaration && !authNamespace ? this.resolveAuthD1(env) : undefined;
 
-        if (authDeclaration && authNamespace) {
+        // The options the init awaited, \`null\` until it has finished (or when it failed); that leaves the auth wiring out for the event.
+        const authOptions = getAuthOptions();
+
+        if (authDeclaration && authNamespace && authOptions) {
             // DO-backed mode. The auth tables live inside the object and DO storage is
             // unreachable from here, so better-auth runs in there and this worker talks
             // to it. \`createDoAuthWiring\` is a tested function in \`@lunora/auth\` rather
             // than more emitted code: request-path logic in generated output can only be
             // typechecked, never unit-tested.
-            const discoveryPaths = authDiscoveryPathsFor(authDeclaration, env);
+            const discoveryPaths = authDiscoveryPathsFor(authOptions);
             const internalSecret = authDeclaration.internalSecret?.(env);
             const namespace = authNamespace(env);
             const objectName = authDeclaration.objectName?.(env);
@@ -366,8 +401,8 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                 // The OAuth discovery documents (an \`mcp()\` resource's metadata, the
                 // issuer's) are derived here from the declared options, so the worker
                 // forwards only those exact paths and no other probe reaches the object.
-                // Memoised on the declaration: each worker built for a new \`env\` runs
-                // these options again, and \`options(env)\` rebuilds every plugin.
+                // Memoised on the options object the init awaited: each worker built for a new
+                // \`env\` runs this again.
                 discoveryPaths,
                 internalSecret,${doAuthJurisdictionLine(options)}${doAuthClaimsLine(options)}
                 namespace,
@@ -390,21 +425,22 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
             // from the worker, which DO storage does not allow. The studio's auth pages
             // therefore report "not configured" in this mode rather than silently
             // returning empty data.
-        } else if (authDeclaration && authD1) {
+        } else if (authDeclaration && !authNamespace && authD1Binding) {
+
             options.authHandler = (request) => {
-                const auth = getAuth();
+                const auth = currentAuth();
 
                 return auth ? handleAuthRequest(auth, request) : Promise.resolve(undefined);
             };
             // The OAuth discovery documents outside \`/api/auth\` (served only with an
             // \`mcp()\` or \`oauthProvider()\` plugin, and only after the app's own routes).
             options.authDiscoveryHandler = (request) => {
-                const auth = getAuth();
+                const auth = currentAuth();
 
                 return auth ? handleAuthDiscoveryRequest(auth, request) : Promise.resolve(undefined);
             };
             options.resolveIdentity = async (request) => {
-                const auth = getAuth();
+                const auth = currentAuth();
 
                 if (!auth) {
                     return null;
@@ -416,13 +452,13 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                 // where this template cannot be.
                 return resolveSessionIdentity(auth, (request as Request).headers${d1ClaimsArgument(options)});
             };
-            const authInstance = getAuth();
+            const authInstance = currentAuth();
 
             if (authInstance) {
                 options.authAdmin = createAuthAdmin(authInstance);
             }
             // One executor for both: the audit table's provisioning is memoised per executor object.
-            const authAuditExecutor = d1Executor(authD1(env) as never);
+            const authAuditExecutor = d1Executor(authD1Binding as never);
 
             options.authAuditReader = createAuthAuditReader(authAuditExecutor);
             // \`authAdmin\` writes the auth tables directly, past the audit hook; its routes record through this,
@@ -432,7 +468,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
             // schema declares (\`authTables(...)\`) already travels as a \`.global()\` row.
             options.authData = authInstance
                 ? createSqlAuthDataPort(
-                      d1Executor(authD1(env) as never),
+                      d1Executor(authD1Binding as never),
                       authTableNames(authInstance.options).filter((table) => options.resolveTableSharding?.(table) === undefined),
                       authCredentialTableNames(authInstance.options).filter((table) => options.resolveTableSharding?.(table) === undefined),
                       authCredentialColumns(authInstance.options),
@@ -473,21 +509,22 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                     identityCacheMs = Number(identityCacheRaw);
                 }
 
-                // \`options(env)\` is application code. A scheduled, queue or serverQuery event must
-                // not fail to construct — and so never run — because that callback throws, so a
-                // throw is caught rather than escaping.
+                // Reading the policy must not make a scheduled, queue or serverQuery event fail to
+                // construct, so a throw is caught rather than escaping.
                 let defaultMs: number;
+                // \`null\` until auth init has finished: a cron or queue event can build the worker first.
+                const declared = getAuthOptions();
 
                 try {
-                    const declared = authDeclaration?.options(env);
                     // The cache createAuth actually runs with, which an unset \`cookieCache\` alone does not say: with
                     // \`admin()\` it is off, and the memo must not hold a banned user's identity in its place.
-                    const cookieCache = declared === undefined ? undefined : effectiveCookieCache(declared);
+                    const cookieCache = declared === null ? undefined : effectiveCookieCache(declared);
                     // better-auth's \`maxAge\` is in SECONDS; its own default is longer, so an unset one reads as 60.
                     const cookieCacheSeconds = typeof cookieCache?.maxAge === "number" && cookieCache.maxAge >= 0 ? cookieCache.maxAge : 60;
 
                     // A partial object without \`enabled: true\` has NO cookie cache, so the memo stays per-request there.
-                    defaultMs = cookieCache === undefined || cookieCache.enabled === true ? Math.min(60_000, cookieCacheSeconds * 1000) : 0;
+                    // Options the init never produced (it failed) have no policy to read: per-request, as when it is unreadable.
+                    defaultMs = declared !== null && (cookieCache === undefined || cookieCache.enabled === true) ? Math.min(60_000, cookieCacheSeconds * 1000) : 0;
                 } catch {
                     // The policy is unreadable. Fall back to PER-REQUEST memoisation, not the 60s
                     // window: a 60s cross-request cache would let a revoked session keep
@@ -526,32 +563,19 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
                     maxEntries: 2_000,
                     ttlMs: Number.isFinite(identityCacheMs) && identityCacheMs >= 0 ? identityCacheMs : defaultMs,
                 });
-                identityMemos.set(env, memo);
+
+                // Not kept while the options are unavailable: that memo has no cache window, and would
+                // stay that way for this env after auth recovers.
+                if (declared !== null) {
+                    identityMemos.set(env, memo);
+                }
             }
 
             options.resolveIdentity = memo;
         }`,
           ]
         : []),
-    // Cloudflare Access — runs AFTER the auth block so it can compose ahead of
-    // the better-auth resolver rather than clobber it. With `.auth()` present,
-    // a request carrying a verified Access JWT is authenticated by Access and
-    // everyone else falls through to the app session; without it, Access is the
-    // sole resolver.
-    ...(options.hasAccess
-        ? [
-              options.hasAuth
-                  ? `        if (this.accessSelector) {
-            const accessResolver = createAccessResolver(this.accessSelector(env));
-            const fallback = options.resolveIdentity;
-
-            options.resolveIdentity = fallback ? composeResolvers(accessResolver, fallback) : accessResolver;
-        }`
-                  : `        if (this.accessSelector) {
-            options.resolveIdentity = createAccessResolver(this.accessSelector(env));
-        }`,
-          ]
-        : []),
+    ...buildAccessWorkerLines(options),
     ...buildAgentWorkflowLines(options),
     // Voice-enabled agents: map each export name to its `VOICE_*` Durable Object
     // namespace so the runtime serves `/_lunora/voice/<exportName>`. Read off
@@ -579,9 +603,7 @@ const queueRegistryExpression = (options: ResolvedAppOptions): string =>
 /** The dispatch options' `capture` + `env` lines, shared by the native consumer and the forwarded-batch handler. */
 const queueCaptureLines = (options: ResolvedAppOptions): string[] => [
     `                    capture: shouldCaptureQueue(queueEnv as Record<string, unknown>)`,
-    `                        ? createQueueCaptureSink(queueEnv as Record<string, unknown>${
-        options.jurisdiction ? `, { jurisdiction: ${JSON.stringify(options.jurisdiction)} }` : ""
-    })`,
+    `                        ? createQueueCaptureSink(queueEnv as Record<string, unknown>, { jurisdiction: ${jurisdictionLiteral(options.jurisdiction)} })`,
     `                        : undefined,`,
     `                    env: queueEnv as Record<string, unknown>,`,
 ];
@@ -682,15 +704,27 @@ const buildBaseWorkerOptions = (options: ResolvedAppOptions): string[] => [
     `            aiOptInLevel: (env as Record<string, unknown>)["LUNORA_AI_OPT_IN"] as WorkerOptions["aiOptInLevel"],`,
     `            cronJobs: LUNORA_CRONS,`,
     `            functions: LUNORA_FUNCTIONS,`,
+    // A lazy registry's entries are stubs until their module loads; `explainAccess` reads the
+    // policies the module carries, so the worker needs the loader. Eager output stays unchanged.
+    ...(options.lazyFunctions === true ? [`            loadFunction,`] : []),
+    ...(options.rlsProtectedTables === undefined ? [] : [`            rlsProtectedTables: ${JSON.stringify(options.rlsProtectedTables)},`]),
     // The declared `defineIdentity(...)` contract — wires the runtime trust
     // boundary so `wrapResolverWithContract` validates every resolved identity
     // against it before it becomes `ctx.auth`. Emitted only when the app declares
     // a contract, so apps without one keep unchanged output.
     ...(options.identity ? [`            identity: lunoraIdentityContract.${options.identity.exportName},`] : []),
     // Schema `.jurisdiction("…")` pins every DO the worker reaches to the
-    // Cloudflare data-residency region. Emitted only when declared, so apps
-    // without it keep the un-pinned global namespace (and unchanged output).
-    ...(options.jurisdiction ? [`            jurisdiction: ${JSON.stringify(options.jurisdiction)},`] : []),
+    // Cloudflare data-residency region. An app that declares none passes `false`:
+    // an omitted option follows the isolate's declaration, which may be a sibling app's.
+    //
+    // `env` rides along with it: the local runtime cannot pin a jurisdiction, so the
+    // runtime needs the Worker's environment to tell that development case (runs
+    // un-pinned, one logged line) from a deployed worker (must pin or fail). Spread,
+    // so an app on an older `@lunora/runtime`, whose `WorkerOptions` has no `env`,
+    // still typechecks; that runtime ignores the key and keeps pinning strictly.
+    ...(options.jurisdiction
+        ? [`            ...{ env },`, `            jurisdiction: ${JSON.stringify(options.jurisdiction)},`]
+        : [`            jurisdiction: false,`]),
     ...buildStudioDocumentLines(options),
     ...buildQueueConsumerLines(options),
     // Spread so an unset `.httpRouter()` leaves the key absent rather than

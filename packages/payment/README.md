@@ -34,7 +34,7 @@
 
 ---
 
-One provider-agnostic payments API over Stripe and Polar. Webhook events are verified, normalized, and applied through an explicit payment/subscription state machine that makes duplicate and out-of-order deliveries safe by construction, then synced into a durable store. Outbound calls carry idempotency keys (no double-charge), and every mutation is authorized per-caller.
+One provider-agnostic payments API over Stripe, Polar, Autumn, Dodo Payments and Creem, plus an offline dev provider. Webhook events are verified, normalized, and applied through an explicit payment/subscription state machine that makes duplicate and out-of-order deliveries safe by construction, then synced into a durable store. Outbound calls carry idempotency keys (no double-charge), and every mutation is authorized per-caller.
 
 The provider is a stateless translator; the store owns all state. Switching providers is a configuration change, not a rewrite.
 
@@ -47,6 +47,10 @@ pnpm add @lunora/payment stripe
 ```
 
 `stripe` is an optional peer dependency — install only the provider SDK you use; the adapter takes a loader for the client, called on the first provider call and reused, so the SDK stays out of the Worker's startup graph (a static `import Stripe from "stripe"` in the entry is evaluated at startup and defeats this). The same holds for the other providers: `createPolarAdapter` (Polar; its `@polar-sh/sdk` 1 declares Node 24 or newer), `createAutumnAdapter` ([Autumn](https://useautumn.com)), `createDodoPaymentsAdapter` ([Dodo Payments](https://dodopayments.com)), and `createCreemAdapter` ([Creem](https://creem.io)) take a loader for a structural client too, so no provider SDK is a hard dependency of this package. Additional providers plug in via `PaymentAdapter`.
+
+### Develop and test offline
+
+`@lunora/payment/dev` is a provider that needs no account or keys: `createDevPaymentProvider({ env, baseUrl, webhookSecret, state, prices })` serves a hosted checkout and billing portal from your own app and delivers signed webhooks through your real webhook route, so `handleWebhook`, the state machine and `reconcile` run as in production. It refuses to build unless the Worker `env` names a development environment (`lunora dev` sets `WORKER_ENV=development`), and keeps provider-side state in an app-supplied key/value store (a KV namespace fits; `createMemoryDevPaymentState()` is for tests only). `emit(event)` builds one signed delivery for a simulated provider event. See the [dev provider guide](https://lunora.sh/docs/packages/payment/dev).
 
 ## Usage
 

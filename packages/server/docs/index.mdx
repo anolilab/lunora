@@ -468,14 +468,17 @@ that miss at the same instant both run `fn`; the unique index on the key means o
 result is stored rather than two rows appearing. Preventing the duplicate work
 needs a lock held across an arbitrarily long external call, whose own failure mode
 — a crashed holder wedging the key — is worse than a cold start being paid twice.
+When you need it anyway, wrap the call in [`defineLock`](#definelock)'s `run`. A caller that loses the lock gets `{ ran: false }` without reading the cache, even when a value is stored.
 
 A result over `maxValueBytes` (512 KB by default) is returned to the caller but
 not stored, so a large answer costs a cache miss rather than a failed action.
 
-<Callout type="warn">
-    `wrap` reads and writes through the app's own `ctx.db`, so on an `.rls("required")` schema the merged `actionCache_entries` table needs a policy like any
-    other. Declare one that denies client access outright — entries are keyed by a digest and carry no ownership column, so there is nothing for a row policy to
-    scope to.
+<Callout type="info">
+    The merged `actionCache_entries` table is `.public()`: it is exempt from `.rls("required")`, so `wrap` works through the app's own `ctx.db` with no policy.
+    Entries are keyed by a digest and carry no owner column, so there is nothing for a row policy to scope to. The opt-out exposes nothing to clients, who reach
+    a table only through the functions and shapes you register, and the only function the cache ships is the internal `purgeExpired`. Do not return entries from
+    a public function of your own: a cached result is shared by every caller with the same arguments. The advisor's `allow_unauthenticated_shard_access_enabled`
+    check does not count the table as an RLS gap.
 </Callout>
 
 ## Subpaths
@@ -485,6 +488,10 @@ not stored, so a large answer costs a cache miss rather than a failed action.
   or Durable Object needed).
 - `@lunora/server/drizzle`: drizzle's SQLite schema-definition surface, used by
   the generated `_generated/drizzle.*` files.
+- `@lunora/server/otel`: `createOtelTracer(ctx)`, which adapts a handler's `ctx`
+  into an `@opentelemetry/api` `Tracer`. A library instrumented against the OTel
+  API (for example an AI SDK's `experimental_telemetry`) then emits real
+  `ctx.trace` spans instead of spans to the no-op global provider a Worker has.
 - `@lunora/server/data-model` / `@lunora/server/types`: type-only helpers.
 
 ## API reference
@@ -670,6 +677,25 @@ shared by every caller and the key holds no identity, so a result that depends o
 `ttlMs` sets how long an entry is a hit. A result over `maxValueBytes` is returned to
 the caller but not stored.
 
+#### `defineLock`
+
+**Type:** `() => LockComponent`
+
+Creates a non-blocking mutual-exclusion lock for actions. Merge `lock.extension`
+(the `lock_leases` table) into the schema and call
+`lock.run(ctx, key, work, { ttlMs })`, which resolves `{ ran: true, value }`, or
+`{ ran: false }` at once when another caller holds `key`.
+
+**Default:** `ttlMs` 60000 (one minute)
+
+`work` receives the lease: `lease.extend(ttlMs?)` sets its expiry to `ttlMs` from now (default:
+the run's `ttlMs`, so a shorter value brings it closer) and resolves `false` once this run has
+lost the lease, so long work can stop instead of overlapping the next holder. The lease is
+released when `work` settles, and a holder that crashed blocks the key until its current expiry:
+the run's `ttlMs` after it started, or the last extend's `ttlMs` after that extend. The table is shard-local, so the lock is per shard, and `.public()`, so
+`run` works on an `.rls("required")` schema with no policy. Details in
+[Running one at a time](/docs/concepts/actions#running-one-at-a-time).
+
 #### `defineDocumentHistory`
 
 **Type:** `(options?: DefineDocumentHistoryOptions) => DocumentHistoryComponent`
@@ -702,6 +728,15 @@ procedure with `.use(...)`, or to a shape through its `use` list.
 
 Declares one row policy. `on` names the operation, and `when` is the predicate that
 allows it.
+
+#### `forbid`
+
+**Type:** `<Context>(input: DefinePolicyInput<Context>) => Policy<Context>`
+
+Declares a policy that can only refuse. `when` returns `true` to refuse the operation, or
+a predicate naming the rows it refuses; reads drop those rows from the filter and writes
+throw `FORBIDDEN` on them. A refusing forbid wins over every allowing policy, and a forbid
+never allows on its own.
 
 #### `defineRole`
 
@@ -870,6 +905,29 @@ Declares the module that a `lunora/<folder>/module.ts` file stands for, with a
 
 Builds the cron jobs declared in `lunora/crons.ts`. The signatures live on the
 [`@lunora/scheduler`](/docs/packages/scheduler) page.
+
+#### `defineEvents`
+
+**Type:** `(shape: Record<string, Validator>) => EventCatalog<Shape>`
+
+Declares the application's events as the default export of `lunora/events.ts`. Each
+key is an event name and each value validates its payload. See
+[Events](/docs/concepts/events).
+
+#### `defineListener`
+
+**Type:** `(event: EventDefinition, config: { handler }) => RegisteredListener`
+
+Registers an internal action that runs for every emit of `event`, after the emitting
+mutation commits. Import the typed copy from `_generated/server`, whose `handler`
+receives the app's `ActionCtx`.
+
+#### `createEvents`
+
+**Type:** `(catalog, listeners, scheduler) => EventEmitter`
+
+Builds `ctx.events` over a ctx's scheduler: one `runAfter(0, …)` per listener. The
+generated shard calls it; app code uses `ctx.events`.
 
 ### Errors
 

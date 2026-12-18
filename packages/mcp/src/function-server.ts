@@ -395,7 +395,8 @@ const clientFor = (options: FunctionMcpServerOptions): { acquire: () => ClientLe
             const client = new LunoraClient({ fetch: options.fetch, url, WebSocket: options.WebSocket });
 
             if (options.token !== undefined) {
-                client.setAuthToken(options.token);
+                // A static credential the server holds for its calls: the identity is the holder's, not a user's.
+                client.setAuthToken(options.token, "mcp");
                 client.setWsToken(options.token);
             }
 

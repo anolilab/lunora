@@ -2,7 +2,7 @@
  * `lunora export` — stream the worker's NDJSON dump to stdout or a file.
  *
  * Authentication mirrors `vis migrate`: an admin bearer via `--token` or
- * `LUNORA_ADMIN_TOKEN`. `--prod` (with an explicit `--url`) is the guardrail
+ * `LUNORA_ADMIN_TOKEN`. `--prod` (with `--url` or a production link) is the guardrail
  * against accidentally targeting localhost in production scripts.
  */
 import { randomUUID } from "node:crypto";
@@ -31,11 +31,20 @@ interface ExportCommandOptions {
      * (or none) stdout already carries the NDJSON stream.
      */
     format?: OutputFormat;
+
     logger: Logger;
+    /** Logged when `prod` is set with no `url`. The CLI names `--url` and `lunora link`; other callers get the bare refusal. */
+    missingUrlHint?: string;
     /** Output file path; `undefined`/`-` streams to stdout. */
     out?: string;
     /** Guardrail: refuse to target localhost when set. */
     prod?: boolean;
+
+    /**
+     * Non-table sections to ask for (`kv`, `storage`, `auth`). Omitted, the worker picks its default: every non-auth
+     * section for a whole-deployment export, none when `tables` names some. `[]` asks for schema tables only.
+     */
+    sections?: ReadonlyArray<string>;
     /** Comma-separated table list; omit to export every table. */
     tables?: string;
     /** Admin bearer token (or `LUNORA_ADMIN_TOKEN`). */
@@ -287,10 +296,15 @@ const resolveExportOutput = (options: ExportCommandOptions): { destination: stri
     return { destination };
 };
 
+/** The export request body: a key is sent only when set, so the worker applies its own default for the rest. */
+const exportRequestBody = (sections: ReadonlyArray<string> | undefined, tables: string[] | undefined): string =>
+    JSON.stringify({ ...(sections === undefined ? {} : { sections }), ...(tables ? { tables } : {}) });
+
 /** Where the dump is fetched from, and with what. */
 interface ExportRequest {
     fetchImpl: StreamingFetchLike;
     requestUrl: string;
+    sections: ReadonlyArray<string> | undefined;
     tables: string[] | undefined;
     token: string;
 }
@@ -302,9 +316,11 @@ interface ExportRequest {
  * reasons land in different buckets (a flag combination is usage, a missing
  * bearer is auth). The sibling `import` resolves its request the same way.
  */
+const EXPORT_MISSING_URL = "--prod needs a Worker url (refusing to export from the implicit localhost worker)";
+
 const resolveExportRequest = (options: ExportCommandOptions): ExportRequest | Refusal => {
     if (options.prod && options.url === undefined) {
-        options.logger.error("--prod requires an explicit --url (refusing to export from the implicit localhost worker)");
+        options.logger.error(options.missingUrlHint ?? EXPORT_MISSING_URL);
 
         return { refused: EXIT_CODE.USAGE };
     }
@@ -330,7 +346,7 @@ const resolveExportRequest = (options: ExportCommandOptions): ExportRequest | Re
 
     const fetchImpl = options.fetchImpl ?? adminFetch;
 
-    return { fetchImpl, requestUrl: `${baseUrl}${EXPORT_ENDPOINT_PATH}`, tables: resolveTables(options.tables), token };
+    return { fetchImpl, requestUrl: `${baseUrl}${EXPORT_ENDPOINT_PATH}`, sections: options.sections, tables: resolveTables(options.tables), token };
 };
 
 /**
@@ -352,16 +368,21 @@ const runExportCommand = async (options: ExportCommandOptions): Promise<ExportCo
     const request = resolveExportRequest(options);
 
     if (isRefusal(request)) {
-        // `resolveExportRequest` logged the reason; its code says which kind.
-        return { bytes: 0, code: request.refused, error: "export: could not resolve the worker URL and admin token", rows: 0 };
+        // `resolveExportRequest` logged the reason; its code says which kind, and a missing --prod url keeps its hint.
+        const error =
+            options.prod && options.url === undefined
+                ? (options.missingUrlHint ?? EXPORT_MISSING_URL)
+                : "export: could not resolve the worker URL and admin token";
+
+        return { bytes: 0, code: request.refused, error, rows: 0 };
     }
 
-    const { fetchImpl, requestUrl, tables, token } = request;
+    const { fetchImpl, requestUrl, sections, tables, token } = request;
 
     options.logger.info(`POST ${requestUrl} -> export${tables ? ` (tables: ${tables.join(",")})` : ""}`);
 
     const response = await fetchImpl(requestUrl, {
-        body: JSON.stringify(tables ? { tables } : {}),
+        body: exportRequestBody(sections, tables),
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         method: "POST",
     });

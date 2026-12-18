@@ -63,6 +63,7 @@ export const ADMIN_FUNCTIONS = {
     describeTable: "__lunora_admin__:describeTable",
     describeTables: "__lunora_admin__:describeTables",
     dropOutboxEntry: "__lunora_admin__:dropOutboxEntry",
+    explainAccess: "__lunora_admin__:explainAccess",
     explainIssue: "__lunora_admin__:explainIssue",
     exportShard: "__lunora_admin__:exportShard",
     facetColumn: "__lunora_admin__:facetColumn",
@@ -545,6 +546,8 @@ export type RlsOperation = "delete" | "insert" | "read" | "update";
  * lives in code, so the inspector reports only that a policy exists.
  */
 export interface RlsPolicyMetadata {
+    /** Set for a `forbid(...)` policy, which refuses rows and grants none. */
+    effect?: "forbid";
     /** Source file (relative to `lunora/`, without extension) the policy is declared in. */
     file: string;
     /** Operation gated by the policy. */
@@ -563,6 +566,25 @@ export interface RlsRoleMetadata {
     name: string;
     /** Permission names this role grants. */
     permissions: string[];
+}
+
+/** One policy's part in an explained decision, mirroring `@lunora/server`'s `PolicyEvaluation`. */
+export interface RlsPolicyEvaluation {
+    decision?: unknown;
+    /** Position in the step's policy list; policies carry no name. */
+    index: number;
+    reason: string;
+    verdict: "abstain" | "allow" | "deny" | "filter";
+}
+
+/** Payload of a `__lunora_admin__:explainAccess` call, mirroring `@lunora/server`'s `ProcedureAccessExplanation`. */
+export interface AccessExplanationResult {
+    allowed: boolean;
+    decision: "allow" | "deny" | "filter";
+    filter?: unknown;
+    reason: string;
+    /** One explanation per `.use(rls(...))` step a request runs, in chain order; `step` is its 1-based place in the chain. */
+    steps: { decision: "allow" | "deny" | "filter"; evaluated: RlsPolicyEvaluation[]; reason: string; step: number }[];
 }
 
 /** Payload of a `__lunora_admin__:rlsPolicies` call, mirroring `@lunora/do`'s `RlsPoliciesResult`. */
@@ -1099,6 +1121,12 @@ export type RequestOutcome = "error" | "ok";
 export interface RequestLogEntry {
     /** Whether the result was served from the reactive cache; absent when the cache is off or the path isn't cached. */
     cacheHit?: boolean;
+
+    /**
+     * Set when the dispatch read a deployed environment's rows (`lunora dev --remote-data <env>`): that environment
+     * and the deployed changelog seq the local mirror had applied. Absent for local rows.
+     */
+    dataSource?: { changelogSeq: number; environment: string };
     /** Handler wall-clock duration in milliseconds. */
     durationMs: number;
     /** Error message when `outcome === "error"`; absent on success. */

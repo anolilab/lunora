@@ -1,6 +1,7 @@
 /**
  * The Node transport for `cimd()` (Client ID Metadata Documents), re-exported so
- * an app reaches it through `@lunora/auth` instead of installing `@better-auth/cimd`.
+ * an app reaches it through `@lunora/auth`. It needs `@better-auth/cimd`, an optional
+ * peer: install it at the same version as `better-auth`.
  *
  * Unlike `@lunora/auth/cimd/workers`, it meets cimd's full contract: it resolves the
  * host once, rejects any non-public answer, pins the connection to that address and

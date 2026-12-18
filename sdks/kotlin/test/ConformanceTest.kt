@@ -2,6 +2,11 @@ package dev.lunora
 
 import java.io.File
 import java.math.BigInteger
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * Protocol-conformance tests: drive the Kotlin SDK against the shared golden
@@ -338,7 +343,7 @@ private fun connectFrameFirstAndCarriesSessionToken() {
     covers("connect_frame_first_and_carries_session_token")
 
     val golden = fixture("ws-frames.json")["clientFrames"] as Map<*, *>
-    val client = Client("https://app.example", null, authToken = "rpc-bearer")
+    val client = Client("https://app.example", null, authToken = "rpc-bearer", identity = "user-a")
 
     client.clientId = "client-test"
     client.wsToken = { "session-token" }
@@ -367,7 +372,7 @@ private fun connectFrameFirstAndCarriesSessionToken() {
 
     // The RPC bearer is a different credential: with no session credential set, connect
     // omits token rather than falling back to it.
-    val bearerOnly = Client("https://app.example", null, authToken = "rpc-bearer")
+    val bearerOnly = Client("https://app.example", null, authToken = "rpc-bearer", identity = "user-a")
     val bearerFrames = mutableListOf<Map<String, Any?>>()
 
     bearerOnly.clientId = "client-test"
@@ -383,7 +388,7 @@ private fun connectFrameFirstAndCarriesSessionToken() {
 private fun wsUrlCarriesOnlyTheAdminTicket() {
     covers("ws_url_carries_only_the_admin_ticket")
 
-    val client = Client("https://app.example", null, authToken = "rpc-bearer")
+    val client = Client("https://app.example", null, authToken = "rpc-bearer", identity = "user-a")
 
     client.wsToken = { "session-token" }
     client.wsTicket = { "ticket-one" }
@@ -645,6 +650,673 @@ private fun closedRoomRefusesSends() {
 
     check(!room.send(WireValue.Text("after close")), "a closed room must report its send as not sent")
     check(sent.none { it["type"] == "whisper" }, "and must write no whisper frame after close")
+}
+
+private fun topicRefusalReachesOnlyThatTopicsOnError() {
+    val client = Client("https://app.example")
+    val cursorErrors = mutableListOf<SubscriptionError>()
+    val typingErrors = mutableListOf<SubscriptionError>()
+
+    client.whisperSubscribe("cursors", onError = { cursorErrors.add(it) }) { }
+    client.whisperSubscribe("typing", onError = { typingErrors.add(it) }) { }
+    client.handleFrame(
+        Json.write(
+            mapOf(
+                "code" to "NOT_IMPLEMENTED",
+                "error" to
+                    mapOf(
+                        "code" to "NOT_IMPLEMENTED",
+                        "docsUrl" to "https://lunora.sh/docs/errors#not_implemented",
+                        "message" to "unsupported",
+                    ),
+                "topic" to "cursors",
+                "type" to "error",
+            ),
+        ),
+    )
+
+    check(
+        cursorErrors == listOf(SubscriptionError("NOT_IMPLEMENTED", "unsupported")),
+        "a topic's refusal must reach that topic's onError, got $cursorErrors",
+    )
+    check(typingErrors.isEmpty(), "a topic's refusal must reach no other topic's onError")
+}
+
+private fun topicRefusalReachesALaterListenerUntilTheTopicIsLeft() {
+    val client = Client("https://app.example")
+    val firstErrors = mutableListOf<String?>()
+    val secondErrors = mutableListOf<String?>()
+    val rejoinedErrors = mutableListOf<String?>()
+    val refusal = mapOf(
+        "code" to "NOT_IMPLEMENTED",
+        "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+        "topic" to "cursors",
+        "type" to "error",
+    )
+
+    val leaveFirst = client.whisperSubscribe("cursors", onError = { firstErrors.add(it.code) }) { }
+    client.handleFrame(Json.write(refusal))
+    // A second listener sends no join of its own, so it hears the verdict the topic already got.
+    val leaveSecond = client.whisperSubscribe("cursors", onError = { secondErrors.add(it.code) }) { }
+
+    check(
+        firstErrors == listOf("NOT_IMPLEMENTED") && secondErrors == listOf("NOT_IMPLEMENTED"),
+        "a later listener must hear the topic's refusal once, as the first did, got $firstErrors and $secondErrors",
+    )
+
+    leaveFirst()
+    leaveSecond()
+    // The topic is joined afresh, so neither its first listener nor a later one hears the old verdict.
+    repeat(2) { client.whisperSubscribe("cursors", onError = { rejoinedErrors.add(it.code) }) { } }
+
+    check(rejoinedErrors.isEmpty(), "a refusal must be forgotten once its topic is left, got $rejoinedErrors")
+}
+
+private fun failedJoinTakesItsListenerWithIt() {
+    val client = Client("https://app.example")
+    val failedErrors = mutableListOf<String?>()
+    val joinedErrors = mutableListOf<String?>()
+    var failures = 1
+
+    client.attachSocket { frame ->
+        if (frame["type"] == "whisper_subscribe" && failures-- > 0) throw IllegalStateException("socket closed")
+    }
+
+    val threw =
+        try {
+            client.whisperSubscribe("cursors", onError = { failedErrors.add(it.code) }) { }
+            false
+        } catch (expected: IllegalStateException) {
+            true
+        }
+
+    check(threw, "a failed join must reach the caller")
+    client.whisperSubscribe("cursors", onError = { joinedErrors.add(it.code) }) { }
+    client.handleFrame(
+        Json.write(
+            mapOf(
+                "code" to "NOT_IMPLEMENTED",
+                "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                "topic" to "cursors",
+                "type" to "error",
+            ),
+        ),
+    )
+
+    check(failedErrors.isEmpty(), "a failed join's onError must be gone, got $failedErrors")
+    check(joinedErrors == listOf("NOT_IMPLEMENTED"), "the joined listener's onError must hear the refusal, got $joinedErrors")
+}
+
+/**
+ * A join that throws after its sender attached a replacement socket, which rejoined the topic, leaves the topic on
+ * that socket: no listener is left on it.
+ */
+private fun failedJoinLeavesTheTopicAReplacementRejoined() {
+    val client = Client("https://app.example")
+    val replacement = mutableListOf<Any?>()
+
+    client.attachSocket { frame ->
+        if (frame["type"] == "whisper_subscribe") {
+            client.attachSocket { sent -> replacement.add(sent["type"]) }
+
+            throw IllegalStateException("socket closed")
+        }
+    }
+
+    try {
+        client.whisperSubscribe("cursors") { }
+    } catch (expected: IllegalStateException) {
+        // The failed join reaches the caller.
+    }
+
+    check(
+        replacement == listOf("connect", "whisper_subscribe", "whisper_unsubscribe"),
+        "the replacement must leave the topic it rejoined, got $replacement",
+    )
+}
+
+/**
+ * A refusal decoded under one socket and routed once a re-attach has replaced it reaches no onError, for either
+ * whisper code, and is not kept for the topic's later listeners: the listeners registered by then belong to the
+ * replacement. The routing step is called directly, with the generation the frame was read under, because the window
+ * between decoding and routing cannot be entered from outside.
+ */
+private fun refusalReadBeforeAReattachReachesNobody() {
+    val route = Client::class.java.getDeclaredMethod(
+        "whisperRefused",
+        Any::class.java,
+        SubscriptionError::class.java,
+        Long::class.javaObjectType,
+        Set::class.java,
+        Map::class.java,
+        Map::class.java,
+    )
+
+    route.isAccessible = true
+
+    for (code in listOf("NOT_IMPLEMENTED", "TOO_MANY_WHISPER_TOPICS")) {
+        val client = Client("https://app.example")
+        val heard = mutableListOf<String?>()
+
+        client.whisperSubscribe("cursors", onError = { heard.add(it.code) }) { }
+        client.attachSocket { }
+        client.attachSocket { }
+        // Generation 1 is the first socket's; the second attach made it 2.
+        val refused = route.invoke(client, "cursors", SubscriptionError(code, "refused"), 1L, null, null, null) as List<*>
+
+        check(refused.isEmpty(), "a replaced socket's $code must be routed to no listener, got $refused")
+        client.whisperSubscribe("cursors", onError = { heard.add(it.code) }) { }
+
+        check(heard.isEmpty(), "a replaced socket's $code must reach no listener, got $heard")
+    }
+}
+
+/**
+ * A sender can hand the client the shard's answer to a join before the write returns. That refusal is kept for the
+ * topic's later listeners like any other, not forgotten as the join completes.
+ */
+private fun refusalDeliveredDuringTheJoinWriteIsKept() {
+    val client = Client("https://app.example")
+    val firstErrors = mutableListOf<String?>()
+    val lateErrors = mutableListOf<String?>()
+
+    client.attachSocket { frame ->
+        if (frame["type"] == "whisper_subscribe") {
+            client.handleFrame(
+                Json.write(
+                    mapOf(
+                        "code" to "NOT_IMPLEMENTED",
+                        "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                        "topic" to frame["topic"],
+                        "type" to "error",
+                    ),
+                ),
+            )
+        }
+    }
+    client.whisperSubscribe("cursors", onError = { firstErrors.add(it.code) }) { }
+    client.whisperSubscribe("cursors", onError = { lateErrors.add(it.code) }) { }
+
+    check(firstErrors == listOf("NOT_IMPLEMENTED"), "the joining listener must hear the refusal, got $firstErrors")
+    check(lateErrors == listOf("NOT_IMPLEMENTED"), "a later listener must hear the refusal, got $lateErrors")
+}
+
+/**
+ * A topic refusal held during a write, after which the sender leaves the topic and joins it afresh, answered the left
+ * membership: the new listener hears only its own join's answer.
+ */
+private fun heldRefusalReachesNoMembershipJoinedAfterIt() {
+    val client = Client("https://app.example")
+    val firstErrors = mutableListOf<String?>()
+    val rejoinedErrors = mutableListOf<String?>()
+    var reopened = false
+    val leave = client.whisperSubscribe("cursors", onError = { firstErrors.add(it.code) }) { }
+
+    client.attachSocket { frame ->
+        if (frame["type"] == "whisper_subscribe" && !reopened) {
+            reopened = true
+            client.handleFrame(
+                Json.write(
+                    mapOf(
+                        "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                        "topic" to "cursors",
+                        "type" to "error",
+                    ),
+                ),
+            )
+            leave()
+            client.whisperSubscribe("cursors", onError = { rejoinedErrors.add(it.code) }) { }
+        }
+    }
+
+    check(rejoinedErrors.isEmpty(), "a fresh join must not hear the left membership's refusal, got $rejoinedErrors")
+    check(firstErrors.isEmpty(), "a left listener must hear nothing, got $firstErrors")
+}
+
+/** A refusal handler that closes another room keeps that room's handler from hearing it. */
+private fun refusalReachesNoRoomAnEarlierHandlerClosed() {
+    val client = Client("https://app.example")
+    val heard = mutableListOf<String?>()
+    var typing: Client.Room? = null
+
+    client.attachSocket { }
+    client.connectRoom("cursors", onError = { typing?.close() }) { }
+    typing = client.connectRoom("typing", onError = { heard.add(it.code) }) { }
+    client.handleFrame(Json.write(mapOf("error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"), "type" to "error")))
+
+    check(heard.isEmpty(), "a room closed by an earlier handler must hear nothing, got $heard")
+}
+
+/** A refusal handler that closes its own room returns, and the room hears nothing later. */
+private fun refusalHandlerCanCloseItsOwnRoom() {
+    val client = Client("https://app.example")
+    val heard = mutableListOf<String?>()
+    var cursors: Client.Room? = null
+    val cap = Json.write(mapOf("error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"), "type" to "error"))
+
+    client.attachSocket { }
+    cursors =
+        client.connectRoom("cursors", onError = {
+            heard.add(it.code)
+            cursors?.close()
+        }) { }
+    client.handleFrame(cap)
+    client.handleFrame(cap)
+
+    check(heard == listOf("TOO_MANY_WHISPER_TOPICS"), "a room its own handler closed must hear only that refusal, got $heard")
+}
+
+/**
+ * A room closed on another thread while its refusal is between the active check and `onError`. The close must not
+ * return before the callback has run: once it has, the caller tears down what the callback uses. The dispatcher is
+ * held at that point until the close is waiting for it, or has returned.
+ */
+private fun closeOnAnotherThreadWaitsForACheckedRefusal() {
+    val client = Client("https://app.example")
+    val checked = CountDownLatch(1)
+    val closeWaitingOrReturned = CountDownLatch(1)
+    val closeReturned = AtomicBoolean()
+    val heardAfterClose = mutableListOf<Boolean>()
+
+    client.attachSocket { }
+    val cursors = client.connectRoom("cursors", onError = { heardAfterClose.add(closeReturned.get()) }) { }
+    client.whisperRefusalChecked = {
+        checked.countDown()
+        closeWaitingOrReturned.await()
+    }
+    client.whisperLeaveAwaitingRefusal = { closeWaitingOrReturned.countDown() }
+
+    val closer =
+        thread {
+            checked.await()
+            cursors.close()
+            closeReturned.set(true)
+            closeWaitingOrReturned.countDown()
+        }
+
+    client.handleFrame(Json.write(mapOf("error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"), "type" to "error")))
+    closer.join()
+
+    check(
+        heardAfterClose == listOf(false),
+        "a refusal checked before a close on another thread must run before that close returns, got (heard after close) $heardAfterClose",
+    )
+}
+
+/**
+ * Two threads deliver refusals for two rooms of one client, and each callback, once the other has started, closes the
+ * other's room. A close made inside one of the client's refusal callbacks does not wait for the other room's callback,
+ * which waits on its own close: both deliveries return, and both rooms are left.
+ */
+private fun refusalsOnTwoThreadsClosingEachOthersRoomBothFinish() {
+    val client = Client("https://app.example")
+    val bothStarted = CountDownLatch(2)
+    val left = ConcurrentHashMap.newKeySet<Any?>()
+    val rooms = arrayOfNulls<Client.Room>(2)
+
+    client.attachSocket { frame -> if (frame["type"] == "whisper_unsubscribe") left.add(frame["topic"]) }
+
+    for (index in 0..1) {
+        rooms[index] =
+            client.connectRoom(if (index == 0) "a" else "b", onError = {
+                bothStarted.countDown()
+                bothStarted.await()
+                rooms[1 - index]?.close()
+            }) { }
+    }
+
+    val deliveries = listOf("room:a", "room:b").map { topic -> thread { client.handleFrame(notImplemented(topic)) } }
+
+    deliveries.forEach { it.join() }
+
+    check(left == setOf("room:a", "room:b"), "both rooms must be left once both callbacks have closed the other's, got $left")
+}
+
+/**
+ * Room a's refusal callback hands a refusal for room b to a worker thread and waits for it. The worker's delivery must
+ * not wait for a's callback to return.
+ */
+private fun refusalCallbackCanWaitForAWorkerHandlingAnotherRefusal() {
+    val client = Client("https://app.example")
+    val heard = Collections.synchronizedList(mutableListOf<String>())
+    val workerReturned = AtomicBoolean()
+
+    client.attachSocket { }
+    client.connectRoom("a", onError = {
+        heard.add("a")
+        thread {
+            client.handleFrame(notImplemented("room:b"))
+            workerReturned.set(true)
+        }.join()
+    }) { }
+    client.connectRoom("b", onError = { heard.add("b") }) { }
+    client.handleFrame(notImplemented("room:a"))
+
+    check(
+        heard == listOf("a", "b") && workerReturned.get(),
+        "both callbacks must run and the worker's delivery return, got $heard (worker returned ${workerReturned.get()})",
+    )
+}
+
+/**
+ * The first listener's refusal callback attaches a new socket. The second listener survives the reconnect and is
+ * rejoined by the new socket, so the old socket's refusal must not reach it.
+ */
+private fun refusalSkipsAListenerOnceANewSocketIsAttached() {
+    val client = Client("https://app.example")
+    val secondErrors = mutableListOf<String?>()
+
+    client.attachSocket { }
+    client.whisperSubscribe("cursors", onError = { client.attachSocket { } }) { }
+    client.whisperSubscribe("cursors", onError = { secondErrors.add(it.code) }) { }
+    client.handleFrame(notImplemented("cursors"))
+
+    check(secondErrors.isEmpty(), "a listener rejoined by a new socket must not hear the old socket's refusal, got $secondErrors")
+}
+
+private fun notImplemented(topic: String): String =
+    Json.write(mapOf("error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"), "topic" to topic, "type" to "error"))
+
+/**
+ * A refusal the sender hands over during an attach whose rejoin then throws belongs to a socket that never came up:
+ * it is not replayed to a listener added while offline.
+ */
+private fun refusalQueuedDuringAFailedAttachIsNotReplayed() {
+    val client = Client("https://app.example")
+    val lateErrors = mutableListOf<String?>()
+
+    client.whisperSubscribe("cursors", onError = { }) { }
+
+    val failed = runCatching {
+        client.attachSocket { frame ->
+            if (frame["type"] == "whisper_subscribe") {
+                client.handleFrame(
+                    Json.write(
+                        mapOf(
+                            "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                            "topic" to "cursors",
+                            "type" to "error",
+                        ),
+                    ),
+                )
+
+                throw IllegalStateException("socket closed")
+            }
+        }
+    }.isFailure
+
+    client.whisperSubscribe("cursors", onError = { lateErrors.add(it.code) }) { }
+
+    check(failed, "the failed rejoin must surface to the caller")
+    check(lateErrors.isEmpty(), "a failed attach's refusal must not be replayed, got $lateErrors")
+}
+
+/**
+ * A sender that reattaches itself during a rejoin, then fails that rejoin, has installed a replacement: the failed
+ * attach must not take the replacement's sender with it.
+ */
+private fun failedRejoinKeepsAReattachOfTheSameSender() {
+    val client = Client("https://app.example")
+    var reattached = false
+    lateinit var socket: (Map<String, Any?>) -> Unit
+
+    client.whisperSubscribe("cursors") { }
+    socket = { frame ->
+        if (frame["type"] == "whisper_subscribe" && !reattached) {
+            reattached = true
+            client.attachSocket(sender = socket)
+
+            throw IllegalStateException("socket closed")
+        }
+    }
+
+    val failed = runCatching { client.attachSocket(sender = socket) }.isFailure
+
+    check(failed, "the failed rejoin must surface to the caller")
+    check(client.online(), "the replacement attach must stay online")
+    check(client.whisper("cursors", WireValue.Text("hi")), "the replacement must still send")
+}
+
+/**
+ * A sender that closes a later room while an earlier one is rejoined has left that room: the attach must not join it
+ * again on the socket it was just left on, nor keep a join attempt for it.
+ */
+private fun roomClosedDuringAnEarlierRejoinIsNotRejoined() {
+    val client = Client("https://app.example")
+    val frames = mutableListOf<String>()
+
+    client.whisperSubscribe("first") { }
+    val closeSecond = client.whisperSubscribe("second") { }
+
+    client.attachSocket { frame ->
+        if (frame["type"] != "connect") frames.add("${frame["type"]} ${frame["topic"]}")
+        if (frame["type"] == "whisper_subscribe" && frame["topic"] == "first") closeSecond()
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    val attempts = Client::class.java.getDeclaredField("whisperJoinAttempts").apply { isAccessible = true }.get(client) as Map<String, Any>
+
+    check(
+        frames == listOf("whisper_subscribe first", "whisper_unsubscribe second"),
+        "a room closed during an earlier rejoin must not be rejoined, got $frames",
+    )
+    check("second" !in attempts, "a closed room must hold no join attempt, got ${attempts.keys}")
+}
+
+/**
+ * A join that hands over a refusal and then throws, with another listener left on the topic, is retried by an
+ * enclosing sender callback before the held refusal is applied. The retry gets its own verdict: the failed attempt's
+ * reaches neither its listeners nor a later one.
+ */
+private fun failedJoinRefusalReachesNoRetry() {
+    val client = Client("https://app.example")
+    val heard = mutableListOf<String>()
+    var nested = false
+    var failJoin = true
+
+    client.attachSocket { frame ->
+        if (frame["type"] != "whisper_subscribe") return@attachSocket
+
+        if (frame["topic"] == "outer" && !nested) {
+            nested = true
+            runCatching { client.whisperSubscribe("cursors", onError = { }) { } }
+            client.whisperSubscribe("cursors", onError = { heard.add("retry") }) { }
+        } else if (frame["topic"] == "cursors" && failJoin) {
+            failJoin = false
+            client.handleFrame(
+                Json.write(
+                    mapOf(
+                        "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                        "topic" to "cursors",
+                        "type" to "error",
+                    ),
+                ),
+            )
+            client.whisperSubscribe("cursors", onError = { heard.add("other") }) { }
+
+            throw IllegalStateException("socket closed")
+        }
+    }
+    client.whisperSubscribe("outer") { }
+    client.whisperSubscribe("cursors", onError = { heard.add("late") }) { }
+
+    check(heard.isEmpty(), "a failed join's refusal must reach no retry or later listener, got $heard")
+}
+
+/** A refusal held during the old socket's join, applied after the sender re-attached, reaches nobody. */
+private fun refusalHeldAcrossAReattachReachesNobody() {
+    val client = Client("https://app.example")
+    val heard = mutableListOf<String?>()
+
+    client.attachSocket { frame ->
+        if (frame["type"] == "whisper_subscribe") {
+            client.handleFrame(
+                Json.write(
+                    mapOf(
+                        "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                        "topic" to "cursors",
+                        "type" to "error",
+                    ),
+                ),
+            )
+            client.attachSocket { }
+        }
+    }
+    client.whisperSubscribe("cursors", onError = { error -> heard.add(error.code) }) { }
+    client.whisperSubscribe("cursors", onError = { error -> heard.add(error.code) }) { }
+
+    check(heard.isEmpty(), "an old socket's held refusal must reach nobody, got $heard")
+}
+
+/** A cap refusal held during a write reaches the listeners registered when it arrived, not one added after it. */
+private fun capRefusalHeldDuringAWriteSkipsListenersAddedAfterIt() {
+    val client = Client("https://app.example")
+    val cursorErrors = mutableListOf<String?>()
+    val typingErrors = mutableListOf<String?>()
+
+    client.attachSocket { frame ->
+        if (frame["type"] == "whisper_subscribe" && frame["topic"] == "cursors") {
+            client.handleFrame(
+                Json.write(mapOf("error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"), "type" to "error")),
+            )
+            client.whisperSubscribe("typing", onError = { error -> typingErrors.add(error.code) }) { }
+        }
+    }
+    client.whisperSubscribe("cursors", onError = { error -> cursorErrors.add(error.code) }) { }
+
+    check(cursorErrors == listOf("TOO_MANY_WHISPER_TOPICS"), "the listener registered on arrival hears it, got $cursorErrors")
+    check(typingErrors.isEmpty(), "a listener added after the cap refusal arrived must not hear it, got $typingErrors")
+}
+
+/**
+ * A refusal the sender hands over from inside the join write reaches onError once the client's lock is released, so
+ * an onError that waits on another thread using the client does not deadlock. The wait is bounded, so a regression
+ * fails instead of hanging.
+ */
+private fun refusalDeliveredDuringTheJoinWriteRunsOnErrorWithTheLockReleased() {
+    val client = Client("https://app.example")
+    val outcome = mutableListOf<String?>()
+
+    client.attachSocket { frame ->
+        if (frame["type"] == "whisper_subscribe") {
+            client.handleFrame(
+                Json.write(
+                    mapOf(
+                        "code" to "NOT_IMPLEMENTED",
+                        "error" to mapOf("code" to "NOT_IMPLEMENTED", "message" to "unsupported"),
+                        "topic" to frame["topic"],
+                        "type" to "error",
+                    ),
+                ),
+            )
+        }
+    }
+    client.whisperSubscribe("cursors", onError = { error ->
+        val other = Thread { client.online() }
+
+        other.start()
+        other.join(5_000)
+        outcome.add(if (other.isAlive) "blocked" else error.code)
+    }) { }
+
+    check(outcome == listOf("NOT_IMPLEMENTED"), "onError must run with the client's lock released, got $outcome")
+}
+
+/**
+ * Only `NOT_IMPLEMENTED` is a verdict on the topic a frame names. The cap refusal reaches every topic even when the
+ * frame names one, and is not kept; any other id-less code reaches no whisper onError.
+ */
+private fun onlyNotImplementedIsATopicVerdict() {
+    val client = Client("https://app.example")
+    val cursorErrors = mutableListOf<String?>()
+    val typingErrors = mutableListOf<String?>()
+    val lateErrors = mutableListOf<String?>()
+
+    client.whisperSubscribe("cursors", onError = { cursorErrors.add(it.code) }) { }
+    client.whisperSubscribe("typing", onError = { typingErrors.add(it.code) }) { }
+    client.handleFrame(Json.write(mapOf("error" to mapOf("code" to "INTERNAL", "message" to "boom"), "topic" to "cursors", "type" to "error")))
+    client.whisperSubscribe("cursors", onError = { lateErrors.add(it.code) }) { }
+    client.handleFrame(
+        Json.write(
+            mapOf(
+                "error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"),
+                "topic" to "cursors",
+                "type" to "error",
+            ),
+        ),
+    )
+    client.whisperSubscribe("cursors", onError = { lateErrors.add(it.code) }) { }
+
+    check(
+        cursorErrors == listOf("TOO_MANY_WHISPER_TOPICS") &&
+            typingErrors == listOf("TOO_MANY_WHISPER_TOPICS") &&
+            lateErrors == listOf("TOO_MANY_WHISPER_TOPICS"),
+        "only the cap refusal must reach whisper onErrors, got $cursorErrors, $typingErrors and $lateErrors",
+    )
+}
+
+private fun topicCapRefusalReachesEveryTopicUntilItIsLeft() {
+    val client = Client("https://app.example")
+    val cursorErrors = mutableListOf<String?>()
+    val typingErrors = mutableListOf<String?>()
+    val roomErrors = mutableListOf<String?>()
+
+    client.whisperSubscribe("cursors", onError = { cursorErrors.add(it.code) }) { }
+    val leaveTyping = client.whisperSubscribe("typing", onError = { typingErrors.add(it.code) }) { }
+    client.connectRoom("general", onError = { roomErrors.add(it.code) }) { }
+    leaveTyping()
+
+    val cap = mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"), "type" to "error")
+
+    client.handleFrame(Json.write(cap))
+    // An id-less error that is not a whisper verdict reaches no whisper callback.
+    client.handleFrame(Json.write(mapOf("error" to mapOf("code" to "INTERNAL", "message" to "boom"), "type" to "error")))
+
+    check(
+        cursorErrors == listOf("TOO_MANY_WHISPER_TOPICS") && roomErrors == listOf("TOO_MANY_WHISPER_TOPICS"),
+        "the cap refusal must reach every joined topic once, got $cursorErrors and $roomErrors",
+    )
+    check(typingErrors.isEmpty(), "a left topic's onError must be gone")
+}
+
+private fun throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame() {
+    val client = Client("https://app.example")
+    val heard = mutableListOf<Any?>()
+
+    client.whisperSubscribe("cursors", onError = { throw IllegalStateException("application onError failed") }) { }
+    client.whisperSubscribe("typing", onError = { heard.add(it.code) }) { heard.add(it) }
+    client.handleFrame(
+        Json.write(
+            mapOf(
+                "code" to "TOO_MANY_WHISPER_TOPICS",
+                "error" to mapOf("code" to "TOO_MANY_WHISPER_TOPICS", "message" to "cap reached"),
+                "type" to "error",
+            ),
+        ),
+    )
+    client.handleFrame(Json.write(mapOf("data" to "hi", "topic" to "typing", "type" to "whisper")))
+
+    check(
+        heard == listOf("TOO_MANY_WHISPER_TOPICS", WireValue.Text("hi")),
+        "a throwing onError must not stop the cap refusal or the next frame, got $heard",
+    )
+}
+
+// Compile coverage: the listener passed as the second positional argument, as before onError existed.
+private fun twoArgumentWhisperFormsTakeTheListenerPositionally() {
+    val client = Client("https://app.example")
+    val heard = mutableListOf<WireValue>()
+    val listener: (WireValue) -> Unit = { heard.add(it) }
+
+    val leave = client.whisperSubscribe("room:general", listener)
+    val room = client.connectRoom("other", listener)
+
+    client.handleFrame(Json.write(mapOf("data" to "hi", "topic" to "room:general", "type" to "whisper")))
+    client.handleFrame(Json.write(mapOf("data" to "there", "topic" to "room:other", "type" to "whisper")))
+    leave()
+    room.close()
+
+    check(heard == listOf(WireValue.Text("hi"), WireValue.Text("there")), "the positional listener must receive its topic's whispers, got $heard")
 }
 
 private fun whisperTopicsRejoinAfterReconnect() {
@@ -1662,25 +2334,16 @@ private fun rpcUnreadableSuccessBodyRaisesSdkError() {
 private fun count(value: Any?): Int = (value as Number).toInt()
 
 /**
- * With no identity set the token's digest is the identity, so a token change is a
- * change of user for the session as it is for the queue. Only a change FROM a
- * token evicts, as only a change from a set identity does.
+ * Under an identity a token change is a refresh, not a change of user: replacing,
+ * clearing or re-setting the token evicts nothing.
  */
-private fun tokenChangeWithoutAnIdentityEvictsPreviousSession() {
+private fun tokenRefreshUnderAnIdentityEvictsNothing() {
     val case = fixture("ws-frames.json")["identityChange"] as Map<*, *>
     val shape = fixture("ws-frames.json")["shape"] as Map<*, *>
-    val transitions = listOf(
-        listOf("token-a", "token-b", null, true),
-        listOf("token-a", null, null, true),
-        listOf("token-a", "token-a", null, false),
-        listOf(null, "token-a", null, false),
-        listOf("token-a", "token-b", "user-a", false),
-    )
 
-    for ((before, after, identity, evictsRaw) in transitions) {
-        val evicts = evictsRaw as Boolean
-        val label = "$before -> $after (identity $identity)"
-        val client = Client("https://app.example", authToken = before as String?, identity = identity as String?)
+    for (after in listOf("token-b", null, "token-a")) {
+        val label = "token-a -> $after (identity user-a)"
+        val client = Client("https://app.example", authToken = "token-a", identity = "user-a")
         val rows = mutableListOf<List<WireValue>>()
 
         client.attachSocket { }
@@ -1689,15 +2352,15 @@ private fun tokenChangeWithoutAnIdentityEvictsPreviousSession() {
         client.handleFrame(Json.write(case["queryFrame"]))
         deliver(client, shape["pokeSequence"])
 
-        client.authToken = after as String?
+        client.authToken = after
 
         val frames = resent(client)
         val query = frames.first { it["id"] == "sub_1" }["query"] as Map<*, *>
         val shapeFrame = frames.first { it["id"] == "shape_1" }
 
-        check(query.containsKey("sinceSeq") != evicts, "$label: query resume cursor kept = ${!evicts}: $query")
-        check(shapeFrame.containsKey("sinceCheckpoint") != evicts, "$label: shape checkpoint kept = ${!evicts}: $shapeFrame")
-        check(rows.last().isEmpty() == evicts, "$label: shape rows emptied = $evicts")
+        check(query.containsKey("sinceSeq"), "$label: query resume cursor kept: $query")
+        check(shapeFrame.containsKey("sinceCheckpoint"), "$label: shape checkpoint kept: $shapeFrame")
+        check(rows.last().isNotEmpty(), "$label: shape rows kept")
     }
 }
 
@@ -1776,7 +2439,7 @@ private fun authTokenRedactedWhenPrinted() {
     covers("auth_token_redacted_when_printed")
 
     val token = "lunora-secret-7f3a9c" // secret-scanner:allow -- test fixture
-    val client = Client("https://app.example", authToken = token)
+    val client = Client("https://app.example", authToken = token, identity = "user-a")
     val options = SubmitOptions("messages:send")
 
     for (rendered in listOf(client.toString(), "$client", String.format("%s", client), options.toString(), client.offlineQueue.toString())) {
@@ -1804,9 +2467,33 @@ fun main() {
     whisperFramesJoinSendAndDeliver()
     whisperTopicsRejoinAfterReconnect()
     closedRoomRefusesSends()
+    topicRefusalReachesOnlyThatTopicsOnError()
+    topicRefusalReachesALaterListenerUntilTheTopicIsLeft()
+    failedJoinTakesItsListenerWithIt()
+    failedJoinLeavesTheTopicAReplacementRejoined()
+    refusalReadBeforeAReattachReachesNobody()
+    refusalDeliveredDuringTheJoinWriteIsKept()
+    refusalDeliveredDuringTheJoinWriteRunsOnErrorWithTheLockReleased()
+    refusalHeldAcrossAReattachReachesNobody()
+    capRefusalHeldDuringAWriteSkipsListenersAddedAfterIt()
+    onlyNotImplementedIsATopicVerdict()
+    topicCapRefusalReachesEveryTopicUntilItIsLeft()
+    throwingOnErrorDoesNotStopTheCapRefusalOrTheNextFrame()
+    twoArgumentWhisperFormsTakeTheListenerPositionally()
     duplicateTokenExpiryRegistrationsUnregisterSeparately()
     failedWhisperUnsubscribeCanBeRetried()
     supersededAttachStopsWritingJoins()
+    heldRefusalReachesNoMembershipJoinedAfterIt()
+    refusalReachesNoRoomAnEarlierHandlerClosed()
+    refusalHandlerCanCloseItsOwnRoom()
+    closeOnAnotherThreadWaitsForACheckedRefusal()
+    refusalsOnTwoThreadsClosingEachOthersRoomBothFinish()
+    refusalCallbackCanWaitForAWorkerHandlingAnotherRefusal()
+    refusalSkipsAListenerOnceANewSocketIsAttached()
+    refusalQueuedDuringAFailedAttachIsNotReplayed()
+    failedRejoinKeepsAReattachOfTheSameSender()
+    roomClosedDuringAnEarlierRejoinIsNotRejoined()
+    failedJoinRefusalReachesNoRetry()
     rpcRequestBodies()
     rpcResponses()
     non2xxWithoutEnvelopeThrows()
@@ -1832,7 +2519,7 @@ fun main() {
     rpcUnreadableSuccessBodyRaisesSdkError()
     subscriptionStreamEndsOnClose()
     identityChangeEvictsPreviousSession()
-    tokenChangeWithoutAnIdentityEvictsPreviousSession()
+    tokenRefreshUnderAnIdentityEvictsNothing()
     authTokenRedactedWhenPrinted()
 
     // The optimistic-layer and offline-queue cases, in their own file so this one

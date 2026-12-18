@@ -138,6 +138,19 @@ describe("idle shard sockets", () => {
         expect(new Set(liveShards())).toStrictEqual(new Set(["a", "b"]));
     });
 
+    it("still closes an idle shard when the client's connection context is only a default", () => {
+        expect.assertions(1);
+
+        const withDefaultContext = new LunoraClient({ connectionContext: { roomId: "r" }, url: "https://app.example", WebSocket: createMockWebSocket() });
+
+        subscribeOn(withDefaultContext, "a")();
+        vi.advanceTimersByTime(60_000);
+
+        expect(socketsFor("a").map((socket) => socket.readyState)).toStrictEqual([3]);
+
+        withDefaultContext.close();
+    });
+
     it("keeps a shard open while a whisper topic or a connection context still uses it", () => {
         expect.assertions(2);
 

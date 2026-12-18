@@ -252,12 +252,6 @@ interface TokenBudget {
 }
 ```
 
-### `VERSION` (const)
-
-```ts
-const VERSION = "0.0.0";
-```
-
 ### `availableAt` (const)
 
 ```ts

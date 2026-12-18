@@ -4,7 +4,7 @@ The first-party Lunora plugin for Claude Code and Codex. It ships two things:
 
 | Component  | What it is                                                                                                      |
 | ---------- | --------------------------------------------------------------------------------------------------------------- |
-| **Skills** | The 14 first-party skills from `packages/cli/skills/`, symlinked in — `lunora` routes, the rest do the work.    |
+| **Skills** | The 17 first-party skills from `packages/cli/skills/`, symlinked in — `lunora` routes, the rest do the work.    |
 | **Hook**   | A `Stop` gate that re-runs `lunora verify` at turn end and blocks with the compiler's own errors when it fails. |
 
 ## Install

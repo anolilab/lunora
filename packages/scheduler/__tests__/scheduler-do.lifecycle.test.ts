@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SchedulerDO, TERMINAL_RETENTION_MS } from "../src/scheduler-do";
 import type { ScheduledJobView, ScheduleRecord } from "../src/types";
 import { BlockingScheduler, post, scheduleDue } from "./blocking-scheduler";
-import { createFakeState } from "./fake-state";
+import { createFakeSocket, createFakeState, createFakeStateWithSockets } from "./fake-state";
 
-const env = { LUNORA_ORIGIN_URL: "https://app.test" };
+const env = { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" };
 
 /** Pin `Date.now()` only; timers and promises run for real. */
 const pinClock = (at: number): ((to: number) => void) => {
@@ -808,5 +808,122 @@ describe("schedulerDO dispatch dedup key", () => {
 
         expect(refused.status).toBe(400);
         expect(keys).toStrictEqual(["outbox-entry-7", "outbox-entry-7"]);
+    });
+});
+
+describe("schedulerDO sensitive args", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    const secret = { payload: { password: "hunter2" } };
+    const masked = { payload: "[redacted]" };
+
+    /** Records each dispatched record, failing every one when `fail` is set. */
+    class Recording extends SchedulerDO {
+        public dispatched: ScheduleRecord[] = [];
+
+        public fail = false;
+
+        protected override async dispatch(record: ScheduleRecord): Promise<boolean> {
+            this.dispatched.push(record);
+
+            return !this.fail;
+        }
+    }
+
+    const scheduleSecret = async (scheduler: SchedulerDO, id: string, scheduledFor: number): Promise<void> => {
+        await scheduler.fetch(
+            post("/schedule", { args: secret, functionPath: "listeners.welcome", id, retry: { baseMs: 0, maxAttempts: 1 }, scheduledFor, sensitive: true }),
+        );
+    };
+
+    const listed = async (scheduler: SchedulerDO, path: "/dead" | "/list"): Promise<ScheduleRecord[]> => {
+        const response = await scheduler.fetch(new Request(`https://scheduler.internal${path}`));
+
+        const body = await response.json<{ records: ScheduleRecord[] }>();
+
+        return body.records;
+    };
+
+    it("masks a sensitive job's args in /list and keeps another job's", async () => {
+        expect.assertions(3);
+
+        const state = createFakeState();
+        const scheduler = new Recording(state, env);
+
+        await scheduleSecret(scheduler, "secret", Date.now() + 60_000);
+        await scheduler.fetch(post("/schedule", { args: { n: 1 }, functionPath: "jobs.run", id: "plain", scheduledFor: Date.now() + 60_000 }));
+
+        const records = await listed(scheduler, "/list");
+
+        expect(records.find((record) => record.id === "secret")?.args).toStrictEqual(masked);
+        expect(records.find((record) => record.id === "plain")?.args).toStrictEqual({ n: 1 });
+        // Storage keeps what the dispatch needs.
+        expect((state.storageMap.get("id:secret") as ScheduleRecord).args).toStrictEqual(secret);
+    });
+
+    it("masks a pending sensitive job in /get", async () => {
+        expect.assertions(2);
+
+        const scheduler = new Recording(createFakeState(), env);
+
+        await scheduleSecret(scheduler, "secret", Date.now() + 60_000);
+
+        await expect(getJob(scheduler, "secret")).resolves.toMatchObject({ args: masked, sensitive: true, state: "pending" });
+        expect(JSON.stringify(await getJob(scheduler, "secret"))).not.toContain("hunter2");
+    });
+
+    it("masks a sensitive job in the live /ws push", async () => {
+        expect.assertions(1);
+
+        const state = createFakeStateWithSockets();
+        const scheduler = new Recording(state, env);
+
+        state.acceptWebSocket?.(createFakeSocket() as never);
+        await scheduleSecret(scheduler, "secret", Date.now() + 60_000);
+
+        expect(state.sockets[0]?.sent.join("\n")).not.toContain("hunter2");
+    });
+
+    it("dispatches the raw args and masks the finished job in /get and /history", async () => {
+        expect.assertions(3);
+
+        pinClock(1_700_000_000_000);
+
+        const scheduler = new Recording(createFakeState(), env);
+
+        await scheduleSecret(scheduler, "secret", Date.now());
+        await scheduler.alarm();
+
+        expect(scheduler.dispatched.map((record) => record.args)).toStrictEqual([secret]);
+        await expect(getJob(scheduler, "secret")).resolves.toMatchObject({ args: masked, state: "succeeded" });
+        await expect(history(scheduler)).resolves.toMatchObject({ records: [{ args: masked, id: "secret" }] });
+    });
+
+    it("masks a dead-lettered sensitive job in /dead and /get, and again once /dead/retry revives it", async () => {
+        expect.assertions(5);
+
+        const setNow = pinClock(1_700_000_000_000);
+        const scheduler = new Recording(createFakeState(), env);
+
+        scheduler.fail = true;
+        await scheduleSecret(scheduler, "secret", Date.now());
+        await scheduler.alarm();
+        setNow(1_700_000_000_001);
+        await scheduler.alarm();
+
+        await expect(listed(scheduler, "/dead")).resolves.toMatchObject([{ args: masked, id: "secret" }]);
+        await expect(getJob(scheduler, "secret")).resolves.toMatchObject({ args: masked, state: "failed" });
+
+        // Past the outcome's retention, `/get` answers from the dead row itself.
+        setNow(1_700_000_000_002 + TERMINAL_RETENTION_MS);
+
+        await expect(getJob(scheduler, "secret")).resolves.toMatchObject({ args: masked, state: "failed" });
+
+        await scheduler.fetch(post("/dead/retry", { id: "secret" }));
+
+        await expect(listed(scheduler, "/list")).resolves.toMatchObject([{ args: masked, id: "secret" }]);
+        expect(scheduler.dispatched.map((record) => record.args)).toStrictEqual([secret, secret]);
     });
 });

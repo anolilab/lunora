@@ -12,6 +12,7 @@
  */
 import type { WranglerConfig } from "./cloudflare/wrangler-config";
 import { readProjectWrangler } from "./cloudflare/wrangler-path";
+import { activeWranglerEnvironment } from "./local-worker-env";
 import { discoverQueueInfo } from "./queue-info";
 
 /** How many queue names a hint lists before it summarizes the rest. */
@@ -84,8 +85,7 @@ const devTriggerHints = (options: DevTriggerHintOptions): DevTriggerHint[] => {
         return [];
     }
 
-    const fromProcess = process.env["CLOUDFLARE_ENV"];
-    const environment = options.environment ?? (fromProcess === "" ? undefined : fromProcess);
+    const environment = options.environment ?? activeWranglerEnvironment();
     const scope = environment === undefined ? undefined : (parsed.env?.[environment] ?? undefined);
     // As wrangler resolves them: `triggers` is inherited unless the environment sets
     // its own, `queues` is a binding, which an environment declares for itself.

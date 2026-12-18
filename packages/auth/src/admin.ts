@@ -338,7 +338,7 @@ interface AuthAdmin {
     createUser: (input: { data?: Record<string, unknown>; email: string; name: string; password?: string; role?: string | string[] }) => Promise<AuthAdminUser>;
 
     /**
-     * Revoke (delete) one API key by id. Needs the `apiKey()` plugin from `@lunora/auth/plugins`;
+     * Revoke (delete) one API key by id. Needs the `apiKey()` plugin from `@lunora/auth/plugins/api-key`;
      * refuses with `API_KEY_STORAGE_UNSUPPORTED` for a key whose configuration uses
      * `storage: "secondary-storage"`, or when the plugin's storage is unknown.
      */

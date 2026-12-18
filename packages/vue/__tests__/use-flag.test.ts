@@ -1,13 +1,25 @@
 import type { LunoraClient } from "@lunora/client";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp, effectScope, nextTick, ref } from "vue";
 
 import { LUNORA_INJECTION_KEY } from "../src/lunora-provider";
+import type { FlagSchema } from "../src/use-flag";
 import { useFlag, useFlags } from "../src/use-flag";
 import { createFakeClient } from "./fake-client";
 
 /** The reserved reactive channel every flag read subscribes to. */
 const FLAGS_REF = "__lunora_flags__:eval";
+
+/** Accepts `{ columns: number }` and derives `wide`, so a passing value is visibly the schema's output. */
+const layoutSchema: FlagSchema<{ columns: number; wide: boolean }> = {
+    "~standard": {
+        validate: (value) => {
+            const { columns } = value as { columns?: unknown };
+
+            return typeof columns === "number" ? { value: { columns, wide: columns > 2 } } : { issues: [{ message: "columns must be a number" }] };
+        },
+    },
+};
 
 // `useFlag`/`useFlags` gate their subscription on a browser `window` (SSR guard);
 // the vitest env is `node` (no `window`), so define one for the client-path tests.
@@ -119,6 +131,26 @@ describe(useFlag, () => {
         expect(flag.value).toBe("control");
 
         scope.stop();
+    });
+
+    it("resolves the schema's output, and the default for a value that fails it", () => {
+        expect.hasAssertions();
+
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        const fake = createFakeClient();
+        const scope = effectScope();
+        const flag = scope.run(() => fake.provide(() => useFlag("layout", { columns: 1, wide: false }, { schema: layoutSchema })))!;
+
+        fake.subscribeCalls[0]?.callback({ columns: 3 });
+
+        expect(flag.value).toStrictEqual({ columns: 3, wide: true });
+
+        fake.subscribeCalls[0]?.callback({ columns: "three" });
+
+        expect(flag.value).toStrictEqual({ columns: 1, wide: false });
+
+        scope.stop();
+        log.mockRestore();
     });
 
     it("tears down the subscription when the effect scope stops", () => {

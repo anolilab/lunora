@@ -16,7 +16,7 @@ describe("string refinements", () => {
         it("emits minLength", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.string().min(1))).toStrictEqual({ minLength: 1, type: "string" });
+            expect(toJsonSchema(v.string().min(1), "output")).toStrictEqual({ minLength: 1, type: "string" });
         });
     });
 
@@ -33,7 +33,7 @@ describe("string refinements", () => {
         it("emits maxLength", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.string().max(3))).toStrictEqual({ maxLength: 3, type: "string" });
+            expect(toJsonSchema(v.string().max(3), "output")).toStrictEqual({ maxLength: 3, type: "string" });
         });
     });
 
@@ -51,7 +51,7 @@ describe("string refinements", () => {
         it("emits both minLength and maxLength", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.string().length(4))).toStrictEqual({ maxLength: 4, minLength: 4, type: "string" });
+            expect(toJsonSchema(v.string().length(4), "output")).toStrictEqual({ maxLength: 4, minLength: 4, type: "string" });
         });
     });
 
@@ -68,7 +68,7 @@ describe("string refinements", () => {
         it("emits pattern from the regex source", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.string().pattern(/^[a-z]+$/u))).toStrictEqual({ pattern: "^[a-z]+$", type: "string" });
+            expect(toJsonSchema(v.string().pattern(/^[a-z]+$/u), "output")).toStrictEqual({ pattern: "^[a-z]+$", type: "string" });
         });
 
         it("accepts a matching string consistently across repeated calls with a global-flagged regex", () => {
@@ -100,7 +100,7 @@ describe("string refinements", () => {
         it("emits format: email", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.string().email())).toStrictEqual({ format: "email", type: "string" });
+            expect(toJsonSchema(v.string().email(), "output")).toStrictEqual({ format: "email", type: "string" });
         });
     });
 
@@ -117,7 +117,7 @@ describe("string refinements", () => {
         it("emits format: uri", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.string().url())).toStrictEqual({ format: "uri", type: "string" });
+            expect(toJsonSchema(v.string().url(), "output")).toStrictEqual({ format: "uri", type: "string" });
         });
 
         it("accepts http(s) URLs", () => {
@@ -154,7 +154,7 @@ describe("string refinements", () => {
             expect(() => validator.parse("")).toThrow(ValidationError);
             expect(() => validator.parse("x")).toThrow(ValidationError);
             expect(validator.parse("a@b.com")).toBe("a@b.com");
-            expect(toJsonSchema(validator)).toStrictEqual({ format: "email", minLength: 1, type: "string" });
+            expect(toJsonSchema(validator, "output")).toStrictEqual({ format: "email", minLength: 1, type: "string" });
         });
 
         it(".check() still composes after a refinement shortcut", () => {
@@ -186,7 +186,7 @@ describe("number refinements", () => {
         it("emits minimum", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.number().min(0))).toStrictEqual({ minimum: 0, type: "number" });
+            expect(toJsonSchema(v.number().min(0), "output")).toStrictEqual({ minimum: 0, type: "number" });
         });
     });
 
@@ -203,7 +203,7 @@ describe("number refinements", () => {
         it("emits maximum", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.number().max(10))).toStrictEqual({ maximum: 10, type: "number" });
+            expect(toJsonSchema(v.number().max(10), "output")).toStrictEqual({ maximum: 10, type: "number" });
         });
     });
 
@@ -220,7 +220,7 @@ describe("number refinements", () => {
         it("emits type: integer", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.number().int())).toStrictEqual({ type: "integer" });
+            expect(toJsonSchema(v.number().int(), "output")).toStrictEqual({ type: "integer" });
         });
     });
 
@@ -238,7 +238,7 @@ describe("number refinements", () => {
         it("emits exclusiveMinimum: 0", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.number().positive())).toStrictEqual({ exclusiveMinimum: 0, type: "number" });
+            expect(toJsonSchema(v.number().positive(), "output")).toStrictEqual({ exclusiveMinimum: 0, type: "number" });
         });
     });
 
@@ -251,7 +251,7 @@ describe("number refinements", () => {
             expect(() => validator.parse(-1)).toThrow(ValidationError);
             expect(() => validator.parse(1.5)).toThrow(ValidationError);
             expect(validator.parse(0)).toBe(0);
-            expect(toJsonSchema(validator)).toStrictEqual({ minimum: 0, type: "integer" });
+            expect(toJsonSchema(validator, "output")).toStrictEqual({ minimum: 0, type: "integer" });
         });
     });
 });
@@ -270,7 +270,7 @@ describe("array refinements", () => {
         it("emits minItems", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.array(v.string()).min(1))).toStrictEqual({ items: { type: "string" }, minItems: 1, type: "array" });
+            expect(toJsonSchema(v.array(v.string()).min(1), "output")).toStrictEqual({ items: { type: "string" }, minItems: 1, type: "array" });
         });
     });
 
@@ -287,7 +287,7 @@ describe("array refinements", () => {
         it("emits maxItems", () => {
             expect.assertions(1);
 
-            expect(toJsonSchema(v.array(v.string()).max(2))).toStrictEqual({ items: { type: "string" }, maxItems: 2, type: "array" });
+            expect(toJsonSchema(v.array(v.string()).max(2), "output")).toStrictEqual({ items: { type: "string" }, maxItems: 2, type: "array" });
         });
     });
 
@@ -300,7 +300,7 @@ describe("array refinements", () => {
             expect(() => validator.parse([])).toThrow(ValidationError);
             expect(() => validator.parse(["a", "b", "c", "d"])).toThrow(ValidationError);
             expect(validator.parse(["a", "b"])).toStrictEqual(["a", "b"]);
-            expect(toJsonSchema(validator)).toStrictEqual({ items: { type: "string" }, maxItems: 3, minItems: 1, type: "array" });
+            expect(toJsonSchema(validator, "output")).toStrictEqual({ items: { type: "string" }, maxItems: 3, minItems: 1, type: "array" });
         });
     });
 });

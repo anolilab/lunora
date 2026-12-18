@@ -1,3 +1,19 @@
+## @lunora/platform-node [1.0.0-alpha.238](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.237...@lunora/platform-node@1.0.0-alpha.238) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
+## @lunora/platform-node [1.0.0-alpha.237](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.236...@lunora/platform-node@1.0.0-alpha.237) (2026-12-09)
+
+- feat(docs): markdown docs pages, a public roadmap, and 404s for unknown pages (#1870)
+
+## @lunora/platform-node [1.0.0-alpha.236](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.235...@lunora/platform-node@1.0.0-alpha.236) (2026-12-06)
+
+- feat(workflow): reject bad workflow params before the run starts (#1854)
+
+## @lunora/platform-node [1.0.0-alpha.235](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.234...@lunora/platform-node@1.0.0-alpha.235) (2026-12-04)
+
+- feat(payment)!: gate the dev provider on the shared dev rule (#1841)
+
 ## @lunora/platform-node [1.0.0-alpha.234](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.233...@lunora/platform-node@1.0.0-alpha.234) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

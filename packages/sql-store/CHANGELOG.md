@@ -1,3 +1,31 @@
+## @lunora/sql-store [1.0.0-alpha.259](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.258...@lunora/sql-store@1.0.0-alpha.259) (2026-12-18)
+
+- fix(auth): stop in-flight provisioning, audit and sweep promises hanging a cancelled request's isolate (#1958)
+
+## @lunora/sql-store [1.0.0-alpha.258](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.257...@lunora/sql-store@1.0.0-alpha.258) (2026-12-18)
+
+- fix(shard-engine)!: replay soft-delete stamps as the mirror stored them (#1941)
+
+## @lunora/sql-store [1.0.0-alpha.257](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.256...@lunora/sql-store@1.0.0-alpha.257) (2026-12-18)
+
+- fix(shard-engine): replay remote-write updates as the rows the mirror stored (#1939)
+
+## @lunora/sql-store [1.0.0-alpha.256](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.255...@lunora/sql-store@1.0.0-alpha.256) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+
+## @lunora/sql-store [1.0.0-alpha.255](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.254...@lunora/sql-store@1.0.0-alpha.255) (2026-12-06)
+
+- fix(server): judge write policies on the row the store writes (#1865)
+
+## @lunora/sql-store [1.0.0-alpha.254](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.253...@lunora/sql-store@1.0.0-alpha.254) (2026-12-06)
+
+- fix(values)!: type a write by what a v.from schema accepts (#1862)
+
+## @lunora/sql-store [1.0.0-alpha.253](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.252...@lunora/sql-store@1.0.0-alpha.253) (2026-12-04)
+
+- fix(auth): let .auth() serve an app whose schema declares the auth tables (#1820)
+
 ## @lunora/sql-store [1.0.0-alpha.252](https://github.com/anolilab/lunora/compare/@lunora/sql-store@1.0.0-alpha.251...@lunora/sql-store@1.0.0-alpha.252) (2026-12-01)
 
 - perf(server): batch checked bulk deletes and patches under RLS (#1809)

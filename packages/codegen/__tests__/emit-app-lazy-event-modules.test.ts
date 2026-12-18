@@ -32,7 +32,7 @@ const scratch = mkdtempSync(join(tmpdir(), "lunora-emit-app-lazy-events-"));
 const STUBS: Record<string, string> = {
     "../agents.js": `globalThis.eventTrace.agentsEvaluated = true; export const support = { name: "support" };`,
     "./crons.js": "export const LUNORA_CRONS = [];",
-    "./functions.js": "export const LUNORA_FUNCTIONS = {};",
+    "./functions.js": "export const LUNORA_FUNCTIONS = {}; export const loadFunction = async () => undefined;",
     "./queues.js": `globalThis.eventTrace.queuesEvaluated = true; export const LUNORA_QUEUE_REGISTRY = { jobs: { exportName: "jobs" } };`,
     "./shard.js": "export const createShardDO = () => class ShardDO {};",
     "@lunora/agent/inbound": `

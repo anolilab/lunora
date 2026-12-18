@@ -19,6 +19,9 @@ const MAX_KEY_LENGTH = 512;
 /** Workers KV's documented per-page list ceiling. */
 const MAX_LIST_LIMIT = 1000;
 
+/** Workers KV's documented ceiling on the keys one bulk `get` may name. */
+const MAX_GET_MANY_KEYS = 100;
+
 /**
  * Workers KV's documented ceiling on a key's attached metadata: 1,024 bytes of
  * serialized JSON. Checked before the round-trip so an oversized metadata object
@@ -232,6 +235,33 @@ export const createKv = (options: LunoraKvOptions): Kv => {
         return value ?? null;
     };
 
+    const getMany = async <T = unknown>(keys: ReadonlyArray<string>, getOptions: { cacheTtl?: number } = {}): Promise<Map<string, T | null>> => {
+        // A repeated key names one entry, so it counts once against KV's ceiling and is read once.
+        const unique = [...new Set(keys)];
+
+        if (unique.length > MAX_GET_MANY_KEYS) {
+            throw new TypeError(
+                `@lunora/bindings/kv: \`getMany\` reads at most ${MAX_GET_MANY_KEYS.toString()} keys per call, got ${unique.length.toString()}`,
+            );
+        }
+
+        // Resolve before the empty check so an invalid key is rejected the same way `get` rejects it.
+        const scoped = unique.map((key) => [key, resolve(key)] as const);
+
+        if (scoped.length === 0) {
+            return new Map();
+        }
+
+        const found = await namespace.get(
+            scoped.map(([, stored]) => stored),
+            { cacheTtl: getOptions.cacheTtl, type: "json" },
+        );
+
+        // Keyed by what the caller passed, not the prefixed name KV stores, so a scoped instance round-trips like `get`.
+        // eslint-disable-next-line unicorn/no-null -- mirrors the Cloudflare KV API contract: an absent key reads as `null`
+        return new Map(scoped.map(([key, stored]) => [key, (found.get(stored) as T | null | undefined) ?? null]));
+    };
+
     const getWithMetadata = async <T = unknown, M = unknown>(key: string, getOptions: { cacheTtl?: number } = {}): Promise<KvValueWithMetadata<T, M>> => {
         const result = await namespace.getWithMetadata(resolve(key), { cacheTtl: getOptions.cacheTtl, type: "json" });
 
@@ -295,6 +325,7 @@ export const createKv = (options: LunoraKvOptions): Kv => {
     return {
         delete: deleteKey,
         get,
+        getMany,
         getRaw,
         getWithMetadata,
         list,

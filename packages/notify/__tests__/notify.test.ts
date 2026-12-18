@@ -14,7 +14,8 @@ const baseDefinition = (store: SubscriptionStore, chat = false): NotifyDefinitio
         isLunoraNotify: true,
         store: () => store,
         webPush: { vapidPrivateKey: "d", vapidPublicKey: "p", vapidSubject: "mailto:a@b.c" },
-        ...(chat ? { chat: () => mockChatProvider() } : {}),
+        // The engine is injected, so this only has to be a valid chat config.
+        ...(chat ? { chat: { slack: {} } } : {}),
     };
 };
 
@@ -954,7 +955,7 @@ describe("createNotify per-isolate memoization", () => {
     it("reuses one in-memory fallback store so a registration survives across calls", async () => {
         expect.hasAssertions();
 
-        const env = {};
+        const env = { WORKER_ENV: "development" };
         const definition: NotifyDefinition = { isLunoraNotify: true, webPush: { vapidPrivateKey: "d", vapidPublicKey: "p", vapidSubject: "s" } };
 
         const first = createNotify(definition, env, { engine: mockEngine({ push: mockPushProvider().provider }), silent: true });
@@ -973,7 +974,7 @@ describe("createNotify per-isolate memoization", () => {
         expect.hasAssertions();
 
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-        const env = {};
+        const env = { WORKER_ENV: "development" };
         const push = mockPushProvider();
         const definition: NotifyDefinition = { isLunoraNotify: true, webPush: { vapidPrivateKey: "d", vapidPublicKey: "p", vapidSubject: "s" } };
 
@@ -984,6 +985,23 @@ describe("createNotify per-isolate memoization", () => {
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("non-durable in-memory subscription store"));
 
         warn.mockRestore();
+    });
+
+    it("builds without a store outside development, and refuses the first store-backed call", async () => {
+        expect.hasAssertions();
+
+        const push = mockPushProvider();
+        const definition: NotifyDefinition = { isLunoraNotify: true, webPush: { vapidPrivateKey: "d", vapidPublicKey: "p", vapidSubject: "s" } };
+        const build = (env: Record<string, unknown>) => createNotify(definition, env, { engine: mockEngine({ push: push.provider }), silent: true });
+
+        // A handler that never pushes still gets its ctx.
+        expect(() => build({})).not.toThrow();
+
+        await expect(build({}).push.list()).rejects.toThrow(/no `store` configured.*d1SubscriptionStore/u);
+        await expect(build({ WORKER_ENV: "production" }).push.register({ subscription: okSub, userId: "u1" })).rejects.toThrow(/no `store` configured/u);
+        // A leftover dev flag does not outvote a production one.
+        await expect(build({ NODE_ENV: "development", WORKER_ENV: "production" }).push.list()).rejects.toThrow(/no `store` configured/u);
+        await expect(build({ WORKER_ENV: "development" }).push.list()).resolves.toStrictEqual([]);
     });
 });
 
@@ -1102,7 +1120,7 @@ describe("delivery observability (ctx.log + ctx.metrics)", () => {
 
         const returned = await notify.send({ chat: { text: "hi" } });
 
-        expect(returned).toBe(receipts);
+        expect(returned).toStrictEqual(receipts);
         expect(metrics.count).toHaveBeenCalledWith("notify.send", 1, { channel: "chat", provider: "slack", status: "accepted" });
         expect(metrics.count).toHaveBeenCalledWith("notify.send", 1, { channel: "unknown", provider: "unknown", status: "failed" });
         expect(log.warn).toHaveBeenCalledWith(
@@ -1757,6 +1775,17 @@ describe("ctx.push topics and conditions", () => {
         const sent = JSON.parse(typeof requestBody === "string" ? requestBody : "{}") as { message: Record<string, unknown> };
 
         expect(sent.message).toMatchObject({ notification: { body: "Breaking", title: "News" }, topic: "news" });
+    });
+
+    it("sends to a topic with no store configured in production, since a topic send needs none", async () => {
+        expect.hasAssertions();
+
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ name: "projects/demo-project/messages/9" }, { status: 200 }));
+
+        const definition: NotifyDefinition = { isLunoraNotify: true, fcm: { accessToken: "access-token", projectId: "demo-project" } };
+        const { push } = createNotify(definition, { WORKER_ENV: "production" }, { engine: mockEngine({ push: mockPushProvider().provider }), silent: true });
+
+        await expect(push.sendToTopic("news", { body: "x" })).resolves.toMatchObject({ successful: true });
     });
 
     it("sends to a condition", async () => {

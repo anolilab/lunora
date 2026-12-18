@@ -114,7 +114,8 @@ const foldContainerInstances = (entries: ReadonlyArray<LogEntry>): ContainerInst
             instance: entry.instance,
             level: entry.level,
             name,
-            state: EVENT_STATE[event] ?? "unknown",
+            // A `stop` the Container DO classified as a crash reads as an error, not as the calm routine stop.
+            state: event === "stop" && entry.level === "error" ? "error" : (EVENT_STATE[event] ?? "unknown"),
             timestamp: entry.timestamp,
         });
     }

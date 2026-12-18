@@ -231,7 +231,8 @@ type PlatformFeatureKey = keyof PlatformCapabilities["features"];
  * Queue binding itself (`createMailer({ queue })`, and `mailer.queue()`
  * throws without one), so a target without queues cannot serve its surface.
  * `@lunora/notify` holds nothing: Web Push and FCM delivery are `fetch` under
- * VAPID/FCM credentials, the subscription store is a caller-supplied
+ * VAPID/FCM credentials, chat and webhook sends are `fetch` behind a guard that
+ * resolves the host over DNS-over-HTTPS, the subscription store is a caller-supplied
  * `(env) => SubscriptionStore` that falls back to an in-memory one (and the
  * shipped D1 store is structurally typed, never a `D1Database` import), and
  * the fan-out seam takes the producer as an argument (`QueueProducerLike`) so
@@ -353,6 +354,8 @@ interface PlatformSignals {
     deliveryAuthorization?: boolean;
     /** A `.stream(handler, { durable: … })` registration. */
     durableStreams?: boolean;
+    /** A `lunora/events.ts` declaration: `ctx.events` and its `defineListener` listeners. */
+    events?: boolean;
     /** A `.global()` table. */
     globalTables?: boolean;
     /** A `ctx.live` read in a handler. Judged against {@link PlatformGateResult.liveStreamsWithheld}, not a feature key of its own. */
@@ -399,6 +402,7 @@ const PLATFORM_SIGNAL_KEYS = [
     "crossShardFanout",
     "deliveryAuthorization",
     "durableStreams",
+    "events",
     "globalTables",
     "liveStreams",
     "queues",
@@ -426,6 +430,7 @@ const PLATFORM_SIGNAL_LABELS: Readonly<Record<keyof PlatformSignals, string>> = 
     cronWorkflowTriggers: "declared cron jobs that start a workflow (`cronJobs()` with a workflow target)",
     crossShardFanout: "cross-shard fan-out queries (a `.shardBy(...)` schema)",
     durableStreams: "durable streams (`.stream(handler, { durable: true })`)",
+    events: "application events (`lunora/events.ts` / `defineListener`)",
     globalTables: "global tables (`.global()`)",
     liveContext: "the live publisher (`ctx.live`)",
     cloudflareModuleImports: "imports of the Workers runtime's `cloudflare:*` built-in modules",
@@ -453,6 +458,7 @@ interface PlatformDiagnostic {
     message: string;
     /** The lint id: one of the `platform_*` names in the union below. */
     name:
+        | "browser_not_configured"
         | "platform_live_stream_delivery_authorization"
         // eslint-disable-next-line no-secrets/no-secrets -- a diagnostic id, not a credential
         | "platform_socket_delivery_authorization"
@@ -569,6 +575,23 @@ const liveStreamsDeliveryAuthorizationDiagnostic = (target: string): PlatformDia
         message: `This app declares defineLiveStream topics and enables delivery authorization. With delivery authorization on, the shard answers every /_lunora/live/* request with 501, so the live streams cannot be served.`,
         name: "platform_live_stream_delivery_authorization",
         remediation: `Remove the defineLiveStream declarations, or remove the .deliveryAuthorization(...) call. Live streams and delivery authorization cannot be combined.`,
+        target,
+    };
+};
+
+/**
+ * The app uses `@lunora/browser` but never calls `.browser(...)` on the app builder. Unlike the
+ * binding-backed capabilities `ctx.browser` is not auto-constructed (the Worker stays free of the
+ * optional `@cloudflare/playwright` peer), so every method throws on first use.
+ */
+const browserNotConfiguredDiagnostic = (target: string): PlatformDiagnostic => {
+    return {
+        feature: "browser",
+        level: "warn",
+        message: "This app uses @lunora/browser (ctx.browser) but configures no `browser` helper, so every ctx.browser method throws at runtime.",
+        name: "browser_not_configured",
+        remediation:
+            "Add `.browser((env) => createBrowser({ binding: env.BROWSER, playwright: () => import('@cloudflare/playwright') }))` to the defineApp() chain (or the lunora.config `app` hook).",
         target,
     };
 };
@@ -852,6 +875,7 @@ const studioPlatformFor = (target: string): StudioFeaturesResult["platform"] => 
 
 export type { PlatformDiagnostic, PlatformGateResult, PlatformSignals };
 export {
+    browserNotConfiguredDiagnostic,
     CAPABILITY_TO_FEATURE,
     DEFAULT_TARGET,
     gateAdminTokenRevocation,

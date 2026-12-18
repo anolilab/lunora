@@ -41,7 +41,7 @@ interface FakeClient {
     /** Push a chunk to every open stream on `functionPath`. */
     pushStream: (functionPath: string, value: unknown) => void;
     /** Set the auth token (and optionally the subject) — fires `onAuthTokenChange`. */
-    setAuthToken: (token: string | null, subject?: string | null) => void;
+    setAuthToken: (token: string | null, subject: string | null) => void;
     /** Every `stream` call made against the fake, in order. */
     streamCalls: StreamCall[];
     /** Every `subscribe` call made against the fake, in order. */

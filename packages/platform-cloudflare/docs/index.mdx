@@ -15,8 +15,9 @@ reading it as the reference for a second host.
 
 The two composition roots below (`createShardPlatform` / `createWorkerPlatform`)
 are the one-call form. `ShardDO` and `SessionDO` do not use them yet: `ShardDO`
-calls `createShardHost` and `createSocketHost` itself (`packages/do/src/shard-do.ts:3603`),
-and `SessionDO` calls `createShardKvStore` itself (`packages/do/src/session-do.ts:208`).
+calls `createShardHost`, `createSocketHost` and `createSecretValueHost` itself
+(`packages/do/src/shard-do.ts`), and `SessionDO` calls `createShardKvStore` itself
+(`packages/do/src/session-do.ts`).
 Today the roots serve new Durable Objects and this package's tests.
 
 ```ts

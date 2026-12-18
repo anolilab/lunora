@@ -299,6 +299,35 @@ handshakes are unaffected. A genuinely cross-origin, cookie-authenticated
 client must add its origin to `csrf.trustedOrigins`, the same allowlist the
 HTTP guard reads.
 
+### Refused requests
+
+A `403` from one of the access gates logs one `console.warn` line, `[lunora:refused]`, so the
+cause is visible without reproducing it:
+
+```json
+{ "code": "WS_NO_IDENTITY", "hasIdentity": false, "shardKey": "tenant-a", "transport": "ws" }
+```
+
+| `code`               | `transport`  | Cause                                                                                              |
+| -------------------- | ------------ | -------------------------------------------------------------------------------------------------- |
+| `WS_ORIGIN_REFUSED`  | `ws`         | `Origin` missing or not in `LUNORA_ALLOWED_ORIGINS`.                                               |
+| `WS_TOKEN_IN_URL`    | `ws`         | A raw `LUNORA_WS_BEARER` or `LUNORA_ADMIN_TOKEN` was sent in `?token=`.                            |
+| `WS_BEARER_REFUSED`  | `ws`         | A route socket did not authenticate on the upgrade.                                                |
+| `WS_UPGRADE_REFUSED` | `ws`         | The shard refused the upgrade without naming a reason (a custom or older shard).                   |
+| `WS_NO_IDENTITY`     | `ws`         | `authorizeShard` refused and no identity was resolved (anonymous caller).                          |
+| `FORBIDDEN_SHARD`    | `ws`, `rpc`  | `authorizeShard` refused a resolved identity (wrong tenant / shard), or a shard is default-denied. |
+| `FORBIDDEN_FANOUT`   | `rpc`        | A fan-out was refused; the line carries `table` instead of `shardKey`.                             |
+| `FORBIDDEN_ORIGIN`   | `ws`, `csrf` | The CSRF guard rejected a cross-origin cookie request or upgrade.                                  |
+| `ADMIN_FORBIDDEN`, … | `http`       | Any other `403` the worker raises (admin bearer, scheduler signature); `method` and `path` only.   |
+
+`transport: "rpc"` covers every dispatch that goes through the shard gate: RPC, batch, REST and
+`serverQuery`. A refusal that carries a shard key or table is logged once where it is raised and
+is not repeated by the catch-all `http` line.
+
+The line carries only the code, transport, whichever of shard key, table, method and path apply
+(each truncated to 128 characters) and, where an identity was resolved, whether one was. It never
+includes tokens, cookies, the query string, claims or user ids.
+
 ### Body cap
 
 Request bodies on the planes the framework itself dispatches — the reserved
@@ -395,6 +424,7 @@ lints run on every `lunora dev` save and on deploy.
 | `hardcoded_secret`                       | error | Rotate the leaked value and move it to a `wrangler secret` / binding, never source.                                      |
 | `sql_injection_risk`                     | error | Keep `ctx.sql` text constant and pass request input in the `params` array, never by concatenation.                       |
 | `rls_uncovered_table`                    | warn  | Add `.use(rls(...))` to the public procedure, matching the policy used elsewhere.                                        |
+| `rls_not_required`                       | warn  | Chain `.rls("required")`, then give each listed table a policy in every procedure (internal too) or mark it `.public()`. |
 | `mask_uncovered_pii_column`              | warn  | Add `.use(mask(...))` so the public read redacts the same columns as elsewhere.                                          |
 | `auth_api_call_without_headers`          | warn  | Pass `headers` to `ctx.authApi.<method>(...)` so better-auth authorizes the session.                                     |
 | `public_mutation_without_ratelimit`      | warn  | Wrap the public write with `protectPublic({ rateLimit })` or attach `rateLimit(...)`.                                    |

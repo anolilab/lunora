@@ -32,7 +32,7 @@
  * A remote endpoint is reachable by anyone who knows its URL, and the tools
  * carry the deployment's admin bearer — so for a public deployment use
  * `createAuthedMcpFetchHandler` instead, which mounts the same server behind
- * better-auth's MCP OAuth gate (`requireMcpAuth` from `@lunora/auth/plugins`)
+ * better-auth's MCP OAuth gate (`requireMcpAuth` from `@lunora/auth/plugins/mcp`)
  * and can scope tool exposure to the access token's own scopes.
  */
 export type { CallAgentToolOptions, McpAgentExposure } from "./agent-tools";

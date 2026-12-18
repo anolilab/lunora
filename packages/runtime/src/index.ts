@@ -1,4 +1,4 @@
-export { declareAppJurisdiction } from "../../../shared/app-jurisdiction";
+export { declareAppJurisdiction, getAppJurisdiction } from "../../../shared/app-jurisdiction";
 export type { BackupManifestEntry } from "./backup-layout";
 export {
     BACKUP_KEY_PREFIX,
@@ -73,7 +73,16 @@ export type {
     VectorQueryMatch,
     WorkerOptions,
 } from "./create-worker";
-export type { AdminTokenSummary, AiRunBinding, CreatedAdminToken, KvKeyEntry, KvKeyListResult, KvNamespaceSummary, KvValueResult } from "./create-worker";
+export type {
+    AdminTokenIdentity,
+    AdminTokenSummary,
+    AiRunBinding,
+    CreatedAdminToken,
+    KvKeyEntry,
+    KvKeyListResult,
+    KvNamespaceSummary,
+    KvValueResult,
+} from "./create-worker";
 export {
     composeIdentityResolvers,
     composeWorker,

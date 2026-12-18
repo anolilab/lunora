@@ -58,10 +58,18 @@ export interface RegisteredLunoraFunction {
 }
 
 /**
+ * Drops the entry of a function whose export is missing. A dev server can
+ * evaluate this file against a module saved after codegen last ran, and one
+ * removed export must not fail every request until codegen catches up.
+ */
+const presentFunctions = (table: Record<string, RegisteredLunoraFunction>): Record<string, RegisteredLunoraFunction> =>
+    Object.fromEntries(Object.entries(table).filter(([, registered]) => registered !== undefined));
+
+/**
  * Static dispatch table. The key matches the `__lunoraRef` the client
  * emits (`api[namespace][fn].__lunoraRef === "namespace:fn"`).
  */
-export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
+export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = presentFunctions({
     "channels:create": lunora_channels_0.create as unknown as RegisteredLunoraFunction,
     "channels:join": lunora_channels_0.join as unknown as RegisteredLunoraFunction,
     "channels:leave": lunora_channels_0.leave as unknown as RegisteredLunoraFunction,
@@ -80,62 +88,62 @@ export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
     "profiles:list": lunora_profiles_3.list as unknown as RegisteredLunoraFunction,
     "profiles:requestAvatarUpload": lunora_profiles_3.requestAvatarUpload as unknown as RegisteredLunoraFunction,
     "profiles:save": lunora_profiles_3.save as unknown as RegisteredLunoraFunction,
-};
+});
 
 /**
  * AOT-compiled argument validators (Worker-safe, no `eval`). Each is installed
  * onto its function's live `.args` object and consulted by the interpreted
  * parser as a zero-allocation fast path; anything it can't model is deferred.
  */
-installCompiledValidatorMap(lunora_channels_0.create.args, (source) => {
+if (lunora_channels_0.create !== undefined) installCompiledValidatorMap(lunora_channels_0.create.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["name"] !== "string") return DEFER;
 if (source["name"].length > 64) return DEFER;
 return { "name": source["name"] };
 });
-installCompiledValidatorMap(lunora_channels_0.join.args, (source) => {
+if (lunora_channels_0.join !== undefined) installCompiledValidatorMap(lunora_channels_0.join.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["channelId"] !== "string") return DEFER;
 if (source["channelId"].length > 128) return DEFER;
 return { "channelId": source["channelId"] };
 });
-installCompiledValidatorMap(lunora_channels_0.leave.args, (source) => {
+if (lunora_channels_0.leave !== undefined) installCompiledValidatorMap(lunora_channels_0.leave.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["channelId"] !== "string") return DEFER;
 if (source["channelId"].length > 128) return DEFER;
 return { "channelId": source["channelId"] };
 });
-installCompiledValidatorMap(lunora_channels_0.members.args, (source) => {
+if (lunora_channels_0.members !== undefined) installCompiledValidatorMap(lunora_channels_0.members.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["channelId"] !== "string") return DEFER;
 if (source["channelId"].length > 128) return DEFER;
 return { "channelId": source["channelId"] };
 });
-installCompiledValidatorMap(lunora_channels_0.membership.args, (source) => {
+if (lunora_channels_0.membership !== undefined) installCompiledValidatorMap(lunora_channels_0.membership.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["channelId"] !== "string") return DEFER;
 if (source["channelId"].length > 128) return DEFER;
 return { "channelId": source["channelId"] };
 });
-installCompiledValidatorMap(lunora_messages_1.attachmentUrl.args, (source) => {
+if (lunora_messages_1.attachmentUrl !== undefined) installCompiledValidatorMap(lunora_messages_1.attachmentUrl.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["messageId"] !== "string") return DEFER;
 return { "messageId": source["messageId"] };
 });
-installCompiledValidatorMap(lunora_messages_1.list.args, (source) => {
+if (lunora_messages_1.list !== undefined) installCompiledValidatorMap(lunora_messages_1.list.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["channelId"] !== "string") return DEFER;
 if (source["channelId"].length > 128) return DEFER;
 return { "channelId": source["channelId"] };
 });
-installCompiledValidatorMap(lunora_messages_1.requestAttachmentUpload.args, (source) => {
+if (lunora_messages_1.requestAttachmentUpload !== undefined) installCompiledValidatorMap(lunora_messages_1.requestAttachmentUpload.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["channelId"] !== "string") return DEFER;
@@ -144,7 +152,7 @@ if (typeof source["contentType"] !== "string") return DEFER;
 if (source["contentType"].length > 128) return DEFER;
 return { "channelId": source["channelId"], "contentType": source["contentType"] };
 });
-installCompiledValidatorMap(lunora_messages_1.search.args, (source) => {
+if (lunora_messages_1.search !== undefined) installCompiledValidatorMap(lunora_messages_1.search.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["channelId"] !== "string") return DEFER;
@@ -153,7 +161,7 @@ if (typeof source["text"] !== "string") return DEFER;
 if (source["text"].length > 200) return DEFER;
 return { "channelId": source["channelId"], "text": source["text"] };
 });
-installCompiledValidatorMap(lunora_messages_1.send.args, (source) => {
+if (lunora_messages_1.send !== undefined) installCompiledValidatorMap(lunora_messages_1.send.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["channelId"] !== "string") return DEFER;
@@ -178,7 +186,7 @@ __has2 = true;
 }
 return { "channelId": source["channelId"], "content": source["content"], ...(__has1 ? { "attachmentKey": __val1 } : {}), ...(__has2 ? { "attachmentName": __val2 } : {}) };
 });
-installCompiledValidatorMap(lunora_presence_2.heartbeat.args, (source) => {
+if (lunora_presence_2.heartbeat !== undefined) installCompiledValidatorMap(lunora_presence_2.heartbeat.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["channelId"] !== "string") return DEFER;
@@ -189,7 +197,7 @@ if (typeof source["name"] !== "string") return DEFER;
 if (source["name"].length > 80) return DEFER;
 return { "channelId": source["channelId"], "sessionId": source["sessionId"], "name": source["name"] };
 });
-installCompiledValidatorMap(lunora_presence_2.leave.args, (source) => {
+if (lunora_presence_2.leave !== undefined) installCompiledValidatorMap(lunora_presence_2.leave.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["channelId"] !== "string") return DEFER;
@@ -198,28 +206,28 @@ if (typeof source["sessionId"] !== "string") return DEFER;
 if (source["sessionId"].length > 64) return DEFER;
 return { "channelId": source["channelId"], "sessionId": source["sessionId"] };
 });
-installCompiledValidatorMap(lunora_presence_2.list.args, (source) => {
+if (lunora_presence_2.list !== undefined) installCompiledValidatorMap(lunora_presence_2.list.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["channelId"] !== "string") return DEFER;
 if (source["channelId"].length > 128) return DEFER;
 return { "channelId": source["channelId"] };
 });
-installCompiledValidatorMap(lunora_profiles_3.avatarUrl.args, (source) => {
+if (lunora_profiles_3.avatarUrl !== undefined) installCompiledValidatorMap(lunora_profiles_3.avatarUrl.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["userId"] !== "string") return DEFER;
 if (source["userId"].length > 128) return DEFER;
 return { "userId": source["userId"] };
 });
-installCompiledValidatorMap(lunora_profiles_3.requestAvatarUpload.args, (source) => {
+if (lunora_profiles_3.requestAvatarUpload !== undefined) installCompiledValidatorMap(lunora_profiles_3.requestAvatarUpload.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["contentType"] !== "string") return DEFER;
 if (source["contentType"].length > 128) return DEFER;
 return { "contentType": source["contentType"] };
 });
-installCompiledValidatorMap(lunora_profiles_3.save.args, (source) => {
+if (lunora_profiles_3.save !== undefined) installCompiledValidatorMap(lunora_profiles_3.save.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["name"] !== "string") return DEFER;

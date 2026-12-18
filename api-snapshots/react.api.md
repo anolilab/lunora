@@ -199,6 +199,28 @@ const Authenticated: ({ children }: AuthGateProps) => ReactNode;
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `FlagReadOptions` (interface)
+
+```ts
+interface FlagReadOptions<T extends FlagValue> {
+    schema?: FlagSchema<T> | undefined;
+}
+```
+
+### `FlagSchema` (interface)
+
+```ts
+interface FlagSchema<Output = unknown> {
+    readonly "~standard": {
+        readonly types?: {
+            readonly input: unknown;
+            readonly output: Output;
+        } | undefined;
+        readonly validate: (value: unknown) => FlagSchemaResult<Output> | PromiseLike<FlagSchemaResult<Output>>;
+    };
+}
+```
+
 ### `FlagValue` (type)
 
 ```ts
@@ -283,7 +305,7 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 ```ts
 interface MutationHook<F extends FunctionReference> {
     data: ReturnOf<F> | undefined;
-    error: Error | null;
+    error: Error | undefined;
     isError: boolean;
     mutate: (args: ArgsOf<F>, options?: CallOptions<F>) => Promise<ReturnOf<F>>;
     pending: boolean;
@@ -586,7 +608,7 @@ interface UseAgentToolEventsResult {
 
 ```ts
 interface UseAuthResult {
-    setToken: (token: string | null) => void;
+    setToken: (token: string | null, subject: string | null) => void;
     status: AuthStatus;
     token: string | null;
     user: User | null;
@@ -1048,7 +1070,7 @@ Re-exported from `@visulima/storage-client` — signature tracked at its source.
 ### `useFlag` (const)
 
 ```ts
-const useFlag: <T extends FlagValue>(key: string, defaultValue: T) => T;
+const useFlag: <T extends FlagValue>(key: string, defaultValue: T, options?: FlagReadOptions<T>) => T;
 ```
 
 ### `useFlags` (const)
@@ -1216,7 +1238,7 @@ interface CustomerPortalButtonProps extends RedirectButtonOwnProps {
 ### `ProviderId` (type)
 
 ```ts
-type ProviderId = "autumn" | "creem" | "dodopayments" | "polar" | "stripe";
+type ProviderId = "autumn" | "creem" | "dev" | "dodopayments" | "polar" | "stripe";
 ```
 
 ### `RedirectTarget` (interface)
@@ -1313,7 +1335,7 @@ interface ServerCallOptions {
 }
 ```
 
-### `ServerClientOptions` (interface)
+### `ServerClientOptions` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -1372,6 +1394,10 @@ const prefetchQuery: <F extends FunctionReference>(queryClient: QueryClient, cli
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `preloadedQueryResult` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `requireServerSession` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -1623,6 +1649,19 @@ type CreateSocket = (url: string) => VoiceSocket;
 type CreateSpeaker = (config: {
     audioFormat: VoiceAudioFormat;
 }) => VoiceSpeaker;
+```
+
+### `FlagSchemaResult` (type)
+
+```ts
+type FlagSchemaResult<Output> = {
+    readonly issues: ReadonlyArray<{
+        readonly message: string;
+    }>;
+} | {
+    readonly issues?: undefined;
+    readonly value: Output;
+};
 ```
 
 ### `MicrophoneConfig` (interface)

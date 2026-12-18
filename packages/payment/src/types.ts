@@ -24,9 +24,10 @@ export interface Money {
 }
 
 /**
- * Stable provider identifier (Medusa-style). Ships Stripe/Polar/Autumn/Dodo plus Creem, an EU-friendly MoR.
+ * Stable provider identifier (Medusa-style). Ships Stripe/Polar/Autumn/Dodo plus Creem, an EU-friendly MoR,
+ * and `dev`, the offline provider for local development and tests.
  */
-export type ProviderId = "autumn" | "creem" | "dodopayments" | "polar" | "stripe";
+export type ProviderId = "autumn" | "creem" | "dev" | "dodopayments" | "polar" | "stripe";
 
 /**
  * What a provider can do — encoded in types so tax/UX assumptions aren't tribal knowledge.

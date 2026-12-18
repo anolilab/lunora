@@ -72,7 +72,7 @@ Add the binding to your `wrangler.jsonc` (the Lunora Vite plugin / CLI infers an
 import { action, v } from "@/lunora/_generated/server";
 
 export const screenshotPage = action.input({ url: v.string() }).action(async ({ args: { url }, ctx }) => {
-    // ctx.browser is wired automatically — action context only.
+    // ctx.browser is typed on the action context only. It works once the app passes a `browser` thunk (see below).
     const png = await ctx.browser.screenshot(url, { fullPage: true });
 
     const { key } = await ctx.storage.store(`shots/${crypto.randomUUID()}.png`, png.buffer, {
@@ -83,7 +83,7 @@ export const screenshotPage = action.input({ url: v.string() }).action(async ({ 
 });
 ```
 
-Outside an action — in the worker entry, a Durable Object, or a queue/scheduled handler — build the helper directly. It is the exact `launch(env.BROWSER)` equivalence, just with the always-close / URL-validation / viewport-cap guards applied. The config thunk codegen uses is `browser: (env) => createBrowser({ binding: env.BROWSER, playwright: () => import("@cloudflare/playwright") })`:
+Outside an action — in the worker entry, a Durable Object, or a queue/scheduled handler — build the helper directly. It is the exact `launch(env.BROWSER)` equivalence, just with the always-close / URL-validation / viewport-cap guards applied. Codegen types `ctx.browser` but does not construct it: without a `browser` thunk in the shard config (`createShardDO({ browser: (env) => createBrowser({ binding: env.BROWSER, playwright: () => import("@cloudflare/playwright") }) })`) every `ctx.browser` call throws. Calling it directly looks like this:
 
 ```ts
 import { createBrowser } from "@lunora/browser";

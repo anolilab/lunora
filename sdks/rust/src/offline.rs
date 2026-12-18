@@ -16,15 +16,10 @@
 //! - The persistence adapter is SYNCHRONOUS. The browser client's is async
 //!   because IndexedDB is; a consumer here injects whatever it likes and owns its
 //!   own concurrency, exactly as it does for the HTTP poster and frame sender.
-//! - The identity stamp is the consumer's own `Client::identity` when set (a
-//!   stable, non-secret subject such as a user id), stored as given rather than
-//!   under the reference's `subj:` namespace. With none set it is
-//!   [`token_stamp`], a typed [`Identity::Token`] over the reference's digest of
-//!   the bearer token (persisted as `{"tokenDigest": <digest>}`), so a different
-//!   token is a different identity; with neither it is [`Identity::SignedOut`].
-//!   The token stamp is its own variant rather than the reference's bare string
-//!   because the identity carries no `subj:` namespace: no identity string,
-//!   however it is spelled, can equal it.
+//! - The identity stamp is the consumer's own `Client::identity` (a stable,
+//!   non-secret subject such as a user id), stored as given. A bearer token is
+//!   never stamped: the client refuses a token without an identity, so no write
+//!   carries a digest of a credential.
 //! - Nothing here holds a rejection callback. The sibling ports store one per
 //!   entry; a closure that settles a write would have to capture the client it
 //!   settles against, which is the `&mut` borrow Rust will not let a field hold.
@@ -76,7 +71,7 @@ pub const TRANSIENT_ERROR_CODES: [&str; 3] = ["DELIVERY_FENCED", "SHARD_ERROR", 
 /// dropping it loses data for being punctual. The delay comes from the
 /// envelope's `data.retryAfterMs` (see `protocol/fixtures/rpc.json`'s
 /// `responseError.with-data`).
-pub const RATE_LIMIT_ERROR_CODES: [&str; 2] = ["RATE_LIMITED", "TOO_MANY_REQUESTS"];
+pub const RATE_LIMIT_ERROR_CODES: [&str; 1] = ["TOO_MANY_REQUESTS"];
 
 /// The coded errors that refused the CREDENTIAL, not the write, so a replay HOLDS
 /// the write rather than settling it. A write queued offline replays with the
@@ -119,17 +114,17 @@ pub const DEFAULT_MAX_ITEMS: usize = 1000;
 ///
 /// `Absent` is a record that carries no stamp at all — written before stamping
 /// existed — and replays ambiently under whatever identity is current.
-/// `SignedOut` is a write made with no identity and no token. `Subject` names who
-/// made it; `Token` holds the [`token_digest`] of the bearer it was made with when
-/// no identity was set. Collapsing `Absent` into `SignedOut` would either strand
-/// every old record or silently push one user's queued writes as another, and a
-/// `Token` is never equal to a `Subject`, however the subject is spelled.
+/// `SignedOut` is a write made with no identity. `Subject` names who made it.
+/// `Unrecognised` keeps a stamp this build does not know (a record from an
+/// earlier build, such as a token digest) so it is written back unchanged and
+/// matches no identity. Collapsing `Absent` into `SignedOut` would either strand
+/// every old record or silently push one user's queued writes as another.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Identity {
     Absent,
     SignedOut,
     Subject(String),
-    Token(String),
+    Unrecognised(Value),
 }
 
 /// Whether a queued write may replay now: see [`replay_identity_verdict`].
@@ -144,64 +139,17 @@ pub enum ReplayVerdict {
     Mismatch,
 }
 
-/// The reference client's `hashToken`: who a bearer token stamps a write as.
-///
-/// A digest, not the token, because the stamp is persisted and a queue store
-/// should not become somewhere a credential sits at rest. FNV-1a and djb2 side by
-/// side over UTF-16 code UNITS (JavaScript's `charCodeAt` walk), each base36 and
-/// prefixed by the length in code units: `<len>:<fnv>:<djb2>`. A `&str` cannot
-/// hold a lone surrogate, so every token this can see encodes to the code units
-/// JavaScript's string of it would hold.
-pub fn token_digest(token: &str) -> String {
-    let (mut fnv, mut djb2, mut length) = (0x811c_9dc5_u32, 5381_u32, 0_u32);
-
-    for code in token.encode_utf16() {
-        fnv = (fnv ^ u32::from(code)).wrapping_mul(0x0100_0193);
-        djb2 = djb2.wrapping_mul(33).wrapping_add(u32::from(code));
-        length += 1;
-    }
-
-    format!("{}:{}:{}", base36(length), base36(fnv), base36(djb2))
-}
-
-/// The stamp a write made with `token` and no identity carries.
-pub fn token_stamp(token: &str) -> Identity {
-    Identity::Token(token_digest(token))
-}
-
-fn base36(mut value: u32) -> String {
-    let mut digits = Vec::new();
-
-    loop {
-        digits.push(char::from(b"0123456789abcdefghijklmnopqrstuvwxyz"[(value % 36) as usize]));
-        value /= 36;
-
-        if value == 0 {
-            return digits.into_iter().rev().collect();
-        }
-    }
-}
-
 /// The verdict on a write stamped `stamped`, given the identity in effect now
-/// (`current`, see `Client`) and the bearer held now (`token`). Mirrors the
-/// reference's `replayIdentityVerdict`:
+/// (`current`, see `Client`). Mirrors the reference's `replayIdentityVerdict`:
 ///
-/// - `Match` — the same identity, signed out included, or a [`token_stamp`] of
-///   the very token held now (queued under this credential before an identity
-///   named it). A token stamp only ever equals a token stamp, and a subject only
-///   a subject. A record with no stamp at all predates stamping and replays.
+/// - `Match` — the same identity, signed out included. A record with no stamp at
+///   all predates stamping and replays.
 /// - `Unknown` — nobody is signed in, so the write is held.
 /// - `Mismatch` — someone else is signed in. Terminal: replaying would attribute
-///   one user's write to another.
-pub fn replay_identity_verdict(stamped: &Identity, current: &Identity, token: Option<&str>) -> ReplayVerdict {
+///   one user's write to another. A stamp this build does not know matches nothing.
+pub fn replay_identity_verdict(stamped: &Identity, current: &Identity) -> ReplayVerdict {
     if *stamped == Identity::Absent || stamped == current {
         return ReplayVerdict::Match;
-    }
-
-    if let (Identity::Token(digest), Some(token)) = (stamped, token) {
-        if *digest == token_digest(token) {
-            return ReplayVerdict::Match;
-        }
     }
 
     if *current == Identity::SignedOut {
@@ -312,7 +260,7 @@ impl QueuedMutation {
                 "identity".into(),
                 match &self.identity {
                     Identity::Subject(subject) => json!(subject),
-                    Identity::Token(digest) => json!({ "tokenDigest": digest }),
+                    Identity::Unrecognised(stamp) => stamp.clone(),
                     _ => Value::Null,
                 },
             );
@@ -333,7 +281,7 @@ impl QueuedMutation {
     ///
     /// A missing `identity` key restores as [`Identity::Absent`] (a legacy record,
     /// replays ambiently), a stored null as [`Identity::SignedOut`], a string as a
-    /// subject and `{"tokenDigest": …}` as a token stamp.
+    /// subject, and any other stamp as [`Identity::Unrecognised`].
     pub fn from_record(record: &Value, args: WireValue) -> Self {
         Self {
             args,
@@ -342,11 +290,8 @@ impl QueuedMutation {
             id: record.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
             identity: record.get("identity").map_or(Identity::Absent, |stamp| match stamp {
                 Value::String(subject) => Identity::Subject(subject.clone()),
-                Value::Object(typed) => typed
-                    .get("tokenDigest")
-                    .and_then(Value::as_str)
-                    .map_or(Identity::SignedOut, |digest| Identity::Token(digest.to_string())),
-                _ => Identity::SignedOut,
+                Value::Null => Identity::SignedOut,
+                other => Identity::Unrecognised(other.clone()),
             }),
             layers: Vec::new(),
             live_awaiter: false,

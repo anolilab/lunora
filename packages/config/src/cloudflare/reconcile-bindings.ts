@@ -30,10 +30,11 @@ import type { Manifest } from "./lunora-manifest";
 import { readManifest } from "./lunora-manifest";
 import { D1_PLACEHOLDER_ID, HYPERDRIVE_PLACEHOLDER_ID } from "./placeholder-ids";
 import { reconcileAssetRouting } from "./reconcile-assets";
+import { planDevConfigResources, readOwnedDevResources, recordOwnedDevResources } from "./reconcile-dev-resources";
 import type { OwnedTuning } from "./reconcile-queues";
 import { readOwnedTuning, reconcileEnvQueues, reconcileQueues, recordOwnedTuning } from "./reconcile-queues";
 import type { DevConfigServicesPlan, OwnedServices } from "./reconcile-services";
-import { planDevConfigServices, readOwnedServices, reconcileServices, recordOwnedServices } from "./reconcile-services";
+import { DEV_CONFIG, planDevConfigServices, readOwnedServices, reconcileServices, recordOwnedServices } from "./reconcile-services";
 import collectWarnings from "./reconcile-warnings";
 import { spaStaticPaths } from "./spa-assets";
 import { studioAssetsPlan } from "./studio-assets";
@@ -101,7 +102,7 @@ interface ReconcileBindingsResult {
  * written. `edit` is absent when there is no readable wrangler config to edit.
  */
 interface WranglerBindingsPlan extends Omit<ReconcileBindingsResult, "changed" | "devConfig"> {
-    /** The dev sidecar's planned config, when the project declares services. */
+    /** The dev sidecar's planned config, when it has one to plan. */
     devConfig?: DevConfigServicesPlan;
 
     edit?: {
@@ -241,7 +242,9 @@ const createsCloudflareResources = (target: string | undefined): boolean => targ
 /** The placeholder-id advisory for a DB binding reconcile just wrote. Cloudflare only: celld projects the placeholder onto the database name. */
 const placeholderWarnings = (added: ReadonlyArray<string>, target: string | undefined): string[] =>
     added.includes("DB (D1)") && createsCloudflareResources(target)
-        ? [`wrote a DB binding with a placeholder database_id ("${D1_PLACEHOLDER_ID}") — run \`wrangler d1 create <name>\` and replace it before deploying.`]
+        ? [
+              `wrote a DB binding with a placeholder database_id ("${D1_PLACEHOLDER_ID}") — set LUNORA_D1_ID_DB to the database's id, or run \`wrangler d1 create <name>\` and replace it, before deploying.`,
+          ]
         : [];
 
 /**
@@ -1142,6 +1145,33 @@ const planWranglerBindings = (
         warnings.push(...devStep.warnings);
         devOwned = { unwritten: devStep.previouslyOwned, written: devStep.owned };
         devConfig = devStep;
+    }
+
+    // The same sidecar's actions use the app's D1 / KV / R2 bindings, which are declared in
+    // `wrangler.jsonc` only.
+    const devResources = planDevConfigResources(projectRoot, text, devConfig, readOwnedDevResources(manifest));
+
+    warnings.push(...devResources.warnings);
+    records.push({
+        consequence: "a binding removed from wrangler.jsonc stays in wrangler.dev.jsonc",
+        key: "devBindings",
+        label: "dev sidecar bindings",
+        write: (current, { devConfigWritten }) => {
+            recordOwnedDevResources(current, devConfigWritten ? devResources.owned : devResources.previouslyOwned);
+        },
+    });
+
+    if (devResources.text !== devResources.original) {
+        devConfig = {
+            added: [...(devConfig?.added ?? []), ...devResources.added],
+            original: devResources.original,
+            owned: devConfig?.owned ?? {},
+            path: join(projectRoot, DEV_CONFIG),
+            previouslyOwned: devConfig?.previouslyOwned ?? {},
+            text: devResources.text,
+            updated: [...(devConfig?.updated ?? []), ...devResources.updated],
+            warnings: devConfig?.warnings ?? [],
+        };
     }
 
     // A freshly-written DB binding carries a placeholder id; surface it so the

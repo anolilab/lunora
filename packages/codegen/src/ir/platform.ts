@@ -290,6 +290,9 @@ export interface QueueIR {
 
     /** See {@link HandlerSiteIR}. */
     handlerSite?: HandlerSiteIR;
+
+    /** Set when the definition passes a `schema`: the producer then loads and checks it on every send. */
+    hasSchema?: true;
     /** 1-based start line of the `export const` declaring the queue or subscription, without leading comments. */
     line?: number;
 
@@ -330,6 +333,9 @@ export interface TopicIR {
     exportName: string;
     /** The declaring file, as {@link QueueIR.filePath}. */
     filePath: string;
+
+    /** Set when `defineTopic({ schema })` is used: a publish then loads and checks it. */
+    hasSchema?: true;
     /** 1-based start line of the `defineTopic(...)` statement, when recorded. */
     line?: number;
 }

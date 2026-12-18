@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 
 import { createAuthAdmin } from "../src/admin";
 import { createAuth } from "../src/create-auth";
-import { admin, apiKey } from "../src/plugins";
+import { admin } from "../src/plugins";
+import { apiKey } from "../src/plugins-api-key";
 import { identityFromSession, resolveSessionIdentity } from "../src/session-identity";
 
 /**

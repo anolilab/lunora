@@ -23,7 +23,7 @@ export const ClerkTokenBridge = ({ children, client }: { children: ReactNode; cl
         }
 
         if (!isSignedIn) {
-            client.setAuthToken(null);
+            client.setAuthToken(null, null);
 
             return undefined;
         }

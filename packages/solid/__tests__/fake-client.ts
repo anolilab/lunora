@@ -44,7 +44,7 @@ export interface FakeClient {
     /** Every `resnapshot` call made against the fake, in order. */
     resnapshotCalls: { args: Record<string, unknown>; functionPath: string; shardKey?: string }[];
     /** Set the auth token (and optionally the subject) — fires `onAuthTokenChange`. */
-    setAuthToken: (token: string | null, subject?: string | null) => void;
+    setAuthToken: (token: string | null, subject: string | null) => void;
     /** Resolve the next `mutation()` with this value (default: echoes args). */
     setMutationResult: (value: unknown) => void;
     /** Reject the next `mutation()` with this error. */

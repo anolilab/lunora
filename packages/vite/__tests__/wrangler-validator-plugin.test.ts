@@ -110,11 +110,14 @@ const runConfigHook = async (plugin: ReturnType<typeof wranglerValidatorPlugin>,
  * dev server never uses, nor validate against bindings the dev server would only
  * have provisioned later.
  */
-const runHooks = async (plugin: ReturnType<typeof wranglerValidatorPlugin>, isPreview = false): Promise<void> => {
+const runHooks = async (plugin: ReturnType<typeof wranglerValidatorPlugin>, isPreview = false, mode = "development", root = workdir): Promise<void> => {
     await runConfigHook(bindingsProvisionPlugin(makeOptions(workdir)), isPreview);
     await runConfigHook(plugin, isPreview);
 
-    await (plugin.configResolved as (this: unknown) => void | Promise<void>).call(undefined);
+    await (plugin.configResolved as (this: unknown, config: { mode: string; root: string }) => void | Promise<void>).call(undefined, {
+        mode,
+        root,
+    });
 };
 
 describe("wrangler-validator-plugin", () => {
@@ -317,6 +320,148 @@ describe("wrangler-validator-plugin", () => {
         });
     });
 
+    describe("the local dev env", () => {
+        it("reads .dev.vars beside the cloudflare plugin's configPath", async () => {
+            expect.assertions(4);
+
+            writeSchema(SCHEMA_NO_GLOBAL);
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                WRANGLER_WITHOUT_D1.replace(
+                    '[{ "name": "SHARD", "class_name": "ShardDO" }]',
+                    '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]',
+                ).replace('["ShardDO"]', '["ShardDO", "SchedulerDO"]'),
+                "utf8",
+            );
+            mkdirSync(join(workdir, "config"));
+            writeFileSync(join(workdir, "config", "wrangler.jsonc"), readFileSync(join(workdir, "wrangler.jsonc"), "utf8"), "utf8");
+            writeFileSync(join(workdir, "config", ".dev.vars"), `LUNORA_ORIGIN_URL=${JSON.stringify("http://localhost:5173")}\n`, "utf8");
+
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            const originWarnings = (): string[] =>
+                warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
+
+            try {
+                await runHooks(wranglerValidatorPlugin(makeOptions(workdir)));
+
+                // Beside the default config there is no `.dev.vars`, so the var is unset.
+                expect(originWarnings()).toHaveLength(1);
+
+                warn.mockClear();
+                await runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "config/wrangler.jsonc" } }));
+
+                expect(originWarnings()).toStrictEqual([]);
+
+                // With `cloudflare: false`, `wranglerConfigPath` names the config the project's own plugin runs.
+                warn.mockClear();
+                await runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "config/wrangler.jsonc" }));
+
+                expect(originWarnings()).toStrictEqual([]);
+
+                // An empty `configPath` means the project's own config, as the Cloudflare plugin reads it, not the
+                // project root as a file (which would read the folder above it).
+                warn.mockClear();
+                writeFileSync(join(workdir, ".dev.vars"), `LUNORA_ORIGIN_URL=${JSON.stringify("http://localhost:5173")}\n`, "utf8");
+                await runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "" } }));
+
+                expect(originWarnings()).toStrictEqual([]);
+            } finally {
+                warn.mockRestore();
+            }
+        });
+    });
+
+    describe("the wrangler environment a vite mode selects", () => {
+        it("reads the .dev.vars of the CLOUDFLARE_ENV set in .env.<mode>", async () => {
+            expect.assertions(2);
+
+            // Unset rather than empty: Vite lets a variable already in `process.env` win over `.env.<mode>`.
+            vi.stubEnv("CLOUDFLARE_ENV", undefined);
+            writeSchema(SCHEMA_NO_GLOBAL);
+
+            const bindings = '[{ "name": "SHARD", "class_name": "ShardDO" }, { "name": "SCHEDULER", "class_name": "SchedulerDO" }]';
+            const base = WRANGLER_WITHOUT_D1.replace('[{ "name": "SHARD", "class_name": "ShardDO" }]', bindings).replace(
+                '["ShardDO"]',
+                '["ShardDO", "SchedulerDO"]',
+            );
+
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                base.replace(/^\s*\{/u, `{ "env": { "staging": { "durable_objects": { "bindings": ${bindings} } } },`),
+                "utf8",
+            );
+            // eslint-disable-next-line no-secrets/no-secrets -- an env-file fixture line, not a secret
+            writeFileSync(join(workdir, ".env.staging"), "CLOUDFLARE_ENV=staging\n", "utf8");
+            writeFileSync(join(workdir, ".dev.vars.staging"), `LUNORA_ORIGIN_URL=${JSON.stringify("http://localhost:5173")}\n`, "utf8");
+
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            const originWarnings = (): string[] =>
+                warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes("LUNORA_ORIGIN_URL"));
+
+            try {
+                await runHooks(wranglerValidatorPlugin(makeOptions(workdir)));
+
+                // Without the mode nothing selects staging, and the top level has no origin.
+                expect(originWarnings()).toHaveLength(1);
+
+                warn.mockClear();
+                await runHooks(wranglerValidatorPlugin(makeOptions(workdir)), false, "staging");
+
+                expect(originWarnings()).toStrictEqual([]);
+            } finally {
+                warn.mockRestore();
+                vi.unstubAllEnvs();
+            }
+        });
+    });
+
+    describe("a worker config named by configPath or wranglerConfigPath", () => {
+        it("validates a project whose only wrangler config is the custom one", async () => {
+            expect.assertions(2);
+
+            writeSchema(SCHEMA_NO_GLOBAL);
+            writeFileSync(join(workdir, "wrangler.custom.jsonc"), WRANGLER_WITHOUT_D1, "utf8");
+
+            await expect(
+                runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.custom.jsonc" })),
+            ).resolves.toBeUndefined();
+            await expect(
+                runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "wrangler.custom.jsonc" } })),
+            ).resolves.toBeUndefined();
+        });
+
+        it("refuses a custom config without SHARD even when the default one declares it", async () => {
+            expect.assertions(3);
+
+            writeSchema(SCHEMA_NO_GLOBAL);
+            writeFileSync(join(workdir, "wrangler.jsonc"), WRANGLER_WITHOUT_D1, "utf8");
+            writeFileSync(join(workdir, "wrangler.custom.jsonc"), '{ "name": "x", "compatibility_date": "2026-04-07" }\n', "utf8");
+
+            const run = runHooks(wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.custom.jsonc" }));
+
+            await expect(run).rejects.toThrow(SHARD_SHARDDO);
+            await expect(run).rejects.toThrow(join(workdir, "wrangler.custom.jsonc"));
+            await expect(run).rejects.toThrow("Update wrangler.custom.jsonc and restart the dev server.");
+        });
+
+        it("reads a relative path from Vite's root, as the Cloudflare plugin does, when it is not projectRoot", async () => {
+            expect.assertions(1);
+
+            writeSchema(SCHEMA_NO_GLOBAL);
+            mkdirSync(join(workdir, "app"));
+            writeFileSync(join(workdir, "app", "wrangler.custom.jsonc"), WRANGLER_WITHOUT_D1, "utf8");
+
+            await expect(
+                runHooks(
+                    wranglerValidatorPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "wrangler.custom.jsonc" }),
+                    false,
+                    "development",
+                    join(workdir, "app"),
+                ),
+            ).resolves.toBeUndefined();
+        });
+    });
+
     describe("vite preview", () => {
         it("validates nothing under preview, which resolves as a `serve` command", async () => {
             expect.assertions(1);
@@ -350,7 +495,33 @@ describe("wrangler-validator-plugin", () => {
 
             const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-            warnWhenDockerMissing(wranglerPath, () => false);
+            warnWhenDockerMissing(wranglerPath, undefined, () => false);
+
+            expect(spy.mock.calls.join(" ")).toContain("no Docker-compatible engine is running");
+
+            spy.mockRestore();
+        });
+
+        it("warns for a named image built from a local Dockerfile, not for a registry-only one", () => {
+            expect.assertions(2);
+
+            const wranglerPath = join(workdir, "wrangler.jsonc");
+            const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
+            const write = (images: string): void => {
+                writeFileSync(
+                    wranglerPath,
+                    `{ "name": "x", "containers": [{ "class_name": "Job", "scheduling_policy": "durable_object", "images": ${images} }] }\n`,
+                    "utf8",
+                );
+            };
+
+            write('{ "worker": { "image": "docker.io/acme/worker:1" } }');
+            warnWhenDockerMissing(wranglerPath, undefined, () => false);
+
+            expect(spy).not.toHaveBeenCalled();
+
+            write('{ "worker": { "dockerfile": "./containers/worker/Dockerfile" } }');
+            warnWhenDockerMissing(wranglerPath, undefined, () => false);
 
             expect(spy.mock.calls.join(" ")).toContain("no Docker-compatible engine is running");
 
@@ -374,7 +545,7 @@ describe("wrangler-validator-plugin", () => {
 
             const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-            warnWhenDockerMissing(wranglerPath, () => false);
+            warnWhenDockerMissing(wranglerPath, undefined, () => false);
             writeFileSync(
                 wranglerPath,
                 `{
@@ -384,11 +555,42 @@ describe("wrangler-validator-plugin", () => {
 `,
                 "utf8",
             );
-            warnWhenDockerMissing(wranglerPath, () => true);
+            warnWhenDockerMissing(wranglerPath, undefined, () => true);
 
             expect(spy).not.toHaveBeenCalled();
 
             spy.mockRestore();
+        });
+
+        it("checks the selected environment's containers, which do not inherit the top level's", () => {
+            expect.assertions(2);
+
+            const wranglerPath = join(workdir, "wrangler.jsonc");
+
+            writeFileSync(
+                wranglerPath,
+                JSON.stringify({
+                    containers: [{ class_name: "Top", image: "./top/Dockerfile" }],
+                    env: {
+                        production: { containers: [{ class_name: "Prod", image: "docker.io/acme/prod:1" }] },
+                        staging: { containers: [{ class_name: "Staging", image: "./staging/Dockerfile" }] },
+                    },
+                    name: "x",
+                }),
+                "utf8",
+            );
+
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            warnWhenDockerMissing(wranglerPath, "production", () => false);
+
+            expect(warn).not.toHaveBeenCalled();
+
+            warnWhenDockerMissing(wranglerPath, "staging", () => false);
+
+            expect(warn.mock.calls.join(" ")).toContain("no Docker-compatible engine is running");
+
+            warn.mockRestore();
         });
     });
 });

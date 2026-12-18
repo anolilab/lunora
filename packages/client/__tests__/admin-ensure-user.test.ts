@@ -10,7 +10,7 @@ describe("lunoraAdminClient.ensureAuthUser", () => {
         const fetchMock = vi.fn<typeof fetch>(async () => Response.json(answer));
         const client = new LunoraAdminClient({ fetch: fetchMock, url: "https://app.example", WebSocket: vi.fn<() => void>() as unknown as typeof WebSocket });
 
-        client.setAuthToken("tkn");
+        client.setAuthToken("tkn", "tkn");
 
         const input = { data: { plan: "pro" }, email: "ada@example.com", emailVerified: true, name: "Ada", password: "x".repeat(16), role: "admin" };
 

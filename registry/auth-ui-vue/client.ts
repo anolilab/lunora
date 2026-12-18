@@ -22,6 +22,8 @@
  * has to match your UI framework (better-auth/vue here).
  */
 import { createLunoraAuthClient } from "@lunora/auth/plugins/client";
+import { oauthProviderClient } from "@lunora/auth/plugins/oauth-provider/client";
+import { passkeyClient } from "@lunora/auth/plugins/passkey/client";
 import { createAuthClient } from "better-auth/vue";
 
 import { captchaHeaders, registerAuthClientPlugins } from "./core";
@@ -83,6 +85,10 @@ const authBaseUrl = (): string | undefined => {
     return undefined;
 };
 
+// `passkey` and `oauthProvider` are not toggles of the helper: their client plugins
+// come from their own packages and go in `extraPlugins` below.
+const { oauthProvider: withOAuthProvider, passkey: withPasskey, ...standardPlugins } = AUTH_PLUGINS;
+
 export const authClient = createLunoraAuthClient(createAuthClient, {
     baseURL: authBaseUrl(),
     /*
@@ -98,8 +104,11 @@ export const authClient = createLunoraAuthClient(createAuthClient, {
             }
         },
     },
+    // These two client plugins come from their own packages, so they are added here
+    // rather than through the `plugins` toggles.
+    extraPlugins: [...(withPasskey ? [passkeyClient()] : []), ...(withOAuthProvider ? [oauthProviderClient()] : [])],
     oneTapClientId: ONE_TAP_CLIENT_ID,
-    plugins: AUTH_PLUGINS,
+    plugins: standardPlugins,
 });
 
 registerAuthClientPlugins(authClient, { ...AUTH_PLUGINS, oneTap: ONE_TAP_CLIENT_ID !== undefined });

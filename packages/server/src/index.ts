@@ -30,6 +30,20 @@ export type { DefineDocumentHistoryOptions, DocumentHistoryComponent, DocumentHi
 export { defineDocumentHistory, DOCUMENT_HISTORY_REDACTED_FIELDS, DOCUMENT_HISTORY_TABLE, documentHistoryExtension } from "./document-history";
 export type { EnvAccessor, EnvKeyFailure, EnvShape, InferEnv } from "./env";
 export { defineEnv, LunoraEnvError, redactSecrets } from "./env";
+export type {
+    DefineListener,
+    EventCatalog,
+    EventDefinition,
+    EventEmitter,
+    EventPayload,
+    EventPayloadInput,
+    EventPayloadValidator,
+    EventScheduler,
+    ListenerConfig,
+    ListenerInput,
+    RegisteredListener,
+} from "./events";
+export { createEvents, defineEvents, defineListener } from "./events";
 export type { FacadeEntry, FacadeWriterLike, OrmLike } from "./facade";
 export { bindOrm, bindTableFacade, installTableFacades, tableFacadeDescriptors } from "./facade";
 export type {
@@ -60,7 +74,16 @@ export { defineIdentity } from "./identity";
 export { default as defineIdentityGuard } from "./identity-guard";
 export type { LifecycleHandler, ShardInitHandler } from "./lifecycle";
 export { onConnect, onDisconnect, onShardInit } from "./lifecycle";
-export type { DefineListArgsConfig, ListArgsSpec, ListArgsValidators, ListArgsValue, ListFilterOperators, ListOrderByEntry, ListWhere } from "./list-args";
+export type {
+    DefineListArgsConfig,
+    ListArgsSpec,
+    ListArgsValidators,
+    ListArgsValue,
+    ListFilterOperators,
+    ListOrderByEntry,
+    ListWhere,
+    ListWhereInput,
+} from "./list-args";
 export { clampLimit, DEFAULT_LIMIT, DEFAULT_MAX_LIMIT, defineListArgs } from "./list-args";
 export type {
     LiveRouterApp,
@@ -77,6 +100,8 @@ export type {
     LiveTopics,
 } from "./live-stream";
 export { defineLiveStream, liveStreamRouter } from "./live-stream";
+export type { LockComponent, LockContext, LockDatabase, LockLease, LockRunOptions, LockRunResult } from "./lock";
+export { defineLock, LOCK_DEFAULT_TTL_MS, LOCK_TABLE, lockExtension } from "./lock";
 export type { MaskColumns, MaskContext, MaskFn, MaskOptions, MaskPolicies, MaskRegistry, MaskStrategy } from "./mask/index";
 export { buildMaskRegistry, mask } from "./mask/index";
 export type {
@@ -95,7 +120,16 @@ export type { MutatorDefinition, RegisteredMutator } from "./mutators";
 export { defineMutator } from "./mutators";
 export type { PlatformAdminCheck } from "./platform-admin";
 export { platformAdmin } from "./platform-admin";
-export type { Component, ComponentFunctions, DefineComponentOptions, DefinePluginOptions, Plugin, PrefixedTables, SchemaExtension } from "./plugin";
+export type {
+    Component,
+    ComponentFunctions,
+    ComponentWithExtension,
+    DefineComponentOptions,
+    DefinePluginOptions,
+    Plugin,
+    PrefixedTables,
+    SchemaExtension,
+} from "./plugin";
 export { composePluginMiddleware, defineComponent, definePlugin, defineSchemaExtension, installPlugins, mergeSchemaExtension } from "./plugin";
 export type { DefinePresenceOptions, PresenceComponent, PresenceFunctions, PresenceMember } from "./presence";
 export { definePresence, PRESENCE_DEFAULT_TTL_MS, PRESENCE_TABLE, presenceExtension } from "./presence";
@@ -105,20 +139,31 @@ export { protectPublic } from "./protect-public";
 export type { ReactorHandler, ReactorOutcome, ReactorSelect, RegisteredReactor } from "./reactors";
 export { onQueryChange } from "./reactors";
 export type {
+    AccessExplanation,
+    AccessIdentity,
     DefinePolicyInput,
+    ExplainAccessInput,
+    ExplainProcedureAccessInput,
+    ExplainSchema,
     Permission,
     Policy,
     PolicyContext,
     PolicyDecision,
     PolicyDecisionOf,
+    PolicyEvaluation,
     PolicyOperation,
+    ProcedureAccessExplanation,
     RlsContextIn,
     RlsOptions,
+    RlsProcedure,
     RlsReadRegistry,
+    RlsStep,
     Role,
     ShapeGuardDeclaration,
     ShapeReadWhereRequest,
     TypedDefinePolicyInput,
+    TypedForbid,
+    TypedForbidInput,
     WhereInput,
 } from "./rls/index";
 export {
@@ -132,6 +177,9 @@ export {
     definePolicy,
     defineRole,
     deny,
+    explainAccess,
+    explainProcedureAccess,
+    forbid,
     isDeny,
     rls,
     toWhereInput,
@@ -189,6 +237,7 @@ export type {
     IndexDefinition,
     IndexRangeBuilder,
     InferArgs,
+    InferArgsInput,
     LifecycleEvent,
     LifecycleEventKind,
     LogFields,
@@ -287,6 +336,7 @@ export type {
     TriggerTiming,
     TriggerUpdateEvent,
     TtlDefinition,
+    VectorDeleteResult,
     VectorEmbedder,
     VectorIndexDefinition,
     VectorMatch,

@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createKv, scopeKey } from "../../src/kv/create-kv";
 import type { KvGetOptions, KVNamespaceLike, KvNamespaceListResult, KvNamespacePutOptions, KvValue, KvValueType } from "../../src/kv/types";
+import kvGet from "./kv-get-double";
 
 const NAMESPACE_RE = /namespace/;
 
@@ -44,7 +45,7 @@ const fakeNamespace = (): KVNamespaceLike & { puts: { key: string; options?: KvN
         delete: async (key) => {
             store.delete(key);
         },
-        get: async (key, options) => {
+        get: kvGet(async (key, options) => {
             const entry = store.get(key);
 
             if (entry === undefined) {
@@ -52,7 +53,7 @@ const fakeNamespace = (): KVNamespaceLike & { puts: { key: string; options?: KvN
             }
 
             return decode(entry.value, decodeType(options));
-        },
+        }),
         getWithMetadata: async (key, options) => {
             const entry = store.get(key);
 
@@ -118,6 +119,107 @@ describe("createKv", () => {
         const kv = createKv({ namespace: fakeNamespace() });
 
         await expect(kv.get("missing")).resolves.toBeNull();
+    });
+
+    describe("getMany", () => {
+        it("reads every key in one binding call, with null for an absent one", async () => {
+            expect.assertions(3);
+
+            const namespace = fakeNamespace();
+            const kv = createKv({ namespace });
+            const read = vi.spyOn(namespace, "get");
+
+            await kv.put("a", { n: 1 });
+            await kv.put("b", { n: 2 });
+
+            const found = await kv.getMany<{ n: number }>(["a", "b", "gone"]);
+
+            expect(read).toHaveBeenCalledExactlyOnceWith(["a", "b", "gone"], { cacheTtl: undefined, type: "json" });
+            expect([...found]).toStrictEqual([
+                ["a", { n: 1 }],
+                ["b", { n: 2 }],
+                ["gone", null],
+            ]);
+            // A stored `null` and an absent key are the same answer, as for `get`.
+            await expect(kv.get("gone")).resolves.toBeNull();
+        });
+
+        it("reads a repeated key once", async () => {
+            expect.assertions(2);
+
+            const namespace = fakeNamespace();
+            const kv = createKv({ namespace });
+            const read = vi.spyOn(namespace, "get");
+
+            await kv.put("a", 1);
+
+            const found = await kv.getMany(["a", "a"]);
+
+            expect(read).toHaveBeenCalledExactlyOnceWith(["a"], expect.anything());
+            expect([...found]).toStrictEqual([["a", 1]]);
+        });
+
+        it("resolves an empty list without calling the binding", async () => {
+            expect.assertions(2);
+
+            const namespace = fakeNamespace();
+            const kv = createKv({ namespace });
+            const read = vi.spyOn(namespace, "get");
+
+            await expect(kv.getMany([])).resolves.toStrictEqual(new Map());
+            expect(read).not.toHaveBeenCalled();
+        });
+
+        it("refuses more than 100 distinct keys but counts a repeat once", async () => {
+            expect.assertions(2);
+
+            const kv = createKv({ namespace: fakeNamespace() });
+            const keys = Array.from({ length: 100 }, (_, index) => `k${index.toString()}`);
+
+            await expect(kv.getMany([...keys, ...keys])).resolves.toHaveProperty("size", 100);
+            await expect(kv.getMany([...keys, "one-more"])).rejects.toThrow(/at most 100 keys per call, got 101/);
+        });
+
+        it("rejects an invalid key before the binding is called", async () => {
+            expect.assertions(2);
+
+            const namespace = fakeNamespace();
+            const kv = createKv({ namespace });
+            const read = vi.spyOn(namespace, "get");
+
+            await expect(kv.getMany(["ok", "a\0b"])).rejects.toThrow(/NUL/);
+            expect(read).not.toHaveBeenCalled();
+        });
+
+        it("forwards cacheTtl to the binding", async () => {
+            expect.assertions(1);
+
+            const namespace = fakeNamespace();
+            const kv = createKv({ namespace });
+            const read = vi.spyOn(namespace, "get");
+
+            await kv.getMany(["a"], { cacheTtl: 120 });
+
+            expect(read).toHaveBeenCalledExactlyOnceWith(["a"], { cacheTtl: 120, type: "json" });
+        });
+
+        it("scopes keys to the prefix and answers under the caller's keys", async () => {
+            expect.assertions(2);
+
+            const namespace = fakeNamespace();
+            const kv = createKv({ keyPrefix: "tenant/a", namespace });
+            const read = vi.spyOn(namespace, "get");
+
+            await kv.put("session", { token: "t" });
+
+            const found = await kv.getMany(["session", "missing"]);
+
+            expect(read).toHaveBeenCalledExactlyOnceWith(["tenant/a/session", "tenant/a/missing"], expect.anything());
+            expect([...found]).toStrictEqual([
+                ["session", { token: "t" }],
+                ["missing", null],
+            ]);
+        });
     });
 
     it("forwards expirationTtl + metadata to the binding put", async () => {
@@ -191,11 +293,11 @@ describe("createKv", () => {
         const gets: { key: string; options?: KvGetOptions | KvValueType }[] = [];
         const wrapped: KVNamespaceLike = {
             ...namespace,
-            get: async (key, options) => {
+            get: kvGet(async (key, options) => {
                 gets.push({ key, options });
 
                 return namespace.get(key, options);
-            },
+            }),
         };
         const kv = createKv({ namespace: wrapped });
 

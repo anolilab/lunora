@@ -4,7 +4,9 @@ import { GLOBAL_FETCH_STRICTLY_PUBLIC_FLAG } from "@lunora/config/cloudflare";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import workersCimdFetch from "../src/cimd-workers";
-import { cimd, jwt, mcp } from "../src/plugins";
+import { jwt } from "../src/plugins";
+import { cimd } from "../src/plugins-cimd";
+import { mcp } from "../src/plugins-mcp";
 import createMemoryAuth from "./helpers/memory-auth";
 
 /**

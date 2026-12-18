@@ -41,7 +41,7 @@ afterAll(() => {
 const gateFor = async (fetchImpl: typeof fetch, token: string | null): Promise<{ isAuthenticated: boolean; isLoading: boolean }> => {
     const client = new LunoraClient({ fetch: fetchImpl, url: "https://app.example", WebSocket: DeadSocket as unknown as typeof WebSocket });
 
-    client.setAuthToken(token);
+    client.setAuthToken(token, token);
 
     const gate = authGate(client);
     // Svelte stores are lazy: hold a live subscription so the identity store's

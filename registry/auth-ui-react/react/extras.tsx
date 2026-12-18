@@ -11,7 +11,7 @@ import { promptOneTap } from "../core/one-tap";
 import { createOrganizationLogoController } from "../core/organization-logo";
 import { dismissToast, getToasts, subscribeToasts } from "../core/toast";
 import { AuthCard, FormBanner } from "./primitives";
-import { useAuthUI } from "./provider";
+import { useAuthUI, useOptionalAuthUI } from "./provider";
 import { useController } from "./use-controller";
 
 /**
@@ -29,14 +29,15 @@ import { useController } from "./use-controller";
  */
 interface ErrorToasterProps {
     /**
-     * The dismiss button's accessible name. A prop rather than a read of the
-     * provider's `localization`, because the toaster is mounted in the app
-     * shell and must keep working outside `<AuthUIProvider>`.
+     * The dismiss button's accessible name. Defaults to the provider's
+     * `localization.dismiss`, or English when mounted outside `<AuthUIProvider>`.
      */
     dismissLabel?: string;
 }
 
-const ErrorToaster = ({ dismissLabel = DEFAULT_LOCALIZATION.dismiss }: ErrorToasterProps = {}): ReactElement => {
+const ErrorToaster = ({ dismissLabel }: ErrorToasterProps = {}): ReactElement => {
+    const provider = useOptionalAuthUI();
+    const label = dismissLabel ?? provider?.localization.dismiss ?? DEFAULT_LOCALIZATION.dismiss;
     const toasts = useSyncExternalStore(subscribeToasts, getToasts, getToasts);
 
     return (
@@ -47,7 +48,7 @@ const ErrorToaster = ({ dismissLabel = DEFAULT_LOCALIZATION.dismiss }: ErrorToas
                 <div className="lunora-auth-toast" key={toast.id} role="status">
                     <span className="lunora-auth-toast__message">{toast.message}</span>
                     <button
-                        aria-label={dismissLabel}
+                        aria-label={label}
                         className="lunora-auth-toast__dismiss"
                         onClick={() => {
                             dismissToast(toast.id);

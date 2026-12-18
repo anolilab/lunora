@@ -20,10 +20,13 @@
 import type { ScheduledJob, ScheduledJobStatus, ScheduleOptions, SchedulerHost } from "@lunora/platform";
 
 import createScheduler from "./create-scheduler";
-import type { ScheduleRecord } from "./types";
+import type { LunoraSchedulerOptions, ScheduleRecord } from "./types";
 
 /** What the Cloudflare scheduler host needs from the Worker's environment. */
 interface SchedulerHostOptions {
+    /** The Worker's `env`, read only to tell a development runtime (which cannot pin a jurisdiction) from a deployed one. */
+    env?: unknown;
+
     /**
      * Named scheduler instance — one `SchedulerDO` per name, useful for tenant
      * isolation. Defaults to `"default"`.
@@ -33,8 +36,10 @@ interface SchedulerHostOptions {
     /**
      * Data-residency jurisdiction for the `SchedulerDO`. Pass the same value as
      * the worker's own jurisdiction so scheduled state co-resides with app data.
+     * Omit it to follow the jurisdiction the app declared on its schema; `false`
+     * keeps the un-pinned namespace (jobs scheduled before the app declared one).
      */
-    jurisdiction?: "eu" | "fedramp" | "us";
+    jurisdiction?: LunoraSchedulerOptions["jurisdiction"];
 
     /**
      * The `SchedulerDO` namespace binding.
@@ -68,6 +73,7 @@ const resolveScheduledFor = (options: ScheduleOptions | undefined): number => {
  */
 const createSchedulerHost = (options: SchedulerHostOptions): SchedulerHost => {
     const scheduler = createScheduler({
+        env: options.env,
         instanceName: options.instanceName,
         jurisdiction: options.jurisdiction,
         namespace: options.namespace,

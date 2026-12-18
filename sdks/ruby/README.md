@@ -169,6 +169,14 @@ A requeued or rate-limited replay must not stop the read loop: the retry runs on
 
 `client.whisper_subscribe(topic) { |value| ... }` joins a topic: the first listener sends `whisper_subscribe`, and removing the last one sends `whisper_unsubscribe`. Each attach rejoins every topic after `connect`. `client.whisper(topic, data)` relays `data` to the topic's other members. It is not queued: it returns `false`, and sends nothing, when no socket is attached. `client.connect_room(name) { |message| ... }` joins the topic `room:<name>` and returns a handle whose `send(message)` relays to the room and whose `close` leaves it. A room is never acknowledged, so there is nothing to wait for before sending.
 
+A denied join is silent, but both take an optional `on_error:` callable that receives the refusals the shard does report, as a `Lunora::SubscriptionError`: `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations (one per distinct topic joined and per distinct non-room topic sent to, since a room send is authorized on each message and takes none; a reconnect resets them), which every joined topic receives. Joins past the 64-topic membership limit are dropped without an error. A listener that joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it is handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it arrives. A topic's `on_error` goes when its listener does: an unsubscribe waits for a refusal another thread is already handing it, so none reaches it once the unsubscribe has returned, and an `on_error` may unsubscribe its own listener. An unsubscribe made inside one of the client's `on_error` callbacks does not wait, so two callbacks may close each other's rooms; a refusal another thread is handing that listener may then still be running when it returns. A refusal reaches no listener once another socket has replaced the one that sent it. An `on_error` must not wait for another thread that closes one of the same client's rooms: that close waits for the `on_error` to return.
+
+A topic's join waits for a leave of it that is still being sent, so a room opened as the previous one on its topic closes can return before its join goes out. Until that join is sent, and after a reconnect until the topic is rejoined, the room's `send` (and `whisper` on its topic) returns `false` instead of reaching the shard ahead of the join, which would drop it. A join that waited like this and then failed is dropped without an error, and the next listener on the topic sends it again and hears that join's own verdict, not a refusal the failed one got. A leave whose send raises may still have reached the shard, so the topic counts as left and the next listener on it sends the join again. A join whose send raises may have reached the shard too: the call raises without a room, and the topic's leave is sent once no listener is left on it; if that leave raises as well, the next frame sent on the same socket sends it again first. On a socket nothing else is sent on, `retry_due_subscriptions` sends it at a deadline `next_subscription_retry_at` reports.
+
+```ruby
+client.whisper_subscribe("cursors", on_error: ->(error) { warn "#{error.code}: #{error.message}" }) { |value| ... }
+```
+
 The handler, like `handle_frame`, never raises into your read loop: a frame that is not JSON, or
 JSON not shaped like a server frame, is ignored (a non-integer `cursor` is not
 tracked), and a consumer callback that raises is contained so the others still
@@ -250,7 +258,7 @@ serialises (a file, a SQLite text column) round-trips a `WireBigInt`,
 args no longer decode is purged and settled `OFFLINE_WRITE_UNDECODABLE` rather
 than replayed with substitute args.
 
-A replay the server rate-limits (`RATE_LIMITED` / `TOO_MANY_REQUESTS`) is
+A replay the server rate-limits (`TOO_MANY_REQUESTS`) is
 re-queued, never dropped; `FlushReport#retry_after_ms` carries the envelope's
 `data.retryAfterMs`, and a flush inside that window is a no-op that reports the
 time remaining.
@@ -272,32 +280,7 @@ answers `WIRE_DECODE_FAILED` has refused the write, which settles rejected. Shou
 unexpected raise out of a flush, every write it had drained but not yet settled
 is put back at the front of the queue before the exception propagates.
 
-`client.identity` is an opaque, **non-secret** stamp — a user id, not a bearer
-token. It is persisted with every queued write and re-checked before that write
-replays, so a restart cannot push one user's queued writes as another. Left
-`nil`, a write is stamped with a `Lunora::TokenStamp` — a digest of
-`client.auth_token` (the reference client's, never the token itself), persisted
-as `{"tokenDigest" => …}` — and `nil` only when there is no token either, so a
-write queued under one token is never sent with another. Under a different
-token it is rejected `OFFLINE_IDENTITY_CHANGED`; with no token at all it is
-held, still queued and persisted and unsettled, in its place in line, until one
-is set. A flush sends each write with the token its identity was checked
-against, so a token set mid-flush applies from the next flush, never to the
-rest of the current one. Setting `identity` is what lets a token refresh keep
-the queue. A record persisted by an earlier build with a `nil` stamp is rejected
-the same way once a token is held, since `nil` then said nothing about whose
-write it was. `identity` may be any string: a token stamp is its own type, so no
-identity, however it is spelled, can match a token's writes, nor a token stamp
-an identity's. Changing `identity` from one set value to another (signing out
-included) drops every subscription's resume cursor and epoch and empties every
-shape view (its callback receives `[]`), and with `identity` unset setting a
-different `auth_token` (or clearing it) does the same, since the token's digest
-is then the identity. Reconnect your socket under the new credential and the
-resubscribe is a cold one.
-
-Ruby strings cannot hold a lone UTF-16 surrogate, so a token digests over the
-UTF-16 code units of its characters; bytes that are not valid in its encoding
-digest as replacement characters instead of raising.
+A token needs its identity: set `identity` before `auth_token`. Both raise `ArgumentError` for a token set with no identity, and for clearing the identity while a token is set. A write is stamped with its identity alone, never with a digest of the token, so no credential sits in the queue store.
 
 Ruby's `Mutex` is **not reentrant**, so every consumer callback — a transform, a
 `precondition`, a settled listener — runs with the client's lock released. That

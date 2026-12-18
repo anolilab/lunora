@@ -1,8 +1,8 @@
 import type { ReactElement } from "react";
 import { useState } from "react";
 
-import type { ChessMove, ChessState, PieceColor, PieceType, Square } from "../../lunora/chess.js";
-import { getValidMoves, squareToName } from "../../lunora/chess.js";
+import type { ChessMove, ChessState, PieceColor, PieceType, Square } from "../../lunora/chess";
+import { getValidMoves, squareToName } from "../../lunora/chess";
 
 /**
  * Callback ref that opens the dialog as it attaches.

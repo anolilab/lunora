@@ -78,7 +78,7 @@ schemas instead of raw SQL, `@lunora/d1/drizzle` takes a client and returns driz
 (`d1Drizzle(client)`, `d1DrizzleSession(client, bookmark)`) or runs a typed
 `d1Batch(client, [...])`.
 
-> This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/api/d1)**.
+> This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/packages/d1)**.
 
 ## Related
 

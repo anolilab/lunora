@@ -1,3 +1,28 @@
+## @lunora/advisor [1.0.0-alpha.305](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.304...@lunora/advisor@1.0.0-alpha.305) (2026-12-18)
+
+- feat(bindings): read many KV keys in one operation with ctx.kv.getMany (#1942)
+
+## @lunora/advisor [1.0.0-alpha.304](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.303...@lunora/advisor@1.0.0-alpha.304) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
+## @lunora/advisor [1.0.0-alpha.303](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.302...@lunora/advisor@1.0.0-alpha.303) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+
+## @lunora/advisor [1.0.0-alpha.302](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.301...@lunora/advisor@1.0.0-alpha.302) (2026-12-09)
+
+- feat(server)!: add defineLock for non-blocking action locks (#1868)
+
+## @lunora/advisor [1.0.0-alpha.301](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.300...@lunora/advisor@1.0.0-alpha.301) (2026-12-04)
+
+- fix(advisor): point public actions at a durable rate-limit store (#1823)
+
+## @lunora/advisor [1.0.0-alpha.300](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.299...@lunora/advisor@1.0.0-alpha.300) (2026-12-04)
+
+- fix(config): summarise exempted advisories in the bundler banner (#1821)
+
 ## @lunora/advisor [1.0.0-alpha.299](https://github.com/anolilab/lunora/compare/@lunora/advisor@1.0.0-alpha.298...@lunora/advisor@1.0.0-alpha.299) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

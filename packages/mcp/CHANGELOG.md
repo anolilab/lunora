@@ -1,3 +1,23 @@
+## @lunora/mcp [1.0.0-alpha.299](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.298...@lunora/mcp@1.0.0-alpha.299) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+
+## @lunora/mcp [1.0.0-alpha.298](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.297...@lunora/mcp@1.0.0-alpha.298) (2026-12-16)
+
+- feat: explain an RLS decision from Studio, MCP and the CLI (#1895)
+
+## @lunora/mcp [1.0.0-alpha.297](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.296...@lunora/mcp@1.0.0-alpha.297) (2026-12-10)
+
+- feat!: add migrate and report-bug skills, default error docsUrl (#1869)
+
+## @lunora/mcp [1.0.0-alpha.296](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.295...@lunora/mcp@1.0.0-alpha.296) (2026-12-05)
+
+- fix: make names, errors and signatures consistent across packages (#1844)
+
+## @lunora/mcp [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.294...@lunora/mcp@1.0.0-alpha.295) (2026-12-04)
+
+- fix(auth): install only the better-auth plugins an app imports (#1827)
+
 ## @lunora/mcp [1.0.0-alpha.294](https://github.com/anolilab/lunora/compare/@lunora/mcp@1.0.0-alpha.293...@lunora/mcp@1.0.0-alpha.294) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7

@@ -70,12 +70,12 @@ describe("lunora info", () => {
     });
 
     describe("lunora info", () => {
-        it("collects @lunora/* packages, wrangler summary, and schema overview", () => {
+        it("collects @lunora/* packages, wrangler summary, and schema overview", async () => {
             expect.hasAssertions();
 
             const { logger } = recordingLogger();
 
-            const result = runInfoCommand({ cwd: workdir, logger });
+            const result = await runInfoCommand({ cwd: workdir, logger });
 
             expect(result.code).toBe(0);
 
@@ -97,7 +97,7 @@ describe("lunora info", () => {
             expect(result.snapshot?.schema?.tables.length).toBeGreaterThan(0);
         });
 
-        it("--format json keeps stdout clean and hands the snapshot back for the document", () => {
+        it("--format json keeps stdout clean and hands the snapshot back for the document", async () => {
             expect.assertions(4);
 
             const { logger } = recordingLogger();
@@ -119,7 +119,7 @@ describe("lunora info", () => {
             });
 
             try {
-                const result = runInfoCommand({ cwd: workdir, format: "json", logger });
+                const result = await runInfoCommand({ cwd: workdir, format: "json", logger });
 
                 expect(result.code).toBe(0);
 
@@ -133,13 +133,13 @@ describe("lunora info", () => {
             }
         });
 
-        it("missing wrangler is reported but does not fail", () => {
+        it("missing wrangler is reported but does not fail", async () => {
             expect.assertions(3);
 
             rmSync(join(workdir, "wrangler.jsonc"));
             const { logger, recorded } = recordingLogger();
 
-            const result = runInfoCommand({ cwd: workdir, logger });
+            const result = await runInfoCommand({ cwd: workdir, logger });
 
             expect(result.code).toBe(0);
             expect(result.snapshot?.wrangler).toBeUndefined();

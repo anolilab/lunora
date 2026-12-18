@@ -185,6 +185,7 @@ describe("agentHarness — journal order", () => {
             "wait:secret:0:call_1",
             "step:secret:settle:0:call_1",
             "step:llm:turn:1",
+            "step:tool-input-check:call_2",
             "step:secret:consume:tool:charge:call_2:0:call_1",
             "step:secret:discard:tool:charge:call_2:0:call_1",
             "step:tool:charge:call_2",

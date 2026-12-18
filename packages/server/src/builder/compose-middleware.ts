@@ -1,4 +1,5 @@
 import { tagMaskMiddleware, unionMaskColumns } from "../mask/policy-tag";
+import { readExplainLayers, tagExplainLayers } from "../rls/explain-layers";
 import { readRlsTags, tagRlsMiddleware } from "../rls/policy-tag";
 import { isPerDispatchMiddleware, tagPerDispatchMiddleware } from "./per-dispatch-tag";
 import runMiddlewareChain from "./run-middleware";
@@ -56,6 +57,13 @@ const composeMiddleware = <ContextIn, ContextOut>(chain: ReadonlyArray<Middlewar
 
     if (columns) {
         tagMaskMiddleware(composed, { columns });
+    }
+
+    // The flat tags above lose where each mask() sits among the rls() steps, which the access explainer needs.
+    const layers = chain.flatMap((middleware) => readExplainLayers(middleware));
+
+    if (layers.length > 0) {
+        tagExplainLayers(composed, layers);
     }
 
     // Re-stamped for the same reason and with the same consequence if forgotten:

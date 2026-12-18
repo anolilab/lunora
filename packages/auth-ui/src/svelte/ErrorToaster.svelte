@@ -9,13 +9,17 @@
     import { DEFAULT_LOCALIZATION } from "../core/localization";
     import type { Toast } from "../core/toast";
     import { dismissToast, getToasts, subscribeToasts } from "../core/toast";
+    import { useOptionalAuthUI } from "./context";
 
     /*
-     * The dismiss button's accessible name is a prop rather than a read of the
-     * provider's `localization`, because the toaster is mounted in the app shell
-     * and must keep working outside `<AuthUIProvider>`.
+     * The dismiss button's accessible name defaults to the provider's
+     * `localization.dismiss`. The provider is read optionally, because the
+     * toaster is mounted in the app shell and must keep working outside it.
      */
-    let { dismissLabel = DEFAULT_LOCALIZATION.dismiss }: { dismissLabel?: string } = $props();
+    let { dismissLabel }: { dismissLabel?: string } = $props();
+
+    const provider = useOptionalAuthUI();
+    const label = $derived(dismissLabel ?? provider?.core.localization.dismiss ?? DEFAULT_LOCALIZATION.dismiss);
 
     /*
      * The store is module-level (see `core/toast.ts`), not a controller bound to
@@ -49,7 +53,7 @@
         <div class="lunora-auth-toast" role="status">
             <span class="lunora-auth-toast__message">{toast.message}</span>
             <button
-                aria-label={dismissLabel}
+                aria-label={label}
                 class="lunora-auth-toast__dismiss"
                 onclick={() => {
                     dismissToast(toast.id);

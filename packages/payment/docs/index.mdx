@@ -11,7 +11,7 @@ related:
     - to: /docs/architecture
 ---
 
-`@lunora/payment` is one provider-agnostic API over Stripe, Polar, Autumn, Dodo Payments, and Creem. Webhook
+`@lunora/payment` is one provider-agnostic API over Stripe, Polar, Autumn, Dodo Payments, and Creem, plus an offline dev provider for local work and tests. Webhook
 events are verified, normalized, and applied through an explicit
 payment/subscription state machine that makes duplicate and out-of-order
 deliveries safe by construction, and synced into a durable store that rides the
@@ -66,6 +66,15 @@ imports `@lunora/payment` or reads `ctx.payments`. The adapter, which carries
 provider secrets, comes from a `config.payment(env)` thunk you pass to
 `createShardDO()`. The store is built per request from `ctx.db`, and the default
 authorizer ties `referenceId` to `ctx.auth.userId`.
+
+On a `.rls("required")` schema the store writes the `payment_*` tables past the
+schema guard, so they need no `rls()` policy for `ctx.payments` to work. The
+authorizer is what scopes a caller there. A payment table your procedure's
+`rls()` policies do name keeps those policies on top of the authorizer. Your own
+reads of those tables, `ctx.payments.store` included, still go through the guard
+and need a policy. A procedure that uses `mask()` is the exception: the mask
+keeps the unguarded writer out of reach so no step can route around it, so
+there the payment tables need `rls()` read and write policies like any other.
 
 ```ts
 import { createStripeAdapter } from "@lunora/payment/stripe";
@@ -248,7 +257,7 @@ const dodo = createDodoPaymentsAdapter({
 
         return new DodoPayments({ bearerToken: env.DODO_PAYMENTS_API_KEY }) as unknown as DodoPaymentsClientLike;
     },
-    webhookSecret: env.DODO_PAYMENTS_WEBHOOK_KEY,
+    webhookSecret: env.DODO_PAYMENTS_WEBHOOK_SECRET,
 });
 ```
 
@@ -386,7 +395,7 @@ store exist:
 
 ```ts
 // lunora/http.ts
-import { webhookResponse } from "@lunora/payment";
+import { readWebhookBody, webhookResponse } from "@lunora/payment";
 import { httpAction, httpRouter } from "lunorash/server";
 import { processWebhook } from "./billing";
 
@@ -395,7 +404,8 @@ export const app = httpRouter();
 app.post(
     "/payment/webhook",
     httpAction(async (ctx, request) => {
-        const body = await request.text();
+        // Capped at 1 MiB (413 past it): the route is public, so a bare `request.text()` would buffer any size.
+        const body = await readWebhookBody(request);
         // Stripe's header. Polar, Dodo Payments, Autumn, and Creem each read their own (see the provider pages).
         const signature = request.headers.get("stripe-signature") ?? "";
 
@@ -473,7 +483,7 @@ rows with `reconcile` as below.
 
 ## Data it stores
 
-`paymentExtension` ships the store's five tables with the package. `.extend()`
+`paymentExtension` ships the store's six tables with the package. `.extend()`
 namespaces them with the `payment` key, and codegen reads them from the
 installed package, so a new column or index reaches your app when you upgrade
 `@lunora/payment`: there is nothing to copy into your schema.
@@ -504,10 +514,11 @@ available, so the per-table D1 opt-in an inline table had does not carry over.
 
 ### Upgrading
 
-- **Caller idempotency keys are now namespaced and hashed** before they reach
-  the provider. A retry that spans the deploy reaches the provider under a new
-  key, so it is not deduplicated against the attempt made before it — avoid
-  retrying a payment operation across the deploy.
+- **Caller idempotency keys are namespaced and hashed** before they reach
+  the provider. A retry that spans an upgrade from a version that sent them
+  as given reaches the provider under a different key, so it is not
+  deduplicated against the attempt made before it — avoid retrying a payment
+  operation across the upgrade.
 
 ## API reference
 
@@ -544,6 +555,20 @@ Every failure the package throws. The `status` is the HTTP status the code maps 
 
 Inside `handleWebhook`, a `WEBHOOK_EVENT_ID_MISSING` surfaces as a `5xx` rather than the `400` above, so every provider retries the delivery. See [Errors](/docs/errors) for the full catalog.
 
+### `readWebhookBody(request, maxBytes?)` and `MAX_WEBHOOK_BODY_BYTES`
+
+**Type:** `(request: Request, maxBytes?: number) => Promise<string>`
+
+Reads a webhook's raw body for the edge route, throwing `PAYLOAD_TOO_LARGE` (an `httpAction` answers `413`) past the cap. The route is public and the body is read before its signature can be checked, so a bare `request.text()` buffers whatever a caller sends. `handleWebhook` applies the same cap.
+
+**Default:** `maxBytes` is `MAX_WEBHOOK_BODY_BYTES`, 1 MiB.
+
+### `WebhookOutcome` and `webhookResponse(outcome)`
+
+**Type:** `(result: WebhookOutcome) => Response`
+
+Turns what a `processWebhook`-shaped action returns, `{ applied, status }`, back into the response the provider must see. For a subscription event the outcome can also carry `referenceId`, the reference the event concerns, so the action can refresh state it derives from that reference's plan. `webhookResponse` never sends it to the provider.
+
 ### `PAYMENT_TERMINAL_STATES` and `SUBSCRIPTION_TERMINAL_STATES`
 
 **Type:** `ReadonlySet<PaymentState>` and `ReadonlySet<SubscriptionState>`
@@ -566,7 +591,7 @@ The type of the `observability` option. `PaymentEvent.type` is one of `webhook.a
 
 **Type:** `interface PaymentAdapter`
 
-The contract every provider implements, and what a custom adapter must provide. The required members are `identifier`, `capabilities`, `createCheckout`, `createPortalSession`, `getOrCreateCustomer`, `parseWebhook`, `refundPayment`, `capturePayment`, `cancelPayment`, `getPaymentStatus`, `getSubscriptionStatus`, `cancelSubscription`, `updateSubscription` and `resumeSubscription`. The optional hooks `checkEntitlement`, `getBalances` and `reportUsage` let the facade delegate `check`, `listBalances` and `track` to the provider.
+The contract every provider implements, and what a custom adapter must provide. The required members are `identifier`, `capabilities`, `createCheckout`, `createPortalSession`, `getOrCreateCustomer`, `parseWebhook`, `refundPayment`, `capturePayment`, `cancelPayment`, `getPaymentStatus`, `getSubscriptionStatus`, `cancelSubscription`, `updateSubscription` and `resumeSubscription`. The optional hooks `checkEntitlement`, `getBalances` and `reportUsage` let the facade delegate `check`, `listBalances` and `track` to the provider. The optional `listRefunds` hook, present on Polar and Dodo only, lets `settlePendingRefund` read the refunds the provider holds for a payment.
 
 ### `PaymentStore`
 

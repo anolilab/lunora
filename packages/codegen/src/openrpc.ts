@@ -72,7 +72,7 @@ const rpcMethod = (definition: FunctionIR, tag: string): Record<string, unknown>
                 // object; `required` reflects whether the function declares any
                 // arguments at all.
                 required: Object.keys(definition.args).length > 0,
-                schema: objectSchema(definition.args),
+                schema: objectSchema(definition.args, "input"),
             },
         ],
         result: {
@@ -84,7 +84,7 @@ const rpcMethod = (definition: FunctionIR, tag: string): Record<string, unknown>
             // becomes an untyped return rather than an empty model.
             // A stream yields chunks over its WebSocket, so no single result is declared for it, whatever
             // an `.output()` validator (which a stream cannot take) would have said.
-            schema: definition.output && definition.kind !== "stream" ? validatorIrToJsonSchema(definition.output) : inferredResultSchema,
+            schema: definition.output && definition.kind !== "stream" ? validatorIrToJsonSchema(definition.output, "output") : inferredResultSchema,
         },
         summary: `${definition.kind}: ${functionPath}`,
         "x-lunora-function-kind": definition.kind,

@@ -39,6 +39,32 @@ class TestSubscriptionRetry < Minitest::Test
     [client, sent]
   end
 
+  def test_a_retry_an_owed_leaves_sender_cancels_is_not_sent
+    client = Lunora::Client.new("https://app.example", client_id: "client-test")
+    sent = []
+    failures = { "whisper_subscribe" => 1, "whisper_unsubscribe" => 1 }
+    unsubscribe = nil
+    client.attach_socket(lambda do |frame|
+      sent << frame
+      if failures.fetch(frame["type"], 0).positive?
+        failures[frame["type"]] -= 1
+        raise IOError, "#{frame["type"]} failed"
+      end
+      unsubscribe.call if frame["type"] == "whisper_unsubscribe"
+    end)
+    unsubscribe = client.subscribe("messages:list", { "channel" => "general" }, ->(_value) {})
+    client.handle_frame(JSON.generate(retry_fixture["seedFrame"]))
+    client.handle_frame(JSON.generate(retry_fixture["hintFrame"]))
+    deadline = client.next_subscription_retry_at
+    # The join and its leave raise, so the leave is owed to the next frame: the retry.
+    assert_raises(IOError) { client.whisper_subscribe("cursors") { |_value| nil } }
+    sent.clear
+
+    client.retry_due_subscriptions(deadline)
+
+    assert_equal(%w[whisper_unsubscribe unsubscribe], sent.map { |frame| frame["type"] }, "no subscribe follows the unsubscribe")
+  end
+
   def test_a_cold_retry_is_sent_once_at_the_hint
     client, sent = subscribed_client
 
@@ -217,6 +243,100 @@ class TestSubscriptionRetry < Minitest::Test
 
     assert_equal 2, client.retry_due_subscriptions(later), "both retries stay due after a failed write"
     assert_equal 2, subscribes
+  end
+
+  class Cancelled < Exception; end # rubocop:disable Lint/InheritException -- stands in for Interrupt or a Thread#raise
+
+  # Owed ahead of the first retry written, or flushed on its own once its deadline has passed too.
+  def test_a_cancelled_owed_unsubscribe_keeps_the_due_retries_due
+    [0, Lunora::RESUBSCRIBE_ACK_TIMEOUT].each do |past_flush|
+      cancel = false
+      subscribes = 0
+      client, later = two_hinted_client(lambda do |frame|
+        if cancel && frame["type"] == "unsubscribe"
+          cancel = false
+          raise Cancelled
+        end
+        subscribes += 1 if frame["type"] == "subscribe"
+      end)
+      client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+      client.next_subscription_retry_at
+      later += past_flush
+      subscribes = 0
+
+      cancel = true
+      assert_raises(Cancelled) { client.retry_due_subscriptions(later) }
+
+      assert_equal 2, client.retry_due_subscriptions(later), "both retries stay due (#{past_flush})"
+      assert_equal 2, subscribes
+    end
+  end
+
+  # A cancellation cut the flush short: the debts it did not reach keep the deadline that came due.
+  def test_an_interrupted_owed_flush_leaves_what_it_did_not_reach_due
+    first = Lunora.build_unsubscribe_frame("first")
+    client = Lunora::Client.new("https://app.example", client_id: "client-test")
+    client.attach_socket(->(frame) { raise Cancelled if frame == first })
+    owed = client.instance_variable_get(:@owed_unsubscribes)
+    owed["first"] = first
+    owed["second"] = Lunora.build_unsubscribe_frame("second")
+    client.instance_variable_set(:@owed_flush_at, 100.0)
+
+    assert_raises(Cancelled) { client.retry_due_subscriptions(200.0) }
+
+    assert_equal %w[second first], owed.keys, "both are still owed"
+    assert_in_delta 100.0, client.next_subscription_retry_at, 0, "still due, not a fresh ack window away"
+  end
+
+  # A reply handled while the owed unsubscribe goes out at its deadline decides the retries it names.
+  def test_a_reply_during_the_owed_flush_decides_the_due_retries
+    client = nil
+    subscribes = 0
+    client, later = two_hinted_client(lambda do |frame|
+      subscribes += 1 if frame["type"] == "subscribe"
+      next unless frame == Lunora.build_unsubscribe_frame("gone")
+
+      # A terminal error for sub_1 and a later hint for sub_2.
+      client.handle_frame(JSON.generate({ "id" => "sub_1", "type" => "error",
+                                          "error" => { "code" => "FORBIDDEN", "message" => "no longer allowed" } }))
+      client.handle_frame(JSON.generate({ "id" => "sub_2", "type" => "error",
+                                          "error" => { "code" => "SUBSCRIPTION_REFRESH_FAILED", "message" => "refresh failed",
+                                                       "retryAfterMs" => 3_600_000 } }))
+    end)
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+    client.next_subscription_retry_at
+    subscribes = 0
+
+    assert_equal 0, client.retry_due_subscriptions(later + Lunora::RESUBSCRIBE_ACK_TIMEOUT)
+    assert_equal 0, subscribes, "neither retry goes out"
+    assert_operator client.next_subscription_retry_at, :>, later + Lunora::RESUBSCRIBE_ACK_TIMEOUT, "sub_2 waits for its new hint"
+  end
+
+  # A retry call made while another writes what is owed (here from its sender) leaves the due retries to
+  # it: the replies that write hears decide them.
+  def test_a_retry_call_during_the_owed_flush_leaves_the_due_retries_to_it
+    client = nil
+    later = nil
+    inner = nil
+    subscribes = 0
+    client, later = two_hinted_client(lambda do |frame|
+      subscribes += 1 if frame["type"] == "subscribe"
+      next unless frame == Lunora.build_unsubscribe_frame("gone")
+
+      inner = client.retry_due_subscriptions(later + Lunora::RESUBSCRIBE_ACK_TIMEOUT)
+      client.handle_frame(JSON.generate({ "id" => "sub_1", "type" => "error",
+                                          "error" => { "code" => "FORBIDDEN", "message" => "no longer allowed" } }))
+      client.handle_frame(JSON.generate({ "id" => "sub_2", "type" => "error",
+                                          "error" => { "code" => "SUBSCRIPTION_REFRESH_FAILED", "message" => "refresh failed",
+                                                       "retryAfterMs" => 3_600_000 } }))
+    end)
+    client.instance_variable_get(:@owed_unsubscribes)["gone"] = Lunora.build_unsubscribe_frame("gone")
+    client.next_subscription_retry_at
+    subscribes = 0
+
+    assert_equal 0, client.retry_due_subscriptions(later + Lunora::RESUBSCRIBE_ACK_TIMEOUT)
+    assert_equal 0, inner, "the overlapping call sends nothing"
+    assert_equal 0, subscribes, "neither retry goes out"
   end
 
   def test_a_detach_mid_batch_stops_the_retries

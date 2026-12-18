@@ -61,7 +61,9 @@ interface LiveStreamEvent {
 /** Options for {@link LiveStream.subscribe}. */
 /** A subscribe the shard refused for good: a reconnect would only be refused again. */
 interface LiveStreamSubscribeError {
-    /** The HTTP status of the refusal, e.g. 403, 409 or 429. */
+    /** Set when the cause is not an HTTP refusal (`status` is `0`): what went wrong and how to fix it. */
+    message?: string;
+    /** The HTTP status of the refusal, e.g. 403, 409 or 429; `0` when the runtime cannot stream (see `message`). */
     status: number;
     subscriptionId: string;
     topic: string;
@@ -101,7 +103,7 @@ interface LiveStream {
     readonly connectionId: string | undefined;
     /** Observe every event on the connection; returns an unsubscribe handle. */
     onEvent: (handler: (event: LiveStreamEvent) => void) => () => void;
-    /** Resolves once the first connection is established (rejects only if `close`d first). */
+    /** Resolves once the first connection is established; rejects if `close`d first, or once a response shows the runtime's `fetch` cannot stream. */
     readonly ready: Promise<void>;
     /** Follow a topic; returns an unsubscribe handle. */
     subscribe: (options: LiveStreamSubscribeOptions) => () => void;
@@ -194,6 +196,11 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     // closed-over initial value inside `run()`'s loop — it is flipped by
     // `close()` from another task, which control-flow analysis cannot see.
     const isClosed = (): boolean => closed;
+
+    /** The refusal every subscription gets once a response has shown this runtime's `fetch` cannot stream. */
+    let cannotStream: string | undefined;
+    // A function for the same reason as `isClosed`: `pump` sets `cannotStream` where the loop's narrowing cannot see it.
+    const streamingRefused = (): boolean => cannotStream !== undefined;
 
     let resolveReady: (() => void) | undefined;
     let rejectReady: ((error: Error) => void) | undefined;
@@ -308,7 +315,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     };
 
     /** Drop a subscription the shard refused for good, and tell the callers that asked for it. */
-    const refuse = (subscriptionId: string, entry: LiveSubscription, status: number): void => {
+    const refuse = (subscriptionId: string, entry: LiveSubscription, status: number, message?: string): void => {
         if (subscriptions.get(subscriptionId) !== entry) {
             return;
         }
@@ -317,7 +324,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
 
         for (const listener of entry.errors) {
             try {
-                listener({ status, subscriptionId, topic: entry.topic });
+                listener({ ...(message === undefined ? {} : { message }), status, subscriptionId, topic: entry.topic });
             } catch {
                 // A user callback threw; the other listeners and the remaining registrations still run.
             }
@@ -388,7 +395,48 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         return true;
     };
 
+    /**
+     * The response has no readable body: React Native's `fetch` has no streaming response, so an SSE connection
+     * never delivers, and no reconnect can change that. Every subscription hears why, now or when it subscribes,
+     * and `ready` rejects. The stream stays open, not closed: a shared connection is reused by the next
+     * subscriber, and `subscribe` on a closed one throws inside a framework effect.
+     */
+    const failWithoutStreaming = (): void => {
+        const message =
+            "live stream: this runtime's fetch returned a response without a readable stream body, so live events cannot be delivered. Pass a streaming-capable fetch as the client's `fetch` option (on React Native, `fetch` from `expo/fetch`).";
+
+        cannotStream = message;
+        rejectReady?.(new Error(message));
+        resolveReady = undefined;
+        rejectReady = undefined;
+
+        // A snapshot: `refuse` deletes entries and runs their callbacks, and one that re-subscribes under the
+        // same id would otherwise be visited again, forever.
+        const pending = [...subscriptions];
+
+        for (const [id, entry] of pending) {
+            refuse(id, entry, 0, message);
+        }
+    };
+
     const pump = async (response: Response): Promise<void> => {
+        // Typed non-null by lib.dom, but a buffering `fetch` (React Native) hands back a response without one.
+        const body = response.body as ReadableStream<Uint8Array> | null | undefined;
+
+        // A null body is a connection that ended (a 204, or a proxy answering without one during a deploy):
+        // the loop reconnects. Only a body that cannot be read as a stream means the runtime cannot stream.
+        if (body === null) {
+            connectionId = undefined;
+
+            return;
+        }
+
+        if (typeof body?.getReader !== "function") {
+            failWithoutStreaming();
+
+            return;
+        }
+
         const header = response.headers.get(LIVE_CONNECTION_HEADER);
 
         connectionId = header ?? undefined;
@@ -426,16 +474,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             rejectReady = undefined;
         })();
 
-        const reader = response.body?.getReader();
-
-        // The connection has ended: its drain must not hold up the reconnect. With the connection id cleared, the drain
-        // stops claiming controls, and a drain that finishes later cannot resolve `ready` for a connection that is gone.
-        if (reader === undefined) {
-            connectionId = undefined;
-            registered.catch(() => undefined);
-
-            return;
-        }
+        const reader = body.getReader();
 
         const decoder = new TextDecoder();
         let buffer = "";
@@ -484,7 +523,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     };
 
     const run = async (): Promise<void> => {
-        while (!isClosed()) {
+        while (!isClosed() && !streamingRefused()) {
             aborter = new AbortController();
 
             try {
@@ -511,7 +550,7 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             // it would be refused, and its refusal would abort the next connect attempt.
             connectionId = undefined;
 
-            if (isClosed()) {
+            if (isClosed() || streamingRefused()) {
                 return;
             }
 
@@ -591,6 +630,16 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
 
             if (active === undefined) {
                 subscriptions.set(subscriptionId, entry);
+
+                if (cannotStream !== undefined) {
+                    const message = cannotStream;
+
+                    // On a later task, as a refusal from the server would arrive: an `onError` that subscribes again
+                    // must not recurse into this call.
+                    setTimeout(() => {
+                        refuse(subscriptionId, entry, 0, message);
+                    }, 0);
+                }
 
                 // Before the first connect there is no connection id to name, so nothing is sent: the connect
                 // registers every active subscription (`resubscribeAll`) once it has one.

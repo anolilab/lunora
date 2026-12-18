@@ -4,7 +4,7 @@ import { effectiveKind } from "../../../shared/effective-kind";
 import type { OperatorKind } from "../../../shared/field-operators";
 import { FieldOperatorError, isFieldOperator, operatorFields as sharedOperatorFields, resolveFieldOperators } from "../../../shared/field-operators";
 import { expandFieldPaths, FieldPathError, isFieldPath, readFieldPath, splitFieldPath } from "../../../shared/json-field-path";
-import type { PatchWriteOptions, TableDefinitionLike, ValidatorLike } from "./schema-types";
+import type { InsertVerifier, PatchWriteOptions, TableDefinitionLike, ValidatorLike } from "./schema-types";
 
 /** Kinds whose stored value is a plain JS number: `v.timestamp()` and `v.date()` hold epoch milliseconds. */
 const NUMBER_KINDS: ReadonlySet<string> = new Set(["date", "number", "timestamp"]);
@@ -185,6 +185,16 @@ const patchDependsOnRow = (definition: TableDefinitionLike, patch: Record<string
     operatorFields(definition, patch).size > 0 || Object.keys(patch).some((field) => isFieldPath(field));
 
 /**
+ * Run the caller-supplied insert check, if any, against the row about to be written.
+ * @throws LunoraError `FORBIDDEN` when it says no.
+ */
+const assertInsertAllowed = (verify: InsertVerifier | undefined, row: Record<string, unknown>): void => {
+    if (verify !== undefined && !verify(row)) {
+        throw new LunoraError("FORBIDDEN", "insert denied by policy");
+    }
+};
+
+/**
  * Run the caller-supplied post-image check, if any, against the row about to be written.
  * @throws LunoraError `FORBIDDEN` when it says no. The message is table-agnostic on purpose.
  */
@@ -203,4 +213,4 @@ const readPatchField = (document: Record<string, unknown>, field: string): unkno
     }
 };
 
-export { assertPatchAllowed, operatorFields, patchDependsOnRow, readPatchField, resolvePatch };
+export { assertInsertAllowed, assertPatchAllowed, operatorFields, patchDependsOnRow, readPatchField, resolvePatch };

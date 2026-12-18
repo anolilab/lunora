@@ -1,8 +1,8 @@
 import type { FunctionReference } from "@lunora/client";
 import { LunoraClient } from "@lunora/client";
 import { onlineManager, QueryClient } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { ReactElement, Ref } from "react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import type { ReactElement, ReactNode, Ref } from "react";
 import { createRef, useImperativeHandle } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -72,6 +72,34 @@ const Harness = ({ onCall }: HarnessProps): ReactElement => {
 };
 
 describe("useMutation", () => {
+    it("reports `error` as undefined before a failure, the failure after it, and undefined again after reset", async () => {
+        expect.hasAssertions();
+
+        const mock = createMockClient();
+        const failure = new Error("boom");
+
+        mock.mutation.mockRejectedValue(failure);
+
+        const wrapper = ({ children }: { children: ReactNode }): ReactElement => <LunoraProvider client={mock.asClient}>{children}</LunoraProvider>;
+        const { result } = renderHook((): MutationHook<FunctionReference> => useMutation(makeRef("posts:create")), { wrapper });
+
+        expect(result.current.error).toBeUndefined();
+
+        await act(async () => {
+            await result.current.mutate({}).catch(() => undefined);
+        });
+
+        expect(result.current.error).toBe(failure);
+
+        act(() => {
+            result.current.reset();
+        });
+
+        await waitFor(() => {
+            expect(result.current.error).toBeUndefined();
+        });
+    });
+
     it("invokes client.mutation and flips `pending` while in-flight", async () => {
         expect.hasAssertions();
 

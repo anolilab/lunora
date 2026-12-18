@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 
 import { createAuthAdmin } from "../src/admin";
 import { createAuth } from "../src/create-auth";
-import { admin, apiKey } from "../src/plugins";
+import { admin } from "../src/plugins";
+import { apiKey } from "../src/plugins-api-key";
 
 /**
  * `createAuthAdmin`'s API key surface, against the real better-auth runtime on an

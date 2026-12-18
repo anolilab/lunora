@@ -128,6 +128,17 @@ const queueNameOverride = (argument: ObjectLiteralExpression, exportName: string
 };
 
 /**
+ * Whether a queue or topic config may declare a `schema`. A spread or a non-literal config can hide
+ * one, so those count: the emitted loader resolves to `undefined` when there is none, whereas a
+ * missed schema would silently skip send-side validation.
+ */
+const mayDeclareSchema = (config: Node | undefined): boolean =>
+    config !== undefined &&
+    (!Node.isObjectLiteralExpression(config) ||
+        findObjectProperty(config, "schema") !== undefined ||
+        config.getProperties().some((property) => Node.isSpreadAssignment(property)));
+
+/**
  * Lift a queue's config object literal into {@link QueueIR} — the second argument
  * of `defineSubscription(topic, {...})` is the same shape as `defineQueue({...})`
  * minus `mode` (a subscription is always a push consumer).
@@ -142,6 +153,7 @@ const queueFromConfig = (argument: ObjectLiteralExpression, exportName: string, 
         line: declarationLineOf(argument),
         mode: "push",
         name: queueNameOverride(argument, exportName) ?? queueDefaultName(exportName),
+        ...(mayDeclareSchema(argument) ? { hasSchema: true as const } : {}),
         ...(topic === undefined ? {} : { topic }),
         ...(handlerSite === undefined ? {} : { handlerSite }),
         tuning: {},
@@ -321,8 +333,11 @@ const queuesFromSources = (sources: ReadonlyArray<SourceFile>, lunoraDirectory: 
     }
 
     const topics = topicEntries.map((entry): TopicIR => {
+        const config = entry.call.getArguments()[0];
+
         return {
             exportName: entry.exportName,
+            ...(mayDeclareSchema(config) ? { hasSchema: true as const } : {}),
             filePath: lunoraRelativePath(lunoraDirectory, entry.call.getSourceFile().getFilePath()),
             line: declarationLineOf(entry.call),
         };

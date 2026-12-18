@@ -75,7 +75,7 @@ Importing `@lunora/hyperdrive` (or reading `ctx.sql`) is enough: `lunora dev` an
     pnpm add -D @electric-sql/pglite @electric-sql/pglite-socket
     ```
 
-    To use your own database, set `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` (the last part is the binding name) or `localConnectionString` on the binding. The embedded database speaks PostgreSQL: a project whose only SQL driver is `mysql2` gets a warning and must set that variable to a local MySQL of its own. A plain `wrangler dev` that Lunora does not start has no embedded database either: set the variable (or `localConnectionString`) there too. If the embedded database will not start from data an older version wrote, `lunora dev` names the directory: delete it to start over (its local rows go with it) or set the variable above.
+    To use your own database, set `CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE` (the last part is the binding name) or `localConnectionString` on the binding. Under `vite dev` and `vite preview` the variable can also come from Vite's `.env.<mode>` files, as `@cloudflare/vite-plugin` reads them; a value in the shell wins. So can the `CLOUDFLARE_ENV` that picks the wrangler environment, but only for `vite dev` and `vite build`: `vite preview` runs the config the build wrote for its environment. The embedded database speaks PostgreSQL: a project whose only SQL driver is `mysql2` gets a warning and must set that variable to a local MySQL of its own. A plain `wrangler dev` that Lunora does not start has no embedded database either: set the variable (or `localConnectionString`) there too. If the embedded database will not start from data an older version wrote, `lunora dev` names the directory: delete it to start over (its local rows go with it) or set the variable above.
 
 - **On deploy**, set the origin's connection string and a token that may edit Hyperdrive (`CLOUDFLARE_API_TOKEN` with _Hyperdrive: Edit_, plus `CLOUDFLARE_ACCOUNT_ID`):
 
@@ -186,23 +186,33 @@ Three things to know before you build on it:
 
 ## Reactive `.global()` over Hyperdrive
 
-The `@lunora/hyperdrive/global` subpath is the opposite trade-off: Lunora **owns** the schema and a `.global()` table gets a real column-per-field layout on your Postgres/MySQL, with every write routed through the shared store core. Live queries stay reactive — identical to D1 — because the writer drives the same broadcast hook. Build the writer inside the Durable Object that hosts the `.global()` store and inject it as `globalDb`:
+The `@lunora/hyperdrive/global` subpath is the opposite trade-off: Lunora **owns** the schema and a `.global({ backend: "hyperdrive" })` table gets a real column-per-field layout on your Postgres/MySQL, with every write routed through the shared store core. Live queries stay reactive — identical to D1 — because the writer drives the same broadcast hook. Wire it with `.hyperdriveGlobal({ engine, exec })` on the app builder; `exec` runs per request, so open the driver inside it:
 
 ```ts
 import { fromPostgresJs } from "@lunora/hyperdrive";
-import { createPostgresGlobalCtxDb } from "@lunora/hyperdrive/global";
+import { buildPgExec } from "@lunora/hyperdrive/global";
 
-const globalDb = createPostgresGlobalCtxDb(
-    fromPostgresJs(async () => {
-        const { default: postgres } = await import("postgres");
+import { defineApp } from "../../lunora/_generated/app";
 
-        return postgres(env.HYPERDRIVE.connectionString, { fetch_types: false, max: 5 });
-    }),
-    { schema },
-);
+const app = defineApp<Env>()
+    .shard((env) => env.SHARD)
+    .hyperdriveGlobal({
+        engine: "postgres",
+        exec: (env) =>
+            buildPgExec(
+                fromPostgresJs(async () => {
+                    const { default: postgres } = await import("postgres");
+
+                    return postgres(env.HYPERDRIVE.connectionString, { fetch_types: false, max: 5 });
+                }),
+            ),
+    })
+    .build();
 ```
 
-For MySQL use `createMysqlGlobalCtxDb` with a loader returning a `mysql2/promise` pool created with `disableEval: true` (required on Workers) and `flags: ["FOUND_ROWS"]` (`import()` the driver inside it, as with `fromMysql2`) — without `CLIENT_FOUND_ROWS` the affected-rows OCC guard sees changed (not matched) rows and raises spurious conflicts. Lower-level building blocks (`buildPgExec`, `buildMysqlExec`, `postgresDialect`, `mysqlDialect`, `createHyperdriveGlobalCtxDb`) are exported for custom wiring.
+Outside the app builder (tests, a custom host), `createPostgresGlobalCtxDb(client, { schema })` builds the same writer directly.
+
+For MySQL use `engine: "mysql"` with `buildMysqlExec` (or `createMysqlGlobalCtxDb` outside the builder) and a loader returning a `mysql2/promise` pool created with `disableEval: true` (required on Workers) and `flags: ["FOUND_ROWS"]` (`import()` the driver inside it, as with `fromMysql2`) — a pool the driver reports as created without `CLIENT_FOUND_ROWS` fails every write with an `INTERNAL` error; when the driver cannot report its flags, Lunora warns once, and a missing flag then shows up as spurious OCC conflicts on idempotent writes. Lower-level building blocks (`buildPgExec`, `buildMysqlExec`, `postgresDialect`, `mysqlDialect`, `createHyperdriveGlobalCtxDb`) are exported for custom wiring.
 
 The Hyperdrive config behind `.global()` must have **query caching disabled** (`wrangler hyperdrive create … --caching-disabled`, or `wrangler hyperdrive update <id> --caching-disabled`). Hyperdrive caches reads for up to 75 s by default and writes don't invalidate them, so the store's OCC re-reads, change-log polls and live-query re-runs would see stale rows. `lunora deploy` sets this on the configs it creates when the schema has `.global({ backend: "hyperdrive" })` tables, and warns about an already-bound config that still caches (when Cloudflare API credentials are set).
 

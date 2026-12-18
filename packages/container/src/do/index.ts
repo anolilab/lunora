@@ -13,7 +13,7 @@ import { LunoraError } from "@lunora/errors";
 import { abortDeadline } from "../../../../shared/abort-deadline";
 import { parseDurationSeconds, resolveContainerEnvVars as resolveContainerEnvVariables } from "../define-container";
 import { CONTAINER_EXEC_PATH, pathMatchesAnyDecoding } from "../exec";
-import { emitContainerLifecycle } from "../lifecycle-event";
+import { classifyContainerStop, emitContainerLifecycle } from "../lifecycle-event";
 import type { ContainerSpawnRequest } from "../spawn";
 import type { ContainerDefinition, ContainerReadinessCheck, ContainerSnapshot } from "../types";
 import runNativeExec from "./native-exec";
@@ -128,9 +128,10 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
     /**
      * Data-residency jurisdiction the app's DOs are pinned to (codegen passes the
      * schema's `.jurisdiction("…")`). Used to pin the best-effort lifecycle report
-     * to the same region as the root shard. `undefined` ⇒ un-pinned.
+     * to the same region as the root shard. `undefined` ⇒ the jurisdiction the app declared
+     * (none declared: un-pinned); `false` ⇒ un-pinned regardless.
      */
-    private readonly lunoraJurisdiction?: DurableObjectJurisdiction;
+    private readonly lunoraJurisdiction?: DurableObjectJurisdiction | false;
     /** Default port the readiness probes target when a check omits its own `port`. */
     private readonly lunoraDefaultPort?: number;
     /** Hard-cap lifetime in whole seconds (from the `hardTimeout` config), or `undefined`. */
@@ -163,12 +164,22 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
      */
     private lunoraStops = 0;
 
+    /**
+     * Why Lunora asked the running container to stop, kept until `onStop` names it
+     * in the row. In memory only: after an eviction the row falls back to the exit
+     * code. The first cause wins, because the idle and hard-timeout hooks both end
+     * in `stop()`. `startAndWaitForPorts` must not clear it: the base can deliver the
+     * previous run's `onStop` from inside that call. `start()` does clear it, because
+     * it never delivers one.
+     */
+    private lunoraStopCause?: string;
+
     public constructor(
         context: DurableObjectContext,
         env: Env,
         definition: ContainerDefinition,
         exportName?: string,
-        jurisdiction?: DurableObjectJurisdiction,
+        jurisdiction?: DurableObjectJurisdiction | false,
     ) {
         const declaredEnv = resolveContainerEnvVariables(definition, env as Record<string, unknown>, exportName);
 
@@ -392,6 +403,12 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
         const stops = this.lunoraStops;
         const wasRunning = this.beginStart();
 
+        // `start()` never syncs the previous run's pending `onStop`, so a cause
+        // recorded against that run would otherwise label the next run's exit.
+        if (!wasRunning) {
+            this.lunoraStopCause = undefined;
+        }
+
         // The patched base forwards `containerSnapshot` to `ctx.container.start()`,
         // where it replaces the image for this one start.
         await super.start({ ...baseOptions, ...(snapshot === undefined ? {} : { containerSnapshot: snapshot }) }, waitOptions);
@@ -409,7 +426,19 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
         this.lunoraOverride = undefined;
     }
 
+    /**
+     * Send SIGTERM (or `signal`) to the container. Records that the stop was
+     * requested so the `onStop` row reads as the routine event it is.
+     */
+    public override async stop(signal?: Parameters<Container<Env>["stop"]>[0]): Promise<void> {
+        this.noteStopCause("stop requested");
+
+        await super.stop(signal);
+    }
+
     public override async onActivityExpired(): Promise<void> {
+        this.noteStopCause("idle timeout");
+
         // The container slept after its `sleepAfter` idle window elapsed with no
         // proxied request or WebSocket frame. Surfacing it in the dev log +
         // Studio turns a silent disappearance into an observable event.
@@ -468,13 +497,16 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
         const envelope = emitContainerLifecycle(this.lunoraName, this.instanceId(), "stop", "hard timeout reached");
 
         this.surfaceInStudioLogs(envelope);
+        this.noteStopCause("hard timeout");
 
         await this.stop();
     }
 
     public override async onStop(parameters: StopParams): Promise<void> {
-        const envelope = emitContainerLifecycle(this.lunoraName, this.instanceId(), "stop", `${parameters.reason} (exit ${String(parameters.exitCode)})`);
+        const { level, message } = classifyContainerStop(parameters, this.lunoraStopCause);
+        const envelope = emitContainerLifecycle(this.lunoraName, this.instanceId(), "stop", message, level);
 
+        this.lunoraStopCause = undefined;
         this.surfaceInStudioLogs(envelope);
 
         // The gate belongs to the run that just ended; drop it at the earliest
@@ -671,6 +703,13 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
         }
 
         return wasRunning;
+    }
+
+    /** Record why a running container is being stopped; the first cause wins. */
+    private noteStopCause(cause: string): void {
+        if (this.ctx.container?.running === true) {
+            this.lunoraStopCause ??= cause;
+        }
     }
 
     /**

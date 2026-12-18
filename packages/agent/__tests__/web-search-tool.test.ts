@@ -64,6 +64,6 @@ describe(webSearchTool, () => {
         const throttled = searchBinding(() => new Response("slow down", { status: 429 }));
 
         await expect(webSearchTool().execute({ query: "q" }, toolContext(rejected))).resolves.toMatch(REJECTED_REQUEST);
-        await expect(webSearchTool().execute({ query: "q" }, toolContext(throttled))).rejects.toMatchObject({ code: "RATE_LIMITED" });
+        await expect(webSearchTool().execute({ query: "q" }, toolContext(throttled))).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
     });
 });

@@ -23,9 +23,11 @@ own directory:
 | `lunora-setup-hyperdrive-global` | Postgres/MySQL as a reactive `.global()` backend; D1 → Hyperdrive migration. |
 | `lunora-create-package`          | Building a reusable registry item or `@lunora/*` package.                    |
 | `lunora-migration-helper`        | Schema/data migrations, `.global()` DDL flow, the drift gate.                |
+| `lunora-migrate`                 | Porting an app from Convex, Firebase or Supabase, slice by slice.            |
 | `lunora-deploy`                  | Deploying to Cloudflare — wrangler bindings, secrets, the gate.              |
 | `lunora-performance-audit`       | `lunora insights`, scans, indexes, OCC conflicts, sharding/`.global()`.      |
 | `lunora-cloudflare-audit`        | Launch/bill audit: doctor + advisor signal, fan-out, cron, public-path cost. |
+| `lunora-report-bug`              | Minimal standalone repro + drafted GitHub issue for a Lunora bug.            |
 
 These are mirrored (via symlinks) into `.agents/skills/` and `.claude/skills/`,
 so agents working inside this repo pick them up directly, and into

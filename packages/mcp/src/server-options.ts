@@ -128,7 +128,8 @@ const resolveClient = (options: LunoraMcpServerOptions): LunoraAdminClient => {
 
     const client = new LunoraAdminClient({ fetch: options.fetch, url: options.url });
 
-    client.setAuthToken(options.token);
+    // The operator's static admin credential: it has no user behind it, so the identity is named for the credential holder.
+    client.setAuthToken(options.token, "mcp-admin");
 
     return client;
 };

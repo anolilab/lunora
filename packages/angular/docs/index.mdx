@@ -437,10 +437,11 @@ and `reset()`.
 
 ### `flag(key, defaultValue, options?)`
 
-**Type:** `<T extends FlagValue>(key: string, defaultValue: T, options?: FlagOptions) => Signal<T>`
+**Type:** `<T extends FlagValue>(key: string, defaultValue: T, options?: FlagOptions<T>) => Signal<T>`
 
-Returns a signal of one feature flag's value. Options are `client` and
-`destroyRef`.
+Returns a signal of one feature flag's value. Options are `client`, `destroyRef`
+and `schema`, a Standard Schema that checks an object flag: the signal holds the
+schema's output, or `defaultValue` when the value fails it.
 
 ### `flags(defaults, options?)`
 
@@ -454,7 +455,7 @@ Returns a signal of several feature flags, keyed as in `defaults`. Options are
 **Type:** `(options?: AuthOptions) => AuthResult`
 
 Returns the signed-in `user`, the `token` and the `status` signals, and
-`setToken(token)`, which takes `null` to clear the session. Options are `client`
+`setToken(token, subject)`, which takes `null` to clear the session. Options are `client`
 and `destroyRef`.
 
 ### `authGate(options?)`
@@ -487,7 +488,12 @@ Subscribes to one agent thread's state through the generated
 
 Renders one agent thread's messages and sends turns to it. Options are `api`,
 `threadKey`, `stream`, `send`, `sendArgs`, `cancel`, `limit`, `onError` and
-`client`.
+`client`. The result carries the `messages`, `streamingText`, `status`, `error`
+and `approvalGrants` signals, plus `send`, `cancel`, `supplySecret`,
+`declineSecret` and `revokeGrant`. The approval actions `approve`,
+`approveForThread` and `reject` take an approval target,
+`{ toolCallId, approvalSlot }`, which a message awaiting approval carries,
+rather than a bare tool-call id.
 
 ### `agent(options)`
 

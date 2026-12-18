@@ -28,7 +28,7 @@ describe("httpRoute error response", () => {
 
         // This envelope is `{ code, error, why }`: the client-visible explanation reaches the caller.
         expect(response.status).toBe(409);
-        expect(JSON.parse(text)).toStrictEqual({ code: "CONFLICT", error: "stale", why: "row moved" });
+        expect(JSON.parse(text)).toStrictEqual({ code: "CONFLICT", docsUrl: "https://lunora.sh/docs/errors#conflict", error: "stale", why: "row moved" });
         expect(text).not.toContain(SENTINEL);
         expect(JSON.stringify([...response.headers])).not.toContain(SENTINEL);
     });
@@ -112,7 +112,11 @@ describe("httpRoute searchParams", () => {
         const response = await dispatch(route, "GET", "/api/items", new Request("https://x/api/items?limit=abc"));
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "BAD_REQUEST", error: expect.stringContaining("searchParams.limit") });
+        await expect(response.json()).resolves.toMatchObject({
+            code: "BAD_REQUEST",
+            docsUrl: "https://lunora.sh/docs/errors#bad_request",
+            error: expect.stringContaining("searchParams.limit"),
+        });
     });
 
     it("an empty-but-present numeric param fails with a 400 (not coerced to 0)", async () => {
@@ -128,7 +132,11 @@ describe("httpRoute searchParams", () => {
         const response = await dispatch(route, "GET", "/api/items", new Request("https://x/api/items?limit="));
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "BAD_REQUEST", error: expect.stringContaining("searchParams.limit") });
+        await expect(response.json()).resolves.toMatchObject({
+            code: "BAD_REQUEST",
+            docsUrl: "https://lunora.sh/docs/errors#bad_request",
+            error: expect.stringContaining("searchParams.limit"),
+        });
     });
 
     it("a missing required param fails with a 400", async () => {
@@ -173,7 +181,11 @@ describe("httpRoute params", () => {
         const response = await dispatch(route, "GET", "/api/users/:id", new Request("https://x/api/users/not-a-number"));
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toMatchObject({ code: "BAD_REQUEST", error: expect.stringContaining("params.id") });
+        await expect(response.json()).resolves.toMatchObject({
+            code: "BAD_REQUEST",
+            docsUrl: "https://lunora.sh/docs/errors#bad_request",
+            error: expect.stringContaining("params.id"),
+        });
     });
 });
 
@@ -311,7 +323,11 @@ describe("httpRoute error redaction", () => {
         const response = await dispatch(route, "GET", "/api/bad", new Request("https://x/api/bad"));
 
         expect(response.status).toBe(400);
-        await expect(response.json()).resolves.toEqual({ code: "BAD_REQUEST", error: "user-facing reason" });
+        await expect(response.json()).resolves.toEqual({
+            code: "BAD_REQUEST",
+            docsUrl: "https://lunora.sh/docs/errors#bad_request",
+            error: "user-facing reason",
+        });
     });
 });
 
@@ -577,7 +593,7 @@ describe("httpRoute error mapping is structural, not instanceof", () => {
 
         expect(response.status).toBe(404);
         expect(response.headers.get("content-type")).toContain("application/json");
-        await expect(response.json()).resolves.toEqual({ code: "NOT_FOUND", error: "no such todo" });
+        await expect(response.json()).resolves.toEqual({ code: "NOT_FOUND", docsUrl: "https://lunora.sh/docs/errors#not_found", error: "no such todo" });
     });
 
     it("maps a foreign subclass of LunoraError the same way", async () => {
@@ -592,7 +608,7 @@ describe("httpRoute error mapping is structural, not instanceof", () => {
         const response = await dispatch(route, "GET", "/api/forbidden", new Request("https://x/api/forbidden"));
 
         expect(response.status).toBe(403);
-        await expect(response.json()).resolves.toEqual({ code: "FORBIDDEN", error: "not your document" });
+        await expect(response.json()).resolves.toEqual({ code: "FORBIDDEN", docsUrl: "https://lunora.sh/docs/errors#forbidden", error: "not your document" });
     });
 });
 
@@ -635,7 +651,7 @@ describe("httpRoute QUERY", () => {
         const response = await dispatch(search, "QUERY", "/api/todos/search", new Request("https://x/api/todos/search", { body, headers, method: "QUERY" }));
 
         expect(response.status).toBe(status);
-        await expect(response.json()).resolves.toMatchObject({ code });
+        await expect(response.json()).resolves.toMatchObject({ code, docsUrl: `https://lunora.sh/docs/errors#${code.toLowerCase()}` });
         expect(response.headers.get("accept-query") ?? undefined).toBe(acceptQuery);
         expect(handler).not.toHaveBeenCalled();
     });
@@ -710,7 +726,7 @@ describe("httpRoute method assertion", () => {
 
         expect(response.status).toBe(405);
         expect(response.headers.get("allow")).toBe("POST");
-        await expect(response.json()).resolves.toMatchObject({ code: "METHOD_NOT_ALLOWED" });
+        await expect(response.json()).resolves.toMatchObject({ code: "METHOD_NOT_ALLOWED", docsUrl: "https://lunora.sh/docs/errors#method_not_allowed" });
     });
 
     it("accepts HEAD on a GET route (RFC 9110: HEAD is GET without a body)", async () => {

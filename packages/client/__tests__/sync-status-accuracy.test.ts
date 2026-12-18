@@ -188,6 +188,37 @@ describe("sync status of an ackless subscription", () => {
         vi.useRealTimers();
     });
 
+    it("hands a polled refusal's docsUrl to the subscription's onError", async () => {
+        expect.assertions(1);
+
+        vi.useFakeTimers();
+
+        const { sockets, WebSocket } = createSocketHarness();
+        const fetchImpl = vi.fn<typeof fetch>(async () =>
+            jsonResponse({
+                results: [{ body: { error: { code: "FORBIDDEN", docsUrl: "https://example.test/denied", message: "denied" } }, id: 0, status: 403 }],
+            }),
+        );
+        const client = new LunoraClient({
+            fetch: fetchImpl,
+            heartbeatIntervalMs: 0,
+            pollingFallback: { afterFailedAttempts: 2, intervalMs: 1000 },
+            reconnect: FAST_RECONNECT,
+            url: "https://app.example",
+            WebSocket,
+        });
+        const links: unknown[] = [];
+
+        client.subscribe(fnRef("denied:list"), {}, () => undefined, { onError: (error: { docsUrl?: string }) => links.push(error.docsUrl) });
+        await settle();
+        await failOpens(sockets, 2);
+        await settle();
+
+        expect(links).toStrictEqual(["https://example.test/denied"]);
+
+        client.close();
+    });
+
     it("does not count a cached value as the answer of a polling connection", async () => {
         expect.assertions(5);
 

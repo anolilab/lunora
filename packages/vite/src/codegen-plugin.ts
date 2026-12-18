@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 import {
@@ -28,7 +28,7 @@ import {
     writeApiSpecMarker,
 } from "@lunora/config";
 import type { ExportGap } from "@lunora/config/cloudflare";
-import { reconcileBindingsSafely, reconcileWranglerExtras, WRANGLER_FILES, wranglerCodegenInputs } from "@lunora/config/cloudflare";
+import { findWranglerFile, reconcileBindingsSafely, reconcileWranglerExtras, WRANGLER_FILES, wranglerCodegenInputs } from "@lunora/config/cloudflare";
 import { consumeStudioWrite } from "@lunora/config/studio-host";
 import type { Project } from "ts-morph";
 import type { Plugin, ViteDevServer } from "vite";
@@ -36,6 +36,7 @@ import { isRunnableDevEnvironment } from "vite";
 
 import { createBindingDriftNotifier } from "./binding-drift";
 import { markBuildStarted, oncePerBuild } from "./build-session";
+import cloudflareConfigPath from "./cloudflare-config-path";
 import { computeConfigFingerprint } from "./config-fingerprint";
 import configFlipRegenerates from "./config-flip";
 import LUNORA_API_UPDATED_EVENT from "./hmr-events";
@@ -43,6 +44,7 @@ import { createRegenerateScheduler, HOOK_SETTLE_MS } from "./regenerate-schedule
 import type { PendingCloseMap } from "./server-close";
 import { registerDevServerClose, runPendingClose } from "./server-close";
 import type { ResolvedLunoraPluginOptions } from "./types";
+import watchPath from "./watch-path";
 
 /** Matches a project-variant tsconfig filename (`tsconfig.build.json`, …). */
 const TSCONFIG_VARIANT_RE = /[/\\]tsconfig\..+\.json$/u;
@@ -389,15 +391,28 @@ const oncePerRun = async <T>(run: CodegenSafelyResult, step: string, perform: ()
  */
 const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache): Plugin => {
     const absoluteSchemaDirectory = resolve(options.projectRoot, options.schemaDir);
-    // Read at construction, before the remote-bindings plugin can inject its temp
-    // copy of the project's config into the same options object. Resolved against
-    // the project as the Cloudflare plugin resolves it, so a `configPath` that
-    // names the project's own `wrangler.jsonc` is not counted as custom.
-    const workerConfigPath = options.cloudflare === false ? undefined : (options.cloudflare as { configPath?: unknown }).configPath;
-    const customWorkerConfig =
-        typeof workerConfigPath === "string" &&
-        workerConfigPath !== "" &&
-        !WRANGLER_FILES.some((file) => resolve(options.projectRoot, file) === resolve(options.projectRoot, workerConfigPath));
+    // Resolved against Vite's root as the Cloudflare plugin resolves it, so a
+    // `configPath` that names the file reconciliation writes (the first of
+    // `WRANGLER_FILES` present) is not counted as custom. That file is looked up
+    // per scan: deleting a `wrangler.jsonc` identical to the `wrangler.json` beside
+    // it leaves the config fingerprint, and so the server, unchanged. Compared
+    // through symlinks, since a `wrangler.jsonc` linking to the worker's file is
+    // that same file.
+    const canonical = (path: string): string => {
+        try {
+            return realpathSync(path);
+        } catch {
+            return path;
+        }
+    };
+    const runsCustomWorkerConfig = (viteRoot: string): boolean => {
+        const workerConfigPath = cloudflareConfigPath(options, viteRoot);
+
+        return (
+            workerConfigPath !== undefined &&
+            canonical(workerConfigPath) !== canonical(resolve(findWranglerFile(options.projectRoot) ?? join(options.projectRoot, WRANGLER_FILES[0])))
+        );
+    };
 
     // Read once, at construction: the env cannot change under a running server,
     // and both consumers below (the dev-only `buildStart` skip and the watcher
@@ -838,7 +853,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
 
                     // The scan plans against the project's own wrangler config, which a
                     // custom `configPath` worker does not run: it would say the wrong thing.
-                    return restartInFlight || closed || customWorkerConfig;
+                    return restartInFlight || closed || runsCustomWorkerConfig(server.config.root);
                 },
                 project: options,
                 warn: serverLogger.warn,
@@ -1150,7 +1165,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             }
 
             // Like the schema directory, `src/` may sit outside the Vite root.
-            server.watcher.add(sourceDirectory);
+            watchPath(server, sourceDirectory);
             server.watcher.on("add", onDriftSource);
             server.watcher.on("change", onDriftSource);
             server.watcher.on("unlink", onDriftSource);
@@ -1176,7 +1191,7 @@ const codegenPlugin = (options: ResolvedLunoraPluginOptions, discovery?: Discove
             ]);
 
             for (const configPath of configWatchPaths) {
-                server.watcher.add(configPath);
+                watchPath(server, configPath, [absoluteSchemaDirectory]);
             }
 
             const onConfigChange = (file: string): void => {

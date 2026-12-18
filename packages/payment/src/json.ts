@@ -11,6 +11,13 @@ export const readNumber = (object: Record<string, unknown>, key: string): number
 
 export const readBoolean = (object: Record<string, unknown>, key: string): boolean | undefined => (typeof object[key] === "boolean" ? object[key] : undefined);
 
+/** The array at `key` when every item is a string. */
+export const readStrings = (object: Record<string, unknown>, key: string): ReadonlyArray<string> | undefined => {
+    const value = object[key];
+
+    return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : undefined;
+};
+
 /** First defined string among the given keys — tolerates snake_case vs. camelCase SDK/webhook generations. */
 export const readAny = (object: Record<string, unknown>, ...keys: ReadonlyArray<string>): string | undefined => {
     for (const key of keys) {

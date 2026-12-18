@@ -1,5 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { env } from "cloudflare:workers";
 
 import { handleWaitlist } from "@/lib/waitlist";
 
@@ -7,7 +6,13 @@ import { handleWaitlist } from "@/lib/waitlist";
 export const Route = createFileRoute("/api/waitlist")({
     server: {
         handlers: {
-            POST: ({ request }) => handleWaitlist(request, { limiter: env.WAITLIST_LIMITER, store: env.WAITLIST, turnstileSecret: env.TURNSTILE_SECRET_KEY }),
+            // Imported per request, not at the top: the deploy prerenders the site in Node, which
+            // loads every route module and cannot resolve the `cloudflare:` scheme.
+            POST: async ({ request }) => {
+                const { env } = await import("cloudflare:workers");
+
+                return handleWaitlist(request, { limiter: env.WAITLIST_LIMITER, store: env.WAITLIST, turnstileSecret: env.TURNSTILE_SECRET_KEY });
+            },
         },
     },
 });

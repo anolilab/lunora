@@ -930,65 +930,67 @@ Future<void> caseIdentityChangeDiscardsQueuedWrites() async {
   equals(poster.paths.length, 0, 'the other user\'s write was never sent');
 }
 
-/// The identity stamp is a digest, not the token: an app's queue file must not
-/// become somewhere a bearer token sits at rest. The values are the reference
-/// client's, read from the shared fixture every port asserts, so none can
-/// drift from it silently.
-Future<void> caseTokenDigestMatchesTheReferenceClient() async {
-  covers('offline_unset_identity_stamps_token_digest');
+/// A token set with no identity is refused, and an identity is not cleared under a
+/// token. The account switch rejects the previous user's write instead of sending
+/// it with the next user's token. The values are the reference's, read from the
+/// shared fixture every port asserts.
+Future<void> caseTokenWithoutIdentityIsRefused() async {
+  covers('offline_token_without_identity_is_refused');
 
-  for (final raw in _scenario('tokenIdentity')['digests']! as List<Object?>) {
-    final spec = raw! as Map<String, Object?>;
-    final token = spec['token']! as String;
-
-    equals(LunoraClient(url: 'https://app.example', authToken: token).identityFingerprint(), spec['digest'], 'digest of a ${token.length}-unit token');
-  }
-
-  equals(LunoraClient(url: 'https://app.example').identityFingerprint(), null, 'no token is the signed-out identity');
-  equals(
-    LunoraClient(url: 'https://app.example', authToken: 'ignored', authSubject: 'user_1').identityFingerprint(),
-    'subj:user_1',
-    'a subject wins over the token, so a refresh keeps the queue',
-  );
-
-  // The account switch: with no subject, a write queued under one token is
-  // never sent with another, and replays under the one it was queued with.
-  final tokenSwitch = _scenario('tokenIdentity')['accountSwitch']! as Map<String, Object?>;
+  final fixture = _scenario('tokenWithoutSubject');
+  final refused = fixture['refusedToken']! as String;
+  final tokenSwitch = fixture['accountSwitch']! as Map<String, Object?>;
   final queuedUnder = tokenSwitch['queuedUnder']! as String;
+  final queuedToken = tokenSwitch['queuedToken']! as String;
+  final flushedUnder = tokenSwitch['flushedUnder']! as String;
+  final flushedToken = tokenSwitch['flushedToken']! as String;
 
-  for (final flushedUnder in <String>[tokenSwitch['flushedUnder']! as String, queuedUnder]) {
-    final poster = Poster(result: 'null');
-    final client = LunoraClient(url: 'https://app.example', post: poster.call, authToken: queuedUnder)
-      ..attachSocket((_) {})
-      ..setConnected(true)
-      ..setConnected(false);
-    final pending = client.mutation('messages:send');
+  final unnamed = LunoraClient(url: 'https://app.example');
+  var refusedUnnamed = false;
 
-    client
-      ..authToken = flushedUnder
-      ..setConnected(true);
-
-    if (flushedUnder == queuedUnder) {
-      await pending;
-      equals(canonical(poster.headers.map((headers) => headers['authorization']).toList()), canonical(<Object?>['Bearer $queuedUnder']),
-          'the same token replays the write');
-    } else {
-      try {
-        await pending;
-        failures.add('a write queued under another token should reject');
-      } on LunoraApiException catch (error) {
-        equals(error.code, offlineIdentityChanged, 'the discarded write names why');
-      }
-
-      equals(poster.paths.length, 0, 'the previous token\'s write is never sent with the next one');
-    }
+  try {
+    unnamed.authToken = refused;
+  } on StateError {
+    refusedUnnamed = true;
   }
+
+  equals(refusedUnnamed, true, 'a token without an identity is refused');
+  equals(unnamed.authToken, null, 'the refused token is not set');
+
+  final named = LunoraClient(url: 'https://app.example', authSubject: queuedUnder, authToken: queuedToken);
+  var clearedUnderToken = false;
+
+  try {
+    named.authSubject = null;
+  } on StateError {
+    clearedUnderToken = true;
+  }
+
+  equals(clearedUnderToken, true, 'the identity cannot be cleared under a token');
+  equals(named.authSubject, queuedUnder, 'the identity is unchanged');
+
+  final poster = Poster(result: 'null');
+  final client = LunoraClient(url: 'https://app.example', post: poster.call, authSubject: queuedUnder, authToken: queuedToken)
+    ..attachSocket((_) {})
+    ..setConnected(true)
+    ..setConnected(false);
+  final pending = client.mutation('messages:send');
+
+  client
+    ..authSubject = flushedUnder
+    ..authToken = flushedToken
+    ..setConnected(true);
+
+  try {
+    await pending;
+    failures.add('a write queued under another user should reject');
+  } on LunoraApiException catch (error) {
+    equals(error.code, offlineIdentityChanged, 'the discarded write names why');
+  }
+
+  equals(poster.paths.length, 0, 'the previous user\'s write is never sent with the next user\'s token');
 }
 
-/// A reconnect that lands WHILE a flush is running must not be dropped: the
-/// running flush has very likely just stopped on the transport failure that
-/// caused the disconnect, so without coalescing it its re-queued writes would
-/// sit untouched until some later reconnect happened along.
 Future<void> caseReconnectDuringAFlushIsNotLost() async {
   late LunoraClient client;
   var calls = 0;
@@ -1521,7 +1523,7 @@ Future<void> caseTransientRefusalOnAHealthySocketIsRetried() async {
 /// retry that fires after the token was cleared holds it rather than sending it
 /// with no bearer, and the same token set again replays it with that token.
 Future<void> caseRetryFlushIsGatedOnTheToken() async {
-  covers('offline_unset_identity_stamps_token_digest');
+  covers('offline_write_held_for_credential_replays_after_token_refresh');
 
   final timers = _FakeTimers();
 
@@ -1539,6 +1541,7 @@ Future<void> caseRetryFlushIsGatedOnTheToken() async {
     final client = LunoraClient(
       url: 'https://app.example',
       post: post,
+      authSubject: 'user-1',
       authToken: 'token-a',
       offlineQueue: OfflineQueue(persistence: MemoryPersistence(), queueBeforeFirstConnect: true),
     );
@@ -1551,12 +1554,14 @@ Future<void> caseRetryFlushIsGatedOnTheToken() async {
     equals(timers.live.length, 1, 'the 503 arms a retry');
 
     client.authToken = null;
+    client.authSubject = null;
     await _settle();
     timers.fire();
     await _settle();
     equals(bearers.length, 1, 'held: the retry sends nothing once the token is gone');
     equals(client.pendingWrites, 1, 'the write is still queued');
 
+    client.authSubject = 'user-1';
     client.authToken = 'token-a';
     await _settle();
     await pending.done;

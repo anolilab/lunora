@@ -214,7 +214,8 @@ ${url}/docs/exit-codes
 
 A different server from the docs endpoint above: \`@lunora/mcp\` exposes one
 **deployment**. Always advertised — \`lunora_list_functions\`,
-\`lunora_list_tables\`, \`lunora_get_function_schema\`, \`lunora_run_query\`, and
+\`lunora_list_tables\`, \`lunora_get_function_schema\`, \`lunora_explain_access\`
+(why RLS allows, denies or filters a caller), \`lunora_run_query\`, and
 \`lunora_explain_error\` (pass an error \`code\` or a raw \`message\` and get the
 catalog's status, title and hint — static data, no deployment or token needed).
 

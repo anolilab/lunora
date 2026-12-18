@@ -20,13 +20,16 @@ better-auth's. Lunora re-exports the factories under
 
 ## Supported plugins
 
-Re-exported from `@lunora/auth/plugins`:
+Re-exported from `@lunora/auth/plugins`, except the six that come from their own
+`@better-auth/*` package. Those have a subpath each, so an app installs only the
+packages for the plugins it imports (see the install table in the package overview).
+Their client halves are at `.../client`, for example
+`@lunora/auth/plugins/passkey/client`:
 
 ```ts
 import {
     admin,
     anonymous,
-    apiKey,
     bearer,
     captcha,
     createAccessControl,
@@ -39,22 +42,21 @@ import {
     jwt,
     lastLoginMethod,
     magicLink,
-    mcp,
     multiSession,
-    oauthDeviceAuthorization,
-    oauthProvider,
     oAuthProxy,
     oneTap,
     oneTimeToken,
     organization,
-    passkey,
     phoneNumber,
-    requireMcpAuth,
-    scim,
     siwe,
     twoFactor,
     username,
 } from "@lunora/auth/plugins";
+import { apiKey } from "@lunora/auth/plugins/api-key";
+import { mcp, requireMcpAuth } from "@lunora/auth/plugins/mcp";
+import { oauthDeviceAuthorization, oauthProvider } from "@lunora/auth/plugins/oauth-provider";
+import { passkey } from "@lunora/auth/plugins/passkey";
+import { scim } from "@lunora/auth/plugins/scim";
 ```
 
 Each factory configures one better-auth feature. Add the ones you want to
@@ -88,20 +90,20 @@ behaviour and the full option reference are better-auth's, linked per row.
 
 ### Tokens and machine clients
 
-| Export                                                        | What it adds                                                                                                                                                                                                                                                                                                                                                                                                      | Reference                                                                                          |
-| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `bearer`                                                      | Accept the session token as an `Authorization: Bearer` header instead of a cookie (native / CLI clients).                                                                                                                                                                                                                                                                                                         | [better-auth: bearer](https://www.better-auth.com/docs/plugins/bearer)                             |
-| `apiKey`                                                      | Programmatic API keys for scripts, CI, and machine clients, with their own expiry, rate limits, and permissions.                                                                                                                                                                                                                                                                                                  | [better-auth: API key](https://www.better-auth.com/docs/plugins/api-key)                           |
-| `cimd`                                                        | Client ID Metadata Documents: a client uses an HTTPS URL as its `client_id`, and the server fetches the client's metadata from it. Opt-in. On Cloudflare Workers, pass the default export of `@lunora/auth/cimd/workers` (`workersCimdFetch()`) as its fetch transport.                                                                                                                                           | —                                                                                                  |
-| `createInsufficientScopeError`                                | Builds the RFC 6750 insufficient-scope error a protected MCP handler throws, so `requireMcpAuth` answers 403 with a `WWW-Authenticate` challenge naming the missing scopes.                                                                                                                                                                                                                                       | —                                                                                                  |
-| `jwt`                                                         | Issue verifiable JSON Web Tokens (JWTs) with a JSON Web Key Set (JWKS) endpoint for services that expect a token.                                                                                                                                                                                                                                                                                                 | [better-auth: JWT](https://www.better-auth.com/docs/plugins/jwt)                                   |
-| `oauthProvider`                                               | Turn your app into an OAuth/OpenID Connect provider other apps sign in with. Replaces `oidcProvider`, removed in better-auth 1.7.                                                                                                                                                                                                                                                                                 | [better-auth: OAuth provider](https://www.better-auth.com/docs/plugins/oauth-provider)             |
-| `genericOAuth`                                                | Add any OAuth2 / OIDC provider beyond the built-in social ones.                                                                                                                                                                                                                                                                                                                                                   | [better-auth: generic OAuth](https://www.better-auth.com/docs/plugins/generic-oauth)               |
-| `oAuthProxy`                                                  | Route OAuth callbacks through one stable URL (useful for preview / branch deploys).                                                                                                                                                                                                                                                                                                                               | [better-auth: OAuth proxy](https://www.better-auth.com/docs/plugins/oauth-proxy)                   |
-| `oneTimeToken`                                                | Issue and verify single-use tokens (short-lived hand-off links).                                                                                                                                                                                                                                                                                                                                                  | [better-auth: one-time token](https://www.better-auth.com/docs/plugins/one-time-token)             |
-| `deviceAuthorization`                                         | OAuth 2.0 device grant for CLIs, TVs, and other input-constrained clients.                                                                                                                                                                                                                                                                                                                                        | [better-auth: device authorization](https://www.better-auth.com/docs/plugins/device-authorization) |
-| `oauthDeviceAuthorization`                                    | The device grant (RFC 8628) for third-party clients of the `oauthProvider` above. Split out of `oauthProvider` in better-auth 1.7, so a provider that does not want the device endpoints no longer serves them.                                                                                                                                                                                                   | [better-auth: OAuth provider](https://www.better-auth.com/docs/plugins/oauth-provider)             |
-| `mcp` / `requireMcpAuth` / `createMcpProtectedRequestHandler` | OAuth-protect a Model Context Protocol server. Pairs with [`@lunora/mcp`](/docs/packages/mcp), whose `createAuthedMcpFetchHandler` mounts a Lunora MCP server behind `requireMcpAuth`. `withMcpAuth` was renamed `requireMcpAuth` in better-auth 1.7; `createMcpProtectedRequestHandler` is the split-deployment form (a resource server with no auth instance) and replaced 1.7.0-rc's short-lived `mcpHandler`. | [better-auth: MCP](https://www.better-auth.com/docs/plugins/mcp)                                   |
+| Export                                                        | What it adds                                                                                                                                                                                                                                                                                                                                                     | Reference                                                                                          |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `bearer`                                                      | Accept the session token as an `Authorization: Bearer` header instead of a cookie (native / CLI clients).                                                                                                                                                                                                                                                        | [better-auth: bearer](https://www.better-auth.com/docs/plugins/bearer)                             |
+| `apiKey`                                                      | Programmatic API keys for scripts, CI, and machine clients, with their own expiry, rate limits, and permissions.                                                                                                                                                                                                                                                 | [better-auth: API key](https://www.better-auth.com/docs/plugins/api-key)                           |
+| `cimd`                                                        | Client ID Metadata Documents: a client uses an HTTPS URL as its `client_id`, and the server fetches the client's metadata from it. Opt-in. On Cloudflare Workers, pass the default export of `@lunora/auth/cimd/workers` (`workersCimdFetch()`) as its fetch transport.                                                                                          | —                                                                                                  |
+| `createInsufficientScopeError`                                | Builds the RFC 6750 insufficient-scope error a protected MCP handler throws, so `requireMcpAuth` answers 403 with a `WWW-Authenticate` challenge naming the missing scopes.                                                                                                                                                                                      | —                                                                                                  |
+| `jwt`                                                         | Issue verifiable JSON Web Tokens (JWTs) with a JSON Web Key Set (JWKS) endpoint for services that expect a token.                                                                                                                                                                                                                                                | [better-auth: JWT](https://www.better-auth.com/docs/plugins/jwt)                                   |
+| `oauthProvider`                                               | Turn your app into an OAuth/OpenID Connect provider other apps sign in with. Replaces `oidcProvider`, removed in better-auth 1.7.                                                                                                                                                                                                                                | [better-auth: OAuth provider](https://www.better-auth.com/docs/plugins/oauth-provider)             |
+| `genericOAuth`                                                | Add any OAuth2 / OIDC provider beyond the built-in social ones.                                                                                                                                                                                                                                                                                                  | [better-auth: generic OAuth](https://www.better-auth.com/docs/plugins/generic-oauth)               |
+| `oAuthProxy`                                                  | Route OAuth callbacks through one stable URL (useful for preview / branch deploys).                                                                                                                                                                                                                                                                              | [better-auth: OAuth proxy](https://www.better-auth.com/docs/plugins/oauth-proxy)                   |
+| `oneTimeToken`                                                | Issue and verify single-use tokens (short-lived hand-off links).                                                                                                                                                                                                                                                                                                 | [better-auth: one-time token](https://www.better-auth.com/docs/plugins/one-time-token)             |
+| `deviceAuthorization`                                         | OAuth 2.0 device grant for CLIs, TVs, and other input-constrained clients.                                                                                                                                                                                                                                                                                       | [better-auth: device authorization](https://www.better-auth.com/docs/plugins/device-authorization) |
+| `oauthDeviceAuthorization`                                    | The device grant (RFC 8628) for third-party clients of the `oauthProvider` above. Split out of `oauthProvider` in better-auth 1.7, so a provider that does not want the device endpoints no longer serves them.                                                                                                                                                  | [better-auth: OAuth provider](https://www.better-auth.com/docs/plugins/oauth-provider)             |
+| `mcp` / `requireMcpAuth` / `createMcpProtectedRequestHandler` | OAuth-protect a Model Context Protocol server. Pairs with [`@lunora/mcp`](/docs/packages/mcp), whose `createAuthedMcpFetchHandler` mounts a Lunora MCP server behind `requireMcpAuth`. `withMcpAuth` was renamed `requireMcpAuth` in better-auth 1.7; `createMcpProtectedRequestHandler` is the split-deployment form (a resource server with no auth instance). | [better-auth: MCP](https://www.better-auth.com/docs/plugins/mcp)                                   |
 
 ### API keys
 
@@ -111,7 +113,7 @@ plaintext is returned once, from the call that creates it.
 
 ```ts
 import { createAuth } from "@lunora/auth";
-import { apiKey } from "@lunora/auth/plugins";
+import { apiKey } from "@lunora/auth/plugins/api-key";
 
 createAuth({
     database: lunoraD1Adapter(env.DB),
@@ -130,14 +132,14 @@ the same migration step as the other plugins' tables (see
 [Migrations](#migrations)), and the schema check names it when it is missing.
 
 **Creating and revoking keys** happens over the signed-in session, through the
-client half. Either pass the helper's flag to `lunoraAuthPlugins`, or add
-`apiKeyClient()` yourself:
+client half. Add `apiKeyClient()` from `@lunora/auth/plugins/api-key/client`:
 
 ```ts
 import { createAuthClient } from "better-auth/react";
 import { createLunoraAuthClient } from "@lunora/auth/plugins/client";
+import { apiKeyClient } from "@lunora/auth/plugins/api-key/client";
 
-const authClient = createLunoraAuthClient(createAuthClient, { plugins: { apiKey: true } });
+const authClient = createLunoraAuthClient(createAuthClient, { extraPlugins: [apiKeyClient()] });
 
 const { data, error } = await authClient.apiKey.create({ name: "ci" });
 
@@ -803,23 +805,23 @@ import { createMigrationAuth, ensureMigrated } from "@lunora/auth/migrate";
 
 import { authOptions, buildAuth } from "../../lunora/auth";
 
-// Per isolate, not per request: better-auth's migrator emits a bare
-// `CREATE TABLE`, so two concurrent runs against a fresh database leave the
-// loser with `table user already exists`. Holding the PROMISE (not a boolean)
-// is what makes concurrent cold requests share one run; clearing it on failure
-// is what lets a transient error retry.
-let migrated: Promise<void> | null = null;
+// Per isolate, not per request. Remember only a FINISHED migration: a promise
+// held in module state would never settle if the request that started it were
+// cancelled (on Workers a promise can only settle inside its own request), and
+// every later request in the isolate would then fail awaiting it. Two concurrent
+// cold requests both migrate; `ensureMigrated` recovers when one loses the race
+// to create a table, index or column.
+let migrated = false;
 
 export default {
     async fetch(request, env, ctx) {
         const auth = buildAuth(env);
 
         // Raw D1 for the migrator; every other option is the serving instance's.
-        migrated ??= ensureMigrated(createMigrationAuth({ ...authOptions(env), database: env.DB })).catch((error) => {
-            migrated = null;
-            throw error;
-        });
-        await migrated;
+        if (!migrated) {
+            await ensureMigrated(createMigrationAuth({ ...authOptions(env), database: env.DB }));
+            migrated = true;
+        }
 
         const authResponse = await handleAuthRequest(auth, request);
         if (authResponse) return authResponse;
@@ -850,6 +852,15 @@ import('node:sqlite').then(async ({ DatabaseSync }) => {
 
 wrangler d1 execute my-db --file schema.sql
 ```
+
+The compiled `CREATE TABLE` / `CREATE INDEX` statements carry `IF NOT EXISTS`
+(SQLite and Postgres), so applying the file again, or while a running worker
+migrates, is harmless. It does not add columns to tables that already exist:
+after enabling a plugin that extends `user` or `session`, compile against the
+live database so the output contains the missing `ALTER TABLE ... ADD COLUMN`
+statements, which are applied once. An index or table that already exists
+under the same name counts as applied: its definition is not compared with the
+one in the file.
 
 The migration runner discovers every loaded plugin's tables, so adding
 `organization()` / `admin()` / Polar / etc. picks them up for free.

@@ -33,6 +33,15 @@ const Root = () => (
 
 Mounts the shared `LunoraClient` for the subtree. Required at the root.
 
+The provider also supplies the TanStack `QueryClient` that the hooks read through.
+Pass one with `queryClient` to bring your own. Otherwise the provider inherits the
+one from a parent `<QueryClientProvider>` when there is one, and creates its own
+when there is not. The created client uses `staleTime: Infinity` (the WebSocket
+subscription is the only invalidation signal), `retry: 0` for queries and mutations
+(a retried mutation would mint a fresh `mutationId` the server cannot dedupe) and
+`gcTime` of five minutes. On a sign-out or user
+switch the provider clears the previous user's rows from that cache.
+
 ## `useQuery(fn, args, options?)`
 
 Subscribes to a query. Returns `T | undefined` (undefined until the first
@@ -174,17 +183,18 @@ hydrated cache (same key, no loading flash) and a live subscription attaches on
 mount.
 
 ```tsx title="app/posts/page.tsx (Server Component)"
-import { createServerClient, prefetchQuery, dehydrate, HydrationBoundary } from "@lunora/react/server";
+import { createServerClient, getServerSession, prefetchQuery, dehydrate, HydrationBoundary } from "@lunora/react/server";
 import { QueryClient } from "@tanstack/react-query";
-import { cookies } from "next/headers";
+import { headers } from "next/headers";
+import { auth } from "@/lib/auth"; // your better-auth instance
 import { api } from "@/lunora/_generated/api";
 import { PostList } from "./post-list";
 
 export default async function PostsPage() {
-    const client = createServerClient({
-        url: process.env.LUNORA_URL!,
-        token: (await cookies()).get("session")?.value,
-    });
+    const session = await getServerSession(await headers(), auth); // { user, session } | null
+    const url = process.env.LUNORA_URL!;
+    // A token goes with the id of the user it belongs to.
+    const client = createServerClient(session ? { subject: session.user.id, token: session.session.token, url } : { url });
 
     const queryClient = new QueryClient();
     await prefetchQuery(queryClient, client, api.posts.list, {});
@@ -283,8 +293,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
 ### `@lunora/react/server` reference
 
-- **`createServerClient({ url, token?, fetch? })`**: a request-scoped,
-  HTTP-only `LunoraClient`. Build one **per request** so a user's `token`
+- **`createServerClient({ url, fetch?, token?, subject? })`**: a request-scoped,
+  HTTP-only `LunoraClient`. A `token` needs `subject`, the id of its user. Build one **per request** so a user's `token`
   (and any cookies forwarded via `fetch`) never leak across requests.
 - **`prefetchQuery(queryClient, client, fn, args, { shardKey? }?)`**: runs the
   query and seeds `queryClient` under the key the client hooks use.
@@ -482,6 +492,7 @@ Each event discriminates on `type`:
 | `call`              | `toolCallId`, `toolName`, `input`, `seq`               | durable     |
 | `result`            | `toolCallId?`, `toolName?`, `output`, `status?`, `seq` | durable     |
 | `awaiting-approval` | `approvalSlot?`, `toolCallId?`, `toolName?`, `seq`     | durable     |
+| `awaiting-secret`   | `toolCallId?`, `toolName?`, `seq`                      | durable     |
 | `progress`          | `toolCallId`, `data`                                   | live stream |
 
 Durable events come first, oldest first by `seq`, followed by the ephemeral
@@ -668,7 +679,7 @@ Returns a mutation handle for a server mutation. `mutate` is awaitable, and `pen
 
 #### `MutationHook`
 
-**Type:** `MutationHook<F extends FunctionReference> { data: ReturnOf<F> | undefined; error: Error | null; isError: boolean; mutate: (args: ArgsOf<F>, options?) => Promise<ReturnOf<F>>; pending: boolean; reset: () => void; withOptimisticUpdate: (update: OptimisticUpdate<ArgsOf<F>>) => MutationHook<F> }`
+**Type:** `MutationHook<F extends FunctionReference> { data: ReturnOf<F> | undefined; error: Error | undefined; isError: boolean; mutate: (args: ArgsOf<F>, options?) => Promise<ReturnOf<F>>; pending: boolean; reset: () => void; withOptimisticUpdate: (update: OptimisticUpdate<ArgsOf<F>>) => MutationHook<F> }`
 
 The object `useMutation` returns. `withOptimisticUpdate(update)` returns a handle whose `mutate` applies `update` as the optimistic update for every call, unless a call passes its own `optimisticUpdate`.
 
@@ -818,7 +829,7 @@ Starts agent turns on one thread with `run` and returns the thread's `status`, `
 
 **Type:** `(options: UseAgentChatOptions) => UseAgentChatResult`
 
-Renders one thread's transcript. It returns `messages`, `streamingText`, `send`, and the approval actions `approve`, `reject` and `supplySecret`.
+Renders one thread's transcript. It returns `messages`, `streamingText`, `send`, and the approval actions `approve`, `approveForThread`, `reject` and `supplySecret`. The approval actions take an approval target, `{ toolCallId, approvalSlot }`, which a message awaiting approval carries as is, rather than a bare tool-call id: the slot is what keeps a reused tool-call id from resolving the wrong approval.
 
 #### `useAgentState`
 
@@ -848,9 +859,9 @@ Opens a full-duplex voice call against a voice-enabled agent on the same thread 
 
 #### `useFlag`
 
-**Type:** `<T extends FlagValue>(key: string, defaultValue: T) => T`
+**Type:** `<T extends FlagValue>(key: string, defaultValue: T, options?: { schema?: FlagSchema<T> }) => T`
 
-Subscribes to one feature flag and returns its live value. It returns `defaultValue` until the first evaluation arrives, and the flag's kind comes from the type of `defaultValue`.
+Subscribes to one feature flag and returns its live value. It returns `defaultValue` until the first evaluation arrives, and the flag's kind comes from the type of `defaultValue`. Pass a Standard Schema as `options.schema` to check an object flag: you get the schema's output, or `defaultValue` when the value fails it.
 
 ### Payments
 

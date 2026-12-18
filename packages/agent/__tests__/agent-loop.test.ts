@@ -303,7 +303,7 @@ describe(runAgentLoop, () => {
         expect(toolContexts[0]?.toolCallId).toBe("call_1");
         expect(toolContexts[0]?.env).toStrictEqual({ LUNORA_TEST: true });
 
-        expect(journal.invoked).toStrictEqual(["llm:turn:0", "tool:getWeather:call_1", "llm:turn:1"]);
+        expect(journal.invoked).toStrictEqual(["llm:turn:0", "tool-input-check:call_1", "tool:getWeather:call_1", "llm:turn:1"]);
         expect(runtime.threads.get("thread-1")?.status).toBe("idle");
     });
 
@@ -349,7 +349,7 @@ describe(runAgentLoop, () => {
         // `llm:turn:1` was legitimately retried on resume (at-least-once for
         // failed bodies is the durable-execution contract — the memoization
         // guarantee protects completed side effects, like the charge).
-        expect(journal.invoked).toStrictEqual(["llm:turn:0", "tool:charge:call_9", "llm:turn:1", "llm:turn:1"]);
+        expect(journal.invoked).toStrictEqual(["llm:turn:0", "tool-input-check:call_9", "tool:charge:call_9", "llm:turn:1", "llm:turn:1"]);
         expect(journal.invoked.filter((name) => name === "tool:charge:call_9")).toHaveLength(1);
 
         // No duplicated messages: user + assistant(call) + tool + final.
@@ -1045,7 +1045,7 @@ describe(runAgentLoop, () => {
 
         expect(result).toStrictEqual({ stopped: "stopCondition", turns: 1 });
         expect(generate.seen).toHaveLength(1);
-        expect(journal.invoked).toStrictEqual(["llm:turn:0", "tool:finish:c1"]);
+        expect(journal.invoked).toStrictEqual(["llm:turn:0", "tool-input-check:c1", "tool:finish:c1"]);
         expect(runtime.threads.get("thread-1")?.status).toBe("idle");
     });
 

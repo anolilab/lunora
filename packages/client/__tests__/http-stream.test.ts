@@ -224,6 +224,26 @@ describe("httpStream", () => {
         expect((error as Error & { why?: string }).why).toBe("row moved");
     });
 
+    it("keeps the server's docsUrl on an `event: error` frame and on a non-2xx error envelope", async () => {
+        expect.assertions(2);
+
+        const frame = fetchReturning([`event: error\ndata: {"code":"CONFLICT","message":"stale","docsUrl":"https://lunora.sh/docs/errors#conflict"}\n\n`]);
+        const frameError = await collect(httpStream(tokensRef, {}, { fetch: frame.fetchImpl })).catch(
+            (error_: unknown) => error_ as Error & { docsUrl?: string },
+        );
+
+        expect((frameError as Error & { docsUrl?: string }).docsUrl).toBe("https://lunora.sh/docs/errors#conflict");
+
+        const status = fetchReturning([JSON.stringify({ code: "CONFLICT", docsUrl: "https://lunora.sh/docs/errors#conflict", error: "stale" })], {
+            status: 409,
+        });
+        const statusError = await collect(httpStream(tokensRef, {}, { fetch: status.fetchImpl })).catch(
+            (error_: unknown) => error_ as Error & { docsUrl?: string },
+        );
+
+        expect((statusError as Error & { docsUrl?: string }).docsUrl).toBe("https://lunora.sh/docs/errors#conflict");
+    });
+
     it("keeps HTTP_STREAM_STATUS as the code, and the server's message and why, for a non-2xx error envelope", async () => {
         expect.assertions(3);
 
@@ -236,6 +256,33 @@ describe("httpStream", () => {
         expect((error as Error & { code?: string }).code).toBe("HTTP_STREAM_STATUS");
         expect((error as Error & { message?: string }).message).toContain("bad args");
         expect((error as Error & { why?: string }).why).toBe("limit must be positive");
+    });
+
+    it("keeps the server's error data, such as a rate limit's retry hint", async () => {
+        expect.assertions(1);
+
+        const { fetchImpl } = fetchReturning([JSON.stringify({ code: "TOO_MANY_REQUESTS", data: { retryAfterMs: 1500 }, error: "slow down" })], {
+            status: 429,
+        });
+
+        const error = await collect(httpStream(tokensRef, {}, { fetch: fetchImpl })).catch((error_: unknown) => error_ as Error & { data?: unknown });
+
+        expect((error as Error & { data?: unknown }).data).toStrictEqual({ retryAfterMs: 1500 });
+    });
+
+    it("keeps the server's code, status and raw data when the error data does not decode", async () => {
+        expect.assertions(3);
+
+        const data = ["$lunora.wire$", "bigint", "1".repeat(2000)];
+        const { fetchImpl } = fetchReturning([JSON.stringify({ code: "TOO_MANY_REQUESTS", data, error: "slow down" })], { status: 429 });
+
+        const error = await collect(httpStream(tokensRef, {}, { fetch: fetchImpl })).catch(
+            (error_: unknown) => error_ as Error & { code?: string; data?: unknown },
+        );
+
+        expect((error as Error & { code?: string }).code).toBe("HTTP_STREAM_STATUS");
+        expect((error as Error & { message?: string }).message).toContain("TOO_MANY_REQUESTS");
+        expect((error as Error & { data?: unknown }).data).toStrictEqual(data);
     });
 
     it("does not wait on a non-2xx error body that never ends", async () => {

@@ -1,5 +1,5 @@
 import { useMutation, usePresence, useQuery } from "@lunora/react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { api } from "../../lunora/_generated/api";
@@ -136,7 +136,16 @@ function DashboardPage() {
     if (!me?.organizationId) {
         return (
             <main className="lu-saas-card" style={{ margin: "3rem auto", maxWidth: "44rem" }}>
-                <p>{me ? "Create or switch to an organization to see its dashboard." : "Sign in to see your dashboard."}</p>
+                {me ? (
+                    <p>
+                        <Link to="/auth/$view" params={{ view: "organizations" }}>
+                            Create an organization
+                        </Link>{" "}
+                        to see its dashboard.
+                    </p>
+                ) : (
+                    <p>Sign in to see your dashboard.</p>
+                )}
             </main>
         );
     }

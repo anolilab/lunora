@@ -8,6 +8,7 @@ import { closestMatch } from "../../../shared/suggest";
 import { addCommand } from "./commands/add";
 import { adminTokenCommand } from "./commands/admin-token";
 import { advisorCommand } from "./commands/advisor";
+import { alchemyCommand } from "./commands/alchemy";
 import { analyzeCommand } from "./commands/analyze";
 import { authCommand } from "./commands/auth";
 import { backupCommand } from "./commands/backup";
@@ -35,8 +36,10 @@ import { pauseCommand, resumeCommand } from "./commands/pause";
 import { prepareCommand } from "./commands/prepare";
 import { previewCommand } from "./commands/preview";
 import { profileCommand } from "./commands/profile";
+import { pullCommand } from "./commands/pull";
 import { registryCommand } from "./commands/registry/command";
 import { resetCommand } from "./commands/reset";
+import { rlsCommand } from "./commands/rls";
 import { rulesCommand } from "./commands/rules";
 import { runCommand } from "./commands/run";
 import { sdkCommand } from "./commands/sdk";
@@ -65,14 +68,17 @@ const COMMANDS = [
     "preview",
     "link",
     "cloudflare",
+    "alchemy",
     "logs",
     "run",
     "insights",
+    "rls",
     "profile",
     "reset",
     "migrate",
     "export",
     "import",
+    "pull",
     "seed",
     "auth",
     "shards",
@@ -110,15 +116,18 @@ const CLI_COMMANDS = [
     previewCommand,
     linkCommand,
     cloudflareCommand,
+    alchemyCommand,
     cloudCommand,
     logsCommand,
     runCommand,
     insightsCommand,
+    rlsCommand,
     profileCommand,
     resetCommand,
     migrateCommand,
     exportCommand,
     importCommand,
+    pullCommand,
     seedCommand,
     authCommand,
     shardsCommand,
@@ -256,6 +265,8 @@ const buildCli = (options: RunCliOptions): BuildCliResult => {
         logger: options.logger,
         packageName: "@lunora/cli",
         packageVersion: VERSION,
+        // A mistyped flag is an error, not a silent no-op: `alchemy init --resources-onyl` would otherwise write the full program.
+        strictOptions: true,
     });
 
     for (const command of REGISTERED_COMMANDS) {

@@ -28,6 +28,7 @@ import type {
     AggregateOptions,
     AggregateResult,
     AggregateTally,
+    CascadeVerifier,
     CdcChange,
     CrossShardCountArgs,
     CrossShardReadArgs,
@@ -59,8 +60,10 @@ import {
     aggregateTableName,
     applyInsertDefaults,
     applyOnDelete,
+    applySchemaDefaults,
     applySelect,
     assertFlatPredicate,
+    assertInsertAllowed,
     assertNoExplicitUndefined,
     assertPatchAllowed,
     assertStorableRowId,
@@ -124,7 +127,7 @@ import { SQL, sql } from "drizzle-orm";
 import { assertWithinBatchCap, resolveBatchCap } from "../../../shared/batch-cap";
 import { readFieldPath } from "../../../shared/json-field-path";
 import asSql from "./as-sql";
-import { runSqlGlobalTableMigrations } from "./ctx-db-global-provisioning";
+import { runSqlGlobalTableMigrationsOnce } from "./ctx-db-global-provisioning";
 import { runSqlAggregateMigrations, runSqlRankMigrations } from "./ctx-db-migrations";
 import type { SearchStage } from "./ctx-db-search";
 import { createSearchSync, reconcileSearchRow, runSqlSearch, runSqlSearchMigrations } from "./ctx-db-search";
@@ -2103,7 +2106,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // migration below also indexes a page of existing rows, so it keeps the deadline.
             const ddl = options.exec;
 
-            await runSqlGlobalTableMigrations(ddl, schema, dialect);
+            await runSqlGlobalTableMigrationsOnce(provisionScope, ddl, schema, dialect);
             await runSqlAggregateMigrations(ddl, schema, dialect);
             await runSqlRankMigrations(ddl, schema, dialect);
             // The search companions record their backfill progress, so the state
@@ -3790,6 +3793,10 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             trusted: insertOptions?.allowExplicitId === true,
         });
 
+        // The caller's verdict, taken on the row with its defaults: one the gate never saw can land here. Before any
+        // write, so a refused row in a batch sends nothing.
+        assertInsertAllowed(insertOptions?.verify, withDefaults);
+
         assertStorableStrings(dialect.name, withDefaults);
 
         let id: string;
@@ -4366,6 +4373,11 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         async delete(table, id, deleteOptions) {
+            // A remote-write replay runs on the shard-local writer only; this one would stamp its own marker over the image.
+            if (deleteOptions?.asStored !== undefined) {
+                throw new LunoraError("NOT_IMPLEMENTED", `ctx.db.delete("${table}"): asStored is not supported on a .global() table's writer`);
+            }
+
             const tableName = await resolveGlobalTable(table);
 
             if (!tableName) {
@@ -4441,7 +4453,15 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
                         return holders.page;
                     },
-                    onCascade: (holderTable, holderId) => writer.delete(holderTable, holderId, deleteOptions),
+                    // `verify` judges the row this delete targets; a holder is judged by `verifyCascade`, for its own table.
+                    onCascade: (holderTable, holderId) => {
+                        const verifyCascade = deleteOptions?.verifyCascade;
+
+                        return writer.delete(holderTable, holderId, {
+                            ...deleteOptions,
+                            verify: verifyCascade === undefined ? undefined : (row) => verifyCascade(holderTable, row),
+                        });
+                    },
                     onRestrict: (message) => {
                         throw new ConflictError(message, "restrict");
                     },
@@ -4537,10 +4557,11 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
 
             const tableName = await resolveGlobalTable(table);
 
-            const verifyOf = (id: string): { verify: DeleteVerifier } | undefined => {
+            const verifyOf = (id: string): { verify?: DeleteVerifier; verifyCascade?: CascadeVerifier } | undefined => {
                 const verify = batchOptions?.verify?.get(id);
+                const verifyCascade = batchOptions?.verifyCascade;
 
-                return verify === undefined ? undefined : { verify };
+                return verify === undefined && verifyCascade === undefined ? undefined : { verify, verifyCascade };
             };
 
             if (tableName === undefined || !deleteBatchEligible(tableName)) {
@@ -4908,7 +4929,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         async insertMany(tableName, documents, batchOptions) {
             assertWithinBatchCap(documents.length, resolveBatchCap(batchOptions?.limit, "insertMany", batchLimitError), "insertMany", batchLimitError);
 
-            const insertOptions = batchOptions?.allowExplicitId === true ? { allowExplicitId: true } : undefined;
+            const insertOptions = { ...(batchOptions?.allowExplicitId === true ? { allowExplicitId: true } : {}), verify: batchOptions?.verify };
 
             if (batchOptions?.skipDuplicates === true || documents.length < 2 || !insertBatchEligible(tableName)) {
                 return insertEachRow(
@@ -5076,7 +5097,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             );
         },
 
-        async restore(table, id) {
+        async restore(table, id, restoreOptions) {
             const tableName = await resolveGlobalTable(table);
             // Snapshot the raw row before the patch so we know whether it was
             // actually soft-deleted (drives the rank re-add) and have its sort
@@ -5099,7 +5120,7 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             const wasDeleted = snapshot[field] !== null && snapshot[field] !== undefined;
 
             // eslint-disable-next-line unicorn/no-null -- clearing the soft-delete marker writes SQL NULL into the column
-            await writer.patch(table, id, { [field]: null });
+            await writer.patch(table, id, { [field]: null }, restoreOptions);
 
             // Soft delete dropped this row's rank-companion entry; `patch`'s rank
             // sync skips re-adding it (rank fields unchanged, so its fast path
@@ -5602,6 +5623,12 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         async replace(table, id, document, replaceOptions) {
+            // A remote-write replay runs on the shard-local writer only; without the merge, this one would store the
+            // stored image as a whole row and clear every column it does not carry.
+            if (replaceOptions?.asStored !== undefined) {
+                throw new LunoraError("NOT_IMPLEMENTED", `ctx.db.replace("${table}"): asStored is not supported on a .global() table's writer`);
+            }
+
             assertNoExplicitUndefined("replace", document);
             const tableName = await resolveGlobalTable(table);
 
@@ -5653,12 +5680,20 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
             // field still has to satisfy its `.check()` predicate. A `v.from` column
             // the caller wrote is stored as its parsed output; an update hook's value
             // is already that output, and so is a trusted replay's document.
-            const replaced = runRowValidators(definition, replacement, {
+            // `replace` takes an insert document, so a column it leaves out takes its schema's default as on insert,
+            // except on a trusted replay, which restores a stored row as it was.
+            const trusted = replaceOptions?.allowExplicitId === true;
+            const replaced = runRowValidators(definition, trusted ? replacement : applySchemaDefaults(definition, replacement), {
                 previous: () => previous ?? decodeRow(definition, snapshot) ?? undefined,
                 supplied: document,
                 table: tableName,
-                trusted: replaceOptions?.allowExplicitId === true,
+                trusted,
             });
+
+            // As for patch: the verdict is taken on what lands, a schema default and an update hook's value included.
+            if (replaceOptions?.verify !== undefined) {
+                assertPatchAllowed(replaceOptions, previous ?? decodeRow(definition, snapshot) ?? {}, replaced);
+            }
 
             assertStorableStrings(dialect.name, replaced);
 

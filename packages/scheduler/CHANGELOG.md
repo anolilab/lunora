@@ -1,3 +1,23 @@
+## @lunora/scheduler [1.0.0-alpha.181](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.180...@lunora/scheduler@1.0.0-alpha.181) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
+## @lunora/scheduler [1.0.0-alpha.180](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.179...@lunora/scheduler@1.0.0-alpha.180) (2026-12-16)
+
+- feat(runtime)!: follow declared jurisdiction in clients (#1890)
+
+## @lunora/scheduler [1.0.0-alpha.179](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.178...@lunora/scheduler@1.0.0-alpha.179) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
+## @lunora/scheduler [1.0.0-alpha.178](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.177...@lunora/scheduler@1.0.0-alpha.178) (2026-12-06)
+
+- feat(workflow): reject bad workflow params before the run starts (#1854)
+
+## @lunora/scheduler [1.0.0-alpha.177](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.176...@lunora/scheduler@1.0.0-alpha.177) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/scheduler [1.0.0-alpha.176](https://github.com/anolilab/lunora/compare/@lunora/scheduler@1.0.0-alpha.175...@lunora/scheduler@1.0.0-alpha.176) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

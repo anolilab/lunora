@@ -22,7 +22,7 @@ export { createAgentToolEvents } from "./create-agent-tool-events";
 export type { UseAuthResult } from "./create-auth";
 export { Authenticated, AuthLoading, createAuth, Unauthenticated } from "./create-auth";
 export { default as createConnectionStatus } from "./create-connection-status";
-export type { FlagValue } from "./create-flag";
+export type { FlagReadOptions, FlagSchema, FlagValue } from "./create-flag";
 export { createFlag, createFlags } from "./create-flag";
 export type { CreateLiveTopicResult } from "./create-live-topic";
 export { createLiveTopic } from "./create-live-topic";

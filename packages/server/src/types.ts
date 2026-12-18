@@ -3,7 +3,7 @@
 // still stands up without the DO runtime — it just no longer restates the
 // unions that the engines validate against.
 import type { SearchLanguage, SearchStrategy } from "@lunora/search-core";
-import type { Id, Infer, InferValidatorMap, Validator, ValidatorMap } from "@lunora/values";
+import type { Id, Infer, InferValidatorMap, InferValidatorMapInput, Validator, ValidatorMap } from "@lunora/values";
 
 import type { LiveTopicRef } from "../../../shared/live-stream";
 import type { RestCachePolicy } from "../../../shared/rest-surface";
@@ -14,6 +14,12 @@ type ArgsValidator = ValidatorMap;
 
 /** Infer the args object type from an {@link ArgsValidator}. Alias of `@lunora/values`' shared {@link InferValidatorMap}. */
 type InferArgs<A extends ArgsValidator> = InferValidatorMap<A>;
+
+/**
+ * What a caller passes for an {@link ArgsValidator} — the input side of {@link InferArgs}.
+ * A handler sees the parsed output; whoever calls it supplies the input.
+ */
+type InferArgsInput<A extends ArgsValidator> = InferValidatorMapInput<A>;
 
 /** Storage backend for a `.global()` table: D1 (default) or a Postgres/MySQL database via Cloudflare Hyperdrive (PlanetScale, Neon, …). */
 type GlobalBackend = "d1" | "hyperdrive";
@@ -401,6 +407,16 @@ interface TableDefinition<Shape extends Record<string, Validator> = Record<strin
     indexes: ReadonlyArray<IndexDefinition>;
 
     /**
+     * `true` on a table a built-in component's schema extension contributes for
+     * its own bookkeeping (`lock_leases`, `actionCache_entries`). The component
+     * writes it from the caller's `ctx.db` and registers no client-facing function
+     * or shape over it, so the advisor does not count it as an RLS gap when it is
+     * `.public()` unless an app shape replicates it. Set by this package's internal
+     * extension helper; the advisor trusts the flag, so it is a lint hint, not access control.
+     */
+    isComponentInternal?: boolean;
+
+    /**
      * `true` when `.externallyManaged()` was called — the table's rows are
      * written outside Lunora's discoverable insert path (an adapter, a
      * migration, or framework middleware), e.g. `@lunora/auth`'s better-auth
@@ -754,19 +770,19 @@ interface RunQueryOptions {
 }
 
 interface RunQuery {
-    <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R, FunctionVisibility>, args: InferArgs<A>, options?: RunQueryOptions): Promise<R>;
+    <A extends ArgsValidator, R>(reference: RegisteredQuery<A, R, FunctionVisibility>, args: InferArgsInput<A>, options?: RunQueryOptions): Promise<R>;
     <Args, R>(reference: FunctionHandle<"query", Args, R>, args: Args, options?: RunQueryOptions): Promise<R>;
 }
 
 /** `ctx.runMutation` — overloaded for the same reason as {@link RunQuery}. */
 interface RunMutation {
-    <A extends ArgsValidator, R>(reference: RegisteredMutation<A, R, FunctionVisibility>, args: InferArgs<A>): Promise<R>;
+    <A extends ArgsValidator, R>(reference: RegisteredMutation<A, R, FunctionVisibility>, args: InferArgsInput<A>): Promise<R>;
     <Args, R>(reference: FunctionHandle<"mutation", Args, R>, args: Args): Promise<R>;
 }
 
 /** `ctx.runAction` — overloaded for the same reason as {@link RunQuery}. */
 interface RunAction {
-    <A extends ArgsValidator, R>(reference: RegisteredAction<A, R, FunctionVisibility>, args: InferArgs<A>): Promise<R>;
+    <A extends ArgsValidator, R>(reference: RegisteredAction<A, R, FunctionVisibility>, args: InferArgsInput<A>): Promise<R>;
     <Args, R>(reference: FunctionHandle<"action", Args, R>, args: Args): Promise<R>;
 }
 
@@ -853,9 +869,9 @@ type RegisteredLifecycleHook<Moment extends LifecycleEventKind = LifecycleEventK
  * socket here. An init hook fires because the Durable Object was constructed,
  * not because anyone connected — so there is no `connectionId` to report and no
  * user to attribute it to. The hook runs as a trusted system dispatch with no
- * request identity, exactly like a cron tick; `ctx.auth` is anonymous and RLS
- * does not apply. Derive whatever you need from `shardKey` and the shard's own
- * durable tables, never from an ambient caller — there isn't one.
+ * request identity; `ctx.auth` is anonymous and RLS does not apply (a cron tick,
+ * by contrast, runs RLS-guarded). Derive whatever you need from `shardKey` and
+ * the shard's own durable tables, never from an ambient caller — there isn't one.
  */
 interface ShardInitEvent {
     /** The shard this Durable Object instance serves. */
@@ -1718,6 +1734,13 @@ interface ScheduleRunOptions {
     retry?: RetryPolicy;
 
     /**
+     * The args hold values marked `v.sensitive`. The job still runs with them, but the job views
+     * (Studio, the admin client, `ctx.scheduler.get`/`list`) show each top-level argument as
+     * `"[redacted]"`. `ctx.events.emit` sets it for an event whose payload holds a marked field.
+     */
+    sensitive?: boolean;
+
+    /**
      * The shard the job runs on when it fires. Omitted, the job runs on the default
      * shard, which holds none of a tenant's `.shardBy()` rows.
      */
@@ -2143,15 +2166,39 @@ interface VectorSearchReader<IndexName extends string = string> {
     query: (indexName: IndexName, input: VectorQueryInput) => Promise<VectorMatches>;
 }
 
+/** What a `deleteByIds` call removed, told by what it did not. */
+interface VectorDeleteResult {
+    /**
+     * Set when the delete is still queued behind the commit, so `skipped` is not
+     * known yet and comes back empty; ids skipped later are logged instead. Only
+     * happens with an `operation` token.
+     */
+    deferred?: true;
+
+    /**
+     * Ids left alone because they could not be read back in this shard's
+     * namespace: no such vector, another tenant's, or one written moments ago
+     * that Vectorize does not serve yet (retry those). Always empty on an index
+     * with no namespace.
+     */
+    skipped: ReadonlyArray<string>;
+}
+
 /**
  * Mutating vector surface on {@link MutationCtx} / {@link ActionCtx}. `upsert`
  * is queued post-commit by default; `upsertNow` forces a synchronous write.
- * `db.delete` on a vectorized table auto-propagates the matching `deleteByIds`.
+ * `db.delete` on a vectorized table deletes the row's vectors by itself.
  */
 interface VectorSearch<IndexName extends string = string> extends VectorSearchReader<IndexName> {
     /** Set when `deleteByIds` honours its `operation` and `afterDelete` arguments. */
     deferredDelete?: boolean;
-    deleteByIds: (indexName: IndexName, ids: ReadonlyArray<string>, namespace?: string, operation?: object, afterDelete?: () => Promise<void>) => Promise<void>;
+    deleteByIds: (
+        indexName: IndexName,
+        ids: ReadonlyArray<string>,
+        namespace?: string,
+        operation?: object,
+        afterDelete?: () => Promise<void>,
+    ) => Promise<VectorDeleteResult>;
     upsert: (indexName: IndexName, input: VectorUpsertInput, operation?: object) => Promise<void>;
 
     /**
@@ -2895,6 +2942,7 @@ export type {
     IndexDefinition,
     IndexRangeBuilder,
     InferArgs,
+    InferArgsInput,
     KeyedRelationDefinition,
     LifecycleEvent,
     LifecycleEventKind,
@@ -2982,6 +3030,7 @@ export type {
     TriggerTiming,
     TriggerUpdateEvent,
     TtlDefinition,
+    VectorDeleteResult,
     VectorEmbedder,
     VectorIndexDefinition,
     VectorMatch,

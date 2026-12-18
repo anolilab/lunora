@@ -27,6 +27,8 @@ Codegen auto-registers the agent runtime functions (`agents:agentMessages`, …)
 
 ```ts
 // lunora/schema.ts — merge the thread tables (auto-prefixed agent_threads / agent_messages):
+import { agentExtension } from "@lunora/agent/component";
+
 export default defineSchema({ ... }).extend(agentExtension);
 
 // start a run from a mutation/action:

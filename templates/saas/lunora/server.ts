@@ -5,11 +5,11 @@ import { createStripeAdapter } from "@lunora/payment/stripe";
 import type { ShardNamespaceLike } from "lunorash/runtime";
 import ssr from "@tanstack/react-start/server-entry";
 
-import { authOptions, getAuth } from "./auth/index.js";
-import { authorizeShard, resolveIdentity } from "./authorize-shard.js";
-import { defineApp } from "./_generated/app.js";
-import http from "./http.js";
-import { entitlementsFromPlans, PLANS } from "./plans.js";
+import { authOptions, getAuth } from "./auth/index";
+import { authorizeShard, resolveIdentity } from "./authorize-shard";
+import { defineApp } from "./_generated/app";
+import { createHttp } from "./http";
+import { entitlementsFromPlans, PLANS } from "./plans";
 
 interface Env extends Record<string, unknown> {
     ADMIN_REVOCATIONS: ShardNamespaceLike;
@@ -80,6 +80,8 @@ const paymentAdapter = (env: Env): PaymentAdapter => {
  * `/_lunora/*` and `/api/auth/*` never reach the router — the runtime dispatches
  * them ahead of it.
  */
+const http = createHttp();
+
 http.all("*", async (c) => ssr.fetch(c.req.raw));
 
 /**
@@ -169,5 +171,5 @@ const app = defineApp<Env>()
 
 export const ShardDO = app.ShardDO;
 // Records revoked named admin tokens where a restore of the shard cannot rewind them.
-export { AdminRevocationDO } from "./_generated/adminRevocations.js";
+export { AdminRevocationDO } from "./_generated/adminRevocations";
 export default app;

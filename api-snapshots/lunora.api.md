@@ -17,6 +17,14 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `AccessExplanation` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `AccessIdentity` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `ActionBuilder` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -78,6 +86,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `ComponentFunctions` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ComponentWithExtension` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -153,6 +165,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `DefineListener` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `DefinePluginOptions` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -210,6 +226,46 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `EnvShape` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventCatalog` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventDefinition` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventEmitter` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventPayload` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventPayloadInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventPayloadValidator` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventScheduler` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ExplainAccessInput` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ExplainProcedureAccessInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ExplainSchema` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -333,6 +389,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `InferArgsInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `InferEnv` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -364,6 +424,14 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 ### `IntervalSchedule` (interface)
 
 Re-exported from `@lunora/scheduler` — signature tracked at its source.
+
+### `LOCK_DEFAULT_TTL_MS` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LOCK_TABLE` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `LifecycleEvent` (interface)
 
@@ -398,6 +466,18 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `ListWhere` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ListWhereInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ListenerConfig` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ListenerInput` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -454,6 +534,30 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `LiveTopics` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockComponent` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockContext` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockDatabase` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockLease` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockRunOptions` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockRunResult` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -669,6 +773,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `PolicyEvaluation` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `PolicyMiddleware` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -690,6 +798,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `PresenceMember` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ProcedureAccessExplanation` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -758,6 +870,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `RegisteredLifecycleHook` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `RegisteredListener` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -853,7 +969,15 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `RlsProcedure` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `RlsReadRegistry` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `RlsStep` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -1205,6 +1329,14 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `TypedForbid` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `TypedForbidInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `UNLOADED_META` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -1224,6 +1356,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 ### `ValidatorKind` (type)
 
 Re-exported from `@lunora/values` — signature tracked at its source.
+
+### `VectorDeleteResult` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `VectorEmbedder` (type)
 
@@ -1397,6 +1533,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `createEvents` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `createPolicyDsl` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -1433,6 +1573,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `defineEvents` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `defineIdentity` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -1445,7 +1589,15 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `defineListener` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `defineLiveStream` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `defineLock` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -1533,7 +1685,19 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `explainAccess` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `explainProcedureAccess` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `flushDeferredDeletes` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `forbid` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -1582,6 +1746,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `liveStreamRouter` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `lockExtension` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -1678,6 +1846,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 ### `ActionCallOptions` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `AdminTokenIdentity` (type)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 ### `AdminTokenSummary` (interface)
 
@@ -2651,7 +2823,7 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
-### `ServerClientOptions` (interface)
+### `ServerClientOptions` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -2676,6 +2848,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `preloadedQueryResult` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `requireServerSession` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -3091,6 +3267,10 @@ Re-exported from `@lunora/do` — signature tracked at its source.
 
 Re-exported from `@lunora/do` — signature tracked at its source.
 
+### `TransactionCaller` (interface)
+
+Re-exported from `@lunora/do` — signature tracked at its source.
+
 ### `TransactionHeadroomTracker` (class)
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
@@ -3287,6 +3467,10 @@ Re-exported from `@lunora/errors` — signature tracked at its source.
 
 Re-exported from `@lunora/errors` — signature tracked at its source.
 
+### `ERROR_REFERENCE_URL` (const)
+
+Re-exported from `@lunora/errors` — signature tracked at its source.
+
 ### `ErrorBody` (interface)
 
 Re-exported from `@lunora/errors` — signature tracked at its source.
@@ -3391,6 +3575,10 @@ Re-exported from `@lunora/errors` — signature tracked at its source.
 
 Re-exported from `@lunora/errors` — signature tracked at its source.
 
+### `resolveDocumentationUrl` (const)
+
+Re-exported from `@lunora/errors` — signature tracked at its source.
+
 ### `resolveHint` (const)
 
 Re-exported from `@lunora/errors` — signature tracked at its source.
@@ -3416,6 +3604,18 @@ Re-exported from `@openfeature/core` — signature tracked at its source.
 ### `EvaluationDetails` (type)
 
 Re-exported from `@openfeature/core` — signature tracked at its source.
+
+### `FlagObjectDetailsReader` (interface)
+
+Re-exported from `@lunora/flags` — signature tracked at its source.
+
+### `FlagObjectOptions` (interface)
+
+Re-exported from `@lunora/flags` — signature tracked at its source.
+
+### `FlagObjectReader` (interface)
+
+Re-exported from `@lunora/flags` — signature tracked at its source.
 
 ### `FlagsAuth` (interface)
 
@@ -3800,6 +4000,10 @@ Re-exported from `@lunora/observability` — signature tracked at its source.
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
 ### `RecordFunctionMetricInput` (interface)
+
+Re-exported from `@lunora/observability` — signature tracked at its source.
+
+### `RequestLogDataSource` (interface)
 
 Re-exported from `@lunora/observability` — signature tracked at its source.
 
@@ -4571,10 +4775,6 @@ Re-exported from `@lunora/ratelimit` — signature tracked at its source.
 
 Re-exported from `@lunora/ratelimit` — signature tracked at its source.
 
-### `VERSION` (const)
-
-Re-exported from `@lunora/ratelimit` — signature tracked at its source.
-
 ### `availableAt` (const)
 
 Re-exported from `@lunora/ratelimit` — signature tracked at its source.
@@ -4626,6 +4826,10 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 ### `AdminTableResolver` (type)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
+### `AdminTokenIdentity` (type)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
@@ -5569,6 +5773,10 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
+### `getAppJurisdiction` (const)
+
+Re-exported from `@lunora/runtime` — signature tracked at its source.
+
 ### `handleCorsPreflight` (const)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
@@ -5695,6 +5903,14 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `AccessExplanation` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `AccessIdentity` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `ActionBuilder` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -5756,6 +5972,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `ComponentFunctions` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ComponentWithExtension` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -5831,6 +6051,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `DefineListener` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `DefinePluginOptions` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -5888,6 +6112,46 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `EnvShape` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventCatalog` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventDefinition` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventEmitter` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventPayload` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventPayloadInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventPayloadValidator` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `EventScheduler` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ExplainAccessInput` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ExplainProcedureAccessInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ExplainSchema` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -6011,6 +6275,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `InferArgsInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `InferEnv` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -6042,6 +6310,14 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 ### `IntervalSchedule` (interface)
 
 Re-exported from `@lunora/scheduler` — signature tracked at its source.
+
+### `LOCK_DEFAULT_TTL_MS` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LOCK_TABLE` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `LifecycleEvent` (interface)
 
@@ -6076,6 +6352,18 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `ListWhere` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ListWhereInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ListenerConfig` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ListenerInput` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -6132,6 +6420,30 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `LiveTopics` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockComponent` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockContext` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockDatabase` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockLease` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockRunOptions` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LockRunResult` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -6347,6 +6659,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `PolicyEvaluation` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `PolicyMiddleware` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -6368,6 +6684,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `PresenceMember` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `ProcedureAccessExplanation` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -6436,6 +6756,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `RegisteredLifecycleHook` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `RegisteredListener` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -6531,7 +6855,15 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `RlsProcedure` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `RlsReadRegistry` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `RlsStep` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -6883,6 +7215,14 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `TypedForbid` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `TypedForbidInput` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `UNLOADED_META` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -6902,6 +7242,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 ### `ValidatorKind` (type)
 
 Re-exported from `@lunora/values` — signature tracked at its source.
+
+### `VectorDeleteResult` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `VectorEmbedder` (type)
 
@@ -7075,6 +7419,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `createEvents` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `createPolicyDsl` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -7111,6 +7459,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `defineEvents` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `defineIdentity` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -7123,7 +7475,15 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `defineListener` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `defineLiveStream` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `defineLock` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -7211,7 +7571,19 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `explainAccess` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `explainProcedureAccess` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `flushDeferredDeletes` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `forbid` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -7260,6 +7632,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `liveStreamRouter` (const)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `lockExtension` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -8615,10 +8991,6 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
-### `TestIdentity` (interface)
-
-Re-exported from `@lunora/server` — signature tracked at its source.
-
 ### `expectPolicy` (const)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -8722,6 +9094,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `InferArgs` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `InferArgsInput` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -9141,6 +9517,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `VectorDeleteResult` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `VectorEmbedder` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -9263,6 +9643,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 
 Re-exported from `@lunora/values` — signature tracked at its source.
 
+### `InferInput` (type)
+
+Re-exported from `@lunora/values` — signature tracked at its source.
+
 ### `InferInsert` (type)
 
 Re-exported from `@lunora/values` — signature tracked at its source.
@@ -9280,6 +9664,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 Re-exported from `@lunora/values` — signature tracked at its source.
 
 ### `InferValidatorMap` (type)
+
+Re-exported from `@lunora/values` — signature tracked at its source.
+
+### `InferValidatorMapInput` (type)
 
 Re-exported from `@lunora/values` — signature tracked at its source.
 
@@ -9312,6 +9700,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 Re-exported from `@lunora/values` — signature tracked at its source.
 
 ### `SchemaNodeReader` (interface)
+
+Re-exported from `@lunora/values` — signature tracked at its source.
+
+### `SchemaSide` (type)
 
 Re-exported from `@lunora/values` — signature tracked at its source.
 
@@ -9383,6 +9775,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 
 Re-exported from `@lunora/values` — signature tracked at its source.
 
+### `isStandardSchema` (const)
+
+Re-exported from `@lunora/values` — signature tracked at its source.
+
 ### `isStringValidator` (const)
 
 Re-exported from `@lunora/values` — signature tracked at its source.
@@ -9404,6 +9800,10 @@ Re-exported from `@lunora/values` — signature tracked at its source.
 Re-exported from `@lunora/values` — signature tracked at its source.
 
 ### `sensitiveArgumentNames` (const)
+
+Re-exported from `@lunora/values` — signature tracked at its source.
+
+### `standardIssuePath` (const)
 
 Re-exported from `@lunora/values` — signature tracked at its source.
 

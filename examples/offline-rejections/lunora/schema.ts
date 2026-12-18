@@ -1,6 +1,6 @@
 import { defineSchema, defineTable, v } from "lunorash/server";
 
-import { ratelimit } from "./ratelimit/schema.js";
+import { ratelimit } from "./ratelimit/schema";
 
 /**
  * offline-rejections — a demo of surfacing rejected offline writes.

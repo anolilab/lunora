@@ -28,7 +28,7 @@ interface StorageDeclaration<Env> {
     buckets?: Record<string, Selector<Env, R2BucketLike>>;
     /** Public base URL signed/public object URLs resolve against. Omit it and `ctx.storage` in a mutation, action or HTTP handler (and the studio's copy-URL) signs against the origin the request reached the worker on — no per-environment value to ship. Queries get no such fallback (a live query re-runs with no request behind it), so a query that signs URLs needs this set. */
     publicBaseUrl?: Selector<Env, string>;
-    /** R2 S3-API credentials (`{ accountId, accessKeyId, secretAccessKey, bucket, jurisdiction? }`) enabling `ctx.storage.getPresignedUrl` — native S3 presigned URLs that hit R2 directly, bypassing the worker. Omit to use only the worker-signed `getSignedUrl` path. */
+    /** R2 S3-API credentials (`{ accountId, accessKeyId, secretAccessKey, bucket, jurisdiction? }`) enabling `ctx.storage.getPresignedUrl` — native S3 presigned URLs that hit R2 directly, bypassing the worker. Omit to use only the worker-signed `getSignedUrl` path. The credentials name one R2 bucket and apply to the default bucket only; `ctx.storage.bucket("name").getPresignedUrl` on another bucket throws. */
     s3?: Selector<Env, R2S3Credentials>;
     /** HMAC secret for signed URLs. */
     signingSecret?: Selector<Env, string>;
@@ -67,6 +67,7 @@ class AppBuilder<Env extends object> {
     private relationExistsPushDownMode?: ShardConfig["relationExistsPushDown"];
     private readonly extendFns: ((env: Env, derived: Readonly<WorkerOptions>) => Partial<WorkerOptions>)[] = [];
     private globalDeclaration?: GlobalDeclaration<Env>;
+    private globalD1Memo = new WeakMap<object, D1DatabaseLike | undefined>();
     private httpRouterApp?: HttpRouterLike;
     private readonly routeMap: Record<string, Route> = {};
     private shardRegistrySelector?: Selector<Env, ShardNamespaceLike | ShardRegistryRpc>;
@@ -148,6 +149,8 @@ class AppBuilder<Env extends object> {
     /** Back `.global()` (cross-tenant) tables with D1 — wires `ctx.db` routing, the studio global browser, and reverse cross-shard relations. */
     public global(declaration: GlobalDeclaration<Env>): this {
         this.globalDeclaration = declaration;
+        // A new declaration starts over, and so does `.auth()`, which falls back to this binding.
+        this.globalD1Memo = new WeakMap();
 
         return this;
     }
@@ -219,7 +222,7 @@ class AppBuilder<Env extends object> {
                 ? {
                       d1: (rawEnv: Record<string, unknown>, request?: { bookmark?: string; cdc?: boolean; cdcRetentionMs?: number; identity?: Record<string, unknown> | undefined; onBookmark?: (bookmark: string | undefined) => void; onWrite?: (table: string, settledLate?: boolean) => void; userId?: string | null | undefined }) => {
                           const env = rawEnv as Env;
-                          const database = this.globalDeclaration?.d1(env);
+                          const database = this.resolveGlobalD1(env);
 
                           if (!database) {
                               return undefined;
@@ -310,6 +313,15 @@ class AppBuilder<Env extends object> {
         return composed;
     }
 
+    /** The `.global()` D1 binding for this env, resolved once. */
+    private resolveGlobalD1(env: Env): D1DatabaseLike | undefined {
+        if (!this.globalD1Memo.has(env)) {
+            this.globalD1Memo.set(env, this.globalDeclaration?.d1(env));
+        }
+
+        return this.globalD1Memo.get(env);
+    }
+
     /**
      * One bucket's `Storage`, signing under the name it is registered as.
      *
@@ -318,6 +330,9 @@ class AppBuilder<Env extends object> {
      * against another sharing the secret — and multi-bucket verification fails
      * outright. Hence `"default"` for the bare `ctx.storage` bucket and the
      * `buckets` key for every other.
+     *
+     * `s3` goes to the default bucket only: `.storage({ s3 })` names ONE R2 bucket, so signing a presigned
+     * URL with it for any other bucket would mint a URL for the wrong one.
      *
      * `origin` is the request's own origin, the base when no `publicBaseUrl` is
      * declared.
@@ -331,7 +346,7 @@ class AppBuilder<Env extends object> {
             bucket,
             bucketName,
             ...(publicBaseUrl === undefined ? {} : { publicBaseUrl }),
-            ...(s3 === undefined ? {} : { s3 }),
+            ...(s3 === undefined || bucketName !== "default" ? {} : { s3 }),
             ...(signingSecret === undefined ? {} : { signingSecret }),
         });
     }
@@ -427,6 +442,7 @@ class AppBuilder<Env extends object> {
             aiOptInLevel: (env as Record<string, unknown>)["LUNORA_AI_OPT_IN"] as WorkerOptions["aiOptInLevel"],
             cronJobs: LUNORA_CRONS,
             functions: LUNORA_FUNCTIONS,
+            jurisdiction: false,
             openApiSpec: () => import("./openapi.js").then((module) => module.openApiSpec),
             ...(this.httpRouterApp ? { httpRouter: this.httpRouterApp } : {}),
             routes: this.routeMap,
@@ -453,7 +469,7 @@ class AppBuilder<Env extends object> {
         const shardRegistry = this.shardRegistrySelector?.(env);
 
         if (shardRegistry) {
-            options.queryCoordinator = createQueryCoordinator({ registry: createDynamicShardRegistry({ env, namespace: shardRegistry }) });
+            options.queryCoordinator = createQueryCoordinator({ registry: createDynamicShardRegistry({ jurisdiction: false, env, namespace: shardRegistry }) });
         }
 
         const adminRevocations = this.adminRevocationsSelector?.(env);
@@ -463,7 +479,7 @@ class AppBuilder<Env extends object> {
         }
 
         if (this.globalDeclaration) {
-            const database = this.globalDeclaration.d1(env);
+            const database = this.resolveGlobalD1(env);
 
             if (database) {
                 options.globalIntrospector = buildGlobalIntrospector(database);
@@ -833,6 +849,8 @@ interface LunoraConfig<Env extends object = object> {
     codegen?: { exclude?: string[]; lazyFunctions?: boolean };
     /** Host the shard, scheduler and shard registry in ONE Durable Object class (`merge: true`, plan 462) — before the first deploy only. A literal, for the same reason as `target`. */
     durableObjects?: { merge?: boolean };
+    /** Secrets the app declares. `optional` names keys that are empty on purpose (a rotation key): `lunora doctor` and the deploy gate treat an empty value as set, not as an unfilled placeholder. A `# lunora:optional` comment above the key in `.dev.vars.example` says the same. Literals, for the same reason as `target`. */
+    env?: { optional?: string[] };
     /** Opt into remote-binding dev without `--remote` or `LUNORA_REMOTE` on every run. A literal, for the same reason as `target`. */
     remote?: boolean;
     /** Sibling Workers the app calls through service bindings — key → its folder and, for RPC, the exported `WorkerEntrypoint` class (`rpc: false` binds that class but calls it with plain `fetch`, without importing the service's sources). Becomes `ctx.services.<key>` in actions, a wrangler `services[]` entry, one `lunora dev` session and a services-first `lunora deploy`. Literals, for the same reason as `target`. */

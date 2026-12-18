@@ -7,9 +7,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { CelldReleaseManifest, CelldReleaseOptions, CelldReleaseRefusal } from "@lunora/config/celld";
-import { celldConfigFromRelease, CelldReleaseConfigError } from "@lunora/config/celld";
 import { describe, expect, it } from "vitest";
+
+import type { CelldReleaseManifest, CelldReleaseOptions, CelldReleaseRefusal } from "../src/celld";
+import { celldConfigFromRelease, CelldReleaseConfigError } from "../src/celld";
 
 interface FixtureCase {
     error?: { message: string; refused: CelldReleaseRefusal[] };

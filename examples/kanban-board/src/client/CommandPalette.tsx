@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import focusOnMount from "./focus-on-mount.js";
+import focusOnMount from "./focus-on-mount";
 
 export interface Command {
     id: string;

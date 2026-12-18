@@ -1,3 +1,4 @@
+import { v } from "@lunora/server";
 import { describe, expect, it } from "vitest";
 
 import { defineEvents, defineMaterializer, EventLog, InMemorySnapshotStore, MaterializerRuntime, UNHANDLED } from "../src/index";
@@ -5,6 +6,99 @@ import { defineEvents, defineMaterializer, EventLog, InMemorySnapshotStore, Mate
 // ─── defineEvents ─────────────────────────────────────────────────────
 
 describe(defineEvents, () => {
+    it("runs a validator payload schema and throws, naming the event and field, on a mismatch", () => {
+        expect.assertions(3);
+
+        const events = defineEvents({ chat: { messageSent: v.object({ channelId: v.string(), text: v.string() }) } });
+
+        expect(events.chat.messageSent({ channelId: "c1", text: "hi" }).payload).toStrictEqual({ channelId: "c1", text: "hi" });
+        expect(() => events.chat.messageSent({ channelId: "c1", text: 5 } as never)).toThrow(/Invalid payload for event "chat\.messageSent".*text/);
+        expect(() => events.chat.messageSent("nope" as never)).toThrow(/Invalid payload for event "chat\.messageSent"/);
+    });
+
+    it("names a field reported as a { key } path segment", () => {
+        expect.assertions(1);
+
+        const keyed = { "~standard": { validate: () => ({ issues: [{ message: "Expected string", path: [{ key: "text" }] }] }), vendor: "test", version: 1 } };
+        const events = defineEvents({ chat: { messageSent: keyed } } as never) as unknown as { chat: { messageSent: (payload: unknown) => unknown } };
+
+        expect(() => events.chat.messageSent({})).toThrow('Invalid payload for event "chat.messageSent": text: Expected string');
+    });
+
+    it("treats an empty issues array as a failure", () => {
+        expect.assertions(1);
+
+        const failing = { "~standard": { validate: () => ({ issues: [] }), vendor: "test", version: 1 } };
+        const events = defineEvents({ chat: { messageSent: failing } } as never) as unknown as { chat: { messageSent: (payload: unknown) => unknown } };
+
+        expect(() => events.chat.messageSent({})).toThrow('Invalid payload for event "chat.messageSent": validation failed');
+    });
+
+    it("refuses an asynchronous payload schema instead of skipping it", () => {
+        expect.assertions(1);
+
+        const asynchronous = { "~standard": { validate: async () => ({ issues: [{ message: "no" }] }), vendor: "test", version: 1 } };
+        const events = defineEvents({ chat: { messageSent: asynchronous } } as never) as unknown as { chat: { messageSent: (payload: unknown) => unknown } };
+
+        expect(() => events.chat.messageSent({})).toThrow(/asynchronous payload schema/);
+    });
+
+    it("leaves no unhandled rejection behind a refused asynchronous schema", async () => {
+        expect.assertions(2);
+
+        const unhandled: unknown[] = [];
+        const onUnhandled = (reason: unknown): void => {
+            unhandled.push(reason);
+        };
+
+        process.on("unhandledRejection", onUnhandled);
+
+        try {
+            const rejecting = {
+                "~standard": {
+                    validate: async () => {
+                        throw new Error("validator failed");
+                    },
+                    vendor: "test",
+                    version: 1,
+                },
+            };
+            const events = defineEvents({ chat: { messageSent: rejecting } } as never) as unknown as { chat: { messageSent: (payload: unknown) => unknown } };
+
+            expect(() => events.chat.messageSent({})).toThrow(/asynchronous payload schema/);
+
+            // Let the rejection settle and the runtime report it if nothing handled it.
+            await new Promise((resolve) => {
+                setImmediate(resolve);
+            });
+            await new Promise((resolve) => {
+                setImmediate(resolve);
+            });
+
+            expect(unhandled).toStrictEqual([]);
+        } finally {
+            process.off("unhandledRejection", onUnhandled);
+        }
+    });
+
+    it("keeps an invalid payload out of the log: the throw happens before append", () => {
+        expect.assertions(2);
+
+        const log = new EventLog();
+        const events = defineEvents({ counter: { incremented: v.object({ by: v.number() }) } });
+
+        expect(() => log.append(events.counter.incremented({ by: "1" } as never))).toThrow(/Invalid payload/);
+        expect(log.size).toBe(0);
+    });
+
+    it("applies the version prefix to the error's event type", () => {
+        expect.assertions(1);
+
+        const events = defineEvents({ chat: { messageSent: v.object({ text: v.string() }) } }, { version: "v2" });
+
+        expect(() => events.chat.messageSent({} as never)).toThrow(/event "v2\.chat\.messageSent"/);
+    });
+
     it("creates factory functions with qualified type names", () => {
         expect.assertions(3);
 

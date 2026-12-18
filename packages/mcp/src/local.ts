@@ -138,7 +138,7 @@ const createClientCache = (fetchImplementation: typeof fetch | undefined): ((dep
         const client = new LunoraAdminClient({ fetch: fetchImplementation, url: deployment.url });
 
         if (deployment.token !== undefined && deployment.token.length > 0) {
-            client.setAuthToken(deployment.token);
+            client.setAuthToken(deployment.token, "mcp-local");
         }
 
         evictOldestEntry(cache, MAX_CLIENT_CACHE);

@@ -47,6 +47,7 @@ import { deploysAsContainer, resolveDeployTargetOrError, resolveRunnableTargetOr
 import { detectPackageManager, toolchainExecArgs } from "../../util/detect-package-manager";
 import { isDockerAvailable } from "../../util/docker";
 import { checkDurableObjectBudget } from "../../util/durable-object-budget";
+import effectiveEnvironment from "../../util/effective-environment";
 import type { ExitCode } from "../../util/exit-code";
 import { EXIT_CODE } from "../../util/exit-code";
 import { runLazySmokeLoad } from "../../util/lazy-smoke-load";
@@ -66,8 +67,11 @@ import snapshotWranglerConfig from "../../util/wrangler-snapshot";
 import { validateWrangler } from "../../util/wrangler-validator";
 import { clientBuildRefusal, clientBuildRuns, pluginBuildRuns, runClientBuild } from "../build/framework-build";
 import type { ExportTarget } from "../data-transfer/export-rows";
+import { accountPreflightError, builtAccountError } from "./account-preflight";
 import type { PreDeployCommand } from "./checks";
 import { checkD1Placeholder, resolveComposedWorkerEntry, runOpenShardGate, runPreDeployChecks, validateMigrateDeployPreflight } from "./checks";
+import applySuppliedD1Ids from "./d1-ids";
+import { healthCheckTimeoutError } from "./health-check";
 import { generatedConfigPath, hasHyperdrivePlaceholder, provisionDeployHyperdrive } from "./hyperdrive";
 import type { DeployOptions } from "./index";
 import { buildNodeContainer, readNodeDeployProject } from "./node-container";
@@ -98,7 +102,7 @@ const isInteractive = (options: DeployCommandOptions): boolean => {
  */
 const buildContainerImages = async (cwd: string, options: DeployCommandOptions): Promise<string | undefined> => {
     // A dry run publishes nothing, and this pushes to the Cloudflare Registry —
-    // the same reason `offerMissingSecrets` skips. The comment at the call site
+    // which a dry run must never do. The comment at the call site
     // called this "deploy-only" while nothing enforced it, so `lunora build` and
     // `deploy --dry-run` both shipped an image. The read-only container checks
     // (missing build dir / Dockerfile) still run in `runPreDeployChecks`, so a
@@ -565,8 +569,8 @@ const serviceDeploySkipReason = (options: DeployCommandOptions): string | undefi
 };
 
 /**
- * The Wrangler entrypoints of the app's own services this run publishes, for the open-shard gate to read; none when it publishes no services.
- * The companion is left out: it is generated, has no app code for the gate to read, and is written by codegen, which runs after this gate.
+ * The wrangler configs of the app's own services this run publishes, for the checks that run before any build; none when it publishes no
+ * services. The companion is left out: it is generated, has no app code to read, and is written by codegen, which runs after these checks.
  */
 const gateServicePaths = (cwd: string, options: DeployCommandOptions): string[] =>
     serviceDeploySkipReason(options) === undefined ? readServiceBindings(cwd).services.map((service) => service.wranglerPath) : [];
@@ -824,6 +828,20 @@ const rowReaders = (
     command === "deploy" ? { checkStoredRows: storedRowChecker(cwd, options, codegen), countExpiringRows: expiringRowCounter(cwd, options) } : {};
 
 /**
+ * The D1 ids the environment supplies, written into the project's config and, when this run's client build made one, its generated copy.
+ * `options.env` is the environment wrangler deploys: `lunora deploy` resolves `CLOUDFLARE_ENV` into it at its entry (see
+ * `effectiveEnvironment`), so nothing here reads the variable itself. `lunora prepare` takes no `--env` and leaves it unset.
+ */
+const applyPipelineD1Ids = (cwd: string, options: DeployCommandOptions, command: PreDeployCommand): string | undefined =>
+    applySuppliedD1Ids({
+        clientBuilt: options.clientBuilt,
+        command,
+        cwd,
+        logger: options.logger,
+        wranglerEnvironment: options.env,
+    });
+
+/**
  * Everything both `lunora prepare` and `lunora deploy` must do before anything
  * ships: resolve the target, run codegen (with its post-hook, platform
  * diagnostics and ERROR-advisory gate), gate on schema drift, provision the
@@ -941,6 +959,16 @@ const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreD
         serviceDeploySkipReason(options) !== undefined,
     );
 
+    // After provisioning, which is what writes the placeholder, and before the guard that refuses it. Not for a preview: its
+    // `env` block holds databases made for that preview alone, and a supplied id would point it at the shared one. Not for a
+    // temporary deploy either: its Worker goes to a throwaway account that does not own the supplied database.
+    const d1IdError =
+        target === "cloudflare" && options.isolatedPreview !== true && options.temporary !== true ? applyPipelineD1Ids(cwd, options, command) : undefined;
+
+    if (d1IdError !== undefined) {
+        return { code: EXIT_CODE.USAGE, error: d1IdError, target, validation: NO_VALIDATION };
+    }
+
     // Checks only, here: the Hyperdrive config is created just before wrangler runs (in `executeDeploy`),
     // so a later precheck or validation failure cannot leave an account resource behind.
     const hyperdriveError = await provisionDeployHyperdrive(cwd, options, command, target, "check");
@@ -967,8 +995,8 @@ const runPreDeployPipeline = async (options: DeployCommandOptions, command: PreD
     return { codegen, reblessSchemaBaseline, recordArchitecture, target, validation };
 };
 
-// Clears the redirect a service build left behind, so one present after the build is this run's.
-const clearServiceRedirect = (directory: string): void => {
+// Clears the redirect a build left behind, so one present after the build is this run's.
+const clearDeployRedirect = (directory: string): void => {
     rmSync(join(directory, ".wrangler", "deploy", "config.json"), { force: true });
 };
 
@@ -990,7 +1018,7 @@ const buildService = async (
     const built = clientBuildRuns(serviceBuild.cwd, frameworkBuild, environment);
 
     if (built) {
-        clearServiceRedirect(serviceBuild.cwd);
+        clearDeployRedirect(serviceBuild.cwd);
     }
 
     return { built, error: await runClientBuild(serviceBuild) };
@@ -1083,6 +1111,7 @@ const checkServiceTarget = async (
 
 /** The read-only checks of every service's deploy config, in service order. The first refusal is returned, before any service is created or deployed. */
 const checkServiceTargets = async (
+    cwd: string,
     targets: ServiceDeployTarget[],
     options: DeployCommandOptions,
     driver: DeployDriver,
@@ -1096,7 +1125,17 @@ const checkServiceTargets = async (
         }
     }
 
-    return undefined;
+    const accountError = await builtAccountError(
+        options,
+        cwd,
+        driver.id,
+        targets.map(({ service }) => service.wranglerPath),
+        targets.map(({ config, resolved }) => {
+            return { environment: resolved ? undefined : options.env, path: config };
+        }),
+    );
+
+    return accountError === undefined ? undefined : { code: EXIT_CODE.FAILURE, error: accountError };
 };
 
 /**
@@ -1283,7 +1322,7 @@ const deployServices = async (cwd: string, options: DeployCommandOptions, driver
     const targets = serviceDeployTargets(workers, builds, frameworkBuild);
 
     // Every service's deploy config is checked before the first service is created or deployed, so a refusal leaves none of them live.
-    const checkFailure = await checkServiceTargets(targets, options, driver);
+    const checkFailure = await checkServiceTargets(cwd, targets, options, driver);
 
     if (checkFailure !== undefined) {
         return checkFailure;
@@ -1587,11 +1626,9 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
     // which limit (plan 462). Online only with credentials; silent otherwise.
     await warnDurableObjectBudget(validation.wranglerPath, pipeline.target, options.env, options.logger);
 
-    // Detect required secrets not yet set on the target. Interactive: offer to
-    // generate + push the mintable ones (provider keys flagged to set by hand).
-    // Non-interactive (CI): a missing required secret aborts rather than shipping
-    // a worker that will crash. Best-effort detection — skips dry-run/preview and
-    // stays quiet when the worker can't be queried yet (first deploy / not authed).
+    // A missing required secret aborts rather than shipping a worker that will
+    // crash; a terminal deploy first offers to generate + push the mintable ones.
+    // Runs on `--dry-run` too, read-only, for the reason the Artifacts lookup does.
     const { error: secretAbort, mintedSecretsFile } = await offerMissingSecrets(cwd, options, interactive, driver);
 
     if (secretAbort !== undefined) {
@@ -1628,16 +1665,28 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
         return { code: result.code, descriptor, mintedSecretsFile, validation };
     }
 
-    const completed = await completeDeploy({ ...pipeline, cwd, descriptor, mintedSecretsFile, options, stdout: result.stdout });
+    const completed = await completeDeploy({
+        ...pipeline,
+        cwd,
+        descriptor,
+        mintedSecretsFile,
+        options,
+        servicePaths: gateServicePaths(cwd, options),
+        stdout: result.stdout,
+    });
 
     return { ...completed, logsAvailable: driver.toolchain?.tail !== undefined };
 };
 
 /**
  * The client build a deploy runs before wrangler, or the failed result it returns. A refused option is a usage error, and it is
- * reported before the build writes anything.
+ * reported before the build writes anything. An account only the built config names is checked here, before anything is uploaded.
  */
-const runDeployClientBuild = async (options: DeployCommandOptions): Promise<DeployCommandResult | undefined> => {
+const runDeployClientBuild = async (
+    options: DeployCommandOptions,
+    target: string,
+    servicePaths: ReadonlyArray<string>,
+): Promise<DeployCommandResult | undefined> => {
     const { logger } = options;
     const projectRoot = options.cwd ?? process.cwd();
 
@@ -1667,6 +1716,12 @@ const runDeployClientBuild = async (options: DeployCommandOptions): Promise<Depl
     // The spec a client build records is read after it runs, so a record left by an earlier run must not survive into this one.
     clearApiSpecMarker(projectRoot);
 
+    // The redirect a build leaves is what wrangler deploys, and the build reads it too. One left by an earlier run, for another
+    // environment, must not outlive this build: a build that does not write one then leaves wrangler on the source config.
+    if (clientBuildRuns(projectRoot, clientBuild.frameworkBuild, options.env)) {
+        clearDeployRedirect(projectRoot);
+    }
+
     const clientBuildError = await runClientBuild(clientBuild);
 
     if (clientBuildError !== undefined) {
@@ -1675,7 +1730,9 @@ const runDeployClientBuild = async (options: DeployCommandOptions): Promise<Depl
         return { code: EXIT_CODE.FAILURE, descriptor: undefined, error: clientBuildError, validation: NO_VALIDATION };
     }
 
-    return undefined;
+    const accountError = await builtAccountError(options, projectRoot, target, servicePaths);
+
+    return accountError === undefined ? undefined : { code: EXIT_CODE.FAILURE, descriptor: undefined, error: accountError, validation: NO_VALIDATION };
 };
 
 /** The `--env` a client build for this deploy runs with as `CLOUDFLARE_ENV`, or `undefined` when no client build runs for it. */
@@ -1684,6 +1741,14 @@ const clientBuildEnvironmentFor = (projectRoot: string, options: DeployCommandOp
 
     return clientBuildRuns(projectRoot, frameworkBuild, options.env) ? options.env : undefined;
 };
+
+/**
+ * Whether this run's client build wrote the generated copy wrangler deploys. The redirect was cleared before the build, so one present
+ * afterwards is the build's own, and a build that writes none leaves nothing this run vouches for.
+ */
+const clientBuildWroteCopy = (projectRoot: string, options: DeployCommandOptions): boolean =>
+    clientBuildRuns(projectRoot, options.skipCodegen === true ? false : options.frameworkBuild, options.env) &&
+    existsSync(join(projectRoot, ".wrangler", "deploy", "config.json"));
 
 /**
  * Flags that act on a remote deployment, which a container deploy does not make. Refused rather than ignored, so a CI script
@@ -1696,6 +1761,7 @@ const CONTAINER_REFUSED_FLAGS: ReadonlyArray<[keyof DeployCommandOptions, string
     // it could use. `--no-framework-build` (false) asks for what it already does and passes.
     ["frameworkBuild", "--framework-build"],
     ["healthCheck", "--health-check"],
+    ["healthCheckTimeout", "--health-check-timeout"],
     ["migrate", "--migrate"],
     ["migrateAllowDestructive", "--migrate-allow-destructive"],
     ["migrateToken", "--migrate-token"],
@@ -1902,6 +1968,14 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
         return { code: EXIT_CODE.USAGE, descriptor: undefined, error: message, validation: NO_VALIDATION };
     }
 
+    const timeoutError = healthCheckTimeoutError(options);
+
+    if (timeoutError !== undefined) {
+        logger.error(timeoutError);
+
+        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: timeoutError, validation: NO_VALIDATION };
+    }
+
     // A refused deploy must not rewrite the project, and the client build rewrites `_generated/*` and `dist/`, so the refusals
     // that need no writes run before it.
     const preflight = preflightDeploy(options, options.commandName ?? "deploy", true);
@@ -1910,9 +1984,16 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
         return { code: preflight.code ?? EXIT_CODE.USAGE, descriptor: undefined, error: preflight.error, validation: preflight.validation };
     }
 
+    const servicePaths = gateServicePaths(projectRoot, options);
+    const accountError = await accountPreflightError(options, projectRoot, preflight.target, servicePaths);
+
+    if (accountError !== undefined) {
+        return { code: EXIT_CODE.FAILURE, descriptor: undefined, error: accountError, validation: NO_VALIDATION };
+    }
+
     // The client build comes first: wrangler bundles whatever it finds on disk, so
     // a Vite-generated worker or an `assets` directory must exist before it reads them.
-    const clientBuildFailure = await runDeployClientBuild(options);
+    const clientBuildFailure = await runDeployClientBuild(options, preflight.target, servicePaths);
 
     if (clientBuildFailure !== undefined) {
         return clientBuildFailure;
@@ -1926,18 +2007,25 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
         result = await executeDeploy({
             ...options,
             clientBuildEnvironment: clientBuildEnvironmentFor(projectRoot, options),
+            clientBuilt: clientBuildWroteCopy(projectRoot, options),
             clientBuildRan: pluginBuildRuns(projectRoot, options.skipCodegen === true ? false : options.frameworkBuild, options.env),
             logger,
             openShardGatePassed: true,
         });
 
         if (result.code === 0 && options.emitBindings !== undefined) {
-            const { error } = writeBindingManifestFile({ destination: options.emitBindings, logger, projectRoot: options.cwd ?? process.cwd() });
+            const { error } = await writeBindingManifestFile({
+                destination: options.emitBindings,
+                environment: options.env,
+                logger,
+                projectRoot: options.cwd ?? process.cwd(),
+                target: options.target,
+            });
 
             if (error !== undefined) {
                 logger.error(error);
 
-                result = { ...result, code: EXIT_CODE.USAGE };
+                result = { ...result, code: EXIT_CODE.USAGE, error };
             }
         }
     } finally {
@@ -1971,6 +2059,9 @@ const runDeployCommand = async (options: DeployCommandOptions): Promise<DeployCo
 /** `lunora deploy` handler (lazy-loaded via the command's `loader`). */
 const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, DeployCommandData>(async ({ cwd: workingDirectory, format, logger, options }) => {
     const cwd = projectRootFor(workingDirectory, options.root);
+    const { target } = resolveDeployTargetOrError(cwd, options.target);
+    // Only wrangler follows `CLOUDFLARE_ENV`: a container or celld deploy has no environment, and refuses `--env`.
+    const environment = target === "cloudflare" ? effectiveEnvironment(options.env, cwd) : options.env;
 
     const result = await runDeployCommand({
         allowOpenShards: options.allowOpenShards === true,
@@ -1981,9 +2072,10 @@ const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, Depl
         lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
         cwd,
         dryRun: options.dryRun === true,
-        env: options.env,
+        env: environment,
         format,
         healthCheck: options.healthCheck === true,
+        healthCheckTimeout: options.healthCheckTimeout,
         image: options.image,
         logger,
         migrate: options.migrate === true,
@@ -1994,9 +2086,7 @@ const execute: CommandHandler<DeployOptions> = defineHandler<DeployOptions, Depl
         // production-linked checkout must not silently supply its URL to a
         // `--env staging --migrate` run (see resolveWorkerUrl's env guard).
         // A container deploy has no worker to migrate and refuses `--migrate-url`, so only the flag itself reaches it.
-        migrateUrl: deploysAsContainer(resolveDeployTargetOrError(cwd, options.target).target ?? "")
-            ? options.migrateUrl
-            : resolveWorkerUrl({ cwd, env: options.env, url: options.migrateUrl }),
+        migrateUrl: deploysAsContainer(target ?? "") ? options.migrateUrl : resolveWorkerUrl({ cwd, env: environment, url: options.migrateUrl }),
         migrateAllowDestructive: options.migrateAllowDestructive === true,
         migrateYes: options.migrateYes === true,
         preview: options.preview === true,

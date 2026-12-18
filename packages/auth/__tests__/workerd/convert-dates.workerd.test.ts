@@ -114,7 +114,7 @@ describe("convertAuthDatesToEpochMs on workerd SQLite", () => {
             .bind(LEGACY, LEGACY, LEGACY)
             .run();
 
-        // A fresh options object: the migration and its passes are single-flighted per reference.
+        // A fresh options object: a finished migration and its passes are remembered per reference.
         await ensureMigrated({ options: { ...migrationOptions } });
 
         await expect(env.TEST_DB.prepare(`SELECT "expiresAt" FROM "dates_verification" WHERE "id" = 'v1'`).first()).resolves.toStrictEqual({

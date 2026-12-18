@@ -14,8 +14,8 @@ import { join } from "node:path";
 
 import { createTemplate } from "@visulima/vis/generate";
 
-import { camelCase } from "./_helpers/case.js";
-import { nestFile, wireWorkerEntryReexport, WORKFLOWS_TARGET } from "./_helpers/wire-worker-entry.js";
+import { camelCase } from "./_helpers/case";
+import { nestFile, wireWorkerEntryReexport, WORKFLOWS_TARGET } from "./_helpers/wire-worker-entry";
 
 const definitionFor = (exportName: string): string => `/**
  * One durable workflow. Codegen wires \`ctx.workflows.get("${exportName}")\` onto

@@ -120,7 +120,7 @@ describe("wire types no model can carry", () => {
             methods: [
                 {
                     name: "billing:charge",
-                    params: [{ name: "args", schema: toJsonSchema(v.object({ amount: v.bigint(), blob: v.bytes() })) }],
+                    params: [{ name: "args", schema: toJsonSchema(v.object({ amount: v.bigint(), blob: v.bytes() }), "input") }],
                     "x-lunora-function-kind": "action",
                 },
             ],
@@ -465,7 +465,7 @@ describe.each(targets.map((target) => [target.id, target] as const))("target: %s
                             // v.bigint() — deliberately gets no model, because a typed
                             // field would send a plain string where the wire needs the
                             // tagged form.
-                            schema: toJsonSchema(v.object({ amount: v.bigint() })),
+                            schema: toJsonSchema(v.object({ amount: v.bigint() }), "input"),
                         },
                     ],
                     "x-lunora-function-kind": "mutation",

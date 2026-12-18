@@ -1,9 +1,10 @@
-import { isLunoraError, LunoraError, toErrorBody } from "@lunora/errors";
+import { isLunoraError, LunoraError, resolveDocumentationUrl, toErrorBody } from "@lunora/errors";
 import type { Infer, Validator, ValidatorKind } from "@lunora/values";
 import { ValidationError } from "@lunora/values";
 import { encodeWire } from "@lunora/wire";
 import type { Context } from "hono";
 import { Hono } from "hono";
+import { MESSAGE_MATCHER_IS_ALREADY_BUILT } from "hono/router";
 
 import type { LiveTopicRef } from "../../../shared/live-stream";
 import { isHeaderName } from "../../../shared/rest-surface";
@@ -180,10 +181,17 @@ type LunoraHttpApp = Hono<LunoraHttpEnv>;
 /** A compiled route handler: a hono handler that resolves to a raw {@link Response}. */
 type LunoraRouteHandler = (c: Context<LunoraHttpEnv>) => Promise<Response>;
 
+/** A catalog-coded refusal with the code's documentation link, as {@link errorResponse} answers. */
+const refusal = (code: string, error: string, init: ResponseInit): Response => {
+    const documentationUrl = resolveDocumentationUrl({ code });
+
+    return Response.json({ code, ...(documentationUrl === undefined ? {} : { docsUrl: documentationUrl }), error }, init);
+};
+
 /** Map a thrown error to its HTTP response, re-throwing anything unrecognised. */
 const errorResponse = (error: unknown): Response => {
     if (error instanceof ValidationError) {
-        return Response.json({ code: "BAD_REQUEST", error: error.message }, { status: 400 });
+        return refusal("BAD_REQUEST", error.message, { status: 400 });
     }
 
     // Structural, NOT `instanceof`: the errors that actually reach a route
@@ -194,14 +202,35 @@ const errorResponse = (error: unknown): Response => {
     // through to the rethrow below, which escapes hono as a bare
     // `500 text/plain` — losing the code, status, hint and `data`.
     if (isLunoraError(error)) {
-        const { body, redacted, status } = toErrorBody(error, { fallbackCode: "INTERNAL_SERVER_ERROR", redactedMessage: "Internal error" });
+        // `data` goes out wire-encoded, as an RPC error's does: it is how a 429 tells the caller how long to wait.
+        // Data the codec refuses (a cycle, a class instance) is left out rather than losing the code and status.
+        const { body, redacted, status } = toErrorBody(error, {
+            encodeData: (data) => {
+                try {
+                    return encodeWire(data);
+                } catch {
+                    return undefined;
+                }
+            },
+            fallbackCode: "INTERNAL_SERVER_ERROR",
+            redactedMessage: "Internal error",
+        });
 
         if (redacted) {
             // eslint-disable-next-line no-console -- log internal errors server-side; never echo raw details to the client
             console.error("[lunora] http action error (redacted on the wire):", error);
         }
 
-        return Response.json({ code: body.code, error: body.message, ...(body.why === undefined ? {} : { why: body.why }) }, { status });
+        return Response.json(
+            {
+                code: body.code,
+                ...(body.data === undefined ? {} : { data: body.data }),
+                ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }),
+                error: body.message,
+                ...(body.why === undefined ? {} : { why: body.why }),
+            },
+            { status },
+        );
     }
 
     throw error;
@@ -307,6 +336,26 @@ const httpRouter = (): LunoraHttpApp => {
     const app = new Hono<LunoraHttpEnv>();
     const hasRoute = routeMatcher(app);
     const use = app.use.bind(app);
+    const add = app.router.add.bind(app.router);
+
+    // Every route method lands here. Hono's own refusal names neither the router nor the fix, and under `vite dev` it
+    // surfaces as a 500 on every request: a hot update re-runs the module that adds the route, while the module that
+    // built this router stays cached with a matcher it already compiled.
+    app.router.add = (...arguments_: Parameters<typeof add>) => {
+        try {
+            add(...arguments_);
+        } catch (error) {
+            if (error instanceof Error && error.message === MESSAGE_MATCHER_IS_ALREADY_BUILT) {
+                throw new LunoraError(
+                    "INTERNAL_SERVER_ERROR",
+                    `httpRouter(): cannot add ${arguments_[0]} ${arguments_[1]} after the router has served a request. Add every route before the first request; a module that adds routes to a router another module built must build its own instead (e.g. export a function that returns a fresh httpRouter()), or a dev-server hot update will hit this until restart. See https://lunora.sh/docs/concepts/http-endpoints#adding-routes-to-a-router-another-module-owns`,
+                    { cause: error },
+                );
+            }
+
+            throw error;
+        }
+    };
 
     httpRouters.add(app);
 
@@ -678,10 +727,10 @@ const methodNotAllowed = (state: RouteState, c: Context<LunoraHttpEnv>): Respons
         return undefined;
     }
 
-    return Response.json(
-        { code: "METHOD_NOT_ALLOWED", error: `${method} is not allowed on this route (declared as ${state.method})` },
-        { headers: { allow: state.method }, status: 405 },
-    );
+    return refusal("METHOD_NOT_ALLOWED", `${method} is not allowed on this route (declared as ${state.method})`, {
+        headers: { allow: state.method },
+        status: 405,
+    });
 };
 
 /** `application/json`, or any structured-syntax `+json` type, ignoring parameters such as `charset`. */
@@ -704,14 +753,14 @@ const queryMediaTypeError = (state: RouteState, c: Context<LunoraHttpEnv>): Resp
     const contentType = c.req.header("content-type");
 
     if (contentType === undefined || contentType.trim() === "") {
-        return Response.json({ code: "BAD_REQUEST", error: "A QUERY request must declare its Content-Type" }, { status: 400 });
+        return refusal("BAD_REQUEST", "A QUERY request must declare its Content-Type", { status: 400 });
     }
 
     if (!isJsonMediaType(contentType)) {
-        return Response.json(
-            { code: "UNSUPPORTED_MEDIA_TYPE", error: `${contentType} is not supported on this route; send application/json` },
-            { headers: { "accept-query": "application/json" }, status: 415 },
-        );
+        return refusal("UNSUPPORTED_MEDIA_TYPE", `${contentType} is not supported on this route; send application/json`, {
+            headers: { "accept-query": "application/json" },
+            status: 415,
+        });
     }
 
     return undefined;
@@ -990,6 +1039,7 @@ const buildStreamHandler =
                                 sseFrame(
                                     {
                                         code: body.code,
+                                        docsUrl: body.docsUrl,
                                         hint: body.hint,
                                         message: body.message,
                                         why: body.why,

@@ -38,7 +38,7 @@ public enum LunoraOfflineCode {
     /// later, so dropping it loses data for being punctual. The delay comes from
     /// the envelope's `data.retryAfterMs` (see `protocol/fixtures/rpc.json`'s
     /// `responseError.with-data`).
-    public static let rateLimited: Set<String> = ["RATE_LIMITED", "TOO_MANY_REQUESTS"]
+    public static let rateLimited: Set<String> = ["TOO_MANY_REQUESTS"]
 
     /// Codes that refuse the CREDENTIAL, not the write. A write queued offline
     /// replays with the bearer the client held when it went offline, which has
@@ -96,82 +96,68 @@ public let lunoraMaxRetryAfterMs = 60_000
 ///
 /// `absent` is a record that carries no stamp at all — written before stamping
 /// existed — and replays ambiently under whatever identity is current.
-/// `signedOut` is a write made with no identity and no token, which must replay
-/// signed out; collapsing it into `absent` would either strand every old record
-/// or silently push one user's queued writes as another. `subject` is
-/// ``LunoraClient/identity``, stored as given. `token` is a write made with no
-/// identity but a bearer token, stamped with ``lunoraTokenDigest(_:)`` of it — a
-/// digest, never the token, so the queue store is not somewhere a credential sits
-/// at rest. A case of its own rather than the digest as a subject: an identity is
-/// any string the app chooses, and one spelled like a digest must never match
-/// that token's writes, nor a token stamp an identity's.
+/// `signedOut` is a write made with no identity, which must replay signed out;
+/// collapsing it into `absent` would either strand every old record or silently
+/// push one user's queued writes as another. `subject` is ``LunoraClient/identity``,
+/// stored as given. A bearer token is never a stamp: a token is refused without
+/// its identity (see ``LunoraClient/authToken``), so every write is stamped with
+/// the identity it was made under.
+///
+/// `unrecognised` is a stored stamp this build cannot read, kept as it was read
+/// and written back unchanged. It equals no identity, not even itself, so it
+/// replays under no one: it is held while nobody is signed in and rejected once
+/// someone else is.
 public enum LunoraIdentity: Equatable {
     case absent
     case signedOut
     case subject(String)
-    case token(digest: String)
+    case unrecognised(Any)
 
-    /// Who a write made now belongs to: `identity` when set, else a digest of
-    /// `token`, else signed out — the reference client's `identityFingerprint`.
-    ///
-    /// Without the token branch every write made with no identity was stamped
-    /// signed out and matched any token, so a flush after an account switch sent
-    /// the previous user's writes with the new user's credential.
-    public static func stamp(identity: String?, token: String?) -> LunoraIdentity {
+    /// Who a write made now belongs to: `identity` when set, else signed out — the
+    /// reference client's `identityFingerprint`.
+    public static func stamp(identity: String?) -> LunoraIdentity {
         if let identity { return .subject(identity) }
-        if let token { return .token(digest: lunoraTokenDigest(token)) }
 
         return .signedOut
     }
 
+    /// Equal to the same subject, or to the same `absent` or `signedOut` stamp. An
+    /// `unrecognised` stamp equals nothing, not even itself: it names no identity,
+    /// so it must never be taken for a subject or for signed out.
+    public static func == (lhs: LunoraIdentity, rhs: LunoraIdentity) -> Bool {
+        switch (lhs, rhs) {
+        case (.absent, .absent), (.signedOut, .signedOut):
+            return true
+        case (.subject(let left), .subject(let right)):
+            return left == right
+        default:
+            return false
+        }
+    }
+
     /// Whether a write stamped this way may replay now. `current` is the identity
-    /// in effect (``stamp(identity:token:)`` of the client's state) and `token` the
-    /// bearer held now. Mirrors the reference's `replayIdentityVerdict`:
+    /// in effect (``stamp(identity:)`` of the client's state). Mirrors the
+    /// reference's `replayIdentityVerdict`:
     ///
-    /// - `.match` — the same identity, signed out included, or a token stamp of the
-    ///   very token held now (queued under this credential before an identity named
-    ///   it). A token stamp only ever equals a token stamp, a subject only a
-    ///   subject. An `absent` stamp predates stamping and replays ambiently.
+    /// - `.match` — the same identity, signed out included. An `absent` stamp
+    ///   predates stamping and replays ambiently.
     /// - `.unknown` — nobody is signed in, so whose write it is cannot be told. The
     ///   write is HELD, neither sent nor dropped, until someone is.
     /// - `.mismatch` — someone else is signed in. Terminal: replaying would
     ///   attribute one user's write to another.
-    public func replayVerdict(current: LunoraIdentity, token: String?) -> LunoraReplayVerdict {
+    public func replayVerdict(current: LunoraIdentity) -> LunoraReplayVerdict {
         if self == .absent || self == current { return .match }
-        if case .token(let digest) = self, let token, lunoraTokenDigest(token) == digest { return .match }
 
         return current == .signedOut ? .unknown : .mismatch
     }
 }
 
 /// The identity gate's answer for one queued write; see
-/// ``LunoraIdentity/replayVerdict(current:token:)``.
+/// ``LunoraIdentity/replayVerdict(current:)``.
 public enum LunoraReplayVerdict: Equatable {
     case match
     case unknown
     case mismatch
-}
-
-/// The reference client's `hashToken`: who a bearer token stamps a write as.
-///
-/// FNV-1a and djb2 side by side over UTF-16 code UNITS — JavaScript's `charCodeAt`
-/// walk, hence `token.utf16` rather than the scalars or the UTF-8 bytes — each
-/// base36 and prefixed by the length in code units, so the two cannot encode to
-/// one string through variable-width concatenation. A Swift `String` cannot hold
-/// a lone surrogate, so a token carrying one has no Swift spelling at all; every
-/// token Swift can hold digests exactly as the reference digests it.
-public func lunoraTokenDigest(_ token: String) -> String {
-    var fnv: UInt32 = 0x811C_9DC5
-    var djb2: UInt32 = 5381
-    var length = 0
-
-    for code in token.utf16 {
-        fnv = (fnv ^ UInt32(code)) &* 0x0100_0193
-        djb2 = djb2 &* 33 &+ UInt32(code)
-        length += 1
-    }
-
-    return [length, Int(fnv), Int(djb2)].map { String($0, radix: 36) }.joined(separator: ":")
 }
 
 /// Durable storage for queued writes. Injected, and synchronous.
@@ -255,7 +241,7 @@ public final class LunoraQueuedMutation {
         case .absent: break
         case .signedOut: record["identity"] = NSNull()
         case .subject(let subject): record["identity"] = subject
-        case .token(let digest): record["identity"] = ["tokenDigest": digest]
+        case .unrecognised(let raw): record["identity"] = raw
         }
 
         if let shardKey { record["shardKey"] = shardKey }
@@ -269,8 +255,8 @@ public final class LunoraQueuedMutation {
     /// The restored entry carries no settle handler: the caller that submitted it
     /// did not survive the restart. A missing `identity` key restores as `.absent`
     /// (a legacy record) while a stored null restores as `.signedOut` — the
-    /// distinction the identity gate turns on — and `{"tokenDigest": …}` as
-    /// `.token`.
+    /// distinction the identity gate turns on — and any other stored value this
+    /// build does not read as `.unrecognised`, kept as it was read.
     ///
     /// Throws when the stored args are not wire values. It never substitutes: a
     /// record hydrated with empty args replays SUCCESSFULLY with the wrong
@@ -289,10 +275,8 @@ public final class LunoraQueuedMutation {
         switch record["identity"] {
         case nil: break
         case let subject as String: entry.identity = .subject(subject)
-        // An object that is not a readable token stamp restores as one no token
-        // can match: a digest is never empty, so it is never replayed.
-        case let stamp as [String: Any]: entry.identity = .token(digest: stamp["tokenDigest"] as? String ?? "")
-        default: entry.identity = .signedOut
+        case let raw? where raw is NSNull: entry.identity = .signedOut
+        case let raw?: entry.identity = .unrecognised(raw)
         }
 
         return entry
@@ -367,10 +351,9 @@ public func lunoraIsStaleVersion(_ current: String?, _ stamped: String?) -> Bool
 /// **Divergences from `@lunora/client`**, all recorded in `sdks/README.md`: the
 /// persistence adapter is SYNCHRONOUS; the identity stamp is the CONSUMER's
 /// ``LunoraClient/identity`` when set, stored as given rather than under the
-/// reference's `subj:` namespace, and with none set a typed
-/// ``LunoraIdentity/token(digest:)`` stamp rather than the reference's bare digest
-/// string, so no identity string can equal it; and nothing here holds a rejection callback — every method that
-/// discards a write RETURNS the discarded entries and the client reports them.
+/// reference's `subj:` namespace, and ``LunoraIdentity/signedOut`` when none is
+/// set; and nothing here holds a rejection callback — every method that discards
+/// a write RETURNS the discarded entries and the client reports them.
 public final class LunoraOfflineQueue {
     private var entries: [LunoraQueuedMutation] = []
     private let maxItems: Int

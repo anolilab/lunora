@@ -22,8 +22,14 @@ const migrateCommand: Command = {
         ["lunora migrate up backfill-names", "Run a data migration across shards"],
         ["lunora migrate status backfill-names", "Report a migration's per-shard status"],
         ["lunora migrate status backfill-names --format json", "Same, as a single JSON document on stdout"],
-        ["lunora migrate d1-to-hyperdrive --from-url https://old --to-url https://new", "Copy .global() data from D1 to Hyperdrive"],
-        ["lunora migrate hyperdrive-to-d1 --from-url https://new --to-url https://old", "Roll .global() data back from Hyperdrive to D1"],
+        [
+            "lunora migrate d1-to-hyperdrive --from-url https://old --to-url https://new --tables settings,orders",
+            "Copy the named .global() tables from D1 to Hyperdrive",
+        ],
+        [
+            "lunora migrate hyperdrive-to-d1 --from-url https://new --to-url https://old --tables settings,orders",
+            "Roll the named .global() tables back from Hyperdrive to D1",
+        ],
         [
             "lunora migrate hyperdrive-to-d1 --from-url https://new --to-url https://old --tables settings --replace --yes",
             "Roll back, overwriting rows D1 already holds",
@@ -58,7 +64,12 @@ const migrateCommand: Command = {
         OUTPUT_FORMAT_OPTION,
         { description: "Rows per batch for a data migration", name: "batch-size", type: Number },
         { description: "Cap batches processed this run (maps to the runner's maxBatches)", name: "steps", type: Number },
-        { description: "Target production — requires an explicit --url", name: "prod", type: Boolean },
+        {
+            description:
+                "Target production for apply/status/up/down: --url, else the production link from `lunora link` (unscoped or --env production). Backend copies never use the link: they need two distinct URLs from --from-url, --to-url, or --url for one side",
+            name: "prod",
+            type: Boolean,
+        },
         { description: "Worker URL (default http://localhost:8787)", name: "url", type: String },
         {
             description: "Admin bearer token (prefer LUNORA_ADMIN_TOKEN; --token is visible to other local processes via the process table)",
@@ -82,8 +93,7 @@ const migrateCommand: Command = {
         { description: "backend migration: target worker URL (defaults to --url)", name: "to-url", type: String },
         { description: "backend migration: target admin token (defaults to --token / LUNORA_ADMIN_TOKEN)", name: "to-token", type: String },
         {
-            description:
-                "backend migration: comma-separated .global() tables to move (default: every table, shard-local ones included; required with --replace)",
+            description: "backend migration: comma-separated .global() tables to move (required; without it the export also carries shard-local rows)",
             name: "tables",
             type: String,
         },

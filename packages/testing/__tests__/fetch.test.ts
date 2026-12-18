@@ -57,13 +57,13 @@ describe("injectable action fetch", () => {
         expect(fakeFetch).toHaveBeenCalledWith("https://example.test/ping");
     });
 
-    it("throws the v1 stub error when no fetch is injected", async () => {
+    it("names the fetch option when no fetch is injected", async () => {
         expect.assertions(1);
 
         const t = start();
 
         await expect(t.action(pingNoInject, { url: "https://example.test/ping" })).rejects.toThrow(
-            "ctx.fetch is not available in the in-memory @lunora/testing harness (v1)",
+            "ctx.fetch is not enabled in the @lunora/testing harness — pass lunoraTest(schema, { fetch })",
         );
     });
 

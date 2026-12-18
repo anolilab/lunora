@@ -19,7 +19,7 @@ This:
 
 ## Verification & password-reset email
 
-The scaffold wires better-auth's `sendVerificationEmail` and `sendResetPassword` through [`@lunora/mail`](../mail) (`createMailerFromEnv`). In dev these are **captured into the studio's Mail tab** — you can build and test the forgot-password flow with zero email setup. For real delivery in production, run [`lunora add email`](../mail) (adds the `SEND_EMAIL` Cloudflare binding) or set `RESEND_API_KEY`. Until mail is configured (no `MAIL_FROM`), the link is logged to the console so dev flows still work. Edit the subjects/bodies — or swap to a React template via `@lunora/mail`'s `renderEmail` — in `lunora/auth/index.ts`.
+The scaffold wires better-auth's `sendVerificationEmail` and `sendResetPassword` through [`@lunora/mail`](../mail) (`createMailerFromEnv`). In dev these are **captured into the studio's Mail tab** — you can build and test the forgot-password flow with zero email setup. For real delivery in production, run [`lunora add email`](../mail) (adds the `SEND_EMAIL` Cloudflare binding) or set `RESEND_API_KEY`. Until mail is configured (no `MAIL_FROM`), the link is logged to the console so dev flows still work. The mails come from `@lunora/mail`'s `createAuthEmails()` in English and German, in the language of the request's `Accept-Language` (falling back `de-AT` → `de` → English); pass `localizations` to reword them or add a language, or swap in the `auth-emails` item's `createStyledAuthEmails()` for HTML mail — in `lunora/auth/index.ts`.
 
 ## Configure env vars
 

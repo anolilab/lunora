@@ -200,6 +200,24 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("round-trips a --remote-data dispatch's data source, absent on a local row", () => {
+            expect.assertions(2);
+
+            const database = createHarness();
+
+            try {
+                appendEntries(database.sql, [entry({ dataSource: { changelogSeq: 41, environment: "staging" } })]);
+                appendEntries(database.sql, [entry({ functionPath: "local:read" })]);
+
+                const rows = readRequestLog(database.sql);
+
+                expect(rows[0]).not.toHaveProperty("dataSource");
+                expect(rows[1]!.dataSource).toStrictEqual({ changelogSeq: 41, environment: "staging" });
+            } finally {
+                database.close();
+            }
+        });
+
         it("keeps the trace id intact on a row whose args were redacted", () => {
             expect.assertions(2);
 
@@ -1203,6 +1221,18 @@ const runRequestLogScenarios = (factory: () => SqlHarness): void => {
             expect(withRay.rayId).toBe("8f2a1b3c4d5e6f70");
             // Absent off the edge — and `JSON.stringify` drops the undefined key.
             expect(withoutRay).not.toHaveProperty("rayId");
+        });
+
+        it("carries a --remote-data dispatch's data source on the event", () => {
+            expect.assertions(1);
+
+            const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+            emitRequestLogEvent(entry({ dataSource: { changelogSeq: 7, environment: "staging" } }));
+
+            const event = JSON.parse(log.mock.calls.at(0)?.at(0) as string) as Record<string, unknown>;
+
+            expect(event.dataSource).toStrictEqual({ changelogSeq: 7, environment: "staging" });
         });
 
         it("carries the deploy attribution so 'did this start with a deploy?' is a group-by", () => {

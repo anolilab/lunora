@@ -43,13 +43,13 @@ const post = (headers: Record<string, string>): Request =>
 const env = { LUNORA_SCHEDULER_SECRET: SECRET };
 
 /** Runs one dispatch with `Date.now` pinned to `NOW`, restoring the clock afterwards. */
-const dispatchAt = async (request: Request, seen: Headers[]): Promise<Response> => {
+const dispatchAt = async (request: Request, seen: Headers[], workerEnv: Record<string, string> = env): Promise<Response> => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(NOW);
 
     try {
         const worker = createWorker({ shardDO: recordingShard(seen) });
 
-        return await worker.fetch(request, env, fakeContext);
+        return await worker.fetch(request, workerEnv, fakeContext);
     } finally {
         clock.mockRestore();
     }
@@ -80,6 +80,20 @@ describe("createWorker — scheduler dispatch signature", () => {
             }),
             seen,
         );
+
+        expect(response.status).toBe(403);
+        expect(seen).toHaveLength(0);
+    });
+
+    it("refuses a request signed with a whitespace-only secret, a key anyone can guess", async () => {
+        expect.assertions(2);
+
+        const seen: Headers[] = [];
+        const blank = "   ";
+        const signature = await signSchedulerDispatch(blank, { body: BODY, timestamp: NOW });
+        const response = await dispatchAt(post({ "x-lunora-scheduler-signature": signature, "x-lunora-scheduler-timestamp": String(NOW) }), seen, {
+            LUNORA_SCHEDULER_SECRET: blank,
+        });
 
         expect(response.status).toBe(403);
         expect(seen).toHaveLength(0);

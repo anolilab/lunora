@@ -13,7 +13,8 @@ import { authDoSchemaStatements } from "../src/do-schema";
 import { createDoAuthWiring } from "../src/do-wiring";
 import { inviteOnly } from "../src/invite-only";
 import { MOVE_PATH } from "../src/jurisdiction-move";
-import { deviceAuthorization, jwt, oauthProvider } from "../src/plugins";
+import { deviceAuthorization, jwt } from "../src/plugins";
+import { oauthProvider } from "../src/plugins-oauth-provider";
 import type { SqlExecutor } from "../src/sql-store";
 import createDoStorage from "./helpers/do-storage";
 

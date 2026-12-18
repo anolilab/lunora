@@ -9,16 +9,8 @@ import { join } from "node:path";
 
 import { DEV_VARS_FILE, ensureGitignoreEntries } from "@lunora/config/cli";
 
+import { devVariablesFileFor as devVariablesFileForEnvironment } from "../../../../shared/dev-vars-file";
 import type { Logger } from "./logger";
-
-/** The name is spliced into a filename, so anything but a plain fragment (`../x`) is refused. */
-const SAFE_ENV_NAME = /^[\w-]+$/u;
-
-/**
- * `.dev.vars.example` is the committed template the ignore patterns keep visible, so no secret may be written to it.
- * Compared case-insensitively: on a case-insensitive filesystem `.dev.vars.Example` is that same file.
- */
-const RESERVED_ENV_NAMES: ReadonlySet<string> = new Set(["example"]);
 
 /**
  * The `.gitignore` lines that cover every `.dev.vars`-shaped file. `.dev.vars`
@@ -35,27 +27,25 @@ const DEV_VARS_IGNORE_PATTERNS = [".dev.vars", ".dev.vars.*", "!.dev.vars.exampl
  * The file for `environment`: the bare `.dev.vars` for the default environment
  * (the one `lunora dev` reads), `.dev.vars.<name>` for a named one so its
  * values are never shared with local dev. `undefined` when the name is not a
- * safe filename fragment or names the committed example file.
+ * safe filename fragment or names the committed example file. The rule is shared
+ * with the startup helper that writes the dev marker (`shared/dev-vars-file.ts`).
  */
-const devVariablesFileFor = (environment: string | undefined): string | undefined => {
-    if (environment === undefined) {
-        return DEV_VARS_FILE;
-    }
+const devVariablesFileFor = (environment: string | undefined): string | undefined => devVariablesFileForEnvironment(environment);
 
-    return SAFE_ENV_NAME.test(environment) && !RESERVED_ENV_NAMES.has(environment.toLowerCase()) ? `${DEV_VARS_FILE}.${environment}` : undefined;
-};
-
-/** Add the ignore patterns, returning why that failed, or `undefined` once `.gitignore` covers every `.dev.vars` file. */
-const addDevVariablesIgnorePatterns = (cwd: string, logger: Logger): string | undefined => {
+/**
+ * Add the ignore patterns, returning why that failed, or `undefined` once `.gitignore` covers every `.dev.vars` file.
+ * A dry run returns the same without adding them.
+ */
+const addDevVariablesIgnorePatterns = (cwd: string, logger: Logger, dryRun = false): string | undefined => {
     // Git does not read a `.gitignore` that is a symlink, so patterns written through one ignore nothing.
     if (lstatSync(join(cwd, ".gitignore"), { throwIfNoEntry: false })?.isSymbolicLink() === true) {
         return ".gitignore is a symlink, which git does not read";
     }
 
     try {
-        const missing = ensureGitignoreEntries(cwd, DEV_VARS_IGNORE_PATTERNS);
+        const missing = ensureGitignoreEntries(cwd, DEV_VARS_IGNORE_PATTERNS, { dryRun });
 
-        if (missing.length > 0) {
+        if (missing.length > 0 && !dryRun) {
             logger.info(`.gitignore: added ${missing.join(", ")} so the recorded secret cannot be committed`);
         }
 
@@ -148,12 +138,10 @@ const isDevVariablesFileTracked = (cwd: string, file: string): boolean =>
     spawnSync("git", ["ls-files", "--error-unmatch", "--", `:(icase)${file}`], { cwd, stdio: "ignore" }).status === 0;
 
 /**
- * Why `file` must not receive a secret, or `undefined` once it is safe and git-ignored. Checked before
- * anything is written, minted or pushed: a file that links to another `.dev.vars` file writes that
- * environment's values, a tracked one stays committable whatever `.gitignore` says, and one
- * `.gitignore` cannot cover is one `git add -A` from the repository.
+ * Why `file` must not receive a secret as it stands, without changing anything: a file that links to another
+ * `.dev.vars` file writes that environment's values, and a tracked one stays committable whatever `.gitignore` says.
  */
-const refuseUnsafeSecretFile = (cwd: string, file: string, logger: Logger): string | undefined => {
+const unsafeSecretFileReason = (cwd: string, file: string): string | undefined => {
     const linked = linkedDevVariablesFile(cwd, file);
     // A named file linked to the bare `.dev.vars` is refused wherever it is read or written; the bare
     // file is the source others link to, so it is refused only when it is itself the link.
@@ -163,11 +151,24 @@ const refuseUnsafeSecretFile = (cwd: string, file: string, logger: Logger): stri
         return `${file} is a link to ${linked}, so a secret written to it would land in ${linked}. Give ${file} its own contents`;
     }
 
-    if (isDevVariablesFileTracked(cwd, file)) {
-        return `${file} is tracked by git, so a secret written to it could be committed. Run \`git rm --cached ${file}\``;
+    return isDevVariablesFileTracked(cwd, file)
+        ? `${file} is tracked by git, so a secret written to it could be committed. Run \`git rm --cached ${file}\``
+        : undefined;
+};
+
+/**
+ * Why `file` must not receive a secret, or `undefined` once it is safe and git-ignored. Checked before
+ * anything is written, minted or pushed: beyond {@link unsafeSecretFileReason}, a file `.gitignore`
+ * cannot cover is one `git add -A` from the repository. A dry run answers the same and leaves `.gitignore` as it is.
+ */
+const refuseUnsafeSecretFile = (cwd: string, file: string, logger: Logger, dryRun = false): string | undefined => {
+    const reason = unsafeSecretFileReason(cwd, file);
+
+    if (reason !== undefined) {
+        return reason;
     }
 
-    const failure = addDevVariablesIgnorePatterns(cwd, logger);
+    const failure = addDevVariablesIgnorePatterns(cwd, logger, dryRun);
 
     return failure === undefined
         ? undefined

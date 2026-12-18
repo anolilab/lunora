@@ -12,6 +12,8 @@ related:
       note: "the mask preview in the data browser"
     - to: /docs/packages/workflow
       note: "the Workflows inspector"
+    - to: /docs/concepts/host-the-studio
+      note: "behind Cloudflare Access"
     - to: /docs/architecture
 ---
 
@@ -21,7 +23,7 @@ schema, run advisors, manage auth, and more. It ships as a React component
 library so you can mount the whole console, embed a single panel, or compose your
 own layout.
 
-It is modelled on Supabase Studio's two-zone console: a slim **icon rail** of
+Its layout has two zones: a slim **icon rail** of
 domains down the left, a **secondary nav** listing that domain's pages, and the
 active panel filling the rest. Every page is a real, shareable URL (TanStack
 Router over the History API), so deep links and back/forward work.
@@ -35,7 +37,9 @@ The studio mounts in three ways, starting with the smallest setup:
    Add `@lunora/studio` to your project's deps; opt out with
    `lunora({ studio: false })`.
 2. **Standalone app.** `apps/studio` is a deployable Vite SPA that points at any
-   worker via `VITE_LUNORA_URL`, for hosting the studio separately from dev.
+   worker via `VITE_LUNORA_URL`, for hosting the studio separately from dev. To
+   put it behind Cloudflare Access with no token in the browser, see
+   [Host the Studio in production](/docs/concepts/host-the-studio).
 3. **Embed.** Mount the whole console, or compose individual panels
    under your own `<LunoraProvider>`.
 
@@ -48,6 +52,8 @@ import { mountStudio } from "@lunora/studio/mount";
 mountStudio({ baseUrl: "https://my-app.workers.dev" });
 ```
 
+Load the stylesheet once in the host with `import "@lunora/studio/styles.css"`; without it the console renders unstyled, and `<StudioApp>` logs a one-time console warning when it is missing.
+
 To embed the shell or a single panel in your own React app, import the components and render them:
 
 ```tsx
@@ -57,6 +63,8 @@ import { StudioApp, Studio, DataBrowser } from "@lunora/studio";
 <StudioApp baseUrl="https://my-app.workers.dev" />;
 <Studio dataEditable functions={LUNORA_FUNCTIONS} />;
 ```
+
+The components ship no styles of their own. When you embed them (or call `mountStudio`) outside `lunora dev`, import the compiled stylesheet once in your entry: `import "@lunora/studio/styles.css"`. Without it the console renders unstyled.
 
 The `<Studio>` shell takes a few host-controlled switches worth knowing:
 
@@ -82,22 +90,64 @@ The `<Studio>` shell takes a few host-controlled switches worth knowing:
 - `functions`: the descriptors that populate the function runner and API tab.
 - `initialShardKey`: the shard every shard-scoped panel targets on first load.
 
+## Connections
+
+A connection is one deployment: a name, an admin token, and a worker URL. The
+header always shows the name of the active one. Open it to switch, add or forget
+a connection, and to see what its token is: the root token, or a named token with
+its scopes and expiry date.
+
+Switching closes the old connection's sockets and drops its cached data, so one
+deployment's rows never appear under another's name. Saved queries and SQL
+history are text only and stay. Recent shard keys are kept per connection until
+you close the tab or forget the connection.
+
+A token you type is kept in memory, so a reload asks for it again. Tick
+**Remember on this device** to keep the connection in `localStorage`, where any
+script on the Studio's origin can read it. Forgetting the connection removes it.
+Under `lunora dev` the page supplies the token on every load, so a reload does not
+ask, and that token is never saved.
+
+A connection you add needs an `https://` URL, because the token travels in a
+header. Plain `http://` works only for this machine (`localhost`, `127.0.0.1`,
+`[::1]`). An empty field means the `baseUrl` passed to the Studio, or the page's own
+server when there is none. The field has to be filled in when that URL is plain `http://` on another machine.
+
+When a proxy in front of the Studio adds the credential, pass the deployments as
+`connections`, without tokens:
+
+```ts
+import { mountStudio } from "@lunora/studio/mount";
+
+mountStudio({
+    connections: [
+        { name: "production", baseUrl: "/production" },
+        { name: "staging", baseUrl: "/staging" },
+    ],
+});
+```
+
+The operator can switch between these and cannot add or forget one. `baseUrl` is
+a worker URL, or a path on the Studio's origin that the proxy strips before it
+forwards the call. Leave it out to use the origin itself. With `connections` set,
+`adminToken`, `baseUrl` and connections saved on the device are ignored.
+
 ## How the console is laid out
 
 The icon rail has **nine domains**, top to bottom, with Settings pinned to the
 bottom. Each owns a set of pages:
 
-| Domain            | Pages                                                                                                                                  |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| **Overview**      | Home · Dashboards                                                                                                                      |
-| **Database**      | Data · SQL editor · Schema · Migrations · Vectors · Time Travel · Export / Import                                                      |
-| **Functions**     | Functions · API · Workflows · Agents · Queues                                                                                          |
-| **Auth**          | Users · Organizations · Sessions · Auth audit · Configuration                                                                          |
-| **Storage**       | Files · Access Rules · KV                                                                                                              |
-| **Observability** | Issues · Logs · Traces · Evals · Audit · Realtime · Reactors · Fan-out · Containers · Metrics · Analytics · Health · Deployment health |
-| **Advisors**      | Health score · Security · RLS Policies · Permissions · Performance                                                                     |
-| **Operations**    | Scheduled · Mail · Log drains · Notifications · Payments · Flags                                                                       |
-| **Settings**      | Settings                                                                                                                               |
+| Domain            | Pages                                                                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Overview**      | Home · Dashboards                                                                                                                                 |
+| **Database**      | Data · SQL editor · Schema · Migrations · Vectors · Time Travel · Export / Import                                                                 |
+| **Functions**     | Functions · API · Architecture · Workflows · Agents · Queues                                                                                      |
+| **Auth**          | Users · Organizations · Sessions · Auth audit · Configuration                                                                                     |
+| **Storage**       | Files · Access Rules · KV                                                                                                                         |
+| **Observability** | Issues · Logs · Traces · Evals · AI usage · Audit · Realtime · Reactors · Fan-out · Containers · Metrics · Analytics · Health · Deployment health |
+| **Advisors**      | Health score · Security · RLS Policies · Permissions · Performance                                                                                |
+| **Operations**    | Scheduled · Mail · Log drains · Notifications · Payments · Flags · Privacy requests                                                               |
+| **Settings**      | Settings                                                                                                                                          |
 
 Most shard-scoped pages share a **shard-key input**: Durable Objects aren't
 enumerable server-side, so you target a shard by key. The data and SQL pages
@@ -169,6 +219,9 @@ Everything that reads or shapes stored state.
   type, so an undeclared type or a payload that does not parse is refused before
   anything is sent; and tracks instances with their live status (queued /
   running / complete / errored) and output.
+- **Architecture**: _A read-only diagram of your app's modules._ Each module
+  lane lists its description, owned tables, and function count; the diagram has
+  a lane filter.
 - **Queues**: _Inspect declared Cloudflare Queues: their producer bindings,
   consumer mode, and dead-letter queue_ ([`@lunora/queue`](/docs/packages/queue)).
 
@@ -181,6 +234,8 @@ each page shows only when its better-auth plugin is enabled.
 - **Organizations**: _Browse and manage organizations, members, and
   invitations._
 - **Sessions**: _Browse and revoke active sessions across all users._
+- **Auth audit**: _Authentication and security events_, filterable by event,
+  actor, target, or IP.
 - **Configuration**: _Enabled plugins and session config_ (read-only).
 
 ## Storage
@@ -191,6 +246,14 @@ each page shows only when its better-auth plugin is enabled.
 - **KV**: _Browse and edit key-value pairs in your Workers KV namespaces_
   ([`@lunora/bindings`](/docs/packages/bindings)).
 
+While `lunora dev --remote-data <env>` runs, the studio shows a fixed
+"LIVE from <env>, read-only" banner above every tab: shard rows are the deployed
+environment's, and mutations are refused. The dev host passes the session as
+`window.__LUNORA_REMOTE_DATA__` (`remoteData` on `StudioApp`); its `writable`
+flag, set when the session was started with `--allow-remote-writes`, switches the
+banner to "LIVE from <env>, writes enabled": mutations then commit to the deployed
+environment.
+
 ## Observability
 
 Operational streams and per-shard signal from a running deployment.
@@ -199,11 +262,19 @@ Operational streams and per-shard signal from a running deployment.
   by fingerprint_ ([`@lunora/fingerprint`](/docs/packages/fingerprint)), so many
   instances of one bug read as a single row.
 - **Logs**: _A live stream of recent function logs_ (the shard's log ring
-  buffer).
+  buffer). During `lunora dev --remote-data <env>`, each request-log row
+  carries an `<env> @<seq>` badge: the deployed environment it read and the
+  changelog position the local mirror had reached.
 - **Traces**: _Recent `ctx.trace` waterfalls for this shard_, the drill-down
   from a log line (see [observability](/docs/concepts/observability)).
+- **Evals**: _Each eval's headline score, its trend, and recent graded runs._
+- **AI usage**: _Calls, input and output tokens, and cost per model, plus the
+  recent calls._ A cost derived from a price table rather than reported by the
+  provider is badged as estimated.
 - **Audit**: _A durable log of admin state-changing operations._
 - **Realtime**: _Active WebSocket subscriptions on this shard._
+- **Reactors**: _Declared reactors with their state (active, idle, or failing),
+  last dispatch, and last error_, for one shard.
 - **Fan-out**: _Realtime fan-out cost and per-topic subscriber counts for this
   shard._
 - **Containers**: _Live Cloudflare Containers: current lifecycle state per
@@ -219,7 +290,7 @@ Operational streams and per-shard signal from a running deployment.
 
 ## Advisors
 
-The [advisors](/docs/concepts/advisors) surface: splinter-style lints over your
+The [advisors](/docs/concepts/advisors) surface: lints over your
 schema, functions, and runtime signal.
 
 - **Health score**: _One score for the deployment, the coverage split, and every
@@ -229,8 +300,13 @@ schema, functions, and runtime signal.
 - **Security**: _Review admin gates, credentials, and log redaction_, the
   security-category findings.
 - **RLS Policies**: _Inspect row-level-security policies and roles, per table._
-- **Permissions**: _Inspect access policies per table, and probe a function as
-  any identity._
+- **Permissions**: _Inspect access policies per table, explain an RLS decision,
+  and probe a function as any identity._ The Explain form asks what a
+  procedure's policies decide for a caller, an operation and a row. The row is
+  optional for a read; a write needs it, and an update also needs the row after
+  the update. Only the policies run, so it needs no loopback-dev gate, unlike
+  the probe. Policies see `ctx.auth` for the named caller, but no other `ctx`
+  value an upstream middleware would set.
 - **Performance**: _Surface slow functions, error spikes, and cache problems._
   Runtime insights derived from each shard's durable metrics; findings deep-link
   to the fix (e.g. the Schema page to add a missing index).
@@ -253,6 +329,10 @@ forwarding, push notifications, payments, and feature flags.
 - **Payments**: _Synced customers, subscriptions, and webhook events._
 - **Flags**: _Inspect feature flags and their live evaluation under a
   targeting context_ ([`@lunora/flags`](/docs/packages/flags)).
+- **Privacy requests**: _Open data-subject requests, with a retry for a failed
+  one._ Pass a `privacyRequests` source, built from your app's own admin
+  functions (`listOpenPrivacyRequests`, `retryPrivacyRequest`); without one the
+  page shows a "not configured" state and makes no request.
 
 ## Settings
 
@@ -269,9 +349,10 @@ outside the shard (scheduler, storage, functions, global tables, auth).
 The two planes are **not** gated the same way, and the difference matters when
 you deploy behind an identity provider:
 
-- The **`__lunora_admin__:*` RPCs are token-only.** `ShardDO` compares a bearer
-  against `LUNORA_ADMIN_TOKEN` and nothing else, so with no token set they are
-  disabled outright — there is no second way in.
+- The **`__lunora_admin__:*` RPCs are token-only.** They accept
+  `LUNORA_ADMIN_TOKEN` or a [named token](/docs/packages/cli#lunora-admin-token),
+  which the worker verifies. Named tokens need `LUNORA_ADMIN_TOKEN` to be set too,
+  so without it these RPCs are disabled and `adminGate` does not open them.
 - The **`/_lunora/admin/*` worker endpoints** accept that same bearer _or_ a
   per-request grant from [`adminGate`](/docs/packages/cloudflare-access) — the
   seam `accessAdminGate(...)` plugs Cloudflare Access into. An Access-authorized
@@ -283,8 +364,9 @@ metrics, logs, migrations, export) dark: the worker still needs a static
 `LUNORA_ADMIN_TOKEN` to reach `ShardDO` — it is also what the cross-shard
 orchestrators mint into their forwarded calls for an Access-only request.
 
-The components issue no credentials of their own. Configure the client's auth
-token at the host.
+`<Studio>` and the single panels issue no credentials of their own: configure the
+client's auth token at the host. `mountStudio` and `<StudioApp>` manage
+[connections](#connections) for you.
 
 The following worker entry passes a single admin token, so both planes are gated by it:
 

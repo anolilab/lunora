@@ -1,3 +1,28 @@
+## @lunora/react [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.313...@lunora/react@1.0.0-alpha.314) (2026-12-18)
+
+- feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)
+
+## @lunora/react [1.0.0-alpha.313](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.312...@lunora/react@1.0.0-alpha.313) (2026-12-18)
+
+- fix(errors): warn on a custom code with no status (#1947)
+
+## @lunora/react [1.0.0-alpha.312](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.311...@lunora/react@1.0.0-alpha.312) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+
+## @lunora/react [1.0.0-alpha.311](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.310...@lunora/react@1.0.0-alpha.311) (2026-12-06)
+
+- feat(flags): validate object flags against a schema (#1861)
+
+## @lunora/react [1.0.0-alpha.310](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.309...@lunora/react@1.0.0-alpha.310) (2026-12-05)
+
+- fix: make names, errors and signatures consistent across packages (#1844)
+- fix: make silent failures loud across packages (#1846)
+
+## @lunora/react [1.0.0-alpha.309](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.308...@lunora/react@1.0.0-alpha.309) (2026-12-04)
+
+- feat(payment): add an offline dev payment provider (#1838)
+
 ## @lunora/react [1.0.0-alpha.308](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.307...@lunora/react@1.0.0-alpha.308) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

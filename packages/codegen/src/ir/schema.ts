@@ -20,6 +20,12 @@ export interface ColumnMetaIR {
 
 /** Reflective representation of a single validator call from the schema. */
 export interface ValidatorIR {
+    /**
+     * For `v.from(externalSchema)` — the schema's output admits `undefined`, so
+     * the field may be absent where the output is rendered (a handler's args).
+     * Recorded even when `tsType` could not be.
+     */
+    acceptsUndefined?: true;
     /** For `v.storage(bucket?)` — the named typed bucket the object key lives in, when given. */
     bucket?: string;
     /** Column modifiers (`.unique()`, `.default()`, `.nullable()`, …) when present. */
@@ -33,8 +39,21 @@ export interface ValidatorIR {
      * NOT set it.
      */
     hasRefinement?: boolean;
+
     /** For `v.optional(inner)` / `v.array(inner)`. */
     inner?: ValidatorIR;
+
+    /** {@link ValidatorIR.acceptsUndefined} for the schema's input: what a caller may omit. */
+    inputAcceptsUndefined?: true;
+
+    /**
+     * For `v.from(externalSchema)` — the schema's `~standard.types.input`, when
+     * it differs from `tsType` (a default or transform makes them differ).
+     * Procedure args render it, because that is what a caller sends; documents
+     * and handler args keep the output. Absent means "same as the output".
+     */
+    inputTsType?: string;
+
     /** For `v.record(key, value)`. */
     keyType?: ValidatorIR;
     /** Kind of validator (string, number, id, object, optional, array, union, literal, record, ...). */
@@ -266,6 +285,13 @@ export interface TableIR {
      * called `.commitOrdered()` default it to `false`.
      */
     commitOrdered?: boolean;
+
+    /**
+     * `true` on a bookkeeping table a built-in `@lunora/server` component contributes
+     * (`lock_leases`, `actionCache_entries`), read from the runtime extension. The
+     * advisor does not count such a table's `.public()` as the app's RLS gap.
+     */
+    componentInternal?: true;
 
     /**
      * `true` when that extension was resolved from a package in `node_modules`

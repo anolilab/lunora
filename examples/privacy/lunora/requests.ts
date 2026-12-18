@@ -9,8 +9,8 @@ import { dispatchPort } from "@lunora/privacy/workflow";
 import { rateLimit } from "lunorash/ratelimit";
 import { v } from "lunorash/values";
 
-import type { QueryCtx } from "./_generated/server.js";
-import { internalMutation, internalQuery, mutation, query } from "./_generated/server.js";
+import type { QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { byCaller, limiter } from "./limits";
 import { privacyConfig, privacyFor } from "./privacy";
 import type { StoredFile } from "./privacy-files";

@@ -56,6 +56,11 @@ const deployCommand: Command = {
             type: Boolean,
         },
         {
+            description: "With --health-check: how long to wait for an answer, in seconds (default 10, or 120 when the deploy targets a custom domain)",
+            name: "health-check-timeout",
+            type: Number,
+        },
+        {
             description:
                 "With --target node: also `docker build` the written container context under this image name when Docker is available. Nothing is pushed",
             name: "image",
@@ -76,7 +81,7 @@ const deployCommand: Command = {
         },
         { description: "Admin bearer token for --migrate (falls back to LUNORA_ADMIN_TOKEN)", name: "migrate-token", type: String },
         {
-            description: "Worker URL for --migrate (REQUIRED with --migrate; the deploy target URL is not captured automatically)",
+            description: "Worker URL for --migrate (falls back to the project link recorded for --env; the deploy target URL is not captured automatically)",
             name: "migrate-url",
             type: String,
         },
@@ -149,6 +154,7 @@ export type DeployOptions = CreateOptions<{
     format: string | undefined;
     "framework-build": boolean | undefined;
     "health-check": boolean | undefined;
+    "health-check-timeout": number | undefined;
     image: string | undefined;
     "lazy-functions": boolean | undefined;
     migrate: boolean | undefined;

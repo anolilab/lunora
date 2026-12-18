@@ -35,7 +35,7 @@ const consentId = props.consentId ?? queryParameter("consent_id");
 const { actions, state } = useController((context_) => createConsentController(context_, { autoLoad: enabled.value, consentId }));
 
 const application = computed(() => state.value.request?.clientName ?? state.value.request?.clientId);
-const scopes = computed(() => scopeLabels(state.value.request?.scope));
+const scopes = computed(() => scopeLabels(state.value.request?.scope, context.value.localization));
 const pending = computed(() => state.value.status === "submitting");
 
 const onDeny = (): void => {

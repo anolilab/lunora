@@ -51,6 +51,8 @@ const execute: CommandHandler<ImportOptions> = defineHandler<ImportOptions, Impo
         format,
         from: options.from as ImportSourceName | undefined,
         logger,
+        // The runner refuses only once the source checks pass, and never for a scan, which needs no Worker.
+        missingUrlHint: "--prod needs --url or a project linked to production with `lunora link` (refusing to import to the implicit localhost worker)",
         mode,
         prod: options.prod === true,
         scan: options.scan === true,

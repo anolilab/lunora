@@ -108,3 +108,81 @@ describe("per-row verify on a shard-local batch write", () => {
         expect(remove.mock.calls.map((call) => call[2]?.verify)).toStrictEqual([verify.get("id-a"), undefined]);
     });
 });
+
+describe("verify on a delete that cascades", () => {
+    it("judges only the targeted row, not the holder rows its cascade deletes", async () => {
+        expect.assertions(2);
+
+        const schema = {
+            tables: {
+                comments: {
+                    indexes: [],
+                    relationMap: { note: { field: "noteId", kind: "one", onDelete: "cascade", references: "_id", table: "notes" } },
+                    shape: { noteId: text },
+                },
+                notes: { indexes: [], shape: { ownerId: text } },
+            },
+        } as unknown as SchemaLike;
+        const { sql } = createSqliteExec();
+
+        runShardMigrations(sql, schema);
+
+        const writer = createShardContextDatabase({ clock: () => 1, schema, sql });
+        const note = await writer.insert("notes", { ownerId: "U" });
+        const comment = await writer.insert("comments", { noteId: note });
+
+        // A comment has no ownerId, so the note's verdict would refuse it.
+        await writer.delete("notes", note, { verify: (row) => row["ownerId"] === "U" });
+
+        await expect(writer.get("notes", note)).resolves.toBeNull();
+        await expect(writer.get("comments", comment)).resolves.toBeNull();
+    });
+});
+
+describe("verifyCascade on a delete that cascades", () => {
+    const schema = {
+        tables: {
+            comments: {
+                indexes: [],
+                relationMap: { note: { field: "noteId", kind: "one", onDelete: "cascade", references: "_id", table: "notes" } },
+                shape: { noteId: text, pinned: { kind: "boolean" } },
+            },
+            notes: { indexes: [], shape: { ownerId: text } },
+        },
+    } as unknown as SchemaLike;
+    const unpinned = (table: string, row: Record<string, unknown>): boolean => table !== "comments" || row["pinned"] !== true;
+
+    const seeded = async (pinned: boolean): Promise<{ comment: string; note: string; writer: DatabaseWriterLike }> => {
+        const { sql } = createSqliteExec();
+
+        runShardMigrations(sql, schema);
+
+        const writer = createShardContextDatabase({ clock: () => 1, schema, sql });
+        const note = await writer.insert("notes", { ownerId: "U" });
+        const comment = await writer.insert("comments", { noteId: note, pinned });
+
+        return { comment, note, writer };
+    };
+
+    it("asks it about each holder, by the holder's table, and a refusal deletes nothing", async () => {
+        expect.assertions(4);
+
+        const { comment, note, writer } = await seeded(true);
+
+        await expect(writer.delete("notes", note, { verifyCascade: unpinned })).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(writer.deleteMany?.("notes", [note], { verifyCascade: unpinned })).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(writer.get("notes", note)).resolves.not.toBeNull();
+        await expect(writer.get("comments", comment)).resolves.not.toBeNull();
+    });
+
+    it("cascades as before when it allows each holder", async () => {
+        expect.assertions(2);
+
+        const { comment, note, writer } = await seeded(false);
+
+        await writer.delete("notes", note, { verifyCascade: unpinned });
+
+        await expect(writer.get("notes", note)).resolves.toBeNull();
+        await expect(writer.get("comments", comment)).resolves.toBeNull();
+    });
+});

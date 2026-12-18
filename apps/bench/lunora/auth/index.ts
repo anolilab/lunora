@@ -22,7 +22,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import type { LunoraAuth, LunoraAuthOptions } from "@lunora/auth";
 import { createAuth, isDevEnvironment, lunoraD1Adapter } from "@lunora/auth";
-import { admin, organization, passkey, twoFactor, uiConfig } from "@lunora/auth/plugins";
+import { admin, organization, twoFactor, uiConfig } from "@lunora/auth/plugins";
+import { passkey } from "@lunora/auth/plugins/passkey";
 import { isLunoraError, LunoraError } from "@lunora/errors";
 import { createMailerFromEnv } from "@lunora/mail";
 import { APIError } from "better-auth/api";

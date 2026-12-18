@@ -1,3 +1,7 @@
+## @lunora/observability [1.0.0-alpha.209](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.208...@lunora/observability@1.0.0-alpha.209) (2026-12-17)
+
+- feat(studio): show remote-data sessions in Studio and run them under vite (#1928)
+
 ## @lunora/observability [1.0.0-alpha.208](https://github.com/anolilab/lunora/compare/@lunora/observability@1.0.0-alpha.207...@lunora/observability@1.0.0-alpha.208) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

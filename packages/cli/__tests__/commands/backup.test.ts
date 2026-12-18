@@ -301,6 +301,73 @@ describe("lunora backup", () => {
         expect(importCalls[0]).toContain("onConflict=replace");
     });
 
+    it("create --prod with no Worker url names --url and lunora link, in the result too", async () => {
+        expect.assertions(3);
+
+        const { logger, logs } = capturingLogger();
+        const result = await runBackupCommand({ cwd: workDir, logger, prod: true, subcommand: "create", token: "t" });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(result.error).toContain("--prod needs --url or a project linked to production with `lunora link`");
+        expect(logs.join("\n")).toContain("--prod needs --url or a project linked to production with `lunora link`");
+    });
+
+    it("restore --bucket --prod with no backup named asks for one before the Worker", async () => {
+        expect.assertions(2);
+
+        const { logger, logs } = capturingLogger();
+        const result = await runBackupCommand({ bucket: "default", cwd: workDir, logger, prod: true, subcommand: "restore", token: "t" });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(logs.join("\n")).toContain("restore requires a backup id or file path");
+    });
+
+    it.each(["create", "list", "restore"] as const)("%s --bucket --prod with no Worker url returns the hint", async (subcommand) => {
+        expect.assertions(2);
+
+        const { logger } = capturingLogger();
+        const result = await runBackupCommand({ bucket: "default", cwd: workDir, logger, prod: true, subcommand, target: "any", token: "t" });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(result.error).toContain("--prod needs --url or a project linked to production with `lunora link`");
+    });
+
+    it("reports --dir with --bucket before a missing --prod Worker url", async () => {
+        expect.assertions(2);
+
+        const { logger, logs } = capturingLogger();
+        const result = await runBackupCommand({ bucket: "default", cwd: workDir, dir: "backups", logger, prod: true, subcommand: "list", token: "t" });
+
+        expect(result.code).toBe(EXIT_CODE.USAGE);
+        expect(logs.join("\n")).toContain("does not apply alongside --bucket");
+    });
+
+    it("restore --prod with no Worker url checks the snapshot first, then names --url and lunora link", async () => {
+        expect.assertions(5);
+
+        const { logger } = capturingLogger();
+        const created = await runBackupCommand({
+            cwd: workDir,
+            fetchImpl: exportFetch(NDJSON),
+            logger,
+            now: FIXED_NOW,
+            subcommand: "create",
+            token: "t",
+            url: "http://localhost:8787",
+        });
+
+        const targetless = capturingLogger();
+        const missingTarget = await runBackupCommand({ cwd: workDir, logger: targetless.logger, prod: true, subcommand: "restore", token: "t" });
+        const unknown = await runBackupCommand({ cwd: workDir, logger, prod: true, subcommand: "restore", target: "no-such-backup", token: "t" });
+        const noWorker = await runBackupCommand({ cwd: workDir, logger, prod: true, subcommand: "restore", target: created.entry?.id, token: "t" });
+
+        expect(missingTarget.code).toBe(EXIT_CODE.USAGE);
+        expect(targetless.logs.join("\n")).toContain("restore requires a backup id or file path");
+        expect(unknown.code).toBe(EXIT_CODE.NOT_FOUND);
+        expect(noWorker.code).toBe(EXIT_CODE.USAGE);
+        expect(noWorker.error).toContain("--prod needs --url or a project linked to production with `lunora link`");
+    });
+
     it("restore refuses --prod without --yes (no import request)", async () => {
         expect.assertions(2);
 

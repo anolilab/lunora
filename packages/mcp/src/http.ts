@@ -53,7 +53,7 @@ export const createMcpFetchHandler = (options: McpFetchHandlerOptions): McpFetch
     return async (request: Request): Promise<Response> => {
         const { createLunoraMcpServer } = await import("./server");
 
-        return await serveStateless(createLunoraMcpServer({ ...options, client }), request, { maxRequestBytes: options.maxRequestBytes });
+        return await serveStateless(await createLunoraMcpServer({ ...options, client }), request, { maxRequestBytes: options.maxRequestBytes });
     };
 };
 

@@ -1076,6 +1076,20 @@ describe("shardDO upgrade gating", () => {
         expect(response.status).toBe(403);
     });
 
+    it("names the refusing gate in the x-lunora-ws-refusal header", async () => {
+        expect.assertions(3);
+
+        const originShard = new TestShard(createFakeState(), { LUNORA_ALLOWED_ORIGINS: "https://app.example" });
+        const urlTokenShard = new TestShard(createFakeState(), { LUNORA_WS_BEARER: "s3cret" });
+        const originRefused = await originShard.fetch(upgradeRequest("https://shard.internal/", { headers: { Origin: "https://evil.example" } }));
+        const urlTokenRefused = await urlTokenShard.fetch(upgradeRequest("https://shard.internal/?token=s3cret"));
+
+        expect(originRefused.headers.get("x-lunora-ws-refusal")).toBe("WS_ORIGIN_REFUSED");
+        expect(urlTokenRefused.headers.get("x-lunora-ws-refusal")).toBe("WS_TOKEN_IN_URL");
+        // The reason never echoes the supplied credential.
+        expect(JSON.stringify([...urlTokenRefused.headers])).not.toContain("s3cret");
+    });
+
     it("passes the gate when origin matches the allowlist", async () => {
         expect.hasAssertions();
 
@@ -1195,6 +1209,7 @@ describe("shardDO subscription re-execution", () => {
             code: "BAD_REQUEST",
             error: {
                 code: "BAD_REQUEST",
+                docsUrl: "https://lunora.sh/docs/errors#bad_request",
                 message: 'paid (`.x402`) function "cursors:listCursors" cannot be subscribed; call it individually over /_lunora/rpc',
             },
             id: "sub-1",
@@ -1242,6 +1257,7 @@ describe("shardDO subscription re-execution", () => {
             code: "BAD_REQUEST",
             error: {
                 code: "BAD_REQUEST",
+                docsUrl: "https://lunora.sh/docs/errors#bad_request",
                 message: 'paid (`.x402`) function "cursors:listCursors" cannot be subscribed; call it individually over /_lunora/rpc',
             },
             id: "sub-1",
@@ -1255,6 +1271,7 @@ describe("shardDO subscription re-execution", () => {
         code: "BAD_REQUEST",
         error: {
             code: "BAD_REQUEST",
+            docsUrl: "https://lunora.sh/docs/errors#bad_request",
             message:
                 'query "cursors:listCursors" runs per-dispatch middleware (rate limit, Turnstile), so it cannot be subscribed to; call it as a one-off query, or move the check to a mutation',
         },
@@ -1595,6 +1612,7 @@ describe("shardDO subscription re-execution", () => {
             code: "TOO_MANY_SUBSCRIPTIONS",
             error: {
                 code: "TOO_MANY_SUBSCRIPTIONS",
+                docsUrl: "https://lunora.sh/docs/errors#too_many_subscriptions",
                 message: `subscription cap of ${String(SUBSCRIPTION_CAP)} reached on this socket (live queries and shapes share it); unsubscribe an idle one, or open a second socket`,
             },
             id: "sub-1",
@@ -1651,6 +1669,7 @@ describe("shardDO subscription re-execution", () => {
             code: "TOO_MANY_SUBSCRIPTIONS",
             error: {
                 code: "TOO_MANY_SUBSCRIPTIONS",
+                docsUrl: "https://lunora.sh/docs/errors#too_many_subscriptions",
                 message: `subscription cap of ${String(SUBSCRIPTION_CAP)} reached on this socket (live queries and shapes share it); unsubscribe an idle one, or open a second socket`,
             },
             id: `sub-${String(SUBSCRIPTION_CAP)}`,
@@ -1680,6 +1699,7 @@ describe("shardDO subscription re-execution", () => {
             code: "SUBSCRIPTION_PERSIST_FAILED",
             error: {
                 code: "SUBSCRIPTION_PERSIST_FAILED",
+                docsUrl: "https://lunora.sh/docs/errors#subscription_persist_failed",
                 message:
                     `failed to persist the socket attachment, which must stay under the ${String(ATTACHMENT_LIMIT_BYTES)}-byte hibernation limit ` +
                     `(live queries and shapes share it); shrink the subscription's arguments, unsubscribe an idle one, or open a second socket`,
@@ -1933,6 +1953,46 @@ describe("shardDO connect: serializeAttachment failure retry", () => {
         expect(shard.connectDispatches).toBe(1);
     });
 
+    it.each([
+        ["a string context", { context: "x" }],
+        ["an array context", { context: ["x"] }],
+        ["a null context", { context: null }],
+        ["a numeric clientId", { clientId: 7 }],
+        ["an empty clientId", { clientId: "" }],
+        ["an over-long clientId", { clientId: "c".repeat(257) }],
+    ])("refuses a connect frame with %s: no onConnect, nothing stored, an error frame back", async (_name, extra) => {
+        expect.assertions(4);
+
+        const shard = new ConnectShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+
+        await shard.driveMessage(ws, { id: "connect", type: "connect", ...extra } as unknown as SubscriptionEnvelope);
+
+        expect(shard.connectDispatches).toBe(0);
+        expect(ws.attachment?.connected).not.toBe(true);
+        expect(ws.attachment?.context).toBeUndefined();
+        expect(ws.sent.map((line) => JSON.parse(line) as { message?: string; type: string })).toStrictEqual([
+            { message: "invalid connect frame", type: "error" },
+        ]);
+    });
+
+    it("still accepts a connect frame with a plain-object context and a string clientId", async () => {
+        expect.assertions(3);
+
+        const shard = new ConnectShard(state, {});
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws);
+
+        await shard.driveMessage(ws, { clientId: "client-a", context: { room: "r1" }, id: "connect", type: "connect" });
+
+        expect(shard.connectDispatches).toBe(1);
+        expect(ws.attachment?.clientId).toBe("client-a");
+        expect(ws.attachment?.context).toStrictEqual({ room: "r1" });
+    });
+
     it("fires no onConnect when even the context-less retry fails to persist", async () => {
         expect.assertions(2);
 
@@ -2037,7 +2097,11 @@ describe("shardDO wire-typed subscription args (decode-at-entry)", () => {
 
         expect(JSON.parse(ws.sent[0]!)).toEqual({
             code: "BAD_SUBSCRIPTION_ARGS",
-            error: { code: "BAD_SUBSCRIPTION_ARGS", message: "subscription args failed wire decoding" },
+            error: {
+                code: "BAD_SUBSCRIPTION_ARGS",
+                docsUrl: "https://lunora.sh/docs/errors#bad_subscription_args",
+                message: "subscription args failed wire decoding",
+            },
             id: "sub-1",
             type: "error",
         });
@@ -2180,19 +2244,20 @@ describe("subscriptionListDeltas", () => {
     it("serializes each next row exactly once per refresh (no double JSON.stringify per row)", () => {
         expect.assertions(2);
 
-        // Spy on each next row's serialization via a counting `toJSON`. Both the
+        // Spy on each next row's serialization via a counting getter: every
+        // serialization reads `text` once. (Not a `toJSON`: the wire codec drops
+        // function-valued fields, so one would never be called.) Both the
         // change-detection compare and the frame body must reuse a single
-        // fingerprint, so each row's `toJSON` fires exactly once.
+        // fingerprint, so each row's getter fires exactly once.
         const counts: Record<string, number> = { a: 0, c: 0 };
-        const countingRow = (id: string, rest: Record<string, unknown>): Record<string, unknown> => {
+        const countingRow = (id: string, text: string): Record<string, unknown> => {
             return {
                 _creationTime: 1,
                 _id: id,
-                ...rest,
-                toJSON() {
+                get text() {
                     counts[id] = (counts[id] ?? 0) + 1;
 
-                    return { _creationTime: 1, _id: id, ...rest };
+                    return text;
                 },
             };
         };
@@ -2200,7 +2265,7 @@ describe("subscriptionListDeltas", () => {
         // `a` survives with a body change (update path, runs the compare);
         // `c` is brand new (insert path, no compare). Both must be stringified once.
         const prev = JSON.stringify([row("a", { text: "old" })]);
-        const next = [countingRow("a", { text: "new" }), countingRow("c", { text: "fresh" })];
+        const next = [countingRow("a", "new"), countingRow("c", "fresh")];
 
         const frames: string[] = [];
 

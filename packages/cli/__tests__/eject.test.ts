@@ -114,13 +114,192 @@ describe(runEject, () => {
         expect(readme).toContain("https://acme-app.lunora.app");
     });
 
+    it("keeps a bucket's and a database's jurisdiction in the program and in the create commands", async () => {
+        expect.assertions(5);
+
+        const written = new Map<string, string>();
+        const project = {
+            ...PROJECT,
+            d1_databases: [{ binding: "GLOBAL_DB", database_id: "d1-old", database_name: "acme-db", jurisdiction: "eu" }],
+            r2_buckets: [{ binding: "UPLOADS", bucket_name: "acme-uploads", jurisdiction: "eu" }],
+        };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        const program = written.get("alchemy.run.ts") ?? "";
+        const readme = written.get("README.md") ?? "";
+
+        expect(program).toContain(`{ name: "acme-uploads", jurisdiction: "eu" }`);
+        expect(program).toContain(`{ name: "acme-db", jurisdiction: "eu" }`);
+        expect(readme).toContain("wrangler r2 bucket create acme-uploads --jurisdiction=eu");
+        expect(readme).toContain("wrangler d1 create acme-db --jurisdiction=eu");
+        expect(readme).toContain("alchemy@2.0.0-beta.88");
+    });
+
+    it("asks for a bucket name instead of printing a create command with none", async () => {
+        expect.assertions(1);
+
+        const written = new Map<string, string>();
+        const project = { ...PROJECT, r2_buckets: [{ binding: "UPLOADS", bucket_name: "" }] };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        expect(written.get("README.md")).toContain("wrangler r2 bucket create '<bucket name>'");
+    });
+
+    it("puts the jurisdiction in the config's database placeholder, top level and per environment", () => {
+        expect.assertions(2);
+
+        const project: Record<string, unknown> & WranglerConfigShape = {
+            ...PROJECT,
+            d1_databases: [{ binding: "DB", database_id: "d1-old", database_name: "acme-db", jurisdiction: "eu" }],
+            env: { staging: { d1_databases: [{ binding: "DB", database_id: "d1-staging", database_name: "acme-staging", jurisdiction: "eu" }] } },
+        };
+        const config = byoConfig(project, target) as Record<string, unknown>;
+
+        expect(JSON.stringify(config["d1_databases"])).toContain("<create with: wrangler d1 create acme-db --jurisdiction=eu>");
+        expect(JSON.stringify(config["env"])).toContain("<create with: wrangler d1 create acme-staging --jurisdiction=eu>");
+    });
+
+    it("keeps a jurisdiction with shell syntax one literal argument in the README commands", async () => {
+        expect.assertions(2);
+
+        const written = new Map<string, string>();
+        const project = { ...PROJECT, r2_buckets: [{ binding: "UPLOADS", bucket_name: "acme-uploads", jurisdiction: "eu; touch pwned" }] };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        const readme = written.get("README.md") ?? "";
+
+        expect(readme).toContain("wrangler r2 bucket create acme-uploads --jurisdiction='eu; touch pwned'");
+        expect(readme).not.toContain("--jurisdiction=eu; touch pwned");
+    });
+
+    it("lists the create commands for resources declared only under an environment, one per namespace", async () => {
+        expect.assertions(3);
+
+        const written = new Map<string, string>();
+        const project: Record<string, unknown> & WranglerConfigShape = {
+            ...PROJECT,
+            env: {
+                production: {
+                    kv_namespaces: [{ binding: "CACHE", id: "kv-production" }],
+                    r2_buckets: [{ binding: "VAULT", bucket_name: "acme-vault", jurisdiction: "eu" }],
+                },
+            },
+        };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        const readme = written.get("README.md") ?? "";
+
+        expect(readme).toContain("wrangler r2 bucket create acme-vault --jurisdiction=eu");
+        // PROJECT also binds a `CACHE` namespace, but it is a different one, so the command appears twice.
+        expect(readme.split("wrangler kv namespace create CACHE").length - 1).toBe(2);
+        expect(readme).toContain("wrangler queues create jobs");
+    });
+
+    it("lists a resource named in two sections once, a dead-letter queue, and placeholders that paste into a shell", async () => {
+        expect.assertions(5);
+
+        const written = new Map<string, string>();
+        const project: Record<string, unknown> & WranglerConfigShape = {
+            ...PROJECT,
+            // `acme-uploads` is also the top-level bucket: the same name is the same bucket.
+            env: {
+                production: {
+                    queues: { consumers: [{ dead_letter_queue: "jobs-dlq", queue: "jobs" }] },
+                    r2_buckets: [{ binding: "UPLOADS", bucket_name: "acme-uploads" }],
+                },
+            },
+            hyperdrive: [{ binding: "PG", id: "hd" }],
+            vectorize: [{ binding: "SEARCH", index_name: "posts" }],
+        };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        const readme = written.get("README.md") ?? "";
+
+        expect(readme.split("wrangler r2 bucket create acme-uploads").length - 1).toBe(1);
+        expect(readme.split("wrangler queues create jobs\n").length - 1).toBe(1);
+        expect(readme).toContain("wrangler queues create jobs-dlq");
+        expect(readme).toContain("wrangler vectorize create posts --dimensions='<n>' --metric=cosine");
+        expect(readme).toContain("wrangler hyperdrive create PG --connection-string='<your database url>'");
+    });
+
+    it("names a database with a blank name after its binding, in the README and the config placeholder, and pins exact versions", async () => {
+        expect.assertions(4);
+
+        const written = new Map<string, string>();
+        const project: Record<string, unknown> & WranglerConfigShape = {
+            ...PROJECT,
+            d1_databases: [{ binding: "DB", database_id: "d1-old", database_name: "", jurisdiction: "eu" }],
+        };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        const readme = written.get("README.md") ?? "";
+
+        expect(readme).toContain("wrangler d1 create DB --jurisdiction=eu");
+        expect(readme).not.toContain("wrangler d1 create '' ");
+        expect(written.get("wrangler.jsonc")).toContain("<create with: wrangler d1 create DB --jurisdiction=eu>");
+        expect(readme).toContain("npm install -D --save-exact @alchemy.run/cloudflare@2.0.0-beta.88");
+    });
+
+    it("quotes resource names with shell syntax and skips malformed entries instead of failing after writing", async () => {
+        expect.assertions(3);
+
+        const written = new Map<string, string>();
+        // What a hand-edited wrangler.jsonc can hold, which the config type does not.
+        const hostile = JSON.parse(
+            '{"r2_buckets":[{"binding":"A","bucket_name":"a; touch pwned"}],"env":{"staging":{"r2_buckets":[null,"x",{"binding":"B","bucket_name":"b"}]}}}',
+        ) as WranglerConfigShape;
+        const project: Record<string, unknown> & WranglerConfigShape = { ...PROJECT, ...hostile };
+
+        await runEject(fakePorts(written, { project: { config: project, configDirectory: ".." } }));
+
+        const readme = written.get("README.md") ?? "";
+
+        expect(readme).toContain("wrangler r2 bucket create 'a; touch pwned'");
+        expect(readme).not.toContain("bucket create a; touch pwned");
+        expect(readme).toContain("wrangler r2 bucket create b");
+    });
+
+    it("rejects a jurisdiction that is not a string before fetching or writing anything", async () => {
+        expect.assertions(4);
+
+        // What a hand-edited wrangler.jsonc can hold, which the config type does not.
+        const topLevel = JSON.parse('{"r2_buckets":[{"binding":"UPLOADS","bucket_name":"u","jurisdiction":null}]}') as WranglerConfigShape;
+        const inEnvironment = JSON.parse('{"env":{"staging":{"d1_databases":[{"binding":"DB","jurisdiction":5}]}}}') as WranglerConfigShape;
+        const written = new Map<string, string>();
+        let fetched = false;
+        const ports = (config: WranglerConfigShape): EjectPorts =>
+            fakePorts(written, {
+                fetchPackage: () => {
+                    fetched = true;
+
+                    return Promise.resolve({ ...target, snapshot: streamOf(SNAPSHOT) });
+                },
+                project: { config, configDirectory: ".." },
+            });
+
+        await expect(runEject(ports(topLevel))).rejects.toThrow("r2_buckets[0].jurisdiction must be a string, got null");
+        await expect(runEject(ports(inEnvironment))).rejects.toThrow("env.staging.d1_databases[0].jurisdiction must be a string, got 5");
+        expect(written.size).toBe(0);
+        expect(fetched).toBe(false);
+    });
+
     it("reports what the Alchemy program cannot carry, in the result and the README", async () => {
         expect.assertions(2);
 
         const written = new Map<string, string>();
         const result = await runEject(fakePorts(written));
 
-        expect(result.unsupported).toStrictEqual(["env", "services"]);
+        expect(result.unsupported).toStrictEqual([
+            'd1_databases "GLOBAL_DB" (the program applies no SQL migrations: run lunora migrate apply once the Worker is deployed)',
+            "env",
+            "services",
+        ]);
         expect(written.get("README.md")).toContain("- services");
     });
 

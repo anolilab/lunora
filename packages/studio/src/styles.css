@@ -22,3 +22,12 @@
    precompiled `dist/styles.css` self-sufficient for any host that just links
    it (e.g. the `@lunora/vite` dev route), with no Tailwind in the host app. */
 @source "./";
+
+/* The marker `warnIfStylesheetMissing` reads. It lives here, not in theme.css: that file is also exported on its
+   own, and a host that imports only the theme gets the tokens without the utility and component styles. A shadcn
+   host already defines the palette tokens, so none of those can serve as the marker either. */
+@layer base {
+    :root {
+        --lunora-studio-styles: loaded;
+    }
+}

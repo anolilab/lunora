@@ -8,7 +8,7 @@ import { useCallback, useState } from "react";
  * value is persisted verbatim, so an app branching on it must see every provider
  * that has an adapter, not just the two that shipped first.
  */
-type ProviderId = "autumn" | "creem" | "dodopayments" | "polar" | "stripe";
+type ProviderId = "autumn" | "creem" | "dev" | "dodopayments" | "polar" | "stripe";
 
 /**
  * Client-safe mirror of `@lunora/payment`'s `Subscription`. Re-declared here

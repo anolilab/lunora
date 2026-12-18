@@ -1,4 +1,4 @@
-import type { SchemaLike as VectorSchemaLike, VectorSearchLike } from "@lunora/bindings/vectors";
+import type { RowVectorsLike, SchemaLike as VectorSchemaLike, VectorSearchLike } from "@lunora/bindings/vectors";
 import { createVectorBackfillSync, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors";
 import type { SchemaLike, SqlExec, VectorBackfillProgress, WriteHook } from "@lunora/shard-engine";
 import { ADMIN_FUNCTIONS, backfillVectorIndexes, createShardCtxDb, runShardMigrations, VECTOR_BACKFILL_MAX_PAGES } from "@lunora/shard-engine";
@@ -91,10 +91,7 @@ const makeState = (): ShardDOState => {
     } as unknown as ShardDOState;
 };
 
-const memoryVectors = (): VectorSearchLike & {
-    store: Map<string, string>;
-    upsertMany: (index: string, inputs: ReadonlyArray<{ embed: (text: string) => unknown; id: string; input: string }>) => Promise<void>;
-} => {
+const memoryVectors = (): RowVectorsLike & VectorSearchLike & { store: Map<string, string> } => {
     const store = new Map<string, string>();
     const put = async (_index: string, input: { embed: (text: string) => unknown; id: string; input: string }): Promise<void> => {
         await input.embed(input.input);
@@ -102,7 +99,11 @@ const memoryVectors = (): VectorSearchLike & {
     };
 
     return {
-        deleteByIds: async (_index, ids) => {
+        deleteBareIds: async () => {},
+        deleteByIds: async () => {
+            return { skipped: [] };
+        },
+        deleteRowVectors: async (_index, ids) => {
             for (const id of ids) {
                 store.delete(id);
             }
@@ -173,7 +174,7 @@ class VectorShard extends ShardDO {
     }
 
     protected override runShardVectorBackfill(options: { maxPages?: number; restart?: boolean }): Promise<VectorBackfillProgress> {
-        const sync = createVectorBackfillSync({ allowSharedNamespace: true, schema, upsertMany: this.vectors.upsertMany as never, vectors: this.vectors });
+        const sync = createVectorBackfillSync({ allowSharedNamespace: true, schema, vectors: this.vectors });
 
         return backfillVectorIndexes(this.sql as SqlExec, vectorBackfillTargets(schema), sync, {
             ...options,

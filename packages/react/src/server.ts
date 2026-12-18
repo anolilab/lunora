@@ -122,5 +122,5 @@ export { lunoraQueryOptions } from "@lunora/client/query";
 // `preloadQuery` are re-exported too so a React SSR loader can get everything it
 // needs from this one entry.
 export type { AuthLike, HeadersSource, ServerClientOptions, ServerSession } from "@lunora/client/ssr";
-export { createServerClient, deserializePreloaded, getServerSession, serializePreloaded } from "@lunora/client/ssr";
+export { createServerClient, deserializePreloaded, getServerSession, requireServerSession, serializePreloaded } from "@lunora/client/ssr";
 export { dehydrate, HydrationBoundary } from "@tanstack/react-query";

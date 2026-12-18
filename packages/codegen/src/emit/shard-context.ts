@@ -21,6 +21,8 @@ interface BuildContextParts {
     everyContextField: string;
     facadeBlock: string;
     globalDatabaseLine: string;
+    /** The project declares events: `ctx.events` rides every ctx but a query's. */
+    hasEvents?: boolean;
     hasSensitiveArgs?: boolean;
     lazyFunctions?: boolean;
     notifyBuild: string;
@@ -50,6 +52,7 @@ const renderBuildContext = ({
     everyContextField,
     facadeBlock,
     globalDatabaseLine,
+    hasEvents = false,
     hasSensitiveArgs = false,
     lazyFunctions = false,
     notifyBuild,
@@ -93,6 +96,30 @@ ${actionOnlyBuild.replaceAll(/^(?=.)/gmu, "    ")}${actionOnlyFields.map((field)
         ? `
                 [Symbol.for("lunora.admitSensitiveArgs")]: (args: Record<string, unknown>, names: ReadonlySet<string>): void => this.admitSensitiveValues(options.sensitive, args, names),`
         : "";
+
+    // A getter rather than a value: a composed mutation's ctx is a descriptor copy of
+    // its caller's with its own deferring scheduler, and an emit there must go
+    // through that scheduler so it waits for the composed transaction's commit.
+    // The ctx's `shardKey` goes with each job, so a listener runs on the emitting tenant's shard.
+    // Only a mutation or an action may emit: a query, a stream, a shape predicate and an
+    // admin ctx with no registered kind are read-only, so none of them carries it.
+    const eventsDescriptor = `{
+                    configurable: true,
+                    enumerable: true,
+                    get(this: { scheduler: SchedulerLike; shardKey: string }) {
+                        return createEvents(eventCatalog, LUNORA_EVENT_LISTENERS, this.scheduler, this.shardKey);
+                    },
+                }`;
+    const eventsBlock = hasEvents
+        ? `
+            if (contextKind === "mutation" || contextKind === "action") {
+                Object.defineProperty(ctx, "events", ${eventsDescriptor});
+            }
+`
+        : "";
+    // A composed mutation emits whatever ctx composed it, even one with no kind of its own.
+    const composedEventsDescriptor = hasEvents ? `\n                                events: ${eventsDescriptor.replaceAll("\n", "\n                ")},` : "";
+    const queryViewEventsDelete = hasEvents ? "                    delete descriptors.events;\n" : "";
 
     return `        private buildCtx(options: { bookmarks?: DispatchBookmark | undefined; functionPath?: string | undefined; headroom?: TransactionHeadroomTracker | undefined; identity?: SubscriptionIdentity | undefined; kind?: "query" | undefined; onRead?: ((table: string, idOrScan?: string) => void) | undefined; onReadRange?: ((range: KeyRange) => void) | undefined; readBookmark?: string | undefined; replayKey?: boolean | undefined; scope?: QueryReadScope | undefined; sensitive?: SensitiveScope | undefined; trusted?: boolean | undefined } = {}): unknown {
             const env = (this.env ?? {}) as Record<string, unknown>;
@@ -267,11 +294,12 @@ ${globalDatabaseLine}            // \`ctx.db\`, wrapped in automatic instrumenta
             // \`instrumentDatabase\` for the \`"spans"\` / \`"off"\` levels.
             // Schema triggers close over this DB's scheduler, so a composed
             // mutation must rebuild its DB and table/ORM views with its own queue.
-            const makeDatabaseContext = (scheduler: SchedulerLike) => {
-                const db: DatabaseWriterLike = this.instrumentDb(createShardCtxDb(${databaseOptions}), logFunctionPath, traceAnchor, observability, options.sensitive);
+            // \`kind\` is the function the db writes for: an action's composed mutation writes as a mutation.
+            const makeDatabaseContext = (scheduler: SchedulerLike, kind: string | undefined) => {
+                const db: DatabaseWriterLike = this.handlerDb(this.instrumentDb(createShardCtxDb(${databaseOptions}), logFunctionPath, traceAnchor, observability, options.sensitive), logFunctionPath, kind);
 ${facadeBlock}                return ${databaseContextReturn};
             };
-            const databaseContext = makeDatabaseContext(scheduler);
+            const databaseContext = makeDatabaseContext(scheduler, contextKind);
             const db = databaseContext.db;
 ${paymentsBuild}
 
@@ -315,6 +343,26 @@ ${notifyBuild}
             // One sequence for every mutation this run composes: their ids share one counter (the copied \`newId\`), so their draws must too.
             // Created on the first composed mutation that gets a ctx of its own; most dispatches compose none.
             let composedRandom: (() => number) | undefined;
+            // The caller a composed mutation's span runs for, resolved now: by the time an action's
+            // \`ctx.runMutation\` opens its span a sibling dispatch may own the per-request fields. Its replay key is
+            // the action's and the call's position among the mutations it composed, so an action retried with the
+            // same key, composing the same calls in order, is answered by the deployed dedup row of a
+            // \`lunora dev --allow-remote-writes\` session instead of committing twice.
+            const callerSystem = options.identity === undefined && this.isSystemDispatch();
+            const replayNamespace = stableKey === undefined ? undefined : this.idempotencyNamespace();
+            let composedCalls = 0;
+            const composedCaller = (): TransactionCaller => {
+                const call = composedCalls;
+
+                composedCalls += 1;
+
+                return {
+                    ...(caller.identity === undefined ? {} : { identity: caller.identity }),
+                    ...(stableKey === undefined || replayNamespace === undefined ? {} : { replay: { mutationId: \`\${stableKey}/runMutation/\${String(call)}\`, namespace: replayNamespace } }),
+                    system: callerSystem,
+                    ...(caller.userId === undefined ? {} : { userId: caller.userId }),
+                };
+            };
 
             const ctx: Record<string, unknown> = {
                 auth: {
@@ -365,7 +413,7 @@ ${notifyBuild}
                 storage: contextStorage,
                 trace,${vectorsContextField}${everyContextField}${paymentsContextField}${containersContextField}${workflowsContextField}${queuesContextField}${topicsContextField}${agentsContextField}${sensitiveAdmitField}
             };
-${isActionLine}${actionOnlyBlock}
+${isActionLine}${actionOnlyBlock}${eventsBlock}
 ${
     lazyFunctions
         ? `            const captureScope = (): (() => void) => {
@@ -394,28 +442,34 @@ ${
                         ? target
                         : (() => {
                             const mutationScheduler = withDeferredSchedules(schedulerBase, this.scheduleOutbox(), () => caller.userId);
-                            const mutationDatabase = makeDatabaseContext(mutationScheduler);
+                            const mutationDatabase = makeDatabaseContext(mutationScheduler, "mutation");
                             // The composed mutation's ids come from the action's replay key and counter, so its draws do too; a
                             // fresh factory per call would repeat the same draws across sibling mutations.
                             const mutationRandom = (composedRandom ??= scoped((scope) => createStableRandomFactory(stableKey, scope)));
 
                             // Copied from an action's ctx, which carries the real \`fetch\`; a mutation
                             // refuses network I/O wherever it runs, so its \`fetch\` is overridden here.
-                            return Object.defineProperties({}, {
+                            const composed: Record<string, unknown> = Object.defineProperties({}, {
                                 ...Object.getOwnPropertyDescriptors(target),
                                 db: { configurable: true, enumerable: true, value: mutationDatabase.db, writable: true },${mutationOrmDescriptor}
                                 fetch: { configurable: true, enumerable: true, value: refuseFetch, writable: true },
                                 random: { configurable: true, enumerable: true, value: mutationRandom, writable: true },
                                 scheduler: { configurable: true, enumerable: true, value: mutationScheduler, writable: true },
-                                storage: { configurable: true, enumerable: true, value: withDeferredDeletes(storage), writable: true },
+                                storage: { configurable: true, enumerable: true, value: withDeferredDeletes(storage), writable: true },${composedEventsDescriptor}
                             });
+
+                            this.guardRemoteSideEffects(composed, "mutation");
+
+                            return composed;
                         })();
+                    // A nested call rides its caller's span, which already has one.
+                    const spanCaller = mutationCtx === target ? undefined : composedCaller();
 
                     if (mutationCtx !== target) {
                         installRun(mutationCtx, kind);
                     }
 
-                    return dispatchRun("mutation", reference.__lunoraRef, fnArgs, mutationCtx, kind, async (work) => this.runMutationTransaction(mutationCtx, work)${lazyFunctions ? ", captureScope" : ""});
+                    return dispatchRun("mutation", reference.__lunoraRef, fnArgs, mutationCtx, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller)${lazyFunctions ? ", captureScope" : ""});
                 };
                 // \`ctx.runQuery(ref, args, { untracked: true })\` runs the sub-query on
                 // its OWN query context, built without the subscription's read-footprint
@@ -464,7 +518,7 @@ ${
 
                 if (queryView === undefined) {
                     const descriptors: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(ctx);
-${actionOnlyFields.map((field) => `                    delete descriptors.${field};\n`).join("")}                    // Writable and configurable, like the plain fields they replace.
+${actionOnlyFields.map((field) => `                    delete descriptors.${field};\n`).join("")}${queryViewEventsDelete}                    // Writable and configurable, like the plain fields they replace.
                     const field = (value: unknown): PropertyDescriptor => ({ configurable: true, enumerable: true, value, writable: true });
 
                     queryView = Object.defineProperties({}, {
@@ -482,6 +536,8 @@ ${actionOnlyFields.map((field) => `                    delete descriptors.${fiel
                 return queryView;
             };
 
+            // On a \`--remote-data\` mirror, the calls a rolled-back capture cannot hold back are refused here.
+            this.guardRemoteSideEffects(ctx, contextKind);
             installRun(ctx, contextKind);
 
             return ctx;

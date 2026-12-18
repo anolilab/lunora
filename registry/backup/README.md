@@ -68,7 +68,7 @@ Lunora has no `ctx.db.listTables()` — an action context can't enumerate the sc
 const TABLES: readonly string[] = ["messages", "users", "channels"];
 ```
 
-(You can also pass `{ tables: [...] }` for a one-off partial backup.) If `TABLES` is empty and no override is passed, `snapshot` throws — a deliberate guard so an unconfigured cron fails loudly instead of writing empty backups.
+(You can also pass `{ tables: [...] }` for a one-off partial backup.) `snapshot` reads through `rls(snapshotPolicies)`, a read grant on exactly the tables in `TABLES`, so it works on a `.rls("required")` schema; there, an override naming a table outside `TABLES` is refused with `RLS_REQUIRED`, unless that table is `.public()` (readable by anyone, so the guard lets it through). If `TABLES` is empty and no override is passed, `snapshot` throws — a deliberate guard so an unconfigured cron fails loudly instead of writing empty backups.
 
 ## Schedule the cron pair
 

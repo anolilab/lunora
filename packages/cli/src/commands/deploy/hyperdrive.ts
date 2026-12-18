@@ -17,7 +17,7 @@
  * binding the user's `exec` reads is not knowable here, so every config the
  * deploy creates or reuses is set that way.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { discoverSchemaInfo, resolveSchemaDirectory } from "@lunora/config";
@@ -73,11 +73,14 @@ const NON_VARIABLE_CHARACTER = /[^A-Za-z0-9]/gu;
 const connectionStringVariable = (binding: string): string => `LUNORA_${binding.replaceAll(NON_VARIABLE_CHARACTER, "_").toUpperCase()}_URL`;
 
 /** Two bindings whose names differ only in punctuation read one variable and map to one config name. */
-const sharedVariable = (bindings: ReadonlyArray<string>): { bindings: string[]; variable: string } | undefined => {
+const sharedVariable = (
+    bindings: ReadonlyArray<string>,
+    variableOf: (binding: string) => string = connectionStringVariable,
+): { bindings: string[]; variable: string } | undefined => {
     const seen = new Map<string, string>();
 
     for (const binding of bindings) {
-        const variable = connectionStringVariable(binding);
+        const variable = variableOf(binding);
         const other = seen.get(variable);
 
         if (other !== undefined) {
@@ -340,13 +343,22 @@ const generatedConfigPath = (wranglerPath: string): string | undefined => {
     const redirect = join(dirname(wranglerPath), ".wrangler", "deploy", "config.json");
 
     try {
-        const { configPath } = JSON.parse(readFileSync(redirect, "utf8")) as { configPath?: unknown };
+        // Read the way wrangler reads it, comments and trailing commas included: a redirect read as strict JSON would be taken
+        // for absent while wrangler follows it.
+        const { configPath } = readWranglerJsonc<{ configPath?: unknown }>(redirect).parsed ?? {};
 
         return typeof configPath === "string" ? resolve(dirname(redirect), configPath) : undefined;
     } catch {
         // No build has run, or the redirect is not readable: wrangler deploys the source config.
         return undefined;
     }
+};
+
+/** The config wrangler deploys in place of `wranglerPath`, and the environment to read in it: a generated config is already resolved for one. */
+const deployedConfig = (wranglerPath: string, environment: string | undefined): { environment: string | undefined; path: string } => {
+    const generated = generatedConfigPath(wranglerPath);
+
+    return generated !== undefined && existsSync(generated) ? { environment: undefined, path: generated } : { environment, path: wranglerPath };
 };
 
 /**
@@ -718,4 +730,12 @@ const hasHyperdrivePlaceholder = (cwd: string, environment: string | undefined, 
     scanPlaceholders(cwd, environment, configPath) !== undefined;
 
 export type { ProvisionHyperdriveOptions };
-export { connectionStringVariable, generatedConfigPath, hasHyperdrivePlaceholder, provisionDeployHyperdrive, provisionHyperdrive };
+export {
+    connectionStringVariable,
+    deployedConfig,
+    generatedConfigPath,
+    hasHyperdrivePlaceholder,
+    provisionDeployHyperdrive,
+    provisionHyperdrive,
+    sharedVariable,
+};

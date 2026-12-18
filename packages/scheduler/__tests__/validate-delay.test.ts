@@ -145,7 +145,7 @@ describe("fractional schedule times", () => {
 
     const wire = (): { binding: DurableObjectNamespaceLike; scheduler: CapturingScheduler; state: ReturnType<typeof createFakeState> } => {
         const state = createFakeState();
-        const scheduler = new CapturingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new CapturingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         return {
             binding: {

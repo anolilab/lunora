@@ -24,8 +24,9 @@ import { BRANCH_MARKER_KEY } from "../../../../shared/branch-marker";
 import { createWorkflowContext } from "../../src/create-workflow-context";
 import createWorkflows from "../../src/create-workflows";
 import type { WorkflowBindingLike } from "../../src/types";
+import { orderParamsLog } from "../order-params-schema";
 import type { SmokeParams } from "./test-worker";
-import { declineLog, lazyLog, rollbackLog } from "./test-worker";
+import { declineLog, lazyLog, paramsLog, rollbackLog } from "./test-worker";
 
 const workflows = createWorkflows({ bindings: { smokeWorkflow: env.WORKFLOW_SMOKE as unknown as WorkflowBindingLike } });
 
@@ -91,6 +92,71 @@ describe("@lunora/workflow (workerd)", () => {
 
             // The parent got the child's failure instead of waiting out its `waitForEvent` timeout.
             await expect(parent.getOutput()).resolves.toMatchObject({ error: { message: "lazy module failed to evaluate" }, status: "error" });
+        } finally {
+            await parent.dispose();
+            await child.dispose();
+        }
+    });
+
+    it("hands the handler the params schema's output", async () => {
+        expect.hasAssertions();
+
+        const id = "params-valid-1";
+        const instance = await introspectWorkflowInstance(env.WORKFLOW_PARAMS, id);
+
+        try {
+            await env.WORKFLOW_PARAMS.create({ id, params: { orderId: "9" } });
+            await instance.waitForStatus("complete");
+
+            await expect(instance.getOutput()).resolves.toStrictEqual({ instanceId: id, params: { orderId: "9", priority: "normal" } });
+        } finally {
+            await instance.dispose();
+        }
+    });
+
+    it("errors an instance whose params fail the schema before the handler runs", async () => {
+        expect.hasAssertions();
+
+        const id = "params-invalid-1";
+        const instance = await introspectWorkflowInstance(env.WORKFLOW_PARAMS, id);
+        const runsBefore = paramsLog.runs;
+        const validationsBefore = orderParamsLog.validations;
+
+        try {
+            // Bypasses the typed surface on purpose: a dashboard or REST start is not type-checked.
+            await env.WORKFLOW_PARAMS.create({ id, params: { orderId: 9 } as unknown as { orderId: string } });
+            await instance.waitForStatus("errored");
+
+            await expect(instance.getError()).resolves.toMatchObject({
+                // The engine prefixes the error's name.
+                message: expect.stringContaining('@lunora/workflow: workflow "paramsWorkflow" rejected its params: orderId: Expected string'),
+            });
+            expect(paramsLog.runs).toBe(runsBefore);
+            // Checked once: the failure is not retried.
+            expect(orderParamsLog.validations).toBe(validationsBefore + 1);
+        } finally {
+            await instance.dispose();
+        }
+    });
+
+    it("signals a branch parent when a branch child's params fail the schema", async () => {
+        expect.hasAssertions();
+
+        const parent = await introspectWorkflowInstance(env.WORKFLOW_BRANCH_PARENT, "branch-parent-2");
+        const child = await introspectWorkflowInstance(env.WORKFLOW_PARAMS, "branch-child-2");
+
+        try {
+            await env.WORKFLOW_BRANCH_PARENT.create({ id: "branch-parent-2", params: {} });
+            await env.WORKFLOW_PARAMS.create({
+                id: "branch-child-2",
+                params: {
+                    [BRANCH_MARKER_KEY]: { eventType: "lunora:branch:fail", index: 0, parentClassName: "BranchParentWorkflow", parentId: "branch-parent-2" },
+                } as unknown as { orderId: string },
+            });
+
+            await parent.waitForStatus("complete");
+
+            await expect(parent.getOutput()).resolves.toMatchObject({ error: { message: expect.stringContaining("rejected its params") }, status: "error" });
         } finally {
             await parent.dispose();
             await child.dispose();

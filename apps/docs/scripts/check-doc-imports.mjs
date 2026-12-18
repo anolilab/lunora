@@ -46,6 +46,8 @@ const GENERATED = {
         "action",
         "ActionCtx",
         "DataModel",
+        // Emitted only when the project declares `lunora/events.ts`.
+        "defineListener",
         "definePolicy",
         "Doc",
         "Id",
@@ -147,6 +149,7 @@ const SUBPATH_ENTRY = {
     bridge: "bridge",
     client: "client",
     creem: "providers/creem",
+    dev: "providers/dev",
     do: "do",
     dodopayments: "providers/dodopayments",
     plugins: "plugins",

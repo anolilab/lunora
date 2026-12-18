@@ -19,9 +19,36 @@ sessions. This package adds the Cloudflare wiring: a D1 adapter, a
 `/api/auth/*` router, schema migrations, a `ctx.authApi` middleware, an admin
 surface for the studio, and standalone Turnstile helpers.
 
+## Install
+
+```sh
+pnpm add @lunora/auth better-auth @better-auth/core
+```
+
+`better-auth` and `@better-auth/core` are peer dependencies (`>=1.7.16 <2.0.0-0`), so
+your app decides the version. The `@better-auth/*` plugin packages
+are optional peers: install only the ones whose subpath you import, **at the
+same version as `better-auth`**. A newer plugin next to an older core fails at import
+with `No matching export in "@better-auth/core" … redactSecondaryStorageErrors`.
+
+| Import                                                                | Also install                                       |
+| --------------------------------------------------------------------- | -------------------------------------------------- |
+| `@lunora/auth`, `@lunora/auth/plugins`, `@lunora/auth/plugins/client` | nothing                                            |
+| `@lunora/auth/plugins/api-key` and `.../client`                       | `@better-auth/api-key`                             |
+| `@lunora/auth/plugins/cimd`, `@lunora/auth/cimd/node`                 | `@better-auth/cimd`, `@better-auth/oauth-provider` |
+| `@lunora/auth/plugins/mcp`                                            | `@better-auth/mcp`, `@better-auth/oauth-provider`  |
+| `@lunora/auth/plugins/oauth-provider` and `.../client`                | `@better-auth/oauth-provider`                      |
+| `@lunora/auth/plugins/passkey` and `.../client`                       | `@better-auth/passkey`                             |
+| `@lunora/auth/plugins/scim`                                           | `@better-auth/scim`                                |
+| `@lunora/auth/plugins/enterprise` and `.../client`                    | `@better-auth/sso`                                 |
+
+Install each at your `better-auth` version, for example
+`pnpm add @better-auth/passkey@<your better-auth version>`: a plugin built for a newer
+core fails to link against an older one.
+
 ```ts
 import { createAuth, lunoraD1Adapter } from "@lunora/auth";
-import { passkey } from "@lunora/auth/plugins";
+import { passkey } from "@lunora/auth/plugins/passkey";
 
 export const auth = createAuth({
     secret: env.AUTH_SECRET,
@@ -53,9 +80,9 @@ import { createMigrationAuth, ensureMigrated } from "@lunora/auth/migrate";
 // instance never resolves its `$context`, so the dev-runner hang the adapter
 // exists to avoid doesn't apply to it.
 //
-// Built ONCE and retained. `ensureMigrated` single-flights on the options object
-// it is handed, so a `createAuth({...})` built inside `fetch` is a fresh key on
-// every request and the migration re-runs on each one.
+// Built ONCE and retained. `ensureMigrated` remembers a finished run per options
+// object, so a `createAuth({...})` built inside `fetch` is a fresh key on every
+// request and the schema check re-runs on each one.
 const migrationAuth = createMigrationAuth({ ...options, database: env.DB });
 
 export default {
@@ -70,11 +97,15 @@ export default {
 };
 ```
 
-Retaining that instance is what keeps the migration to once per isolate.
-better-auth's migrator emits a bare `CREATE TABLE`, so two concurrent runs
-against a fresh database leave the loser with `table user already exists` — and
-since this sits ahead of the router, that 500s every route, not just
-`/api/auth/*`. `defineApp().auth(...)` handles it for you.
+Retaining that instance is what keeps the migration to once per isolate. Only a
+_finished_ run is remembered: a run is never shared between requests in flight,
+because on Workers a promise can only settle inside the request that created it,
+and one left behind by a cancelled request would fail every later request in the
+isolate. Two concurrent cold requests therefore both check the schema; when one
+of them loses the race to create a table, index or column, it re-applies its own
+plan with `IF NOT EXISTS` (through the D1 binding, or any SQLite handle with
+`exec`) and carries on. A database without one of those rethrows, and the next
+request retries. `defineApp().auth(...)` handles this for you.
 
 ## Seed test accounts on a deployed worker
 
@@ -87,7 +118,7 @@ Workers expose it at `POST /_lunora/admin/auth/users/ensure` (root admin token),
 `lunoraD1Adapter` builds its SQL from better-auth's own field list, and the tables it
 writes into are created somewhere else — by `ensureMigrated` / `compileMigrationsSql`,
 or by `authTables(options)` in your `lunora/schema.ts` plus `lunora migrate`. When the
-two halves drift, the adapter used to emit SQL against columns that were not there.
+two halves drift, the adapter would otherwise emit SQL against columns that are not there, and the failure surfaces as an opaque 500.
 
 So both adapters compare them. Before the first write — better-auth awaits the check in
 its router **ahead of the rate limiter**, which is the first thing that writes on any
@@ -322,7 +353,7 @@ Callbacks are served under `/api/auth/callback/<provider>` by
 Two plugins cover what enterprise buyers ask for: sign-in through the customer's own
 identity provider, and user lifecycle driven by their directory.
 
-`scim` ships in the general plugin barrel. **`sso` does not**: it statically imports
+`scim` has its own subpath, `@lunora/auth/plugins/scim`. **`sso` does not**: it statically imports
 `samlify` for its Security Assertion Markup Language (SAML) path (pulling `xml-crypto`, `node-rsa`, and `@xmldom/xmldom`,
 ~1.1 MB), and tree-shaking keeps that out of your _bundle_ but not out of your
 _install_. So it lives behind its own subpath as an **optional peer** you install only
@@ -504,7 +535,8 @@ SQLite:
 ```ts
 // lunora/auth-do.ts — a thin subclass; the base class owns everything else.
 import { LunoraAuthDO } from "@lunora/auth";
-import { admin, scim } from "@lunora/auth/plugins";
+import { admin } from "@lunora/auth/plugins";
+import { scim } from "@lunora/auth/plugins/scim";
 
 export class AuthDO extends LunoraAuthDO {
     constructor(state: DurableObjectState, env: Env) {
@@ -648,7 +680,8 @@ Then hand better-auth a kysely dialect over it, with `transaction: true`:
 
 ```ts
 import { createAuth } from "@lunora/auth";
-import { admin, scim } from "@lunora/auth/plugins";
+import { admin } from "@lunora/auth/plugins";
+import { scim } from "@lunora/auth/plugins/scim";
 import { createHyperdrive } from "@lunora/hyperdrive";
 import { PostgresDialect } from "kysely";
 import { Pool } from "pg";
@@ -902,8 +935,7 @@ public account-creating mutation with no email gate (pairs with the existing
 
 Record authentication and security events to a durable, queryable audit trail:
 sign-in, sign-up, password change, multi-factor authentication (MFA) enable/disable, token refresh, session
-revoke, account link/unlink. That is the compliance/forensics surface Supabase
-and Firebase expose. Install the better-auth `hooks.after` recorder
+revoke, account link/unlink. Install the better-auth `hooks.after` recorder
 `authAuditHook` with its `hooks.before` companion `authAuditBeforeHook`, which
 reads the owner of a session an admin revokes before the revoke deletes it (or
 compose both onto existing hooks via `withAuthAudit`):
@@ -931,6 +963,50 @@ const auth = createAuth({
 const signIns = await readAuthAuditLog(executor, { event: "sign-in", limit: 100 });
 ```
 
+Already have your own better-auth `hooks.after` (or `hooks.before`)? Don't set the
+audit hooks by hand. Wrap the options with `withAuthAudit`: after a request it runs
+your `hooks.after` first, then records the row, and returns your hook's result
+untouched; before a request its capture runs ahead of your `hooks.before`. It also registers
+the retention and `onRecord` settings so admin-plane rows use them:
+
+```ts
+import { createAuth, d1Executor, lunoraD1Adapter, withAuthAudit } from "@lunora/auth";
+
+const auth = createAuth(
+    withAuthAudit(
+        {
+            secret: env.AUTH_SECRET,
+            database: lunoraD1Adapter(env.DB),
+            hooks: { after: myAfterHook }, // kept; runs before the audit record
+        },
+        { executor: d1Executor(env.DB), retention: 100_000 },
+    ),
+);
+```
+
+If you wrap `authAuditHook` inside your own `hooks.after` by hand, admin-plane rows pick
+up its retention and `onRecord` once an auth request has run your wrapper; rows written
+earlier in a fresh isolate miss them. To have them from the first write, register the
+wrapper with the config you built the hook with:
+
+```ts
+import { authAuditHook, d1Executor, registerAuthAuditHook } from "@lunora/auth";
+import { createAuthMiddleware } from "better-auth/api";
+
+const auditConfig = { executor: d1Executor(env.DB), retention: 100_000 };
+const audit = authAuditHook(auditConfig);
+const after = createAuthMiddleware(async (context) => {
+    await myAfterHook(context);
+    await audit(context);
+});
+
+registerAuthAuditHook(after, auditConfig);
+```
+
+Startup warns about an unregistered wrapper when `hooks.before` is the audit before hook
+(`authAuditBeforeHook()`, which `withAuthAudit` installs); without it the writer cannot
+tell an audit setup from an app's own hook, so it stays quiet.
+
 Each row captures the actor (id + email), event type, client IP/User-Agent,
 timestamp, and outcome. The built-in better-auth hook records only the request
 path in `detail` — deliberately, since the surrounding better-auth context is
@@ -950,5 +1026,5 @@ secret. The identifier is trimmed and lower-cased first, so every failed attempt
 address shares one digest: a SIEM receiving rows through `onRecord` still sees the digest
 rather than the text, and can group a credential-stuffing sweep by it. If you write a failed
 row yourself with `appendAuthAuditEntry` and pass no `hashKey`, the identifier is dropped.
-Rows recorded before this change keep the plain text they were written with; purge them if
+A row recorded by an older release keeps the plain text it was written with; purge such rows if
 that matters to you.

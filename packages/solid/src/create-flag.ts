@@ -2,7 +2,7 @@ import type { Unsubscribe } from "@lunora/client";
 import type { Accessor } from "solid-js";
 import { createSignal } from "solid-js";
 
-import type { FlagValue } from "../../../shared/flag-subscription";
+import type { FlagReadOptions, FlagValue } from "../../../shared/flag-subscription";
 import { subscribeFlag } from "../../../shared/flag-subscription";
 import { useLunora } from "./context";
 import type { MaybeAccessor } from "./create-agent";
@@ -31,8 +31,11 @@ import { onMounted, trackedEffect } from "./solid-compat";
  * Evaluation runs through whatever OpenFeature provider the app wired in
  * `lunora/flags.ts`; the read never throws — a provider error resolves the
  * default (the same fail-open contract as server-side `ctx.flags`).
+ *
+ * Pass a Standard Schema as `{ schema }` to check each value the provider
+ * pushes: a value that fails it resolves the default and is logged.
  */
-const createFlag = <T extends FlagValue>(key: MaybeAccessor<string>, defaultValue: T): Accessor<T> => {
+const createFlag = <T extends FlagValue>(key: MaybeAccessor<string>, defaultValue: T, options: FlagReadOptions<T> = {}): Accessor<T> => {
     const client = useLunora();
     const [value, setValue] = createSignal<T>(defaultValue);
 
@@ -47,7 +50,7 @@ const createFlag = <T extends FlagValue>(key: MaybeAccessor<string>, defaultValu
 
             // `subscribeFlag` owns the fail-open contract (attach throw and
             // server-pushed provider error both resolve the default).
-            return subscribeFlag<T>(client, { default: defaultValue, key: currentKey }, (next) => {
+            return subscribeFlag<T>(client, { default: defaultValue, key: currentKey, schema: options.schema }, (next) => {
                 setValue(() => next);
             });
         },
@@ -94,5 +97,5 @@ const createFlags = <T extends Record<string, FlagValue>>(flags: T): Accessor<T>
     return values;
 };
 
-export type { FlagValue } from "../../../shared/flag-subscription";
+export type { FlagReadOptions, FlagSchema, FlagValue } from "../../../shared/flag-subscription";
 export { createFlag, createFlags };

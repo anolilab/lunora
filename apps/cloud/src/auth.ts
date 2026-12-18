@@ -15,7 +15,8 @@
 import type { LunoraAuth, LunoraAuthOptions } from "@lunora/auth";
 import { createAuth, lunoraD1Adapter } from "@lunora/auth";
 import { createMigrationAuth, ensureMigrated } from "@lunora/auth/migrate";
-import { admin, inviteOnly, passkey, twoFactor } from "@lunora/auth/plugins";
+import { admin, inviteOnly, twoFactor } from "@lunora/auth/plugins";
+import { passkey } from "@lunora/auth/plugins/passkey";
 import { createMailerFromEnv } from "@lunora/mail";
 
 import { afterAccountDeletion, beforeAccountDeletion } from "./account-deletion";

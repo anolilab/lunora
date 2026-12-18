@@ -67,6 +67,35 @@ const schemaColumns =
     };
 
 /**
+ * The columns of the migrator path, read like {@link schemaColumns}: a table the schema declares is judged by its columns, one it does not
+ * declare by the options' own, as when no schema is given. An app whose schema holds no (or only some of the) auth
+ * tables is still migrated by better-auth, and its legacy `issuer` column has to go all the same.
+ */
+const schemaColumnsOrOptions = (schema: AuthDataSchema, options: LunoraAuthOptions): DeclaredColumns => {
+    const declared = schemaColumns(schema);
+
+    return (table) => {
+        const fromSchema = declared(table);
+
+        if (fromSchema !== undefined) {
+            return fromSchema;
+        }
+
+        const found = Object.values(getAuthTablesWithResolvedIndexes(options).tables).find((candidate) => candidate.modelName === table);
+
+        return found === undefined ? undefined : Object.entries(found.fields).map(([key, field]) => field.fieldName ?? key);
+    };
+};
+
+/** Does `schema` declare the account table with an `issuer` column? Then that column is the app's, whichever database holds it. */
+const schemaDeclaresAccountIssuer = (schema: AuthDataSchema, options: LunoraAuthOptions): boolean => {
+    const { account } = getAuthTablesWithResolvedIndexes(options).tables;
+    const columns = account === undefined ? undefined : schemaColumns(schema)(account.modelName);
+
+    return columns !== undefined && schemaDeclaresIssuer(columns);
+};
+
+/**
  * Remove the `account.issuer` column better-auth 1.7.0 required and 1.7.3 reverted (see
  * `legacy-issuer.ts`): on a database provisioned under 1.7.0-1.7.2 every sign-up fails on
  * `NOT NULL constraint failed: account.issuer` until it is gone, and better-auth's migrator
@@ -167,15 +196,21 @@ const pairKey = (options: object, executor: SqlExecutor): object => {
     return key;
 };
 
-/** The pairs whose issuer cleanup has run in this isolate, whatever its outcome. */
-const issuerChecked = new WeakMap<object, Promise<void>>();
+/**
+ * The pairs whose issuer cleanup has run in this isolate. Settled results only: an in-flight promise
+ * shared across requests would hang every later request if the one that created it were cancelled
+ * (on Workers a promise can only settle inside its own request), so each call that has not seen a
+ * finished cleanup runs its own. That is safe: the cleanup is best-effort and already tolerates two
+ * isolates running it at once.
+ */
+const issuerChecked = new WeakSet<object>();
 
 /**
- * Run {@link dropLegacyIssuerColumn} once per isolate per `options` and executor; concurrent callers share the attempt.
+ * Run {@link dropLegacyIssuerColumn} once per isolate per `options` and executor.
  *
  * A drop also re-takes the adapter's schema verdict, which was taken while the required `issuer` column
- * was still there. better-auth keys it on the D1 binding the executor wraps. Inside the memoised run, so
- * it happens once rather than on every later call, each of which would re-introspect every auth table.
+ * was still there. better-auth keys it on the D1 binding the executor wraps. Done once, with the cleanup,
+ * rather than on every later call, each of which would re-introspect every auth table.
  */
 const dropLegacyIssuerOnce = async (
     optionsKey: object,
@@ -184,34 +219,26 @@ const dropLegacyIssuerOnce = async (
     declaredColumns?: DeclaredColumns,
 ): Promise<void> => {
     const key = pairKey(optionsKey, executor);
-    let run = issuerChecked.get(key);
 
-    if (run === undefined) {
-        run = dropLegacyIssuerColumn(executor, options, declaredColumns).then(
-            (dropped) => {
-                const database = executorDatabase(executor);
-
-                if (dropped && database !== undefined) {
-                    invalidateSchemaChecks(database);
-                }
-
-                return undefined;
-            },
-            (error: unknown) => {
-                // Not kept: the next call tries the cleanup again rather than replaying this for the isolate.
-                issuerChecked.delete(key);
-                // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
-                console.error("@lunora/auth: the `account.issuer` cleanup stopped; the next call retries it.", error);
-            },
-        );
-        issuerChecked.set(key, run);
+    if (issuerChecked.has(key)) {
+        return;
     }
 
-    await run;
-};
+    try {
+        const dropped = await dropLegacyIssuerColumn(executor, options, declaredColumns);
+        const database = executorDatabase(executor);
 
-/** The backfill pass in flight per `options`, so concurrent callers share one rather than racing over the same rows. */
-const backfilling = new WeakMap<object, Promise<void>>();
+        if (dropped && database !== undefined) {
+            invalidateSchemaChecks(database);
+        }
+
+        issuerChecked.add(key);
+    } catch (error) {
+        // Not recorded: the next call tries the cleanup again rather than skipping it for the isolate.
+        // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
+        console.error("@lunora/auth: the `account.issuer` cleanup stopped; the next call retries it.", error);
+    }
+};
 
 /** The `options` whose backfills have reached the end of their tables; later calls skip them. */
 const backfilled = new WeakSet<object>();
@@ -221,35 +248,22 @@ const backfilled = new WeakSet<object>();
  * fails, or stops at D1's query limit, has saved its position, and until the backfill is done the
  * duplicate checks fold the rows it has not reached, so the request it runs in must not fail for it.
  *
- * `fill` resolves whether every backfill reached the end of its table.
+ * `fill` resolves whether every backfill reached the end of its table. Concurrent callers each run a
+ * pass rather than sharing an in-flight one (see {@link issuerChecked}); the saved position makes that safe.
  */
 const backfillPass = async (key: object, fill: () => Promise<boolean>): Promise<void> => {
     if (backfilled.has(key)) {
         return;
     }
 
-    let run = backfilling.get(key);
-
-    if (run === undefined) {
-        run = fill()
-            .then(
-                (complete) => {
-                    if (complete) {
-                        backfilled.add(key);
-                    }
-
-                    return undefined;
-                },
-                (error: unknown) => {
-                    // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
-                    console.error("@lunora/auth: the canonical-email backfill stopped; the next call resumes it.", error);
-                },
-            )
-            .finally(() => backfilling.delete(key));
-        backfilling.set(key, run);
+    try {
+        if (await fill()) {
+            backfilled.add(key);
+        }
+    } catch (error) {
+        // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
+        console.error("@lunora/auth: the canonical-email backfill stopped; the next call resumes it.", error);
     }
-
-    await run;
 };
 
 /**
@@ -267,9 +281,6 @@ const backfillThroughExecutor = async (executor: SqlExecutor, options: LunoraAut
     return (users?.complete ?? true) && (invited?.complete ?? true);
 };
 
-/** The date conversion in flight per `options`, so a concurrent caller waits for it rather than passing it. */
-const convertingDates = new WeakMap<object, Promise<void>>();
-
 /** The `options` whose date conversion has run in this isolate, successfully or not. */
 const datesAttempted = new WeakSet<object>();
 
@@ -278,32 +289,23 @@ const datesAttempted = new WeakSet<object>();
  *
  * Once per isolate, whatever the outcome: a worker that awaits this ahead of every route must not
  * pay a retry per request for a value that cannot be converted. It is logged, the rows still read
- * correctly, and the next cold start tries again.
+ * correctly, and the next cold start tries again. Concurrent callers each convert rather than sharing
+ * an in-flight run (see {@link issuerChecked}); the conversion is idempotent, and each caller still
+ * returns only once the rows are converted.
  */
 const convertDatesPass = async (key: object, executor: SqlExecutor, options: LunoraAuthOptions): Promise<void> => {
     if (datesAttempted.has(key)) {
         return;
     }
 
-    let run = convertingDates.get(key);
-
-    if (run === undefined) {
-        run = convertAuthDatesOnce(executor, options)
-            .then(
-                () => undefined,
-                (error: unknown) => {
-                    // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
-                    console.error("@lunora/auth: converting stored ISO dates to epoch ms stopped; the next cold start retries it.", error);
-                },
-            )
-            .finally(() => {
-                datesAttempted.add(key);
-                convertingDates.delete(key);
-            });
-        convertingDates.set(key, run);
+    try {
+        await convertAuthDatesOnce(executor, options);
+    } catch (error) {
+        // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
+        console.error("@lunora/auth: converting stored ISO dates to epoch ms stopped; the next cold start retries it.", error);
+    } finally {
+        datesAttempted.add(key);
     }
-
-    await run;
 };
 
 /** Which of the optional data steps run. */
@@ -312,6 +314,15 @@ interface DataSteps {
     declaredColumns?: DeclaredColumns;
     invitationEmails: boolean;
 }
+
+/** The steps for a set of backfill switches: each backfill runs unless switched off. The one place those defaults live. */
+const stepsFor = (backfills: AuthBackfills = {}, declaredColumns?: DeclaredColumns): DataSteps => {
+    return {
+        canonicalEmails: backfills.canonicalEmail ?? true,
+        declaredColumns,
+        invitationEmails: backfills.invitationEmail ?? true,
+    };
+};
 
 /** Every step, with the options as the declaration: what `ensureMigrated` runs. */
 const ALL_STEPS: DataSteps = { canonicalEmails: true, invitationEmails: true };
@@ -360,6 +371,12 @@ interface AuthDataSchema {
     readonly tables: Readonly<Record<string, { readonly shape: Readonly<Record<string, unknown>> }>>;
 }
 
+/** Which of Lunora's two D1 email backfills to skip, for an app that runs its own; both default to `true`. */
+interface AuthBackfills {
+    canonicalEmail?: boolean;
+    invitationEmail?: boolean;
+}
+
 /** What {@link prepareAuthData} may do before the data steps, and which of them it runs. */
 interface PrepareAuthDataOptions {
     /**
@@ -374,8 +391,8 @@ interface PrepareAuthDataOptions {
 
     /**
      * Create the auth tables if they are missing, before anything reads them: for an app whose auth
-     * tables are `.global()` tables in its Lunora schema, `(executor) => runD1GlobalTableMigrations(executor, schema)`.
-     * Shared with `lunoraD1Adapter(db, { provision })` over the same binding, so it runs once per isolate across both.
+     * tables are `.global()` tables in its Lunora schema, `(executor) => runD1GlobalTableMigrationsOnce(binding, executor, schema)`.
+     * Not run again once it has finished for the binding, whether here or through `lunoraD1Adapter(db, { provision })`.
      */
     provision?: (executor: SqlExecutor) => Promise<void>;
 
@@ -420,7 +437,7 @@ interface PrepareAuthDataOptions {
  * object and the same settings on every call; a fresh options object per request repeats the work.
  *
  * ```ts
- * await prepareAuthData(d1Executor(env.DB), authOptions, { provision: (exec) => runD1GlobalTableMigrations(exec, schema), schema });
+ * await prepareAuthData(d1Executor(env.DB), authOptions, { provision: (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec, schema), schema });
  * ```
  */
 const prepareAuthData = async (executor: SqlExecutor, options: LunoraAuthOptions, settings: PrepareAuthDataOptions = {}): Promise<void> => {
@@ -428,12 +445,25 @@ const prepareAuthData = async (executor: SqlExecutor, options: LunoraAuthOptions
         await provisionOnce(executor, settings.provision);
     }
 
-    await prepareAuthDataFor(options, executor, resolveAuthOptions(options), {
-        canonicalEmails: settings.canonicalEmailBackfill ?? true,
-        declaredColumns: settings.schema === undefined ? () => undefined : schemaColumns(settings.schema),
-        invitationEmails: settings.invitationEmailBackfill ?? true,
-    });
+    await prepareAuthDataFor(
+        options,
+        executor,
+        resolveAuthOptions(options),
+        stepsFor(
+            { canonicalEmail: settings.canonicalEmailBackfill, invitationEmail: settings.invitationEmailBackfill },
+            settings.schema === undefined ? () => undefined : schemaColumns(settings.schema),
+        ),
+    );
 };
 
-export type { AuthDataSchema, PrepareAuthDataOptions };
-export { backfillPass, dropLegacyIssuerOnce, prepareAuthData, prepareAuthDataFor };
+export type { AuthBackfills, AuthDataSchema, DeclaredColumns, PrepareAuthDataOptions };
+export {
+    backfillPass,
+    dropLegacyIssuerOnce,
+    prepareAuthData,
+    prepareAuthDataFor,
+    schemaColumns,
+    schemaColumnsOrOptions,
+    schemaDeclaresAccountIssuer,
+    stepsFor,
+};

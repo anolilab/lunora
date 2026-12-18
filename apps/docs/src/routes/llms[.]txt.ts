@@ -29,6 +29,12 @@ search returns the relevant sections directly.
 Or run \`lunora mcp install\` inside a project to wire it into your editor
 alongside that project's own Lunora server.`;
 
+/** Lets an agent fetch one page as Markdown instead of scraping its HTML. */
+const MARKDOWN_NOTICE = `## Markdown pages
+
+Every docs page below is also served as Markdown: append \`.md\` to its URL,
+for example ${siteConfig.brand.url}/docs/getting-started.md.`;
+
 /**
  * The comparison pages are routes, not docs, so fumadocs' index never lists them.
  * An agent asked "Lunora vs X" would otherwise have no link to the honest answer.
@@ -70,7 +76,7 @@ export const Route = createFileRoute("/llms.txt")({
             GET() {
                 // Insert the summary and the MCP notice directly after the H1 that
                 // fumadocs emits, so the file reads title → summary → sections.
-                const index = normalise(llms(source).index()).replace(LEADING_HEADING, `$1\n${SUMMARY}\n\n${MCP_NOTICE}\n`);
+                const index = normalise(llms(source).index()).replace(LEADING_HEADING, `$1\n${SUMMARY}\n\n${MCP_NOTICE}\n\n${MARKDOWN_NOTICE}\n`);
 
                 return new Response(`${index.trimEnd()}\n\n${COMPARISON_SECTION}\n`, {
                     headers: { "Content-Type": "text/plain; charset=utf-8" },

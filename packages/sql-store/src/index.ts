@@ -24,7 +24,7 @@ export {
     runSqlCdcMigration,
     sweepSqlCdcRetention,
 } from "./ctx-db";
-export { runSqlGlobalTableMigrations } from "./ctx-db-global-provisioning";
+export { runSqlGlobalTableMigrations, runSqlGlobalTableMigrationsOnce } from "./ctx-db-global-provisioning";
 export { runSqlAggregateMigrations, runSqlRankMigrations } from "./ctx-db-migrations";
 export type { SqlSearchBackfillResult } from "./ctx-db-search";
 export { backfillSqlSearchIndexes, runSqlSearchMigrations } from "./ctx-db-search";

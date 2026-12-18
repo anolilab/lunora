@@ -335,7 +335,7 @@ const lunoraRsbuild = (options?: LunoraRsbuildOptions): RsbuildPluginLike => {
     // defeats the plugin's own in-flight guard: an SSR project would run
     // concurrent codegen passes, two `postcodegen` subprocesses, racing writes to
     // `_generated/` and `wrangler.jsonc`, and two interactive `.dev.vars` prompts.
-    const codegenPlugin = new LunoraRspackPlugin(resolved);
+    const codegenPlugin = new LunoraRspackPlugin(resolved, options?.wranglerArgs);
 
     return {
         name: RSBUILD_PLUGIN_NAME,

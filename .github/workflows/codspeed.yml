@@ -51,9 +51,10 @@
         "runs-on": "ubuntu-latest"
         # A low-level package change (scheduler, do, codegen) makes nearly every
         # package `affected`, and the full suite under CodSpeed instrumentation
-        # already took 25-29 minutes on alpha; 30 cancelled runs that touched
-        # nothing slow. 60 is budget for the suite to grow, not a target.
-        "timeout-minutes": 60
+        # now takes 45-60 minutes on alpha, so 60 left no headroom. A single bench
+        # may run for an hour (`testTimeout` in `tools/get-bench-config.ts`); this
+        # bounds the whole run. 90 is budget for the suite to grow, not a target.
+        "timeout-minutes": 90
         # Scope the CodSpeed OIDC token to an environment so secrets and
         # reviewer rules (configured in repo settings) can apply to uploads.
         "environment": "benchmarks"
@@ -80,10 +81,10 @@
                   # `packageManager` field, so CI can't drift from the repo's version.
                   "run_install": false
 
-            - "name": "Use Node.js 22.23.4"
+            - "name": "Use Node.js 22.24.0"
               "uses": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1" # v7.1.0
               "with":
-                  "node-version": "22.23.4"
+                  "node-version": "22.24.0"
 
             - "name": "Resolve pnpm store path"
               "id": "pnpm-store"
@@ -95,9 +96,9 @@
               "uses": "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9" # v6.1.0
               "with":
                   "path": "${{ steps.pnpm-store.outputs.path }}"
-                  "key": "pnpm-${{ runner.os }}-node22.23.4-${{ hashFiles('pnpm-lock.yaml') }}"
+                  "key": "pnpm-${{ runner.os }}-node22.24.0-${{ hashFiles('pnpm-lock.yaml') }}"
                   "restore-keys": |
-                      pnpm-${{ runner.os }}-node22.23.4-
+                      pnpm-${{ runner.os }}-node22.24.0-
                       pnpm-${{ runner.os }}-
 
             - "name": "Install dependencies"
@@ -128,8 +129,8 @@
               "run": |
                   pnpm exec vis run build --no-cache --query "tag=type:package"
 
-            # Benchmarks in apps/cloud import lunora/_generated/internal, which codegen writes
-            # and git ignores, so the app's codegen has to run before its benches load.
+            # Benchmarks in apps/cloud import lunora/_generated/internal. The committed copy can lag
+            # the packages built above, so the app's codegen has to run before its benches load.
             - "name": "Generate workspace code"
               "run": |
                   pnpm --filter "./apps/cloud" run --if-present codegen

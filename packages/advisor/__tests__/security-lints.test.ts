@@ -75,6 +75,34 @@ describe("public_mutation_without_ratelimit", () => {
         });
     });
 
+    it("names the durable dbRateLimit path for an action, and the action detail only for an action", () => {
+        expect.assertions(3);
+
+        const [action, mutation] = publicMutationWithoutRatelimit.run({
+            procedureProtections: [procedure({ exportName: "share", kind: "action" }), procedure({ exportName: "save" })],
+            schema: schema(),
+        });
+
+        expect(action?.detail).toContain("dbRateLimit");
+        expect(mutation?.detail).not.toContain("dbRateLimit");
+        expect(publicMutationWithoutRatelimit.remediation).toContain("dbRateLimit");
+    });
+
+    it("warns a sensitive mutation that a thrown handler refunds the unit", () => {
+        expect.assertions(5);
+
+        const [login, save] = publicMutationWithoutRatelimit.run({
+            procedureProtections: [procedure({ exportName: "login" }), procedure({ exportName: "save" })],
+            schema: schema(),
+        });
+
+        expect(login?.detail).toContain("refunds the unit");
+        expect(login?.detail).toContain("make this mutation internal");
+        expect(publicMutationWithoutRatelimit.remediation).toContain('table: "ratelimit_buckets"');
+        expect(save?.detail).not.toContain("refunds the unit");
+        expect(publicMutationWithoutRatelimit.remediation).toContain("rolls the consumed unit back");
+    });
+
     it("does not call a benign write auth-sensitive on a substring match", () => {
         expect.assertions(2);
 
@@ -588,6 +616,75 @@ describe("allow_unauthenticated_shard_access_enabled", () => {
     it("finds nothing without config-call evidence", () => {
         expect.assertions(1);
         expect(allowUnauthenticatedShardAccessEnabled.run({ schema: schema() })).toHaveLength(0);
+    });
+
+    // What `defineLock` and `defineActionCache` contribute: a `.public()` bookkeeping
+    // table their internal schema extension marks `isComponentInternal`.
+    const helperTable = () => Object.assign(defineTable({ expiresAt: v.number(), key: v.string() }).public(), { isComponentInternal: true });
+
+    it('ignores the .public() helper tables of the lock and action cache on an .rls("required") schema', () => {
+        expect.assertions(1);
+
+        const withHelpers = fromServerSchema(
+            defineSchema({ actionCache_entries: helperTable(), lock_leases: helperTable(), users: defineTable({ name: v.string() }) }).rls("required"),
+        );
+        const calls = [configCall({ callee: "extend", presentKeys: ["allowUnauthenticatedShardAccess"], trueKeys: ["allowUnauthenticatedShardAccess"] })];
+
+        expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, schema: withHelpers })).toHaveLength(0);
+    });
+
+    it("still flags the app's own .public() table next to the helper tables", () => {
+        expect.assertions(1);
+
+        const withHelpers = fromServerSchema(
+            defineSchema({ actionCache_entries: helperTable(), lock_leases: helperTable(), users: defineTable({ name: v.string() }).public() }).rls("required"),
+        );
+        const calls = [configCall({ callee: "extend", presentKeys: ["allowUnauthenticatedShardAccess"], trueKeys: ["allowUnauthenticatedShardAccess"] })];
+
+        expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, schema: withHelpers })).toHaveLength(1);
+    });
+
+    it("flags a helper table an app shape replicates", () => {
+        expect.assertions(1);
+
+        const withHelpers = fromServerSchema(
+            defineSchema({ actionCache_entries: helperTable(), lock_leases: helperTable(), users: defineTable({ name: v.string() }) }).rls("required"),
+        );
+        const calls = [configCall({ callee: "extend", presentKeys: ["allowUnauthenticatedShardAccess"], trueKeys: ["allowUnauthenticatedShardAccess"] })];
+        const shapes = [{ exportName: "cacheFeed", file: "lunora/shapes.ts", table: "actionCache_entries" }];
+
+        expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, schema: withHelpers, shapes })).toHaveLength(1);
+    });
+
+    it("flags the helper tables when a shape's table could not be resolved", () => {
+        expect.assertions(1);
+
+        const withHelpers = fromServerSchema(defineSchema({ actionCache_entries: helperTable(), users: defineTable({ name: v.string() }) }).rls("required"));
+        const calls = [configCall({ callee: "extend", presentKeys: ["allowUnauthenticatedShardAccess"], trueKeys: ["allowUnauthenticatedShardAccess"] })];
+        const shapes = [{ exportName: "cacheFeed", file: "lunora/shapes.ts", table: undefined }];
+
+        expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, schema: withHelpers, shapes })).toHaveLength(1);
+    });
+
+    it("flags a helper table a public query reads, but not one only an internal query reads", () => {
+        expect.assertions(2);
+
+        const withHelpers = fromServerSchema(defineSchema({ actionCache_entries: helperTable(), users: defineTable({ name: v.string() }) }).rls("required"));
+        const calls = [configCall({ callee: "extend", presentKeys: ["allowUnauthenticatedShardAccess"], trueKeys: ["allowUnauthenticatedShardAccess"] })];
+        const read = (visibility: "internal" | "public") => [
+            {
+                file: "cache",
+                hasFilter: false,
+                hasIndex: false,
+                line: 3,
+                scope: { kind: "export" as const, name: "peek" },
+                table: "actionCache_entries",
+                visibility,
+            },
+        ];
+
+        expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, queries: read("public"), schema: withHelpers })).toHaveLength(1);
+        expect(allowUnauthenticatedShardAccessEnabled.run({ configCalls: calls, queries: read("internal"), schema: withHelpers })).toHaveLength(0);
     });
 });
 

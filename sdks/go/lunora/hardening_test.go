@@ -464,8 +464,8 @@ func TestAWriteHeldForItsCredentialReplaysUnderTheRefreshedToken(t *testing.T) {
 		return poster.post(url, sent, body)
 	}
 
-	client.SetIdentity(&identity)
-	client.SetAuthToken(staleToken)
+	mustSet(t, client.SetIdentity(&identity))
+	mustSet(t, client.SetAuthToken(staleToken))
 
 	for _, id := range fixtureStrings(scenario["queued"]) {
 		client.OfflineQueue().Enqueue(&QueuedMutation{
@@ -505,8 +505,8 @@ func TestAWriteHeldForItsCredentialReplaysUnderTheRefreshedToken(t *testing.T) {
 	}
 
 	// A refresh: new token, same identity.
-	client.SetAuthToken(freshToken)
-	client.SetIdentity(&identity)
+	mustSet(t, client.SetAuthToken(freshToken))
+	mustSet(t, client.SetIdentity(&identity))
 
 	expect("afterRefresh", client.FlushOfflineQueue(""))
 
@@ -950,7 +950,8 @@ func TestTheAuthTokenIsRedactedWhenPrinted(t *testing.T) {
 	const token = "lunora-secret-7f3a9c" // secret-scanner:allow -- test fixture
 
 	client := NewClient("https://app.example", nil)
-	client.SetAuthToken(token)
+	mustSet(t, client.SetIdentity(stringPtr("user-a")))
+	mustSet(t, client.SetAuthToken(token))
 
 	holder := struct{ Client *Client }{client}
 

@@ -66,7 +66,7 @@ import { v } from "@lunora/values";
 
 import { initLunora } from "./builder/index";
 import { onDisconnect } from "./lifecycle";
-import type { Component, SchemaExtension } from "./plugin";
+import type { Component, ComponentWithExtension, SchemaExtension } from "./plugin";
 import { defineComponent, defineSchemaExtension } from "./plugin";
 import { defineTable } from "./schema";
 import type { MutationCtx as MutationContext, RegisteredInternalMutation, RegisteredLifecycleHook, RegisteredMutation, RegisteredQuery } from "./types";
@@ -260,9 +260,7 @@ interface PresenceFunctions {
 }
 
 /** The component shape `definePresence` returns: the presence extension + typed functions. */
-type PresenceComponent = Component<{ [PRESENCE_BARE_TABLE]: ReturnType<typeof defineTable> }> & {
-    /** Always present (unlike a bare {@link Component}'s), so `.extend(presence.extension)` typechecks. */
-    readonly extension: SchemaExtension<{ [PRESENCE_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof PRESENCE_KEY>;
+type PresenceComponent = ComponentWithExtension<{ [PRESENCE_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof PRESENCE_KEY> & {
     functions: PresenceFunctions;
 };
 

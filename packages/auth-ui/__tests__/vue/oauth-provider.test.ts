@@ -7,7 +7,7 @@
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/vue";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
+import { defineComponent, h, ref } from "vue";
 
 import type { AuthClient } from "../../src/core";
 import { resetFlowWarnings } from "../../src/core";
@@ -113,5 +113,35 @@ describe("vue AuthorizedAppsCard", () => {
         renderCard(AuthorizedAppsCard, oauthClient(), {}, false);
 
         expect(screen.queryByText("Authorized applications")).toBeNull();
+    });
+});
+
+describe("vue locale", () => {
+    it("re-renders the cards in the new language when `locale` changes", async () => {
+        expect.assertions(2);
+
+        const locale = ref<string | undefined>(undefined);
+        const { client } = oauthClient();
+
+        render(
+            defineComponent({
+                render: () =>
+                    h(
+                        AuthUIProvider,
+                        { authClient: client, discover: false, locale: locale.value, nav: fakeNav(), plugins: { oauthProvider: true } },
+                        { default: () => h(ConsentCard as never, { consentId: "c1" }) },
+                    ),
+            }),
+        );
+
+        await waitFor(() => {
+            expect(screen.getByText("Authorize application")).toBeDefined();
+        });
+
+        locale.value = "de";
+
+        await waitFor(() => {
+            expect(screen.getByText("Anwendung autorisieren")).toBeDefined();
+        });
     });
 });

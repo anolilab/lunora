@@ -25,8 +25,9 @@
  * Templates get the same rule, narrowed to the better-auth family. `lunora init`
  * copies a template's package.json into a project outside this workspace, where
  * `catalog:` means nothing, so a template has to name a literal version. The
- * family is exact-pinned in lockstep (`catalogs.auth`), and `@lunora/auth` brings
- * its own copy, so a template asking for another version installs two. Other
+ * family is exact-pinned in lockstep (`catalogs.auth`) and `@lunora/auth` peers on
+ * it, so a template pinning a plugin package at another version than its
+ * `better-auth` installs a mismatched pair. Other
  * template dependencies are left to the template's own build gate: a looser range
  * there costs nothing but a different patch.
  *

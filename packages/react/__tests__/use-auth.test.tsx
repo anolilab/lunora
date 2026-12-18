@@ -8,7 +8,7 @@ import { LunoraProvider } from "../src/lunora-provider";
 import useAuth from "../src/use-auth";
 import { createMockClient } from "./mock-client";
 
-let setTokenHandle: ((token: string | null) => void) | undefined;
+let setTokenHandle: ((token: string | null, subject: string | null) => void) | undefined;
 
 const Display = (): ReactElement => {
     const { setToken, token, user } = useAuth();
@@ -57,18 +57,18 @@ describe("useAuth", () => {
         expect(screen.getByTestId("display").textContent).toBe("null|anon");
 
         act(() => {
-            setTokenHandle!("jwt-123");
+            setTokenHandle!("jwt-123", "jwt-123");
         });
 
         expect(screen.getByTestId("display").textContent).toBe("jwt-123|anon");
-        expect(mock.setAuthToken).toHaveBeenCalledWith("jwt-123");
+        expect(mock.setAuthToken).toHaveBeenCalledWith("jwt-123", "jwt-123");
 
         act(() => {
-            setTokenHandle!(null);
+            setTokenHandle!(null, null);
         });
 
         expect(screen.getByTestId("display").textContent).toBe("null|anon");
-        expect(mock.setAuthToken).toHaveBeenLastCalledWith(null);
+        expect(mock.setAuthToken).toHaveBeenLastCalledWith(null, null);
     });
 
     it("still asks the server who is signed in when no token is held", async () => {
@@ -112,7 +112,7 @@ describe("useAuth", () => {
         expect(screen.getByTestId("display").textContent).toBe("null|anon");
 
         act(() => {
-            setTokenHandle!("jwt-xyz");
+            setTokenHandle!("jwt-xyz", "jwt-xyz");
         });
 
         await waitFor(() => {
@@ -135,7 +135,7 @@ describe("useAuth", () => {
 
         // Sign in, then wait for the user to resolve.
         act(() => {
-            setTokenHandle!("seeded");
+            setTokenHandle!("seeded", "seeded");
         });
 
         await waitFor(() => {
@@ -144,7 +144,7 @@ describe("useAuth", () => {
 
         // Sign out: token cleared ⇒ user resolves back to anon.
         act(() => {
-            setTokenHandle!(null);
+            setTokenHandle!(null, null);
         });
 
         await waitFor(() => {
@@ -157,18 +157,10 @@ describe("useAuth", () => {
     // come from somewhere else or a routine JWT refresh reads as a user switch
     // and discards the user's queued writes and read cache. The client
     // establishes it from the session resolve this hook already triggers.
-    it("keys the client's offline identity on the resolved user id, not the token bytes", async () => {
+    it("keys the client's offline identity on the user id the token is installed with, not the token bytes", async () => {
         expect.hasAssertions();
 
-        const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
-            const authorization = ((init?.headers ?? {}) as Record<string, string>)["authorization"] ?? "";
-
-            const url = input instanceof Request ? input.url : String(input);
-
-            return url.includes("get-session") && authorization !== ""
-                ? Response.json({ user: { id: "u_42" } }, { status: 200 })
-                : Response.json({ result: null }, { status: 200 });
-        });
+        const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ result: null }, { status: 200 }));
         const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example" });
 
         render(
@@ -178,16 +170,14 @@ describe("useAuth", () => {
         );
 
         act(() => {
-            setTokenHandle!("jwt-1");
+            setTokenHandle!("jwt-1", "u_42");
         });
 
-        await waitFor(() => {
-            expect(client.currentIdentity()).toBe("subj:u_42");
-        });
+        expect(client.currentIdentity()).toBe("subj:u_42");
 
-        // The refresh every app does. Same identity ⇒ nothing is discarded.
+        // The refresh every app does. Same user ⇒ same identity, so nothing is discarded.
         act(() => {
-            setTokenHandle!("jwt-2");
+            setTokenHandle!("jwt-2", "u_42");
         });
 
         expect(client.currentIdentity()).toBe("subj:u_42");

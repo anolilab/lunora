@@ -35,7 +35,7 @@ const ConsentCard = ({ consentId }: ConsentCardProps = {}): ReactElement | null 
     }
 
     const application = state.request?.clientName ?? state.request?.clientId;
-    const scopes = scopeLabels(state.request?.scope);
+    const scopes = scopeLabels(state.request?.scope, t);
     const pending = state.status === "submitting";
 
     return (

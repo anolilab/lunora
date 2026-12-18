@@ -6,20 +6,11 @@
  */
 import type { Container } from "@cloudflare/containers";
 
-import { DEFAULT_EXEC_MAX_OUTPUT_BYTES } from "../exec";
+import type { ExecRequestBody } from "../exec";
+import { DEFAULT_EXEC_MAX_OUTPUT_BYTES, parseExecRequest } from "../exec";
 
 /** The runtime's `ctx.container.exec`. */
 type ContainerExec = NonNullable<ConstructorParameters<typeof Container>[0]["container"]>["exec"];
-
-/** The `{ args, command, cwd, env, maxOutputBytes, timeoutMs }` body `execViaFetch` POSTs. */
-interface ExecRequestBody {
-    args?: string[];
-    command: string;
-    cwd?: string;
-    env?: Record<string, string>;
-    maxOutputBytes?: number;
-    timeoutMs?: number;
-}
 
 /**
  * Start the process and read both streams under the output cap. Native exec
@@ -157,16 +148,20 @@ const collect = async (exec: ContainerExec, body: ExecRequestBody, startEnv: Rea
  * the client surfaces as a failure to run.
  */
 const runNativeExec = async (exec: ContainerExec, request: Request, startEnv: Readonly<Record<string, string>>, label: string): Promise<Response> => {
-    let body: ExecRequestBody;
+    let parsed: unknown;
 
     try {
-        body = await request.json();
+        parsed = await request.json();
     } catch {
         return new Response(`container "${label}": exec body must be JSON`, { status: 400 });
     }
 
-    if (typeof body.command !== "string" || body.command.length === 0) {
-        return new Response(`container "${label}": exec requires a non-empty \`command\``, { status: 400 });
+    // Not a cast: `null`, arrays and a missing `command` are valid JSON but not
+    // a request, and every option is checked before a process is started.
+    const body = parseExecRequest(parsed);
+
+    if (typeof body === "string") {
+        return new Response(`container "${label}": exec ${body}`, { status: 400 });
     }
 
     return collect(exec, body, startEnv, label);

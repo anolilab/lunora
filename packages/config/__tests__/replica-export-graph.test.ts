@@ -158,10 +158,10 @@ describe("replica export graph", () => {
 
             const file = write(
                 "src/index.ts",
-                `import a from "./a";\nimport type { B } from "./b";\nexport * from "./c";\nexport type { D } from "./d";\nawait import("./e");\n`,
+                `import a from "./a";\nimport type { B } from "./b";\nexport * from "./c";\nexport type { D } from "./d";\nawait import("./e");\nrequire("./f");\n`,
             );
 
-            expect(runtimeSpecifiersOf(parseModule(file))).toStrictEqual(["./a", "./c", "./e"]);
+            expect(runtimeSpecifiersOf(parseModule(file))).toStrictEqual(["./a", "./c", "./e", "./f"]);
         });
     });
 });

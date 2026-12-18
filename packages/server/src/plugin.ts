@@ -269,6 +269,26 @@ export const defineSchemaExtension = <T extends Record<string, TableDefinition>,
 };
 
 /**
+ * Same as {@link defineSchemaExtension}, for a built-in component whose tables hold only
+ * its own bookkeeping, written from the caller's `ctx.db` and exposed through no
+ * function or shape the component registers. Each table is marked
+ * {@link TableDefinition.isComponentInternal}, so the advisor does not report its
+ * `.public()` opt-out as the app's RLS gap. Not re-exported from the package
+ * entry, but the advisor trusts the flag on the table: an extension that sets it, or
+ * reuses a built-in's table builder, quiets that check too.
+ */
+export const defineInternalSchemaExtension = <T extends Record<string, TableDefinition>, const Key extends string = string>(
+    key: Key,
+    options: { tables: T },
+): SchemaExtension<T, Key> => {
+    for (const table of Object.values(options.tables)) {
+        table.isComponentInternal = true;
+    }
+
+    return defineSchemaExtension(key, options);
+};
+
+/**
  * A plugin packages an optional schema extension and optional middleware.
  * Both are independently usable: an app can install only the schema (e.g.
  * for plugins that ship background workers but no per-request behavior)
@@ -386,6 +406,21 @@ export interface Component<
     readonly functions: F;
 }
 
+/**
+ * A {@link Component} built with a schema extension: `extension` is PRESENT, so
+ * `defineSchema(...).extend(component.extension)` type-checks without a
+ * non-null assertion. What {@link defineComponent} returns when `extension` is
+ * passed, and the shape each built-in component (`defineActionCache`,
+ * `defineLock`, …) declares.
+ */
+export type ComponentWithExtension<
+    TExtension extends Record<string, TableDefinition>,
+    Key extends string = string,
+    TContextIn = unknown,
+    TContextOut = TContextIn,
+    F extends ComponentFunctions = ComponentFunctions,
+> = Component<TExtension, TContextIn, TContextOut, F> & { readonly extension: SchemaExtension<TExtension, Key> };
+
 export interface DefineComponentOptions<
     TExtension extends Record<string, TableDefinition>,
     TContextIn,
@@ -394,6 +429,29 @@ export interface DefineComponentOptions<
 > extends DefinePluginOptions<TExtension, TContextIn, TContextOut> {
     /** Registered functions the component ships. Keys are the function's local name. */
     functions?: F;
+}
+
+/**
+ * Call signatures for {@link defineComponent}, mirroring {@link DefinePluginFunction}:
+ * passing `extension` returns a {@link ComponentWithExtension}, so the documented
+ * `.extend(component.extension)` install type-checks; a component without one
+ * keeps `extension` optional.
+ */
+export interface DefineComponentFunction {
+    <
+        TExtension extends Record<string, TableDefinition>,
+        TContextIn = unknown,
+        TContextOut = TContextIn,
+        F extends ComponentFunctions = ComponentFunctions,
+        const Key extends string = string,
+    >(
+        key: Key,
+        options: DefineComponentOptions<TExtension, TContextIn, TContextOut, F> & { extension: SchemaExtension<TExtension, Key> },
+    ): ComponentWithExtension<TExtension, Key, TContextIn, TContextOut, F>;
+    <TExtension extends Record<string, TableDefinition>, TContextIn = unknown, TContextOut = TContextIn, F extends ComponentFunctions = ComponentFunctions>(
+        key: string,
+        options: DefineComponentOptions<TExtension, TContextIn, TContextOut, F>,
+    ): Component<TExtension, TContextIn, TContextOut, F>;
 }
 
 /**
@@ -418,7 +476,7 @@ export interface DefineComponentOptions<
  * codegen to discover it in the host app's namespace — the discovery resolver
  * chases the re-export back to the bundled registration call.
  */
-export const defineComponent = <
+export const defineComponent = (<
     TExtension extends Record<string, TableDefinition>,
     TContextIn = unknown,
     TContextOut = TContextIn,
@@ -436,7 +494,7 @@ export const defineComponent = <
         ...plugin,
         functions: options.functions ?? ({} as F),
     };
-};
+}) as DefineComponentFunction;
 
 /**
  * Map every key `K` of an extension's table map `X` to its auto-prefixed name

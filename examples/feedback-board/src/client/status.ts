@@ -1,4 +1,4 @@
-import type { Doc as Document_ } from "../../lunora/_generated/dataModel.js";
+import type { Doc as Document_ } from "../../lunora/_generated/dataModel";
 
 export type Status = Document_<"feedback">["status"];
 

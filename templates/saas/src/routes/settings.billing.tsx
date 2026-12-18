@@ -1,5 +1,5 @@
 import { useAction, useQuery } from "@lunora/react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { api } from "../../lunora/_generated/api";
@@ -65,7 +65,16 @@ function BillingPage() {
     if (!me?.organizationId) {
         return (
             <main className="lu-saas-card" style={{ margin: "3rem auto", maxWidth: "44rem" }}>
-                <p>{me ? "Create or switch to an organization to manage its billing." : "Sign in to manage billing."}</p>
+                {me ? (
+                    <p>
+                        <Link to="/auth/$view" params={{ view: "organizations" }}>
+                            Create an organization
+                        </Link>{" "}
+                        to manage its billing.
+                    </p>
+                ) : (
+                    <p>Sign in to manage billing.</p>
+                )}
             </main>
         );
     }

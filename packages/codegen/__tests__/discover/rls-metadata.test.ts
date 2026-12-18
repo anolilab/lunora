@@ -92,6 +92,28 @@ const DEFINED = `${PREAMBLE}
 
     const list = [definePolicy({ on: "update", table: "posts", when: () => true })];
     export const listed = c.query.use(rls(definePolicies(list))).query(async () => []);
+
+    export const guarded = c.query
+        .use(rls(definePolicies([definePolicy({ on: "read", table: "notes", when: () => true }), forbid({ on: "read", table: "secrets", when: () => true })])))
+        .query(async () => []);
+
+    export const literal = c.query
+        .use(rls([{ effect: "forbid", on: "read", table: "secrets", when: () => true }, { effect: "allow", on: "read", table: "notes", when: () => true }]))
+        .query(async () => []);
+
+    const effect = "forbid" as const;
+    const refusal = "forbid";
+    declare const pickEffect: () => "allow" | "forbid";
+    export const indirect = c.query
+        .use(
+            rls([
+                { effect, on: "read", table: "shorthand", when: () => true },
+                { effect: refusal, on: "read", table: "named", when: () => true },
+                { effect: \`forbid\`, on: "read", table: "templated", when: () => true },
+                { effect: pickEffect(), on: "read", table: "unknown", when: () => true },
+            ]),
+        )
+        .query(async () => []);
 `;
 
 let workdir: string;
@@ -139,6 +161,35 @@ describe("discoverRlsMetadata", () => {
         expect(policies).toContainEqual({ file: "documents", on: "read", procedure: "list", table: "documents" });
         expect(policies).toContainEqual({ file: "documents", on: "update", procedure: "list", table: "documents" });
         expect(policies).toContainEqual({ file: "posts", on: "delete", procedure: "moderate", table: "posts" });
+    });
+
+    it("reads a forbid(...) policy and marks it as one, apart from the grants", () => {
+        expect.assertions(2);
+
+        const { policies } = discoverRlsMetadata(project, join(workdir, "lunora"));
+
+        expect(policies).toContainEqual({ effect: "forbid", file: "defined", on: "read", procedure: "guarded", table: "secrets" });
+        expect(policies).toContainEqual({ file: "defined", on: "read", procedure: "guarded", table: "notes" });
+    });
+
+    it('marks an object literal that declares effect: "forbid" as a forbid, and leaves any other literal a grant', () => {
+        expect.assertions(2);
+
+        const { policies } = discoverRlsMetadata(project, join(workdir, "lunora"));
+
+        expect(policies).toContainEqual({ effect: "forbid", file: "defined", on: "read", procedure: "literal", table: "secrets" });
+        expect(policies).toContainEqual({ file: "defined", on: "read", procedure: "literal", table: "notes" });
+    });
+
+    it("reads an effect held in a const, shorthand or template literal, and skips one it cannot read", () => {
+        expect.assertions(4);
+
+        const { policies } = discoverRlsMetadata(project, join(workdir, "lunora"));
+
+        expect(policies).toContainEqual({ effect: "forbid", file: "defined", on: "read", procedure: "indirect", table: "shorthand" });
+        expect(policies).toContainEqual({ effect: "forbid", file: "defined", on: "read", procedure: "indirect", table: "named" });
+        expect(policies).toContainEqual({ effect: "forbid", file: "defined", on: "read", procedure: "indirect", table: "templated" });
+        expect(policies.some((policy) => policy.table === "unknown")).toBe(false);
     });
 
     it("captures role names, descriptions, and permission names, deduping by name", () => {

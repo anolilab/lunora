@@ -39,6 +39,9 @@ retries and socket library:
 
 ```go
 client := lunora.NewClient("https://my-app.example.com", myPoster)
+// A token names the identity it belongs to, so set the identity first (see
+// Offline writes below). SetAuthToken refuses a token while no identity is set.
+client.SetIdentity(&userID)
 client.SetAuthToken("…")
 // The WebSocket session credential (connect.token) is separate from the RPC bearer above.
 client.SetSessionToken("…")
@@ -107,11 +110,26 @@ A `TOKEN_EXPIRED` error frame notifies too and is not delivered to its subscript
 `UNAUTHENTICATED` error frame is delivered to its subscription's error callback like any
 other error.
 
-Whisper topics: `WhisperSubscribe(topic, listener)` joins a topic (`whisper_subscribe` when
-a socket is attached, and again after every reconnect) and returns an unsubscribe.
+Whisper topics: `WhisperSubscribe(topic, listener, onError)` joins a topic (`whisper_subscribe`
+when a socket is attached, and again after every reconnect) and returns an unsubscribe.
 `Whisper(topic, data)` relays a value to that topic and reports whether it was sent; it is
-never queued. `ConnectRoom(name, listener)` joins `room:<name>` and returns a `*Room` with
-`Send` and `Close`. A room join is never acknowledged, so there is nothing to wait for.
+never queued. `ConnectRoom(name, listener, onError)` joins `room:<name>` and returns a
+`*Room` with `Send` and `Close`. A room join is never acknowledged, so there is nothing to
+wait for. A denied join is silent, but `onError` (nil for none) receives the refusals the
+shard does report, as a `SubscriptionError`: `NOT_IMPLEMENTED` for a topic its delivery mode
+cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper
+authorizations (one per distinct topic joined and per distinct non-room topic sent to, since a
+room send is authorized on each message and takes none; a reconnect resets them), which every
+joined topic receives. Joins past the 64-topic membership limit are dropped without an error. A
+listener that joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it is handed that
+refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it arrives. A
+topic's `onError` goes when its listener does: an unsubscribe waits for a refusal another goroutine
+is already handing it, so none reaches it once the unsubscribe has returned, and an `onError` may
+unsubscribe its own listener. An unsubscribe made inside one of the client's refusal callbacks does
+not wait, so two callbacks may close each other's rooms; the other callback may still be running
+when it returns. A refusal reaches no listener once another socket has replaced the one that sent
+it. An `onError` must not wait for another goroutine that closes one of the same client's rooms:
+that close waits for the `onError` to return.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type). Each new socket attaches (which sends `connect`
@@ -300,7 +318,7 @@ pending writes, so it may land before an older queued write to the same document
 
 A replay failure is classified by ONE rule on the single-call and batch paths:
 a coded envelope by its code alone (`SHARD_UNAVAILABLE`, `SHARD_ERROR`, `DELIVERY_FENCED`,
-`RATE_LIMITED`, `TOO_MANY_REQUESTS` re-queue, and so do the refused-credential
+`TOO_MANY_REQUESTS` re-queue, and so do the refused-credential
 codes `UNAUTHORIZED`, `TOKEN_EXPIRED`, `UNAUTHENTICATED` — the write is held
 until the app sets a fresh token and calls `FlushOfflineQueue` again, since Go
 never flushes on its own; every other code — a coded 5xx included — is
@@ -317,29 +335,31 @@ never re-queues a write that already committed.
 
 `client.SetIdentity` records an opaque, **non-secret** stamp — a user id, not a bearer
 token. It is persisted with every queued write and re-checked before that write
-replays, so a restart cannot push one user's queued writes as another. Left
-nil, a write is stamped `{"tokenDigest": …}` with a digest of the auth token
-instead (`lunora.TokenDigest`, the reference client's, never the token itself),
-and signed out only when there is no token either — so a write queued under one
-token is never sent with another. Under a different token it is rejected
-`OFFLINE_IDENTITY_CHANGED`; with no token at all it is held, unsettled and still
-persisted, until one is set. A flush sends each write with the token its
-identity was checked against, so a token set mid-flush applies from the next
-flush, never to the rest of the current one. Setting an identity is what lets a
-token refresh keep the queue. A record persisted by an earlier build with a
-signed-out (`null`) stamp is rejected the same way once a token is held, since
-it then says nothing about whose write it was. The identity may be any string:
-a token stamp is its own variant (`Identity.TokenDigest`), so no identity,
-however it is spelled, can match a token's writes, nor a token stamp an
-identity's. `lunora.ReplayIdentityVerdict` is the gate: `ReplayMatch` sends,
-`ReplayUnknown` holds, `ReplayMismatch` rejects.
+replays, so a restart cannot push one user's queued writes as another.
 
-Changing the identity FROM a set value to a different one (or to nil) evicts the
-previous session: every subscription drops its resume cursor and epoch (query
-callbacks see the value re-folded over no server base), and every shape view is
-emptied, its callback receiving `[]`. A first sign-in and a same-value set evict
-nothing. With no identity set, `SetAuthToken` with a different token (or `""`)
-evicts the same way, since the token's digest is then the identity. Neither
+A bearer token names the identity it belongs to, so the identity comes first.
+`SetAuthToken` returns an error, and leaves the token unset, while no identity is
+set. `SetIdentity(nil)` returns an error, and leaves the identity unset, while a
+token is set: clear the token with `SetAuthToken("")` first. A write queued under
+one identity is never sent as another. Under a different identity it is rejected
+`OFFLINE_IDENTITY_CHANGED`; with nobody signed in it is held, unsettled and still
+persisted, until someone is. A flush sends each write with the token its identity
+was checked against, so a token set mid-flush applies from the next flush, never
+to the rest of the current one. A token refresh under the same identity keeps the
+queue.
+
+A stamp this build does not know, such as an earlier build's `{"tokenDigest": …}`,
+names no identity: it is rejected while someone is signed in, held while nobody
+is, and written back as it was. A record persisted with a signed-out (`null`)
+stamp is rejected the same way once someone is signed in, since it says nothing
+about whose write it was. `lunora.ReplayIdentityVerdict` is the gate:
+`ReplayMatch` sends, `ReplayUnknown` holds, `ReplayMismatch` rejects.
+
+Changing the identity FROM a set value to a different one (or to nil, once the
+token is cleared) evicts the previous session: every subscription drops its resume
+cursor and epoch (query callbacks see the value re-folded over no server base),
+and every shape view is emptied, its callback receiving `[]`. A first sign-in, a
+same-value set and a token refresh under one identity evict nothing. Neither
 setter flushes: after either, call `FlushOfflineQueue` as on a reconnect.
 
 `OfflineQueue` is deliberately not internally locked: the client that owns it

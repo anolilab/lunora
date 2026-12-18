@@ -14,7 +14,8 @@
  * 24-hour TTL — stale answers for everyone, and a failed run re-served as the
  * same error with no way to retry.
  */
-import { LunoraError, toErrorBody } from "@lunora/errors";
+import type { ErrorBody } from "@lunora/errors";
+import { LunoraError, resolveDocumentationUrl, toErrorBody } from "@lunora/errors";
 import { encodeWire } from "@lunora/wire";
 
 import type { SqlExec } from "./ctx-db";
@@ -62,7 +63,7 @@ interface DurableStreamSink {
     /** The run finished successfully. */
     readonly complete: () => void;
     /** The run failed — the message is already redacted. */
-    readonly fail: (failure: { code: string; message: string }) => void;
+    readonly fail: (failure: { code: string; docsUrl?: string; message: string }) => void;
 }
 
 /** What an attach should do about the run row it found — see {@link decideDurableAttach}. */
@@ -147,6 +148,21 @@ interface DurableStreamAttach {
     readonly ttlMs?: number;
 }
 
+const failureOf = (body: ErrorBody): { code: string; docsUrl?: string; message: string } => {
+    return { code: body.code, ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }), message: body.message };
+};
+
+/**
+ * The terminal error a failed run recorded, replayed with the same fields the live failure sent. A
+ * row written before `docs_url` existed has no link stored, so it gets the code's default one.
+ */
+const storedFailure = (run: DurableStreamRun): { code: string; docsUrl?: string; message: string } => {
+    const code = run.errorCode ?? "INTERNAL_SERVER_ERROR";
+    const documentationUrl = resolveDocumentationUrl({ code, docsUrl: run.docsUrl });
+
+    return { code, ...(documentationUrl === undefined ? {} : { docsUrl: documentationUrl }), message: run.error ?? "stream failed" };
+};
+
 /**
  * Settle an `"interrupted"` attach. On a generation mismatch the persisted
  * chunks belong to a DIFFERENT run than the prefix the caller holds, so they
@@ -158,6 +174,7 @@ const failInterrupted = (mismatched: boolean, sink: DurableStreamSink, replay: (
     if (mismatched || replay()) {
         sink.fail({
             code: "STREAM_INTERRUPTED",
+            docsUrl: resolveDocumentationUrl({ code: "STREAM_INTERRUPTED" }),
             message: mismatched
                 ? "the run this durable stream resumed from no longer exists; start a new run"
                 : "the producer for this durable stream did not survive; start a new run",
@@ -207,7 +224,7 @@ class DurableStreamRunner {
                 console.error("[@lunora/shard-engine] durable stream attach failed:", error);
             }
 
-            request.sink.fail({ code: body.code, message: body.message });
+            request.sink.fail(failureOf(body));
         } finally {
             // Sweep on EVERY attach, not only on the branch that claims a new
             // run: joining a live run, replaying a terminal transcript and
@@ -260,7 +277,7 @@ class DurableStreamRunner {
         if (decision === "replay-terminal") {
             if (replay()) {
                 if (run?.status === "error") {
-                    sink.fail({ code: run.errorCode ?? "INTERNAL_SERVER_ERROR", message: run.error ?? "stream failed" });
+                    sink.fail(storedFailure(run));
                 } else {
                     sink.complete();
                 }
@@ -375,10 +392,13 @@ class DurableStreamRunner {
                 console.error("[@lunora/shard-engine] unhandled durable stream error:", error);
             }
 
-            finishStreamRun(sql, runKey, "error", seq, { code: body.code, message: body.message });
+            // Persisted with the link so a replay of the terminal error carries what the live failure did.
+            const failure = failureOf(body);
+
+            finishStreamRun(sql, runKey, "error", seq, failure);
 
             for (const sink of state.sinks) {
-                sink.fail({ code: body.code, message: body.message });
+                sink.fail(failure);
             }
         } finally {
             this.runs.delete(runKey);

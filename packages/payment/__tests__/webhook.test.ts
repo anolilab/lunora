@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { constantTimeEqual as sharedConstantTimeEqual } from "../../../shared/constant-time-equal";
-import { constantTimeEqual, hmacSha256Hex, verifyStandardWebhook } from "../src/webhook";
+import { constantTimeEqual, hmacSha256Hex, signStandardWebhook, verifyStandardWebhook } from "../src/webhook";
 
 describe("webhook verification", () => {
     const payload = JSON.stringify({ id: "evt_1", type: "payment_intent.succeeded" });
@@ -128,5 +128,35 @@ describe("webhook verification", () => {
             await expect(verify(`whsec_${oldKey.toString("base64")}`, signed(oldKey))).resolves.toBeUndefined();
             expect(importKey).toHaveBeenCalledTimes(2);
         });
+    });
+});
+
+describe("signStandardWebhook", () => {
+    const NOW = 1_800_000_000_000;
+    const input = { payload: '{"a":1}', webhookId: "evt_1", webhookTimestamp: String(NOW / 1000) };
+
+    it.each([
+        ["utf8", "plain-secret"],
+        ["base64", "whsec_c2VjcmV0LWJ5dGVz"],
+    ] as const)("signs what verifyStandardWebhook accepts, for a %s key", async (keyEncoding, secret) => {
+        expect.assertions(1);
+
+        const webhookSignature = await signStandardWebhook({ ...input, keyEncoding, secret });
+
+        await expect(verifyStandardWebhook({ ...input, keyEncoding, now: NOW, secret, webhookSignature })).resolves.toBeUndefined();
+    });
+
+    it("matches an independent HMAC over id.timestamp.payload", async () => {
+        expect.assertions(1);
+
+        const expected = createHmac("sha256", Buffer.from("plain-secret", "utf8")).update(`evt_1.${input.webhookTimestamp}.${input.payload}`).digest("base64");
+
+        await expect(signStandardWebhook({ ...input, keyEncoding: "utf8", secret: "plain-secret" })).resolves.toBe(`v1,${expected}`);
+    });
+
+    it("refuses an empty secret", async () => {
+        expect.assertions(1);
+
+        await expect(signStandardWebhook({ ...input, secret: "" })).rejects.toMatchObject({ code: "CONFIG_INVALID" });
     });
 });

@@ -42,10 +42,24 @@ interface LunoraRspackOptions {
 ```ts
 class LunoraRspackPlugin {
     #private;
-    constructor(options: ResolvedLunoraRspackOptions);
+    constructor(options: ResolvedLunoraRspackOptions, wranglerArgs?: ReadonlyArray<string>);
     prepareDevSession(): Promise<void>;
     generateForDev(): Promise<string>;
     apply(compiler: CompilerLike): void;
+}
+```
+
+### `ResolvedLunoraRspackOptions` (interface)
+
+```ts
+interface ResolvedLunoraRspackOptions {
+    apiSpec: NonNullable<CodegenOptions["apiSpec"]>;
+    explicitTarget: string | undefined;
+    lazyFunctions: boolean;
+    projectRoot: string;
+    schemaDir: string;
+    target: string;
+    validateWrangler: boolean;
 }
 ```
 
@@ -223,18 +237,4 @@ interface DependencySet {
 type ProxyArrayEntry = Record<string, unknown> & {
     pathFilter?: unknown;
 };
-```
-
-### `ResolvedLunoraRspackOptions` (interface)
-
-```ts
-interface ResolvedLunoraRspackOptions {
-    apiSpec: NonNullable<CodegenOptions["apiSpec"]>;
-    explicitTarget: string | undefined;
-    lazyFunctions: boolean;
-    projectRoot: string;
-    schemaDir: string;
-    target: string;
-    validateWrangler: boolean;
-}
 ```

@@ -156,6 +156,28 @@ const AuthLoading: Component;
 const Authenticated: Component;
 ```
 
+### `FlagReadOptions` (interface)
+
+```ts
+interface FlagReadOptions<T extends FlagValue> {
+    schema?: FlagSchema<T> | undefined;
+}
+```
+
+### `FlagSchema` (interface)
+
+```ts
+interface FlagSchema<Output = unknown> {
+    readonly "~standard": {
+        readonly types?: {
+            readonly input: unknown;
+            readonly output: Output;
+        } | undefined;
+        readonly validate: (value: unknown) => FlagSchemaResult<Output> | PromiseLike<FlagSchemaResult<Output>>;
+    };
+}
+```
+
 ### `FlagValue` (type)
 
 ```ts
@@ -449,7 +471,7 @@ interface UseAgentToolEventsResult {
 
 ```ts
 interface UseAuthResult {
-    setToken: (token: string | null) => void;
+    setToken: (token: string | null, subject: string | null) => void;
     status: DeepReadonly<Ref<AuthStatus>>;
     token: DeepReadonly<Ref<string | null>>;
     user: DeepReadonly<Ref<User | null>>;
@@ -747,7 +769,7 @@ const useConnectionStatus: () => Readonly<Ref<ConnectionStatus>>;
 ### `useFlag` (const)
 
 ```ts
-const useFlag: <T extends FlagValue>(key: MaybeRefOrGetter<string>, defaultValue: T) => Readonly<Ref<T>>;
+const useFlag: <T extends FlagValue>(key: MaybeRefOrGetter<string>, defaultValue: T, options?: FlagReadOptions<T>) => Readonly<Ref<T>>;
 ```
 
 ### `useFlags` (const)
@@ -854,7 +876,7 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
-### `ServerClientOptions` (interface)
+### `ServerClientOptions` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -1113,6 +1135,19 @@ type CreateSocket = (url: string) => VoiceSocket;
 type CreateSpeaker = (config: {
     audioFormat: VoiceAudioFormat;
 }) => VoiceSpeaker;
+```
+
+### `FlagSchemaResult` (type)
+
+```ts
+type FlagSchemaResult<Output> = {
+    readonly issues: ReadonlyArray<{
+        readonly message: string;
+    }>;
+} | {
+    readonly issues?: undefined;
+    readonly value: Output;
+};
 ```
 
 ### `MicrophoneConfig` (interface)

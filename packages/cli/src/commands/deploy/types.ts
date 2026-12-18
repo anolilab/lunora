@@ -43,6 +43,14 @@ interface DeployCommandOptions {
     clientBuildRan?: boolean;
 
     /**
+     * Set when this run's client build wrote the generated config wrangler deploys: the redirect is cleared before the build, so a
+     * redirect present afterwards is its. Unlike `clientBuildEnvironment`, which is `undefined` for both the default environment and no
+     * build. A generated config that records no environment is then taken to be this run's; one that records an environment is judged
+     * by that record alone.
+     */
+    clientBuilt?: boolean;
+
+    /**
      * The command the operator actually ran. `build` delegates here with
      * `dryRun: true`; without this the gate names the wrong command in its
      * blocked message and offers flags the real caller does not accept.
@@ -96,6 +104,12 @@ interface DeployCommandOptions {
      * into a red build for an unrelated reason.
      */
     healthCheck?: boolean;
+
+    /**
+     * `--health-check-timeout`: the ceiling on the whole health check, in seconds. Defaults to 10, or 120 when the deploy's
+     * origin is a custom domain, since a new one has no DNS record or certificate yet.
+     */
+    healthCheckTimeout?: number;
     /** Injectable fetch for `--health-check`; defaults to the global `fetch`. */
     healthFetch?: HealthFetch;
     /** Injectable inter-attempt delay for `--health-check`; injected in tests to skip the real wait. */
@@ -252,7 +266,11 @@ interface DeployedIdentity {
     dryRun: boolean;
     /** The Cloudflare environment this run targeted, when `--env` named one. */
     env?: string;
-    /** The URL wrangler reported publishing to; absent on a dry run, or when the output carried no URL. */
+
+    /**
+     * Where the Worker answers: the custom domain or whole-host route the deployed scope configures, else the workers.dev URL wrangler
+     * printed. Absent on a dry run, or when there is neither.
+     */
     url?: string;
     /** The Worker name from the project's wrangler config. */
     workerName?: string;
@@ -287,7 +305,7 @@ interface DeployCommandResult {
     /** What was deployed and where — set once the wrangler invocation completed. */
     deployment?: DeployedIdentity;
     descriptor: SpawnDescriptor | undefined;
-    /** Set when the run aborted before reaching the wrangler invocation. */
+    /** Set when the run aborted before reaching the wrangler invocation, or when `emitBindings` was asked for and the manifest could not be written. */
     error?: string;
 
     /**

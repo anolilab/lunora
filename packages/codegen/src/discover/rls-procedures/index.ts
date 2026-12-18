@@ -6,7 +6,7 @@ import { declarationLineOf, findObjectProperty, listLunoraSourceFiles, lunoraRel
 import { exportedNameOf, exportedVariableDeclarationsOf } from "../attribution";
 import { tablesAccessedIn } from "../database-calls";
 import { classifyProcedureCall } from "../functions/classify-procedure-call";
-import { rlsCallsInChain } from "./internal/chain";
+import { rlsCallsInChain, startsAtImportedBuilder } from "./internal/chain";
 import policyObjectLiterals from "./internal/policies";
 
 /**
@@ -20,8 +20,8 @@ import policyObjectLiterals from "./internal/policies";
 const extractPolicyTables = (rlsCall: CallExpression): string[] => {
     const tables: string[] = [];
 
-    for (const element of policyObjectLiterals(rlsCall)) {
-        const tableProperty = findObjectProperty(element, "table");
+    for (const { object } of policyObjectLiterals(rlsCall)) {
+        const tableProperty = findObjectProperty(object, "table");
 
         if (!tableProperty || !Node.isPropertyAssignment(tableProperty)) {
             continue;
@@ -54,10 +54,29 @@ const rlsFromBuilderChain = (receiver: TsNode): { rlsTables: string[]; usesRls: 
 /**
  * Read-access call sites: `ctx.db.query("table")` / `db.query("table")`,
  * `ctx.db.findMany("table", ...)` / `db.findMany("table", ...)`, and the same
- * for `findFirst` / `findFirstOrThrow` / `get` / `explain` (an RLS-gated read that returns a plan, not rows). These are the public
- * `DatabaseWriter` read entry points that RLS wraps.
+ * for `findFirst` / `findFirstOrThrow` / `findUnique` / `exists` / `get` / `explain` (an RLS-gated read that returns a
+ * plan, not rows), and the analytical reads (`count` / `aggregate` / `groupBy` / `rank` / `rankBefore` / `rankPage`),
+ * which RLS scopes the same way. These are the public `DatabaseWriter` and facade read entry points that RLS wraps.
+ * `upsert` / `upsertMany` read before they write, so they are in both sets.
  */
-const READ_METHODS = new Set(["explain", "findFirst", "findFirstOrThrow", "findMany", "get", "query"]);
+const READ_METHODS = new Set([
+    "aggregate",
+    "count",
+    "exists",
+    "explain",
+    "findFirst",
+    "findFirstOrThrow",
+    "findMany",
+    "findUnique",
+    "get",
+    "groupBy",
+    "query",
+    "rank",
+    "rankBefore",
+    "rankPage",
+    "upsert",
+    "upsertMany",
+]);
 
 /**
  * Write-access call sites: `ctx.db.insert("table", ...)` / `db.insert(...)`,
@@ -68,7 +87,24 @@ const READ_METHODS = new Set(["explain", "findFirst", "findFirstOrThrow", "findM
  * policy-gated table ONLY via a batch method would slip past the
  * `rls-uncovered-table` advisor.
  */
-const WRITE_METHODS = new Set(["delete", "deleteMany", "insert", "insertMany", "patch", "patchIf", "patchMany", "replace"]);
+const WRITE_METHODS = new Set([
+    "delete",
+    "deleteAll",
+    "deleteMany",
+    "deleteWhere",
+    "hardDelete",
+    "insert",
+    "insertMany",
+    "insertManyUnsafe",
+    "patch",
+    "patchIf",
+    "patchMany",
+    "patchWhere",
+    "replace",
+    "restore",
+    "upsert",
+    "upsertMany",
+]);
 
 // ---------------------------------------------------------------------------
 // Top-level discovery
@@ -118,6 +154,7 @@ const procedureIrFromDeclaration = (declaration: TsNode, relativePath: string): 
         tablesRead,
         tablesWritten,
         usesRls: chain.usesRls,
+        ...(!chain.usesRls && classified.receiver !== undefined && startsAtImportedBuilder(classified.receiver) ? { rlsUnresolved: true } : {}),
         visibility: classified.visibility,
     };
 };

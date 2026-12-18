@@ -201,7 +201,7 @@ name, timing, success/failure).
   `status.code === 2`) and flat spans (OTLP has no ambient parent to nest under).
 
 ```ts
-import { defineAgent } from "@lunora/agent";
+import { defineAgent } from "@lunora/agent/core";
 import { combineTelemetry, consoleTelemetry, otlpTelemetry, sentryTelemetry } from "@lunora/agent/telemetry";
 import * as Sentry from "@sentry/cloudflare";
 
@@ -339,7 +339,7 @@ Setup: the value is sealed under the Worker secret `LUNORA_SECRET_VALUE_KEY`
 (base64 of 32 bytes, from `openssl rand -base64 32`). Without it the pause cannot
 store the value: `put` refuses with `SecretValueKeyError`. `lunora deploy` treats
 the missing key as a required secret, aborting when it runs non-interactively,
-and `lunora env doctor` reports it as an error: `missing` before `.dev.vars` has the key, `unset` while it still holds the placeholder. `lunora dev` seeds
+and `lunora doctor` warns about it: `dev-vars-missing-key` before `.dev.vars` has the key, `dev-vars-placeholder` while it still holds the placeholder. `lunora dev` seeds
 `.dev.vars.example` with the key, so the check starts after the first dev run. Rotation,
 and what point-in-time recovery does to a discarded value, are in the
 platform's Secret values section.
@@ -499,8 +499,8 @@ await chat.declineSecret(toolCallId);
 ```
 
 The same hooks exist as Vue composables (`useAgent`/`useAgentChat`), Solid
-primitives (`createAgent`/`createAgentChat`), and Svelte store factories
-(`agent`/`agentChat`).
+primitives (`createAgent`/`createAgentChat`), Svelte store factories
+(`agent`/`agentChat`), and Angular's `agent`/`agentChat`.
 
 **Token streaming.** The turn seam has a streaming counterpart (`streamText`
 via `createStreamGenerate`) and the hooks expose a `stream` option feeding
@@ -575,9 +575,8 @@ const { state, error } = useAgentState<PlanState>({ api, threadKey });
 // state?.step, state?.plan — live, undefined until first seeded/pushed
 ```
 
-`useAgentState` ships in `@lunora/react` today; the Vue/Solid/Svelte
-equivalents are a follow-up (the server surface and the subscription are already
-in place). State sync is **opt-in**: an agent without `initialState` and tools
+`useAgentState` ships in `@lunora/react` and `@lunora/vue`; Solid has
+`createAgentState`, and Svelte and Angular have `agentState`. State sync is **opt-in**: an agent without `initialState` and tools
 that never touch `getState`/`setState` behaves exactly as before, and the
 `state` column stays absent on its threads.
 
@@ -609,7 +608,7 @@ import { agentAsTool, functionTool, mcpTools } from "@lunora/agent";
 tools: {
     lookupOrder: functionTool("orders:byId", { description: "Look up an order by id.", inputSchema }),
     research: agentAsTool({ description: "Delegate deep research.", name: "researcher" }),
-    ...mcpTools({ client: docsClient, prefix: "docs_" }),
+    ...(await mcpTools({ client: docsClient, prefix: "docs_" })),
 }
 ```
 
@@ -831,14 +830,14 @@ This is a **safe interpreted data-flow** between the whitelisted tools you hand
 runs natively in workerd. Each composed tool still dispatches through the same
 durable context a normal call gets, keeping its RLS, and each step's resolved
 input goes through the same check a top-level call gets — no more and no less.
-That check is only as strong as the tool's own `inputSchema`: a schema carrying
-a validator (a Standard Schema such as zod/valibot, or
-`jsonSchema(schema, { validate })`) rejects a wrong-typed argument before the
-tool runs, while a **bare `jsonSchema(schema)` validates nothing** — the AI SDK
-treats a validator-less schema as pass-through, on this path and on the
-top-level one alike. Without a validator the argument reaches the tool and its
-own rejection (a dispatched function's `400`, say) is recorded as a tool error
-the model reads and corrects on its next turn, rather than failing the run.
+A schema carrying a validator (a Standard Schema such as zod/valibot, or
+`jsonSchema(schema, { validate })`) is checked by the AI SDK. A bare
+`jsonSchema(schema)` has no validator, so the SDK would pass its argument
+through; the loop therefore checks it against the JSON Schema itself, on this
+path and on the top-level one alike. A wrong-typed argument is recorded as a
+tool error the model reads and corrects on its next turn, and the tool does not
+run. What a JSON Schema cannot express (a dispatched function's own `400`, say)
+is recorded the same way.
 
 A composed tool's own `needsApproval` gate is **not** carried, because a script
 runs its steps in one shot and cannot hibernate mid-way for a human decision.

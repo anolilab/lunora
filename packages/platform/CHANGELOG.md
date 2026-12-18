@@ -1,3 +1,23 @@
+## @lunora/platform [1.0.0-alpha.90](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.89...@lunora/platform@1.0.0-alpha.90) (2026-12-18)
+
+- feat(bindings): read many KV keys in one operation with ctx.kv.getMany (#1942)
+
+## @lunora/platform [1.0.0-alpha.89](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.88...@lunora/platform@1.0.0-alpha.89) (2026-12-17)
+
+- fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)
+
+## @lunora/platform [1.0.0-alpha.88](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.87...@lunora/platform@1.0.0-alpha.88) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
+## @lunora/platform [1.0.0-alpha.87](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.86...@lunora/platform@1.0.0-alpha.87) (2026-12-09)
+
+- feat(server)!: add defineLock for non-blocking action locks (#1868)
+
+## @lunora/platform [1.0.0-alpha.86](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.85...@lunora/platform@1.0.0-alpha.86) (2026-12-09)
+
+- feat(docs): markdown docs pages, a public roadmap, and 404s for unknown pages (#1870)
+
 ## @lunora/platform [1.0.0-alpha.85](https://github.com/anolilab/lunora/compare/@lunora/platform@1.0.0-alpha.84...@lunora/platform@1.0.0-alpha.85) (2026-11-30)
 
 - fix(platform-node): let queries wait for an open mutation instead of failing with 503 (#1784)

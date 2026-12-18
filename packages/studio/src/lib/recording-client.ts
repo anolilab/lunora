@@ -1,6 +1,6 @@
 import type { LunoraAdminClient } from "@lunora/client/admin";
 
-import { operationLog } from "./operation-log";
+import { operationLogOf } from "./operation-log";
 
 /**
  * Wrap a {@link LunoraAdminClient} so every admin RPC the Studio issues lands on the
@@ -137,6 +137,7 @@ const withOperationRecording = (client: LunoraAdminClient): LunoraAdminClient =>
                  * recorded assistant turn lands on the root shard.
                  */
                 const shardKey = shardKeyOf(parameters[2]) || (property === "streamRpc" ? shardKeyOf(args) : "");
+                const operationLog = operationLogOf(receiver as object);
                 const seq = operationLog.start(path, args, shardKey);
 
                 try {

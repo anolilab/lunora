@@ -1,6 +1,8 @@
 import { LunoraError } from "@lunora/errors";
 import type { Notification, Provider, Receipt, SuccessReceipt } from "@visulima/notification";
 
+import { isDevelopmentEnvironment } from "../../../shared/dev-environment";
+import { failureReasonOf } from "./destination";
 import type { FcmTransport } from "./fcm-transport";
 import { assertFcmTarget, createFcmTransport } from "./fcm-transport";
 import { assertPushPayloadFits } from "./payload-size";
@@ -12,6 +14,7 @@ import type {
     BroadcastOutcome,
     BroadcastPageResult,
     BroadcastResult,
+    DeliveryReceipt,
     LunoraNotify,
     LunoraPush,
     NotifyDefinition,
@@ -91,10 +94,10 @@ const checkPushPayload = (payload: PushContent, { fcm }: { fcm: boolean }): void
 const resolveProviders = (definition: NotifyDefinition, env: NotifyEnv): ResolvedProviders => {
     return {
         allowedPushOrigins: definition.allowedPushOrigins,
-        chat: resolveMaybeFactory(definition.chat, env) as Provider | undefined,
+        chat: resolveMaybeFactory(definition.chat, env),
         fcm: resolveMaybeFactory(definition.fcm, env),
         inApp: resolveMaybeFactory(definition.inApp, env) as Provider | undefined,
-        webhook: resolveMaybeFactory(definition.webhook, env) as Provider | undefined,
+        webhook: resolveMaybeFactory(definition.webhook, env),
         webPush: resolveMaybeFactory(definition.webPush, env),
     };
 };
@@ -146,6 +149,22 @@ const runtimeFor = (definition: NotifyDefinition, env: NotifyEnv): NotifyRuntime
     }
 
     return runtime;
+};
+
+/**
+ * A store whose every method rejects with the missing-`store` error. Stands in outside development, where the
+ * in-memory fallback would lose registrations; the error surfaces on the first call that needs a store.
+ */
+const refusingStore = (): SubscriptionStore => {
+    const refuse = (): Promise<never> =>
+        Promise.reject(
+            new LunoraError(
+                "INTERNAL",
+                "@lunora/notify: no `store` configured. Outside development the in-memory subscription store would lose every registration when the isolate recycles. Pass `store: (env) => d1SubscriptionStore(env.DB)` to defineNotify(...). Development is a WORKER_ENV (or CF_ENV, ENVIRONMENT, NODE_ENV) of `development`, `local` or `test`.",
+            ),
+        );
+
+    return { delete: refuse, deleteOwned: refuse, get: refuse, list: refuse, markStatus: refuse, put: refuse };
 };
 
 /** Options for {@link createNotify}. */
@@ -253,19 +272,27 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
     let { store } = runtime;
 
     if (store === undefined) {
-        // Reuse ONE in-memory store per isolate so registrations survive across
-        // requests; warn at most once (guarded on the per-isolate runtime).
-        runtime.fallbackStore ??= memorySubscriptionStore();
+        // The in-memory store is per isolate: another isolate, or this one after it recycles, has none of the
+        // registrations, so production sends would silently reach nobody. Refused on first store use rather than
+        // here: codegen builds the facades on every handler ctx, so throwing now would fail handlers that never
+        // push, and topic and condition sends need no store.
+        if (isDevelopmentEnvironment(env)) {
+            // Reuse ONE in-memory store per isolate so registrations survive across
+            // requests; warn at most once (guarded on the per-isolate runtime).
+            runtime.fallbackStore ??= memorySubscriptionStore();
 
-        if (!options.silent && !runtime.warnedNoStore) {
-            runtime.warnedNoStore = true;
-            // eslint-disable-next-line no-console -- one-time durability warning, mirrors other dev-store fallbacks
-            console.warn(
-                "@lunora/notify: no `store` configured — using a non-durable in-memory subscription store. Configure `store: (env) => d1SubscriptionStore(env.DB)` for production.",
-            );
+            if (!options.silent && !runtime.warnedNoStore) {
+                runtime.warnedNoStore = true;
+                // eslint-disable-next-line no-console -- one-time durability warning, mirrors other dev-store fallbacks
+                console.warn(
+                    "@lunora/notify: no `store` configured — using a non-durable in-memory subscription store. Configure `store: (env) => d1SubscriptionStore(env.DB)` for production.",
+                );
+            }
+
+            store = runtime.fallbackStore;
+        } else {
+            store = refusingStore();
         }
-
-        store = runtime.fallbackStore;
     }
 
     const subscriptionStore = store;
@@ -742,14 +769,32 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
         },
     };
 
-    const sendToChannel = async (channel: "chat" | "inapp" | "webhook", payload: unknown): Promise<Receipt> => {
+    /**
+     * A copy of `payload` that belongs to one send. The failure reason is recorded against the object the engine
+     * is handed, so two sends of the same caller object would otherwise write to and read from one slot. The copy
+     * keeps the prototype and the property descriptors, so a payload that gets a field from a getter still has it.
+     */
+    const ownedBy = (payload: unknown): unknown =>
+        typeof payload === "object" && payload !== null
+            ? Object.create(Object.getPrototypeOf(payload) as object | null, Object.getOwnPropertyDescriptors(payload))
+            : payload;
+
+    /** The receipt with the reason its payload's failure was recorded under, when there is one. */
+    const withReason = (receipt: Receipt, payload: unknown): DeliveryReceipt => {
+        const reason = receipt.successful ? undefined : failureReasonOf(payload);
+
+        return reason === undefined ? receipt : { ...receipt, reason };
+    };
+
+    const sendToChannel = async (channel: "chat" | "inapp" | "webhook", payload: unknown): Promise<DeliveryReceipt> => {
         if (engine.getProvider(channel) === undefined) {
             observeSkip(channel, "channel-not-configured");
 
             throw new LunoraError("BAD_REQUEST", `@lunora/notify: the "${channel}" channel is not configured in defineNotify(...)`);
         }
 
-        const receipt = await engine.sendToChannel(channel, payload as never);
+        const sent = ownedBy(payload);
+        const receipt = await engine.sendToChannel(channel, sent as never);
         const status: NotifyDeliveryStatus = receipt.successful ? "accepted" : "failed";
 
         countSend(channel, receipt.provider, status);
@@ -758,7 +803,7 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
             warnFailedSend(channel, receipt.provider, { error: receiptError(receipt) });
         }
 
-        return receipt;
+        return withReason(receipt, sent);
     };
 
     const notify: LunoraNotify = {
@@ -766,7 +811,8 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
         inApp: (payload) => sendToChannel("inapp", payload),
         push,
         send: async (message) => {
-            const receipts = await engine.send(message);
+            const sent = Object.fromEntries(Object.entries(message).map(([channel, payload]) => [channel, ownedBy(payload)])) as typeof message;
+            const receipts = await engine.send(sent);
 
             // One measurement per channel receipt — `channel`/`provider` come off
             // the receipt (the multi-channel engine labels each), defaulting when
@@ -782,7 +828,11 @@ export const createNotify = (definition: NotifyDefinition, env: NotifyEnv, optio
                 }
             }
 
-            return receipts;
+            // The engine labels each receipt with its channel, and hands each channel's payload to the
+            // middleware by reference, which is how the failure reason finds its way back here.
+            return receipts.map((receipt) =>
+                withReason(receipt, receipt.channel === undefined ? undefined : (sent as Record<string, unknown>)[receipt.channel]),
+            );
         },
         webhook: (payload) => sendToChannel("webhook", payload),
     };

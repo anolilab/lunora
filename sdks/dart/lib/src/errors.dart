@@ -59,6 +59,11 @@ const String offlinePreconditionFailed = 'OFFLINE_PRECONDITION_FAILED';
 /// was never queued, persisted or sent.
 const String offlineNotQueued = 'OFFLINE_NOT_QUEUED';
 
+/// A whisper join written for a listener after its `whisperSubscribe` call
+/// returned failed, so the topic is not joined; see
+/// `LunoraClient.whisperSubscribe`.
+const String whisperJoinFailed = 'WHISPER_JOIN_FAILED';
+
 /// The client was closed with writes still queued.
 const String clientClosed = 'CLIENT_CLOSED';
 
@@ -92,7 +97,7 @@ const Set<String> transientBatchErrorCodes = <String>{'DELIVERY_FENCED', 'SHARD_
 /// dropping it loses data for being punctual. The delay comes from the
 /// envelope's `data.retryAfterMs` — see `protocol/fixtures/rpc.json`'s
 /// `responseError.with-data`.
-const Set<String> rateLimitErrorCodes = <String>{'RATE_LIMITED', 'TOO_MANY_REQUESTS'};
+const Set<String> rateLimitErrorCodes = <String>{'TOO_MANY_REQUESTS'};
 
 /// The worker's answer to a request body over its 1 MiB cap
 /// (`packages/runtime/src/body-readers.ts`).

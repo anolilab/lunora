@@ -1040,7 +1040,7 @@ const missingBindingAccessor = (spec: ContainerBindingSpec): ContainerAccessor =
 const createContainerContext = (
     env: Record<string, unknown>,
     specs: ReadonlyArray<ContainerBindingSpec>,
-    jurisdiction?: DurableObjectJurisdiction,
+    jurisdiction?: DurableObjectJurisdiction | false,
     traceparent?: string,
     sampleErrors?: boolean,
 ): Record<string, ContainerAccessor> => {
@@ -1051,7 +1051,7 @@ const createContainerContext = (
 
         containers[spec.exportName] =
             binding && typeof binding.idFromName === "function" && typeof binding.get === "function"
-                ? accessorFor(applyJurisdiction(binding, jurisdiction), spec, {
+                ? accessorFor(applyJurisdiction(binding, jurisdiction, env), spec, {
                       ...(sampleErrors === undefined ? {} : { sampleErrors }),
                       ...(traceparent === undefined ? {} : { traceparent }),
                   })
@@ -1079,7 +1079,7 @@ const getContainer = <Handle extends ContainerInstanceHandle = ContainerInstance
     env: Record<string, unknown>,
     exportName: string,
     name: string,
-    options: InstanceRetryOptions & { jurisdiction?: DurableObjectJurisdiction } = {},
+    options: InstanceRetryOptions & { jurisdiction?: DurableObjectJurisdiction | false } = {},
 ): Handle => {
     const { jurisdiction, ...retry } = options;
     const spec: ContainerBindingSpec = { binding: containerBindingName(exportName), exportName };

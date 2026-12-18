@@ -55,11 +55,11 @@ interface SchemaDiagramProps {
     /**
      * Fill the flex parent instead of standing at a fixed height.
      *
-     * Off by default: the Schema page renders inside the studio's page-scrolled
-     * content area, where there is no resolved height to fill and a `h-full`
-     * canvas would collapse. The Migrations page opts in — it owns its viewport
-     * height (see `FULL_HEIGHT_TABS`) and shares it with the change list, so a
-     * hardcoded canvas height there pushed the verdict below the fold.
+     * Off by default: inside the studio's page-scrolled content area there is no
+     * resolved height to fill and a `h-full` canvas would collapse. The Schema and
+     * Migrations pages opt in — both own their viewport height (see
+     * `FULL_HEIGHT_TABS`), and a hardcoded canvas height left the Schema graph
+     * short of the panel and pushed the Migrations verdict below the fold.
      */
     readonly fill?: boolean;
 

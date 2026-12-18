@@ -106,13 +106,11 @@ const RouteComponent = () => (
         <h3>Information about the responsible party (referred to as the &ldquo;controller&rdquo; in the GDPR)</h3>
         <p>The data processing controller on this website is:</p>
         <p>
-            danielbannert.com - Daniel Bannert
+            Daniel Bannert
             <br />
-            c/o Online-Impressum.de #22125
+            Bäckergasse 37
             <br />
-            Europaring 90
-            <br />
-            53757 Sankt Augustin
+            93059 Regensburg
         </p>
         <p>E-mail: d.bannert@anolilab.de</p>
         <p>

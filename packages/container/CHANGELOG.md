@@ -1,3 +1,23 @@
+## @lunora/container [1.0.0-alpha.115](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.114...@lunora/container@1.0.0-alpha.115) (2026-12-18)
+
+- fix(container): log routine container stops at info, keep crashes at error (#1961)
+
+## @lunora/container [1.0.0-alpha.114](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.113...@lunora/container@1.0.0-alpha.114) (2026-12-16)
+
+- feat(runtime)!: follow declared jurisdiction in clients (#1890)
+
+## @lunora/container [1.0.0-alpha.113](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.112...@lunora/container@1.0.0-alpha.113) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
+## @lunora/container [1.0.0-alpha.112](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.111...@lunora/container@1.0.0-alpha.112) (2026-12-06)
+
+- fix(container): validate every exec option, not just command (#1860)
+
+## @lunora/container [1.0.0-alpha.111](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.110...@lunora/container@1.0.0-alpha.111) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/container [1.0.0-alpha.110](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.109...@lunora/container@1.0.0-alpha.110) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7

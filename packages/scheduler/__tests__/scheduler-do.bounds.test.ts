@@ -95,7 +95,7 @@ describe("schedulerDO — time-index bounds", () => {
         vi.setSystemTime(start);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         // normalizeRetry() accepts ANY finite non-negative baseMs. At 1e21 the
         // first retry time is >= 1e21, where `String()` switches to exponential
         // notation ('1e+21') — `rescheduleAlarm()`'s Number.parseInt() then reads
@@ -122,7 +122,7 @@ describe("schedulerDO — time-index bounds", () => {
         vi.setSystemTime(start);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         // maxAttempts is validated as "any positive integer": 60 doublings of the
         // 30s default base runs the backoff past MAX_SCHEDULED_FOR_MS long before
         // the budget is spent.
@@ -151,7 +151,7 @@ describe("schedulerDO — time-index bounds", () => {
         vi.setSystemTime(start);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         // A non-integer baseMs is accepted by normalizeRetry() today; the retry
         // time it produces carries a '.', which does not pad to TIME_PAD digits.
         const id = await scheduledId(
@@ -188,7 +188,7 @@ describe("schedulerDO — bounded reads", () => {
 
         state.storageMap.set("pool:mail", { inFlight: 1, maxConcurrency: 2, slots: [{ id: "j0000", owner: "j0000" }] });
 
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await scheduler.fetch(get("/list"));
 
@@ -208,7 +208,7 @@ describe("createScheduler — paging over the DO's bounded pages", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const client = createScheduler({ namespace: doNamespace(scheduler) });
 
         for (let index = 0; index < 150; index += 1) {
@@ -233,7 +233,7 @@ describe("createScheduler — paging over the DO's bounded pages", () => {
             state.storageMap.set(`dead:d${key}`, record);
         }
 
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const client = createScheduler({ namespace: doNamespace(scheduler) });
 
         await expect(client.dead()).resolves.toHaveLength(250);

@@ -171,7 +171,7 @@ describe("error results survive a real SDK client", () => {
             throw new LunoraError("NOT_FOUND", "no such shard");
         });
         const client = { listFunctions: vi.fn<() => Promise<unknown[]>>(async () => []), query } as unknown as LunoraAdminClient;
-        const sdkClient = await connected(createLunoraMcpServer({ allowObservability: true, client, token: "admin-token" }));
+        const sdkClient = await connected(await createLunoraMcpServer({ allowObservability: true, client, token: "admin-token" }));
         const result = await sdkClient.callTool({ arguments: {}, name: "lunora_get_logs" });
 
         expect(result.isError).toBe(true);

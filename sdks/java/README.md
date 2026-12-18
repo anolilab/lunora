@@ -50,7 +50,10 @@ redirect would replay your bearer token to another host. `java.net.http.HttpClie
 already refuses them (`HttpClient.Redirect.NEVER` is its default); keep it that way
 and do not set `followRedirects(...)` on the builder.
 
-`client.handleFrame(raw)` is what you call with each inbound WebSocket message;
+`client.handleFrame(raw)` is what you call with each inbound WebSocket message, or the
+`FrameHandler` that `attachSocketHandler` (`attachSocket`, returning one) gave for that
+socket, which also keeps a whisper topic refusal read after the socket was replaced
+from reaching any listener;
 no frame makes it throw — one that is not JSON, not an object, or not shaped
 like any server frame is ignored, and a cursor that is not an integer never replaces
 the tracked one. `client.resendSubscriptions()` re-subscribes everything after a
@@ -176,7 +179,7 @@ Token expiry is reported to `client.onTokenExpired(Runnable)` (it returns an unr
 - a `4003` with the reason `connect deadline` refuses no credential and reports nothing;
 - an `UNAUTHENTICATED` error frame reports nothing and is routed to its subscription like any other error.
 
-Whispers are ephemeral messages between the members of a topic. `whisperSubscribe(topic, listener)` joins a topic and returns an unregister handle, and every attach rejoins each registered topic right after `connect`. `whisper(topic, data)` sends and returns `false`, sending nothing, when no socket is attached: a whisper is never queued. `connectRoom(name, listener)` joins the topic `room:<name>` and returns a `Room` with `send(message)` and `close()`. A room topic is never acknowledged, so a send does not wait for the join.
+Whispers are ephemeral messages between the members of a topic. `whisperSubscribe(topic, listener)` joins a topic and returns an unregister handle, and every attach rejoins each registered topic right after `connect`. `whisper(topic, data)` sends and returns `false`, sending nothing, when no socket is attached: a whisper is never queued. `connectRoom(name, listener)` joins the topic `room:<name>` and returns a `Room` with `send(message)` and `close()`. A room topic is never acknowledged, so a send does not wait for the join. A denied join is silent, but `whisperSubscribe(topic, listener, onError)` and `connectRoom(name, listener, onError)` hand the refusals the shard does report to `onError` as a `SubscriptionError`: `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations (one per distinct topic joined and per distinct non-room topic sent to, since a room send is authorized on each message and takes none; a reconnect resets them), which every joined topic receives. Joins past the 64-topic membership limit are dropped without an error. A listener that joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it is handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it arrives. A registration's `onError` goes when it is unregistered: an unregister waits for a refusal another thread is already handing it, so none reaches it once the unregister has returned, and an `onError` may unregister its own registration. An unregister made inside one of the client's refusal callbacks does not wait, so two callbacks may close each other's rooms; the other callback may still be running when it returns. A refusal reaches no listener once another socket has replaced the one that sent it. An `onError` must not wait for another thread that closes one of the same client's rooms: that close waits for the `onError` to return. A frame the sender hands to `handleFrame` from inside a whisper join or leave write is applied once that write returns, with the client's lock released, so no callback runs while it is held.
 
 ## Optimistic updates and offline writes
 
@@ -243,7 +246,7 @@ client also holds the next flush off until that delay passes.
 
 A replay failure is classified the same way whether the write went out alone or
 in a batch: a coded error envelope by its code alone, whatever the HTTP status —
-only `SHARD_ERROR`, `SHARD_UNAVAILABLE`, `DELIVERY_FENCED`, `RATE_LIMITED`, `TOO_MANY_REQUESTS` and
+only `SHARD_ERROR`, `SHARD_UNAVAILABLE`, `DELIVERY_FENCED`, `TOO_MANY_REQUESTS` and
 the refused-credential codes `UNAUTHORIZED`, `TOKEN_EXPIRED` and
 `UNAUTHENTICATED` (held until a token refresh, never settled — set the fresh
 `client.authToken(token)` and call `flushOfflineQueue` yourself: this client
@@ -262,28 +265,7 @@ body is not a JSON object at all (an HTML page, `null`, `[]`) raises an
 `ApiException` coded `INTERNAL`. A flush interrupted by an unexpected exception
 puts every write it had drained but not yet settled back on the queue.
 
-`client.identity(id)` sets an opaque, **non-secret** stamp — a user id, not a
-bearer token. It is persisted with every queued write and re-checked before that
-write replays, so a restart cannot push one user's queued writes as another. Left
-`null`, a write is stamped with a digest of `client.authToken()` instead
-(`Identity.tokenStamp`, persisted as `{"tokenDigest": …}` — the reference
-client's digest, never the token itself), and signed out only when there is no
-token either — so a write queued under one token is never sent with another.
-Under a different token it is rejected `OFFLINE_IDENTITY_CHANGED`; with no token
-at all it is held, unsettled, until one is set. A flush sends each write with
-the token its identity was checked against, so a token set mid-flush applies
-from the next flush, never to the rest of the current one. Setting `identity` is
-what lets a token refresh keep the queue. A record persisted by an earlier build
-with a `null` stamp is rejected the same way once a token is held, since `null`
-then said nothing about whose write it was. `identity` may be any string: a
-token stamp is a separate component of `Identity`, so no identity, however it is
-spelled, can match a token's writes, nor a token stamp an identity's.
-Changing it from a set value to a different one (another user, or `null` for
-signed out) also evicts the previous session: every query and shape
-subscription drops its resume cursor and epoch, and every shape view is emptied
-and its `onRows` told `[]`. A first sign-in and re-setting the same value evict
-nothing. With `identity` unset, setting a different `authToken` (or clearing it)
-evicts the same way, since the token's digest is then the identity.
+A token needs its identity: call `identity(...)` before `authToken(...)`. Both throw `IllegalStateException` for a token set with no identity, and for clearing the identity while a token is set. A write is stamped with its identity alone, never with a digest of the token, so no credential sits in the queue store.
 
 `synchronized` is reentrant, so a consumer callback invoked under the client's
 monitor would not deadlock — it would instead run inside the critical section

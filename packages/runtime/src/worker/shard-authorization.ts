@@ -2,6 +2,7 @@ import { RELAY_NAME_INFIX } from "../../../../shared/relay-name";
 import { REPLICA_NAME_INFIX } from "../../../../shared/replica-name";
 import { LunoraError } from "../errors";
 import type { ResolvedIdentity } from "../identity-resolvers";
+import { isRefusal, logRefusal } from "../refusal-log";
 import type { WorkerRuntimeContext } from "./context";
 
 /** The slice of an RPC envelope the authorization gate reads. */
@@ -164,15 +165,28 @@ const authorizeRpcEnvelope = async (context: WorkerRuntimeContext, envelope: Aut
     // Per-shard authorization runs after identity resolution and before the
     // request is forwarded. Fan-out routes through the table-level gate;
     // single-shard dispatch goes through `authorizeShard`.
-    if (envelope.fanOut) {
-        await authorizeFanOutEnvelope(context, envelope.fanOut, envelope.functionPath, identity);
+    const shardKey = envelope.shardKey ?? context.defaultShard;
 
-        return;
+    try {
+        if (envelope.fanOut) {
+            await authorizeFanOutEnvelope(context, envelope.fanOut, envelope.functionPath, identity);
+
+            return;
+        }
+
+        // No per-shard gate and the caller named a non-default shard:
+        // default-denied unless unauthenticated shard access is opted in.
+        await assertShardAuthorized(context, identity, shardKey, false, envelope.functionPath);
+    } catch (error) {
+        if (isRefusal(error)) {
+            logRefusal(
+                { code: error.code, hasIdentity: identity !== null, ...(envelope.fanOut ? { table: envelope.fanOut.table } : { shardKey }), transport: "rpc" },
+                error,
+            );
+        }
+
+        throw error;
     }
-
-    // No per-shard gate and the caller named a non-default shard:
-    // default-denied unless unauthenticated shard access is opted in.
-    await assertShardAuthorized(context, identity, envelope.shardKey ?? context.defaultShard, false, envelope.functionPath);
 };
 
 export type { AuthorizableEnvelope };

@@ -46,7 +46,7 @@ const clientWith = (authTokenOnUpgrade: boolean, token: string, opened: Opened[]
         WebSocket: recordingWebSocket(opened),
     });
 
-    client.setAuthToken(token);
+    client.setAuthToken(token, token);
 
     return client;
 };
@@ -119,7 +119,7 @@ describe("lunoraClient — bearer on the WebSocket upgrade", () => {
             WebSocket: recordingWebSocket(opened),
         });
 
-        client.setAuthToken("tok");
+        client.setAuthToken("tok", "tok");
 
         const WebSocketImpl = client.getWebSocketImpl() as typeof WebSocket;
         const sockets = [new WebSocketImpl("ws://app.test:8443/_lunora/voice/support"), new WebSocketImpl("wss://app.test:8443/_lunora/voice/support")];

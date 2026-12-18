@@ -33,8 +33,7 @@ HTTP and the socket are **injected**, so you keep your own client, timeouts,
 retries and socket library:
 
 ```swift
-let client = LunoraClient(url: "https://my-app.example.com", post: myPoster, authToken: "…")
-client.identity = currentUserID
+let client = LunoraClient(url: "https://my-app.example.com", post: myPoster, identity: currentUserID, authToken: "…")
 // `clientID` is minted per instance. Pin a stable per-device one only when the
 // offline queue is durable — a replayed write is namespaced server-side under
 // the id that issued it.
@@ -60,7 +59,9 @@ The sender receives each outbound frame as a dictionary; serialize it with
 surrogate as `\udXXX`) and number spelling match what the RPC bodies send.
 `JSONSerialization` refuses a lone surrogate and spells numbers differently.
 
-`handleFrame(raw)` is what you call with each inbound WebSocket message. It
+`handleFrame(raw)` is what you call with each inbound WebSocket message, or the handler
+`attachSocket` returned for that socket, which also keeps a whisper topic refusal read after
+the socket was replaced from reaching any listener. It
 cannot throw: a frame that is not JSON, not an object, or not shaped like any
 server frame is ignored (a non-integer `cursor` never replaces the tracked one),
 and a payload that does not decode reaches its own subscription's `onError` as
@@ -102,7 +103,21 @@ first listener and returns a handle that leaves it when the last listener goes; 
 attach rejoins each topic right after `connect`. `whisper(_:data:)` returns false when no
 socket is attached, and never queues. `connectRoom(_:_:)` joins `room:<name>` and returns a
 `LunoraRoom` with `send(_:)` and `close()`. A room is never acknowledged, so `send` may be
-used at once.
+used at once. A denied join is silent, but `whisperSubscribe(_:_:onError:)` and
+`connectRoom(_:_:onError:)` hand the refusals the shard does report to `onError`:
+`NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when
+the socket has used its 256 whisper authorizations (one per distinct topic joined and per distinct
+non-room topic sent to, since a room send is authorized on each message and takes none; a reconnect
+resets them), which every joined topic receives. Joins past the 64-topic membership limit are
+dropped without an error. A listener that joins a topic after this socket's `NOT_IMPLEMENTED`
+refusal of it is handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners
+registered when it arrives. Leaving waits for a refusal another thread is already handing the
+listener, so none reaches it once the leave has returned, and an `onError` may leave its own room.
+A leave made inside one of the client's refusal callbacks does not wait, so two callbacks may close
+each other's rooms; the other callback may still be running when it returns. A refusal reaches no
+listener once another socket has replaced the one that sent it. An `onError` must not wait for
+another thread that closes one of the same client's rooms: that close waits for the `onError` to
+return.
 
 `attachSocket` and the whisper paths write to the socket while holding the client's lock,
 so a sender on those paths, and any socket-library callback that fires during `send` or
@@ -269,25 +284,28 @@ verdict.
 `client.identity` is an opaque, **non-secret** stamp — a user id, not a bearer
 token. It is persisted with every queued write and re-checked before that write
 replays, so a restart cannot push one user's queued writes as another. Left
-nil, a write is stamped `.token(digest:)` with a digest of `client.authToken`
-instead (the reference client's, `lunoraTokenDigest`, never the token itself),
-and signed out only when there is no token either — so a write queued under one
-token is never sent with another. Under a different token it is rejected
-`OFFLINE_IDENTITY_CHANGED`; with no token at all it is held, unsettled and still
-persisted, until one is set. A flush sends each write with the token its
-identity was checked against, so a token set mid-flush applies from the next
-flush, never to the rest of the current one. Setting `identity` is what lets a
-token refresh keep the queue. A record persisted by an earlier build with a
-null stamp is rejected the same way once a token is held, since null then said
-nothing about whose write it was. `identity` may be any string: a token stamp is
-its own case, persisted as `{"tokenDigest": …}`, so no identity, however it is
-spelled, can match a token's writes, nor a token stamp an identity's.
-Changing it from one set value to another (or to nil) also evicts the previous
+nil, a write is stamped signed out, and replays only while nobody is signed in.
+
+A token belongs to an identity, so **a token needs its identity**: set `identity`
+first, then `authToken`. A token set while `identity` is nil is refused, and
+`identity` is not cleared while a token is set: clear the token first, then the
+identity. Swift setters cannot throw, so either refusal is a precondition
+failure; the rule itself is `LunoraClient.refusesCredentials(identity:token:)`.
+
+A token refresh under the same identity keeps the queue. A write queued under one
+identity is rejected `OFFLINE_IDENTITY_CHANGED` once another is set, and with
+nobody signed in it is held, unsettled and still persisted, until someone is. A
+flush sends each write with the token its identity was checked against, so a
+token set mid-flush applies from the next flush, never to the rest of the current
+one. A stored stamp this build does not recognise matches no identity: it is held
+while nobody is signed in, rejected once someone is, and written back unchanged.
+`identity` may be any string; a token is never stamped.
+
+Changing it from one set value to another (or to nil) evicts the previous
 session: every subscription drops its resume cursor and epoch, and every shape
-view is emptied, its `onRows` told `[]`. With `identity` unset, setting a
-different `authToken` (or clearing it) evicts the same way, since the token's
-digest is then the identity. Nothing flushes on its own when the token changes:
-call `flushOfflineQueue` after setting it, as on a reconnect.
+view is emptied, its `onRows` told `[]`. Changing `authToken` under the same
+identity evicts nothing. Nothing flushes on its own when either changes: call
+`flushOfflineQueue` after setting them, as on a reconnect.
 
 `LunoraOfflineQueue` is not internally locked: the client already holds a
 **non-recursive** `NSLock` over the registry the queue is settled against, so

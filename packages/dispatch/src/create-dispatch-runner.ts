@@ -132,8 +132,11 @@ const toDispatchError = (label: string, response: Response, rawBody: string, mes
         const errorBody = parsed?.error;
 
         if (typeof errorBody === "object" && errorBody !== null && typeof (errorBody as { code?: unknown }).code === "string") {
-            const { code, data, message } = errorBody as { code: string; data?: unknown; message?: unknown };
-            const error = markAsDispatchFailure(new LunoraError(code, typeof message === "string" ? message : undefined, { data, status }), messageId);
+            const { code, data, docsUrl, message } = errorBody as { code: string; data?: unknown; docsUrl?: unknown; message?: unknown };
+            const error = markAsDispatchFailure(
+                new LunoraError(code, typeof message === "string" ? message : undefined, { data, ...(typeof docsUrl === "string" ? { docsUrl } : {}), status }),
+                messageId,
+            );
 
             if (response.headers.get(DISPATCH_DECLINED_HEADER) === "1") {
                 Object.defineProperty(error, DISPATCH_DECLINE_BRAND, { value: true });
@@ -350,6 +353,22 @@ interface DispatchRunnerOptions {
     traceparent?: string;
 }
 
+/** The largest delay `setTimeout` honours (a signed 32-bit int); beyond it the timer fires at once. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/**
+ * A timer longer than a signed 32-bit int, like a negative or NaN one, fires at once, which would
+ * abort the dispatch as "timed out" instead of telling the caller the value is wrong.
+ */
+const assertTimeoutMs = (label: string, timeoutMs: number): void => {
+    if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > MAX_TIMER_MS) {
+        throw new LunoraError(
+            "VALIDATION_ERROR",
+            `${label}: \`timeoutMs\` must be a finite number from 0 to ${String(MAX_TIMER_MS)} (got ${String(timeoutMs)})`,
+        );
+    }
+};
+
 /**
  * Build a {@link DispatchRunFunction} that invokes a Lunora function by POSTing
  * to `/_lunora/scheduler/dispatch` with the admin bearer. The hop is
@@ -421,6 +440,9 @@ const createDispatchRunner = (options: DispatchRunnerOptions): DispatchRunFuncti
         }
 
         const timeoutMs = runOptions.timeoutMs ?? DEFAULT_DISPATCH_TIMEOUT_MS;
+
+        assertTimeoutMs(label, timeoutMs);
+
         // Bound the WHOLE dispatch — response headers AND body. One signal,
         // held in scope for the initial fetch below AND the response.text()
         // body reads further down: a slow/hanging origin can stall AFTER
@@ -562,6 +584,7 @@ const createDispatchRunner = (options: DispatchRunnerOptions): DispatchRunFuncti
 
 export type { DeclinedMessageContext, DeclinedMessageLike };
 export {
+    assertTimeoutMs,
     createDispatchRunner,
     DEFAULT_DISPATCH_TIMEOUT_MS,
     DEFAULT_QUEUE_MAX_RETRIES,

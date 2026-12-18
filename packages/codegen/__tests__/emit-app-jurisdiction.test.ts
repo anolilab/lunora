@@ -4,12 +4,13 @@ import { emitApp } from "../src/emit-app";
 import baseOptions from "./emit-app-options";
 
 describe("emitApp — schema jurisdiction", () => {
-    it("omits the jurisdiction option when not declared (default)", () => {
+    it("passes `jurisdiction: false` into the createWorker options when not declared", () => {
         expect.assertions(1);
 
+        // Omitted would follow the isolate's declaration, which a sibling app loaded beside this one may have made.
         const output = emitApp({ ...baseOptions });
 
-        expect(output).not.toContain("jurisdiction:");
+        expect(output.split("\n").map((line) => line.trim())).toContain("jurisdiction: false,");
     });
 
     it("emits jurisdiction into the createWorker options when declared", () => {
@@ -25,24 +26,43 @@ describe("emitApp — schema jurisdiction", () => {
 
         const output = emitApp({ ...baseOptions, hasScheduler: true, jurisdiction: "eu" });
 
-        expect(output).toContain('createScheduler({ jurisdiction: "eu", namespace })');
+        expect(output).toContain('createScheduler({ jurisdiction: "eu", ...{ env }, namespace })');
     });
 
-    it("leaves ctx.scheduler un-pinned when no jurisdiction is declared", () => {
+    it("keeps ctx.scheduler un-pinned with an explicit `false` when no jurisdiction is declared", () => {
         expect.assertions(1);
 
         const output = emitApp({ ...baseOptions, hasScheduler: true });
 
-        expect(output).toContain("createScheduler({ namespace })");
+        expect(output).toContain("createScheduler({ jurisdiction: false, namespace })");
+    });
+
+    it.each([
+        ["declared", "eu", 'jurisdiction: "eu"'],
+        ["undeclared", undefined, "jurisdiction: false"],
+    ] as const)("passes the jurisdiction to the shard registry and the queue capture sink when %s", (_name, jurisdiction, expected) => {
+        expect.assertions(2);
+
+        const output = emitApp({
+            ...baseOptions,
+            hasQueue: true,
+            jurisdiction,
+            tables: [{ name: "messages", shardMode: { field: "channelId", kind: "shardBy" } }],
+        });
+
+        expect(output).toContain(`createDynamicShardRegistry({ ${expected}, env, namespace: shardRegistry })`);
+        expect(output).toContain(`createQueueCaptureSink(queueEnv as Record<string, unknown>, { ${expected} })`);
     });
 
     it("pins the DO-backed auth object once the move is acknowledged", () => {
-        expect.assertions(1);
+        expect.assertions(2);
 
         const output = emitApp({ ...baseOptions, hasAuth: true, jurisdiction: "eu", jurisdictionPinsAuth: true });
         const wiring = /createDoAuthWiring\(\{[\s\S]*?\}\);/u.exec(output)?.[0] ?? "";
 
         expect(wiring.match(/jurisdiction: "eu",/gu)).toHaveLength(1);
+        // The auth wiring pins while the options are built, before the worker exists to record `env`.
+        expect(wiring).toContain("...{ env },");
     });
 
     it("keeps the DO-backed auth object where its data is until the move is acknowledged", () => {
@@ -74,5 +94,22 @@ describe("emitApp — schema jurisdiction", () => {
         expect(output).toMatch(/^import \{[^}]*\bdeclareAppJurisdiction\b[^}]*\} from "@lunora\/runtime";$/mu);
         // No schema jurisdiction: nothing declared, output unchanged.
         expect(emitApp({ ...baseOptions })).not.toContain("declareAppJurisdiction");
+    });
+
+    it("hands the worker its `env` alongside the jurisdiction, so the local runtime can tell development from a deployed worker", () => {
+        expect.assertions(3);
+
+        const output = emitApp({ ...baseOptions, jurisdiction: "eu" });
+        const lines = output.split("\n").map((line) => line.trim());
+        const envLine = lines.indexOf("...{ env },");
+
+        expect(envLine).toBeGreaterThan(-1);
+        expect(lines[envLine + 1]).toBe('jurisdiction: "eu",');
+        // No schema jurisdiction: the options carry no `env`, output unchanged.
+        expect(
+            emitApp({ ...baseOptions })
+                .split("\n")
+                .map((line) => line.trim()),
+        ).not.toContain("...{ env },");
     });
 });

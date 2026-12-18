@@ -19,16 +19,19 @@
  * `.dev.vars` is never expanded and never merged with the shell environment,
  * exactly as wrangler leaves it.
  */
+import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 
 import { expand } from "dotenv-expand";
 
-import { readDevVariablesRecord, wranglerDotenvFiles } from "./dev-variables-format";
+import { devVariablesFileFor } from "../../../shared/dev-vars-file";
+import { DEV_VARS_FILE, readDevVariablesRecord, wranglerDotenvFiles } from "./dev-variables-format";
 import join from "./path";
 
 /** The slice of one wrangler environment (or the top level) the env is assembled from. */
 interface WorkerEnvScope {
     secrets?: { required?: unknown } | null;
+    send_email?: unknown;
     vars?: Record<string, unknown> | null;
 }
 
@@ -53,7 +56,12 @@ interface LocalWorkerEnvOptions {
 }
 
 interface LocalWorkerEnv {
+    /** The `.dev.vars` file the worker reads, when one exists: `.dev.vars.<env>` shadows `.dev.vars` without merging. */
+    devVariablesFile: string | undefined;
     env: Record<string, unknown>;
+
+    /** Set when the active scope has a `secrets` block: wrangler then keeps a loaded key only if it is a `var` or listed here. */
+    secrets: { required: ReadonlySet<string> } | undefined;
     /** What contributed, in order (`wrangler vars`, `.dev.vars`, `.env`, `process.env`, …), for a log line. */
     sources: string[];
 }
@@ -88,11 +96,37 @@ const activeScope = (config: LocalWorkerEnvOptions["config"], environment: strin
     return block ?? config ?? {};
 };
 
+/** The `.dev.vars` candidates in the order wrangler tries them: `.dev.vars.<env>`, else `.dev.vars`. */
+const devVariablesFiles = (environment: string | undefined): string[] =>
+    environment === undefined ? [".dev.vars"] : [`.dev.vars.${environment}`, ".dev.vars"];
+
+/** Where wrangler reads `.dev.vars` and `.env`: beside the config, else the project root. */
+const localEnvDirectory = ({ configPath, projectRoot }: Pick<LocalWorkerEnvOptions, "configPath" | "projectRoot">): string =>
+    configPath === undefined ? projectRoot : dirname(configPath);
+
+/**
+ * The dev-vars file the dev worker reads. Wrangler loads `.dev.vars.<env>` INSTEAD of `.dev.vars` when a wrangler
+ * environment is active (`CLOUDFLARE_ENV`) and that file exists, so a key written to `.dev.vars` alone would never
+ * reach the worker.
+ *
+ * `directory` is where wrangler reads it: beside the config the worker runs, else the project root.
+ *
+ * `undefined` when the environment name cannot name a dev-vars file (a path, or the reserved `example`): the name comes
+ * from the shell, so it never reaches a path unchecked, and the caller then touches no file.
+ */
+const devVariablesFileName = (directory: string, environment: string | undefined): string | undefined => {
+    const named = devVariablesFileFor(environment);
+
+    if (named === undefined) {
+        return undefined;
+    }
+
+    return named !== DEV_VARS_FILE && existsSync(join(directory, named)) ? named : DEV_VARS_FILE;
+};
+
 /** `.dev.vars.<env>`, else `.dev.vars`, as `loadDotDevDotVars` picks it. */
 const loadDevVariables = (directory: string, environment: string | undefined): { file: string; values: Record<string, string> } | undefined => {
-    const files = environment === undefined ? [".dev.vars"] : [`.dev.vars.${environment}`, ".dev.vars"];
-
-    for (const file of files) {
+    for (const file of devVariablesFiles(environment)) {
         const values = readDevVariablesRecord(join(directory, file));
 
         if (values !== undefined) {
@@ -123,7 +157,8 @@ const loadDotenv = (
             continue;
         }
 
-        if (values !== undefined) {
+        // A file with no entry (empty, or comments only) contributes nothing, so it is no source a `.dev.vars` would hide.
+        if (values !== undefined && Object.keys(values).length > 0) {
             Object.assign(parsed, values);
             files.push(file);
         }
@@ -144,10 +179,17 @@ const loadDotenv = (
     return { files, values: expanded };
 };
 
+/** The wrangler environment `CLOUDFLARE_ENV` selects, as `wrangler dev` reads it: an empty value is no environment. */
+const activeWranglerEnvironment = (processEnv: Record<string, string | undefined> = process.env): string | undefined => {
+    const environment = processEnv["CLOUDFLARE_ENV"];
+
+    return environment === "" ? undefined : environment;
+};
+
 /** Assemble the local dev worker's env; see the module comment. Throws where wrangler would refuse to start. */
 const resolveLocalWorkerEnv = (options: LocalWorkerEnvOptions): LocalWorkerEnv => {
     const processEnv = options.processEnv ?? process.env;
-    const directory = options.configPath === undefined ? options.projectRoot : dirname(options.configPath);
+    const directory = localEnvDirectory(options);
     const scope = activeScope(options.config, options.environment);
     // A null prototype, so a var or a `.dev.vars` key named `__proto__` is an entry like any other rather than a prototype.
     const env: Record<string, unknown> = Object.assign(Object.create(null) as Record<string, unknown>, scope.vars);
@@ -178,8 +220,20 @@ const resolveLocalWorkerEnv = (options: LocalWorkerEnvOptions): LocalWorkerEnv =
 
     // Wrangler 4.156's `getBindings` returns `{ ...fromConfigAndFiles, ...inputBindings }`:
     // a `--var` wins over the files, and does not count as declaring a key for the filter above.
-    return { env: { ...env, ...options.vars }, sources };
+    return {
+        devVariablesFile: devVariables?.file,
+        env: { ...env, ...options.vars },
+        secrets: secrets === undefined ? undefined : { required },
+        sources,
+    };
+};
+
+/** Every file the local dev env reads, absolute, whether or not it exists yet — what a watcher or a fingerprint has to cover. */
+const localWorkerEnvFiles = (options: Pick<LocalWorkerEnvOptions, "configPath" | "environment" | "projectRoot">): string[] => {
+    const directory = localEnvDirectory(options);
+
+    return [...devVariablesFiles(options.environment), ...wranglerDotenvFiles(options.environment)].map((file) => join(directory, file));
 };
 
 export type { LocalWorkerEnv, LocalWorkerEnvOptions, WorkerEnvScope };
-export { activeScope, resolveLocalWorkerEnv };
+export { activeScope, activeWranglerEnvironment, devVariablesFileName, localEnvDirectory, localWorkerEnvFiles, resolveLocalWorkerEnv };

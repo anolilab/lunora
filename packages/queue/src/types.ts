@@ -12,6 +12,15 @@
  */
 import type { DispatchLogger, DispatchRunFunction } from "@lunora/dispatch";
 import type { MessageBatchLike, MessageLike, MessageSendRequestLike, QueueBindingLike, QueueSendBatchOptions, QueueSendOptions } from "@lunora/platform";
+import type { StandardSchemaV1 } from "@standard-schema/spec";
+
+/**
+ * Resolves the Standard Schema a queue or topic declares, or `undefined` when it
+ * declares none. Async so codegen can load the definition's module on first send
+ * instead of importing `lunora/queues.ts` (which imports `_generated/api`) into
+ * the shard's static graph.
+ */
+export type QueueSchemaLoader = () => Promise<StandardSchemaV1 | undefined>;
 
 /**
  * The typed producer bound to `ctx.queues.<name>`. Sending is a side effect, so
@@ -38,6 +47,8 @@ export type Queues<Name extends string = string> = Readonly<Record<Name, QueuePr
 export interface LunoraQueuesOptions<Name extends string = string> {
     /** Map of `lunora/queues.ts` export name → Cloudflare `Queue` producer binding. */
     bindings: Record<Name, QueueBindingLike>;
+    /** Export name → loader of the queue's declared `schema`; a send is checked against it before it reaches the binding. */
+    schemas?: Partial<Record<Name, QueueSchemaLoader>>;
 }
 
 // ─── Consumer side (the `defineQueue` handler) ──────────────────────────────
@@ -142,13 +153,17 @@ export interface QueueConsumerTuning {
     retryDelay?: number;
 }
 
-/** The config object passed to `defineQueue`. */
-export interface QueueConfig<Body = unknown> extends QueueConsumerTuning {
+/**
+ * The config object passed to `defineQueue`. `Body` is what a producer sends;
+ * `Output` is what the handler receives, which differs from `Body` only when the
+ * `schema` transforms.
+ */
+export interface QueueConfig<Body = unknown, Output = Body> extends QueueConsumerTuning {
     /**
      * The push-consumer body. Required for `mode: "push"` (the default); omit it
      * for `mode: "pull"`, where an external worker polls the queue over HTTP.
      */
-    handler?: QueueHandler<Body>;
+    handler?: QueueHandler<Output>;
     /** How this queue is consumed. Defaults to `"push"`. */
     mode?: QueueConsumerMode;
 
@@ -157,10 +172,19 @@ export interface QueueConfig<Body = unknown> extends QueueConsumerTuning {
      * kebab-cased export name (`emailQueue` → `email-queue`).
      */
     name?: string;
+
+    /**
+     * A Standard Schema (zod, valibot, arktype, `v.from(...)`) every message body
+     * is checked against, on send and again before the handler runs. The second
+     * check is the one that matters for bodies this app did not produce: the
+     * Cloudflare dashboard or REST API, or an older deploy. A body that fails on
+     * receive is acked and logged, not retried, since a retry cannot fix it.
+     */
+    schema?: StandardSchemaV1<Body, Output>;
 }
 
 /** The branded result of `defineQueue`, discovered by codegen + config. */
-export interface QueueDefinition<Body = unknown> extends QueueConfig<Body> {
+export interface QueueDefinition<Body = unknown, Output = Body> extends QueueConfig<Body, Output> {
     /**
      * Phantom carrier for the message body type, so codegen can type the
      * generated `ctx.queues.<name>` producer as `QueueProducer<Body>` from
@@ -191,7 +215,7 @@ export interface TopicPublisher<Payload = unknown> {
 export type Topics<Name extends string = string> = Readonly<Record<Name, TopicPublisher>>;
 
 /** The branded result of `defineTopic`, discovered by codegen. Carries no deploy config of its own. */
-export interface TopicDefinition<Payload = unknown> {
+export interface TopicDefinition<Payload = unknown, Output = Payload> {
     /**
      * Phantom carrier for the payload type, so codegen can type `ctx.topics.<name>`.
      * Named like {@link QueueDefinition}'s so one emitted helper reads both. Never
@@ -200,11 +224,13 @@ export interface TopicDefinition<Payload = unknown> {
     readonly __lunoraBody?: Payload;
     /** Runtime brand identifying a `defineTopic` result. */
     isLunoraTopic: true;
+    /** Checked on publish and, through every subscription, before each handler. See {@link QueueConfig.schema}. */
+    schema?: StandardSchemaV1<Payload, Output>;
 }
 
 /** The config passed to `defineSubscription`: a push consumer's handler plus its own retry/DLQ tuning. */
-export interface SubscriptionConfig<Payload = unknown> extends QueueConsumerTuning {
-    handler: QueueHandler<Payload>;
+export interface SubscriptionConfig<Output = unknown> extends QueueConsumerTuning {
+    handler: QueueHandler<Output>;
 
     /**
      * Stable wrangler queue name for this subscription. Defaults to the
@@ -218,17 +244,19 @@ export interface SubscriptionConfig<Payload = unknown> extends QueueConsumerTuni
  * (so dispatch, retries, the DLQ, wrangler reconcile and the studio treat it as
  * the queue it is) tagged with the topic it consumes.
  */
-export interface SubscriptionDefinition<Payload = unknown> extends QueueDefinition<Payload> {
-    handler: QueueHandler<Payload>;
+export interface SubscriptionDefinition<Payload = unknown, Output = Payload> extends QueueDefinition<Payload, Output> {
+    handler: QueueHandler<Output>;
     mode: "push";
     /** The topic this subscription consumes. */
-    topic: TopicDefinition<Payload>;
+    topic: TopicDefinition<Payload, Output>;
 }
 
 /** Wiring info for one declared topic, emitted by codegen into the generated shard. */
 export interface TopicBindingSpec<Name extends string = string> {
     /** The `lunora/queues.ts` topic export name, e.g. `signups`. */
     exportName: Name;
+    /** Set when the topic declares a `schema`; a publish is checked against it. */
+    loadSchema?: QueueSchemaLoader;
     /** One entry per subscription: its export name and its `Queue` producer binding. */
     subscriptions: ReadonlyArray<{ binding: string; exportName: string }>;
 }
@@ -239,6 +267,8 @@ export interface QueueBindingSpec<Name extends string = string> {
     binding: string;
     /** The `lunora/queues.ts` export name, e.g. `emailQueue`. */
     exportName: Name;
+    /** Set when the queue declares a `schema`; a send is checked against it. */
+    loadSchema?: QueueSchemaLoader;
     /** The stable wrangler queue name, e.g. `email-queue`. */
     name: string;
 }

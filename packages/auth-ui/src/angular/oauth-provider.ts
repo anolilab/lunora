@@ -80,7 +80,7 @@ class ConsentCardComponent implements OnInit {
     // Lazy, so they are only read once `state` exists — the template reaches
     // them from inside the `@else if` that already proved a request loaded.
     protected readonly application = computed(() => this.state().request?.clientName ?? this.state().request?.clientId);
-    protected readonly scopes = computed(() => scopeLabels(this.state().request?.scope));
+    protected readonly scopes = computed(() => scopeLabels(this.state().request?.scope, this.context().localization));
 
     // Built in ngOnInit, not a field initializer: `consentId()` is unbound until
     // Angular has set the inputs, so the controller would read the URL's id even

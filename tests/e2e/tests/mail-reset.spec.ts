@@ -1,6 +1,6 @@
 import { extractLink, waitForMail } from "@lunora/mail/testing";
 
-import { expect, test } from "../fixtures/lunora.js";
+import { expect, test } from "../fixtures/lunora";
 import { BASE_URL } from "../origin";
 
 /**

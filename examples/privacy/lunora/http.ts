@@ -1,6 +1,6 @@
 import { httpAction, httpRouter } from "lunorash/server";
 
-import { internal } from "./_generated/internal.js";
+import { internal } from "./_generated/internal";
 import { consentApiFor } from "./consent";
 import { FILE_ROUTE, fileResponse } from "./privacy-files";
 

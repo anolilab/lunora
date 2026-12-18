@@ -16,11 +16,14 @@ const registryItemAliases = {
     "#lunora/_generated/server.js": join(fixtures, "generated-server.ts"),
     "#lunora/_generated/internal.js": join(fixtures, "generated-internal.ts"),
     // The scaffolded auth file reaches codegen's `internal` by relative path.
-    "../_generated/internal.js": join(fixtures, "generated-internal.ts"),
+    "../_generated/internal": join(fixtures, "generated-internal.ts"),
     // Resolved from this package, because the items sit outside it and would look for it from `registry/`.
     "@lunora/errors": fileURLToPath(import.meta.resolve("@lunora/errors")),
     "@lunora/payment": fileURLToPath(import.meta.resolve("@lunora/payment")),
+    "@lunora/server": fileURLToPath(import.meta.resolve("@lunora/server")),
     "@lunora/ratelimit": join(fixtures, "lunora-ratelimit.ts"),
+    // The items' `rls(...)` steps and policies; the builder stub drops `.use(...)`, so only the policy lists are built.
+    "@lunora/server": fileURLToPath(import.meta.resolve("@lunora/server")),
     "@lunora/storage": join(fixtures, "lunora-storage.ts"),
     "better-auth/api": join(fixtures, "better-auth-api.ts"),
     "cloudflare:workers": join(fixtures, "cloudflare-workers.ts"),

@@ -121,7 +121,7 @@ describe("createWorker (workerd)", () => {
         const lunora = await SELF.fetch("https://app.test/boom-lunora");
 
         expect(lunora.status).toBe(403);
-        await expect(lunora.json()).resolves.toEqual({ error: { code: "FORBIDDEN", message: "nope" } });
+        await expect(lunora.json()).resolves.toEqual({ error: { code: "FORBIDDEN", docsUrl: "https://lunora.sh/docs/errors#forbidden", message: "nope" } });
 
         const generic = await SELF.fetch("https://app.test/boom-generic");
 

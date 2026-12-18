@@ -21,7 +21,7 @@ const createAuthFakeClient = (options: { user?: User | null; userResolves?: bool
     let token: string | null = null;
     const tokenListeners = new Set<(next: string | null) => void>();
 
-    const setAuthToken = vi.fn<(next: string | null) => undefined>((next) => {
+    const setAuthToken = vi.fn<(next: string | null, subject: string | null) => undefined>((next) => {
         token = next;
 
         for (const listener of tokenListeners) {
@@ -92,7 +92,7 @@ describe("createAuth on Solid 2", () => {
 
     it("setToken forwards to the client", () => {
         const fake = createAuthFakeClient();
-        let capturedSetToken: ((next: string | null) => void) | undefined;
+        let capturedSetToken: ((next: string | null, subject: string | null) => void) | undefined;
 
         render(
             () => {
@@ -105,14 +105,14 @@ describe("createAuth on Solid 2", () => {
             { wrapper: (props) => <LunoraProvider client={fake.client}>{props.children}</LunoraProvider> },
         );
 
-        capturedSetToken?.("jwt-abc");
+        capturedSetToken?.("jwt-abc", "jwt-abc");
 
-        expect(fake.setAuthToken).toHaveBeenCalledWith("jwt-abc");
+        expect(fake.setAuthToken).toHaveBeenCalledWith("jwt-abc", "jwt-abc");
     });
 
     it("user resolves after the token is set", async () => {
         const fake = createAuthFakeClient({ user: { id: "u_1" } });
-        let capturedSetToken: ((next: string | null) => void) | undefined;
+        let capturedSetToken: ((next: string | null, subject: string | null) => void) | undefined;
 
         const { container } = render(
             () => {
@@ -127,7 +127,7 @@ describe("createAuth on Solid 2", () => {
 
         expect(container.textContent).toBe("anon");
 
-        capturedSetToken?.("jwt-abc");
+        capturedSetToken?.("jwt-abc", "jwt-abc");
         await settle();
 
         expect(container.textContent).toBe("u_1");
@@ -168,7 +168,7 @@ describe("auth gates on Solid 2", () => {
 
     it("flips to the authenticated gate once the user resolves", async () => {
         const fake = createAuthFakeClient({ user: { id: "u_1" } });
-        let capturedSetToken: ((next: string | null) => void) | undefined;
+        let capturedSetToken: ((next: string | null, subject: string | null) => void) | undefined;
 
         const rendered = render(
             () => {
@@ -181,7 +181,7 @@ describe("auth gates on Solid 2", () => {
             { wrapper: (props) => <LunoraProvider client={fake.client}>{props.children}</LunoraProvider> },
         );
 
-        capturedSetToken?.("jwt-abc");
+        capturedSetToken?.("jwt-abc", "jwt-abc");
         await settle();
 
         expect(rendered.queryByTestId("in")).not.toBeNull();
@@ -191,7 +191,7 @@ describe("auth gates on Solid 2", () => {
 
     it("holds the loading gate while the user is still resolving", async () => {
         const fake = createAuthFakeClient({ userResolves: false });
-        let capturedSetToken: ((next: string | null) => void) | undefined;
+        let capturedSetToken: ((next: string | null, subject: string | null) => void) | undefined;
 
         const rendered = render(
             () => {
@@ -204,7 +204,7 @@ describe("auth gates on Solid 2", () => {
             { wrapper: (props) => <LunoraProvider client={fake.client}>{props.children}</LunoraProvider> },
         );
 
-        capturedSetToken?.("jwt-abc");
+        capturedSetToken?.("jwt-abc", "jwt-abc");
         await settle();
 
         expect(rendered.queryByTestId("loading")).not.toBeNull();

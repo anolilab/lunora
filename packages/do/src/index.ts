@@ -37,6 +37,7 @@ export type {
     SubscriptionOutcome,
     TelemetrySink,
     TraceRefLike,
+    TransactionCaller,
 } from "./shard-do";
 export { ROOT_DO_SIZE_WARN_BYTES, ROOT_SHARD_NAME, ShardDO, subscriptionListDeltas } from "./shard-do";
 export type { ShardRegistryRpc } from "./shard-registry-do";

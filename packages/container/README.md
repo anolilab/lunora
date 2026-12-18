@@ -223,6 +223,8 @@ Secure the bridge in `resolveIdentity`: read `request.headers.get("authorization
 - `@lunora/container` — Node-safe: `defineContainer`, naming/normalization helpers, `createContainerContext`, and the Docker-free `createContainerTestContext` test double (it does not simulate retries or their backoff: `.pool()` always makes one attempt, and `.get()` / `.any()` default to one unless you pass `attempts`).
 - `@lunora/container/do` — workerd-only: the `LunoraContainer` base class the generated DO classes extend (pulls in `@cloudflare/containers`).
 - `@lunora/container/bridge` — runtime-agnostic: `createContainerBridge` for calling Lunora functions from inside a container.
+- `@lunora/container/otel` — runtime-agnostic: `createContainerTelemetry` ships a container process's spans and logs to the OTLP collector the Worker uses (endpoint and token are read from the container's `LUNORA_OTLP_ENDPOINT` / `LUNORA_OTLP_TOKEN` env, which you set with `env` and `secrets`; a runtime without a `process` global cannot read them, so pass `endpoint` and `token` there; call `flush()` before the process exits, and allow the collector's host in the egress lists).
+- `@lunora/container/sandbox` — workerd-only: `LunoraSandboxContainer`, `DirectoryBackupGateway` and `S3Gateway` for `sandbox: true` containers. The generated `_generated/containers.ts` re-exports `DirectoryBackupGateway` and `S3Gateway` only; import `LunoraSandboxContainer` from `@lunora/container/sandbox`.
 
 > This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/packages/container)**.
 

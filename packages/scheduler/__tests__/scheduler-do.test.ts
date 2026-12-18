@@ -75,7 +75,7 @@ describe("schedulerDO", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const scheduledFor = Date.now() + 60_000;
 
         const response = await scheduler.fetch(
@@ -100,7 +100,7 @@ describe("schedulerDO", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const later = Date.now() + 60_000;
         const sooner = Date.now() + 1000;
 
@@ -114,7 +114,7 @@ describe("schedulerDO", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const later = Date.now() + 60_000;
         const sooner = Date.now() + 1000;
 
@@ -136,7 +136,7 @@ describe("schedulerDO", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const response = await scheduler.fetch(post("/cancel", { id: "missing" }));
         const body = await readCancel(response);
 
@@ -147,7 +147,7 @@ describe("schedulerDO", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const now = Date.now();
 
         await scheduler.fetch(post("/schedule", { args: { x: 1 }, functionPath: "due", scheduledFor: now - 1000 }));
@@ -165,7 +165,7 @@ describe("schedulerDO", () => {
         expect.assertions(4);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const now = Date.now();
 
         // A workflow/agent schedule carries a `workflow` binding instead of a functionPath.
@@ -185,7 +185,7 @@ describe("schedulerDO", () => {
         expect.assertions(4);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const scheduledFor = Date.now() + 60_000;
 
         const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: { text: "hi" }, functionPath: "messages.send", scheduledFor })));
@@ -207,7 +207,7 @@ describe("schedulerDO", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const response = await scheduler.fetch(get("/get"));
 
         expect(response.status).toBe(400);
@@ -217,7 +217,7 @@ describe("schedulerDO", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const response = await scheduler.fetch(new Request("https://scheduler.internal/nope", { method: "POST" }));
 
         expect(response.status).toBe(404);
@@ -227,7 +227,7 @@ describe("schedulerDO", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const scheduledFor = Date.now() + 60_000;
 
         // `@lunora/server`'s deferred-schedule facade hands a mutation handler the
@@ -253,7 +253,7 @@ describe("schedulerDO", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const response = await scheduler.fetch(post("/schedule", { args: {} }));
 
         expect(response.status).toBe(400);
@@ -272,7 +272,7 @@ describe("schedulerDO — live subscriptions", () => {
         expect.assertions(2);
 
         const state = createFakeStateWithSockets();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         // Simulate an already-connected subscriber.
         state.acceptWebSocket?.(createFakeSocket() as never);
@@ -289,7 +289,7 @@ describe("schedulerDO — live subscriptions", () => {
         expect.assertions(1);
 
         const state = createFakeStateWithSockets();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         const scheduled = await scheduler.fetch(post("/schedule", { args: {}, functionPath: "a", scheduledFor: Date.now() + 10_000 }));
         const { id } = await readSchedule(scheduled);
@@ -307,7 +307,7 @@ describe("schedulerDO — live subscriptions", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         // No WS hooks on the plain fake — broadcast must be a silent no-op.
         const response = await scheduler.fetch(post("/schedule", { args: {}, functionPath: "a", scheduledFor: Date.now() + 10_000 }));
@@ -319,7 +319,7 @@ describe("schedulerDO — live subscriptions", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         const response = await scheduler.fetch(new Request("https://scheduler.internal/ws", { headers: { Upgrade: "websocket" } }));
 
@@ -354,7 +354,7 @@ describe("schedulerDO — bounded listing", () => {
 
         seedHeaders(state, 150);
 
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const response = await scheduler.fetch(get("/list"));
         const body = await response.json<{ records: ScheduleRecord[]; truncated: boolean }>();
 
@@ -370,7 +370,7 @@ describe("schedulerDO — bounded listing", () => {
 
         seedHeaders(state, 42);
 
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const response = await scheduler.fetch(get("/list"));
         const body = await response.json<{ records: ScheduleRecord[]; truncated: boolean }>();
 
@@ -385,7 +385,7 @@ describe("schedulerDO — bounded listing", () => {
 
         seedHeaders(state, 150);
 
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         // Simulate an already-connected subscriber (as the sibling live-subscription
         // tests do above — the real `/ws` upgrade needs a runtime `WebSocketPair`,
@@ -416,7 +416,7 @@ describe("schedulerDO — bounded listing", () => {
         state.storageMap.set("pool:a", { inFlight: 0, maxConcurrency: 5 });
         state.storageMap.set("pool:b", { inFlight: 0, maxConcurrency: 5 });
 
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         const statusResponse = await scheduler.fetch(get("/status"));
         const status = await statusResponse.json<{ backlog: number; pools: { name: string; queued: number }[] }>();
@@ -444,7 +444,7 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
         expect.assertions(4);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
         const now = Date.now();
 
         const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: now - 1000 })));
@@ -466,7 +466,7 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
 
         await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 }));
 
@@ -503,7 +503,7 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
         expect.assertions(4);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
 
         const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 })));
 
@@ -552,7 +552,11 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
             expect.assertions(4);
 
             const state = createFakeState();
-            const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+            const scheduler = new FailingScheduler(
+                state,
+                { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" },
+                Number.POSITIVE_INFINITY,
+            );
 
             const id = await scheduledId(
                 await scheduler.fetch(
@@ -580,7 +584,11 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
 
             try {
                 const state = createFakeState();
-                const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+                const scheduler = new FailingScheduler(
+                    state,
+                    { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" },
+                    Number.POSITIVE_INFINITY,
+                );
 
                 const id = await scheduledId(
                     await scheduler.fetch(
@@ -606,7 +614,11 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
             expect.assertions(1);
 
             const state = createFakeState();
-            const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+            const scheduler = new FailingScheduler(
+                state,
+                { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" },
+                Number.POSITIVE_INFINITY,
+            );
 
             const id = await scheduledId(
                 await scheduler.fetch(
@@ -628,7 +640,11 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
             expect.assertions(1);
 
             const state = createFakeState();
-            const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+            const scheduler = new FailingScheduler(
+                state,
+                { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" },
+                Number.POSITIVE_INFINITY,
+            );
             const before = Date.now();
 
             await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", retry: { baseMs: 0, forever: true }, scheduledFor: before - 1000 }));
@@ -641,7 +657,11 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
             expect.assertions(1);
 
             const state = createFakeState();
-            const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+            const scheduler = new FailingScheduler(
+                state,
+                { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" },
+                Number.POSITIVE_INFINITY,
+            );
 
             await scheduler.fetch(
                 post("/schedule", {
@@ -663,7 +683,11 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
             expect.assertions(3);
 
             const state = createFakeState();
-            const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+            const scheduler = new FailingScheduler(
+                state,
+                { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" },
+                Number.POSITIVE_INFINITY,
+            );
 
             const id = await scheduledId(
                 await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", retry: { forever: true }, scheduledFor: Date.now() - 1000 })),
@@ -684,7 +708,7 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
         const realDelete = state.storage.delete.bind(state.storage);
 
         // `parkDead` writes `dead:<id>` and THEN clears the pending rows. Fail
@@ -748,7 +772,11 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
 
         try {
             const state = createFakeState();
-            const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+            const scheduler = new FailingScheduler(
+                state,
+                { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" },
+                Number.POSITIVE_INFINITY,
+            );
 
             const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 })));
 
@@ -779,7 +807,7 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 }));
         await scheduler.alarm();
@@ -800,7 +828,7 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const now = Date.now();
 
         // A stale index entry (past time) pointing at an id: header that no
@@ -829,7 +857,7 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
         // (simulates a deploy/binding regression). The job must be retried, not
         // silently deleted.
         const state = createFakeState();
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 })));
 
@@ -846,7 +874,7 @@ describe("schedulerDO — retry / dead-letter pipeline", () => {
 describe("schedulerDO — dead-letter admin endpoints", () => {
     /** Schedule a job and drive the alarm until it exhausts its retries and parks under `dead:`. */
     const parkDeadJob = async (state: ReturnType<typeof createFakeState>, functionPath = "f", requestedId?: string): Promise<string> => {
-        const scheduler = new FailingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
+        const scheduler = new FailingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, Number.POSITIVE_INFINITY);
         const id = await scheduledId(
             await scheduler.fetch(
                 post("/schedule", {
@@ -893,7 +921,7 @@ describe("schedulerDO — dead-letter admin endpoints", () => {
         const state = createFakeState();
         const id = await parkDeadJob(state);
         // A fresh DO instance over the same storage — the admin reader is separate from the failing dispatcher.
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         const deadResponse = await scheduler.fetch(get("/dead"));
         const listResponse = await scheduler.fetch(get("/list"));
@@ -911,7 +939,7 @@ describe("schedulerDO — dead-letter admin endpoints", () => {
 
         const state = createFakeState();
         const id = await parkDeadJob(state);
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         const response = await scheduler.fetch(post("/dead/retry", { id }));
         const result = await response.json<{ retried: boolean; scheduledFor: number }>();
@@ -932,7 +960,7 @@ describe("schedulerDO — dead-letter admin endpoints", () => {
         expect.assertions(3);
 
         const state = createFakeState();
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         // Minting over it stored the job under an id the caller never sees, so a
         // repeated call scheduled a SECOND job rather than answering 409.
@@ -951,7 +979,7 @@ describe("schedulerDO — dead-letter admin endpoints", () => {
 
         const state = createFakeState();
         const id = await parkDeadJob(state, "f", "invoice-42");
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         expect(id).toBe("invoice-42");
 
@@ -976,7 +1004,7 @@ describe("schedulerDO — dead-letter admin endpoints", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         const response = await scheduler.fetch(post("/dead/retry", { id: "nope" }));
         const result = await response.json<{ retried: boolean }>();
@@ -989,7 +1017,7 @@ describe("schedulerDO — dead-letter admin endpoints", () => {
 
         const state = createFakeState();
         const id = await parkDeadJob(state);
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         const firstResponse = await scheduler.fetch(post("/dead/cancel", { id }));
         const first = await firstResponse.json<{ removed: boolean }>();
@@ -1005,7 +1033,7 @@ describe("schedulerDO — dead-letter admin endpoints", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         const retryResponse = await scheduler.fetch(post("/dead/retry", {}));
         const cancelResponse = await scheduler.fetch(post("/dead/cancel", {}));
@@ -1035,7 +1063,7 @@ describe("schedulerDO — alarm contract (fake clock)", () => {
         factory: (state: ConstructorParameters<typeof SchedulerDO>[0], env: ConstructorParameters<typeof SchedulerDO>[1]) => T,
         now: number,
     ) => {
-        const created = createAlarmHarness(factory, { env: { LUNORA_ORIGIN_URL: "https://app.test" }, now });
+        const created = createAlarmHarness(factory, { env: { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, now });
 
         dispose = created.dispose;
 
@@ -1195,7 +1223,7 @@ describe("schedulerDO — real dispatch() fetch contract", () => {
         stubFetch(200);
 
         const state = createFakeState();
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 })));
 
         await scheduler.alarm();
@@ -1211,7 +1239,7 @@ describe("schedulerDO — real dispatch() fetch contract", () => {
         stubFetch(404);
 
         const state = createFakeState();
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 })));
 
         await scheduler.alarm();
@@ -1228,7 +1256,7 @@ describe("schedulerDO — real dispatch() fetch contract", () => {
         stubFetch(400);
 
         const state = createFakeState();
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 })));
 
         await scheduler.alarm();
@@ -1261,7 +1289,7 @@ describe("schedulerDO — real dispatch() fetch contract", () => {
         };
 
         const state = createFakeState();
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const id = await scheduledId(
             await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", retry: { maxAttempts: 1 }, scheduledFor: start - 1000 })),
         );
@@ -1297,7 +1325,7 @@ describe("schedulerDO — real dispatch() fetch contract", () => {
         };
 
         const state = createFakeState();
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const id = await scheduledId(
             await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", retry: { maxAttempts: 3 }, scheduledFor: start - 1000 })),
         );
@@ -1324,7 +1352,7 @@ describe("schedulerDO — real dispatch() fetch contract", () => {
         };
 
         const state = createFakeState();
-        const scheduler = new SchedulerDO(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new SchedulerDO(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 })));
 
         await expect(scheduler.alarm()).resolves.toBeUndefined();
@@ -1458,7 +1486,7 @@ describe("schedulerDO — scheduledFor validation", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         // String(1e21) === "1e+21": padStart can't zero-pad it and parseInt
         // recovery stops at the 'e', so such a job would mis-sort and fire at
@@ -1474,7 +1502,7 @@ describe("schedulerDO — scheduledFor validation", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         const nonIntegerResponse = await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: 1.5 }));
         const nonFiniteResponse = await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Number.POSITIVE_INFINITY }));
@@ -1487,7 +1515,7 @@ describe("schedulerDO — scheduledFor validation", () => {
         expect.assertions(1);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         // 999_999_999_999_999 (1e15 - 1) is the largest accepted value: it fits
         // in exactly TIME_PAD (15) digits, so its time-index key keeps the
@@ -1501,7 +1529,7 @@ describe("schedulerDO — scheduledFor validation", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         // 1e15 is 16 digits — one wider than TIME_PAD (15) — so it would zero-pad
         // to a 16-char key that sorts BEFORE shorter 15-char keys (e.g.
@@ -1568,7 +1596,7 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
 
         const state = createFakeState();
         // "poison" fails dispatch → recordRetry → retry:<id> put, which we make throw.
-        const scheduler = new SelectiveScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, new Set(["poison"]));
+        const scheduler = new SelectiveScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, new Set(["poison"]));
         const now = Date.now();
 
         const poisonId = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "poison", scheduledFor: now - 2000 })));
@@ -1605,7 +1633,7 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new SelectiveScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, new Set(["poison"]));
+        const scheduler = new SelectiveScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, new Set(["poison"]));
         const now = Date.now();
 
         const poisonId = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "poison", scheduledFor: now - 1000 })));
@@ -1617,7 +1645,7 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
         expect(scheduler.dispatched).toHaveLength(0);
 
         // Heal storage and let dispatch succeed this time, then re-fire.
-        const healed = new SelectiveScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }, new Set());
+        const healed = new SelectiveScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }, new Set());
 
         await healed.alarm();
 
@@ -1629,7 +1657,7 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
         expect.assertions(2);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const now = Date.now();
 
         const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "ok", scheduledFor: now - 1000 })));
@@ -1661,7 +1689,7 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
         expect.assertions(5);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "messages.send", scheduledFor: Date.now() - 1000 })));
 
         // The eviction. `drainRecordGuarded` deletes the `t:` claim and AWAITS
@@ -1681,7 +1709,7 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
         expect(state.storageMap.has(`id:${id}`)).toBe(true);
 
         // A FRESH instance: the crash ended the one that minted the orphan.
-        const revived = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const revived = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
         await revived.alarm();
 
@@ -1695,7 +1723,7 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
         expect.assertions(5);
 
         const state = createFakeState();
-        const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "messages.send", scheduledFor: Date.now() - 1000 })));
 
         // The same eviction as above — but the death happens BEFORE the trailing
@@ -1710,7 +1738,7 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
 
         // A FRESH instance, woken the only way anything can still wake it: a
         // request. `/status` is a plain read — it schedules nothing.
-        const revived = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+        const revived = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
         const status = await revived.fetch(get("/status"));
 
         expect(status.status).toBe(200);
@@ -1737,14 +1765,14 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
             expect.assertions(2);
 
             const state = createFakeState();
-            const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+            const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
             await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 }));
             await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() + 60_000 }));
             await scheduler.alarm();
 
             const listedPrefixes = recordListedPrefixes(state);
-            const revived = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+            const revived = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
             await revived.alarm();
 
@@ -1764,7 +1792,7 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
             state.storageMap.set("pq:0061:moved", "moved");
             state.storageMap.set("pq:0062:moved", "moved");
 
-            await new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }).fetch(get("/status"));
+            await new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }).fetch(get("/status"));
 
             expect(state.storageMap.has("pq:0061:moved")).toBe(false);
             expect(state.storageMap.has("pq:0062:moved")).toBe(true);
@@ -1775,7 +1803,7 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
             expect.assertions(2);
 
             const state = createFakeState();
-            const hanging = new BlockingScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+            const hanging = new BlockingScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
 
             await hanging.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 }));
             // The instance is "evicted" with this dispatch still open.
@@ -1787,7 +1815,7 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
 
             const listedPrefixes = recordListedPrefixes(state);
 
-            await new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" }).fetch(get("/status"));
+            await new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" }).fetch(get("/status"));
 
             expect(listedPrefixes()).toContain("id:");
 
@@ -1799,7 +1827,7 @@ describe("schedulerDO — per-record drain isolation (storage throw)", () => {
             expect.assertions(1);
 
             const state = createFakeState();
-            const scheduler = new TestScheduler(state, { LUNORA_ORIGIN_URL: "https://app.test" });
+            const scheduler = new TestScheduler(state, { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" });
             const id = await scheduledId(await scheduler.fetch(post("/schedule", { args: {}, functionPath: "f", scheduledFor: Date.now() - 1000 })));
             const innerDelete = state.storage.delete.bind(state.storage);
 

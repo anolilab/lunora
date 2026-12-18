@@ -91,6 +91,64 @@ describe("memoizePromise", () => {
         expect(map.get("a")).toBe(second);
     });
 
+    describe("an entry orphaned by a request that has ended", () => {
+        const ORPHANED = "This promise was created by a request that has since ended, so it can never settle.";
+
+        it("lets a later caller evict it and run the work itself", async () => {
+            expect.assertions(3);
+
+            const map = new Map<string, Promise<string>>();
+            const stuck = deferred<string>();
+
+            memoizePromise(map, "a", () => stuck.promise).catch(() => {});
+
+            const start = vi.fn<() => Promise<string>>().mockResolvedValue("rebuilt");
+            const waiter = memoizePromise(map, "a", start);
+
+            // What the runtime does to a request awaiting a promise whose creator is gone.
+            stuck.reject(new Error(ORPHANED));
+
+            await expect(waiter).resolves.toBe("rebuilt");
+            expect(start).toHaveBeenCalledTimes(1);
+            // The retry is cached like any other run.
+            await expect(memoizePromise(map, "a", start)).resolves.toBe("rebuilt");
+        });
+
+        it("coalesces several waiters onto the one retry", async () => {
+            expect.assertions(2);
+
+            const map = new Map<string, Promise<string>>();
+            const stuck = deferred<string>();
+
+            memoizePromise(map, "a", () => stuck.promise).catch(() => {});
+
+            const start = vi.fn<() => Promise<string>>().mockResolvedValue("rebuilt");
+            const waiters = [memoizePromise(map, "a", start), memoizePromise(map, "a", start), memoizePromise(map, "a", start)];
+
+            stuck.reject(new Error(ORPHANED));
+
+            await expect(Promise.all(waiters)).resolves.toStrictEqual(["rebuilt", "rebuilt", "rebuilt"]);
+            expect(start).toHaveBeenCalledTimes(1);
+        });
+
+        it("hands every waiter an ordinary failure rather than retrying it", async () => {
+            expect.assertions(2);
+
+            const map = new Map<string, Promise<string>>();
+            const failing = deferred<string>();
+
+            memoizePromise(map, "a", () => failing.promise).catch(() => {});
+
+            const start = vi.fn<() => Promise<string>>().mockResolvedValue("never");
+            const waiter = memoizePromise(map, "a", start);
+
+            failing.reject(new Error("transient"));
+
+            await expect(waiter).rejects.toThrow("transient");
+            expect(start).not.toHaveBeenCalled();
+        });
+    });
+
     it("bounds the map FIFO when maxEntries is given, evicting on insert only", async () => {
         expect.assertions(3);
 

@@ -39,6 +39,12 @@ import { isSecretKeyName } from "../../../shared/secret-key";
 interface SecretEntry {
     /** One sentence describing what this secret is and how to obtain it. */
     description: string;
+
+    /**
+     * The entry is scaffolded into `.dev.vars`, but a deployed worker never needs it (a development-only provider's
+     * signing secret), so a deploy neither requires it on the target nor pushes it there.
+     */
+    developmentOnly?: true;
     /** URL to the package or provider docs for this secret. */
     docsUrl: string;
     /** The env-var key as it appears in `.dev.vars`, e.g. `AUTH_SECRET`. */
@@ -279,6 +285,17 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
             placeholderValue: "<your-creem-webhook-secret>",
         },
     ],
+    // Development only: the dev provider refuses to build outside `development`, so this secret is
+    // never a production one. It signs the simulated webhooks the dev pages deliver.
+    "@lunora/payment/dev": [
+        {
+            description: "Signing secret for the dev payment provider's simulated webhooks, only used in development. Generate with: openssl rand -hex 32",
+            developmentOnly: true,
+            docsUrl: "https://lunora.sh/docs/packages/payment/dev",
+            key: "LUNORA_DEV_PAYMENT_SECRET",
+            placeholderValue: "replace-with-openssl-rand-hex-32",
+        },
+    ],
     "@lunora/payment/dodopayments": [
         {
             description: "Dodo Payments API key (bearer token) for the Dodo Payments adapter. Obtain at https://app.dodopayments.com/developer/api-keys",
@@ -290,20 +307,20 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
             description:
                 "Dodo Payments webhook signing secret (whsec_…) for verifying event payloads. Obtain at https://app.dodopayments.com/developer/webhooks",
             docsUrl: "https://lunora.sh/docs/packages/payment#dodo-payments",
-            key: "DODO_PAYMENTS_WEBHOOK_KEY",
+            key: "DODO_PAYMENTS_WEBHOOK_SECRET",
             placeholderValue: "<your-dodo-payments-webhook-secret>",
         },
     ],
     "@lunora/payment/polar": [
         {
             description: "Polar access token for the Polar payment adapter. Obtain at https://polar.sh/settings/tokens",
-            docsUrl: "https://lunora.sh/docs/packages/payment#polar",
+            docsUrl: "https://lunora.sh/docs/packages/payment/polar",
             key: "POLAR_ACCESS_TOKEN",
             placeholderValue: "<your-polar-access-token>",
         },
         {
             description: "Polar webhook secret for verifying event payloads from Polar. Obtain at https://polar.sh/settings/webhooks",
-            docsUrl: "https://lunora.sh/docs/packages/payment#polar",
+            docsUrl: "https://lunora.sh/docs/packages/payment/polar",
             key: "POLAR_WEBHOOK_SECRET",
             placeholderValue: "<your-polar-webhook-secret>",
         },
@@ -311,13 +328,13 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
     "@lunora/payment/stripe": [
         {
             description: "Stripe secret key (sk_test_…). Required when using the Stripe adapter. Obtain at https://dashboard.stripe.com/apikeys",
-            docsUrl: "https://lunora.sh/docs/packages/payment#stripe",
+            docsUrl: "https://lunora.sh/docs/packages/payment/stripe",
             key: "STRIPE_SECRET_KEY",
             placeholderValue: "<your-stripe-secret-key>",
         },
         {
             description: "Stripe webhook signing secret (whsec_…) for verifying event payloads. Obtain at https://dashboard.stripe.com/webhooks",
-            docsUrl: "https://lunora.sh/docs/packages/payment#stripe",
+            docsUrl: "https://lunora.sh/docs/packages/payment/stripe",
             key: "STRIPE_WEBHOOK_SECRET",
             placeholderValue: "<your-stripe-webhook-secret>",
         },
@@ -346,7 +363,7 @@ const PACKAGE_SECRETS_REGISTRY: Readonly<Record<string, ReadonlyArray<SecretEntr
  * secret-LOOKING key nothing here declares (`OPENAI_API_KEY`, a project's own
  * `*_CLIENT_SECRET`) is provider-issued as far as Lunora knows: minting for it
  * writes a value the provider rejects at runtime and hides the gap from
- * `lunora env doctor`, whose job is to report it as unfilled.
+ * `lunora doctor`, whose job is to report it as unfilled.
  */
 const MINTABLE_SECRET_KEYS: ReadonlySet<string> = new Set([
     ...EXTRA_MINTABLE_SECRET_KEYS,
@@ -356,24 +373,73 @@ const MINTABLE_SECRET_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The keys only a development-only entry declares. A deploy skips them: they stay in `.dev.vars` for local work and are
+ * never required on, nor pushed to, a deployed worker. A key that any other entry also declares is not here.
+ */
+const DEVELOPMENT_ONLY_SECRET_KEYS: ReadonlySet<string> = (() => {
+    const entries = [...CORE_SECRETS, ...Object.values(PACKAGE_SECRETS_REGISTRY).flat()];
+    const deployed = new Set(entries.filter((entry) => entry.developmentOnly !== true).map((entry) => entry.key));
+
+    return new Set(entries.filter((entry) => entry.developmentOnly === true && !deployed.has(entry.key)).map((entry) => entry.key));
+})();
+
+/**
+ * A source that renames a registry key: the app reads `package`'s secret `from` under the env name `to` (it passes
+ * `secret: env.BETTER_AUTH_SECRET`, not the registry's `AUTH_SECRET`). The package's source stays; this one swaps the name in
+ * what {@link secretsForPackages} lists and {@link mintableSecretKeysFor} may mint, so every command that resolves a project's
+ * secrets from its sources follows the app's own name with no further change.
+ */
+const renameSource = (source: string, from: string, to: string): string => `${source}#${from}=${to}`;
+
+const RENAME_SOURCE = /^[^#]+#(?<from>[A-Z0-9_]+)=(?<to>\w+)$/u;
+
+/** The `from` → `to` renames the sources carry. */
+const renamesOf = (packageNames: ReadonlyArray<string>): ReadonlyMap<string, string> =>
+    new Map(
+        packageNames.flatMap((name) => {
+            const { from, to } = RENAME_SOURCE.exec(name)?.groups ?? {};
+
+            return from === undefined || to === undefined ? [] : [[from, to] as const];
+        }),
+    );
+
+/**
  * The keys a project may mint, given its secret sources. The relay key is withheld only from a project that just constructs
  * `EventLogDOClient`: that worker must take its host's value, so a fresh one would only be refused. Every other project mints it,
  * including one with no relay source at all, where a generated value is never read and so does no harm.
  */
 const mintableSecretKeysFor = (packageNames: ReadonlyArray<string>): ReadonlySet<string> => {
     const clientOnly = packageNames.includes(RELAY_CLIENT_SOURCE) && !packageNames.some((name) => RELAY_HOST_SOURCES.has(name));
+    const keys = new Set(clientOnly ? MINTABLE_SECRET_KEYS : [...MINTABLE_SECRET_KEYS, SHARD_RELAY_SECRET_KEY]);
+    // A name an active package declares as provider-issued stays unminted when another key is renamed to it: minting would write
+    // random bytes into a value its provider issues.
+    const providerIssued = new Set(
+        [...CORE_SECRETS, ...packageNames.flatMap((name) => PACKAGE_SECRETS_REGISTRY[name] ?? [])]
+            .map((entry) => entry.key)
+            .filter((key) => !MINTABLE_SECRET_KEYS.has(key)),
+    );
 
-    return clientOnly ? MINTABLE_SECRET_KEYS : new Set([...MINTABLE_SECRET_KEYS, SHARD_RELAY_SECRET_KEY]);
+    // A renamed key is minted under its new name, and the old one is no longer the app's to mint.
+    for (const [from, to] of renamesOf(packageNames)) {
+        if (keys.delete(from) && !providerIssued.has(to)) {
+            keys.add(to);
+        }
+    }
+
+    return keys;
 };
 
 const secretsForPackages = (packageNames: ReadonlyArray<string>): SecretEntry[] => {
+    const renames = renamesOf(packageNames);
     const result: SecretEntry[] = [];
 
     for (const name of packageNames) {
-        for (const entry of PACKAGE_SECRETS_REGISTRY[name] ?? []) {
+        for (const declared of PACKAGE_SECRETS_REGISTRY[name] ?? []) {
+            const key = renames.get(declared.key) ?? declared.key;
+
             // Two sources can declare one key (a host with both the registry and the log): list it once.
-            if (!result.some((existing) => existing.key === entry.key)) {
-                result.push(entry);
+            if (!result.some((existing) => existing.key === key)) {
+                result.push(key === declared.key ? declared : { ...declared, key });
             }
         }
     }
@@ -384,9 +450,11 @@ const secretsForPackages = (packageNames: ReadonlyArray<string>): SecretEntry[] 
 export type { SecretEntry };
 export {
     CORE_SECRETS,
+    DEVELOPMENT_ONLY_SECRET_KEYS,
     MINTABLE_SECRET_KEYS,
     mintableSecretKeysFor,
     PACKAGE_SECRETS_REGISTRY,
+    renameSource,
     secretsForPackages,
     SHARD_RELAY_HOST_PLACEHOLDER,
     SHARD_RELAY_SECRET_KEY,

@@ -14,7 +14,7 @@ It sits outside both engines because both need it and neither may depend on the 
 
 ## Why a package rather than a folder under `shared/`
 
-`shared/` is for tiny, genuinely dependency-free leaf helpers that must not create a dependency edge. This is ~1,100 lines across five modules with an internal dependency order, its own test suite, and one import of `@lunora/errors` (the query surface's refusals have to carry a code the runtime renders as a 400; a bare `TypeError` surfaces as a 500).
+`shared/` is for tiny, genuinely dependency-free leaf helpers that must not create a dependency edge. This is ~1,200 lines across five modules with an internal dependency order, its own test suite, and one import of `@lunora/errors` (the query surface's refusals have to carry a code the runtime renders as a 400; a bare `TypeError` surfaces as a 500).
 
 As a package it gets ESLint, its own tests and its own coverage gate. As `private`, being a package costs nothing on npm.
 
@@ -37,7 +37,7 @@ The recorded profile is `<analyzer>:<field>`, not the analyzer alone — re-poin
 What that rebuild costs a reader depends on which half of the profile moved:
 
 - **The analyzer moved** (a language change, or an `ANALYZER_VERSION` bump). Coverage is latched through the rebuild and **reads keep being served** — under the previous analysis rules, row by row, until each row's turn comes. The stored rows still answer about the column that was asked for.
-- **The field moved.** Coverage is dropped (`searchCoverageSurvives` compares the recorded field, not the analyzer), so **reads refuse with `SEARCH_INDEX_BUILDING` until the re-walk completes** — the stored rows hold another column's text, and serving them would answer confidently with matches from the column the index was pointed away from. The window is bounded by one walk, and `backfillSearch` closes it without waiting for write traffic to drive the re-walk. One call finishes the walk by default — but it takes a `maxPages` budget and returns `{ done: false, pages }` when that budget runs out, because a table large enough to outrun the isolate's CPU budget has to be paged across several calls. Treat "one call" as true for a modest index and as a loop over `done` for a large one.
+- **The field moved.** Coverage is dropped (`searchCoverageSurvives` compares the recorded field, not the analyzer), so **reads refuse with `SEARCH_INDEX_BUILDING` until the re-walk completes** — the stored rows hold another column's text, and serving them would answer confidently with matches from the column the index was pointed away from. The window is bounded by one walk, and the `__lunora_admin__:backfillSearch` admin RPC closes it without waiting for write traffic to drive the re-walk. One call finishes the walk by default — but it takes a `maxPages` budget and returns `{ done: false, pages }` when that budget runs out, because a table large enough to outrun the isolate's CPU budget has to be paged across several calls. Treat "one call" as true for a modest index and as a loop over `done` for a large one.
 
 If you change folding, stopwords, the token-length cap, or (one day) stemming, bump `ANALYZER_VERSION`. Not doing so leaves every existing index half-matching, silently, for the rest of its life.
 

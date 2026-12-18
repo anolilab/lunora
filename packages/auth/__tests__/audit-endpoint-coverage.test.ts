@@ -14,24 +14,23 @@ import { eventForPath } from "../src/audit-hooks";
 import {
     admin,
     anonymous,
-    apiKey,
     deviceAuthorization,
     emailOTP,
     magicLink,
     multiSession,
-    oauthDeviceAuthorization,
-    oauthProvider,
     oneTap,
     oneTimeToken,
     organization,
-    passkey,
     phoneNumber,
-    scim,
     siwe,
     twoFactor,
     username,
 } from "../src/plugins";
+import { apiKey } from "../src/plugins-api-key";
 import { sso } from "../src/plugins-enterprise";
+import { oauthDeviceAuthorization, oauthProvider } from "../src/plugins-oauth-provider";
+import { passkey } from "../src/plugins-passkey";
+import { scim } from "../src/plugins-scim";
 
 const pathsOf = (endpoints: Record<string, { path?: string }> | undefined): string[] =>
     Object.values(endpoints ?? {}).flatMap((endpoint) => (typeof endpoint.path === "string" ? [endpoint.path] : []));

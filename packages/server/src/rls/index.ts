@@ -41,8 +41,18 @@
  *
  * builders.mutation.use(rls(definePolicies([policy]), { roles: [admin] }));
  * ```
+ *
+ * `forbid(...)` declares a policy that only refuses, and wins over every grant:
+ *
+ * ```ts
+ * const noArchivedEdits = forbid({ table: "posts", on: "update", when: () => ({ archived: true }) });
+ * ```
  */
-export { createPolicyDsl, definePermission, definePolicies, definePolicy, defineRole } from "./define";
+export { createPolicyDsl, definePermission, definePolicies, definePolicy, defineRole, forbid } from "./define";
+export type { AccessExplanation, AccessIdentity, ExplainAccessInput, ExplainSchema, PolicyEvaluation } from "./explain";
+export { explainAccess } from "./explain";
+export type { ExplainProcedureAccessInput, ProcedureAccessExplanation, RlsProcedure, RlsStep } from "./explain-procedure";
+export { explainProcedureAccess } from "./explain-procedure";
 export type { RlsContextIn } from "./middleware";
 export { rls } from "./middleware";
 export { allowAll, deny, isDeny, toWhereInput } from "./predicates";
@@ -59,5 +69,7 @@ export type {
     RlsOptions,
     Role,
     TypedDefinePolicyInput,
+    TypedForbid,
+    TypedForbidInput,
     WhereInput,
 } from "./types";

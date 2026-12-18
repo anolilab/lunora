@@ -42,8 +42,10 @@ const baseInferred = (overrides: Partial<InferredBindings> = {}): InferredBindin
         usesNotifyFcmTokenSource: false,
         usesNotifyWebPush: false,
         usesRequestSecretTool: false,
+        usesResend: false,
         usesPaymentAutumn: false,
         usesPaymentCreem: false,
+        usesPaymentDev: false,
         usesPaymentDodopayments: false,
         usesPaymentPolar: false,
         usesPayments: false,
@@ -806,6 +808,25 @@ describe("reconcileWranglerBindings", () => {
         write(["API_KEY", "LUNORA_ADMIN_TOKEN"]);
 
         expect(reconcileWranglerBindings(root, baseInferred()).warnings.join(" ")).not.toMatch(/secrets\.required/u);
+    });
+
+    it("does not ask a list to add a key the app marks optional", () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(root, "wrangler.jsonc"),
+            JSON.stringify({
+                compatibility_date: "2026-04-07",
+                durable_objects: { bindings: [{ class_name: "ShardDO", name: "SHARD" }] },
+                migrations: [{ new_sqlite_classes: ["ShardDO"], tag: "v1" }],
+                name: "lunora-app",
+                secrets: { required: ["API_KEY"] },
+            }),
+            "utf8",
+        );
+        writeFileSync(join(root, ".dev.vars.example"), ["# lunora:optional", "LUNORA_ADMIN_TOKEN=", ""].join("\n"), "utf8");
+
+        expect(reconcileWranglerBindings(root, baseInferred()).warnings.join(" ")).not.toMatch(/secrets\.required without/u);
     });
 
     it("warns when Flagship binding mode is used but no flagship binding exists, without writing one", () => {

@@ -16,7 +16,7 @@ import { useShardKey } from "../../hooks/use-shard-key";
 import { useT } from "../../i18n/i18n-context";
 import type { LogEntry, LogLevel, RequestLogEntry, RequestLogQuery, RequestOutcome } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
-import { recordShard } from "../../lib/shard-history";
+import { recordShard, useShardScope } from "../../lib/shard-history";
 import flooredRectObserver from "../../lib/virtual-rect";
 import { ArchiveFeed } from "./archive-feed";
 import type { BadgeVariant } from "./log-level-variant";
@@ -140,7 +140,9 @@ const tablesLabel = (tables: string[]): string => (tables.length === 0 ? "—" :
  * outcome, duration, and the read/written table sets.
  */
 const RequestRow = ({ entry, index, measureRef, onOpenTrace, start }: RequestRowProps): ReactElement => {
+    const t = useT();
     const style = { ...ROW_BASE_STYLE, transform: `translateY(${String(start)}px)` };
+    const { dataSource } = entry;
 
     return (
         <div
@@ -170,6 +172,16 @@ const RequestRow = ({ entry, index, measureRef, onOpenTrace, start }: RequestRow
                 {`${String(Math.round(entry.durationMs))}ms`}
             </span>
             <span className="flex-1 truncate text-muted-foreground" role="gridcell">
+                {dataSource !== undefined && (
+                    <Badge
+                        className="me-2"
+                        data-testid="lg-req-data-source"
+                        title={t("Read live from {environment} at changelog seq {seq}", { environment: dataSource.environment, seq: dataSource.changelogSeq })}
+                        variant="info"
+                    >
+                        {`${dataSource.environment} @${String(dataSource.changelogSeq)}`}
+                    </Badge>
+                )}
                 {entry.outcome === "error" && entry.errorMessage !== undefined
                     ? entry.errorMessage
                     : `r:${tablesLabel(entry.tablesRead)} · w:${tablesLabel(entry.tablesWritten)}`}
@@ -341,6 +353,7 @@ const summarizeLogs = (entries: ReadonlyArray<LogEntry>): LogSummary => {
  */
 export const LogsPanel = ({ initialShardKey }: LogsPanelProps): ReactElement => {
     const t = useT();
+    const shardScope = useShardScope();
 
     const [view, setView] = useState<LogsView>("requests");
     const { queryShardKey, setShardKey, shardKey } = useShardKey(initialShardKey);
@@ -401,9 +414,9 @@ export const LogsPanel = ({ initialShardKey }: LogsPanelProps): ReactElement => 
     useEffect(() => {
         // eslint-disable-next-line react-you-might-not-need-an-effect/no-event-handler -- recording the browsed shard is derived from the resolved read (a value, not a discrete event); writing it when the data lands is the correct pattern.
         if (activeQuery.data !== undefined) {
-            recordShard(queryShardKey);
+            recordShard(shardScope, queryShardKey);
         }
-    }, [activeQuery.data, queryShardKey]);
+    }, [activeQuery.data, queryShardKey, shardScope]);
 
     // AND-composed client-side filter for the Errors view (level allow-set,
     // function-path substring, message substring, relative time window), derived

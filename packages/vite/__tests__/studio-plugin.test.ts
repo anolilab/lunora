@@ -69,6 +69,7 @@ describe("buildStudioUrl", () => {
 
 /** Admin token written into the project root the plugin is configured with. */
 const PROJECT_ROOT_TOKEN = "tok-from-project-root";
+const WORKER_TOKEN = "tok-from-worker-directory";
 
 describe("studioPlugin", () => {
     it("is a dev-only plugin with a configureServer hook", () => {
@@ -83,7 +84,7 @@ describe("studioPlugin", () => {
         expectTypeOf(plugin.configureServer).not.toBeUndefined();
     });
 
-    it("serves static studio HTML at /__lunora and passes other paths through", () => {
+    it("serves static studio HTML at /__lunora and passes other paths through", async () => {
         expect.assertions(7);
 
         const plugin = studioPlugin(makeOptions());
@@ -126,11 +127,15 @@ describe("studioPlugin", () => {
 
         // The studio path serves the static HTML verbatim — no transform, and
         // it points at the prebuilt static bundle, not a source module.
-        const end = vi.fn<(chunk?: string) => void>();
+        const dashEnded = Promise.withResolvers<undefined>();
+        const end = vi.fn<(chunk?: string) => void>(() => {
+            dashEnded.resolve(undefined);
+        });
         const dashResponse = { end, setHeader: vi.fn<(name: string, value: string) => void>(), statusCode: 0 } as unknown as ServerResponse;
         const dashNext = vi.fn<() => void>();
 
         middleware?.({ url: STUDIO_PATH }, dashResponse, dashNext);
+        await dashEnded.promise;
 
         expect(dashNext).not.toHaveBeenCalled();
         expect(end).toHaveBeenCalledTimes(1);
@@ -217,6 +222,7 @@ describe("studioPlugin", () => {
             config: {
                 base,
                 logger: { info: vi.fn<(message: string) => void>(), warnOnce: vi.fn<(message: string) => void>() },
+                root: options.projectRoot,
                 server: { host: configuredHost },
             },
             httpServer: { listening: false, once: vi.fn<() => void>() },
@@ -237,14 +243,18 @@ describe("studioPlugin", () => {
         return middleware;
     };
 
-    const makeResponse = (): { end: ReturnType<typeof vi.fn>; response: ServerResponse } => {
-        const end = vi.fn<(chunk?: string) => void>();
+    // The document is sent once its render settles, so a test of it awaits `ended`.
+    const makeResponse = (): { end: ReturnType<typeof vi.fn>; ended: Promise<undefined>; response: ServerResponse } => {
+        const ended = Promise.withResolvers<undefined>();
+        const end = vi.fn<(chunk?: string) => void>(() => {
+            ended.resolve(undefined);
+        });
         const response = { end, setHeader: vi.fn<(name: string, value: string) => void>(), statusCode: 0 } as unknown as ServerResponse;
 
-        return { end, response };
+        return { end, ended: ended.promise, response };
     };
 
-    it("serves the studio at the base-prefixed URL it announces", () => {
+    it("serves the studio at the base-prefixed URL it announces", async () => {
         expect.assertions(3);
 
         // This middleware runs BEFORE Vite's base middleware strips the prefix,
@@ -254,6 +264,7 @@ describe("studioPlugin", () => {
         const prefixed = makeResponse();
 
         middleware({ url: "/app/__lunora" }, prefixed.response, vi.fn<() => void>());
+        await prefixed.ended;
 
         expect((prefixed.end.mock.calls[0] as [string])[0]).toContain(`${STUDIO_PATH}/studio.js`);
 
@@ -262,6 +273,7 @@ describe("studioPlugin", () => {
         const next = vi.fn<() => void>();
 
         middleware({ url: STUDIO_PATH }, bare.response, next);
+        await bare.ended;
 
         expect(next).not.toHaveBeenCalled();
         expect(bare.end).toHaveBeenCalledTimes(1);
@@ -280,9 +292,10 @@ describe("studioPlugin", () => {
         writeFileSync(join(root, ".dev.vars"), `LUNORA_ADMIN_TOKEN=${JSON.stringify(PROJECT_ROOT_TOKEN)}\n`, "utf8");
 
         const middleware = installMiddleware("localhost", "/", makeOptions({ projectRoot: root, schemaDir: "backend" }));
-        const { end, response } = makeResponse();
+        const { end, ended, response } = makeResponse();
 
         middleware({ url: STUDIO_PATH }, response, vi.fn<() => void>());
+        await ended;
 
         expect((end.mock.calls[0] as [string])[0]).toContain(PROJECT_ROOT_TOKEN);
 
@@ -310,13 +323,62 @@ describe("studioPlugin", () => {
         expect((edit.end.mock.calls[0] as [string])[0]).not.toContain("no-schema-file");
     });
 
-    it("serves the token-bearing document with no-store and no ETag", () => {
+    it("reads the admin token from the .dev.vars beside the worker's wrangler config", async () => {
+        expect.assertions(2);
+
+        const root = mkdtempSync(join(tmpdir(), "lunora-studio-worker-"));
+
+        mkdirSync(join(root, "worker"), { recursive: true });
+        writeFileSync(join(root, ".dev.vars"), `LUNORA_ADMIN_TOKEN=${JSON.stringify(PROJECT_ROOT_TOKEN)}\n`, "utf8");
+        writeFileSync(join(root, "worker", ".dev.vars"), `LUNORA_ADMIN_TOKEN=${JSON.stringify(WORKER_TOKEN)}\n`, "utf8");
+
+        // The worker only verifies the token wrangler loads, from beside `cloudflare({ configPath })`.
+        const middleware = installMiddleware("localhost", "/", makeOptions({ cloudflare: { configPath: "worker/wrangler.jsonc" }, projectRoot: root }));
+        const { end, ended, response } = makeResponse();
+
+        middleware({ url: STUDIO_PATH }, response, vi.fn<() => void>());
+        await ended;
+
+        expect((end.mock.calls[0] as [string])[0]).toContain(WORKER_TOKEN);
+        expect((end.mock.calls[0] as [string])[0]).not.toContain(PROJECT_ROOT_TOKEN);
+    });
+
+    it("tells the studio about a lunora dev --remote-data session, and nothing without one", async () => {
+        expect.assertions(2);
+
+        vi.stubEnv(
+            "LUNORA_REMOTE_DATA_SESSION",
+            JSON.stringify({ environment: "staging", origin: "https://app-staging.example.workers.dev", writable: false }),
+        );
+
+        try {
+            const live = makeResponse();
+
+            installMiddleware("localhost")({ url: STUDIO_PATH }, live.response, vi.fn<() => void>());
+            await live.ended;
+
+            // eslint-disable-next-line no-secrets/no-secrets -- the injected session global, not a credential
+            expect((live.end.mock.calls[0] as [string])[0]).toContain('window.__LUNORA_REMOTE_DATA__={"environment":"staging","writable":false};');
+        } finally {
+            vi.unstubAllEnvs();
+        }
+
+        const local = makeResponse();
+
+        installMiddleware("localhost")({ url: STUDIO_PATH }, local.response, vi.fn<() => void>());
+        await local.ended;
+
+        expect((local.end.mock.calls[0] as [string])[0]).not.toContain("__LUNORA_REMOTE_DATA__");
+    });
+
+    it("serves the token-bearing document with no-store and no ETag", async () => {
         expect.assertions(3);
 
         const middleware = installMiddleware("localhost");
-        const { end, response } = makeResponse();
+        const { end, ended, response } = makeResponse();
 
         middleware({ url: STUDIO_PATH }, response, vi.fn<() => void>());
+        await ended;
 
         const headers = Object.fromEntries((response.setHeader as ReturnType<typeof vi.fn>).mock.calls as [string, string][]);
 
@@ -424,12 +486,11 @@ describe("studioPlugin", () => {
         expect.assertions(2);
 
         const middleware = installMiddleware(host);
-        const { response } = makeResponse();
+        const { ended, response } = makeResponse();
         const next = vi.fn<() => void>();
 
         middleware({ url: STUDIO_PATH }, response, next);
-        await Promise.resolve();
-        await Promise.resolve();
+        await ended;
 
         expect(response.statusCode).toBe(200);
         expect(next).not.toHaveBeenCalled();
@@ -439,12 +500,11 @@ describe("studioPlugin", () => {
         expect.assertions(2);
 
         const middleware = installMiddleware("localhost");
-        const { response } = makeResponse();
+        const { ended, response } = makeResponse();
         const next = vi.fn<() => void>();
 
         middleware({ url }, response, next);
-        await Promise.resolve();
-        await Promise.resolve();
+        await ended;
 
         expect(next).not.toHaveBeenCalled();
         expect(response.statusCode).toBe(200);
@@ -605,16 +665,17 @@ describe("studioPlugin", () => {
 
     it.each([`${STUDIO_PATH}/globals`, `${STUDIO_PATH}/data`, `${STUDIO_PATH}/logs/123`])(
         "serves the SPA history fallback for deep-link sub-route %s (no 404)",
-        (url) => {
+        async (url) => {
             expect.assertions(3);
 
             // A hard load of a router sub-route must serve the document so the
             // client router can boot there — not pass through to a 404.
             const middleware = installMiddleware("localhost");
-            const { end, response } = makeResponse();
+            const { end, ended, response } = makeResponse();
             const next = vi.fn<() => void>();
 
             middleware({ url }, response, next);
+            await ended;
 
             expect(next).not.toHaveBeenCalled();
             expect(response.statusCode).toBe(200);

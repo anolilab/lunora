@@ -8,7 +8,7 @@ import { LunoraProvider } from "../src/lunora-provider";
 import useAuth from "../src/use-auth";
 import { createMockClient } from "./mock-client";
 
-let setTokenHandle: ((token: string | null) => void) | undefined;
+let setTokenHandle: ((token: string | null, subject: string | null) => void) | undefined;
 
 const Gates = (): ReactElement => {
     const { setToken } = useAuth();
@@ -104,7 +104,7 @@ describe("auth gate components", () => {
         mock.setCurrentUser({ id: "u_1" });
 
         act(() => {
-            setTokenHandle!("jwt-123");
+            setTokenHandle!("jwt-123", "jwt-123");
         });
 
         expect(screen.getByTestId("loading").textContent).toBe("loading");

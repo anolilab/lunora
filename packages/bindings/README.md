@@ -13,7 +13,7 @@
 # @lunora/bindings
 
 The lightweight Cloudflare binding helpers for Lunora, in one install with
-per-binding subpaths — each is a thin, zero-dependency `ctx.*` facade over its
+per-binding subpaths — each is a thin `ctx.*` facade with no third-party dependencies, over its
 Cloudflare binding:
 
 | Subpath                          | `ctx.*`            | Cloudflare binding     |

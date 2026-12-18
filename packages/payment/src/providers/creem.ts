@@ -22,6 +22,7 @@ import type { PaymentAdapter, WebhookInput } from "../adapter";
 import { LunoraPaymentError } from "../errors";
 import { asRecord, readAny, readAnyNumber, readBoolean, readEpochMs, readNumber, readString, referenceFromMetadata } from "../json";
 import { moneyFromMinor, zeroMoney } from "../money";
+import requireCustomerEmail from "../require-customer-email";
 import type {
     CaptureInput,
     CheckoutInput,
@@ -388,7 +389,7 @@ export const createCreemAdapter = (options: CreemAdapterOptions): PaymentAdapter
                 return toCustomer(
                     asRecord(
                         await client.customers.create({
-                            email: ref.email ?? "",
+                            email: requireCustomerEmail("creem", ref),
                             externalId: ref.referenceId,
                             // Pin the framework-controlled `referenceId` LAST so caller metadata can never
                             // override it (same pattern as `createCheckout`). The recovery path below looks

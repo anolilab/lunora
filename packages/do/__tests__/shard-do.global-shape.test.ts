@@ -293,7 +293,7 @@ describe("shardDO global-shape poll tier", () => {
     });
 
     it("fails an over-cap global shape closed: error frame, no poke, no armed alarm", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const sockets: FakeWebSocket[] = [];
         const shard = new GlobalShapeShard(makeState(sockets), {});
@@ -315,9 +315,13 @@ describe("shardDO global-shape poll tier", () => {
         // The refused shape errors instead of acking, and carries no seed poke.
         expect(frameTypes(ws)).toStrictEqual(["error"]);
 
-        const errorFrame = ws.sent.map((raw) => JSON.parse(raw) as { code?: string; type?: string }).find((frame) => frame.type === "error");
+        const errorFrame = ws.sent
+            .map((raw) => JSON.parse(raw) as { code?: string; error?: { docsUrl?: string }; type?: string })
+            .find((frame) => frame.type === "error");
 
         expect(errorFrame?.code).toBe("SHAPE_GLOBAL_TOO_LARGE");
+        // A bare refusal never passes through `toErrorBody`, so the frame resolves the catalog link itself.
+        expect(errorFrame?.error?.docsUrl).toBe("https://lunora.sh/docs/errors#shape_global_too_large");
         expect(alarmBox.scheduled).toBeNull();
     });
 

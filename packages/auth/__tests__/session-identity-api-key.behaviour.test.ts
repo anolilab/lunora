@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { apiKey } from "../src/plugins";
+import { apiKey } from "../src/plugins-api-key";
 import { resolveSessionIdentity } from "../src/session-identity";
 import createMemoryAuth from "./helpers/memory-auth";
 

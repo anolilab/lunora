@@ -1,3 +1,7 @@
+## @lunora/browser [1.0.0-alpha.96](https://github.com/anolilab/lunora/compare/@lunora/browser@1.0.0-alpha.95...@lunora/browser@1.0.0-alpha.96) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+
 ## @lunora/browser [1.0.0-alpha.95](https://github.com/anolilab/lunora/compare/@lunora/browser@1.0.0-alpha.94...@lunora/browser@1.0.0-alpha.95) (2026-11-02)
 
 

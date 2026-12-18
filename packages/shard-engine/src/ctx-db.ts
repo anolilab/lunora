@@ -85,7 +85,7 @@ import { renderSql, unionAll } from "./drizzle";
 import { estimateUtf8Bytes, utf8ByteLength } from "./estimate-bytes";
 import { boundingBoxGeohashes, coveringGeohashes, haversineMeters, pointInBoundingBox } from "./geo";
 import { NotFoundError } from "./not-found-error";
-import { assertPatchAllowed, operatorFields, readPatchField, resolvePatch } from "./patch-operators";
+import { assertInsertAllowed, assertPatchAllowed, operatorFields, readPatchField, resolvePatch } from "./patch-operators";
 import { applySelect, softDeleteScope } from "./query-args";
 import { encodePartitionKey, RANK_TIEBREAK, rankTableName, resolveRankPartition, sortColumnName } from "./rank";
 import rankPivotConditionSql from "./rank-sql";
@@ -110,6 +110,7 @@ import { bindRelationWrites, describeSchemaRelationWrites } from "./relation-wri
 import {
     applyInsertDefaults,
     applyOnDelete,
+    applySchemaDefaults,
     CASCADE_MAX_ROWS,
     fanOutScalarCounts,
     relationHooks,
@@ -122,12 +123,15 @@ import { CHANGES_PROBE_SQL, deleteRowSql, insertRowSql, patchRowSql, replaceRowS
 import runSql from "./run-sql";
 import type {
     BroadcastDelta,
+    CascadeVerifier,
     DatabaseWriterLike,
     DeleteVerifier,
     GeoFilterBuilderLike,
     GeoIndexDefinitionLike,
     GroupByEntry,
     IndexRangeBuilderLike,
+    InsertVerifier,
+    MutationDelta,
     NestedWith,
     PaginationOptions,
     PatchWriteOptions,
@@ -138,6 +142,7 @@ import type {
     RelationDefinitionLike,
     RelationEdge,
     RestrictableQueryOptions,
+    RowWriteDetail,
     SchemaLike,
     ScoredDocument,
     SearchIndexDefinitionLike,
@@ -253,20 +258,19 @@ const assertBatchRowIds = (
     definition: TableDefinitionLike | undefined,
     documents: ReadonlyArray<Record<string, unknown>>,
     allowExplicitId: boolean | undefined,
-    auth: Parameters<typeof applyInsertDefaults>[2],
+    auth: ServerDefaultContextLike["auth"],
 ): void => {
     if (allowExplicitId !== true) {
         return;
     }
 
     // A supplied `_id` survives column defaults, except that a server default on the `_id` column always overwrites it.
-    // Only then does the stored id differ from the supplied one, so only then are the defaults applied here (and the
-    // defaults are not invoked twice for every row of an ordinary trusted import).
-    const overridesId = definition !== undefined && "serverDefault" in (definition.shape["_id"]?._meta?.column ?? {});
+    // Only that factory runs here: the other defaults, and the schemas a default is asked of, run once, in the row builder.
+    const idServerDefault = definition?.shape["_id"]?._meta?.column?.serverDefault;
 
     for (const document of documents) {
         // The id each row is stored under: the value the single-row insert checks.
-        const id = overridesId ? applyInsertDefaults(definition, document, auth)["_id"] : document["_id"];
+        const id = idServerDefault === undefined ? document["_id"] : idServerDefault({ auth });
 
         if (typeof id === "string") {
             assertStorableRowId(id);
@@ -413,6 +417,12 @@ interface CtxDbOptions {
      */
     maxRelationKeys?: number;
 
+    /**
+     * Notified of the parent table a foreign-key check looks up. Kept apart from `onRead`: a reactor or live query
+     * that reported it would re-run on every write to a parent it never read, while a `--allow-remote-writes`
+     * capture must conflict when that parent changes deployed-side.
+     */
+    onForeignKeyRead?: (table: string) => void;
     onIndexUse?: IndexUseHook;
     onRead?: ReadHook;
 
@@ -454,6 +464,16 @@ interface CtxDbOptions {
     /** Injected into the trigger context as `ctx.scheduler`; defaults to a throwing stub. */
     scheduler?: SchedulerLike;
     schema: SchemaLike;
+
+    /**
+     * Run no application triggers; index, companion, CDC and broadcast upkeep still happen.
+     *
+     * For a writer that copies rows another database already produced (a replica or
+     * `--remote-data` mirror replaying its source): the copied rows include whatever the
+     * source's triggers wrote, so firing them again duplicates those writes under fresh ids.
+     * An admin import or `applyCdc` leaves this off: there the rows are new to the app.
+     */
+    skipTriggers?: boolean;
     sql: SqlExec;
 
     /**
@@ -1712,6 +1732,12 @@ const buildReader = (
     return reader;
 };
 
+/** The columns an update stamps with their `.$onUpdateFn()`: a `.serverDefault()` column is stamped from `auth` instead. */
+const onUpdateStamps = (definition: TableDefinitionLike): (readonly [string, () => unknown])[] =>
+    tableColumns(definition).flatMap(([field, column]) =>
+        column.onUpdateFn !== undefined && column.serverDefault === undefined ? [[field, column.onUpdateFn] as const] : [],
+    );
+
 /**
  * Recompute every `.$onUpdateFn()` field the caller did not set explicitly,
  * mutating `target` in place — so timestamps refresh on `patch`/`replace`
@@ -1722,27 +1748,36 @@ const applyOnUpdate = (
     provided: Record<string, unknown>,
     target: Record<string, unknown>,
     auth: ServerDefaultContextLike["auth"],
-): void => {
+): string[] => {
     // Mutate the caller-owned record in place; alias so the param isn't reassigned.
     const out = target;
+    const stamped: string[] = [];
 
     for (const [field, column] of tableColumns(definition)) {
-        if (column.serverDefault) {
-            // Server-trusted: if the client tried to set this field, overwrite it
-            // with the server value so the column is never client-controllable. An
-            // untouched field keeps its stored value (no re-stamp to the caller).
-            if (field in provided) {
-                out[field] = column.serverDefault({ auth });
-            }
-
-            continue;
-        }
-
-        if (column.onUpdateFn && !(field in provided)) {
-            out[field] = column.onUpdateFn();
+        // Server-trusted: if the client tried to set this field, overwrite it
+        // with the server value so the column is never client-controllable. An
+        // untouched field keeps its stored value (no re-stamp to the caller).
+        if (column.serverDefault && field in provided) {
+            out[field] = column.serverDefault({ auth });
         }
     }
+
+    for (const [field, stamp] of onUpdateStamps(definition)) {
+        if (!(field in provided)) {
+            out[field] = stamp();
+            stamped.push(field);
+        }
+    }
+
+    return stamped;
 };
+
+/**
+ * The row a `before` update trigger sees. A shallow copy keeps its top-level edits off the row; a stored image's columns
+ * are final, and a trigger that changed a nested value in place did so on the mirror before the image was captured, so
+ * it gets a deep copy there, or that change would land twice.
+ */
+const beforeTriggerDocument = (row: Record<string, unknown>, stored: boolean): Record<string, unknown> => (stored ? structuredClone(row) : { ...row });
 
 /**
  * Reject `patch`/`replace` documents that carry an explicit `undefined` value.
@@ -2532,17 +2567,67 @@ const meterGlobalDatabase = (global: DatabaseWriterLike | undefined, headroom: T
 /** A writer and its unmetered twin allocate from one commit sequence, keyed by the twin's options. */
 const commitSequences = new WeakMap<CtxDbOptions, { value: number | undefined }>();
 
-/** ...and count one trigger-recursion depth, so an erase started inside a trigger does not reset the guard. */
-const triggerDepths = new WeakMap<CtxDbOptions, { value: number }>();
+/**
+ * ...and count one trigger-recursion depth, so an erase started inside a trigger does not reset the guard, and how
+ * many `onDelete` actions are running: a write made under either is reported as derived.
+ */
+const derivedDepths = new WeakMap<CtxDbOptions, { cascades: number; triggers: number }>();
 
 /** Holder rows one page of a `.global()` cascade pre-read loads; only their ids are kept between pages. */
 const CASCADE_HOLDER_PAGE = 500;
+
+/** The caller's `verifyCascade` as the verdict on one holder row of `holderTable` a cascade deletes. */
+const holderVerify = (verifyCascade: CascadeVerifier | undefined, holderTable: string): DeleteVerifier | undefined =>
+    verifyCascade === undefined ? undefined : (row) => verifyCascade(holderTable, row);
 
 /** The caller's delete verdict on the row as it stands; `false` refuses with the message the RLS gate uses. */
 const assertDeleteAllowed = (verify: DeleteVerifier | undefined, row: Record<string, unknown>): void => {
     if (verify !== undefined && !verify(row)) {
         throw new LunoraError("FORBIDDEN", "delete denied by policy");
     }
+};
+
+/**
+ * Refuse a `delete` `asStored` image that is not a soft delete's: on a table without `.softDelete()`, without its
+ * marker, with a column a soft delete does not write (only the marker and the `$onUpdateFn` columns are stamped by
+ * one), or with a value its column's validator rejects. The types keep it off a hard delete, and the wire parser
+ * refuses one there.
+ */
+const assertStoredSoftDelete = (
+    definition: TableDefinitionLike | undefined,
+    tableName: string,
+    asStored: { set: Readonly<Record<string, unknown>> } | undefined,
+    existing: Record<string, unknown>,
+): void => {
+    if (asStored === undefined) {
+        return;
+    }
+
+    const { set } = asStored;
+    const field = definition?.softDeleteMode?.field;
+
+    if (definition === undefined || field === undefined) {
+        throw new LunoraError("BAD_REQUEST", `ctx.db.delete("${tableName}"): asStored is a soft delete's stored image, and this is not a soft delete`);
+    }
+
+    if (set[field] === null || set[field] === undefined) {
+        throw new LunoraError("BAD_REQUEST", `ctx.db.delete("${tableName}"): asStored carries no "${field}" marker`);
+    }
+
+    const stamped = new Set(onUpdateStamps(definition).map(([column]) => column));
+    const foreign = Object.keys(set).find((column) => column !== field && !stamped.has(column));
+
+    if (foreign !== undefined) {
+        throw new LunoraError("BAD_REQUEST", `ctx.db.delete("${tableName}"): asStored holds "${foreign}", which a soft delete does not write`);
+    }
+
+    // Its values are output already, as a stored `replace`'s are, but still have to fit their columns. Checked before
+    // any trigger or `onDelete` action runs; an update hook stamps the columns it leaves out.
+    runRowValidators(
+        definition,
+        { ...existing, ...set },
+        { previous: () => existing, supplied: set, table: tableName, tolerateStoredNull: true, trusted: true },
+    );
 };
 
 const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
@@ -2559,14 +2644,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
      * bounded by one row's side effects per iteration.
      */
     const commitSequence = commitSequences.get(options) ?? { value: undefined };
-    const triggerDepth = triggerDepths.get(options) ?? { value: 0 };
+    const derivedDepth = derivedDepths.get(options) ?? { cascades: 0, triggers: 0 };
     let erasureWriter: DatabaseWriterLike | undefined;
     const unmeteredWriter = (): DatabaseWriterLike => {
         if (erasureWriter === undefined) {
             const twinOptions: CtxDbOptions = { ...options, enforceRls: false, headroom: undefined };
 
             commitSequences.set(twinOptions, commitSequence);
-            triggerDepths.set(twinOptions, triggerDepth);
+            derivedDepths.set(twinOptions, derivedDepth);
             erasureWriter = createShardCtxDb(twinOptions);
         }
 
@@ -2574,7 +2659,11 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
     };
     const sql = meterReadBytes(options.sql, headroom, options.schema);
     const { schema } = options;
-    const broadcast = options.broadcast ?? (() => undefined);
+    // An update passes its `previous` row and the columns it wrote. `derived` lets a consumer that keeps a call's own
+    // row images (a remote-write capture) tell a trigger's or a cascade's write apart from them.
+    const broadcast = (delta: MutationDelta, update?: Pick<RowWriteDetail, "previous" | "written">): void => {
+        options.broadcast?.(delta, { derived: derivedDepth.triggers > 0 || derivedDepth.cascades > 0, ...update });
+    };
 
     /**
      * Both by-id arguments are `string`, so the compiler cannot tell a swapped `(id, table)` call from a valid one.
@@ -2606,6 +2695,8 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             if (typeof value !== "string" || stored?.[edge.column] === value || (edge.targetTable === tableName && document["_id"] === value)) {
                 continue;
             }
+
+            options.onForeignKeyRead?.(edge.targetTable);
 
             const parent = runDrizzle(sql, dsql`SELECT 1 FROM ${dsql.identifier(edge.targetTable)} WHERE id = ${value} LIMIT 1`).toArray();
 
@@ -3112,13 +3203,14 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         tableName: string,
         documents: ReadonlyArray<Record<string, unknown>>,
         allowExplicitId: boolean | undefined,
+        verify: InsertVerifier | undefined,
     ): Promise<string[]> => {
         if (global.insertMany === undefined) {
             const ids: string[] = [];
 
             for (const document of documents) {
                 // eslint-disable-next-line no-await-in-loop -- this global writer has no batch primitive; sequential per row, in order
-                ids.push(await insertGlobal(global, tableName, document, { allowExplicitId }, false));
+                ids.push(await insertGlobal(global, tableName, document, { allowExplicitId, ...(verify === undefined ? {} : { verify }) }, false));
             }
 
             return ids;
@@ -3144,6 +3236,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     broadcastGlobalInsert(tableName, document, id);
                 }
             },
+            ...(verify === undefined ? {} : { verify }),
         });
 
         return documents.map((_document, index) => {
@@ -3406,7 +3499,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
      */
     const triggerMatchers = new Set<string>();
 
-    for (const [tableName, definition] of Object.entries(schema.tables)) {
+    for (const [tableName, definition] of options.skipTriggers === true ? [] : Object.entries(schema.tables)) {
         for (const trigger of Object.values(definition.triggerMap ?? {})) {
             triggerMatchers.add(`${tableName} ${trigger.timing} ${trigger.op}`);
         }
@@ -3417,10 +3510,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
     /** Fire matching triggers with a depth guard against runaway self-triggering. */
     const fireTriggers = async (timing: TriggerTimingLike, op: TriggerOpLike, event: TriggerEventLike): Promise<void> => {
-        triggerDepth.value += 1;
+        derivedDepth.triggers += 1;
 
-        if (triggerDepth.value > MAX_TRIGGER_DEPTH) {
-            triggerDepth.value -= 1;
+        if (derivedDepth.triggers > MAX_TRIGGER_DEPTH) {
+            derivedDepth.triggers -= 1;
 
             throw new ConflictError(
                 `trigger recursion exceeded ${String(MAX_TRIGGER_DEPTH)} levels on "${event.table}" — check for a self-triggering write`,
@@ -3434,8 +3527,23 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // eslint-disable-next-line @typescript-eslint/no-use-before-define -- lazy closure read of post-construction `triggerCtx`
             await runTriggers({ ctx: triggerContext, event, op, schema, tableName: event.table, timing });
         } finally {
-            triggerDepth.value -= 1;
+            derivedDepth.triggers -= 1;
         }
+    };
+
+    /** Run an `onDelete` action, whose writes the broadcast reports as derived. */
+    const asCascade = async (work: () => Promise<void>): Promise<void> => {
+        derivedDepth.cascades += 1;
+
+        try {
+            await work();
+        } finally {
+            derivedDepth.cascades -= 1;
+        }
+    };
+
+    const staleDropEvent = (table: string, id: string, patch: Record<string, unknown>): { fields: string[]; id: string; table: string } => {
+        return { fields: Object.keys(stripReservedPatchFields(patch)), id, table };
     };
 
     // Companion-index maintenance (aggregate counters, rank companions, FTS
@@ -3716,7 +3824,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         global: DatabaseWriterLike,
         expectedTable: string,
         ids: ReadonlyArray<string>,
-        deleteOptions?: { hard?: boolean; skipOnDelete?: boolean },
+        deleteOptions?: { hard?: boolean; skipOnDelete?: boolean; verifyCascade?: CascadeVerifier },
         batched = false,
         verify?: ReadonlyMap<string, DeleteVerifier>,
     ): Promise<{ deleted: number }> => {
@@ -3738,6 +3846,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     return await global.deleteMany(expectedTable, ids, {
                         limit: Number.POSITIVE_INFINITY,
                         ...(verify === undefined ? {} : { verify }),
+                        verifyCascade: deleteOptions?.verifyCascade,
                         // Announced as they settle: a later batch can fail with these already gone from D1, where the
                         // DO's transaction cannot bring them back.
                         onStored: (settled) => {
@@ -3859,7 +3968,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             return false;
         }
 
-        onStalePatchDropped?.({ fields: Object.keys(stripReservedPatchFields(patch)), id, table: tableName });
+        onStalePatchDropped?.(staleDropEvent(tableName, id, patch));
 
         return true;
     };
@@ -4128,6 +4237,11 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
         async delete(table, id, deleteOptions) {
             assertSchemaTable(table, "ctx.db.delete(table, id)");
 
+            // A cascaded delete stamps its own row: `asStored` is the targeted row's image alone.
+            const { asStored, ...cascadeOptions } = deleteOptions ?? {};
+            const { skipOnDelete, verify, verifyCascade } = cascadeOptions;
+            const hard = cascadeOptions.hard === true;
+
             // One lookup returns the table and the row together.
             const located = locateRowById(id, table);
 
@@ -4150,9 +4264,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             const definition = schema.tables[tableName];
             // Soft delete unless the caller forced a physical removal (`hard`).
             // `softField` undefined ⇒ the legacy physical path.
-            const hard = deleteOptions?.hard === true;
             const softDeleteTable = !hard && definition?.softDeleteMode ? definition : undefined;
             const softField = softDeleteTable?.softDeleteMode?.field;
+
+            assertStoredSoftDelete(definition, tableName, asStored, existing);
 
             // Idempotent: a second soft delete of an already-soft-deleted row is a
             // no-op (re-running the cascade + broadcast would be spurious).
@@ -4162,7 +4277,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             // The caller's verdict, on the row as it stands now: an earlier write of the same mutation (a trigger
             // of a row deleted before this one) may have changed it since the caller's own check.
-            assertDeleteAllowed(deleteOptions?.verify, existing);
+            assertDeleteAllowed(verify, existing);
 
             // `before` fires ahead of cascade resolution so a throwing guard
             // aborts the delete before any holder rows are touched.
@@ -4182,24 +4297,35 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // The callbacks pass through `routeForHolder` so a holder living
             // on a global (`.global()`) table is reached through the supplied
             // D1-backed `globalDb` writer, not this DO's local SQLite.
-            if (deleteOptions?.skipOnDelete !== true) {
-                await applyOnDelete({
-                    deletedId: id,
-                    deletedReference: (references) => existing[references],
-                    findHolders: async (holderTable, field, value, page) => {
-                        const holders = await routeForHolder(holderTable).findMany(holderTable, { ...page, includeDeleted: hard, where: { [field]: value } });
+            if (skipOnDelete !== true) {
+                await asCascade(async () =>
+                    applyOnDelete({
+                        deletedId: id,
+                        deletedReference: (references) => existing[references],
+                        findHolders: async (holderTable, field, value, page) => {
+                            const holders = await routeForHolder(holderTable).findMany(holderTable, {
+                                ...page,
+                                includeDeleted: hard,
+                                where: { [field]: value },
+                            });
 
-                        return holders.page;
-                    },
-                    onCascade: (holderTable, holderId) => routeForHolder(holderTable).delete(holderTable, holderId, deleteOptions),
-                    onRestrict: (message) => {
-                        throw new ConflictError(message, "restrict");
-                    },
-                    // eslint-disable-next-line unicorn/no-null -- `set null` onDelete: the FK column is set to SQL NULL, the documented semantics of the action
-                    onSetNull: (holderTable, holderId, field) => routeForHolder(holderTable).patch(holderTable, holderId, { [field]: null }),
-                    schema,
-                    tableName,
-                });
+                            return holders.page;
+                        },
+                        // `verify` judges the row this delete targets; a holder is judged by `verifyCascade`, for its own table.
+                        onCascade: (holderTable, holderId) =>
+                            routeForHolder(holderTable).delete(holderTable, holderId, {
+                                ...cascadeOptions,
+                                verify: holderVerify(verifyCascade, holderTable),
+                            }),
+                        onRestrict: (message) => {
+                            throw new ConflictError(message, "restrict");
+                        },
+                        // eslint-disable-next-line unicorn/no-null -- `set null` onDelete: the FK column is set to SQL NULL, the documented semantics of the action
+                        onSetNull: (holderTable, holderId, field) => routeForHolder(holderTable).patch(holderTable, holderId, { [field]: null }),
+                        schema,
+                        tableName,
+                    }),
+                );
             }
 
             ensureBackfilledForTable(tableName);
@@ -4219,11 +4345,12 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 // the row and advances `_commitSeq` like any other — otherwise a
                 // changefeed paging on the sequence would never observe the
                 // tombstone and would keep serving a row its source considers gone.
-                const marker = { [softField]: clock() };
-                const merged: Record<string, unknown> = { ...existing, ...commitSeqFields(tableName), ...marker, _id: id };
+                // A remote-write replay writes the marker and update-hook values the mirror stored instead of new ones.
+                const deleteSet: Record<string, unknown> = { ...(asStored?.set ?? { [softField]: clock() }) };
+                const merged: Record<string, unknown> = { ...existing, ...commitSeqFields(tableName), ...deleteSet, _id: id };
 
                 // The marker is this write's explicit field; every other `$onUpdateFn` column restamps like any other update.
-                applyOnUpdate(softDeleteTable, marker, merged, auth);
+                const stamped = applyOnUpdate(softDeleteTable, deleteSet, merged, auth);
 
                 runGuardedWrite(sql, tableName, patchRowSql(tableName), [encodeDocJson(merged), id, existingJson]);
 
@@ -4247,7 +4374,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 cache?.invalidate(tableName, id, indexKeys);
 
                 recordCdc(tableName, id, "update", merged);
-                broadcast({ indexKeys, key: id, op: "update", row: merged, table: tableName });
+                broadcast(
+                    { indexKeys, key: id, op: "update", row: merged, table: tableName },
+                    { previous: existing, written: [...Object.keys(deleteSet), ...stamped] },
+                );
 
                 // `delete()` was called, so fire the DELETE triggers (the flag flip
                 // is an implementation detail of how the delete is recorded).
@@ -4355,8 +4485,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // eligible table's rows as one batch.
             const global = isGlobalTable(table) ? globalFallbackFor(table) : undefined;
 
+            const verifyCascade = batchOptions?.verifyCascade;
+
             if (global) {
-                return deleteGlobalByIds(global, table, ids, undefined, true, batchOptions?.verify);
+                return deleteGlobalByIds(global, table, ids, verifyCascade === undefined ? undefined : { verifyCascade }, true, batchOptions?.verify);
             }
 
             // Sequential loop over the single-row delete so each id reuses the
@@ -4369,7 +4501,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 const verify = batchOptions?.verify?.get(id);
 
                 // eslint-disable-next-line no-await-in-loop -- sequential by design: single-threaded SQLite, one row at a time
-                await writer.delete(table, id, verify === undefined ? undefined : { verify });
+                await writer.delete(table, id, verify === undefined && verifyCascade === undefined ? undefined : { verify, verifyCascade });
             }
 
             // `ids.length` is the requested count, not rows-actually-removed (an unknown/duplicate id is a no-op) — see the deleteMany doc.
@@ -4798,6 +4930,9 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 trusted,
             });
 
+            // The caller's verdict, taken on the row with its defaults: one the gate never saw can land here.
+            assertInsertAllowed(insertOptions?.verify, withDefaults);
+
             // A client-chosen id is honored two ways: a validated `clientId`
             // (public, UUID-shaped — keys an optimistic row before the server
             // responds) or the trusted-import `allowExplicitId` (verbatim `_id`).
@@ -4832,7 +4967,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
             // After the `before` trigger, so one that creates the referenced parent
             // through its own db context can still save the child.
-            if (!trusted) {
+            if (!trusted || insertOptions.checkForeignKeys === true) {
                 assertForeignKeysExist(tableName, documentWithMeta);
             }
 
@@ -4880,7 +5015,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                     meterWrite(document);
                 }
 
-                return insertGlobalRows(global, tableName, documents, batchOptions?.allowExplicitId);
+                return insertGlobalRows(global, tableName, documents, batchOptions?.allowExplicitId, batchOptions?.verify);
             }
 
             const definition = schema.tables[tableName];
@@ -4922,6 +5057,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 const defaulted = applyInsertDefaults(definition, document, auth);
                 const withDefaults =
                     transformColumns === undefined ? defaulted : runRowValidators(transformColumns, defaulted, { supplied: document, table: tableName });
+
+                // Before any row is written, as the id check below is, so a refusal writes nothing.
+                assertInsertAllowed(batchOptions?.verify, withDefaults);
+
                 const explicitId = batchOptions?.allowExplicitId === true && typeof withDefaults["_id"] === "string" ? withDefaults["_id"] : undefined;
 
                 // Checked on the value stored: the rows are all built before any is written, so a refusal writes nothing.
@@ -5053,12 +5192,13 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
                 // `skipDuplicates` stays on the per-row loop: a skipped row must not abort its neighbours, and a
                 // batch rolls back whole on a duplicate.
                 if (!skipDuplicates) {
-                    return insertGlobalRows(global, tableName, documents, undefined);
+                    return insertGlobalRows(global, tableName, documents, undefined, batchOptions?.verify);
                 }
             }
 
+            const rowOptions = batchOptions?.verify === undefined ? undefined : { verify: batchOptions.verify };
             const insertOne = async (document: Record<string, unknown>): Promise<string> =>
-                global ? insertGlobal(global, tableName, document, undefined, false) : writer.insert(tableName, document);
+                global ? insertGlobal(global, tableName, document, rowOptions, false) : writer.insert(tableName, document, rowOptions);
 
             for (const document of documents) {
                 try {
@@ -5138,7 +5278,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // broadcast, no triggers — so nothing downstream can tell it apart
             // from a patch that was never issued, which is the intent.
             if (isStalePatch(tableName, id, patch, existing)) {
-                onStalePatchDropped?.({ fields: Object.keys(stripReservedPatchFields(patch)), id, table: tableName });
+                onStalePatchDropped?.(staleDropEvent(tableName, id, patch));
 
                 return;
             }
@@ -5146,9 +5286,18 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // Atomic field operators (`{ increment: 1 }`, …) resolve against the row just
             // read; the DO runs one mutation at a time, so no other write can land between.
             const effectivePatch = resolvePatch(tableDefinition, patch, existing);
-            const mergedRow = { ...existing, ...stripReservedPatchFields(effectivePatch), ...commitSeqFields(tableName), _id: id };
+            const beforeTrigger = hasMatchingTrigger(tableName, "before", "update");
+            // The merge shares nested values with `existing`, and a `before` trigger may change one in place; merging a
+            // copy keeps `existing` the row as stored, which the companions' before-image and the broadcast's
+            // `previous` (what a remote-write capture diffs against) both need.
+            const mergedRow = {
+                ...(beforeTrigger ? structuredClone(existing) : existing),
+                ...stripReservedPatchFields(effectivePatch),
+                ...commitSeqFields(tableName),
+                _id: id,
+            };
 
-            applyOnUpdate(tableDefinition, effectivePatch, mergedRow, auth);
+            const stamped = applyOnUpdate(tableDefinition, effectivePatch, mergedRow, auth);
 
             // Run column refinements on the merged row so a patch that flips a
             // field to an invalid value (e.g. negative amount) is rejected
@@ -5171,7 +5320,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // `merged` carries each transform column's parsed OUTPUT, which is what lands.
             assertPatchAllowed(patchOptions, existing, merged);
 
-            if (hasMatchingTrigger(tableName, "before", "update")) {
+            if (beforeTrigger) {
                 await fireTriggers("before", "update", { doc: { ...merged }, id, op: "update", previous: existing, table: tableName });
             }
 
@@ -5206,7 +5355,10 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             cache?.invalidate(tableName, id, indexKeys);
 
             recordCdc(tableName, id, "update", merged);
-            broadcast({ indexKeys, key: id, op: "update", row: merged, table: tableName });
+            broadcast(
+                { indexKeys, key: id, op: "update", row: merged, table: tableName },
+                { previous: existing, written: [...Object.keys(stripReservedPatchFields(effectivePatch)), ...stamped] },
+            );
 
             if (hasMatchingTrigger(tableName, "after", "update")) {
                 await fireTriggers("after", "update", { doc: merged, id, op: "update", previous: existing, table: tableName });
@@ -5590,7 +5742,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             return { directions, hasMore, rows };
         },
 
-        async restore(table, id) {
+        async restore(table, id, restoreOptions) {
             assertSchemaTable(table, "ctx.db.restore(table, id)");
 
             // By-id, so it reaches a row that list reads hide. Clearing the marker
@@ -5603,7 +5755,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
                 if (global?.restore) {
                     try {
-                        await global.restore(table, id);
+                        await global.restore(table, id, restoreOptions);
                     } finally {
                         broadcastGlobalWrite("update", table, id);
                     }
@@ -5625,7 +5777,7 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             const wasDeleted = located.row[field] !== null && located.row[field] !== undefined;
 
             // eslint-disable-next-line unicorn/no-null -- clearing the soft-delete marker writes SQL NULL into the column
-            await writer.patch(table, id, { [field]: null });
+            await writer.patch(table, id, { [field]: null }, restoreOptions);
 
             // The soft delete removed this row's rank-companion entry, and `patch`
             // re-inserts it: liveness is part of `syncRankIndexEntry`'s fast-path
@@ -5649,6 +5801,13 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
 
         async replace(table, id, document, replaceOptions) {
             assertSchemaTable(table, "ctx.db.replace(table, id, document)");
+
+            // The mode, resolved once (see `ReplaceOptions`): a caller's replace, a trusted whole-row replay
+            // (`allowExplicitId`), or the columns one update stored on a remote-write mirror (`asStored`).
+            const asStored = replaceOptions?.asStored;
+            const trusted = asStored !== undefined || replaceOptions?.allowExplicitId === true;
+            // An import's rows may name parents it writes later; a caller's and a remote-write replay's may not.
+            const checkForeignKeys = !trusted || asStored !== undefined;
 
             // Single probe that also captures the read-time `__doc__` blob.
             // The before-update trigger below spans an `await`, so the write
@@ -5705,28 +5864,49 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             // rewrite — both replay a row's original creation time); a forged one
             // on the default mutation path cannot overwrite the persisted
             // timestamp.
-            const replayed = replaceOptions?.allowExplicitId && typeof document["_creationTime"] === "number" ? document["_creationTime"] : undefined;
+            const replayed = replaceOptions?.allowExplicitId === true && typeof document["_creationTime"] === "number" ? document["_creationTime"] : undefined;
             const stored = typeof previous["_creationTime"] === "number" ? previous["_creationTime"] : undefined;
             // `clock()` is the last resort, for a row with no readable stored
             // timestamp; the `??` chain keeps it unevaluated on the normal paths.
             const creationTime = replayed ?? stored ?? clock();
-            const replacement: Record<string, unknown> = { ...document, ...commitSeqFields(tableName), _creationTime: creationTime, _id: id };
+            // An `asStored` document holds only the columns its update wrote; every other column stays as stored here.
+            const kept = asStored === undefined ? {} : Object.fromEntries(Object.entries(previous).filter(([field]) => !asStored.unset?.includes(field)));
+            const replacement: Record<string, unknown> = { ...kept, ...document, ...commitSeqFields(tableName), _creationTime: creationTime, _id: id };
 
-            applyOnUpdate(tableDefinition, document, replacement, auth);
+            // A stored image already holds what its update hooks and server defaults produced; running them again
+            // would restamp a server default to this caller where the write that stored it left the column alone.
+            if (asStored === undefined) {
+                applyOnUpdate(tableDefinition, document, replacement, auth);
+            }
 
-            // Refinement checks fire on the post-onUpdate row so a defaulted
-            // field still has to satisfy its `.check()` predicate. A `v.from` column
-            // the caller wrote is stored as its parsed output; an update hook's value
-            // is already that output, and so is a trusted replay's document.
-            const trusted = replaceOptions?.allowExplicitId === true;
-            const replaced = runRowValidators(tableDefinition, replacement, { previous: () => previous, supplied: document, table: tableName, trusted });
+            // Refinement checks run on the row that lands, so a defaulted field still has to satisfy its `.check()`
+            // predicate. A `v.from` column the caller wrote is stored as its parsed output; an update hook's value is
+            // already that output, and so is every column of a trusted replay. `replace` takes an insert document, so
+            // a column it leaves out takes its schema's default as on insert, except on a trusted replay, which stores
+            // the row as it was.
+            const replaced = runRowValidators(tableDefinition, trusted ? replacement : applySchemaDefaults(tableDefinition, replacement), {
+                previous: () => previous,
+                supplied: document,
+                table: tableName,
+                ...(asStored === undefined ? {} : { tolerateStoredNull: true }),
+                trusted,
+            });
+
+            // As for patch: the verdict is taken on what lands, a schema default and an update hook's value included.
+            assertPatchAllowed(replaceOptions, previous, replaced);
 
             if (hasMatchingTrigger(tableName, "before", "update")) {
-                await fireTriggers("before", "update", { doc: { ...replaced }, id, op: "update", previous, table: tableName });
+                await fireTriggers("before", "update", {
+                    doc: beforeTriggerDocument(replaced, asStored !== undefined),
+                    id,
+                    op: "update",
+                    previous,
+                    table: tableName,
+                });
             }
 
             // After the `before` trigger, which may create the referenced parent.
-            if (!trusted) {
+            if (checkForeignKeys) {
                 assertForeignKeysExist(tableName, replaced, previous);
             }
 
@@ -5748,7 +5928,11 @@ const createShardCtxDb = (options: CtxDbOptions): DatabaseWriterLike => {
             cache?.invalidate(tableName, id, rowIndexKeys(tableName, previous, replaced));
 
             recordCdc(tableName, id, "update", replaced);
-            broadcast({ indexKeys: rowIndexKeys(tableName, previous, replaced), key: id, op: "update", row: replaced, table: tableName });
+            // A replace writes the whole row.
+            broadcast(
+                { indexKeys: rowIndexKeys(tableName, previous, replaced), key: id, op: "update", row: replaced, table: tableName },
+                { previous, written: Object.keys(replaced) },
+            );
 
             if (hasMatchingTrigger(tableName, "after", "update")) {
                 await fireTriggers("after", "update", { doc: replaced, id, op: "update", previous, table: tableName });

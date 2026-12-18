@@ -1,14 +1,26 @@
 import type { LunoraClient } from "@lunora/client";
 import { render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import type { FlagSchema } from "../src/create-flag";
 import { createFlag, createFlags } from "../src/create-flag";
 import { LunoraProvider } from "../src/lunora-provider";
 import { createFakeClient } from "./fake-client";
 
 /** The reserved reactive channel every flag read subscribes to. */
 const FLAGS_REF = "__lunora_flags__:eval";
+
+/** Accepts `{ columns: number }` and derives `wide`, so a passing value is visibly the schema's output. */
+const layoutSchema: FlagSchema<{ columns: number; wide: boolean }> = {
+    "~standard": {
+        validate: (value) => {
+            const { columns } = value as { columns?: unknown };
+
+            return typeof columns === "number" ? { value: { columns, wide: columns > 2 } } : { issues: [{ message: "columns must be a number" }] };
+        },
+    },
+};
 
 describe(createFlag, () => {
     it("subscribes on the reserved flags channel, reads the default until a value lands, then updates", () => {
@@ -136,6 +148,30 @@ describe("createFlag fail-open contract", () => {
         fake.subscriptions[0]?.error({ message: "provider unavailable" });
 
         expect(container.textContent).toBe("control");
+    });
+
+    it("resolves the schema's output, and the default for a value that fails it", () => {
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        const fake = createFakeClient();
+
+        const { container } = render(
+            () => {
+                const layout = createFlag("layout", { columns: 1, wide: false }, { schema: layoutSchema });
+
+                return <pre>{JSON.stringify(layout())}</pre>;
+            },
+            { wrapper: (props) => <LunoraProvider client={fake.asClient}>{props.children}</LunoraProvider> },
+        );
+
+        fake.subscriptions[0]?.push({ columns: 3 });
+
+        expect(container.textContent).toBe('{"columns":3,"wide":true}');
+
+        fake.subscriptions[0]?.push({ columns: "three" });
+
+        expect(container.textContent).toBe('{"columns":1,"wide":false}');
+
+        log.mockRestore();
     });
 });
 

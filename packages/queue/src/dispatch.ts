@@ -31,7 +31,10 @@ import type {
     QueueMessage,
     QueueMessageBatch,
     QueueRetryOptions,
+    SubscriptionDefinition,
 } from "./types";
+import type { BodyVerdict } from "./validate-body";
+import { checkBody } from "./validate-body";
 
 /** One declared queue, keyed for batch routing by its stable wrangler name. */
 interface QueueRegistryEntry {
@@ -176,6 +179,12 @@ const timestampToMs = (value: unknown): number => {
 interface CaptureHarness {
     dispositions: Map<MessageLike, QueueMessageOutcome>;
     originals: ReadonlyArray<MessageLike>;
+
+    /**
+     * Messages whose body failed the queue's `schema` and were settled before the
+     * handler ran, with the reason they record. They are not in `wrappedBatch`.
+     */
+    rejected: Map<MessageLike, Exclude<BodyVerdict, { kind: "valid" }>>;
     /** Messages {@link resolveDeclinedBatch} re-enqueued as a delayed copy and acked. */
     requeued: Set<MessageLike>;
     /** Each original's {@link MessageView}. */
@@ -320,20 +329,47 @@ const wrapBatch = (
     batch: MessageBatchLike,
     wrappedMessages: ReadonlyArray<QueueMessage>,
     fillUndecided: (outcome: QueueMessageOutcome) => void,
+    rejected: ReadonlyMap<MessageLike, unknown>,
 ): QueueMessageBatch =>
     new Proxy(batch, {
         get: (target, property): unknown => {
+            // The real `ackAll` / `retryAll` would overwrite the disposition of a
+            // message rejected before the handler ran (an ack turned into a retry,
+            // so a body that can never pass is redelivered until it dead-letters),
+            // so with any rejected message they go one message at a time.
             if (property === "ackAll") {
                 return (): void => {
                     fillUndecided("ack");
-                    target.ackAll();
+
+                    if (rejected.size === 0) {
+                        target.ackAll();
+
+                        return;
+                    }
+
+                    for (const message of batch.messages) {
+                        if (!rejected.has(message)) {
+                            message.ack();
+                        }
+                    }
                 };
             }
 
             if (property === "retryAll") {
                 return (options?: QueueRetryOptions): void => {
                     fillUndecided("retry");
-                    target.retryAll(options);
+
+                    if (rejected.size === 0) {
+                        target.retryAll(options);
+
+                        return;
+                    }
+
+                    for (const message of batch.messages) {
+                        if (!rejected.has(message)) {
+                            message.retry(options);
+                        }
+                    }
                 };
             }
 
@@ -346,14 +382,58 @@ const wrapBatch = (
     }) as QueueMessageBatch;
 
 /**
+ * Settle a message whose body failed the queue's `schema` before the handler
+ * sees it. Cloudflare Queues has no per-message dead-letter call, so a body that
+ * can never pass is acked and logged (the same terminal drop as an attributed
+ * dispatch failure), not retried into an exhausted budget that takes its batch
+ * mates' retries with it. A validator that THREW is a defect in the schema, not a
+ * verdict on the body, so that message is retried instead. The log carries only
+ * the issue count (or that `validate` threw): a validator's messages and paths can
+ * quote the body.
+ */
+const settleRejected = (
+    message: MessageLike,
+    view: MessageView,
+    verdict: Exclude<BodyVerdict, { kind: "valid" }>,
+    dispositions: Map<MessageLike, QueueMessageOutcome>,
+    queue: string,
+    entry: QueueRegistryEntry,
+): void => {
+    const where = `@lunora/queue: queue "${queue}" (${entry.exportName}): message ${view.id}`;
+
+    if (verdict.kind === "invalid") {
+        dispositions.set(message, "ack");
+        // eslint-disable-next-line no-console -- last-resort operator signal for a dropped message; there is no injected logger on the dispatch path
+        console.error(`${where} dropped: its body does not match the queue's schema (${verdict.safe}). It was acked, not retried, and is not dead-lettered.`);
+        message.ack();
+
+        return;
+    }
+
+    dispositions.set(message, "retry");
+    // eslint-disable-next-line no-console -- last-resort operator signal; there is no injected logger on the dispatch path
+    console.error(`${where} will be retried: ${verdict.safe} while validating it.`);
+    message.retry();
+};
+
+/**
  * Build a {@link CaptureHarness} over `batch`. Message and batch objects are
  * wrapped (not mutated) because a real workerd `Message`/`MessageBatch` is a
  * non-extensible host object — reassigning `message.ack` would throw.
  */
-const instrumentBatch = async (batch: MessageBatchLike, run: DispatchRunFunction, secret: string | undefined): Promise<CaptureHarness> => {
+const instrumentBatch = async (
+    batch: MessageBatchLike,
+    run: DispatchRunFunction,
+    secret: string | undefined,
+    entry: QueueRegistryEntry,
+    queue: string,
+): Promise<CaptureHarness> => {
     const dispositions = new Map<MessageLike, QueueMessageOutcome>();
     const originals = batch.messages;
     const views = new Map<MessageLike, MessageView>();
+    const rejected = new Map<MessageLike, Exclude<BodyVerdict, { kind: "valid" }>>();
+    // A subscription declares no schema of its own: its topic's applies.
+    const schema = entry.definition.schema ?? ("topic" in entry.definition ? (entry.definition as SubscriptionDefinition).topic.schema : undefined);
 
     const wrappedMessages: QueueMessage[] = [];
 
@@ -362,7 +442,21 @@ const instrumentBatch = async (batch: MessageBatchLike, run: DispatchRunFunction
         const view = await viewOf(message, secret);
 
         views.set(message, view);
-        wrappedMessages.push(wrapMessage(message, view, dispositions, run));
+
+        // The schema runs over the body as sent, after any requeue envelope is
+        // opened: a requeued copy is the original message, and is held to the same
+        // contract. The handler gets the schema's output; capture keeps the raw body.
+        // eslint-disable-next-line no-await-in-loop -- in batch order, like the MAC check above
+        const verdict = schema === undefined ? undefined : await checkBody(schema, view.body);
+
+        if (verdict === undefined || verdict.kind === "valid") {
+            wrappedMessages.push(wrapMessage(message, verdict === undefined ? view : { ...view, body: verdict.value }, dispositions, run));
+
+            continue;
+        }
+
+        rejected.set(message, verdict);
+        settleRejected(message, view, verdict, dispositions, queue, entry);
     }
 
     /** Fill the disposition for every message the handler didn't explicitly decide. */
@@ -374,9 +468,9 @@ const instrumentBatch = async (batch: MessageBatchLike, run: DispatchRunFunction
         }
     };
 
-    const wrappedBatch = wrapBatch(batch, wrappedMessages, fillUndecided);
+    const wrappedBatch = wrapBatch(batch, wrappedMessages, fillUndecided, rejected);
 
-    return { dispositions, originals, requeued: new Set(), views, wrappedBatch };
+    return { dispositions, originals, rejected, requeued: new Set(), views, wrappedBatch };
 };
 
 /** `message`'s {@link MessageView}; every original has one, built before the handler runs. */
@@ -450,10 +544,28 @@ const buildCaptureRecords = (
 
     return harness.originals.map((message): CapturedQueueMessage => {
         const isAttributed = message === attributed;
+        const rejection = harness.rejected.get(message);
         const decided = harness.dispositions.get(message);
         const outcome: QueueMessageOutcome = isAttributed ? "error" : (decided ?? undecided);
         const attempts = typeof message.attempts === "number" ? message.attempts : 1;
         const view = viewIn(harness, message);
+
+        if (rejection !== undefined) {
+            // A throwing validator is retried like any other retry; only an invalid body is acked and dropped.
+            const retried = rejection.kind === "threw";
+
+            return {
+                attempts,
+                body: view.body,
+                deadLettered: retried && hasDeadLetterQueue && attempts > maxRetries,
+                error: retried ? rejection.safe : `body does not match the queue's schema: ${rejection.safe}`,
+                exportName: entry.exportName,
+                messageId: view.id,
+                outcome: retried ? "retry" : "error",
+                queue,
+                timestamp: timestampToMs(message.timestamp),
+            };
+        }
 
         return {
             attempts,
@@ -730,7 +842,7 @@ const dispatchQueueBatch = async (batch: MessageBatchLike, registry: QueueRegist
     // message its pinned `run`, and poison-message isolation is a DELIVERY
     // property — gating it on the dev capture sink left it inert in production,
     // where a single bad message still took its whole batch down with it.
-    const harness = await instrumentBatch(batch, context.run, requeueSecret(options.env));
+    const harness = await instrumentBatch(batch, context.run, requeueSecret(options.env), entry, batch.queue);
     // A separate flag, not `handlerError !== undefined`: a handler can throw a
     // falsy/undefined value (`throw undefined`, `Promise.reject()`), which must
     // still record `error` and re-throw — testing the captured value would
@@ -739,7 +851,10 @@ const dispatchQueueBatch = async (batch: MessageBatchLike, registry: QueueRegist
     let handlerError: unknown;
 
     try {
-        await handler(context, harness.wrappedBatch);
+        // Every message rejected: nothing is left for the handler to do.
+        if (harness.rejected.size < harness.originals.length || harness.originals.length === 0) {
+            await handler(context, harness.wrappedBatch);
+        }
     } catch (error) {
         threw = true;
         handlerError = error;

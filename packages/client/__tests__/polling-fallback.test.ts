@@ -433,7 +433,7 @@ describe("lunoraClient polling fallback", () => {
             WebSocket: createMockWebSocket(),
         });
 
-        client.setAuthToken("admin-bear");
+        client.setAuthToken("admin-bear", "admin-bear");
 
         const received: unknown[] = [];
 

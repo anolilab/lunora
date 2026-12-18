@@ -37,6 +37,15 @@ The last three groups moved here from `@lunora/do` because they never touch a
 Durable Object: they take a `SqlExec` and a schema and nothing else. That is the
 test for whether something belongs in this package.
 
+## The `/sql` subpath
+
+The exports whose types name drizzle-orm's `SQL` (`renderSql`, `compileWhereSql`,
+`runDrizzle`, the FTS companion helpers) live at `@lunora/shard-engine/sql`, not the
+root. The root's declarations reach every app through `@lunora/do` and
+`@lunora/runtime`, and a single drizzle type there would load all of drizzle-orm's
+declaration files whether the app uses drizzle or not. Lunora's own SQL stores are
+the consumers.
+
 ## Conformance
 
 `@lunora/shard-engine/conformance` ships the engine half of the platform TCK:
@@ -56,8 +65,8 @@ cycle. A host is proven only when it passes both suites.
 
 The engine legs cover optimistic concurrency control (OCC) snapshot-CAS conflicts (and the trigger-recursion
 ceiling, which is a _different_ `ConflictKind` and must stay distinct),
-shape-poke ordering with per-socket cursor resume, and RLS identity under a live
-subscription.
+shape-poke ordering with per-socket cursor resume, `orderBy` null placement across
+pages, and RLS identity under a live subscription.
 
 ## Why it is a package
 

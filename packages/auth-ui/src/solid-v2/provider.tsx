@@ -3,7 +3,7 @@ import type { JSX } from "@solidjs/web";
 import type { Component, Context } from "solid-js";
 import { createContext, createMemo, createSignal, onCleanup, Show, useContext } from "solid-js";
 
-import type { AuthUIConfig, ControllerContext } from "../core/config";
+import type { AuthUIConfig, ControllerContext, ForwardedConfig } from "../core/config";
 import { DEFAULT_BASE_PATH, resolveContext } from "../core/config";
 import { defaultNav } from "../core/default-nav";
 import type { DiscoveredConfig } from "../core/discovery";
@@ -132,7 +132,9 @@ const AuthUIProvider = (props: AuthUIProviderProps): JSX.Element => {
                 avatar: { maxSize: props.avatar?.maxSize, upload: props.avatar?.upload === undefined ? undefined : handlers.upload },
                 basePath: props.basePath,
                 forgotPassword: props.forgotPassword,
+                locale: props.locale,
                 localization: props.localization,
+                localizations: props.localizations,
                 nav: handlers.nav,
                 onError: handlers.onError,
                 onSessionChange: handlers.onSessionChange,
@@ -140,10 +142,11 @@ const AuthUIProvider = (props: AuthUIProviderProps): JSX.Element => {
                 password: props.password,
                 plugins: props.plugins,
                 redirects: props.redirects,
+                signOutUrl: props.signOutUrl,
                 social: props.social,
                 theme: props.theme,
                 viewPaths: props.viewPaths,
-            },
+            } satisfies ForwardedConfig,
             discovered(),
         ),
     );
@@ -174,8 +177,8 @@ const AuthUIProvider = (props: AuthUIProviderProps): JSX.Element => {
     );
 };
 
-/** Read the resolved core controller context from the nearest provider. */
-const useAuthUI = (): ControllerContext => {
+/** The nearest provider's context, or `undefined` when there is none. */
+const useProviderContext = (): AuthUISolidContext | undefined => {
     let value: AuthUISolidContext | undefined;
 
     try {
@@ -184,12 +187,19 @@ const useAuthUI = (): ControllerContext => {
         /*
          * Solid 2 throws rather than handing back an `undefined` context default
          * — `ContextNotFoundError`, or `NoOwnerError` outside a reactive owner.
-         * Both mean "no provider above this call", which the guard below reports
-         * by name; without the catch a missing provider surfaces as a bare
+         * Both mean "no provider above this call", which the callers report or
+         * tolerate; without the catch a missing provider surfaces as a bare
          * framework error.
          */
         value = undefined;
     }
+
+    return value;
+};
+
+/** Read the resolved core controller context from the nearest provider. */
+const useAuthUI = (): ControllerContext => {
+    const value = useProviderContext();
 
     if (!value) {
         throw new LunoraError("INTERNAL", "useAuthUI must be used inside <AuthUIProvider />");
@@ -198,8 +208,15 @@ const useAuthUI = (): ControllerContext => {
     return value.core;
 };
 
+/**
+ * Like {@link useAuthUI} but `undefined` outside a provider, for the few pieces
+ * (the app-shell toaster) that must keep working without one. Not part of the
+ * package surface.
+ */
+const useOptionalAuthUI = (): ControllerContext | undefined => useProviderContext()?.core;
+
 /** Read the optional framework `Link` from the nearest provider. */
 const useAuthUILink = (): AuthUILink | undefined => useContext(AuthUIContext)?.Link;
 
 export type { AuthUILink, AuthUIProviderProps };
-export { AuthUIProvider, useAuthUI, useAuthUILink };
+export { AuthUIProvider, useAuthUI, useAuthUILink, useOptionalAuthUI };

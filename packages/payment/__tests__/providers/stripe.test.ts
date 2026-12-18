@@ -864,6 +864,25 @@ describe("stripe adapter", () => {
         await expect(adapter.parseWebhook({ headers: { get: () => null }, payload: "{}" })).rejects.toMatchObject({ code: "WEBHOOK_SIGNATURE_INVALID" });
     });
 
+    it("maps the real SDK's expired-timestamp failure to WEBHOOK_TIMESTAMP_INVALID and a bad signature to WEBHOOK_SIGNATURE_INVALID", async () => {
+        expect.assertions(2);
+
+        const { default: RealStripe } = await import("stripe");
+        const real = new RealStripe("sk_test_unused");
+        const secret = "whsec_test_secret";
+        const payload = JSON.stringify({ data: { object: {} }, id: "evt_1", type: "customer.created" });
+        const adapter = createStripeAdapter({ client: () => real, webhookSecret: secret });
+        const header = (timestamp: number, signingSecret: string): { get: (name: string) => null | string } => {
+            const value = real.webhooks.generateTestHeaderString({ payload, secret: signingSecret, timestamp });
+
+            return { get: (name) => (name === "stripe-signature" ? value : null) };
+        };
+        const now = Math.floor(Date.now() / 1000);
+
+        await expect(adapter.parseWebhook({ headers: header(now - 3600, secret), payload })).rejects.toMatchObject({ code: "WEBHOOK_TIMESTAMP_INVALID" });
+        await expect(adapter.parseWebhook({ headers: header(now, "whsec_other"), payload })).rejects.toMatchObject({ code: "WEBHOOK_SIGNATURE_INVALID" });
+    });
+
     it("rejects a webhook when the configured secret is empty", async () => {
         expect.assertions(1);
 

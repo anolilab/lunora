@@ -37,8 +37,8 @@ describe("handshake version", () => {
         expect(advertised(server)).toBe(manifest.version);
     });
 
-    it("reports the bundled constant on the worker path", () => {
+    it("reports the bundled constant on the worker path", async () => {
         expect.assertions(1);
-        expect(advertised(createLunoraMcpServer({ client: { listFunctions: vi.fn<() => Promise<[]>>() } as never }))).toBe("0.0.0-bundled");
+        expect(advertised(await createLunoraMcpServer({ client: { listFunctions: vi.fn<() => Promise<[]>>() } as never }))).toBe("0.0.0-bundled");
     });
 });

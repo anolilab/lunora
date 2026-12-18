@@ -3,8 +3,6 @@ import { httpAction, httpRouter } from "lunorash/server";
 
 import { internal } from "./_generated/internal";
 
-const app = httpRouter();
-
 /**
  * The provider's webhook. Answer with `webhookResponse(result)` and never
  * `Response.json(result)`: only the JSON payload crosses the `runAction`
@@ -26,26 +24,38 @@ const SIGNATURE_HEADERS = [
     "webhook-timestamp",
 ];
 
-app.post(
-    "/payment/webhook",
-    httpAction(async (ctx, request) => {
-        const headers: Record<string, string> = {};
+/**
+ * A fresh router per call, never a shared module-level one. `server.ts` adds a catch-all to the router it
+ * mounts, and `vite dev` re-evaluates `server.ts` (not this module) when a file it imports changes. A router
+ * that has already served a request refuses new routes ("Can not add a route since the matcher is already
+ * built"), so re-adding to a cached one would fail every later request until the dev server restarts.
+ */
+const createHttp = () => {
+    const app = httpRouter();
 
-        for (const name of SIGNATURE_HEADERS) {
-            const value = request.headers.get(name);
+    app.post(
+        "/payment/webhook",
+        httpAction(async (ctx, request) => {
+            const headers: Record<string, string> = {};
 
-            if (value !== null) {
-                headers[name] = value;
+            for (const name of SIGNATURE_HEADERS) {
+                const value = request.headers.get(name);
+
+                if (value !== null) {
+                    headers[name] = value;
+                }
             }
-        }
 
-        // Capped (413 past 1 MiB): the route is public and the body is read before its signature can be checked.
-        const body = await readWebhookBody(request);
+            // Capped (413 past 1 MiB): the route is public and the body is read before its signature can be checked.
+            const body = await readWebhookBody(request);
 
-        const result = await ctx.runAction(internal.payment.processWebhook, { body, headers });
+            const result = await ctx.runAction(internal.payment.processWebhook, { body, headers });
 
-        return webhookResponse(result);
-    }),
-);
+            return webhookResponse(result);
+        }),
+    );
 
-export default app;
+    return app;
+};
+
+export { createHttp };

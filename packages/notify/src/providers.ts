@@ -7,12 +7,16 @@ import type { WebPushConfig } from "@visulima/notification/providers/web-push";
 import { createWebPushProvider } from "@visulima/notification/providers/web-push";
 
 import { evictOldestEntry } from "../../../shared/evict-oldest";
-import type { SsrfResolution } from "../../../shared/ssrf-resolve";
-import { resolveHostSsrf } from "../../../shared/ssrf-resolve";
+import type { ChatConfig } from "./chat";
+import { CHAT_PROVIDER_ID, chatBreakerKey, chatProvider } from "./chat";
+import type { DeliveryFailureReason } from "./destination";
+import { DestinationError, rebindVerdictFor, recordFailureReason } from "./destination";
 import type { FcmTransport } from "./fcm-transport";
 import { createFcmTransport, isFcmFinalFailure } from "./fcm-transport";
 import { assertPushPayloadFits } from "./payload-size";
 import { isGoneError } from "./subscriptions/normalize";
+import type { WebhookConfig } from "./webhook";
+import { WEBHOOK_PROVIDER_ID, webhookBreakerKey, webhookProvider } from "./webhook";
 
 /**
  * The web-push `endpoint` of a routed target, or `undefined` when the target is
@@ -62,30 +66,6 @@ const pushTransportOf = (target: unknown): PushTransport => (webPushEndpoint(tar
 const PUSH_ROUTER_ID = "lunora-push-router";
 
 /**
- * Per-isolate memo of the send-time rebinding verdict, keyed by hostname. A
- * `broadcast` fans out to every device, and real deployments share a handful of
- * push-service origins across all of them — one DoH round-trip per host per
- * isolate instead of one per device.
- *
- * Only a CONCLUSIVE verdict (`public` / `private`) is stored. A failed or
- * address-less lookup refuses the send but is deliberately not cached: memoizing
- * it would let one transient resolver blip block that host for the isolate's
- * life.
- *
- * Bounded via the shared FIFO evictor — the key is a registration-time,
- * caller-influenced hostname, so an unbounded map would grow with distinct
- * attacker-supplied hosts.
- *
- * ponytail: no TTL. An isolate lives minutes, so a host that rebinds mid-isolate
- * keeps a stale verdict for that long; add an expiry if isolates ever get long
- * enough for that to matter.
- */
-const rebindVerdicts = new Map<string, Promise<SsrfResolution>>();
-
-/** How many distinct push-service hosts one isolate remembers a verdict for. */
-const REBIND_VERDICT_CAPACITY = 256;
-
-/**
  * Send-time SSRF re-check for a stored web-push endpoint — the second half of the
  * boundary `assertPushEndpoint` opens at register time.
  *
@@ -111,15 +91,8 @@ const assertPushTargetResolvable = async (endpoint: string, allowedPushOrigins?:
         return;
     }
 
-    const cached = rebindVerdicts.get(hostname);
-    const pending = cached ?? resolveHostSsrf(hostname);
-    const resolution = await pending;
-
-    // Cache only a settled verdict (see the memo's docblock): a SERVFAIL can be transient.
-    if (cached === undefined && (resolution.kind === "private" || resolution.kind === "public")) {
-        evictOldestEntry(rebindVerdicts, REBIND_VERDICT_CAPACITY);
-        rebindVerdicts.set(hostname, pending);
-    }
+    // The verdict memo is shared with the chat and webhook guard (see `rebindVerdictFor`).
+    const resolution = await rebindVerdictFor(hostname);
 
     if (resolution.kind === "private") {
         throw new LunoraError(
@@ -308,6 +281,11 @@ const mergeGroupResults = (webPush: Result<NotificationResult>, fcm: Result<Noti
  * Those are not unsubscribe signals, so they do not prune; `deliver` decides pruning by `kind` alone.
  */
 const isPermanentFailure = (error: unknown): boolean => {
+    // A chat/webhook failure carries its verdict: a destination that is gone or refused the request does not change its answer on a retry.
+    if (error instanceof DestinationError) {
+        return error.reason !== "unavailable";
+    }
+
     const text = failureText(error);
 
     // FCM's own final answers: a malformed or unauthorised request, or a 429 whose Retry-After we will not hold open.
@@ -323,6 +301,11 @@ const FCM_REQUEST_REFUSAL = /^(?:\[[^\]]*\]\s*)*FCM (?:400 |413 |403 SENDER_ID_M
 
 /** Whether a failure is about this one request, so the circuit should not count it. */
 const isRequestRefusal = (error: unknown): boolean => {
+    // A gone destination or a refused request is about this one destination or request; only an unavailable one is evidence the service is down.
+    if (error instanceof DestinationError) {
+        return error.reason !== "unavailable";
+    }
+
     const text = failureText(error);
 
     return isGoneError(text) || (text !== undefined && FCM_REQUEST_REFUSAL.test(text));
@@ -351,7 +334,14 @@ const CIRCUIT_RESET_MS = 30_000;
  * which the router rejects on its own terms) keeps the provider key so the refusal
  * it gets is the router's, not a circuit it was never measured against.
  */
-const breakerKeys = (context: SendContext): string[] => {
+const breakerKeys = (context: SendContext, destinationKeys?: DestinationKeys): string[] => {
+    // Chat and webhook: one circuit per destination, because one tenant's dead webhook says nothing about another's.
+    const destination = destinationKeys?.(context);
+
+    if (destination !== undefined) {
+        return [destination];
+    }
+
     if (context.provider !== PUSH_ROUTER_ID) {
         return [context.provider];
     }
@@ -362,6 +352,19 @@ const breakerKeys = (context: SendContext): string[] => {
 
     return transports.size === 0 ? [context.provider] : [...transports].map((transport) => `${context.provider}:${transport}`);
 };
+
+/**
+ * The circuit key of a chat or webhook send, or `undefined` for any other send (the key is then the
+ * provider's, or the push transport's).
+ */
+type DestinationKeys = (context: SendContext) => string | undefined;
+
+/**
+ * How many circuits one isolate keeps. Destinations are per tenant and caller-supplied, so the map would
+ * otherwise grow with every distinct URL ever sent to. An evicted circuit starts closed again, which costs
+ * at most the failures needed to re-open it.
+ */
+const CIRCUIT_CAPACITY = 1024;
 
 /** One circuit's consecutive-failure count and the moment it last opened. */
 interface CircuitState {
@@ -416,7 +419,7 @@ const chargeFailure = (error: unknown, keys: ReadonlyArray<string>, entries: Rea
  * A breaker is for a service that is DOWN. An unsubscribed browser is not that,
  * and neither is the sibling transport of one that is.
  */
-const perTransportCircuitBreaker = (): Middleware => {
+const perTransportCircuitBreaker = (destinationKeys?: DestinationKeys): Middleware => {
     const states = new Map<string, CircuitState>();
 
     const stateOf = (key: string): CircuitState => {
@@ -428,13 +431,14 @@ const perTransportCircuitBreaker = (): Middleware => {
 
         const fresh: CircuitState = { failures: 0, openedAt: 0 };
 
+        evictOldestEntry(states, CIRCUIT_CAPACITY);
         states.set(key, fresh);
 
         return fresh;
     };
 
     return async (context, next) => {
-        const keys = breakerKeys(context);
+        const keys = breakerKeys(context, destinationKeys);
         const entries = keys.map((key) => stateOf(key));
         const now = Date.now();
 
@@ -484,6 +488,29 @@ const perTransportCircuitBreaker = (): Middleware => {
 
         return result;
     };
+};
+
+/** The reason a failed send is reported under, or `undefined` when its error says nothing about the destination. */
+const failureReasonOfError = (error: unknown): DeliveryFailureReason | undefined => {
+    if (error instanceof DestinationError) {
+        return error.reason;
+    }
+
+    // The breaker shedding a send is the service being down, as far as the caller can act on.
+    return isLunoraError(error) && error.code === "SERVICE_UNAVAILABLE" ? "unavailable" : undefined;
+};
+
+/**
+ * Records why a send failed against the payload it was given. The engine turns a failed `Result` into a
+ * receipt that keeps only the message text, so the reason has to be read off the error here, while it is
+ * still the object a provider returned, and handed to the facade through the payload's identity.
+ */
+const failureReasonMiddleware = (): Middleware => async (context, next) => {
+    const result = await next(context);
+
+    recordFailureReason(context.payload, result.success ? undefined : failureReasonOfError(result.error));
+
+    return result;
 };
 
 /**
@@ -554,6 +581,21 @@ const checkPushUrgency = (urgency: unknown): void => {
         throw new LunoraError("BAD_REQUEST", `@lunora/notify: push urgency must be "very-low", "low", "normal" or "high", got ${JSON.stringify(urgency)}`);
     }
 };
+
+/** The per-destination circuit keys of the chat and webhook sends `resolved` wires. */
+const destinationKeysOf =
+    ({ chat, webhook }: Pick<ResolvedProviders, "chat" | "webhook">): DestinationKeys =>
+    (context) => {
+        if (chat !== undefined && context.provider === CHAT_PROVIDER_ID) {
+            return chatBreakerKey(chat, context.payload as Parameters<typeof chatBreakerKey>[1]);
+        }
+
+        if (webhook !== undefined && context.provider === WEBHOOK_PROVIDER_ID) {
+            return webhookBreakerKey(webhook, context.payload as Parameters<typeof webhookBreakerKey>[1]);
+        }
+
+        return undefined;
+    };
 
 /** Options for {@link routingPushProvider}. */
 export interface RoutingPushOptions {
@@ -750,15 +792,18 @@ export const routingPushProvider = (options: RoutingPushOptions): Provider<unkno
 export interface ResolvedProviders {
     /** The definition's `allowedPushOrigins`, threaded to the push router's send-time SSRF guard. */
     allowedPushOrigins?: string[];
-    chat?: Provider;
+    chat?: ChatConfig;
     fcm?: FcmConfig;
     inApp?: Provider;
-    webhook?: Provider;
+    webhook?: WebhookConfig;
     webPush?: WebPushConfig;
 }
 
 /** Options for {@link attachResilience}. */
 export interface ResilienceOptions {
+    /** Gives a chat or webhook send its own circuit; see {@link DestinationKeys}. */
+    destinationKeys?: DestinationKeys;
+
     /**
      * Retry backoff base, in ms (default 250 — the engine's own). Only a TEST
      * double passes anything else: a mock provider that fails on purpose would
@@ -780,6 +825,8 @@ export interface ResilienceOptions {
  */
 export const attachResilience = (engine: Notification, options: ResilienceOptions = {}): Notification =>
     engine
+        // Outermost, so it sees the verdict after retry and the breaker have both had their say.
+        .use(failureReasonMiddleware())
         // `shouldRetry` is the difference between "the push service hiccuped" and
         // "this device is gone". Without it every 410/404 cost the full retry
         // budget — four POSTs and ~2.2 s of backoff each — against an endpoint the
@@ -793,7 +840,7 @@ export const attachResilience = (engine: Notification, options: ResilienceOption
         // the router has already retried the group that failed, narrowed to just
         // that group, before reporting the partial.
         .use(retryMiddleware({ baseDelay: options.retryBaseDelay, shouldRetry: (error) => !isPermanentFailure(error) && !isPartialDelivery(error) }))
-        .use(perTransportCircuitBreaker());
+        .use(perTransportCircuitBreaker(options.destinationKeys));
 
 /**
  * Assemble the `@visulima/notification` engine from resolved channel configs and
@@ -811,19 +858,22 @@ export const buildEngine = (resolved: ResolvedProviders, fcmTransport?: FcmTrans
         providers.push = routingPushProvider({ allowedPushOrigins: resolved.allowedPushOrigins, fcm, webPush });
     }
 
-    if (resolved.chat !== undefined) {
-        providers.chat = resolved.chat;
+    const { chat, webhook } = resolved;
+
+    if (chat !== undefined) {
+        providers.chat = chatProvider(chat);
     }
 
     if (resolved.inApp !== undefined) {
         providers.inapp = resolved.inApp;
     }
 
-    if (resolved.webhook !== undefined) {
-        providers.webhook = resolved.webhook;
+    if (webhook !== undefined) {
+        providers.webhook = webhookProvider(webhook);
     }
 
-    return attachResilience(createNotification(providers));
+    return attachResilience(createNotification(providers), { destinationKeys: destinationKeysOf(resolved) });
 };
 
-export { checkPushTtl, checkPushUrgency };
+export type { DestinationKeys };
+export { checkPushTtl, checkPushUrgency, destinationKeysOf };

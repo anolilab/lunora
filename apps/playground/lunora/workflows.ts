@@ -12,8 +12,8 @@
  */
 import { defineWorkflow } from "@lunora/workflow";
 
-import { api } from "./_generated/api.js";
-import type { Id } from "./_generated/server.js";
+import { api } from "./_generated/api";
+import type { Id } from "./_generated/server";
 
 // Fixed namespace for deriving the welcome posts' deterministic ids (any UUID).
 const WELCOME_NS = "9f1a6e9c-2b7d-4e1a-8c3f-2d5e7a1b4c6d";

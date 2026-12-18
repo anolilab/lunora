@@ -13,11 +13,12 @@
 import type { CodegenResult } from "@lunora/codegen";
 import { describeErrorLevelFindings, sortedUniqueNames } from "@lunora/codegen";
 
-import { advisoryLine, LUNORA_TAG } from "./log-line";
+import { advisoryLine, LUNORA_TAG, lunoraLine } from "./log-line";
 
 /** The three channels a bundler plugin reports through; `console` satisfies it, as does Rspack's `Logger`. */
 interface FindingLogger {
     error: (message: string) => void;
+    info?: (message: string) => void;
     warn: (message: string) => void;
 }
 
@@ -35,17 +36,26 @@ interface FindingLogger {
  * Reporting only — {@link blockingFindingsMessage} decides what BLOCKS.
  */
 const reportCodegenFindings = (result: Pick<CodegenResult, "advisories" | "platformDiagnostics">, logger: FindingLogger): void => {
-    for (const advisory of result.advisories) {
+    // An inline directive accepted these: they do not block and are not open findings, so they are counted at
+    // `info` rather than printed in full, where they would read as unresolved.
+    const active = result.advisories.filter((advisory) => advisory.suppressed === undefined);
+    const suppressedCount = result.advisories.length - active.length;
+
+    for (const advisory of active) {
         const line = advisoryLine(advisory.level, advisory.name, advisory.detail, advisory.remediation);
 
-        // An inline directive accepted it, so it does not block; print the reason as the CLI does.
-        if (advisory.suppressed !== undefined) {
-            logger.warn(`${line} (suppressed: ${advisory.suppressed.reason})`);
-        } else if (advisory.level === "ERROR") {
+        if (advisory.level === "ERROR") {
             logger.error(line);
         } else {
             logger.warn(line);
         }
+    }
+
+    if (suppressedCount > 0) {
+        const noun = suppressedCount === 1 ? "advisory finding" : "advisory findings";
+        const report = logger.info ?? logger.warn;
+
+        report(lunoraLine(`${String(suppressedCount)} ${noun} suppressed by lunora-advisor-exempt (run \`lunora advisor\` to list them)`));
     }
 
     for (const diagnostic of result.platformDiagnostics) {

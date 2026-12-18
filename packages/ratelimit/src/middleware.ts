@@ -3,7 +3,7 @@ import type { Middleware } from "@lunora/server";
 import { tagPerDispatchMiddleware } from "@lunora/server";
 
 import type { RateLimiter } from "./rate-limiter";
-import type { RateLimitReason } from "./types";
+import type { RateLimitReason, RateLimitStatus } from "./types";
 
 /**
  * Either a fixed {@link RateLimiter} or a function that derives one from `ctx`
@@ -43,6 +43,13 @@ const STATUS_BY_REASON: Record<RateLimitReason, { code: string; status: number }
     deny: { code: "FORBIDDEN", status: 403 },
     rate: { code: "TOO_MANY_REQUESTS", status: 429 },
 };
+
+/**
+ * The `retryAfterMs` hint for a refusal: none for a deny-list hit, a permanent 403 a durable write must not be
+ * replayed against, and none when the limiter gave no finite wait.
+ */
+const retryAfterHint = (status: RateLimitStatus): number | undefined =>
+    status.reason !== "deny" && Number.isFinite(status.retryAfter) ? Math.ceil(status.retryAfter) : undefined;
 
 const defaultMessage = (name: string, reason: RateLimitReason, retryAfterMs: number | undefined): string => {
     if (reason === "deny") {
@@ -132,7 +139,7 @@ const rateLimit = <Context>(limiter: LimiterResolver<Context>, name: string, opt
         if (!status.ok) {
             const reason = status.reason ?? "rate";
             const mapped = STATUS_BY_REASON[reason];
-            const retryAfterMs = Number.isFinite(status.retryAfter) ? Math.ceil(status.retryAfter) : undefined;
+            const retryAfterMs = retryAfterHint(status);
 
             throw new LunoraError(mapped.code, options.message ?? defaultMessage(name, reason, retryAfterMs), {
                 status: mapped.status,
@@ -150,4 +157,4 @@ const rateLimit = <Context>(limiter: LimiterResolver<Context>, name: string, opt
     });
 
 export type { LimiterResolver, RateLimitMiddlewareOptions };
-export { rateLimit, STATUS_BY_REASON };
+export { rateLimit, retryAfterHint, STATUS_BY_REASON };

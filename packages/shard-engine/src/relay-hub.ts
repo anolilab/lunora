@@ -556,7 +556,7 @@ abstract class RelayLink {
         subId: string,
         shape: ShapeSubscriptionQuery,
         identity: SubscriptionIdentity,
-    ): Promise<"ok" | undefined | { code: string; message: string }>;
+    ): Promise<"ok" | undefined | { code: string; docsUrl?: string; message: string }>;
 
     /**
      * A relay announces itself to its owner on its first subscriber (so the owner forwards to it); a no-op on an owner.
@@ -801,7 +801,7 @@ class OwnerRelay extends RelayLink {
     }
 
     // eslint-disable-next-line class-methods-use-this -- role hook: an owner serves its own shape subscribers locally, never through a relay
-    public override seedRelayShape(): Promise<"ok" | undefined | { code: string; message: string }> {
+    public override seedRelayShape(): Promise<"ok" | undefined | { code: string; docsUrl?: string; message: string }> {
         return Promise.resolve(undefined);
     }
 
@@ -1237,7 +1237,8 @@ class OwnerRelay extends RelayLink {
             // relaying raw error text to the subscribing socket.
             const { body } = toErrorBody(error, { fallbackCode: "SHAPE_RESOLVE_FAILED", redactedMessage: "shape resolution failed" });
 
-            return { error: { code: body.code, message: body.message } };
+            // `docsUrl` rides the hop so a relayed subscriber gets the link `toErrorBody` resolved, custom ones included.
+            return { error: { code: body.code, message: body.message, ...(body.docsUrl === undefined ? {} : { docsUrl: body.docsUrl }) } };
         }
 
         if (resolved === undefined || resolved.global === true) {
@@ -1905,7 +1906,7 @@ class RelayMember extends RelayLink {
         subId: string,
         shape: ShapeSubscriptionQuery,
         identity: SubscriptionIdentity,
-    ): Promise<"ok" | { code: string; message: string }> {
+    ): Promise<"ok" | { code: string; docsUrl?: string; message: string }> {
         if (!this.canAddressSiblings()) {
             return { code: "RELAY_MISCONFIGURED", message: "relay cannot address its owner" };
         }

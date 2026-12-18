@@ -4,6 +4,8 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** The single endpoint every query/mutation/action posts to. */
 const val RPC_PATH: String = "/_lunora/rpc"
@@ -127,12 +129,9 @@ class Client(
      * An opaque, stable, NON-SECRET stamp for whoever is signed in — a user id,
      * not a bearer token. It is persisted alongside every queued write and
      * re-checked before that write replays, so a restart cannot push one user's
-     * queued writes as another. Left null, a write is stamped with a digest of
-     * [authToken] instead ([Identity.Token]; signed out with no token either), so a
-     * new token is a new identity: a token refresh rejects the writes queued under
-     * the old one and evicts its session. Set this to keep them across a refresh.
-     * Any string is accepted: no identity, however it is spelled, equals a token
-     * stamp.
+     * queued writes as another. It is set before [authToken]: a token set with no
+     * identity is refused, and an identity is not cleared while a token is set.
+     * Any string is accepted.
      *
      * Changing it FROM a set value to a different one — a sign-out, or another
      * user signing in — evicts the previous session: every query and shape
@@ -142,11 +141,18 @@ class Client(
      * those rows were what IT could see; resuming from them asks the server for a
      * diff against a view the new identity never held. A first sign-in (from
      * null) and re-asserting the same identity evict nothing.
+     *
+     * @throws IllegalStateException clearing it while [authToken] is set: call
+     * `authToken = null` first. The identity is left unchanged.
      */
     @Volatile
     var identity: String? = identity
         set(value) {
             val cleared = synchronized(lock) {
+                if (value == null && authToken != null) {
+                    throw IllegalStateException("the identity cannot be cleared while a token is set: set authToken = null first")
+                }
+
                 val previous = field
 
                 field = value
@@ -186,40 +192,38 @@ class Client(
     /**
      * The bearer token every RPC carries; the next call picks up a new one.
      *
-     * With [identity] unset the token's digest IS the identity, so a different
-     * token (or none) retires the previous one's session exactly as [identity]
-     * changing from a set value does. With [identity] set a token change is a
-     * refresh, not a change of user, and evicts nothing. Setting it flushes
-     * nothing: the app calls [flushOfflineQueue] after a refresh, as on a
-     * reconnect.
+     * A token names the user it belongs to, so it is refused unless [identity] is
+     * set first: an [IllegalStateException] is thrown and the token is not set.
+     * Null clears it. Setting a token is a refresh, not a change of user, so it
+     * evicts nothing and flushes nothing: the app calls [flushOfflineQueue] after
+     * a refresh, as on a reconnect.
+     *
+     * @throws IllegalStateException a non-null token while [identity] is unset.
      */
     @Volatile
     var authToken: String? = authToken
         set(value) {
-            val cleared = synchronized(lock) {
-                val previous = effectiveIdentity()
+            synchronized(lock) {
+                if (value != null && identity == null) {
+                    throw IllegalStateException("a token needs its identity: set identity before authToken")
+                }
 
                 field = value
-
-                if (previous == Identity.SignedOut || previous == effectiveIdentity()) return
-
-                evictPreviousIdentitySession()
             }
-
-            for (onRows in cleared) onRows(emptyList())
         }
 
+    init {
+        if (authToken != null && identity == null) {
+            throw IllegalStateException("a token needs its identity: pass identity alongside authToken")
+        }
+    }
+
     /**
-     * Who a write queued now belongs to; call with [lock] held. [identity] when set,
-     * else [Identity.Token] of [authToken], else [Identity.SignedOut] — the
-     * reference's `identityFingerprint`. Without the token branch every write made
-     * with no identity was stamped signed out and matched any token, so a flush
-     * after an account switch sent the previous user's writes with the new user's
-     * credential.
+     * Who a write queued now belongs to; call with [lock] held: [identity] when
+     * set, else [Identity.SignedOut] — the reference's `identityFingerprint`. A
+     * token is never the identity.
      */
-    internal fun effectiveIdentity(): Identity = identity?.let { Identity.Of(it) }
-        ?: authToken?.let { Identity.Token(tokenDigest(it)) }
-        ?: Identity.SignedOut
+    internal fun effectiveIdentity(): Identity = identity?.let { Identity.Of(it) } ?: Identity.SignedOut
 
     /**
      * Guards every field below, and the `cursor`/`epoch`/row state hanging off
@@ -241,6 +245,12 @@ class Client(
      * built. Nothing outside this module sees them.
      */
     internal val lock = Any()
+
+    /**
+     * Per thread, the frames a sender handed [handleFrame] from inside a write made holding [lock], applied by
+     * [applyHeldFrames] once the thread releases it.
+     */
+    private val heldFrames = ThreadLocal.withInitial { ArrayDeque<() -> Unit>() }
 
     internal var send: ((Map<String, Any?>) -> Unit)? = null
 
@@ -603,7 +613,59 @@ class Client(
     /** Topics whose join write failed; the next listener on one of them sends the join again. Guarded by [lock]. */
     private val unjoinedTopics = mutableSetOf<String>()
 
-    private class WhisperListener(val onValue: (WireValue) -> Unit)
+    /**
+     * The refusal each joined topic got, with the attach generation of the socket that gave it. A later
+     * listener on the topic sends no join of its own, so it would never hear the verdict without it. Guarded
+     * by [lock].
+     */
+    private val whisperRefusals = mutableMapOf<String, Pair<Long, SubscriptionError>>()
+
+    /**
+     * Each topic's latest join write, as an identity: replaced before every join write and dropped when one fails.
+     * A held topic refusal reaches only the attempt it arrived during, since a failed join can leave listeners on
+     * the same list for a retry that gets its own verdict. Guarded by [lock].
+     */
+    private val whisperJoinAttempts = HashMap<String, Any>()
+
+    private class WhisperListener(val onValue: (WireValue) -> Unit, val onError: ((SubscriptionError) -> Unit)?) {
+        /** Cleared when it leaves its topic, by whatever path. Guarded by [lock]. */
+        var active = true
+
+        /** Guards [refusalsRunning]. Taken inside the client's lock when a refusal is counted, never the other way round. */
+        private val refusals = ReentrantLock()
+        private val refusalsDone = refusals.newCondition()
+
+        /** The refusal callbacks running for this listener, on any threads. */
+        private var refusalsRunning = 0
+
+        fun refusalStarted() = refusals.withLock { refusalsRunning++ }
+
+        fun refusalFinished() = refusals.withLock { if (--refusalsRunning == 0) refusalsDone.signalAll() }
+
+        /** Returns once no refusal callback is running for this listener, running [awaiting] first if one is. */
+        fun awaitRefusals(awaiting: (() -> Unit)?) {
+            if (refusals.withLock { refusalsRunning == 0 }) return
+
+            awaiting?.invoke()
+            refusals.withLock { while (refusalsRunning > 0) refusalsDone.awaitUninterruptibly() }
+        }
+    }
+
+    /** Test seam, null otherwise: runs between a whisper refusal's `active` check and its `onError`. */
+    internal var whisperRefusalChecked: (() -> Unit)? = null
+
+    /**
+     * Test seam, null otherwise: runs when a whisper leave finds a refusal callback running on its listener on
+     * another thread, just before it waits for that callback.
+     */
+    internal var whisperLeaveAwaitingRefusal: (() -> Unit)? = null
+
+    /**
+     * How many of this client's refusal callbacks are running on the current thread, null for none. A leave made inside
+     * one does not wait for refusal callbacks on other threads: two callbacks that each close the other's room would
+     * wait for each other.
+     */
+    private val whisperRefusalDepth = ThreadLocal<Int>()
 
     /** One token-expiry registration: its own object, so its handle removes only it. */
     private class TokenExpiredListener(val run: () -> Unit)
@@ -641,6 +703,8 @@ class Client(
             pendingRetries.clear()
             clearResubscribes()
             discardHeldRuns()
+            // The rejoins below hear this socket's own verdicts.
+            whisperRefusals.clear()
             Triple(++attachGeneration, credentialGeneration, wsToken)
         }
         val handle: FrameHandler = { raw -> handleFrame(raw, generation) }
@@ -650,22 +714,36 @@ class Client(
         // so it is not installed and its whisper joins are not sent. The joins are written under the lock, so a
         // last-listener leave cannot unsubscribe between this snapshot and its join. A join that throws leaves
         // the client offline, and the error propagates.
-        synchronized(lock) {
-            if (generation != attachGeneration) return handle
-            send = sender
-            socketGeneration = credential
-            wasEverConnected = true
-            try {
-                for (topic in whisperTopics.keys.toList()) {
-                    // A sender that detaches or re-attaches during a write supersedes this attach.
-                    if (generation != attachGeneration) return handle
-                    sender(buildWhisperSubscribeFrame(topic))
+        try {
+            synchronized(lock) {
+                if (generation != attachGeneration) return handle
+                send = sender
+                socketGeneration = credential
+                wasEverConnected = true
+                try {
+                    for (topic in whisperTopics.keys.toList()) {
+                        // A sender that detaches or re-attaches during a write supersedes this attach.
+                        if (generation != attachGeneration) return handle
+                        // A sender that closed this room during an earlier rejoin has left it on this socket already.
+                        if (topic !in whisperTopics) continue
+                        whisperJoinAttempts[topic] = Any()
+                        sender(buildWhisperSubscribeFrame(topic))
+                    }
+                    unjoinedTopics.clear()
+                } catch (failure: Throwable) {
+                    // Retired before the finally applies its held frames, so a refusal the sender handed over during
+                    // this failed attach is neither delivered nor kept for a listener added while offline. A
+                    // replacement a reentrant sender attached is left alone, even one that reattached this sender.
+                    if (generation == attachGeneration) {
+                        send = null
+                        attachGeneration++
+                        whisperRefusals.clear()
+                    }
+                    throw failure
                 }
-                unjoinedTopics.clear()
-            } catch (failure: Throwable) {
-                if (send === sender) send = null
-                throw failure
             }
+        } finally {
+            applyHeldFrames()
         }
 
         return handle
@@ -692,6 +770,7 @@ class Client(
             pendingRetries.clear()
             clearResubscribes()
             discardHeldRuns()
+            whisperRefusals.clear()
 
             when {
                 closeCode == CLOSE_TOKEN_EXPIRED -> true
@@ -738,49 +817,142 @@ class Client(
     /**
      * Joins [topic] and hands each relayed `whisper` value to [listener]. The join is
      * sent now when a socket is attached and again after every reconnect. Returns the
-     * leave: removing the topic's last listener sends `whisper_unsubscribe`.
+     * leave: removing the topic's last listener sends `whisper_unsubscribe`. A denied
+     * join is silent; the overload taking `onError` hears the refusals the shard reports.
      */
-    fun whisperSubscribe(topic: String, listener: (WireValue) -> Unit): () -> Unit {
-        val entry = WhisperListener(listener)
+    fun whisperSubscribe(topic: String, listener: (WireValue) -> Unit): () -> Unit = whisperSubscribe(topic, null, listener)
+
+    /**
+     * [whisperSubscribe], with [onError] receiving the refusals the shard does report:
+     * `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and
+     * `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations
+     * (one per distinct topic joined and per distinct non-room topic sent to, since a
+     * room send is authorized on each message and takes none; a reconnect resets
+     * them), which every joined topic receives. A listener that joins a topic after
+     * this socket's `NOT_IMPLEMENTED` refusal of it is handed that refusal too;
+     * `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it arrives.
+     *
+     * A join whose write throws takes this listener with it before the exception propagates.
+     *
+     * [onError] has no default, so a two-argument call always resolves to the overload above.
+     */
+    fun whisperSubscribe(topic: String, onError: ((SubscriptionError) -> Unit)?, listener: (WireValue) -> Unit): () -> Unit {
+        val entry = WhisperListener(listener, onError)
 
         // The join goes out under the lock, in the order the listener state changes, so a leave cannot overtake
         // it. A join that fails is retried by the next listener on the topic.
-        synchronized(lock) {
-            val listeners = whisperTopics.getOrPut(topic) { mutableListOf() }
-            val join = listeners.isEmpty() || topic in unjoinedTopics
+        val refusal = try {
+            synchronized(lock) {
+                val listeners = whisperTopics.getOrPut(topic) { mutableListOf() }
+                val join = listeners.isEmpty() || topic in unjoinedTopics
 
-            listeners.add(entry)
+                listeners.add(entry)
 
-            val socket = send
+                val socket = send
+                val generation = attachGeneration
 
-            if (join && socket != null) {
-                try {
-                    socket(buildWhisperSubscribeFrame(topic))
-                    unjoinedTopics.remove(topic)
-                } catch (failure: Throwable) {
-                    unjoinedTopics.add(topic)
-                    throw failure
+                if (join && socket != null) {
+                    // The shard answers this join itself. Forgotten before the write, because a sender can hand the
+                    // client that answer before it returns.
+                    whisperRefusals.remove(topic)
+
+                    val attempt = Any()
+
+                    whisperJoinAttempts[topic] = attempt
+
+                    try {
+                        socket(buildWhisperSubscribeFrame(topic))
+                        unjoinedTopics.remove(topic)
+                    } catch (failure: Throwable) {
+                        whisperJoinAttempts.remove(topic, attempt)
+                        rollBackWhisperJoin(topic, entry, generation)
+
+                        throw failure
+                    }
                 }
+
+                // A joining listener hears the shard's answer to its own join from the frame itself.
+                if (join) null else whisperRefusals[topic]?.takeIf { it.first == attachGeneration }?.second
+            }
+        } finally {
+            applyHeldFrames()
+        }
+
+        if (refusal != null && onError != null) {
+            try {
+                onError(refusal)
+            } catch (failure: Exception) {
+                // Isolated as on the frame path: a throwing onError must not fail the join.
             }
         }
 
         return {
-            synchronized(lock) {
-                val listeners = whisperTopics[topic]
+            try {
+                synchronized(lock) {
+                    val listeners = whisperTopics[topic]
 
-                if (listeners != null && entry in listeners) {
-                    if (listeners.size == 1) {
-                        // The unsubscribe goes out before the topic is forgotten, so a write that throws leaves the
-                        // leave retryable: the membership is not stranded on the server.
-                        send?.invoke(buildWhisperUnsubscribeFrame(topic))
-                        whisperTopics.remove(topic)
-                        unjoinedTopics.remove(topic)
-                    } else {
-                        listeners.remove(entry)
+                    if (listeners != null && entry in listeners) {
+                        if (listeners.size == 1) {
+                            // The unsubscribe goes out before the topic is forgotten, so a write that throws leaves the
+                            // leave retryable: the membership is not stranded on the server.
+                            send?.invoke(buildWhisperUnsubscribeFrame(topic))
+                            forgetWhisperTopic(topic)
+                        } else {
+                            listeners.remove(entry)
+                        }
+                        entry.active = false
                     }
                 }
+            } finally {
+                applyHeldFrames()
+            }
+
+            // A refusal callback another thread started before active was cleared runs to its end before this
+            // returns, unless this leave is made inside one of this client's refusal callbacks: a callback of its own
+            // room is up its own stack, and returns only after this leave does. Waited for outside the client lock,
+            // which the callback may need.
+            if (whisperRefusalDepth.get() == null) entry.awaitRefusals(whisperLeaveAwaitingRefusal)
+        }
+    }
+
+    /**
+     * Takes back [entry], whose join, written on the socket of attach [generation], threw. The sender may have
+     * re-attached during the write, and the new socket rejoined every topic, this one included: left with no
+     * listener, the topic is left on that socket too. Left with listeners that joined during the write and sent
+     * nothing, it is joined again by the next listener, unless a new socket has joined it already. Caller holds
+     * [lock].
+     */
+    private fun rollBackWhisperJoin(topic: String, entry: WhisperListener, generation: Long) {
+        val listeners = whisperTopics[topic] ?: return
+
+        if (!listeners.remove(entry)) return
+
+        entry.active = false
+
+        if (listeners.isNotEmpty()) {
+            if (generation == attachGeneration) unjoinedTopics.add(topic)
+
+            return
+        }
+
+        forgetWhisperTopic(topic)
+
+        if (generation != attachGeneration) {
+            try {
+                send?.invoke(buildWhisperUnsubscribeFrame(topic))
+            } catch (failure: Exception) {
+                // The join's own failure is what propagates; a socket that refuses this write too is replaced, and
+                // its replacement does not rejoin a topic with no listener.
             }
         }
+    }
+
+    /** Caller holds [lock]. */
+    private fun forgetWhisperTopic(topic: String) {
+        whisperTopics.remove(topic)
+        unjoinedTopics.remove(topic)
+        whisperRefusals.remove(topic)
+        whisperJoinAttempts.remove(topic)
     }
 
     /**
@@ -813,11 +985,90 @@ class Client(
      * Joins the room `room:<name>` and hands its messages to [listener]. Does not wait
      * for an ack: a room topic is never acknowledged.
      */
-    fun connectRoom(name: String, listener: (WireValue) -> Unit): Room {
+    fun connectRoom(name: String, listener: (WireValue) -> Unit): Room = connectRoom(name, null, listener)
+
+    /** [connectRoom], with [onError] as in [whisperSubscribe]. */
+    fun connectRoom(name: String, onError: ((SubscriptionError) -> Unit)?, listener: (WireValue) -> Unit): Room {
         val topic = "room:$name"
-        val leave = whisperSubscribe(topic, listener)
+        val leave = whisperSubscribe(topic, onError, listener)
 
         return Room({ message -> whisper(topic, message) }, leave)
+    }
+
+    /**
+     * Runs each refused listener's [WhisperListener.onError], in order. [generation] is the attach generation the
+     * listeners were selected under: once a newer attach has replaced that socket, its replacement rejoins every
+     * surviving listener and answers for itself. Called without [lock].
+     */
+    private fun deliverWhisperRefusal(refused: List<WhisperListener>, error: SubscriptionError, generation: Long) {
+        for (listener in refused) {
+            // An earlier handler, or another thread, may have left this listener's room: it hears nothing once its
+            // close has returned. The callback is counted under the same hold of the lock as the check, and a leave
+            // waits for the count after clearing active, so no thread can leave in between and return first.
+            val current = synchronized(lock) {
+                (listener.active && generation == attachGeneration).also { if (it) listener.refusalStarted() }
+            }
+
+            if (!current) continue
+
+            val depth = whisperRefusalDepth.get()
+
+            whisperRefusalDepth.set((depth ?: 0) + 1)
+
+            try {
+                whisperRefusalChecked?.invoke()
+
+                try {
+                    listener.onError?.invoke(error)
+                } catch (failure: Exception) {
+                    // The cap refusal reaches every joined topic: one handler must not keep it from the rest, nor
+                    // end the read loop.
+                }
+            } finally {
+                if (depth == null) whisperRefusalDepth.remove() else whisperRefusalDepth.set(depth)
+                listener.refusalFinished()
+            }
+        }
+    }
+
+    /**
+     * The `onError` handlers an id-less error frame reaches. Whisper frames carry no id. The socket's
+     * authorization cap reaches every topic, whether or not the frame names one; `NOT_IMPLEMENTED` reaches the
+     * topic it names, and is kept for the listeners that join it later. A frame from a socket a newer attach or a
+     * detach has replaced reaches nobody and is not kept: the listeners registered now belong to the replacement
+     * ([readUnder] is the attach generation a socket's frame was read under; null, for [handleFrame]'s, means the
+     * attached socket). A held frame's cap refusal reaches only the [registeredOnArrival] still registered, and its
+     * `NOT_IMPLEMENTED` only a topic membership that has lasted since it arrived ([joinedOnArrival] holds each topic's
+     * listener list then; a last leave drops that list, and a fresh join starts another) and answers the join attempt
+     * in [attemptsOnArrival]. No other id-less error is a whisper verdict. Caller holds [lock].
+     */
+    private fun whisperRefused(
+        topic: Any?,
+        error: SubscriptionError,
+        readUnder: Long?,
+        registeredOnArrival: Set<WhisperListener>?,
+        joinedOnArrival: Map<String, List<WhisperListener>>?,
+        attemptsOnArrival: Map<String, Any>?,
+    ): List<WhisperListener> {
+        if (readUnder != null && readUnder != attachGeneration) return emptyList()
+        if (joinedOnArrival != null && error.code == "NOT_IMPLEMENTED" && topic is String &&
+            (joinedOnArrival[topic] !== whisperTopics[topic] || attemptsOnArrival?.get(topic) !== whisperJoinAttempts[topic])
+        ) {
+            return emptyList()
+        }
+
+        val listeners = when {
+            error.code == "TOO_MANY_WHISPER_TOPICS" ->
+                whisperTopics.values.flatten().filter { registeredOnArrival == null || it in registeredOnArrival }
+            error.code == "NOT_IMPLEMENTED" && topic is String -> whisperTopics[topic].orEmpty()
+            else -> emptyList()
+        }
+
+        if (topic is String && error.code == "NOT_IMPLEMENTED" && listeners.isNotEmpty()) {
+            whisperRefusals[topic] = attachGeneration to error
+        }
+
+        return listeners.filter { it.onError != null }
     }
 
     /** Whether a socket is currently attached. */
@@ -1437,12 +1688,65 @@ class Client(
      * It applies a frame whatever socket it came from. Frames read from a socket go through the
      * [FrameHandler] [attachSocket] returned for it instead, which ignores them once that socket is
      * detached or replaced.
+     *
+     * A frame a sender hands over from inside a whisper join or leave this client writes is applied once that
+     * write returns, after the client's lock is released, and null is returned for it: no callback runs while
+     * the lock is held.
      */
     fun handleFrame(raw: String): String? = handleFrame(raw, null)
 
-    /** [handleFrame], ignoring the frame when [generation] is given and that socket is no longer the attached one. */
-    private fun handleFrame(raw: String, generation: Long?): String? {
+    /**
+     * Applies the frames [handleFrame] held on this thread, once it no longer holds [lock]. A frame's own
+     * exception is dropped: the sender call that read it has returned, and the write that held it must not fail
+     * for it.
+     */
+    private fun applyHeldFrames() {
+        if (Thread.holdsLock(lock)) return
+
+        val held = heldFrames.get()
+
+        while (true) {
+            val frame = held.removeFirstOrNull() ?: return
+
+            try {
+                frame()
+            } catch (failure: Exception) {
+                // See above: nobody is left to raise it to.
+            }
+        }
+    }
+
+    /**
+     * [handleFrame], ignoring the frame when [generation] is given and that socket is no longer the attached one.
+     * [registeredOnArrival] is the whisper listeners a held frame found when it arrived, [joinedOnArrival] each
+     * topic's listener list then, and [attemptsOnArrival] each topic's join attempt; all are null for one applied as
+     * it arrives.
+     */
+    private fun handleFrame(
+        raw: String,
+        generation: Long?,
+        registeredOnArrival: Set<WhisperListener>? = null,
+        joinedOnArrival: Map<String, List<WhisperListener>>? = null,
+        attemptsOnArrival: Map<String, Any>? = null,
+    ): String? {
         if (raw == "lunora-ping" || raw == "lunora-pong") return null
+
+        // A sender handing over a frame from inside a write this client makes under the lock (a whisper join or
+        // leave). Its callbacks would run under the lock, where one that waits on a thread needing it deadlocks,
+        // so it is applied once this thread releases the lock.
+        if (Thread.holdsLock(lock)) {
+            // The socket and listeners the frame arrived to, since either can change before it is applied: a
+            // replaced socket's frame is dropped, a cap refusal reaches only the listeners registered when it
+            // arrived, and a topic refusal only a membership that has not been left since.
+            val readUnder = generation ?: attachGeneration
+            val registered = whisperTopics.values.flatten().toSet()
+            val joined = HashMap<String, List<WhisperListener>>(whisperTopics)
+            val attempts = HashMap<String, Any>(whisperJoinAttempts)
+
+            heldFrames.get().add { handleFrame(raw, readUnder, registered, joined, attempts) }
+
+            return null
+        }
 
         val frame = try {
             Json.parse(raw) as? Map<*, *> ?: return null
@@ -1470,14 +1774,25 @@ class Client(
         // Pumped once this frame is applied, whichever branch returns: a write the pump makes can replace
         // the socket, and a frame read before that must not land after the new socket's.
         try {
-            return dispatchFrame(frame, kind, id)
+            return dispatchFrame(frame, kind, id, generation, registeredOnArrival, joinedOnArrival, attemptsOnArrival)
         } finally {
             if (released && pacedSocket != null) pumpResubscribes(pacedSocket, pacedGeneration, null, raiseErrors = false)
         }
     }
 
-    /** Applies a frame [handleFrame] has accepted, and returns its type. */
-    private fun dispatchFrame(frame: Map<*, *>, kind: String, id: String): String? {
+    /**
+     * Applies a frame [handleFrame] has accepted, and returns its type. [readUnder] is the attach generation of the
+     * socket it was read from, or null for one taken as the attached socket's.
+     */
+    private fun dispatchFrame(
+        frame: Map<*, *>,
+        kind: String,
+        id: String,
+        readUnder: Long?,
+        registeredOnArrival: Set<WhisperListener>?,
+        joinedOnArrival: Map<String, List<WhisperListener>>?,
+        attemptsOnArrival: Map<String, Any>?,
+    ): String? {
         // The server answered this subscription, so a retry it was waiting on is moot. A `data`,
         // `delta`, `resume` or `settled` cancels it only once applied, below: one that cannot be
         // applied answers nothing, and the retry's snapshot is what unfreezes the subscription.
@@ -1666,7 +1981,10 @@ class Client(
                     frame["message"] as? String ?: envelope["message"] as? String ?: "subscription error",
                 )
                 val delay = retryAfterNanos(envelope)
-                val handlers = synchronized(lock) {
+                var refusedUnder = 0L
+                val (handlers, refused) = synchronized(lock) {
+                    refusedUnder = attachGeneration
+
                     // Only a query subscription is re-run at the hint. A hint-less error ends
                     // it, so an earlier hint's retry for it is dropped too.
                     if (subscriptions.containsKey(id)) {
@@ -1678,10 +1996,18 @@ class Client(
                         }
                     }
 
-                    listOfNotNull(subscriptions[id]?.onError, shapes[id]?.onError)
+                    val refused = if (frame.containsKey("id")) {
+                        emptyList()
+                    } else {
+                        whisperRefused(frame["topic"], error, readUnder, registeredOnArrival, joinedOnArrival, attemptsOnArrival)
+                    }
+
+                    listOfNotNull(subscriptions[id]?.onError, shapes[id]?.onError) to refused
                 }
 
                 for (handler in handlers) handler(error)
+
+                deliverWhisperRefusal(refused, error, refusedUnder)
             }
             "complete" -> {
                 // NON-DESTRUCTIVE, and that is the whole point: removing the

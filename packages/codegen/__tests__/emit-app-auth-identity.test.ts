@@ -28,7 +28,7 @@ const scratch = mkdtempSync(join(tmpdir(), "lunora-emit-app-auth-"));
 /**
  * Compile the emitted D1-mode `resolveIdentity` and load it as a real module.
  *
- * `getAuth` and `resolveSessionIdentity` are closure variables in the generated worker
+ * `currentAuth` and `resolveSessionIdentity` are closure variables in the generated worker
  * (the latter destructured from the lazily imported auth module), so the wrapper
  * takes them as parameters — they are the resolver's only free bindings.
  */
@@ -49,7 +49,7 @@ const emittedD1Resolver = async (getAuth: () => unknown, resolveSessionIdentity:
     // there is no restructuring that removes the sink and keeps the test. The
     // suppression is scoped to this one query on this one line.
     // codeql[js/bad-code-sanitization]
-    const compiled = transformSync(`export const build = (getAuth, resolveSessionIdentity) => (${match[1]});`, { loader: "ts" }).code;
+    const compiled = transformSync(`export const build = (currentAuth, resolveSessionIdentity) => (${match[1]});`, { loader: "ts" }).code;
 
     const file = join(scratch, `resolver-${randomUUID()}.mjs`);
 

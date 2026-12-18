@@ -435,6 +435,11 @@ const mapEvent = (eventId: string, eventType: string, object: Record<string, unk
 // is not relied on.
 const isFinishedSession = (session: Stripe.Checkout.Session): boolean => session.status === "complete" || session.status === "expired";
 
+// The SDK has no error subtype or code for a timestamp outside the tolerance window: it raises the
+// same signature-verification error as a bad HMAC and only the message tells them apart. Pinned
+// by a test against the real SDK so an upgrade that rewords it fails loudly.
+const isStaleTimestamp = (error: unknown): boolean => error instanceof Error && error.message === "Timestamp outside the tolerance zone";
+
 export const createStripeAdapter = (options: StripeAdapterOptions): PaymentAdapter => {
     const { webhookSecret } = options;
     // Use the loaded client as the real `Stripe` internally so every call below is checked against
@@ -583,7 +588,9 @@ export const createStripeAdapter = (options: StripeAdapterOptions): PaymentAdapt
                 // workerd, Node crypto on Node — so no explicit provider (or value `import`) is needed.
                 event = await client.webhooks.constructEventAsync(payload, signatureHeader, webhookSecret, options.webhookToleranceSeconds);
             } catch (error) {
-                throw new LunoraPaymentError("WEBHOOK_SIGNATURE_INVALID", error instanceof Error ? error.message : "invalid webhook signature");
+                const message = error instanceof Error ? error.message : "invalid webhook signature";
+
+                throw new LunoraPaymentError(isStaleTimestamp(error) ? "WEBHOOK_TIMESTAMP_INVALID" : "WEBHOOK_SIGNATURE_INVALID", message);
             }
 
             const object = asRecord(asRecord(event.data).object);

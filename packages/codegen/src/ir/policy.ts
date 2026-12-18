@@ -24,6 +24,12 @@ export interface RlsProcedureIR {
      * policies argument is not a statically-readable array literal.
      */
     rlsTables: string[];
+
+    /**
+     * `true` when `usesRls` is `false` only because the chain starts at a builder imported from
+     * another app module, whose middleware (an `rls()` among it) discovery cannot see.
+     */
+    rlsUnresolved?: boolean;
     /** Tables read by the procedure via `ctx.db.query/findMany/findFirst/…`. */
     tablesRead: string[];
     /** Tables written by the procedure via `ctx.db.insert/patch/replace/delete`. */
@@ -129,6 +135,8 @@ export interface MaskStrategyIR {
  * `discoverRlsProcedures` alongside the lint IR.
  */
 export interface RlsPolicyIR {
+    /** Set for a `forbid(...)` policy, which refuses rows and grants none. */
+    effect?: "forbid";
     /** Source file (relative to `lunora/`, without extension) the policy is declared in. */
     file: string;
     /** Operation the policy gates: `read` covers get/query/findMany, the rest are writes. */

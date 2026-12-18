@@ -58,10 +58,18 @@ export interface RegisteredLunoraFunction {
 }
 
 /**
+ * Drops the entry of a function whose export is missing. A dev server can
+ * evaluate this file against a module saved after codegen last ran, and one
+ * removed export must not fail every request until codegen catches up.
+ */
+const presentFunctions = (table: Record<string, RegisteredLunoraFunction>): Record<string, RegisteredLunoraFunction> =>
+    Object.fromEntries(Object.entries(table).filter(([, registered]) => registered !== undefined));
+
+/**
  * Static dispatch table. The key matches the `__lunoraRef` the client
  * emits (`api[namespace][fn].__lunoraRef === "namespace:fn"`).
  */
-export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
+export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = presentFunctions({
     "admin:listOpenPrivacyRequests": lunora_admin_0.listOpenPrivacyRequests as unknown as RegisteredLunoraFunction,
     "admin:restorePrivacyErasures": lunora_admin_0.restorePrivacyErasures as unknown as RegisteredLunoraFunction,
     "admin:retryPrivacyRequest": lunora_admin_0.retryPrivacyRequest as unknown as RegisteredLunoraFunction,
@@ -82,39 +90,39 @@ export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = {
     "requests:requestExport": lunora_requests_2.requestExport as unknown as RegisteredLunoraFunction,
     "tasks:addTask": lunora_tasks_3.addTask as unknown as RegisteredLunoraFunction,
     "tasks:myTasks": lunora_tasks_3.myTasks as unknown as RegisteredLunoraFunction,
-};
+});
 
 /**
  * AOT-compiled argument validators (Worker-safe, no `eval`). Each is installed
  * onto its function's live `.args` object and consulted by the interpreted
  * parser as a zero-allocation fast path; anything it can't model is deferred.
  */
-installCompiledValidatorMap(lunora_admin_0.retryPrivacyRequest.args, (source) => {
+if (lunora_admin_0.retryPrivacyRequest !== undefined) installCompiledValidatorMap(lunora_admin_0.retryPrivacyRequest.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["requestId"] !== "string") return DEFER;
 if (source["requestId"].length > 64) return DEFER;
 return { "requestId": source["requestId"] };
 });
-installCompiledValidatorMap(lunora_consent_1.findRecord.args, (source) => {
+if (lunora_consent_1.findRecord !== undefined) installCompiledValidatorMap(lunora_consent_1.findRecord.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["consentId"] !== "string") return DEFER;
 return { "consentId": source["consentId"] };
 });
-installCompiledValidatorMap(lunora_consent_1.findSubject.args, (source) => {
+if (lunora_consent_1.findSubject !== undefined) installCompiledValidatorMap(lunora_consent_1.findSubject.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["subjectId"] !== "string") return DEFER;
 return { "subjectId": source["subjectId"] };
 });
-installCompiledValidatorMap(lunora_consent_1.findSubjectsByExternalId.args, (source) => {
+if (lunora_consent_1.findSubjectsByExternalId !== undefined) installCompiledValidatorMap(lunora_consent_1.findSubjectsByExternalId.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["externalId"] !== "string") return DEFER;
 return { "externalId": source["externalId"] };
 });
-installCompiledValidatorMap(lunora_consent_1.linkSubject.args, (source) => {
+if (lunora_consent_1.linkSubject !== undefined) installCompiledValidatorMap(lunora_consent_1.linkSubject.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["audit"] !== "object" || source["audit"] === null || Array.isArray(source["audit"])) return DEFER;
@@ -139,41 +147,41 @@ const __obj3 = { "externalId": source["link"]["externalId"], "identityProvider":
 if (typeof source["subjectId"] !== "string") return DEFER;
 return { "audit": __obj2, "link": __obj3, "subjectId": source["subjectId"] };
 });
-installCompiledValidatorMap(lunora_consent_1.listRecords.args, (source) => {
+if (lunora_consent_1.listRecords !== undefined) installCompiledValidatorMap(lunora_consent_1.listRecords.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["subjectId"] !== "string") return DEFER;
 return { "subjectId": source["subjectId"] };
 });
-installCompiledValidatorMap(lunora_requests_2.cancelRequest.args, (source) => {
+if (lunora_requests_2.cancelRequest !== undefined) installCompiledValidatorMap(lunora_requests_2.cancelRequest.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["requestId"] !== "string") return DEFER;
 if (source["requestId"].length > 64) return DEFER;
 return { "requestId": source["requestId"] };
 });
-installCompiledValidatorMap(lunora_requests_2.downloadLink.args, (source) => {
+if (lunora_requests_2.downloadLink !== undefined) installCompiledValidatorMap(lunora_requests_2.downloadLink.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["requestId"] !== "string") return DEFER;
 if (source["requestId"].length > 64) return DEFER;
 return { "requestId": source["requestId"] };
 });
-installCompiledValidatorMap(lunora_requests_2.exportFile.args, (source) => {
+if (lunora_requests_2.exportFile !== undefined) installCompiledValidatorMap(lunora_requests_2.exportFile.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["key"] !== "string") return DEFER;
 if (source["key"].length > 256) return DEFER;
 return { "key": source["key"] };
 });
-installCompiledValidatorMap(lunora_requests_2.privacyPort.args, (source) => {
+if (lunora_requests_2.privacyPort !== undefined) installCompiledValidatorMap(lunora_requests_2.privacyPort.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["method"] !== "string") return DEFER;
 if (typeof source["payload"] !== "string") return DEFER;
 return { "method": source["method"], "payload": source["payload"] };
 });
-installCompiledValidatorMap(lunora_tasks_3.addTask.args, (source) => {
+if (lunora_tasks_3.addTask !== undefined) installCompiledValidatorMap(lunora_tasks_3.addTask.args, (source) => {
 if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["title"] !== "string") return DEFER;

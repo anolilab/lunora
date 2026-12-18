@@ -131,7 +131,7 @@ describe("hintless backoff", () => {
         expect(replayRetryDelayMs(new TransportError("502 page"), 99, half)).toBe(45_000);
         // Jittered, not fixed: two clients refused at the same instant do not
         // come back at the same instant.
-        expect(replayRetryDelayMs({ code: "RATE_LIMITED" }, 1, () => 0)).toBe(500);
+        expect(replayRetryDelayMs({ code: "TOO_MANY_REQUESTS" }, 1, () => 0)).toBe(500);
     });
 
     it("schedules a retry for a `fetch` that never reached a server", () => {

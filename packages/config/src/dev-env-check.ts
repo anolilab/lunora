@@ -24,7 +24,7 @@ import type { ManifestConfigShape } from "./cloudflare/binding-manifest";
 import { buildBindingManifest } from "./cloudflare/binding-manifest";
 import { readProjectWrangler, readWranglerJsonc } from "./cloudflare/wrangler-path";
 import type { LocalWorkerEnvOptions } from "./local-worker-env";
-import { activeScope, resolveLocalWorkerEnv } from "./local-worker-env";
+import { activeScope, activeWranglerEnvironment, resolveLocalWorkerEnv } from "./local-worker-env";
 import join from "./path";
 
 /** What {@link checkDevEnv} found. */
@@ -188,8 +188,7 @@ const runCheck = async (options: DevEnvCheckOptions): Promise<DevEnvCheck> => {
     }
 
     const processEnv = options.processEnv ?? process.env;
-    const fromProcess = processEnv["CLOUDFLARE_ENV"];
-    const environment = options.environment ?? (fromProcess === "" ? undefined : fromProcess);
+    const environment = options.environment ?? activeWranglerEnvironment(processEnv);
     const wrangler = readDevWrangler(options);
 
     // Checking the project's own files instead would pass or fail an env the worker never sees.

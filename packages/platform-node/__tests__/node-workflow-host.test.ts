@@ -185,6 +185,49 @@ describe.each(STORES)("createNodeWorkflowHost — $name", ({ make: freshStore })
         expect(status.error?.message).toBe("boom");
     });
 
+    it("validates params against the definition's schema before the handler runs", async () => {
+        expect.hasAssertions();
+
+        const handler = vi.fn<(context: { params: unknown }) => unknown>((context) => context.params);
+        let validations = 0;
+        const ordered = defineWorkflow({
+            handler,
+            params: {
+                "~standard": {
+                    validate: (value: unknown) => {
+                        validations += 1;
+
+                        return typeof (value as { orderId?: unknown } | undefined)?.orderId === "string"
+                            ? { value: { orderId: (value as { orderId: string }).orderId, priority: "normal" } }
+                            : { issues: [{ message: "Expected string", path: ["orderId"] }] };
+                    },
+                    vendor: "lunora-test",
+                    version: 1 as const,
+                },
+            },
+        });
+
+        const host = createNodeWorkflowHost({ store: freshStore(), workflows: { ordered } });
+
+        const validInstance = await host.bindings.ordered.create({ params: { orderId: "1" } });
+        const valid = await validInstance.status();
+
+        expect(valid.status).toBe("complete");
+        expect(valid.output).toStrictEqual({ orderId: "1", priority: "normal" });
+
+        handler.mockClear();
+        validations = 0;
+
+        const invalidInstance = await host.bindings.ordered.create({ params: { orderId: 1 } });
+        const invalid = await invalidInstance.status();
+
+        expect(invalid.status).toBe("errored");
+        expect(invalid.error?.message).toBe('@lunora/workflow: workflow "ordered" rejected its params: orderId: Expected string');
+        expect(handler).not.toHaveBeenCalled();
+        // Checked once: the failure is not retried.
+        expect(validations).toBe(1);
+    });
+
     it("createBatch starts every instance", async () => {
         expect.hasAssertions();
 

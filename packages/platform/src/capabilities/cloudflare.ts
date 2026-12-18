@@ -37,6 +37,10 @@ const CLOUDFLARE_CAPABILITIES: PlatformCapabilities = {
             note: "Lunora persists each chunk to the shard's SQLite under a monotonic seq and keeps the producer alive past the socket via waitUntil; the platform has no streaming primitive of its own, and a run whose DO is evicted mid-flight ends as STREAM_INTERRUPTED rather than resuming. From compatibility_date 2026-10-01 (or the durable_object_io_tasks_prevent_eviction flag) that pending waitUntil holds off idle eviction for up to 15 minutes, so a client disconnect no longer interrupts a shorter run, unless durable_object_io_tasks_do_not_prevent_eviction opts out. Deployed Workers apply it by date; a local workerd older than 1.20261001 ignores the date and needs the explicit durable_object_io_tasks_prevent_eviction flag (it rejects the durable_object_io_tasks_do_not_prevent_eviction opt-out at startup)",
         },
         cloudflareModules: { level: "native", note: "The Workers runtime provides every cloudflare:* built-in module" },
+        events: {
+            level: "emulated",
+            note: "Lunora's, over the scheduler: each listener is one SchedulerDO job (its own retries and dead:) scheduled through ctx.scheduler, so an emit inside a mutation is held in the shard's schedule outbox and handed off only after the commit. No ordering between listeners, and an emit from an action is not atomic across them",
+        },
         commitOrderedTables: {
             level: "native",
             note: "`state.storage.transaction` makes the `__commit_seq` bump atomic with the rows it stamps, and a Durable Object executes one event at a time — so the allocation order IS the commit order, with no lock of ours in the path",
@@ -144,7 +148,7 @@ const CLOUDFLARE_CAPABILITIES: PlatformCapabilities = {
         keyValueStore: { level: "native", note: "Workers KV" },
         vectorStore: {
             level: "native",
-            note: "Vectorize; query/upsert namespace scoping is native (remote filter), but getByIds/deleteByIds id-path tenant isolation is facade-enforced (client-side verification) since Vectorize's id operations take no namespace option. Write sync and the `backfillVectors` admin op (paged embedding of pre-existing rows; re-walks a table only when its fingerprinted config changes: index names, source field, dimensions, metric, metadata keys, declared `model`, or the table's soft-delete field. A Shape B `select`/`metadata` edit, or an `embed` swap with no declared `model`, still needs `restart: true`) are Lunora's, carried by ShardHost: pages are read under `runSerialized` and synced on the shard's after-commit chain. Shard-local tables only: `.global()` plus a vector index is rejected, since D1/Hyperdrive writes never reach that chain",
+            note: "Vectorize; query/upsert namespace scoping is native (remote filter), but getByIds/deleteByIds id-path tenant isolation is facade-enforced (client-side verification, ids it cannot verify are returned as skipped; row-driven deletes do not wait for a readable record) since Vectorize's id operations take no namespace option. Ids are index-global there, so on a sharded table's index the facade stores `<shard hash>:<row id>` (row ids up to 51 bytes). Write sync and the `backfillVectors` admin op (paged embedding of pre-existing rows; re-walks a table only when its fingerprinted config changes: index names, source field, dimensions, metric, metadata keys, declared `model`, or the table's soft-delete field. A Shape B `select`/`metadata` edit, or an `embed` swap with no declared `model`, still needs `restart: true`) are Lunora's, carried by ShardHost: pages are read under `runSerialized` and synced on the shard's after-commit chain. Shard-local tables only: `.global()` plus a vector index is rejected, since D1/Hyperdrive writes never reach that chain",
         },
         ai: {
             level: "native",

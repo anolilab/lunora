@@ -1,3 +1,7 @@
+## @lunora/flags [1.0.0-alpha.106](https://github.com/anolilab/lunora/compare/@lunora/flags@1.0.0-alpha.105...@lunora/flags@1.0.0-alpha.106) (2026-12-06)
+
+- feat(flags): validate object flags against a schema (#1861)
+
 ## @lunora/flags [1.0.0-alpha.105](https://github.com/anolilab/lunora/compare/@lunora/flags@1.0.0-alpha.104...@lunora/flags@1.0.0-alpha.105) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7

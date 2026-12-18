@@ -138,6 +138,18 @@ describe("shardDO: session credential rides the connect frame, not the URL", () 
         expect(ws.closes).toStrictEqual([{ code: 4003, reason: "unauthenticated" }]);
     });
 
+    it("closes a malformed connect that arrives after the deadline with the deadline reason", async () => {
+        expect.assertions(1);
+
+        const shard = new GateShard(state, bearerEnv);
+        const ws = createFakeWebSocket();
+
+        shard.registerSocket(ws, { ...unauthenticated(), pendingSince: Date.now() - 11_000 });
+        await shard.driveFrame(ws, { context: "not-an-object", id: "connect", token: SESSION_BEARER, type: "connect" } as unknown as SubscriptionEnvelope);
+
+        expect(ws.closes).toStrictEqual([{ code: 4003, reason: "connect deadline" }]);
+    });
+
     it("closes a valid connect that arrives after the deadline with the deadline reason, and admits nothing", async () => {
         expect.assertions(3);
 

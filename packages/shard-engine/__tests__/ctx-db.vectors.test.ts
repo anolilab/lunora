@@ -1,4 +1,4 @@
-import type { SchemaLike as VectorSchemaLike, VectorSearchLike } from "@lunora/bindings/vectors";
+import type { RowVectorsLike, SchemaLike as VectorSchemaLike, VectorSearchLike } from "@lunora/bindings/vectors";
 import { createVectorSyncHook } from "@lunora/bindings/vectors";
 import { describe, expect, it, vi } from "vitest";
 
@@ -21,12 +21,16 @@ const vectorsSchema: VectorSchemaLike = {
     vectorIndexes: {},
 };
 
-const fakeVectorSearch = (): VectorSearchLike & { deletes: [string, ReadonlyArray<string>][]; upserts: [string, unknown][] } => {
+const fakeVectorSearch = (): RowVectorsLike & VectorSearchLike & { deletes: [string, ReadonlyArray<string>][]; upserts: [string, unknown][] } => {
     const upserts: [string, unknown][] = [];
     const deletes: [string, ReadonlyArray<string>][] = [];
 
     return {
-        deleteByIds: vi.fn<VectorSearchLike["deleteByIds"]>(async (indexName, ids) => {
+        deleteBareIds: async () => {},
+        deleteByIds: vi.fn<VectorSearchLike["deleteByIds"]>(async () => {
+            return { skipped: [] };
+        }),
+        deleteRowVectors: vi.fn<RowVectorsLike["deleteRowVectors"]>(async (indexName, ids) => {
             deletes.push([indexName, ids]);
         }),
         deletes,
@@ -36,6 +40,9 @@ const fakeVectorSearch = (): VectorSearchLike & { deletes: [string, ReadonlyArra
         }),
         upsert: vi.fn<VectorSearchLike["upsert"]>(async (indexName, input) => {
             upserts.push([indexName, input]);
+        }),
+        upsertMany: vi.fn<RowVectorsLike["upsertMany"]>(async (indexName, inputs) => {
+            upserts.push(...inputs.map((input): [string, unknown] => [indexName, input]));
         }),
         upsertNow: vi.fn<VectorSearchLike["upsertNow"]>(async (indexName, input) => {
             upserts.push([indexName, input]);

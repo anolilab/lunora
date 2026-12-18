@@ -314,53 +314,6 @@ describe("online-only mutation", () => {
         client.close();
     });
 
-    it("is not queued behind a backlog: it goes out while an older write is held", async () => {
-        expect.hasAssertions();
-
-        const sockets: MockSocket[] = [];
-        const server = createServer();
-        const persistence = createInMemoryPersistence();
-        const { append, persisted } = spyAppend(persistence, 1);
-        const client = new LunoraClient({
-            fetch: server.fetch,
-            heartbeatIntervalMs: 0,
-            offlineQueue: { queueBeforeFirstConnect: true },
-            persistence,
-            url: "http://app.test",
-            WebSocket: createMockWebSocket(sockets),
-        });
-
-        // A write queued under `user-1`, then held: the JWT is refreshed without a
-        // subject, so the replay verdict is "hold" and the backlog stays queued
-        // while the socket is open. That is the state the FIFO gate reads.
-        client.setAuthToken("jwt-1", "user-1");
-        client.subscribe(fnRef("todos.list"), {}, () => {});
-
-        const older = outcomeOf(client.mutation(fnRef("todos.set"), { text: "OLDER" }));
-
-        client.setAuthToken("jwt-2");
-        sockets.at(-1)?.open();
-        await persisted;
-
-        const live = client.mutation(fnRef("todos.set"), { text: "LIVE" }, { onlineOnly: true });
-
-        // The write's own commit is the milestone: it went out while the backlog stayed queued.
-        await expect(live).resolves.toStrictEqual({ ok: true });
-
-        expect(server.observed).toStrictEqual(["LIVE"]);
-        expect(client.pendingCount()).toBe(1);
-        expect(append).toHaveBeenCalledTimes(1);
-
-        // The backlog is untouched: the older write stays queued until its subject is back,
-        // then commits.
-        client.setAuthToken("jwt-2", "user-1");
-
-        await expect(older).resolves.toBe("committed");
-        expect(server.observed).toStrictEqual(["LIVE", "OLDER"]);
-
-        client.close();
-    });
-
     it("still queues a normal write while disconnected", async () => {
         expect.hasAssertions();
 
@@ -391,44 +344,6 @@ describe("online-only mutation", () => {
         client.close();
 
         await expect(queued).resolves.toMatch(/^rejected:/u);
-    });
-
-    it("still queues a normal write behind a backlog", async () => {
-        expect.hasAssertions();
-
-        const sockets: MockSocket[] = [];
-        const server = createServer();
-        const persistence = createInMemoryPersistence();
-        const { append, persisted } = spyAppend(persistence, 2);
-        const client = new LunoraClient({
-            fetch: server.fetch,
-            heartbeatIntervalMs: 0,
-            offlineQueue: { queueBeforeFirstConnect: true },
-            persistence,
-            url: "http://app.test",
-            WebSocket: createMockWebSocket(sockets),
-        });
-
-        client.setAuthToken("jwt-1", "user-1");
-        client.subscribe(fnRef("todos.list"), {}, () => {});
-
-        const older = outcomeOf(client.mutation(fnRef("todos.set"), { text: "OLDER" }));
-
-        client.setAuthToken("jwt-2");
-        sockets.at(-1)?.open();
-
-        const newer = outcomeOf(client.mutation(fnRef("todos.set"), { text: "NEWER" }));
-
-        await persisted;
-
-        expect(client.pendingCount()).toBe(2);
-        expect(append).toHaveBeenCalledTimes(2);
-        expect(server.observed).toStrictEqual([]);
-
-        client.close();
-
-        await expect(older).resolves.toMatch(/^rejected:/u);
-        await expect(newer).resolves.toMatch(/^rejected:/u);
     });
 
     describe("a connection drop inside the write's own optimistic update", () => {

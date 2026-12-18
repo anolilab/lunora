@@ -4,7 +4,7 @@ import { LunoraError } from "@lunora/errors";
 import type { ComponentType, ReactElement, ReactNode } from "react";
 import { createContext, use, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import type { AuthUIConfig, ControllerContext, DiscoveryState } from "../core";
+import type { AuthUIConfig, ControllerContext, DiscoveryState, ForwardedConfig } from "../core";
 import { DEFAULT_BASE_PATH, resolveContext } from "../core/config";
 import { defaultNav } from "../core/default-nav";
 import { discoverAuthConfig } from "../core/discovery";
@@ -54,7 +54,9 @@ const AuthUIProvider = ({
     discover,
     forgotPassword,
     Link,
+    locale,
     localization,
+    localizations,
     nav,
     onError,
     onSessionChange,
@@ -62,6 +64,7 @@ const AuthUIProvider = ({
     password,
     plugins,
     redirects,
+    signOutUrl,
     social,
     theme,
     viewPaths,
@@ -138,11 +141,14 @@ const AuthUIProvider = ({
         avatar: { hasUpload: avatar?.upload !== undefined, maxSize: avatar?.maxSize },
         basePath,
         forgotPassword,
+        locale,
         localization,
+        localizations,
         organization,
         password,
         plugins,
         redirects,
+        signOutUrl,
         social,
         viewPaths,
     });
@@ -176,7 +182,9 @@ const AuthUIProvider = ({
                     avatar: { maxSize: avatar?.maxSize, upload: avatar?.upload === undefined ? undefined : handlers.upload },
                     basePath,
                     forgotPassword,
+                    locale,
                     localization,
+                    localizations,
                     nav: handlers.nav,
                     onError: handlers.onError,
                     onSessionChange: handlers.onSessionChange,
@@ -184,10 +192,11 @@ const AuthUIProvider = ({
                     password,
                     plugins,
                     redirects,
+                    signOutUrl,
                     social,
                     theme,
                     viewPaths,
-                },
+                } satisfies ForwardedConfig,
                 discovery.config,
             ),
         // eslint-disable-next-line react-hooks/exhaustive-deps -- object props are folded into configKey/themeKey/discoveryKey; callbacks are ref-backed and stable.
@@ -214,9 +223,16 @@ const useAuthUI = (): ControllerContext => {
     return value.core;
 };
 
+/**
+ * Like {@link useAuthUI} but `undefined` outside a provider, for the few pieces
+ * (the app-shell toaster) that must keep working without one. Not part of the
+ * package surface.
+ */
+const useOptionalAuthUI = (): ControllerContext | undefined => use(AuthUIContext)?.core;
+
 /** Read the optional framework `Link` from the nearest provider. */
 const useAuthUILink = (): AuthUIProviderProps["Link"] | undefined => use(AuthUIContext)?.Link;
 
 export type { AuthUIProviderProps };
 // eslint-disable-next-line react-refresh/only-export-components -- hooks are colocated with the provider by convention (mirrors @lunora/react's lunora-provider).
-export { AuthUIProvider, useAuthUI, useAuthUILink };
+export { AuthUIProvider, useAuthUI, useAuthUILink, useOptionalAuthUI };

@@ -5,7 +5,7 @@ import type { ScheduleRecord } from "../src/types";
 import { BlockingScheduler, indexKeysFor, post, scheduleDue } from "./blocking-scheduler";
 import { createFakeState } from "./fake-state";
 
-const env = { LUNORA_ORIGIN_URL: "https://app.test" };
+const env = { LUNORA_ADMIN_TOKEN: "test-token", LUNORA_ORIGIN_URL: "https://app.test" };
 
 class RecordingScheduler extends SchedulerDO {
     public readonly dispatched: string[] = [];

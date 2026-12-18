@@ -67,6 +67,50 @@ describe("httpAction", () => {
         await expect(response.json()).resolves.toMatchObject({ code: "PAYLOAD_TOO_LARGE" });
     });
 
+    it("sends a thrown LunoraError's data, so a 429 carries its retry hint", async () => {
+        expect.assertions(2);
+
+        const app = httpRouter();
+
+        app.post(
+            "/raw",
+            httpAction(() => {
+                throw new LunoraError("TOO_MANY_REQUESTS", "slow down", { data: { retryAfterMs: 1500 } });
+            }),
+        );
+
+        const response = await app.fetch(new Request("https://x/raw", { method: "POST" }), { __lunoraCtx: context });
+
+        expect(response.status).toBe(429);
+        await expect(response.json()).resolves.toMatchObject({ code: "TOO_MANY_REQUESTS", data: { retryAfterMs: 1500 } });
+    });
+
+    it("keeps the code and status when the error's data cannot be encoded", async () => {
+        expect.assertions(2);
+
+        const cyclic: Record<string, unknown> = {};
+
+        cyclic["self"] = cyclic;
+
+        const app = httpRouter();
+
+        app.post(
+            "/raw",
+            httpAction(() => {
+                throw new LunoraError("TOO_MANY_REQUESTS", "slow down", { data: cyclic });
+            }),
+        );
+
+        const response = await app.fetch(new Request("https://x/raw", { method: "POST" }), { __lunoraCtx: context });
+
+        expect(response.status).toBe(429);
+        await expect(response.json()).resolves.toStrictEqual({
+            code: "TOO_MANY_REQUESTS",
+            docsUrl: "https://lunora.sh/docs/errors#too_many_requests",
+            error: "slow down",
+        });
+    });
+
     it("still lets anything that is not a LunoraError escape to the host", async () => {
         expect.assertions(1);
 
@@ -402,5 +446,27 @@ describe("httpRouter behind a single-page app's worker", () => {
         await expect(api.json()).resolves.toStrictEqual({ error: "NOT_FOUND" });
         expect(hidden.status).toBe(404);
         await expect(hidden.json()).resolves.toStrictEqual({ error: "NOT_FOUND" });
+    });
+});
+
+describe("httpRouter across a dev reload", () => {
+    it("names the router and the fix when a route is added after the router served a request", async () => {
+        expect.assertions(1);
+
+        const app = httpRouter();
+
+        app.get(
+            "/a",
+            httpAction(() => new Response("a")),
+        );
+        await app.fetch(new Request("https://x/a"), { __lunoraCtx: {} as HttpActionContext });
+
+        // What a hot update does when it re-runs a module that adds routes to a router a cached module built.
+        expect(() =>
+            app.all(
+                "*",
+                httpAction(() => new Response("catch-all")),
+            ),
+        ).toThrow(/httpRouter\(\): cannot add ALL \/\* after the router has served a request/u);
     });
 });

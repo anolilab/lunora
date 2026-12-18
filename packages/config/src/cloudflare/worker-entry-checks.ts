@@ -114,7 +114,10 @@ type WorkerEntryLocation = { origin: "absent" | "declared" | "probed"; path: str
  * Locate the worker entry the way `lunora deploy` bundles it: the class-B
  * composed entry when present (it is passed to wrangler as the positional
  * script, overriding `main`), else `wrangler.main` relative to the config file,
- * else the conventional fallbacks.
+ * else the conventional fallbacks. `deployed: false` is for a config a front-end
+ * names (Vite's `configPath`): it runs its own `main`, whatever `lunora deploy`
+ * passes. `projectConfig: false` is for one that is not the project's own either: a
+ * conventional source file may be another worker's, so it is not probed for.
  *
  * Two routes reach `"probed"`, and both are layouts where nothing names the
  * authored entry: a `main` pointing at the framework adapter's build output (the
@@ -126,11 +129,16 @@ type WorkerEntryLocation = { origin: "absent" | "declared" | "probed"; path: str
  * `src/worker.js` — a supported entry, since {@link parseSource} sets `allowJs` —
  * to an unrelated `src/index.ts` and called its exported `ShardDO` missing.
  */
-const locateWorkerEntry = (main: string | undefined, projectRoot: string, wranglerPath: string): WorkerEntryLocation => {
-    const composed = join(projectRoot, COMPOSED_WORKER_ENTRY);
+const locateWorkerEntry = (
+    main: string | undefined,
+    projectRoot: string,
+    wranglerPath: string,
+    { deployed = true, projectConfig = true } = {},
+): WorkerEntryLocation => {
+    const composedEntry = join(projectRoot, COMPOSED_WORKER_ENTRY);
 
-    if (existsSync(composed)) {
-        return { origin: "declared", path: composed };
+    if (deployed && existsSync(composedEntry)) {
+        return { origin: "declared", path: composedEntry };
     }
 
     if (main === LUNORA_WORKER_VIRTUAL_ID) {
@@ -138,6 +146,10 @@ const locateWorkerEntry = (main: string | undefined, projectRoot: string, wrangl
     }
 
     const probe = (): WorkerEntryLocation => {
+        if (!projectConfig) {
+            return undefined;
+        }
+
         const found = WORKER_ENTRY_FALLBACKS.map((fallback) => join(projectRoot, fallback)).find((candidate) => existsSync(candidate));
 
         return found === undefined ? undefined : { origin: "probed", path: found };

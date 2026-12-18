@@ -21,8 +21,8 @@ describe("the IR-backed JSON Schema reader", () => {
         // fallback (`Number("5n")` is NaN) and emitted `{ const: "5n" }` — a
         // THIRD spelling, next to the runtime reader's `{ const: "5" }` and the
         // scalar's int64. One decimal-string carrier for all of them.
-        expect(validatorIrToJsonSchema({ kind: "bigint" })).toStrictEqual({ format: "int64", type: "string" });
-        expect(validatorIrToJsonSchema({ kind: "literal", literalValue: "5n" })).toStrictEqual({
+        expect(validatorIrToJsonSchema({ kind: "bigint" }, "output")).toStrictEqual({ format: "int64", type: "string" });
+        expect(validatorIrToJsonSchema({ kind: "literal", literalValue: "5n" }, "output")).toStrictEqual({
             const: "5",
             format: "int64",
             type: "string",
@@ -40,7 +40,7 @@ describe("the IR-backed JSON Schema reader", () => {
             valueType: { kind: "number" },
         };
 
-        expect(validatorIrToJsonSchema(record)).toStrictEqual({
+        expect(validatorIrToJsonSchema(record, "output")).toStrictEqual({
             additionalProperties: { type: "number" },
             propertyNames: { type: "string" },
             type: "object",
@@ -60,7 +60,7 @@ describe("the IR-backed JSON Schema reader", () => {
             unionWithOptional: { kind: "union", members: [{ kind: "string" }, { inner: { kind: "number" }, kind: "optional" }] },
         };
 
-        expect(objectSchema(shape)).toStrictEqual({
+        expect(objectSchema(shape, "input")).toStrictEqual({
             properties: {
                 anything: {},
                 maybe: { type: "number" },

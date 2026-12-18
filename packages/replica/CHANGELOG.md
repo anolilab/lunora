@@ -1,3 +1,11 @@
+## @lunora/replica [1.0.0-alpha.246](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.245...@lunora/replica@1.0.0-alpha.246) (2026-12-06)
+
+- fix(replica): store the schema output and accept its input (#1859)
+
+## @lunora/replica [1.0.0-alpha.245](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.244...@lunora/replica@1.0.0-alpha.245) (2026-12-06)
+
+- fix: reject malformed connect frames, event payloads and upload state (#1857)
+
 ## @lunora/replica [1.0.0-alpha.244](https://github.com/anolilab/lunora/compare/@lunora/replica@1.0.0-alpha.243...@lunora/replica@1.0.0-alpha.244) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

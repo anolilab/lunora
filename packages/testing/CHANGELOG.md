@@ -1,3 +1,19 @@
+## @lunora/testing [1.0.0-alpha.348](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.347...@lunora/testing@1.0.0-alpha.348) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
+## @lunora/testing [1.0.0-alpha.347](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.346...@lunora/testing@1.0.0-alpha.347) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
+## @lunora/testing [1.0.0-alpha.346](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.345...@lunora/testing@1.0.0-alpha.346) (2026-12-06)
+
+- fix(server): judge write policies on the row the store writes (#1865)
+
+## @lunora/testing [1.0.0-alpha.345](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.344...@lunora/testing@1.0.0-alpha.345) (2026-12-06)
+
+- fix(values)!: type a write by what a v.from schema accepts (#1862)
+
 ## @lunora/testing [1.0.0-alpha.344](https://github.com/anolilab/lunora/compare/@lunora/testing@1.0.0-alpha.343...@lunora/testing@1.0.0-alpha.344) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7

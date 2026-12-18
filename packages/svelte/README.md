@@ -91,31 +91,31 @@ Then read a live query and run a mutation in any descendant component:
 
 The `api.*` references come from `$lib/_generated/api`, emitted by codegen from your `lunora/schema.ts` and functions.
 
-> This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/frameworks/reactive-loaders)**.
+> This README covers the basics. For the full API, options, and guides, see the **[documentation](https://lunora.sh/docs/packages/svelte)**.
 
 ## API
 
 All functions that require a component lifecycle (presence, rate-limit) return a `teardown()` function. Call it from `onDestroy(handle.teardown)` to clean up intervals and subscriptions.
 
-| Function           | React equivalent      | Description                                                                            |
-| ------------------ | --------------------- | -------------------------------------------------------------------------------------- |
-| `setLunoraClient`  | `LunoraProvider`      | Store the ambient `LunoraClient` in Svelte context.                                    |
-| `getLunoraClient`  | `useLunora`           | Read the ambient `LunoraClient` from Svelte context.                                   |
-| `query`            | `useQuery`            | Live readable store — updates on every server delta.                                   |
-| `mutation`         | `useMutation`         | Optimistic mutation handle (`data`, `error`, `pending`, `mutate`, `reset` stores).     |
-| `subscription`     | `useSubscription`     | Raw subscription readable — unbounded live stream.                                     |
-| `liveTopic`        | `useLiveTopic`        | One declared live topic — readable of `{ lastEvent, error }`, no teardown.             |
-| `paginatedQuery`   | `usePaginatedQuery`   | Cursor-paginated query with `loadMore`, `status`, `results`, and `error` stores.       |
-| `infiniteQuery`    | `useInfiniteQuery`    | Infinite-scroll variant of `paginatedQuery`.                                           |
-| `auth`             | `useAuth`             | Reactive auth stores (`user`, `token`, `status`) plus `setToken`.                      |
-| `presence`         | `usePresence`         | Collaborative-awareness — heartbeat + live present-members readable + `teardown`.      |
-| `flag`             | `useFlag`             | Live OpenFeature flag readable store — holds `default` until the server answers.       |
-| `flags`            | `useFlags`            | Batch variant — a readable store of one value per key in the defaults map.             |
-| `rateLimit`        | `useRateLimit`        | Client-side rate-limit mirror — `ok`, `disabled`, `retryAfter` readables + `teardown`. |
-| `connectionStatus` | `useConnectionStatus` | Reactive connection state store.                                                       |
-| `hydratePreloaded` | `usePreloadedQuery`   | Seed a query store from an SSR `Preloaded` token, then go live.                        |
-| `agentToolEvents`  | `useAgentToolEvents`  | One agent thread's tool lifecycle as a readable store of discriminated events.         |
-| `voiceAgent`       | `useVoiceAgent`       | Full-duplex voice call — stores for status/transcript/level + call controls.           |
+| Function           | React equivalent      | Description                                                                                |
+| ------------------ | --------------------- | ------------------------------------------------------------------------------------------ |
+| `setLunoraClient`  | `LunoraProvider`      | Store the ambient `LunoraClient` in Svelte context.                                        |
+| `getLunoraClient`  | `useLunora`           | Read the ambient `LunoraClient` from Svelte context.                                       |
+| `query`            | `useQuery`            | Live readable store — updates on every server delta.                                       |
+| `mutation`         | `useMutation`         | Optimistic mutation handle (`data`, `error`, `pending`, `mutate`, `reset` stores).         |
+| `subscription`     | `useSubscription`     | Raw subscription readable — unbounded live stream.                                         |
+| `liveTopic`        | `useLiveTopic`        | One declared live topic — readable of `{ lastEvent, error }`, no teardown.                 |
+| `paginatedQuery`   | `usePaginatedQuery`   | Cursor-paginated query with `loadMore`, `status`, `results`, and `error` stores.           |
+| `infiniteQuery`    | `useInfiniteQuery`    | Infinite-scroll variant of `paginatedQuery`.                                               |
+| `auth`             | `useAuth`             | Reactive auth stores (`user`, `token`, `status`) plus `setToken`.                          |
+| `presence`         | `usePresence`         | Collaborative-awareness — heartbeat + live present-members readable + `teardown`.          |
+| `flag`             | `useFlag`             | Live OpenFeature flag readable store — holds `default` until the server answers.           |
+| `flags`            | `useFlags`            | Batch variant — a readable store of one value per key in the defaults map.                 |
+| `rateLimit`        | `useRateLimit`        | Client-side rate-limit mirror — `ok`, `disabled`, `retryAfter` readables + `teardown`.     |
+| `connectionStatus` | `useConnectionStatus` | Reactive connection state store (`idle`, `connecting`, `connected`, `polling`, `offline`). |
+| `hydratePreloaded` | `usePreloadedQuery`   | Seed a query store from an SSR `Preloaded` token, then go live.                            |
+| `agentToolEvents`  | `useAgentToolEvents`  | One agent thread's tool lifecycle as a readable store of discriminated events.             |
+| `voiceAgent`       | `useVoiceAgent`       | Full-duplex voice call — stores for status/transcript/level + call controls.               |
 
 `voiceAgent` opens nothing until `startCall()` — that call is what requests the microphone, so it must run from a user gesture. Unlike the other adapters there is **no auto-dispose**: call `onDestroy(call.endCall)` yourself to release the socket, the mic tracks and the Web Audio graph.
 

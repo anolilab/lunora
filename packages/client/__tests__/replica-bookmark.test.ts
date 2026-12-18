@@ -79,11 +79,13 @@ describe("replica read-your-writes bookmark", () => {
         expect.assertions(2);
 
         // Only the server knows that omitting `shardKey` and naming its
-        // configured default are the same shard, so it says which key it
-        // resolved. Without that, one shard's cursor splits across two client
+        // configured default are the same shard, so it names the default in
+        // every answer. Without that, one shard's cursor splits across two client
         // entries and a write under one spelling stops constraining a read under
         // the other.
-        const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ commitCursor: 21, result: null }, { headers: { "x-lunora-shard-key": "__root__" } }));
+        const fetchMock = vi.fn<typeof fetch>(async () =>
+            Response.json({ commitCursor: 21, result: null }, { headers: { "x-lunora-default-shard": "__root__", "x-lunora-shard-key": "__root__" } }),
+        );
         const instance = client(fetchMock);
 
         // Write with no shard key at all; the response names the shard.
@@ -98,6 +100,108 @@ describe("replica read-your-writes bookmark", () => {
         await instance.query(fnRef("posts:list"), {});
 
         expect(minSeqOf(fetchMock, 2)).toBe("21");
+    });
+
+    it("files omitted calls under the shard the app reroutes them to, not the default", async () => {
+        expect.assertions(4);
+
+        // The app sends an omitted call to the caller's own shard before the worker sees it, so the worker's default is not
+        // where that call went.
+        let commitCursor = 20;
+        const fetchMock = vi.fn<typeof fetch>(async (_url, init) => {
+            const { shardKey = "user-1" } = JSON.parse(init?.body as string) as { shardKey?: string };
+
+            commitCursor += 1;
+
+            return Response.json({ commitCursor, result: null }, { headers: { "x-lunora-default-shard": "__root__", "x-lunora-shard-key": shardKey } });
+        });
+        const instance = client(fetchMock);
+
+        await instance.mutation(fnRef("posts:add"), {});
+        await instance.query(fnRef("posts:list"), {}, { shardKey: "__root__" });
+
+        expect(minSeqOf(fetchMock, 1)).toBeUndefined();
+
+        await instance.query(fnRef("posts:list"), {}, { shardKey: "user-1" });
+
+        expect(minSeqOf(fetchMock, 2)).toBe("21");
+
+        await instance.mutation(fnRef("posts:add"), {}, { shardKey: "user-1" });
+        await instance.query(fnRef("posts:list"), {});
+
+        expect(minSeqOf(fetchMock, 4)).toBe("24");
+
+        const orderOf = (call: number): (string | undefined)[] => {
+            const headers = fetchMock.mock.calls[call]?.[1]?.headers as Record<string, string>;
+
+            return [headers["x-lunora-client-order"], headers["x-lunora-client-order-incarnation"]];
+        };
+
+        expect(orderOf(3)).toStrictEqual(["2", orderOf(0)[1]]);
+    });
+
+    it("does not read another user's shard cursor, or miss this user's, after an account switch", async () => {
+        expect.assertions(4);
+
+        // Each user has a shard, and the two have different cursors.
+        const cursors: Record<string, number> = { "user-a": 90, "user-b": 10 };
+        const fetchMock = vi.fn<typeof fetch>(async (_url, init) => {
+            const user = (init?.headers as Record<string, string>)["authorization"] === "Bearer token-a" ? "user-a" : "user-b";
+            const { shardKey = user } = JSON.parse(init?.body as string) as { shardKey?: string };
+
+            return Response.json(
+                { commitCursor: cursors[shardKey], result: null },
+                { headers: { "x-lunora-default-shard": "__root__", "x-lunora-shard-key": shardKey } },
+            );
+        });
+        const instance = client(fetchMock);
+
+        instance.setAuthToken("token-a", "user-a");
+        await instance.mutation(fnRef("posts:add"), {});
+
+        instance.setAuthToken("token-b", "user-b");
+        cursors["user-b"] = 95;
+        await instance.mutation(fnRef("posts:add"), {}, { shardKey: "user-b" });
+        await instance.query(fnRef("posts:list"), {});
+
+        // Where this user's call goes is not known yet, so it asks for the highest cursor and cannot miss the write.
+        expect(minSeqOf(fetchMock, 2)).toBe("95");
+
+        instance.setAuthToken("token-a", "user-a");
+        await instance.query(fnRef("posts:list"), {});
+
+        expect(minSeqOf(fetchMock, 3)).toBe("95");
+
+        await instance.query(fnRef("posts:list"), {});
+
+        // The answer named the shard, so only that shard's own cursor is asked for.
+        expect(minSeqOf(fetchMock, 4)).toBe("90");
+        expect(minSeqOf(fetchMock, 0)).toBeUndefined();
+    });
+
+    it("asks for the highest cursor when the app sends omitted calls to more than one shard", async () => {
+        expect.assertions(1);
+
+        const answers = [
+            { commitCursor: 30, shard: "room-1" },
+            { commitCursor: 5, shard: "room-2" },
+            { commitCursor: undefined, shard: "room-1" },
+        ];
+        const fetchMock = vi.fn<typeof fetch>(async () => {
+            const answer = answers.shift();
+
+            return Response.json(
+                { commitCursor: answer?.commitCursor, result: null },
+                { headers: { "x-lunora-default-shard": "__root__", "x-lunora-shard-key": answer?.shard ?? "" } },
+            );
+        });
+        const instance = client(fetchMock);
+
+        await instance.mutation(fnRef("posts:add"), {});
+        await instance.mutation(fnRef("posts:add"), {});
+        await instance.query(fnRef("posts:list"), {});
+
+        expect(minSeqOf(fetchMock, 2)).toBe("30");
     });
 
     it("keeps the cursor per shard", async () => {

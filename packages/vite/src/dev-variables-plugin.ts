@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 
 import type { DevEnvCheck, DevEnvCheckOptions } from "@lunora/config";
 import {
@@ -18,6 +18,7 @@ import {
 import type { Plugin, ViteDevServer } from "vite";
 
 import type { ResolvedLunoraPluginOptions } from "./types";
+import watchPath from "./watch-path";
 
 /**
  * The project's secret sources, read with the schema directory the plugin was given. When its bindings cannot be read, every dev
@@ -50,13 +51,15 @@ const SIDECAR_FRAMEWORKS = new Set(["nuxt", "sveltekit"]);
 /**
  * What the env contract is checked against: the config the dev worker runs. That
  * is the sidecar's only on a framework that runs one — a `wrangler.dev.jsonc`
- * left in any other project is not what its worker boots with.
+ * left in any other project is not what its worker boots with — and only when the
+ * Cloudflare plugin was given no config of its own: an explicit `configPath` is the
+ * worker Vite runs, which `lunora dev` never starts with `--var`.
  */
 const devEnvCheckOptions = (options: ResolvedLunoraPluginOptions, worker: { configPath?: string; withheld: ReadonlyArray<string> }): DevEnvCheckOptions => {
     const sidecar = resolve(options.projectRoot, DEV_SIDECAR_CONFIG);
     const base = { projectRoot: options.projectRoot, schemaDirectory: options.schemaDir };
 
-    if (SIDECAR_FRAMEWORKS.has(detectFramework(options.projectRoot).framework) && existsSync(sidecar)) {
+    if (worker.configPath === undefined && SIDECAR_FRAMEWORKS.has(detectFramework(options.projectRoot).framework) && existsSync(sidecar)) {
         // The sidecar runs its committed config as is: no temp copy, so nothing withheld.
         return { ...base, configPath: sidecar, vars: { WORKER_ENV: "development" } };
     }
@@ -113,7 +116,8 @@ const reportDevEnv = (check: DevEnvCheck, schemaDirectory: string, log: Record<"
  * wrangler.jsonc edit restarts the dev server (`@cloudflare/vite-plugin` and the
  * codegen plugin do that), which re-runs this hook; an `env.ts` edit does not,
  * so the plugin watches that file itself. `configPath` is the wrangler config
- * the Cloudflare plugin runs, when it is not the project's own; `withheld` names
+ * the Cloudflare plugin runs, when it is not the project's own; `.dev.vars` is
+ * scaffolded and filled beside it, where wrangler reads it. `withheld` names
  * the bindings the remote-bindings plugin left out of this session, which the
  * check must not treat as present.
  * Skipped under `vite preview`, which resolves with `command: "serve"` and so
@@ -122,9 +126,13 @@ const reportDevEnv = (check: DevEnvCheck, schemaDirectory: string, log: Record<"
  */
 const devVariablesPlugin = (
     options: ResolvedLunoraPluginOptions,
-    { configPath, withheld = () => [] }: { configPath?: string; withheld?: () => ReadonlyArray<string> } = {},
+    {
+        configPath = () => undefined,
+        withheld = () => [],
+    }: { configPath?: (viteRoot: string) => string | undefined; withheld?: () => ReadonlyArray<string> } = {},
 ): Plugin => {
     let isPreview = false;
+    let viteRoot = options.projectRoot;
     let envInvalid = lastEnvInvalid.get(options.projectRoot) ?? false;
     // Bumped per check, so a check an `env.ts` save overtook neither logs nor sets `envInvalid`.
     let generation = 0;
@@ -133,7 +141,7 @@ const devVariablesPlugin = (
         generation += 1;
 
         const started = generation;
-        const check = await checkDevEnv(devEnvCheckOptions(options, { configPath, withheld: withheld() }));
+        const check = await checkDevEnv(devEnvCheckOptions(options, { configPath: configPath(viteRoot), withheld: withheld() }));
 
         if (started === generation) {
             envInvalid = reportDevEnv(check, options.schemaDir, log, envInvalid);
@@ -147,10 +155,13 @@ const devVariablesPlugin = (
         config(_userConfig, env) {
             isPreview = env.isPreview === true;
         },
-        async configResolved() {
+        async configResolved(config) {
             if (isPreview) {
                 return;
             }
+
+            // The final root: a plugin's `config` hook can still move it after this one's.
+            viteRoot = config.root;
 
             const info = (message: string): void => {
                 // eslint-disable-next-line no-console -- dev-server startup notice, before Vite's logger is wired up
@@ -162,13 +173,31 @@ const devVariablesPlugin = (
                 console.warn(lunoraLine(message));
             };
 
-            const scaffold = await ensureDevVariables({ confirm: createConfirm("[lunora] "), cwd: options.projectRoot, info, warn });
+            // Wrangler reads `.dev.vars` beside the config the worker runs, so that is where it is scaffolded and filled.
+            const workerConfig = configPath(viteRoot);
+            const devVariablesDirectory = workerConfig === undefined ? options.projectRoot : dirname(workerConfig);
+            const scaffold = await ensureDevVariables({
+                configPath: workerConfig,
+                confirm: createConfirm("[lunora] "),
+                cwd: devVariablesDirectory,
+                info,
+                projectRoot: options.projectRoot,
+                warn,
+            });
 
             // An unreadable dev-vars file was reported as "nothing written"; writing `.dev.vars` now would contradict it.
             if (scaffold.status !== "unreadable") {
-                const secretSources = await secretSourcesOrUndefined(options.projectRoot, options.schemaDir, info);
-                fillDevSecrets({ cwd: options.projectRoot, info, secretSources });
-                ensureDevWorkerEnv(options.projectRoot, info);
+                // A refusal (a link, a file git would stage) was reported, and the fill would be refused the same way.
+                if (scaffold.status !== "refused") {
+                    const secretSources = await secretSourcesOrUndefined(options.projectRoot, options.schemaDir, info);
+                    fillDevSecrets({ configPath: workerConfig, cwd: devVariablesDirectory, info, projectRoot: options.projectRoot, secretSources, warn });
+                }
+
+                // Judge the wrangler config the worker runs (the Cloudflare plugin's `configPath`, a framework's dev sidecar),
+                // not whichever default config sits beside it: a `secrets` block in the unused one would otherwise decide.
+                const { configPath: workerConfigPath, vars } = devEnvCheckOptions(options, { configPath: configPath(viteRoot), withheld: [] });
+
+                ensureDevWorkerEnv(options.projectRoot, info, { configPath: workerConfigPath, vars });
             }
 
             // `console`: a startup notice, before Vite's logger is wired up.
@@ -189,7 +218,8 @@ const devVariablesPlugin = (
                 }
             };
 
-            server.watcher.add(envPath);
+            // The codegen plugin watches the schema directory, so it covers `env.ts`.
+            watchPath(server, envPath, [resolve(options.projectRoot, options.schemaDir)]);
             server.watcher.on("add", onChange);
             server.watcher.on("change", onChange);
             // A deleted contract checks as absent, which retracts a warning it left.

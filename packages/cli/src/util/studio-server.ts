@@ -27,8 +27,8 @@ import type { Duplex } from "node:stream";
 import { pipeline } from "node:stream";
 
 import type { CodegenOptions } from "@lunora/codegen";
-import { detectAgentRules, resolveLazyFunctions, resolveSchemaDirectory } from "@lunora/config";
-import type { LocalEndpointHandler } from "@lunora/config/studio-host";
+import { probeAgentRulesInstalled, resolveLazyFunctions, resolveSchemaDirectory } from "@lunora/config";
+import type { LocalEndpointHandler, StudioRemoteData } from "@lunora/config/studio-host";
 import {
     ADVISOR_PROCEDURES_ENDPOINT,
     assetContentType,
@@ -193,24 +193,33 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
     let assets = loadStudioAssets(options.logger, import.meta.url);
     let assetsStamp = studioAssetsStamp(import.meta.url);
     // Re-rendered when `.dev.vars` changes, so a rotated admin token is never
-    // served stale. Each `/` request costs a `stat`.
-    const currentDocument = createStudioDocumentCache(options.cwd, () =>
-        Buffer.from(
-            renderStudioHtml({
-                // The admin token grants full read/write over the local worker. Only embed
-                // it for a loopback bind: a non-loopback (LAN/0.0.0.0) bind would otherwise
-                // hand the token to any network client that GETs `/`.
-                adminToken: isLoopback ? resolveAdminToken(options.cwd) : undefined,
-                advisorProcedures: isLoopback,
-                basePath: "/",
-                dataEditable: isLoopback,
-                rulesInstalled: detectAgentRules(options.cwd).installed,
-                runAsIdentity: isLoopback,
-                schemaEditable: isLoopback,
-                scriptSrc: "/studio.js",
-                styleHref: "/styles.css",
-            }),
-        ),
+    // served stale. Each `/` request costs a `stat`. The probe is awaited before
+    // the token is read, so a render that waited on it embeds the current token.
+    const currentDocument = createStudioDocumentCache(
+        options.cwd,
+        async () => {
+            const rulesInstalled = await probeAgentRulesInstalled(options.cwd);
+
+            return Buffer.from(
+                renderStudioHtml({
+                    // The admin token grants full read/write over the local worker. Only embed
+                    // it for a loopback bind: a non-loopback (LAN/0.0.0.0) bind would otherwise
+                    // hand the token to any network client that GETs `/`.
+                    adminToken: isLoopback ? resolveAdminToken(options.cwd, options.environment) : undefined,
+                    advisorProcedures: isLoopback,
+                    basePath: "/",
+                    dataEditable: isLoopback,
+                    remoteData: options.remoteData,
+                    rulesInstalled,
+                    runAsIdentity: isLoopback,
+                    schemaEditable: isLoopback,
+                    scriptSrc: "/studio.js",
+                    styleHref: "/styles.css",
+                }),
+            );
+        },
+        options.logger,
+        options.environment,
     );
 
     const sendAsset = (request: IncomingMessage, response: ServerResponse, body: Buffer, contentType: string, fileName: string): void => {
@@ -308,7 +317,7 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
     };
 
     // Render up front, so a document that cannot render fails the server's start rather than its first request.
-    currentDocument();
+    await currentDocument();
 
     const server: Server = createServer((request, response) => {
         const pathname = requestPathname(request.url ?? "/");
@@ -475,14 +484,22 @@ export interface StudioServerOptions {
     apiSpec?: CodegenOptions["apiSpec"];
     /** Project root — `.dev.vars` is read from here for the admin token. */
     cwd: string;
+
+    /**
+     * The wrangler environment the worker was started with (`wrangler dev --env`), whose `.dev.vars.<env>` holds
+     * the token it verifies. Unset, the shell's `CLOUDFLARE_ENV` decides, as it does for the worker.
+     */
+    environment?: string;
     /** Loopback host to bind. Defaults to `127.0.0.1` (admin tooling stays local). */
     host?: string;
     /** Lazy function mode the host runs codegen with, forwarded to local source-edit endpoints. */
     lazyFunctions?: CodegenOptions["lazyFunctions"];
     /** One-time warning sink for a missing/unbuilt `@lunora/studio`. */
-    logger?: { warnOnce?: (message: string) => void };
+    logger?: { error?: (message: string) => void; warnOnce?: (message: string) => void };
     /** Port to listen on. */
     port: number;
+    /** The `--remote-data` session the worker runs under, for the studio's banner. */
+    remoteData?: StudioRemoteData;
     /** Origin of the `wrangler dev` worker, e.g. `http://localhost:8787`. */
     workerOrigin: string;
 }

@@ -1,4 +1,5 @@
-import { lunoraSessionSync, passkeyClient } from "@lunora/auth/plugins/client";
+import { lunoraSessionSync } from "@lunora/auth/plugins/client";
+import { passkeyClient } from "@lunora/auth/plugins/passkey/client";
 import { organizationClient, twoFactorClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 

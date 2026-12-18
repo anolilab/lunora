@@ -74,12 +74,15 @@ const ADMIN_FUNCTIONS = {
     clearCapturedMail: "__lunora_admin__:clearCapturedMail",
     clearQueueMessages: "__lunora_admin__:clearQueueMessages",
     clearTable: "__lunora_admin__:clearTable",
+    commitRemoteWrites: "__lunora_admin__:commitRemoteWrites",
     createAdminToken: "__lunora_admin__:createAdminToken",
     createWorkflowInstance: "__lunora_admin__:createWorkflowInstance",
     deleteRows: "__lunora_admin__:deleteRows",
     describeTable: "__lunora_admin__:describeTable",
     describeTables: "__lunora_admin__:describeTables",
     dropOutboxEntry: "__lunora_admin__:dropOutboxEntry",
+    expireAdminToken: "__lunora_admin__:expireAdminToken",
+    explainAccess: "__lunora_admin__:explainAccess",
     explainIssue: "__lunora_admin__:explainIssue",
     exportShard: "__lunora_admin__:exportShard",
     facetColumn: "__lunora_admin__:facetColumn",
@@ -137,6 +140,7 @@ const ADMIN_FUNCTIONS = {
     recordQueueMessage: "__lunora_admin__:recordQueueMessage",
     releaseShardRegistration: "__lunora_admin__:releaseShardRegistration",
     replayQueueMessage: "__lunora_admin__:replayQueueMessage",
+    replicaFrame: "__lunora_admin__:replicaFrame",
     retryOutboxEntry: "__lunora_admin__:retryOutboxEntry",
     resolveIssue: "__lunora_admin__:resolveIssue",
     revokeAdminToken: "__lunora_admin__:revokeAdminToken",
@@ -447,6 +451,8 @@ interface AdvisorProcedure {
  * The codegen subclass overrides the `rlsMetadata()` hook with these.
  */
 interface RlsPolicyMetadata {
+    /** Set for a `forbid(...)` policy, which refuses rows and grants none. */
+    effect?: "forbid";
     /** Source file (relative to `lunora/`, without extension) the policy is declared in. */
     file: string;
     /** Operation gated: `read` covers get/query/findMany; the rest are writes. */

@@ -128,6 +128,21 @@ const MAX_STORAGE_BATCH = 128;
 
 /** A non-empty string, or `undefined` for anything else. */
 const optionalName = (value: unknown): string | undefined => (typeof value === "string" && value.length > 0 ? value : undefined);
+
+/**
+ * Whether the env holds a credential the dispatch receiver can accept. A blank secret is never used to sign or
+ * verify. The receiver trims the bearer it gets and compares it with its configured token as is, so an admin token
+ * that is blank or has surrounding whitespace never matches.
+ */
+const hasDispatchCredential = (env: Pick<SchedulerEnv, "LUNORA_ADMIN_TOKEN" | "LUNORA_SCHEDULER_SECRET">): boolean => {
+    if (optionalName(env.LUNORA_SCHEDULER_SECRET?.trim()) !== undefined) {
+        return true;
+    }
+
+    const trimmedToken = optionalName(env.LUNORA_ADMIN_TOKEN?.trim());
+
+    return trimmedToken !== undefined && trimmedToken === env.LUNORA_ADMIN_TOKEN;
+};
 /** Four hex digits per UTF-16 code unit: no separator character can appear in the segment. */
 const encodePoolName = (pool: string): string =>
     // eslint-disable-next-line unicorn/prefer-code-point -- code units, not code points: a lone surrogate must round-trip
@@ -324,6 +339,18 @@ const padTime = (n: number): string => String(n).padStart(TIME_PAD, "0");
  */
 const isIndexableTime = (value: number): boolean => Number.isInteger(value) && value > 0 && value <= MAX_SCHEDULED_FOR_MS;
 
+/** What a reader sees in place of each argument of a job scheduled `sensitive`. */
+const REDACTED_ARGUMENT = "[redacted]";
+
+/**
+ * A record as the SchedulerDO answers it to a reader. A job scheduled `sensitive` shows each
+ * top-level argument as {@link REDACTED_ARGUMENT}; storage keeps the args, which the dispatch posts
+ * to the job's function. The admin routes forward these answers verbatim to Studio and the admin
+ * client, so masking here covers every reader.
+ */
+const readerView = <T extends ScheduleRecord>(record: T): T =>
+    record.sensitive === true ? { ...record, args: Object.fromEntries(Object.keys(record.args).map((name) => [name, REDACTED_ARGUMENT])) } : record;
+
 interface ScheduleRequestBody {
     args: Record<string, unknown>;
 
@@ -370,6 +397,8 @@ interface ScheduleRequestBody {
     /** Per-job retry policy; overrides the DO's built-in defaults when present. */
     retry?: RetryPolicy;
     scheduledFor: number;
+    /** The args hold `v.sensitive` values: readers see them masked (see {@link readerView}). */
+    sensitive?: boolean;
     shardKey?: string;
 
     /**
@@ -1127,8 +1156,8 @@ class SchedulerDO {
             // Env vars (read at fire time, never from the request body):
             //   LUNORA_SCHEDULER_SECRET — shared HMAC secret. Preferred.
             //   LUNORA_ADMIN_TOKEN      — fallback bearer if no HMAC secret is set.
-            // With neither configured the body is sent unsigned (current behaviour);
-            // the receiver should then refuse to run in that posture.
+            // With neither configured `/schedule` refuses up front (SCHEDULER_AUTH_NOT_CONFIGURED),
+            // so a job already stored before the secret was removed is the only unsigned dispatch left.
             //
             // Computed inside the try so a crypto.subtle failure routes to retry
             // (return false) instead of throwing out of dispatch() — a throw would
@@ -1670,9 +1699,7 @@ class SchedulerDO {
         // Seed the new subscriber with the current (bounded) list so its first
         // value arrives over the same channel as later changes, in the same
         // `{ records, truncated }` shape `broadcastChange()` and `/list` use.
-        const seed = await this.listPage(HEADER_PREFIX, DEFAULT_LIST_LIMIT);
-
-        server.send(JSON.stringify({ records: seed.records, truncated: seed.truncated, type: "jobs" }));
+        server.send(await this.jobsMessage());
 
         // eslint-disable-next-line unicorn/no-null -- a 101 WebSocket-upgrade Response must have a null body
         return new Response(null, { status: 101, webSocket: client });
@@ -1691,8 +1718,7 @@ class SchedulerDO {
             return;
         }
 
-        const { records, truncated } = await this.listPage(HEADER_PREFIX, DEFAULT_LIST_LIMIT);
-        const message = JSON.stringify({ records, truncated, type: "jobs" });
+        const message = await this.jobsMessage();
 
         for (const socket of sockets) {
             try {
@@ -1701,6 +1727,13 @@ class SchedulerDO {
                 /* a closing socket — the runtime will clean it up on close */
             }
         }
+    }
+
+    /** The `/ws` push: the first page of pending jobs as readers see them. */
+    private async jobsMessage(): Promise<string> {
+        const { records, truncated } = await this.listPage(HEADER_PREFIX, DEFAULT_LIST_LIMIT);
+
+        return JSON.stringify({ records: records.map((record) => readerView(record)), truncated, type: "jobs" });
     }
 
     /**
@@ -1774,7 +1807,8 @@ class SchedulerDO {
     private async signDispatch(body: string, timestamp: number): Promise<string | undefined> {
         const secret = typeof this.env.LUNORA_SCHEDULER_SECRET === "string" ? this.env.LUNORA_SCHEDULER_SECRET : undefined;
 
-        if (!secret || secret.length === 0) {
+        // A blank secret is a key anyone can guess, so it signs nothing and the bearer token is sent instead.
+        if (!secret || secret.trim().length === 0) {
             return undefined;
         }
 
@@ -2218,6 +2252,16 @@ class SchedulerDO {
             return SchedulerDO.error(500, "ORIGIN_NOT_CONFIGURED", "LUNORA_ORIGIN_URL env binding must be set on the SchedulerDO");
         }
 
+        // The receiver refuses an unsigned dispatch, so with neither credential every job would fire into a 403
+        // and retry to the dead-letter. `lunora dev` scaffolds LUNORA_ADMIN_TOKEN into `.dev.vars`, so local runs pass.
+        if (!hasDispatchCredential(this.env)) {
+            return SchedulerDO.error(
+                500,
+                "SCHEDULER_AUTH_NOT_CONFIGURED",
+                "LUNORA_SCHEDULER_SECRET or LUNORA_ADMIN_TOKEN env binding must be set on the SchedulerDO (an admin token with no leading or trailing whitespace), or its dispatches are unsigned and the receiver rejects every job with 403",
+            );
+        }
+
         const pool = optionalName(body.pool);
 
         const instanceName = optionalName(body.instanceName);
@@ -2267,6 +2311,7 @@ class SchedulerDO {
             ...(pool === undefined ? {} : { pool }),
             ...(retry === undefined ? {} : { retry }),
             scheduledFor: body.scheduledFor,
+            ...(body.sensitive === true ? { sensitive: true as const } : {}),
             shardKey: body.shardKey,
             ...(workflow === undefined ? {} : { workflow }),
         };
@@ -2334,7 +2379,7 @@ class SchedulerDO {
     private async handleList(url: URL): Promise<Response> {
         const { cursor, records, truncated } = await this.listPage(HEADER_PREFIX, DEFAULT_LIST_LIMIT, url.searchParams.get("cursor") ?? undefined);
 
-        return SchedulerDO.json({ cursor, records, truncated });
+        return SchedulerDO.json({ cursor, records: records.map((record) => readerView(record)), truncated });
     }
 
     /**
@@ -2348,7 +2393,7 @@ class SchedulerDO {
     private async handleDeadList(url: URL): Promise<Response> {
         const { cursor, records, truncated } = await this.listPage(DEAD_PREFIX, DEFAULT_LIST_LIMIT, url.searchParams.get("cursor") ?? undefined);
 
-        return SchedulerDO.json({ cursor, records, truncated });
+        return SchedulerDO.json({ cursor, records: records.map((record) => readerView(record)), truncated });
     }
 
     /**
@@ -2460,20 +2505,20 @@ class SchedulerDO {
         const terminal = await this.readTerminal(id);
 
         if (terminal !== undefined) {
-            return SchedulerDO.json({ record: terminal });
+            return SchedulerDO.json({ record: readerView(terminal) });
         }
 
         const header = await this.state.storage.get<ScheduleRecord>(`${HEADER_PREFIX}${id}`);
 
         if (header !== undefined) {
-            const record: ScheduledJobView = { ...header, state: this.activeLeases.has(SchedulerDO.leaseOf(header)) ? "running" : "pending" };
+            const record: ScheduledJobView = { ...readerView(header), state: this.activeLeases.has(SchedulerDO.leaseOf(header)) ? "running" : "pending" };
 
             return SchedulerDO.json({ record });
         }
 
         const dead = await this.state.storage.get<ScheduleRecord>(`${DEAD_PREFIX}${id}`);
 
-        return SchedulerDO.json(dead === undefined ? {} : { record: { ...dead, state: "failed" } satisfies ScheduledJobView });
+        return SchedulerDO.json(dead === undefined ? {} : { record: { ...readerView(dead), state: "failed" } satisfies ScheduledJobView });
     }
 
     /**
@@ -2501,7 +2546,7 @@ class SchedulerDO {
             // eslint-disable-next-line no-await-in-loop -- see above
             const rows = await Promise.all(shown.map(async ([key, id]) => this.readTerminal(id, key)));
 
-            records.push(...rows.filter((row) => row !== undefined));
+            records.push(...rows.filter((row) => row !== undefined).map((row) => readerView(row)));
             startAfter = shown.at(-1)?.[0];
 
             if (page.length <= DEFAULT_LIST_LIMIT) {

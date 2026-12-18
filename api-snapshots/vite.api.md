@@ -76,6 +76,7 @@ interface LunoraPluginOptions {
     studio?: boolean;
     target?: string;
     validateWrangler?: boolean;
+    wranglerConfigPath?: string;
 }
 ```
 
@@ -109,9 +110,11 @@ type OverlayPluginOptions = NonNullable<Parameters<typeof errorOverlayPlugin>[0]
 
 ```ts
 interface PlanViteRemoteOptions {
+    acknowledge?: typeof acknowledgeRemoteDataSession;
     materialize?: typeof materializeDevWranglerConfig;
     projectRoot: string;
     readPreference?: typeof readProjectRemotePreference;
+    remoteDataSession?: string;
     remoteEnv?: string;
 }
 ```
@@ -140,6 +143,7 @@ interface ResolvedLunoraPluginOptions {
     studio: boolean;
     target: string;
     validateWrangler: boolean;
+    wranglerConfigPath?: string;
 }
 ```
 
@@ -230,14 +234,14 @@ Re-exported from `@lunora/config` — signature tracked at its source.
 ### `devStatePlugin` (const)
 
 ```ts
-const devStatePlugin: (options: ResolvedLunoraPluginOptions) => Plugin;
+const devStatePlugin: (options: ResolvedLunoraPluginOptions, worker?: SessionWorkerReader) => Plugin;
 ```
 
 ### `devVariablesPlugin` (const)
 
 ```ts
 const devVariablesPlugin: (options: ResolvedLunoraPluginOptions, { configPath, withheld }?: {
-    configPath?: string;
+    configPath?: (viteRoot: string) => string | undefined;
     withheld?: () => ReadonlyArray<string>;
 }) => Plugin;
 ```
@@ -342,10 +346,30 @@ Not exported, and reachable only through a signature above. Their members
 are part of that signature's meaning, so a change here is a change to the
 public API and is gated as one. Listed once per package, sorted by name.
 
+### `CloudflareSelection` (interface)
+
+```ts
+interface CloudflareSelection {
+    environment: string | undefined;
+    root: string;
+    wranglerConfigPath: string | undefined;
+}
+```
+
 ### `LunoraPluginContext` (interface)
 
 ```ts
 interface LunoraPluginContext {
     framework?: FrameworkDetection;
 }
+```
+
+### `SessionWorkerReader` (type)
+
+```ts
+type SessionWorkerReader = (selection: CloudflareSelection) => {
+    configStamp?: string;
+    devVariablesDirectory: string;
+    externalSql: string[] | undefined;
+} | undefined;
 ```

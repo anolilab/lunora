@@ -10,15 +10,12 @@
  * Every key is a code in `@lunora/errors`' `ERROR_CATALOG`, which is the only
  * vocabulary the wire carries: a code minted outside it is redacted to a generic
  * 500 before it reaches here, so a friendly message keyed on an invented code
- * would never be shown. Both rate-limit codes are listed because the two paths
- * differ — the `rateLimit` middleware throws `TOO_MANY_REQUESTS`, a token budget
- * throws `RATE_LIMITED`.
+ * would never be shown.
  */
 const MESSAGES: Record<string, string> = {
     CONFLICT: "That name is already taken.",
     FORBIDDEN: "You do not have permission to do that.",
     NOT_FOUND: "That item no longer exists.",
-    RATE_LIMITED: "Too many requests — try again in a moment.",
     TOO_MANY_REQUESTS: "Too many requests — try again in a moment.",
     UNAUTHORIZED: "Please sign in and try again.",
     UNPROCESSABLE: "You need an organization before you can do that.",

@@ -57,7 +57,7 @@ describe("emitApp — admin bulk-import wiring (.global())", () => {
             "...(this.shardRegistrySelector ? { shardRegistry: (rawEnv: Record<string, unknown>) => this.shardRegistrySelector?.(rawEnv as Env) } : {}),",
         );
         expect(output).toContain(
-            "options.queryCoordinator = createQueryCoordinator({ registry: createDynamicShardRegistry({ env, namespace: shardRegistry }) });",
+            "options.queryCoordinator = createQueryCoordinator({ registry: createDynamicShardRegistry({ jurisdiction: false, env, namespace: shardRegistry }) });",
         );
         expect(output).toContain("import { createDynamicShardRegistry, createQueryCoordinator, createWorker, resolveLogArchiveFromEnv }");
     });
@@ -220,7 +220,7 @@ describe("emitApp — auth cold start", () => {
 
         const output = emitApp({ ...baseOptions, hasAuth: true });
         const migration = output.indexOf("await ensureMigrated(createMigrationAuth(");
-        const assignment = output.indexOf("auth = requestAuth;");
+        const assignment = output.indexOf("auth ??= requestAuth;");
 
         expect(migration).toBeLessThan(assignment);
     });
@@ -237,36 +237,56 @@ describe("emitApp — auth cold start", () => {
         expect.assertions(2);
 
         const output = emitApp({ ...baseOptions, hasAuth: true });
-        const construction = output.indexOf("const requestAuth = createAuth({ ...this.authDeclaration.options(env), database: lunoraD1Adapter(");
+        const construction = output.indexOf("const requestAuth = createAuth({ ...resolvedOptions, database: lunoraD1Adapter(");
         const migration = output.indexOf("await ensureMigrated(createMigrationAuth(");
 
         expect(construction).toBeGreaterThan(-1);
         expect(construction).toBeLessThan(migration);
     });
 
-    it("single-flights init on the promise, so concurrent cold requests run one migration", () => {
-        // better-auth's migrator emits a bare `CREATE TABLE` (no IF NOT EXISTS),
-        // so a second concurrent run on a fresh database fails with `table user
-        // already exists` — and because `ensureAuth` is awaited ahead of the
-        // router, that 500s every route, not just `/api/auth/*`. Guarding on
-        // `auth` alone cannot do this: the assignment is now behind an `await`.
-        expect.assertions(3);
+    it("does not share an in-flight init across requests, so a cancelled cold start cannot hang the isolate", () => {
+        // A promise created by one request can only settle inside that request on Workers. A
+        // `authInit ??= initAuth(env)` shared across requests would never settle when the request
+        // that created it is cancelled, and every later request would fail awaiting it.
+        expect.assertions(4);
 
         const output = emitApp({ ...baseOptions, hasAuth: true });
 
-        expect(output).toContain("let authInit: Promise<void> | null = null;");
-        expect(output).toContain("(authInit ??= initAuth(env).catch((error: unknown) => {");
-        expect(output).toContain("authInit = null;");
+        expect(output).not.toMatch(/\bauthInit\b/u);
+        expect(output).toContain("let authInitialised = false;");
+        expect(output).toContain("const ensureAuth = async (env: Env): Promise<void> => {");
+        expect(output).toContain("await initAuth(env);");
     });
 
-    it("retries after a failed init instead of replaying the rejection forever", () => {
-        expect.assertions(1);
+    it("remembers a finished init only, so a failed one retries on the next call", () => {
+        expect.assertions(2);
 
         const output = emitApp({ ...baseOptions, hasAuth: true });
-        const eviction = output.indexOf("authInit = null;");
-        const rethrow = output.indexOf("throw error;", eviction);
+        const init = output.indexOf("await initAuth(env);");
 
-        expect(rethrow).toBeGreaterThan(eviction);
+        expect(init).toBeGreaterThan(-1);
+        // The flag is set after the awaited init, so a rejection leaves it unset.
+        expect(output.indexOf("authInitialised = true;", init)).toBeGreaterThan(init);
+    });
+
+    it("swallows a failed init once a concurrent request's init has finished", () => {
+        // A request that lost the race and then hit a transient error must not fail when auth is up.
+        expect.assertions(2);
+
+        const output = emitApp({ ...baseOptions, hasAuth: true });
+        const handler = output.indexOf("} catch (error) {", output.indexOf("await initAuth(env);"));
+
+        expect(handler).toBeGreaterThan(-1);
+        expect(output.slice(handler, handler + 300)).toMatch(/if \(authInitialised\) \{\s+return;\s+\}\s+throw error;/u);
+    });
+
+    it("keeps the first instance a concurrent init finishes, so the built worker and the getter agree", () => {
+        expect.assertions(2);
+
+        const output = emitApp({ ...baseOptions, hasAuth: true });
+
+        expect(output).toContain("auth ??= requestAuth;");
+        expect(output).toContain("authOptions ??= resolvedOptions;");
     });
 
     it("migrates through the raw binding, never the adapter better-auth rejects", () => {
@@ -274,10 +294,12 @@ describe("emitApp — auth cold start", () => {
 
         const output = emitApp({ ...baseOptions, hasAuth: true });
 
-        expect(output).toContain("await ensureMigrated(createMigrationAuth({ ...this.authDeclaration.options(env), database: d1(env) as never }));");
+        expect(output).toContain(
+            "await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: authBinding as never }), { backfills: this.authDeclaration.backfills });",
+        );
         expect(output).toContain('await import("@lunora/auth/migrate")');
         expect(output).not.toContain('from "@lunora/auth/migrate"');
-        expect(output).not.toContain("ensureMigrated(createAuth({ ...this.authDeclaration.options(env), database: lunoraD1Adapter(");
+        expect(output).not.toContain("ensureMigrated(createAuth({ ...resolvedOptions, database: lunoraD1Adapter(");
     });
 });
 

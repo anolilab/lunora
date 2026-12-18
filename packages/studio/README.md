@@ -63,7 +63,9 @@ const root = mountStudio({ baseUrl: "https://my-app.workers.dev" });
 // root.unmount() to tear it down
 ```
 
-`mountStudio` constructs a `LunoraAdminClient`, manages the admin token, and renders the whole console. To embed in your own React tree, render `<StudioApp>` (same self-contained shell) or compose `<Studio>` and the individual panels under a `<LunoraProvider>`. `<Studio>` and every panel need a `LunoraAdminClient` (from `@lunora/client/admin`) in that provider; a plain `LunoraClient` has no admin methods, and they refuse it:
+Load the stylesheet once in the host with `import "@lunora/studio/styles.css"`; without it the console renders unstyled, and `<StudioApp>` logs a one-time console warning when it is missing.
+
+`mountStudio` renders the whole console and manages its connections: each is a name, an admin token and a worker URL, kept in memory unless you tick "Remember on this device". Pass `connections: [{ name: "production" }]` when a proxy adds the credential, so the page holds no token. To embed in your own React tree, render `<StudioApp>` (same self-contained shell) or compose `<Studio>` and the individual panels under a `<LunoraProvider>`. `<Studio>` and every panel need a `LunoraAdminClient` (from `@lunora/client/admin`) in that provider; a plain `LunoraClient` has no admin methods, and they refuse it:
 
 ```tsx
 import { LunoraAdminClient } from "@lunora/client/admin";

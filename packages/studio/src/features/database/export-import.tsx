@@ -16,7 +16,7 @@ import { useT } from "../../i18n/i18n-context";
 import type { ExportRow, ImportShardResult, TableColumnsResult, TableInfo } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { adminRef, callOptions, errorMessage, fireAndForget } from "../../lib/internal";
-import { recordShard } from "../../lib/shard-history";
+import { recordShard, useShardScope } from "../../lib/shard-history";
 import { downloadFile } from "../data/grid-features";
 import type { CsvProblem } from "./csv";
 import { checkCsvDocuments, CsvFormatError, nullOnEmptyColumns, readCsvDocuments } from "./csv";
@@ -1050,6 +1050,7 @@ const ImportCard = ({
  */
 export const ExportImportPanel = ({ initialShardKey }: ExportImportPanelProps): ReactElement => {
     const client = useStudioClient();
+    const shardScope = useShardScope();
     const invalidateAdmin = useInvalidateAdmin();
     const t = useT();
 
@@ -1106,7 +1107,7 @@ export const ExportImportPanel = ({ initialShardKey }: ExportImportPanelProps): 
             // The marker is what lets an import tell this file from one cut short.
             blob = new Blob([blob, exportEndLine(count)], { type: NDJSON_MIME });
 
-            recordShard(exportedShardKey);
+            recordShard(shardScope, exportedShardKey);
             setExported({ blob, count, preview: preview.join("\n"), shardKey: exportedShardKey });
         } catch (error_) {
             setError(errorMessage(error_));
@@ -1134,7 +1135,7 @@ export const ExportImportPanel = ({ initialShardKey }: ExportImportPanelProps): 
         }
 
         if (failure === undefined) {
-            recordShard(shardKey);
+            recordShard(shardScope, shardKey);
         }
 
         const outcome = importOutcome(failure, total, t);

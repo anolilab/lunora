@@ -5,12 +5,12 @@ import { discoverArgumentDerivedAccesses } from "./argument-derived-accesses";
 import { withCallerVisibility } from "./attribution";
 
 /**
- * The `ctx.kv` methods whose first argument is a per-entry namespace key. `list`
- * is deliberately excluded — it takes an options object (a `prefix`), not a
+ * The `ctx.kv` methods whose first argument is a per-entry namespace key (or, for
+ * `getMany`, the list of them). `list` is deliberately excluded — it takes an options object (a `prefix`), not a
  * single key, so it is not an entry-level IDOR sink. Confirmed against the `Kv`
  * facade in `@lunora/bindings/kv`.
  */
-const KV_KEY_METHODS = new Set(["delete", "get", "getRaw", "getWithMetadata", "put"]);
+const KV_KEY_METHODS = new Set(["delete", "get", "getMany", "getRaw", "getWithMetadata", "put"]);
 
 /**
  * Discover `ctx.kv.<method>(key, …)` calls in `lunora/` whose key is derived from
@@ -34,6 +34,7 @@ const discoverKvKeyAccesses = (project: Project, lunoraDirectory: string, functi
         argIndex: 0,
         scope: "identity",
         matchReceiver: (receiver) => receiver === "ctx.kv" || receiver.startsWith("ctx.kv."),
+        listMethods: new Set(["getMany"]),
         methods: KV_KEY_METHODS,
     });
 

@@ -57,6 +57,7 @@ interface RuntimeTableBuilder {
     externalSource?: RuntimeExternalSource;
     geoIndexes?: ReadonlyArray<{ field: string; name: string; precision?: number }>;
     indexes?: ReadonlyArray<{ fields: ReadonlyArray<string>; name: string; unique?: boolean }>;
+    isComponentInternal?: boolean;
     isExternallyManaged?: boolean;
     isPublic?: boolean;
     memoryMode?: boolean;
@@ -268,6 +269,8 @@ const runtimeTableToIR = (builder: RuntimeTableBuilder, bareName: string): Table
     return {
         ...(builder.aggregateIndexes && builder.aggregateIndexes.length > 0 ? { aggregateIndexed: true as const } : {}),
         ...(builder.commitOrderedMode === true ? { commitOrdered: true } : {}),
+        // Read by the advisor: a built-in component's `.public()` bookkeeping table is not the app's RLS gap.
+        ...(builder.isComponentInternal === true ? { componentInternal: true as const } : {}),
         ...(builder.isExternallyManaged ? { externallyManaged: true } : {}),
         // Without it the shard has no sourced table, so its polling and bootstrap are never generated.
         ...(builder.externalSource ? { externalSource: externalSourceToIR(builder.externalSource) } : {}),

@@ -1,3 +1,23 @@
+## @lunora/queue [1.0.0-alpha.152](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.151...@lunora/queue@1.0.0-alpha.152) (2026-12-16)
+
+- feat(runtime)!: follow declared jurisdiction in clients (#1890)
+
+## @lunora/queue [1.0.0-alpha.151](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.150...@lunora/queue@1.0.0-alpha.151) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
+## @lunora/queue [1.0.0-alpha.150](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.149...@lunora/queue@1.0.0-alpha.150) (2026-12-06)
+
+- feat(queue): reject malformed queue and topic messages with a schema (#1856)
+
+## @lunora/queue [1.0.0-alpha.149](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.148...@lunora/queue@1.0.0-alpha.149) (2026-12-05)
+
+- fix: treat a deploy as development only when every env var says so (#1843)
+
+## @lunora/queue [1.0.0-alpha.148](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.147...@lunora/queue@1.0.0-alpha.148) (2026-12-05)
+
+- fix(errors)!: use TOO_MANY_REQUESTS as the only 429 code (#1847)
+
 ## @lunora/queue [1.0.0-alpha.147](https://github.com/anolilab/lunora/compare/@lunora/queue@1.0.0-alpha.146...@lunora/queue@1.0.0-alpha.147) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

@@ -15,6 +15,7 @@ import type { DevCommandOptions } from "../../src/commands/dev/types";
 import type { CodegenGeneration } from "../../src/util/codegen-watch";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
+import { writePulledSnapshot } from "../../src/util/pulled-snapshot";
 
 /** When set, the next record claim reports that other starts kept claiming the file. */
 let contendNextClaim: true | undefined;
@@ -22,11 +23,21 @@ let contendNextClaim: true | undefined;
 /** The order of the start steps a test watches: the binding-scan release and the codegen watcher. */
 const startSteps: string[] = [];
 
+/** Set by a test that watches binding scans; every other test keeps `startSteps` to the two steps it names. */
+let trackScans: true | undefined;
+
 vi.mock(import("@lunora/config"), async (importOriginal) => {
     const actual = await importOriginal();
 
     return {
         ...actual,
+        inferLunoraBindings: (...arguments_: Parameters<typeof actual.inferLunoraBindings>) => {
+            if (trackScans === true) {
+                startSteps.push("scan bindings");
+            }
+
+            return actual.inferLunoraBindings(...arguments_);
+        },
         releaseBindingScan: () => {
             startSteps.push("release binding scan");
             actual.releaseBindingScan();
@@ -1643,7 +1654,7 @@ describe("lunora dev", () => {
         });
 
         it("records the running server in .lunora/dev.json and clears it on exit", async () => {
-            expect.assertions(4);
+            expect.assertions(5);
 
             let resolveExit: (code: number) => void = () => {};
             const exited = new Promise<number>((resolve) => {
@@ -1677,12 +1688,55 @@ describe("lunora dev", () => {
             expect(state?.pid).toBe(process.pid);
             expect(state?.url).toBe("http://localhost:8787");
             expect(state?.mode).toBe("cli");
+            // The worker it spawns runs the project's wrangler config, which reaches no database off this machine.
+            expect(state?.externalSql).toStrictEqual([]);
 
             resolveExit(0);
             await runPromise;
 
             // The record is cleared on shutdown.
             expect(readDevServerState(workdir)).toBeUndefined();
+        });
+
+        it("records the SQL of the wrangler config the startup postcodegen hook leaves, which the worker then loads", async () => {
+            expect.assertions(1);
+
+            let resolveExit: (code: number) => void = () => {};
+            const exited = new Promise<number>((resolve) => {
+                resolveExit = resolve;
+            });
+            const spawned = Promise.withResolvers<undefined>();
+
+            const runPromise = runDevCommand({
+                cwd: workdir,
+                findFreePort: async () => 8787,
+                logger: silentLogger(),
+                startCodegen: () => {
+                    // The startup hook finishes inside `ready`, and switches the D1 binding to the deployed database.
+                    const ready = (async () => {
+                        writeFileSync(join(workdir, "wrangler.json"), JSON.stringify({ d1_databases: [{ binding: "DB", remote: true }], name: "app" }), "utf8");
+                    })();
+
+                    return { close: async () => {}, ready, generation: idleGeneration, watchAvailable: true };
+                },
+                startStudio: async () => {
+                    return { close: async () => {}, url: "http://127.0.0.1:6173" };
+                },
+                startWorker: () => {
+                    spawned.resolve(undefined);
+
+                    return { exited, kill: () => {} };
+                },
+            });
+
+            await spawned.promise;
+
+            const recorded = readDevServerState(workdir)?.externalSql;
+
+            resolveExit(0);
+            await runPromise;
+
+            expect(recorded).toStrictEqual(["DB (D1)"]);
         });
 
         it("claims a provisional record for the vite flavor and hands off via env", async () => {
@@ -1727,6 +1781,30 @@ describe("lunora dev", () => {
 
             // The provisional record is cleared on shutdown.
             expect(readDevServerState(workdir)).toBeUndefined();
+        });
+
+        it("says the local data is a pulled snapshot on the vite flavor too, which prints no banner of ours", async () => {
+            expect.assertions(1);
+
+            writeFileSync(join(workdir, "package.json"), JSON.stringify({ devDependencies: { "@lunora/vite": "workspace:*" }, name: "app" }), "utf8");
+            writePulledSnapshot(workdir, { from: "staging", pulledAt: "2026-01-01T00:00:00.000Z", rows: 3, source: "https://app.example.workers.dev" });
+
+            const warnings: string[] = [];
+            const spawned = Promise.withResolvers<undefined>();
+            const runPromise = runDevCommand({
+                cwd: workdir,
+                logger: { ...silentLogger(), warn: (message) => warnings.push(message) },
+                startWorker: () => {
+                    spawned.resolve(undefined);
+
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            await spawned.promise;
+            await runPromise;
+
+            expect(warnings.some((line) => line.includes("Data:") && line.includes("snapshot of staging"))).toBe(true);
         });
 
         it("writes no placeholder in front of an Rsbuild dev server, whose plugin never replaces the record", async () => {
@@ -1942,6 +2020,34 @@ describe("lunora dev", () => {
             // The interactive path must not be blocked — worker still exited cleanly.
             expect(infos.some((line) => line.includes("hint:"))).toBe(true);
         });
+
+        it("fills no secret behind a scaffold that refused the dev-vars file", async () => {
+            expect.assertions(1);
+
+            const fillSecrets = vi.fn<() => { addedKeys: string[]; filledKeys: string[]; status: "unchanged" }>(() => {
+                return { addedKeys: [], filledKeys: [], status: "unchanged" };
+            });
+
+            await runDevCommand({
+                cwd: workdir,
+                ensureEnv: async () => {
+                    return { addedKeys: [], generatedKeys: [], status: "refused" };
+                },
+                fillSecrets,
+                logger: { error: () => {}, info: () => {}, success: () => {}, warn: () => {} },
+                startCodegen: () => {
+                    return { close: async () => {}, ready: Promise.resolve(), generation: idleGeneration, watchAvailable: true };
+                },
+                startStudio: async () => {
+                    return { close: async () => {}, url: "http://127.0.0.1:6173" };
+                },
+                startWorker: () => {
+                    return { exited: Promise.resolve(0), kill: () => {} };
+                },
+            });
+
+            expect(fillSecrets).not.toHaveBeenCalled();
+        });
     });
 
     describe("--emit-bindings", () => {
@@ -1951,7 +2057,7 @@ describe("lunora dev", () => {
          * tells a task runner the same thing plus where the running server is,
          * so a multi-worker repo stops restating both in a config that drifts.
          */
-        const runWithManifest = async (destination: string | undefined): Promise<number | undefined> => {
+        const runWithManifest = async (destination: string | undefined, target?: string): Promise<number | undefined> => {
             const result = await runDevCommand({
                 cwd: workdir,
                 ...(destination === undefined ? {} : { emitBindings: destination }),
@@ -1965,6 +2071,7 @@ describe("lunora dev", () => {
                     return { exited: Promise.resolve(0), kill: () => {} };
                 },
                 studio: false,
+                target,
             });
 
             return result.code;
@@ -1998,6 +2105,100 @@ describe("lunora dev", () => {
             // Named, not inlined: the manifest is written before readiness is
             // known, so it points at the record that carries it.
             expect(manifest.dev?.statusFile).toContain("dev.json");
+        });
+
+        it("scans the bindings for its secrets before the scan is released, not after the watcher started", async () => {
+            expect.assertions(3);
+
+            // The secret list is one more binding scan. Made after the release, its parse would stay in the same process as the
+            // watcher's codegen program, the overlap the release exists to avoid.
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                JSON.stringify({ compatibility_date: "2026-01-01", main: "src/index.ts", name: "app", secrets: { required: ["WEBHOOK_SIGNING_KEY"] } }),
+                "utf8",
+            );
+
+            const destination = join(workdir, "dev-manifest.json");
+
+            startSteps.length = 0;
+            trackScans = true;
+
+            try {
+                const result = await runDevCommand({
+                    cwd: workdir,
+                    emitBindings: destination,
+                    findFreePort: async () => 8787,
+                    logger: silentLogger(),
+                    startCodegen: () => {
+                        startSteps.push("start codegen watcher");
+
+                        return { close: async () => {}, ready: Promise.resolve(), generation: idleGeneration, watchAvailable: true };
+                    },
+                    startWorker: () => {
+                        return { exited: Promise.resolve(0), kill: () => {} };
+                    },
+                    studio: false,
+                });
+
+                expect(result.code).toBe(0);
+            } finally {
+                trackScans = undefined;
+            }
+
+            const afterRelease = startSteps.slice(startSteps.indexOf("release binding scan"));
+
+            expect(afterRelease).toStrictEqual(["release binding scan", "start codegen watcher"]);
+            expect(JSON.parse(readFileSync(destination, "utf8"))).toHaveProperty("secrets", ["LUNORA_ADMIN_TOKEN", "WEBHOOK_SIGNING_KEY"]);
+        });
+
+        it("lists the secrets of the --target it serves, and not the project's own", async () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                JSON.stringify({ compatibility_date: "2026-01-01", main: "src/index.ts", name: "app", send_email: [{ name: "SEND_EMAIL" }] }),
+                "utf8",
+            );
+            writeFileSync(join(workdir, "lunora.config.ts"), `export default { target: "node" };\n`, "utf8");
+            mkdirSync(join(workdir, "lunora"), { recursive: true });
+            writeFileSync(
+                join(workdir, "lunora", "mail.ts"),
+                'import { createMailerFromEnv } from "@lunora/mail";\nexport const mailer = (env) => createMailerFromEnv(env, { cloudflareSend: () => {} });\n',
+                "utf8",
+            );
+
+            const destination = join(workdir, "dev-manifest.json");
+
+            await runWithManifest(destination, "cloudflare");
+
+            expect((JSON.parse(readFileSync(destination, "utf8")) as { secrets: string[] }).secrets).not.toContain("RESEND_API_KEY");
+        });
+
+        it("lists the secrets of the wrangler environment CLOUDFLARE_ENV names", async () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                JSON.stringify({
+                    compatibility_date: "2026-01-01",
+                    env: { staging: { secrets: { required: ["STAGING_SIGNING_KEY"] } } },
+                    main: "src/index.ts",
+                    name: "app",
+                }),
+                "utf8",
+            );
+
+            const destination = join(workdir, "dev-manifest.json");
+
+            vi.stubEnv("CLOUDFLARE_ENV", "staging");
+
+            try {
+                await runWithManifest(destination);
+            } finally {
+                vi.unstubAllEnvs();
+            }
+
+            expect((JSON.parse(readFileSync(destination, "utf8")) as { secrets: string[] }).secrets).toContain("STAGING_SIGNING_KEY");
         });
 
         it("omits the origin on the vite flavor rather than publishing a guess", async () => {

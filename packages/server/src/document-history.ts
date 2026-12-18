@@ -62,7 +62,7 @@ import { v } from "@lunora/values";
 import { encodeWire, parseWire } from "@lunora/wire";
 
 import { initLunora } from "./builder/index";
-import type { Component, SchemaExtension } from "./plugin";
+import type { Component, ComponentWithExtension, SchemaExtension } from "./plugin";
 import { defineComponent, defineSchemaExtension } from "./plugin";
 import { defineTable } from "./schema";
 import type { RegisteredInternalMutation, RegisteredInternalQuery, TriggerBuilder, TriggerCtx as TriggerContext, TriggerDefinition } from "./types";
@@ -235,7 +235,7 @@ type DocumentHistoryComponent = {
      * lie the reader has no way to detect.
      */
     record: (t: TriggerBuilder) => Record<string, TriggerDefinition>;
-} & Component<{ [DOCUMENT_HISTORY_BARE_TABLE]: ReturnType<typeof defineTable> }>;
+} & ComponentWithExtension<{ [DOCUMENT_HISTORY_BARE_TABLE]: ReturnType<typeof defineTable> }, typeof DOCUMENT_HISTORY_KEY>;
 
 /**
  * The document-history schema extension: one `versions` table, auto-namespaced

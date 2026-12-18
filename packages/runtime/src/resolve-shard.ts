@@ -1,6 +1,7 @@
 import type { ShardDirectory, ShardJurisdiction } from "@lunora/platform";
 import { LUNORA_ROLE_PREFIX, resolveShard as resolveShardStub } from "@lunora/platform";
 
+import { pinToJurisdiction, resolveJurisdiction } from "../../../shared/jurisdiction-pin";
 import type { RegionHint } from "../../../shared/region-hint";
 import { LunoraError } from "./errors";
 
@@ -186,28 +187,47 @@ export interface ResolvedShard {
 }
 
 /**
+ * The pin behind `applyJurisdiction`, for the runtime's own call sites. They know the Worker's `env`, which tells a
+ * development runtime from a deployed one, and what the namespace is, which names it in the one warning. Not part of
+ * the public API: a caller without an `env` gets the isolate's recorded one.
+ */
+export const pinNamespace = (
+    namespace: ShardNamespaceLike,
+    jurisdiction: DurableObjectJurisdiction | false | undefined,
+    env?: unknown,
+    name?: string,
+    onSkip?: () => void,
+): ShardNamespaceLike =>
+    pinToJurisdiction(namespace, resolveJurisdiction(jurisdiction), {
+        env,
+        label: name === undefined ? "@lunora/runtime" : `@lunora/runtime (${name})`,
+        onSkip,
+    });
+
+/**
  * Return a jurisdiction-restricted view of `namespace`, or `namespace`
- * unchanged when no jurisdiction is configured.
+ * unchanged when no jurisdiction applies.
+ *
+ * The jurisdiction is the explicit argument, else the one the app declared on
+ * its schema (`declareAppJurisdiction`, which the generated worker calls). `false`
+ * is the explicit opt-out: the un-pinned namespace even when the app declared a
+ * jurisdiction.
  *
  * Fail-closed: if a jurisdiction is requested but the binding does not expose
  * `.jurisdiction()` (an older workers-types, or a misconfigured test double),
  * this throws rather than silently routing to the un-pinned global namespace —
  * silently dropping a residency constraint would let data land outside the
  * compliance boundary the caller asked for.
+ *
+ * One exception, development only: the local runtime (workerd) throws "not
+ * implemented" from `.jurisdiction()`. When that exact error comes up and `env`
+ * (or the isolate's recorded environment) names a development environment, the
+ * un-pinned namespace is returned and one line is logged per isolate. See
+ * `shared/jurisdiction-pin.ts` for the rule and the `LUNORA_JURISDICTION_STRICT`
+ * opt-out.
  */
-export const applyJurisdiction = (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction): ShardNamespaceLike => {
-    if (jurisdiction === undefined) {
-        return namespace;
-    }
-
-    if (typeof namespace.jurisdiction !== "function") {
-        throw new TypeError(
-            `@lunora/runtime: Durable Object namespace does not support jurisdiction("${jurisdiction}") — update @cloudflare/workers-types or remove the jurisdiction option`,
-        );
-    }
-
-    return namespace.jurisdiction(jurisdiction);
-};
+export const applyJurisdiction = (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction | false): ShardNamespaceLike =>
+    pinNamespace(namespace, jurisdiction);
 
 /**
  * Look up a shard stub by name through the `@lunora/platform` `ShardDirectory`

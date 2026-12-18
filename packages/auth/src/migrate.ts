@@ -4,11 +4,13 @@ import { betterAuth } from "better-auth";
 import { getAdapter } from "better-auth/db/adapter";
 import { getMigrations } from "better-auth/db/migration";
 
-import { backfillPass, dropLegacyIssuerOnce, prepareAuthDataFor } from "./auth-data";
+import type { AuthBackfills, AuthDataSchema, DeclaredColumns } from "./auth-data";
+import { backfillPass, dropLegacyIssuerOnce, prepareAuthDataFor, schemaColumnsOrOptions, schemaDeclaresAccountIssuer, stepsFor } from "./auth-data";
 import { authCanonicalEmailColumn, backfillCanonicalEmailsThroughAdapter, warnDuplicates } from "./canonical-email";
 import type { LunoraAuth, LunoraAuthOptions } from "./create-auth";
 import { prepareAuthOptions, resolveAuthOptions } from "./create-auth";
 import { isD1Database, withD1IndexIntrospection } from "./d1-index-introspection";
+import { isAlreadyExists, isExecHandle, makeIdempotent, replayIdempotently } from "./ddl-replay";
 import { backfillInvitationEmailsThroughAdapter, invitationEmailColumns } from "./invitation-email-backfill";
 import { d1Executor } from "./sql-store";
 
@@ -107,35 +109,124 @@ const invalidateAuthSchemaChecks = (options: LunoraAuthOptions): void => {
 };
 
 /**
- * Single-flight cache of in-flight (and completed) migration runs, keyed by the
- * `options` reference. Storing the *promise* — rather than a post-completion
- * flag — closes a TOCTOU race: concurrent callers that arrive before the first
- * run resolves all await the same promise instead of each launching the DDL
- * runner. A rejected run is evicted (below) so a transient failure can retry.
+ * Options objects whose schema has been applied successfully.
  *
- * INVARIANT: the cache is keyed by *object identity*, not value. Two distinct
- * `options` objects targeting the same DB do NOT share an entry — so this only
- * deduplicates when the SAME long-lived options object is reused (the Workers
- * isolate-reuse case). A caller that builds `createAuth({...})` per request
- * gets a fresh options reference every time and the diff re-runs on each call.
+ * Only a *settled result* is shared across requests, never an in-flight promise. On Workers a
+ * promise can only settle inside the request that created it: if that request is cancelled (a
+ * client disconnecting during a cold start) the promise never resolves or rejects, and every
+ * later request in the isolate awaiting it would fail. So each request that has not yet seen a
+ * successful run performs its own idempotent check, and a lost race is recovered below.
+ *
+ * INVARIANT: keyed by *object identity*, not value. Two distinct `options` objects targeting the
+ * same DB do NOT share an entry, so this only short-circuits when the SAME long-lived options
+ * object is reused (the Workers isolate-reuse case). A caller that builds `createAuth({...})` per
+ * request gets a fresh options reference every time and the diff re-runs on each call.
  */
-const migrating = new WeakMap<object, Promise<void>>();
+const migrated = new WeakSet<object>();
+
+/**
+ * Run one DDL statement on the raw database: a D1 binding through the executor the data steps
+ * use, or any SQLite handle with `exec` (`node:sqlite`, `better-sqlite3`). `undefined` for a
+ * database that offers neither (a Kysely dialect, a Postgres pool).
+ */
+const statementRunner = (options: LunoraAuthOptions): ((statement: string) => Promise<void>) | undefined => {
+    // Widened to `unknown` for the same reason as in {@link assertMigratableDatabase}.
+    const { database } = options as { database?: unknown };
+
+    if (isD1Database(database)) {
+        const executor = d1Executor(database);
+
+        return async (statement) => executor.run(statement, []);
+    }
+
+    return isExecHandle(database)
+        ? async (statement) => {
+              await database.exec(statement);
+          }
+        : undefined;
+};
+
+/**
+ * Diff and apply the schema, then the follow-ups that must see it applied.
+ *
+ * If another isolate (or request) creates a table, index or column between this diff and its DDL,
+ * the plan fails with "already exists" (SQLite's "duplicate column name" for a column). The plan
+ * is then replayed with `IF NOT EXISTS` (see `ddl-replay.ts` for why a re-diff alone is not
+ * enough), and diffed once more: the replay creates what this plan held and nothing else, so a
+ * table the other run made with fewer columns still needs its `ALTER TABLE`. Replaying needs a raw
+ * handle on the database; without one the error is rethrown and the next request retries the
+ * whole check.
+ */
+const applySchema = async (given: object, options: LunoraAuthOptions, declaredColumns: DeclaredColumns | undefined): Promise<void> => {
+    const { compileMigrations, runMigrations } = await getMigrations(withD1MigrationSupport(options));
+
+    try {
+        await runMigrations();
+    } catch (error) {
+        const run = statementRunner(options);
+
+        if (run === undefined || !isAlreadyExists(error)) {
+            throw error;
+        }
+
+        await replayIdempotently(run, await compileMigrations());
+
+        const { runMigrations: rediff } = await getMigrations(withD1MigrationSupport(options));
+
+        await rediff();
+    }
+
+    // Ahead of the invalidation: a verdict re-taken while the required `issuer` column is
+    // still there would cache a mismatch for the isolate.
+    if (isD1Database(options.database)) {
+        await dropLegacyIssuerOnce(given, d1Executor(options.database), options, declaredColumns);
+    }
+
+    invalidateAuthSchemaChecks(options);
+};
+
+/** The options objects already told that a declared `account.issuer` was kept across bindings. */
+const reportedKept = new WeakSet<object>();
+
+/** What {@link ensureMigrated} may be told beyond the auth instance. */
+export interface EnsureMigratedSettings {
+    /** Skip a backfill the app runs itself. */
+    backfills?: AuthBackfills;
+
+    /** The app's Lunora schema, when it declares some of the auth tables or columns. */
+    schema?: AuthDataSchema;
+
+    /**
+     * The D1 binding the schema's tables are served from, when the app has one. A declared `account.issuer` is kept
+     * whatever the binding; when this is another object than the auth database, that is logged once, because it means
+     * `.auth()` and `.global()` resolve to different binding objects.
+     */
+    schemaDatabase?: unknown;
+}
 
 /**
  * Apply better-auth's required schema (`user`, `session`, `account`,
  * `verification`) to the configured database. Idempotent — better-auth
  * diffs the existing schema and only runs the missing DDL.
  *
- * Cached per `options` reference so the diff cost (one PRAGMA-style sweep
- * per table) doesn't fire on every request. In Cloudflare Workers the same
- * `env.DB` binding is reused across invocations within a single isolate, so
- * caching against the options object — which captures the binding — is
- * sufficient.
+ * After one successful run per `options` reference the schema step is skipped, so the diff cost
+ * (one PRAGMA-style sweep per table) doesn't fire on every request. In Cloudflare Workers the
+ * same `env.DB` binding is reused across invocations within a single isolate, so keying on the
+ * options object — which captures the binding — is sufficient. Concurrent cold requests each run
+ * their own check (an in-flight promise shared across requests would hang the isolate if the
+ * request that created it were cancelled), and a lost race with another isolate is recovered by
+ * re-applying the plan with `IF NOT EXISTS`.
  *
  * Then Lunora's data steps, the same ones `prepareAuthData` runs without the migrator: on D1, the
  * reverted `account.issuer` cleanup, the canonical-email and invitation-email backfills (a bounded
  * number of pages per call, resumed by the next) and the ISO-date conversion (`convertAuthDatesOnce`);
  * on any other database, the backfills through better-auth's adapter. None of them rejects the call.
+ *
+ * `settings.schema` is the app's Lunora schema when it declares some of the auth tables or columns: the `account.issuer`
+ * cleanup then keeps a column the schema declares instead of judging it by the options alone.
+ *
+ * `settings.backfills.canonicalEmail` / `invitationEmail` (default `true`) skip those two D1 backfills for an app that
+ * runs its own; they do not apply to a non-D1 database.
  *
  * Use this when better-auth's migrator owns the auth tables. When they are declared in the app's
  * Lunora schema (`authTables(options)` as `.global()` tables) the migrator cannot run over the
@@ -145,8 +236,25 @@ const migrating = new WeakMap<object, Promise<void>>();
  * via `compileMigrationsSql` + `wrangler d1 execute`; this helper exists for
  * dev/playground and small deployments.
  */
-export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOptions }): Promise<void> => {
+export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOptions }, settings: EnsureMigratedSettings = {}): Promise<void> => {
     const { options: given } = auth;
+    const declaredColumns = settings.schema === undefined ? undefined : schemaColumnsOrOptions(settings.schema, resolveAuthOptions(given));
+
+    if (
+        settings.schema !== undefined &&
+        // `null` means no `.global()` binding resolved: `createSchemaOwnedAuth` already says so, and there is no second binding to blame.
+        settings.schemaDatabase !== undefined &&
+        settings.schemaDatabase !== null &&
+        settings.schemaDatabase !== given.database &&
+        schemaDeclaresAccountIssuer(settings.schema, resolveAuthOptions(given)) &&
+        !reportedKept.has(given)
+    ) {
+        reportedKept.add(given);
+        // eslint-disable-next-line no-console -- no injected logger at this layer (workerd/Node both capture console)
+        console.error(
+            "@lunora/auth: the schema declares an `account.issuer` column, so it is kept, but .auth() and .global() resolve to different binding objects, so the migrator ran for that database. Point both at the same binding to let the schema own the auth tables.",
+        );
+    }
 
     assertMigratableDatabase(given);
 
@@ -154,39 +262,24 @@ export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOpt
     // `createAuth` writes, so raw options passed as `{ options }` migrate the same schema an instance has.
     // Idempotent on an instance's options, which are resolved already.
     const options = resolveAuthOptions(given);
-    let run = migrating.get(given);
 
-    if (run === undefined) {
-        run = (async (): Promise<void> => {
-            const { runMigrations } = await getMigrations(withD1MigrationSupport(options));
-
-            await runMigrations();
-
-            // Ahead of the invalidation: a verdict re-taken while the required `issuer` column is
-            // still there would cache a mismatch for the isolate.
-            if (isD1Database(options.database)) {
-                await dropLegacyIssuerOnce(given, d1Executor(options.database), options);
-            }
-
-            invalidateAuthSchemaChecks(options);
-        })();
-        // Record the promise synchronously so concurrent callers single-flight onto this run. On failure,
-        // evict it so the next call can retry instead of replaying the error.
-        migrating.set(given, run);
-        run.catch(() => migrating.delete(given));
+    if (!migrated.has(given)) {
+        await applySchema(given, options, declaredColumns);
+        migrated.add(given);
     }
 
-    await run;
-
     await (isD1Database(options.database)
-        ? prepareAuthDataFor(given, d1Executor(options.database), options)
+        ? prepareAuthDataFor(given, d1Executor(options.database), options, stepsFor(settings.backfills, declaredColumns))
         : backfillPass(given, async () => backfillThroughAdapter(options)));
 };
 
 /**
  * Compile better-auth's migrations to a single SQL string. Useful for
  * `wrangler d1 execute --file -` in CI so the deploy step applies the schema
- * before the first user request.
+ * before the first user request. `CREATE TABLE` and `CREATE INDEX` carry `IF NOT EXISTS` (SQLite
+ * and Postgres), so applying it again, or while a running worker migrates, is harmless. It does not
+ * add columns to tables that exist: compile against the live database for the `ALTER TABLE` statements.
+ * An object that already exists under the same name satisfies its statement as it is; its definition is not compared.
  *
  * Compiles from the SAME resolved options `createAuth` runs with (via
  * `resolveAuthOptions`), not the raw caller options — so the schema includes the
@@ -214,7 +307,7 @@ export const compileMigrationsSql = async (options: LunoraAuthOptions): Promise<
 
     const { compileMigrations } = await getMigrations(withD1MigrationSupport(resolved));
 
-    return compileMigrations();
+    return makeIdempotent(await compileMigrations());
 };
 
 /**

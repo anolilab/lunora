@@ -18,6 +18,9 @@
  * claims `.lunora/dev.json` before spawning Vite (closing the duplicate-start
  * race) and this plugin replaces that record with the authoritative URL + PID.
  */
+import { resolve } from "node:path";
+
+import type { DevServerState } from "@lunora/config";
 import {
     claimDevServerState,
     clearDevServerState,
@@ -29,6 +32,7 @@ import {
     readDevServerState,
 } from "@lunora/config";
 import type { Plugin, ViteDevServer } from "vite";
+import { loadEnv } from "vite";
 
 import type { PendingCloseMap } from "./server-close";
 import { registerDevServerClose, runPendingClose } from "./server-close";
@@ -58,6 +62,64 @@ const resolveLocalUrl = (server: ViteDevServer): string | undefined => {
     return undefined;
 };
 
+// eslint-disable-next-line no-secrets/no-secrets -- an environment variable's name, not a credential
+const CONFIG_PATH_VARIABLE = "CLOUDFLARE_VITE_WRANGLER_CONFIG_PATH";
+
+/**
+ * What `vite dev` selects for the Cloudflare plugin, as that plugin reads it: Vite's root, which its `configPath`
+ * resolves against, and from `.env.<mode>` or the shell the wrangler environment and the config its
+ * {@link CONFIG_PATH_VARIABLE} names when `configPath` is unset.
+ */
+interface CloudflareSelection {
+    environment: string | undefined;
+    root: string;
+    wranglerConfigPath: string | undefined;
+}
+
+type SessionWorkerReader = (
+    selection: CloudflareSelection,
+) => { configStamp?: string; devVariablesDirectory: string; externalSql: string[] | undefined } | undefined;
+
+const cloudflareSelection = (mode: string, root: string): CloudflareSelection => {
+    const variables = loadEnv(mode, root, "CLOUDFLARE_");
+    const nonEmpty = (value: string | undefined): string | undefined => (value === "" ? undefined : value);
+
+    return {
+        environment: nonEmpty(variables["CLOUDFLARE_ENV"]),
+        root,
+        wranglerConfigPath: nonEmpty(variables[CONFIG_PATH_VARIABLE]),
+    };
+};
+
+/** The record's `devVariables` and `externalSql`, each left out when the plugin cannot say, and the stamp of the configs read. */
+const workerFields = (
+    mode: string,
+    root: string,
+    read: SessionWorkerReader | undefined,
+): Pick<DevServerState, "devVariables" | "externalSql"> & { configStamp?: string } => {
+    if (read === undefined) {
+        return {};
+    }
+
+    const selection = cloudflareSelection(mode, root);
+    const { environment } = selection;
+    const worker = read(selection);
+
+    if (worker === undefined) {
+        return {};
+    }
+
+    return {
+        devVariables: { directory: worker.devVariablesDirectory, ...(environment === undefined ? {} : { environment }) },
+        ...(worker.externalSql === undefined ? {} : { externalSql: worker.externalSql }),
+        ...(worker.configStamp === undefined ? {} : { configStamp: worker.configStamp }),
+    };
+};
+
+/** What must match between the startup reading and the record for the record to vouch for the SQL. */
+const sqlReading = ({ configStamp, externalSql }: { configStamp?: string; externalSql?: string[] }): string | undefined =>
+    externalSql === undefined ? undefined : [configStamp ?? "", ...externalSql].join("\n");
+
 /**
  * The `tunnelUrl` a closing server's record carried, handed to the next record
  * this process writes. `server.restart()` closes the old server — clearing the
@@ -69,8 +131,14 @@ const resolveLocalUrl = (server: ViteDevServer): string | undefined => {
  */
 let carriedTunnelUrl: string | undefined;
 
-/** Vite plugin (serve-only) that writes the dev-server state record on listen and clears it on close. */
-const devStatePlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
+/**
+ * Vite plugin (serve-only) that writes the dev-server state record on listen and clears it on close.
+ *
+ * `worker` reads, for what Vite selects ({@link CloudflareSelection}), where the worker this server runs loads its dev vars and
+ * the SQL bindings it reaches off this machine (`undefined` when it cannot tell), for the record's `devVariables` and
+ * `externalSql`; it returns `undefined` when Lunora does not run that worker (`cloudflare: false`, celld).
+ */
+const devStatePlugin = (options: ResolvedLunoraPluginOptions, worker?: SessionWorkerReader): Plugin => {
     let recorded = false;
 
     // Clear callbacks pending a middleware-mode dev-server close (no
@@ -78,11 +146,27 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
     // the middleware/`buildEnd` mechanics and the restart-race rationale.
     // Without this, `.lunora/dev.json` would be left pointing at a dead pid.
     const pendingMiddlewareClears: PendingCloseMap = new Map();
+    let startupSql: string | undefined;
 
     return {
         apply: "serve",
+        // The Cloudflare plugin, registered after this one, loads the worker's config in its own `config` hook, and the
+        // record is taken once the server listens. Read here, before that load, a config edited at any point up to the
+        // record makes the two readings differ, and the record says the SQL is unknown.
+        config(userConfig, { mode }) {
+            // Vite gives `config.root` forward slashes on Windows, where `resolve` returns backslashes.
+            const root = (userConfig.root === undefined || userConfig.root === "" ? process.cwd() : resolve(userConfig.root)).replaceAll("\\", "/");
+
+            startupSql = sqlReading(workerFields(mode, root, worker));
+        },
         configureServer(server: ViteDevServer) {
             const root = options.projectRoot;
+            const sessionFields = (): Pick<DevServerState, "devVariables" | "externalSql"> => {
+                const { configStamp, externalSql, ...fields } = workerFields(server.config.mode, server.config.root, worker);
+                const reading = sqlReading({ configStamp, externalSql });
+
+                return externalSql === undefined || reading === undefined || reading !== startupSql ? fields : { ...fields, externalSql };
+            };
 
             const record = (): void => {
                 if (recorded) {
@@ -106,6 +190,7 @@ const devStatePlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
                     root,
                     {
                         background: process.env[DEV_DAEMON_ENV] === "1",
+                        ...sessionFields(),
                         // Lets the background launcher recognise this record as its own server's.
                         ...(Number.isInteger(launcherPid) && launcherPid > 0 ? { launcherPid } : {}),
                         logFile: process.env[DEV_LOG_FILE_ENV],

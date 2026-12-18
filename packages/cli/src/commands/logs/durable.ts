@@ -52,7 +52,7 @@ interface DurableLogsCommandOptions {
     /** Exact severity filter. */
     level?: string;
     /** Max rows to return (clamped to `[1, 10000]`; default 500). */
-    limit?: string;
+    limit?: number;
     logger: Logger;
     /** Severity floor (keeps this level and every more-severe one). */
     minLevel?: string;
@@ -205,13 +205,12 @@ const buildQuery = (options: DurableLogsCommandOptions): PipelineLogQuery => {
     }
 
     if (options.limit !== undefined) {
-        const limit = Number(options.limit);
-
-        if (!Number.isFinite(limit)) {
-            throw new TypeError(`logs: invalid --limit "${options.limit}" — expected a number`);
+        // The parser turns a non-number into NaN rather than rejecting it.
+        if (!Number.isFinite(options.limit)) {
+            throw new TypeError("logs: invalid --limit — expected a number");
         }
 
-        query.limit = limit;
+        query.limit = options.limit;
     }
 
     if (options.cursor !== undefined) {

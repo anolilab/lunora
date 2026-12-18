@@ -125,7 +125,7 @@ final class ConformanceTests: XCTestCase {
             case "auth_token_redacted_when_printed": caseAuthTokenRedactedWhenPrinted()
             case "offline_write_held_for_credential_replays_after_token_refresh":
                 try caseOfflineWriteHeldForCredentialReplaysAfterTokenRefresh()
-            case "offline_unset_identity_stamps_token_digest": try caseOfflineUnsetIdentityStampsTokenDigest()
+            case "offline_token_without_identity_is_refused": try caseOfflineTokenWithoutIdentityIsRefused()
             case "offline_online_only_refused_when_disconnected": try caseOfflineOnlineOnlyRefusedWhenDisconnected()
             case "offline_online_only_sends_when_connected": try caseOfflineOnlineOnlySendsWhenConnected()
             case "offline_online_only_transport_failure_refused": try caseOfflineOnlineOnlyTransportFailureRefused()
@@ -1197,7 +1197,7 @@ final class ConformanceTests: XCTestCase {
     /// The bearer token never reaches a printed or dumped client.
     func caseAuthTokenRedactedWhenPrinted() {
         let token = "lunora-secret-7f3a9c"  // secret-scanner:allow -- test fixture
-        let client = LunoraClient(url: "https://app.example", authToken: token)
+        let client = LunoraClient(url: "https://app.example", identity: "user-a", authToken: token)
         var dumped = ""
 
         dump(client, to: &dumped)

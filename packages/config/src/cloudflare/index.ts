@@ -31,6 +31,8 @@ export { hasCloudflareCredentials } from "./credentials";
 export type { DevConfigKind } from "./dev-config";
 export type { WithheldBinding } from "./dev-config";
 export { describeWithheld, withheldBindings } from "./dev-config";
+export type { ExternalSqlOptions } from "./external-sql";
+export { externalSqlBindings, isLocalConnectionString, wranglerDefaultConfig } from "./external-sql";
 export type { LocalHyperdrive } from "./local-hyperdrive";
 export { bindingsNeedingDatabase, startLocalHyperdrive } from "./local-hyperdrive";
 export type { Manifest } from "./lunora-manifest";
@@ -84,6 +86,6 @@ export { findWranglerFile, readWranglerJsonc, WRANGLER_FILES } from "./wrangler-
 export type { WranglerProjectValidationOptions, WranglerProjectValidationResult } from "./wrangler-project";
 export { UNEXPORTED_CLASS_MARKER, validateWranglerProject } from "./wrangler-project";
 export { scanWranglerVariablesForSecrets } from "./wrangler-secret-variables";
-export type { AlchemyTranslation, WranglerConfigShape } from "./wrangler-to-alchemy";
+export type { AlchemyOptions, AlchemyTranslation, WranglerConfigShape } from "./wrangler-to-alchemy";
 export { wranglerToAlchemy } from "./wrangler-to-alchemy";
 export { REQUIRED_COMPATIBILITY_DATE, REQUIRED_FLAG, validateWrangler, validateWranglerConfig } from "./wrangler-validator";

@@ -1,3 +1,47 @@
+## @lunora/auth [1.0.0-alpha.295](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.294...@lunora/auth@1.0.0-alpha.295) (2026-12-18)
+
+- fix(auth): stop in-flight provisioning, audit and sweep promises hanging a cancelled request's isolate (#1958)
+
+## @lunora/auth [1.0.0-alpha.294](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.293...@lunora/auth@1.0.0-alpha.294) (2026-12-18)
+
+- fix(auth): stop sharing in-flight migration promises across requests (#1948)
+
+## @lunora/auth [1.0.0-alpha.293](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.292...@lunora/auth@1.0.0-alpha.293) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
+## @lunora/auth [1.0.0-alpha.292](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.291...@lunora/auth@1.0.0-alpha.292) (2026-12-04)
+
+- feat(payment)!: gate the dev provider on the shared dev rule (#1841)
+
+## @lunora/auth [1.0.0-alpha.291](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.290...@lunora/auth@1.0.0-alpha.291) (2026-12-04)
+
+- fix(auth): install only the better-auth plugins an app imports (#1827)
+
+## @lunora/auth [1.0.0-alpha.290](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.289...@lunora/auth@1.0.0-alpha.290) (2026-12-04)
+
+- feat(auth): remember a member's last organization across sign-outs (#1837)
+
+## @lunora/auth [1.0.0-alpha.289](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.288...@lunora/auth@1.0.0-alpha.289) (2026-12-04)
+
+- fix(auth): let .auth() serve an app whose schema declares the auth tables (#1820)
+
+## @lunora/auth [1.0.0-alpha.288](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.287...@lunora/auth@1.0.0-alpha.288) (2026-12-04)
+
+- fix(auth): mock the new plugin in the cli test and guard the audit key (#1834)
+
+## @lunora/auth [1.0.0-alpha.287](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.286...@lunora/auth@1.0.0-alpha.287) (2026-12-04)
+
+- fix(auth): give a hand-wrapped audit hook's settings to admin rows (#1832)
+
+## @lunora/auth [1.0.0-alpha.286](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.285...@lunora/auth@1.0.0-alpha.286) (2026-12-04)
+
+- fix(auth): start a new session in the member's organization (#1831)
+
+## @lunora/auth [1.0.0-alpha.285](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.284...@lunora/auth@1.0.0-alpha.285) (2026-12-04)
+
+- fix(auth): warn about a shadowed audit hook only when one was installed (#1826)
+
 ## @lunora/auth [1.0.0-alpha.284](https://github.com/anolilab/lunora/compare/@lunora/auth@1.0.0-alpha.283...@lunora/auth@1.0.0-alpha.284) (2026-12-02)
 
 - feat(auth): idempotent ensureUser on the admin plane and lunora auth seed (#1786)

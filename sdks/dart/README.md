@@ -37,7 +37,7 @@ HTTP and the socket are **injected**, so you keep your own client, timeouts,
 retries and socket library:
 
 ```dart
-final client = LunoraClient(url: 'https://my-app.example.com', post: myPoster, authToken: '…')
+final client = LunoraClient(url: 'https://my-app.example.com', post: myPoster, authSubject: userId, authToken: '…')
   ..sessionToken = session; // the WebSocket credential: sent as `connect.token`, never in the URL
 // Writes `connect` first, and returns the handler for this socket's frames.
 final handle = client.attachSocket((frame) => socket.add(jsonEncode(frame)));
@@ -81,7 +81,34 @@ Whispers are ephemeral, unacknowledged messages between the members of a topic.
 `whisperSubscribe(topic, listener)` joins a topic and returns the handle that
 leaves it. `whisper(topic, data)` sends to it and returns `false`, without
 queueing, when no socket is attached. `connectRoom(name, listener)` joins the
-topic `room:<name>` and returns a handle with `send` and `close`.
+topic `room:<name>` and returns a handle with `send` and `close`. A denied join
+is silent, but both take an optional `onError:` that receives the refusals the
+shard does report, as a `LunoraSubscriptionError`: `NOT_IMPLEMENTED` for a topic
+its delivery mode cannot serve, and `TOO_MANY_WHISPER_TOPICS` when the socket
+has used its 256 whisper authorizations (one per distinct topic joined and per
+distinct non-room topic sent to, since a room send is authorized on each message
+and takes none; a reconnect resets them), which every joined topic receives.
+Joins past the 64-topic membership limit are dropped without an error. A
+listener that joins a topic after this socket's `NOT_IMPLEMENTED` refusal of it
+is handed that refusal too; `TOO_MANY_WHISPER_TOPICS` reaches only the listeners
+registered when it arrives. A listener's `onError` goes when it leaves.
+
+A topic's join waits for a leave of it that is still being written, so a room
+opened as the previous one on its topic closes can return before its join goes
+out. Until that join is written the room's `send` (and `whisper` on its topic)
+returns `false` instead of reaching the shard ahead of the join, which would
+drop it. A join that waited like this and then failed reaches the topic's
+`onError` callbacks as a `whisperJoinFailed` (`WHISPER_JOIN_FAILED`) error,
+unless the socket it was written to has been replaced meanwhile, and the next
+listener on the topic writes it again and hears that join's own verdict, not a
+refusal the failed one got. A leave whose write throws may still have reached
+the shard, so the topic counts as left and the next listener on it writes the
+join again. A join whose write throws may have reached the shard too: the call
+throws without a handle, and the topic's leave is written once no listener is
+left on it; if that leave throws as well, the next frame written on the same
+socket writes it again first. On a socket nothing else is written on,
+`retryDueSubscriptions()` writes it at a deadline `nextSubscriptionRetryAt`
+reports.
 
 Reconnect with exponential backoff capped at 30 s, jittered, reset on an `ack`
 (the handler returns the frame's type). Each socket open sends the `connect` frame
@@ -238,7 +265,7 @@ timeout) raises the same exception, with the transport error as its `cause`.
 How a replay reads the reply is one rule for a lone write and a batch alike: a
 coded envelope is the server's verdict whatever its HTTP status (so a coded 5xx
 is terminal), and only the transient codes (`SHARD_UNAVAILABLE`, `SHARD_ERROR`, `DELIVERY_FENCED`,
-`RATE_LIMITED`, `TOO_MANY_REQUESTS`) re-queue; a reply with no envelope re-queues,
+`TOO_MANY_REQUESTS`) re-queue; a reply with no envelope re-queues,
 except a `413`, which splits a batch and settles a lone write
 `PAYLOAD_TOO_LARGE`. A refused credential (`UNAUTHORIZED`, `TOKEN_EXPIRED`,
 `UNAUTHENTICATED`) HOLDS the write — queued and persisted, not settled — and
@@ -286,35 +313,23 @@ Each follows from what this transport is rather than from taste, and
   another's down a connection that cannot reach it. Omit `shardKey` for the
   default shard; `''` and `null` are the same shard everywhere.
 
-`authSubject` is an opaque, **non-secret** stamp — a user id, not a bearer token.
-It is persisted with every queued write and re-checked before that write replays,
-so a restart cannot push one user's queued writes as another. Leave it unset to
-fall back to a digest of `authToken`; a null token then means signed out, which
-is a real identity rather than "unstamped". Without a subject, a new token is a
-new identity, so a refresh rejects the queued writes `OFFLINE_IDENTITY_CHANGED`,
-as the reference client does; a subject is what keeps them.
+A token needs its identity: set `authSubject` before `authToken`. Both throw `StateError` for a token set with no subject, and for clearing the subject while a token is set. A write is stamped with its subject alone, never with a digest of the token, so no credential sits in the queue store.
 
-A subject names the holder of a TOKEN, so set it again whenever the token
-changes:
+Set the subject first, then its token:
 
 ```dart
 client
-  ..authToken = refreshed
-  ..authSubject = userId; // the same id for a refresh, the new user's for a switch
+  ..authSubject = userId // the same id for a refresh, the new user's for a switch
+  ..authToken = refreshed;
 ```
 
-Until it is, the new token may be the same user's or someone else's, and queued
-writes are HELD — not sent, not dropped. The same subject then replays them
-under the new token; a different one rejects them unsent. A write queued under a
-token before any subject was set replays once a subject names that same token.
-Nobody signed in (no subject, no token) holds a stamped write as well, rather
-than rejecting it. `OfflineQueue(onHeld: ...)` is told the writes each such flush held, so a
-queue waiting on a subject can be found.
-
-**Behaviour change.** A token set with a subject in place used to keep the queue
-replaying under that subject straight away. Setting `authToken` alone now holds
-it until `authSubject` is set again, since a token alone cannot say whether it
-is a refresh or another user's sign-in.
+A new token under the same subject is a refresh, and replays the queued writes.
+Another subject rejects the previous user's writes unsent. While the new subject
+is set and its token is not, the new user's queued writes are HELD (not sent, not
+dropped), since the token is still the previous user's. Nobody signed in (no
+subject, no token) holds a stamped write as well, rather than rejecting it.
+`OfflineQueue(onHeld: ...)` is told the writes each such flush held, so a stalled
+queue can be found.
 
 ## Wire types
 

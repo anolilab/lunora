@@ -77,14 +77,22 @@ only entry whose declarations load drizzle-orm's typings.
 
 - `createSqlCtxDb(options: SqlCtxDbOptions): DatabaseWriterLike` — builds the
   store writer. `options` requires `dialect` and `exec` (the async SQL surface)
-  and `schema`; the rest (`auth`, `cdc`, `clock`, `idGenerator`,
-  `crossShardReader`/`crossShardCounter`, `maxRelationKeys`, `scheduler`) are
-  optional.
+  and `schema`; the rest (`auth`, `cdc`, `cdcRetentionMs`, `clock`,
+  `idGenerator`, `crossShardReader`/`crossShardCounter`, `maxRelationKeys`,
+  `onWrite`, `provisionScope`, `queryTimeoutMs`/`queryTimer`, `scheduler`) are
+  optional. A statement that outlives `queryTimeoutMs` (default
+  `DEFAULT_QUERY_TIMEOUT_MS`, 30 s) releases the dispatch waiting on it with a
+  `SqlQueryTimeoutError`.
 - `decodeGlobalRow(definition, row)` — decode a raw stored row back to its JS
   shape via the table definition's validators.
 - Migration runners (each takes `(exec, schema, dialect)`, or `(exec, dialect)`
   for CDC): `runSqlGlobalTableMigrations`, `runSqlAggregateMigrations`,
   `runSqlRankMigrations`, `runSqlSearchMigrations`, `runSqlCdcMigration`.
+  `runSqlGlobalTableMigrationsOnce(scope, exec, schema, dialect)` runs the
+  global-table pass once per `scope` object, and `backfillSqlSearchIndexes`
+  rebuilds search indexes for rows that predate them.
+- Admin and Studio helpers: `exportSqlGlobalRows`, `importSqlGlobalRows`,
+  `listSqlGlobalTables`, `readSqlGlobalTablePage`, `facetSqlGlobalColumn`.
 - CDC log helpers: `readSqlCdcChanges`, `readSqlCdcChangedTables`,
   `readSqlCdcFloor`, `sweepSqlCdcRetention`.
 - Value codec building blocks (the core runs these on every engine):

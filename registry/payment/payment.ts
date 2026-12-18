@@ -14,7 +14,9 @@
  * subpath for `createStripeAdapter({ client, webhookSecret })`, which takes a
  * single options object whose `client` is a loader (`stripe` is imported on the
  * first provider call, keeping it out of the Worker's startup graph); Polar and
- * other providers are supported via the `PaymentAdapter` contract.
+ * other providers are supported via the `PaymentAdapter` contract. For local
+ * development and tests without a provider account, `@lunora/payment/dev` serves a
+ * hosted checkout and portal and signs its own webhooks (see its docs page).
  *
  * **Post-add wiring** (see `docs` in registry.json):
  *   0. **Merge the payment tables into your `lunora/schema.ts`**:
@@ -56,6 +58,7 @@ import { env as workerEnv } from "cloudflare:workers";
 
 import { LunoraError } from "@lunora/errors";
 import type { SubscriptionState } from "@lunora/payment";
+import { definePolicies, definePolicy, rls } from "@lunora/server";
 import { action, internalAction, query, v } from "#lunora/_generated/server.js";
 import type { CloudflareBindings } from "#lunora/_generated/server.js";
 
@@ -234,6 +237,15 @@ interface SubscriptionRow {
 }
 
 /**
+ * The read {@link mySubscriptions} needs on a `.rls("required")` schema: the caller's own
+ * subscriptions, the rows billed to their user id, and nothing for an anonymous caller. If you
+ * bill organisations instead, scope `referenceId` to the caller's organisation claim here too.
+ */
+const subscriptionPolicies = definePolicies([
+    definePolicy({ on: "read", table: "payment_subscriptions", when: ({ auth }) => (auth.userId === null ? false : { referenceId: auth.userId }) }),
+]);
+
+/**
  * Reactive read of the webhook-synced subscriptions for the authenticated user.
  *
  * A `query` rather than an action because this is the one payment read that
@@ -246,7 +258,7 @@ interface SubscriptionRow {
  * subscription row in the shard and filters in JS — a full-table read that grows
  * with the customer base, on a path every signed-in page subscribes to.
  */
-export const mySubscriptions = query.query(async ({ ctx }): Promise<SubscriptionRow[]> => {
+export const mySubscriptions = query.use(rls(subscriptionPolicies)).query(async ({ ctx }): Promise<SubscriptionRow[]> => {
     const referenceId = ctx.auth.userId;
 
     if (!referenceId) {
@@ -292,7 +304,7 @@ export const mySubscriptions = query.query(async ({ ctx }): Promise<Subscription
  */
 export const processWebhook = internalAction
     .input({ body: v.string(), headers: v.record(v.string(), v.string()) })
-    .action(async ({ args: { body, headers }, ctx }): Promise<{ applied: boolean; status: number }> => {
+    .action(async ({ args: { body, headers }, ctx }): Promise<{ applied: boolean; reason?: string; status: number }> => {
         // `handleWebhook` reads whichever header the configured adapter verifies with,
         // off the reconstructed request.
         const request = new Request("https://internal/payment/webhook", {
@@ -301,7 +313,8 @@ export const processWebhook = internalAction
             method: "POST",
         });
         const response = await ctx.payments.handleWebhook(request);
-        const result = (await response.json()) as { applied?: boolean };
+        const result = (await response.json()) as { applied?: boolean; reason?: string };
 
-        return { applied: result.applied ?? false, status: response.status };
+        // `reason` is what the dev payment provider's pages show when an event was not applied.
+        return { applied: result.applied ?? false, reason: result.reason, status: response.status };
     });

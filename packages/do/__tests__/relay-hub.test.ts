@@ -34,6 +34,10 @@ class ThrowingShard extends ShardDO {
             throw new LunoraError("CONFLICT", "cross-shard join guard tripped");
         }
 
+        if (name === "linkedThrow") {
+            throw new LunoraError("CONFLICT", "cross-shard join guard tripped", { docsUrl: "https://example.test/joins" });
+        }
+
         return { table: "messages" };
     }
 }
@@ -86,5 +90,14 @@ describe("ownerRelay.buildShapeSeedFrames — resolveShape throw envelope (toErr
 
         expect(body.error?.code).toBe("CONFLICT");
         expect(body.error?.message).toBe("cross-shard join guard tripped");
+    });
+
+    it("carries the resolved docsUrl so a relayed subscriber gets the same link as a local one", async () => {
+        expect.assertions(1);
+
+        const response = await subscribe("linkedThrow");
+        const body = await response.json<{ error?: { docsUrl?: string } }>();
+
+        expect(body.error?.docsUrl).toBe("https://example.test/joins");
     });
 });

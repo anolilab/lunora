@@ -42,9 +42,10 @@
  * have ended; the next attempt resumes the wait.
  */
 // eslint-disable-next-line import/no-extraneous-dependencies -- @lunora/dispatch is a devDependency on purpose: packem inlines it into this bundle, so it is not a published runtime dep
-import { DEFAULT_DISPATCH_TIMEOUT_MS, DISPATCH_CLAIM_CEILING_MS, isDispatchDecline } from "@lunora/dispatch";
+import { assertTimeoutMs, DEFAULT_DISPATCH_TIMEOUT_MS, DISPATCH_CLAIM_CEILING_MS, isDispatchDecline } from "@lunora/dispatch";
 
 import type { ArgsOf, FunctionReference } from "../../../shared/function-reference";
+import { NonRetryableError } from "./errors";
 import type { RunFunctionOptions, WorkflowRunFunction, WorkflowStepConfigLike } from "./types";
 
 /** The first pause after a decline; each later one doubles, up to {@link MAX_RECHECK_MS}. */
@@ -112,15 +113,29 @@ const pause = async (ms: number): Promise<void> => {
 const waitOutDeclines =
     (run: WorkflowRunFunction, deadline?: number): WorkflowRunFunction =>
     async <F extends FunctionReference>(function_: F, arguments_?: ArgsOf<F>, options?: RunFunctionOptions): Promise<unknown> => {
+        const wanted = options?.timeoutMs ?? DEFAULT_DISPATCH_TIMEOUT_MS;
+
+        // Checked before a re-check's cap shortens it: a shortened value would pass the runner's own
+        // check, so an out-of-range request would run instead of failing. Non-retryable, because the
+        // same value fails every attempt of the step.
+        try {
+            assertTimeoutMs("@lunora/workflow", wanted);
+        } catch (error: unknown) {
+            const failure = new NonRetryableError(error instanceof Error ? error.message : String(error));
+
+            failure.cause = error;
+
+            throw failure;
+        }
+
         const attempt = async (declinedSince: number | undefined, recheckMs: number): Promise<unknown> => {
             try {
-                // A re-check can find the claim gone and run the call itself, and a
-                // dispatch may take the runner's whole 30s default; under a deadline it is
-                // given no more than what is left, so it cannot outlive the step.
-                const bounded =
-                    declinedSince === undefined || deadline === undefined
-                        ? options
-                        : { ...options, timeoutMs: Math.min(DEFAULT_DISPATCH_TIMEOUT_MS, deadline - Date.now()) };
+                // Only a re-check is capped to the time the step has left. The first dispatch keeps
+                // what the caller asked for: where the host enforces step timeouts (Cloudflare) the
+                // engine already bounds it, and where it does not (the Node host), a cap would abort
+                // a call the step would still have let finish.
+                const left = deadline === undefined ? Number.POSITIVE_INFINITY : Math.max(0, deadline - Date.now());
+                const bounded = declinedSince !== undefined && left < wanted ? { ...options, timeoutMs: left } : options;
 
                 return await run(function_, arguments_, bounded);
             } catch (error: unknown) {

@@ -407,6 +407,24 @@ describe("argsFromQuery", () => {
     });
 });
 
+describe("createRestRateLimit — a refused request", () => {
+    it("answers 429 with the one catalog rate-limit code and a Retry-After", async () => {
+        expect.assertions(3);
+
+        const limiter = {
+            limit: async () => {
+                return { ok: false, reason: "limit", retryAfter: 2500 };
+            },
+        };
+        const gate = createRestRateLimit(limiter, { key: () => "caller", name: "rest" });
+        const response = await gate(new Request("https://app.test/_lunora/rest/a/b"), "a:b");
+
+        expect(response?.status).toBe(429);
+        expect(response?.headers.get("retry-after")).toBe("3");
+        await expect(response?.json()).resolves.toMatchObject({ error: { code: "TOO_MANY_REQUESTS" } });
+    });
+});
+
 describe("createRestRateLimit — an unresolvable caller key", () => {
     const limiter = {
         limit: async (_name: string, _arguments?: { key?: string }) => {

@@ -61,6 +61,21 @@ describe("errorToaster", () => {
     });
 });
 
+describe("errorToaster localization", () => {
+    it("takes the dismiss label from the provider's resolved localization", () => {
+        expect.assertions(1);
+
+        pushToast("Fehler");
+        render(
+            <AuthUIProvider authClient={stubClient()} discover={false} locale="de" nav={{ navigate: vi.fn(), replace: vi.fn() }}>
+                <ErrorToaster />
+            </AuthUIProvider>,
+        );
+
+        expect(screen.getByRole("button", { name: "Schließen" })).toBeDefined();
+    });
+});
+
 describe("organizationLogoCard", () => {
     it("renders nothing without an upload handler, since there is nowhere to put the bytes", () => {
         expect.assertions(1);

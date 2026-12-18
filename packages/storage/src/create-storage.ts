@@ -656,9 +656,13 @@ export const createStorage = (options: LunoraStorageOptions): Storage => {
     // R2 S3 credentials; the worker-signed path (`getSignedUrl`) needs none.
     const getPresignedUrl = async (key: string, presignedOptions: PresignedUrlOptions = {}): Promise<string> => {
         if (!options.s3) {
+            // A `.storage({ s3 })` declaration names one R2 bucket, so only the default bucket is given it. Said as a
+            // fact rather than assumed: the app may have configured `s3` for the default bucket, or not at all.
             throw new LunoraError(
                 "INTERNAL",
-                "@lunora/storage: `s3` credentials are required for getPresignedUrl() — pass { accountId, accessKeyId, secretAccessKey, bucket }",
+                options.bucketName === "default"
+                    ? "@lunora/storage: `s3` credentials are required for getPresignedUrl() — pass { accountId, accessKeyId, secretAccessKey, bucket }"
+                    : `@lunora/storage: bucket "${options.bucketName}" has no \`s3\` credentials for getPresignedUrl(). Build it with createStorage({ bucket, bucketName: "${options.bucketName}", s3: { accountId, accessKeyId, secretAccessKey, bucket: "<r2-bucket-name>" } }); an app builder's \`.storage({ s3 })\` covers the default bucket only.`,
             );
         }
 

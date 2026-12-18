@@ -26,42 +26,71 @@ dependency for styled mail.
 
 ## What ships
 
-| Export                        | Props                                               | Sent when                                       |
-| ----------------------------- | --------------------------------------------------- | ----------------------------------------------- |
-| `VerifyEmail`                 | `{ url, product? }`                                 | a new sign-up needs its address verified        |
-| `ResetPasswordEmail`          | `{ url, product? }`                                 | someone asked to reset their password           |
-| `MagicLinkEmail`              | `{ url, product? }`                                 | the `auth-magic-link` item sends a sign-in link |
-| `OtpEmail`                    | `{ code, product? }`                                | the `auth-otp` item sends a one-time code       |
-| `OrganizationInvitationEmail` | `{ url, organizationName, inviterEmail, product? }` | a member is invited to an organization          |
-| `SecurityNoticeEmail`         | `{ heading, message, url?, product? }`              | after a password / email / 2FA change           |
+`createStyledAuthEmails({ product?, localizations? })` returns the auth mails as
+localized templates — the same names and variables as `@lunora/mail`'s
+plain-text `createAuthEmails()`, which the base `auth` item uses:
 
-Every template takes an optional `product` prop for the masthead (default
-`"Lunora"`).
+| Template                 | Variables                                  | Sent when                                       |
+| ------------------------ | ------------------------------------------ | ----------------------------------------------- |
+| `verifyEmail`            | `{ url }`                                  | a new sign-up needs its address verified        |
+| `resetPassword`          | `{ url }`                                  | someone asked to reset their password           |
+| `magicLink`              | `{ url }`                                  | the `auth-magic-link` item sends a sign-in link |
+| `otp`                    | `{ code }`                                 | the `auth-otp` item sends a one-time code       |
+| `organizationInvitation` | `{ url, organizationName, inviterEmail? }` | a member is invited to an organization          |
+
+The components behind them (`VerifyEmail`, `ResetPasswordEmail`, `MagicLinkEmail`,
+`OtpEmail`, `OrganizationInvitationEmail`) and `SecurityNoticeEmail` (`{ heading,
+message, url? }`, for after a password / email / 2FA change) are exported too.
+Each takes `product` for the masthead (default `"Lunora"`), plus `locale` and a
+resolved `localization` table (default English).
+
+## Languages
+
+English and German are built in, the same set `@lunora/auth-ui` ships for its
+screens. `render(vars, { locale })` falls back per string `de-AT` → `de` →
+English, and sets `<html lang>` to the language it used. `localizations` layers
+your tables over the built-in ones — add `fr`, or reword one German string — and
+a key a table leaves out falls back the same way.
 
 ## Use one
 
-Import the template in `lunora/auth/index.ts` and render it with `@lunora/mail`'s
-`renderEmail`, replacing the plain-text body the base `auth` item scaffolds:
+In `lunora/auth/index.ts`, swap the base item's `createAuthEmails()` for this:
 
-```tsx
-import { renderEmail } from "@lunora/mail";
+```ts
+import { createStyledAuthEmails } from "./emails";
 
-import { ResetPasswordEmail } from "./emails";
+const authEmails = createStyledAuthEmails({ product: "Acme" });
 
-sendResetPassword: async ({ url, user }) => {
-    const { html, text } = await renderEmail(<ResetPasswordEmail url={url} />);
+sendResetPassword: async ({ url, user }, request) => {
+    const { html, subject, text } = await authEmails.resetPassword.render({ url }, { locale: emailLocale(request?.headers, authEmails.resetPassword) });
 
-    await sendAuthEmail(env, { html, subject: "Reset your password", text, to: user.email });
+    await sendAuthEmail(env, { html, subject, text, to: user.email });
 },
 ```
 
-`renderEmail` returns both halves, and `sendAuthEmail` passes both through to
-`@lunora/mail` — so the message degrades to the plain-text body in a client that
-refuses HTML.
+That styles the verification and reset mail. The `auth-magic-link` and `auth-otp`
+items build their own template, so make the same swap in `lunora/auth/magic-link.ts`
+(`const { magicLink: email } = createStyledAuthEmails({ product: "Acme" })`) and
+`lunora/auth/otp.ts` (`const { otp: email } = …`) to style those too.
 
-Because the file is `.tsx`, the module that imports it has to be `.tsx` too (or
-call `renderEmail(createElement(ResetPasswordEmail, { url }))` from a `.ts`
-file), and your `tsconfig.json` needs `"jsx": "react-jsx"`.
+The swap assumes files scaffolded with localized mail: a `createAuthEmails()`
+call, an `emailLocale` helper, and callbacks that forward the rendered
+`subject`, `html` and `text`. An older `lunora/auth/index.ts`,
+`magic-link.ts` or `otp.ts` sends a fixed subject and a text body instead, and
+swapping a factory changes nothing there. Run `lunora registry add` for the
+`auth` item (and `auth-magic-link` / `auth-otp` if you use them) first: an
+unedited file is upgraded, an edited one gets the new version beside it as `.new`
+to merge by hand. A file with no entry in `lunora/.lunora-registry.json` (one you
+wrote, or one an older lunora wrote before it recorded files) is skipped without
+a `.new`: move it aside, re-add the item, and merge your changes back into the
+newly written file. Leave out `--overwrite`: it applies to every file the item
+and its required items write, so it would also replace an edited
+`lunora/auth/index.ts` without a `.new`.
+
+`render` returns both halves, and `sendAuthEmail` passes both through to
+`@lunora/mail` — so the message degrades to the plain-text body in a client that
+refuses HTML. The template carries the JSX, so the module that calls it can stay
+`.ts`; your `tsconfig.json` still needs `"jsx": "react-jsx"` for `emails.tsx`.
 
 ## Styling
 

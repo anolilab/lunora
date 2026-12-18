@@ -82,11 +82,22 @@ export const list = query.input({ author: v.id("users") }).query(async ({ ctx, a
 
 ```ts
 // src/worker.ts — the worker entry
-import { createWorker } from "lunorash/runtime";
+import { createWorker, type ExecutionContextLike, type LunoraWorker, type ScheduledControllerLike } from "lunorash/runtime";
 
 export { ShardDO } from "lunorash/do";
 
-export default createWorker({ shardDO: (env) => env.SHARD });
+let worker: LunoraWorker | undefined;
+
+// `shardDO` is the namespace binding itself, which only exists once `env` does, so the worker is built on first use.
+const get = (env: Env): LunoraWorker => (worker ??= createWorker({ shardDO: env.SHARD }));
+
+// Forward every entrypoint: one left out is dropped silently, so a cron or queue consumer would never run.
+export default {
+    fetch: (request: Request, env: Env, ctx: ExecutionContextLike): Promise<Response> => get(env).fetch(request, env, ctx),
+    scheduled: (controller: ScheduledControllerLike, env: Env, ctx: ExecutionContextLike): Promise<void> => get(env).scheduled(controller, env, ctx),
+    queue: async (batch: unknown, env: Env, ctx: ExecutionContextLike): Promise<void> => get(env).queue?.(batch, env, ctx),
+    email: async (message: unknown, env: Env, ctx: ExecutionContextLike): Promise<void> => get(env).email?.(message, env, ctx),
+};
 ```
 
 The `lunora` binary delegates to `@lunora/cli`, so the full CLI is available without a separate dependency:
@@ -116,7 +127,7 @@ Granular subpaths are forwarded too:
 
 - `@lunora/do/*` — `lunorash/do/drizzle` (default export `shardDrizzle`, a drizzle handle over a Durable Object's storage)
 - `@lunora/server/*` — `lunorash/server/types`, `lunorash/server/data-model`, `lunorash/server/drizzle`, `lunorash/server/rls/testing`, `lunorash/server/otel`
-- `@lunora/client/*` — `lunorash/client/query`, `lunorash/client/auth`, `lunorash/client/pagination`, `lunorash/client/ssr`, `lunorash/client/upload`, `lunorash/client/service`
+- `@lunora/client/*` — `lunorash/client/query`, `lunorash/client/auth`, `lunorash/client/pagination`, `lunorash/client/ssr`, `lunorash/client/upload`, `lunorash/client/service`, `lunorash/client/admin`
 - `@lunora/flags/*` — `lunorash/flags/env`, `lunorash/flags/flagship`, `lunorash/flags/memory` (the three providers) and `lunorash/flags/web`
 
 That is the complete map — 27 subpaths in all. `packages/lunora/package.json`'s `exports` is the source of truth, and `__tests__/exports-map.test.ts` holds it, the built `dist/`, and the sources together.

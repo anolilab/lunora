@@ -6,6 +6,19 @@ import { createSqliteHarness, makeSqliteDialect } from "./_helpers/sqlite";
 
 let seen: Record<string, unknown> | undefined;
 
+/** A schema whose default is one object, handed out by every parse that receives `undefined`. */
+const sharedSettings = { tags: [] as string[] };
+
+const capture = {
+    capture: {
+        handler: (_context: unknown, event: { doc?: Record<string, unknown> }) => {
+            seen = event.doc;
+        },
+        op: "insert",
+        timing: "after",
+    },
+};
+
 /**
  * A `.default(value)` literal that is an object or array is declared once, in the
  * schema, and applied to every insert that omits the column. If each insert
@@ -21,15 +34,16 @@ const schema = {
                 title: { _meta: { column: { notNull: true } }, kind: "string" } as ValidatorLike,
             },
             shardMode: { kind: "global" },
-            triggerMap: {
-                capture: {
-                    handler: (_context: unknown, event: { doc?: Record<string, unknown> }) => {
-                        seen = event.doc;
-                    },
-                    op: "insert",
-                    timing: "after",
-                },
+            triggerMap: capture,
+        },
+        profiles: {
+            indexes: [],
+            shape: {
+                settings: { _meta: { column: { notNull: true } }, kind: "from", parse: (value: unknown) => value ?? sharedSettings } as ValidatorLike,
+                title: { _meta: { column: { notNull: true } }, kind: "string" } as ValidatorLike,
             },
+            shardMode: { kind: "global" },
+            triggerMap: capture,
         },
     },
 } as never as SchemaLike;
@@ -64,5 +78,18 @@ describe("createSqlCtxDb insert applies an object default without sharing it", (
 
         expect(row?.["tags"]).toStrictEqual([]);
         expect(seen?.["tags"]).toStrictEqual([]);
+    });
+
+    it("a hook that mutates one row does not change a schema's shared default for the next", async () => {
+        expect.assertions(2);
+
+        await writer.insert("profiles", { title: "first" });
+        (seen?.["settings"] as { tags: string[] }).tags.push("leaked");
+
+        const id = await writer.insert("profiles", { title: "second" });
+        const row = await writer.get("profiles", id);
+
+        expect(row?.["settings"]).toStrictEqual({ tags: [] });
+        expect(sharedSettings.tags).toStrictEqual([]);
     });
 });

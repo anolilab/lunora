@@ -7,7 +7,7 @@
  *
  * The worker instance is the project's composed app, imported through the
  * `#lunora/app` virtual the module registers (it points at the app entry — by
- * default `~/lunora/server`, where `defineApp().build()` lives and re-exports
+ * default `~~/lunora/server`, where `defineApp().build()` lives and re-exports
  * `ShardDO`). The same `ShardDO` is re-exported to the Cloudflare worker
  * entrypoint via the project's root `worker.ts` wrapper (`wrangler.jsonc`'s
  * `main`), so one deploy carries both the SSR handler and the Durable Object class.

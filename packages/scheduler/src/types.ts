@@ -48,10 +48,10 @@ export interface WorkflowReference<Params = Record<string, unknown>> {
 export type SchedulableReference<Args = unknown, Return = unknown> = FunctionReference<Exclude<FunctionKind, "stream">, Args, Return>;
 
 /** A cron job's target: either a one-shot function dispatch or a durable workflow start. */
-export type CronTarget = SchedulableReference | WorkflowReference;
+export type CronTarget = SchedulableReference | WorkflowReference<unknown>;
 
-/** The arguments a cron's target accepts: a workflow's inferred `params`, else an open record (function args aren't inferred). */
-export type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference<infer Params> ? Params : Record<string, unknown>;
+/** The arguments a cron's target accepts: the same as {@link ScheduleTargetArgs} for a workflow, else an open record (function args aren't inferred). */
+export type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference<unknown> ? ScheduleTargetArgs<T> : Record<string, unknown>;
 
 /**
  * The arguments a one-shot schedule target ({@link Scheduler.runAfter} /
@@ -60,12 +60,33 @@ export type CronTargetArgs<T extends CronTarget> = T extends WorkflowReference<i
  * {@link WorkflowReference}'s `params`, so scheduling a generated function
  * reference is arg-checked against that function's validator while scheduling a
  * workflow/agent is checked against its `params`.
+ *
+ * A workflow's params are the ones a caller passes to start it. A `defineWorkflow`
+ * definition passed directly carries those as `__paramsInput` — its `__params` is
+ * the handler side, which differs when its `params` schema transforms its input —
+ * while a generated reference carries them as `__params`. Keyed on the property's
+ * presence, because every object type satisfies an optional `__paramsInput` match.
+ *
+ * Narrowed to non-array objects, because that is all a scheduled start carries:
+ * codegen reads a cron's args only from an object literal, the scheduler stores
+ * absent or `null` args as `{}`, and the run's shard stamp spreads them. An
+ * untyped reference takes an open record.
  */
 export type ScheduleTargetArgs<T extends CronTarget> =
-    T extends WorkflowReference<infer Params> ? Params : T extends SchedulableReference ? ArgsOf<T> : Record<string, unknown>;
+    T extends WorkflowReference<unknown>
+        ? (
+              "__paramsInput" extends keyof T ? Exclude<T["__paramsInput" & keyof T], undefined> : T extends WorkflowReference<infer Params> ? Params : never
+          ) extends infer Args
+            ? unknown extends Args
+                ? Record<string, unknown>
+                : Exclude<Extract<Args, object>, ReadonlyArray<unknown>>
+            : never
+        : T extends SchedulableReference
+          ? ArgsOf<T>
+          : Record<string, unknown>;
 
 /** Narrow a {@link CronTarget} to a {@link WorkflowReference} by its runtime brand. */
-export const isWorkflowReference = (target: unknown): target is WorkflowReference =>
+export const isWorkflowReference = (target: unknown): target is WorkflowReference<unknown> =>
     typeof target === "object" && target !== null && (target as { isLunoraWorkflow?: unknown }).isLunoraWorkflow === true;
 
 /**
@@ -172,6 +193,14 @@ export interface RunOptions {
     pool?: string;
     /** Per-job retry policy. Falls back to the DO's built-in defaults when omitted. */
     retry?: RetryPolicy;
+
+    /**
+     * The args hold values marked `v.sensitive`. The job still runs with them as given, but every
+     * view of it outside the dispatch (`list`, `get`, `dead`, the job history and Studio's live
+     * list) shows each top-level argument as `"[redacted]"`. `ctx.events.emit` sets it for an
+     * event whose payload validator holds a marked field.
+     */
+    sensitive?: boolean;
     /** Routing hint — forwarded to the Worker so the call lands on the right shard. */
     shardKey?: string;
 }
@@ -236,6 +265,12 @@ export interface ScheduleRecord {
     /** Per-job retry policy (see {@link RetryPolicy}); absent means DO defaults. */
     retry?: RetryPolicy;
     scheduledFor: number;
+
+    /**
+     * Set when the job was scheduled with {@link RunOptions.sensitive}: the stored args stay
+     * intact for the dispatch, and the SchedulerDO masks them in every record it answers.
+     */
+    sensitive?: true;
     shardKey?: string;
 
     /**
@@ -394,16 +429,24 @@ export interface DurableObjectStubLike {
 }
 
 export interface LunoraSchedulerOptions {
+    /**
+     * The Worker's `env`, read only to tell a development runtime (which cannot pin a jurisdiction, so runs
+     * un-pinned with one logged line) from a deployed one. Optional: inside the generated worker's isolate the
+     * environment it already recorded is used. Pass it from a worker that builds a scheduler on its own.
+     */
+    env?: unknown;
+
     /** Optional named instance — useful for tenant isolation. Default `default`. */
     instanceName?: string;
 
     /**
      * Pin the SchedulerDO (durable timers + cron state) to a Cloudflare
      * data-residency jurisdiction. Pass the same value as the worker's
-     * `jurisdiction` so scheduled state co-resides with app data. Omit for the
-     * un-pinned global namespace.
+     * `jurisdiction` so scheduled state co-resides with app data. Omit it to follow the
+     * jurisdiction the app declared on its schema (none declared: the un-pinned global
+     * namespace); `false` keeps the un-pinned namespace even then.
      */
-    jurisdiction?: DurableObjectJurisdiction;
+    jurisdiction?: DurableObjectJurisdiction | false;
 
     /**
      * Binding to the `SchedulerDO` durable object namespace.

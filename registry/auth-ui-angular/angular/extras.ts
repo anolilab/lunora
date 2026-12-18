@@ -17,7 +17,7 @@ import type { Toast } from "../core/toast";
 import { dismissToast, getToasts, subscribeToasts } from "../core/toast";
 import { controllerSignal } from "./controller-signal";
 import { AuthCardComponent, FormBannerComponent } from "./primitives";
-import { injectAuthUI, injectAuthUIContext } from "./provider";
+import { AUTH_UI_CONTEXT, injectAuthUI, injectAuthUIContext } from "./provider";
 
 let pickerIdCounter = 0;
 
@@ -54,7 +54,7 @@ const nextId = (prefix: string): string => {
             @for (toast of toasts(); track toast.id) {
                 <div class="lunora-auth-toast" role="status">
                     <span class="lunora-auth-toast__message">{{ toast.message }}</span>
-                    <button class="lunora-auth-toast__dismiss" type="button" [attr.aria-label]="dismissLabel()" (click)="dismiss(toast.id)">×</button>
+                    <button class="lunora-auth-toast__dismiss" type="button" [attr.aria-label]="label()" (click)="dismiss(toast.id)">×</button>
                 </div>
             }
         </div>
@@ -69,11 +69,16 @@ class ErrorToasterComponent {
     protected readonly toasts = signal<ReadonlyArray<Toast>>(getToasts());
 
     /**
-     * The dismiss button's accessible name. An input rather than a read of the
-     * provider's `localization`, because the toaster is mounted in the app shell
-     * and must keep working outside `provideAuthUI(...)`.
+     * The dismiss button's accessible name. Defaults to the provider's
+     * `localization.dismiss`; the provider is injected optionally, because the
+     * toaster is mounted in the app shell and must keep working outside
+     * `provideAuthUI(...)`.
      */
-    readonly dismissLabel = input(DEFAULT_LOCALIZATION.dismiss);
+    readonly dismissLabel = input<string>();
+
+    private readonly optionalContext = inject(AUTH_UI_CONTEXT, { optional: true });
+
+    protected readonly label = computed(() => this.dismissLabel() ?? this.optionalContext?.core().localization.dismiss ?? DEFAULT_LOCALIZATION.dismiss);
 
     /** Delegates to the shared helper — Angular templates can only call members. */
     protected readonly dismiss = dismissToast;

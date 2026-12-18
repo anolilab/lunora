@@ -6,7 +6,7 @@ import type { AgentIR, ContainerIR, JurisdictionIR, QueueIR, ServiceBindingIR, T
 import { subscriptionsOf } from "../ir";
 import renderJsonData from "../json-data";
 import { renderThrowingStub } from "./shard-bindings";
-import { assertIdentifier, GENERATED_HEADER, IMPORT_PATH_RE } from "./shared";
+import { assertIdentifier, GENERATED_HEADER, IMPORT_PATH_RE, jurisdictionLiteral } from "./shared";
 
 /**
  * Emit `_generated/containers.ts` — one container-enabled Durable Object class
@@ -22,9 +22,8 @@ const emitContainers = (containers: ReadonlyArray<ContainerIR>, jurisdiction?: J
     }
 
     // Schema `.jurisdiction("…")` pins the container's best-effort lifecycle
-    // report to the same region as the root shard; emitted only when declared so
-    // existing generated output is unchanged.
-    const jurisdictionArgument = jurisdiction ? `, ${JSON.stringify(jurisdiction)}` : "";
+    // report to the same region as the root shard (`false` when undeclared).
+    const jurisdictionArgument = `, ${jurisdictionLiteral(jurisdiction)}`;
 
     const classes = containers
         .map((container) => {
@@ -114,7 +113,7 @@ const emitContainerFragments = (
 
     return {
         // Schema `.jurisdiction("…")` pins every container DO this shard reaches
-        // to the data-residency region (`undefined` when undeclared). The two
+        // to the data-residency region (`false` when undeclared). The two
         // trailing arguments forward this dispatch's telemetry verdict onto
         // outbound container fetches: `getCurrentTraceparent()` so the
         // container's spans join the trace, and `getCurrentSampleErrors()` so it
@@ -124,7 +123,7 @@ const emitContainerFragments = (
         // anchor, so it is `undefined` only outside a dispatch. The sample-errors
         // verdict is `undefined` whenever none was propagated (read as keep).
         build: `
-            const containers = createContainerContext(env, LUNORA_CONTAINERS, ${jurisdiction ? JSON.stringify(jurisdiction) : "undefined"}, this.getCurrentTraceparent(), this.getCurrentSampleErrors());
+            const containers = createContainerContext(env, LUNORA_CONTAINERS, ${jurisdictionLiteral(jurisdiction)}, this.getCurrentTraceparent(), this.getCurrentSampleErrors());
 `,
         contextField: `\n                containers,`,
         importLines: [`import type { ContainerBindingSpec } from "@lunora/container";`, `import { createContainerContext } from "@lunora/container";`],
@@ -459,6 +458,24 @@ ${specEntries}
 };
 
 /**
+ * The `loadSchema` spec field for a queue or topic that declares a `schema`: a
+ * dynamic import, so the shard's static graph does not pull in `lunora/queues.ts`
+ * (which imports `_generated/api`). Empty
+ * when no schema is declared, which keeps a schema-free app's shard unchanged.
+ */
+const schemaLoaderField = (entry: { exportName: string; filePath: string; hasSchema?: true }): string => {
+    if (entry.hasSchema !== true) {
+        return "";
+    }
+
+    if (!IMPORT_PATH_RE.test(entry.filePath)) {
+        throw new LunoraError("INTERNAL", `@lunora/codegen: refusing to emit import for unsafe queue file path: ${JSON.stringify(entry.filePath)}`);
+    }
+
+    return `, loadSchema: () => import("../${entry.filePath}.js").then((module) => module.${entry.exportName}.schema)`;
+};
+
+/**
  * The `ctx.queues` producer fragments, mirroring {@link emitWorkflowFragments}.
  * Every queue passed here (push or pull) gets a producer binding, so all of them
  * land in `LUNORA_QUEUES` and are resolved off `env` by `createQueueContext`. The
@@ -478,7 +495,10 @@ const emitQueueFragments = (queues: ReadonlyArray<QueueIR>): { build: string; co
     }
 
     const specEntries = queues
-        .map((queue) => `    { binding: "${queue.bindingName}", exportName: "${queue.exportName}", name: ${JSON.stringify(queue.name)} },`)
+        .map(
+            (queue) =>
+                `    { binding: "${queue.bindingName}", exportName: "${queue.exportName}"${schemaLoaderField(queue)}, name: ${JSON.stringify(queue.name)} },`,
+        )
         .join("\n");
 
     return {
@@ -517,7 +537,7 @@ const emitTopicFragments = (
                 .map((queue) => `{ binding: "${queue.bindingName}", exportName: "${queue.exportName}" }`)
                 .join(", ");
 
-            return `    { exportName: "${topic.exportName}", subscriptions: [${subscriptions}] },`;
+            return `    { exportName: "${topic.exportName}"${schemaLoaderField(topic)}, subscriptions: [${subscriptions}] },`;
         })
         .join("\n");
 
@@ -871,6 +891,7 @@ const buildDoTypeImports = (hasVectors: boolean, hasWorkflows: boolean, hasQueue
     "SubscriptionIdentity",
     "SystemReaderStorageLike",
     "TelemetrySink",
+    "TransactionCaller",
     ...(hasVectors ? ["VectorBackfillProgress"] : []),
     ...(hasWorkflows ? ["WorkflowsResult"] : []),
     ...(hasVectors ? ["WriteHook"] : []),

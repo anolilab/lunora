@@ -10,6 +10,8 @@
  *
  * `packages/cli/vitest.config.ts` aliases the specifiers the items import.
  */
+import type { Policy } from "@lunora/server";
+import { explainAccess } from "@lunora/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Handler, Row } from "../helpers/registry-runtime";
@@ -537,5 +539,135 @@ describe("presence heartbeat", () => {
         await call("open-tab");
 
         expect(database.rows("presence_present")).toHaveLength(3);
+    });
+});
+
+/**
+ * The policies the items attach with `.use(rls(...))`, so a `.rls("required")` schema serves their
+ * tables. The handlers above run with the builder stub's `.use` dropped, so these are judged
+ * through `explainAccess`, the decision code the `rls()` middleware itself runs.
+ */
+describe("item rls policies", () => {
+    type Operation = "delete" | "insert" | "read" | "update";
+
+    const can = (
+        policies: ReadonlyArray<Policy>,
+        caller: { identity?: Row; userId?: string } | null,
+        table: string,
+        operation: Operation,
+        row?: Row,
+        extra: { ctx?: Row; nextRow?: Row } = {},
+    ): boolean => explainAccess({ ...extra, identity: caller, operation, policies, row, table }).allowed;
+
+    describe("presence", () => {
+        const NOW = 1_000_000;
+        const TTL = 30_000;
+        const clock = { ctx: { now: NOW } };
+
+        const setup = async () => load<{ presencePolicies: Policy[]; presenceSweepPolicies: Policy[] }>("registry", "presence", "presence.ts");
+
+        it("shows a caller their own tenant's rooms only", async () => {
+            expect.assertions(3);
+
+            const { presencePolicies } = await setup();
+            const ada = { identity: { orgId: "org-a" }, userId: "ada" };
+
+            expect(can(presencePolicies, ada, "presence_present", "read", { lastSeen: NOW, tenantId: "org-a" })).toBe(true);
+            expect(can(presencePolicies, ada, "presence_present", "read", { lastSeen: NOW, tenantId: "org-b" })).toBe(false);
+            // No orgId claim: the app-wide tenant, which holds no organisation's rooms.
+            expect(can(presencePolicies, null, "presence_present", "read", { lastSeen: NOW, tenantId: "org-a" })).toBe(false);
+        });
+
+        it("lets a session write only rows it may own", async () => {
+            expect.assertions(5);
+
+            const { presencePolicies } = await setup();
+            const ada = { identity: { orgId: "org-a" }, userId: "ada" };
+
+            expect(can(presencePolicies, ada, "presence_present", "insert", { sessionId: "s", tenantId: "org-a", userId: "ada" })).toBe(true);
+            expect(can(presencePolicies, ada, "presence_present", "insert", { sessionId: "s", tenantId: "org-a", userId: "bob" })).toBe(false);
+            expect(can(presencePolicies, ada, "presence_present", "insert", { sessionId: "s", tenantId: "org-b", userId: "ada" })).toBe(false);
+            // A signed-in user may claim their session's anonymous row, never someone else's.
+            expect(can(presencePolicies, ada, "presence_present", "update", { tenantId: "org-a" }, { nextRow: { tenantId: "org-a", userId: "ada" } })).toBe(
+                true,
+            );
+            expect(can(presencePolicies, null, "presence_present", "update", { tenantId: "", userId: "ada" }, { nextRow: { tenantId: "" } })).toBe(false);
+        });
+
+        it("deletes the caller's own row or an expired one, and no other member's live row", async () => {
+            expect.assertions(4);
+
+            const { presencePolicies } = await setup();
+            const ada = { identity: { orgId: "org-a" }, userId: "ada" };
+
+            expect(can(presencePolicies, ada, "presence_present", "delete", { lastSeen: NOW, tenantId: "org-a", userId: "ada" }, clock)).toBe(true);
+            expect(can(presencePolicies, ada, "presence_present", "delete", { lastSeen: NOW, tenantId: "org-a", userId: "bob" }, clock)).toBe(false);
+            expect(can(presencePolicies, ada, "presence_present", "delete", { lastSeen: NOW - TTL, tenantId: "org-a", userId: "bob" }, clock)).toBe(true);
+            expect(can(presencePolicies, ada, "presence_present", "delete", { lastSeen: NOW - TTL, tenantId: "org-b" }, clock)).toBe(false);
+        });
+
+        it("lets the internal sweep reach expired rows of any tenant and nothing live", async () => {
+            expect.assertions(3);
+
+            const { presenceSweepPolicies } = await setup();
+
+            expect(can(presenceSweepPolicies, null, "presence_present", "delete", { lastSeen: NOW - TTL, tenantId: "org-b" }, clock)).toBe(true);
+            expect(can(presenceSweepPolicies, null, "presence_present", "delete", { lastSeen: NOW, tenantId: "org-b" }, clock)).toBe(false);
+            expect(can(presenceSweepPolicies, null, "presence_present", "read", { lastSeen: NOW, tenantId: "org-b" }, clock)).toBe(false);
+        });
+    });
+
+    describe("saas", () => {
+        const setup = async () => load<{ saasPolicies: Policy[] }>("registry", "saas", "saas.ts");
+
+        const member = (orgRole: string) => {
+            return { identity: { activeOrganizationId: "org-1", orgRole }, userId: "user-1" };
+        };
+
+        it("reads the caller's active organisation's projects and feed only", async () => {
+            expect.assertions(4);
+
+            const { saasPolicies } = await setup();
+
+            expect(can(saasPolicies, member("member"), "saas_projects", "read", { organizationId: "org-1" })).toBe(true);
+            expect(can(saasPolicies, member("member"), "saas_projects", "read", { organizationId: "org-2" })).toBe(false);
+            expect(can(saasPolicies, member("member"), "saas_activity", "read", { organizationId: "org-2" })).toBe(false);
+            expect(can(saasPolicies, { userId: "user-1" }, "saas_projects", "read", { organizationId: "org-1" })).toBe(false);
+        });
+
+        it("lets an owner or admin write the tenant's projects, as themselves, and keeps them in it", async () => {
+            expect.assertions(5);
+
+            const { saasPolicies } = await setup();
+            const project = { createdBy: "user-1", name: "Website", organizationId: "org-1", slug: "website" };
+
+            expect(can(saasPolicies, member("admin,member"), "saas_projects", "insert", project)).toBe(true);
+            expect(can(saasPolicies, member("member"), "saas_projects", "insert", project)).toBe(false);
+            expect(can(saasPolicies, member("owner"), "saas_projects", "insert", { ...project, createdBy: "user-2" })).toBe(false);
+            expect(can(saasPolicies, member("owner"), "saas_projects", "update", project, { nextRow: { ...project, archivedAt: 1 } })).toBe(true);
+            expect(can(saasPolicies, member("owner"), "saas_projects", "update", project, { nextRow: { ...project, organizationId: "org-2" } })).toBe(false);
+        });
+
+        it("records activity only under the caller's own name and tenant", async () => {
+            expect.assertions(2);
+
+            const { saasPolicies } = await setup();
+            const entry = { action: "project.created", actorId: "user-1", createdAt: 1, organizationId: "org-1", subjectType: "project" };
+
+            expect(can(saasPolicies, member("member"), "saas_activity", "insert", entry)).toBe(true);
+            expect(can(saasPolicies, member("member"), "saas_activity", "insert", { ...entry, actorId: "user-2" })).toBe(false);
+        });
+
+        it("shows the organisation projection whole to a platform admin and as one row to a member", async () => {
+            expect.assertions(4);
+
+            const { saasPolicies } = await setup();
+            const admin = { identity: { appRole: "user,admin" }, userId: "admin-1" };
+
+            expect(can(saasPolicies, admin, "saas_organizations", "read", { organizationId: "org-9" })).toBe(true);
+            expect(can(saasPolicies, member("member"), "saas_organizations", "read", { organizationId: "org-1" })).toBe(true);
+            expect(can(saasPolicies, member("member"), "saas_organizations", "read", { organizationId: "org-9" })).toBe(false);
+            expect(can(saasPolicies, null, "saas_organizations", "read", { organizationId: "org-1" })).toBe(false);
+        });
     });
 });

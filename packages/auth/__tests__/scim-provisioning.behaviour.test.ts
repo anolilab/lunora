@@ -6,7 +6,8 @@ import { lunoraD1Adapter, lunoraDoAdapter } from "../src/adapter";
 import { createAuth, resolveAuthOptions } from "../src/create-auth";
 import { authDoSchemaStatements } from "../src/do-schema";
 import { handleAuthRequest } from "../src/handler";
-import { admin, scim } from "../src/plugins";
+import { admin } from "../src/plugins";
+import { scim } from "../src/plugins-scim";
 import createDoStorage from "./helpers/do-storage";
 
 /**

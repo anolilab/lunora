@@ -1,3 +1,21 @@
+## @lunora/rspack [1.0.0-alpha.158](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.157...@lunora/rspack@1.0.0-alpha.158) (2026-12-17)
+
+- fix(config): check the config a configPath names (#1931)
+
+## @lunora/rspack [1.0.0-alpha.157](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.156...@lunora/rspack@1.0.0-alpha.157) (2026-12-16)
+
+- fix(config): harden dev-vars scaffolding against pipes, links and stale state (#1914)
+- fix(vite): prepare .dev.vars beside the worker's wrangler config (#1902)
+- feat(vite): name the BYO Cloudflare plugin's config (#1897)
+
+## @lunora/rspack [1.0.0-alpha.156](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.155...@lunora/rspack@1.0.0-alpha.156) (2026-12-04)
+
+- fix: follow up review findings on localization, origin check and rspack watch (#1835)
+
+## @lunora/rspack [1.0.0-alpha.155](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.154...@lunora/rspack@1.0.0-alpha.155) (2026-12-04)
+
+- fix(config): read .dev.vars when checking the scheduler origin in dev (#1824)
+
 ## @lunora/rspack [1.0.0-alpha.154](https://github.com/anolilab/lunora/compare/@lunora/rspack@1.0.0-alpha.153...@lunora/rspack@1.0.0-alpha.154) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

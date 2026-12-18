@@ -38,6 +38,21 @@ interface AccessIdentityLike {
 type AdminTableResolver = (table: string) => ShardingInfo | undefined;
 ```
 
+### `AdminTokenIdentity` (type)
+
+```ts
+type AdminTokenIdentity = {
+    kind: "gate";
+} | {
+    expiresAt?: number;
+    kind: "named";
+    name: string;
+    scopes: AdminTokenScope[];
+} | {
+    kind: "root";
+};
+```
+
 ### `AdminTokenSummary` (interface)
 
 ```ts
@@ -693,7 +708,7 @@ interface DynamicShardRegistryOptions {
     cacheTtlMs?: number;
     env?: unknown;
     instanceName?: string;
-    jurisdiction?: DurableObjectJurisdiction;
+    jurisdiction?: DurableObjectJurisdiction | false;
     namespace: ShardNamespaceLike | ShardRegistryRpc;
 }
 ```
@@ -889,6 +904,7 @@ interface FunctionRegistryEntry {
     kind: "action" | "mutation" | "query" | "stream";
     lifecycle?: "connect" | "disconnect" | "init" | "reactor" | "room" | "socket" | "whisper";
     readonly [PROCEDURE_META]?: unknown;
+    rls?: ExplainableFunction["rls"];
     socketPath?: string;
     visibility?: "internal" | "public";
     x402?: {
@@ -1395,6 +1411,7 @@ class LunoraError extends LunoraError$1 {
     constructor(message: string, options?: {
         cause?: unknown;
         code?: string;
+        docsUrl?: string;
         internal?: Record<string, unknown>;
         status?: number;
         why?: string;
@@ -2127,7 +2144,8 @@ interface ShardClient {
 ```ts
 interface ShardClientOptions {
     as?: ShardCallerIdentity;
-    jurisdiction?: DurableObjectJurisdiction;
+    env?: unknown;
+    jurisdiction?: DurableObjectJurisdiction | false;
     shardKey?: string;
     system?: boolean;
 }
@@ -2533,7 +2551,7 @@ interface WorkerOptions {
     authBasePath?: string;
     authData?: AuthDataPort;
     authDiscoveryHandler?: (request: Request) => Promise<Response | undefined>;
-    authHandler?: (request: Request) => Promise<Response | undefined>;
+    authHandler?: (request: Request, context: ExecutionContextLike) => Promise<Response | undefined>;
     authJurisdictionMove?: AuthJurisdictionMove;
     authorizeFanOut?: (identity: ResolvedIdentity | null, table: string, functionPath: string) => boolean | Promise<boolean>;
     authorizeShard?: (caller: ShardCaller) => boolean | Promise<boolean>;
@@ -2545,6 +2563,7 @@ interface WorkerOptions {
     cronJobs?: Record<string, ReadonlyArray<CronJobDispatch>>;
     crons?: Record<string, CronHandler>;
     defaultShardKey?: string;
+    env?: unknown;
     exportCursorStore?: ExportCursorStore;
     exportGlobals?: GlobalExportFunction;
     exportSinks?: Record<string, ExportSink>;
@@ -2558,11 +2577,12 @@ interface WorkerOptions {
     importGlobalsSupportsDelete?: boolean;
     importGlobalsSupportsDryRun?: boolean;
     importGlobalsSupportsReplace?: boolean;
-    jurisdiction?: DurableObjectJurisdiction;
+    jurisdiction?: DurableObjectJurisdiction | false;
     kvIntrospector?: KvIntrospector;
     listSchemaTables?: () => ReadonlyArray<string>;
     liveStreamRoutes?: ReadonlyArray<string>;
     liveStreams?: boolean;
+    loadFunction?: (functionPath: string) => Promise<FunctionRegistryEntry | undefined>;
     logArchive?: LogArchiveConfig;
     notifySubscriptionStore?: NotifySubscriptionStoreLike;
     observability?: ObservabilitySink;
@@ -2579,6 +2599,7 @@ interface WorkerOptions {
     resolveTableSharding?: AdminTableResolver;
     restEdgeCache?: HttpCacheLike | null;
     restRateLimit?: RestRateLimit;
+    rlsProtectedTables?: ReadonlyArray<string>;
     routes?: Record<string, Route>;
     sampling?: TraceSamplingConfig;
     schedulerDO?: ShardNamespaceLike;
@@ -2614,7 +2635,7 @@ const analyticsEngineSink: (options: AnalyticsEngineSinkOptions) => Observabilit
 ### `applyJurisdiction` (const)
 
 ```ts
-const applyJurisdiction: (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction) => ShardNamespaceLike;
+const applyJurisdiction: (namespace: ShardNamespaceLike, jurisdiction?: DurableObjectJurisdiction | false) => ShardNamespaceLike;
 ```
 
 ### `applyRestCache` (const)
@@ -2827,6 +2848,12 @@ const enrichSink: (sink: ObservabilitySink, enrich: SinkEnricher) => Observabili
 const filterSink: (sink: ObservabilitySink, options: SinkRouteOptions) => ObservabilitySink;
 ```
 
+### `getAppJurisdiction` (const)
+
+```ts
+const getAppJurisdiction: () => AppJurisdiction | undefined;
+```
+
 ### `handleCorsPreflight` (const)
 
 ```ts
@@ -3020,7 +3047,9 @@ public API and is gated as one. Listed once per package, sorted by name.
 
 ```ts
 const ADMIN_TOKEN_SCOPES: readonly [
-    "migrations"
+    "migrations",
+    "remote-dev:write",
+    "studio:live"
 ];
 ```
 
@@ -3216,6 +3245,40 @@ interface ErrorDetail {
     message: string;
     name: string;
     stack?: string;
+}
+```
+
+### `ExplainAccessRequest` (interface)
+
+```ts
+interface ExplainAccessRequest {
+    ctx: {
+        auth: {
+            getIdentity: () => Promise<Record<string, unknown> | null>;
+            userId: string | null;
+        };
+    };
+    identity: {
+        identity: Record<string, unknown> | null;
+        userId: string | null;
+    };
+    nextRow?: Record<string, unknown>;
+    operation: "delete" | "insert" | "read" | "update";
+    restore?: boolean;
+    rlsProtectedTables?: ReadonlyArray<string>;
+    rlsRequired?: boolean;
+    row?: Record<string, unknown>;
+    table: string;
+}
+```
+
+### `ExplainableFunction` (interface)
+
+```ts
+interface ExplainableFunction {
+    rls?: {
+        explain?: (input: ExplainAccessRequest) => unknown;
+    };
 }
 ```
 
@@ -3570,6 +3633,7 @@ interface SchedulerRunOptions {
         maxAttempts?: number;
         maxMs?: number;
     };
+    sensitive?: boolean;
     shardKey?: string;
 }
 ```

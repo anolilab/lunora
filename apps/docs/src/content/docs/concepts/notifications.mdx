@@ -61,8 +61,9 @@ the raw JSON works too: `wrangler secret put FCM_SERVICE_ACCOUNT < key.json`.
 `fcmFromEnv` mints FCM access tokens from it on demand (edge-safe, via Web Crypto)
 and caches each token until shortly before it expires, so the same
 `fcmFromEnv(env)` line is correct in production. `FCM_PROJECT_ID` is optional; it
-overrides the `project_id` in the key. A static `FCM_ACCESS_TOKEN` is still accepted
-when no service account is set, for local work only: it expires within the hour.
+overrides the `project_id` in the key. A static `FCM_ACCESS_TOKEN` is accepted in
+development when no service account is set: it expires within the hour, so outside
+development it is ignored, with a one-time warning naming `FCM_SERVICE_ACCOUNT`.
 
 To mint tokens yourself, for example with `google-auth-library`, pass your own
 `getAccessToken`: `fcm: (env) => ({ ...fcmFromEnv(env), getAccessToken })` or
@@ -140,7 +141,7 @@ Notification sends are external I/O, so they belong in **actions**. The
 `notify_send_outside_action` [advisor lint](/docs/concepts/advisors) enforces
 this. `ctx.push.broadcast` fans out to every stored subscription, reusing the
 engine's retry + circuit-breaker middleware and pruning subscriptions the push
-service reports as gone (Web Push 404/410, FCM's `NOT_FOUND` for a dead token):
+service reports as gone (Web Push 404/410; for an FCM device, only FCM's `UNREGISTERED` code):
 
 ```ts
 // lunora/announce.ts
@@ -164,6 +165,46 @@ await ctx.notify.send({
 });
 ```
 
+## Chat and webhook destinations
+
+`chat` and `webhook` in `defineNotify` are config objects (or `(env) => config` functions). A send
+can name its own destination, so each tenant can use its own Slack channel or endpoint:
+
+```ts
+export default defineNotify({
+    webPush: (env) => webPushFromEnv(env),
+    chat: (env) => ({ slack: { token: env.SLACK_BOT_TOKEN as string }, msteams: {} }),
+    webhook: { timeoutMs: 3000 },
+});
+
+await ctx.notify.chat({ provider: "slack", to: tenant.slackWebhookUrl, text: "Build finished" });
+await ctx.notify.webhook({ url: tenant.hookUrl, body: { event: "build.finished" }, secret: tenant.hookSecret });
+```
+
+The services are `slack`, `msteams`, `discord`, `telegram` and `googlechat`. `provider` is needed once more
+than one is wired, and a service's configured `to` is only the default.
+
+- **Destination guard.** The URL must be `https`, carry no credentials and name a host, not an IP. The
+  host is resolved over DNS-over-HTTPS and refused when any address is private, loopback, link-local or a
+  metadata address. Redirects are not followed, a request times out after `timeoutMs` (default 5000) and
+  a response is read up to `maxResponseBytes` (default 64 KiB). `allowedHosts` pins the exact hostnames a
+  destination may use and replaces the address check. An empty list allows no host. The DNS check runs before the request and `fetch` resolves the name
+  again, so it does not stop a name whose DNS rebinds between the two; pin hosts you must trust with
+  `allowedHosts`.
+- **Circuit breaker.** It is keyed per destination (origin plus path, hashed), so one tenant's dead
+  endpoint does not shed another's sends. `breakerKey` overrides the key. A `gone` or `rejected`
+  destination does not count as down.
+- **Why a send failed.** A failed receipt has `reason`: `gone` (HTTP 404 or 410, stop sending),
+  `rejected` (any other 4xx, a redirect or a destination the guard refused, fix the request) or
+  `unavailable` (5xx, 408, 429, a timeout or an open circuit, retry later).
+- **Signing.** A webhook sent with a `secret` carries
+  `x-lunora-signature: t=<unix seconds>,v1=<HMAC-SHA256(secret, "<t>.<body>")>`. Rename the header with
+  `signature: { prefix }` or `signature: { header }`. The receiver calls
+  `verifyWebhookSignature(secret, rawBody, header)`, which also refuses a timestamp more than 300 seconds
+  old and accepts several `v1` values while a secret is rotated.
+
+A destination URL is a credential: it is kept out of errors, logs and circuit keys.
+
 ## Queue-backed fan-out
 
 Move a large broadcast off the request path with
@@ -178,25 +219,35 @@ still acks the message as a success:
 // producer (mutation/action)
 await enqueuePushBroadcast(ctx.queues.push, { payload: { title: "New drop", body: "…" } });
 
-// consumer (lunora/queues.ts)
-for (const message of batch.messages) {
-    const { failedIds, nextFilter } = await runPushBroadcastPage(ctx.push, message.body);
+// lunora/notifyFanout.ts — an INTERNAL ACTION, because that is where
+// `ctx.push` and `ctx.queues` exist.
+export const deliverPage = internalAction.input({ job: v.any() }).action(async ({ args: { job }, ctx }) => {
+    const { failedIds, nextFilter } = await runPushBroadcastPage(ctx.push, job);
 
     if (nextFilter !== undefined) {
         // More pages remain — enqueue the continuation. Each message still does
         // only ONE bounded page of work. Pass `nextFilter` verbatim: it carries
         // the cursor AND the remaining `filter.limit` budget.
-        await enqueuePushBroadcast(ctx.queues.push, { filter: nextFilter, payload: message.body.payload });
+        await enqueuePushBroadcast(ctx.queues.push, { filter: nextFilter, payload: job.payload });
     }
 
     // Redeliver ONLY the recipients that failed. Retrying the whole page would
     // re-POST every device it already reached.
     if (failedIds.length > 0) {
-        await enqueuePushBroadcast(ctx.queues.push, { payload: message.body.payload, retryIds: failedIds });
+        await enqueuePushBroadcast(ctx.queues.push, { payload: job.payload, retryIds: failedIds });
     }
+});
 
-    message.ack();
-}
+// lunora/queues.ts — a queue consumer's context is `{ env, log, run }`: no
+// `ctx.push`, no `ctx.queues`. It hands each message to the action above.
+export const push = defineQueue<PushBroadcastJob>({
+    handler: async (context, batch) => {
+        for (const message of batch.messages) {
+            await message.run(internal.notifyFanout.deliverPage, { job: message.body });
+            message.ack();
+        }
+    },
+});
 ```
 
 A page never throws on a partial failure — it reports `failedIds` alongside

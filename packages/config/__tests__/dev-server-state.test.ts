@@ -78,7 +78,9 @@ describe("dev-server-state", () => {
 
         const path = writeDevServerState(workdir, {
             background: true,
+            devVariables: { directory: join(workdir, "config"), environment: "staging" },
             exitedAt: "2026-01-01T00:00:05.000Z",
+            externalSql: ["DB (D1)"],
             launcherPid: 1234,
             logFile: join(workdir, "dev.log"),
             mode: "cli",
@@ -94,7 +96,9 @@ describe("dev-server-state", () => {
         expect(path).toBe(join(workdir, DEV_STATE_FILE));
         expect(readDevServerState(workdir)).toStrictEqual({
             background: true,
+            devVariables: { directory: join(workdir, "config"), environment: "staging" },
             exitedAt: "2026-01-01T00:00:05.000Z",
+            externalSql: ["DB (D1)"],
             launcherPid: 1234,
             logFile: join(workdir, "dev.log"),
             mode: "cli",

@@ -1,7 +1,7 @@
-import { installDeliveryFence } from "@lunora/do";
 import { env, evictDurableObject, runDurableObjectAlarm } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 
+import { installDeliveryFence } from "../../src/delivery-authorization";
 import type { DeliveryAuthorizationTestDO } from "./delivery-authorization-worker";
 import { DELIVERY_TEST_SECRET } from "./delivery-authorization-worker";
 
@@ -121,6 +121,31 @@ describe("delivery authorization on native workerd", () => {
         }
     });
 
+    it("refuses a fresh whisper join and send by topic, with the docs link", async () => {
+        expect.hasAssertions();
+
+        const stub = env.AUTHORIZED.get(env.AUTHORIZED.idFromName("fresh-whisper-refusal"));
+        const upgrade = await stub.fetch("https://shard.internal/ws", { headers: { Upgrade: "websocket", "x-lunora-userid": "alice" } });
+        const socket = requireSocket(upgrade.webSocket);
+        socket.accept();
+        try {
+            const frames: Frame[] = [];
+            socket.addEventListener("message", (event: MessageEvent) => frames.push(JSON.parse(String(event.data)) as Frame));
+            socket.send(JSON.stringify({ type: "whisper_subscribe", topic: "cursors" }));
+            socket.send(JSON.stringify({ type: "whisper", topic: "typing", data: 1 }));
+            await connectBarrier(socket);
+
+            const refusal = { code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented", message: expect.any(String) };
+
+            expect(frames.filter((frame) => frame.type === "error")).toEqual([
+                { code: "NOT_IMPLEMENTED", error: refusal, topic: "cursors", type: "error" },
+                { code: "NOT_IMPLEMENTED", error: refusal, topic: "typing", type: "error" },
+            ]);
+        } finally {
+            socket.close();
+        }
+    });
+
     it.each([
         { path: "unsubscribe", leave: leaveRoom },
         { path: "close", leave: closeRoom },
@@ -167,8 +192,14 @@ describe("delivery authorization on native workerd", () => {
             await connectBarrier(peer);
 
             expect(frames.filter((frame) => frame.type === "error")).toEqual([
-                expect.objectContaining({ topic: "room:fixture", error: { code: "NOT_IMPLEMENTED", message: expect.any(String) } }),
-                expect.objectContaining({ topic: "presence", error: { code: "NOT_IMPLEMENTED", message: expect.any(String) } }),
+                expect.objectContaining({
+                    topic: "room:fixture",
+                    error: { code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented", message: expect.any(String) },
+                }),
+                expect.objectContaining({
+                    topic: "presence",
+                    error: { code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented", message: expect.any(String) },
+                }),
             ]);
             expect(frames.filter((frame) => frame.type === "whisper")).toEqual([]);
 
@@ -224,8 +255,14 @@ describe("delivery authorization on native workerd", () => {
             await rejected.promise;
 
             expect(received.filter((frame) => frame.type === "error")).toEqual([
-                expect.objectContaining({ id: "local", error: { code: "NOT_IMPLEMENTED", message: expect.any(String) } }),
-                expect.objectContaining({ id: "global", error: { code: "NOT_IMPLEMENTED", message: expect.any(String) } }),
+                expect.objectContaining({
+                    id: "local",
+                    error: { code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented", message: expect.any(String) },
+                }),
+                expect.objectContaining({
+                    id: "global",
+                    error: { code: "NOT_IMPLEMENTED", docsUrl: "https://lunora.sh/docs/errors#not_implemented", message: expect.any(String) },
+                }),
             ]);
 
             const after = await stub.snapshot();

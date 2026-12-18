@@ -1,3 +1,7 @@
+## @lunora/react-native [1.0.0-alpha.263](https://github.com/anolilab/lunora/compare/@lunora/react-native@1.0.0-alpha.262...@lunora/react-native@1.0.0-alpha.263) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+
 ## @lunora/react-native [1.0.0-alpha.262](https://github.com/anolilab/lunora/compare/@lunora/react-native@1.0.0-alpha.261...@lunora/react-native@1.0.0-alpha.262) (2026-11-04)
 
 - Release 1.0.0-alpha.262. Commit a2f1851 set this version and it was never published, so it is released from HEAD.

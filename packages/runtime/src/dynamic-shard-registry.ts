@@ -48,7 +48,7 @@ import { shardRegistryFrame } from "../../../shared/shard-registry-frame";
 import { LunoraError } from "./errors";
 import type { ShardRegistry } from "./query-coordinator";
 import type { DurableObjectJurisdiction, ResolvedShard, ShardNamespaceLike } from "./resolve-shard";
-import { applyJurisdiction, resolveShard } from "./resolve-shard";
+import { pinNamespace, resolveShard } from "./resolve-shard";
 
 /**
  * Conventional DO instance name. Kept in sync with `SHARD_REGISTRY_DO_NAME`
@@ -109,10 +109,11 @@ interface DynamicShardRegistryOptions {
     /**
      * Pin the registry DO to a Cloudflare data-residency jurisdiction. Pass the
      * same value as the worker's `jurisdiction` so the registry co-locates with
-     * the shards it tracks. Omit for the un-pinned global namespace. Applies to a
-     * Durable Object namespace only.
+     * the shards it tracks. Omit it to follow the jurisdiction the app declared on
+     * its schema (none declared: the un-pinned global namespace); `false` keeps the
+     * un-pinned namespace even then. Applies to a Durable Object namespace only.
      */
-    jurisdiction?: DurableObjectJurisdiction;
+    jurisdiction?: DurableObjectJurisdiction | false;
 
     /**
      * The registry: `env.SHARD_REGISTRY` as a Durable Object namespace when this worker
@@ -171,7 +172,7 @@ const decodeJson = async <T>(response: Response): Promise<T> =>
 const signedRegistry = (options: DynamicShardRegistryOptions & { namespace: ShardNamespaceLike }): RegistryTransport => {
     const instanceName = options.instanceName ?? SHARD_REGISTRY_DO_NAME;
     // Pin the registry DO to the configured jurisdiction (unchanged when unset).
-    const namespace = applyJurisdiction(options.namespace, options.jurisdiction);
+    const namespace = pinNamespace(options.namespace, options.jurisdiction, options.env);
 
     // Resolved per call, never cached: a registry is built once per isolate
     // (the generated worker memoizes its options), and workerd refuses I/O on

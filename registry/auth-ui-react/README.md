@@ -57,6 +57,6 @@ Enable magic-link / email-OTP / 2FA by adding the matching server item
 ## Customizing
 
 Everything is yours. Restyle `styles.css` (it reads the Lunora design tokens),
-translate via the provider's `localization` prop, or edit the cards directly.
+translate via the provider's `locale` prop (`"de"` ships built in; add more through `localizations`) or `localization` overrides, or edit the cards directly.
 Re-running `lunora add auth-ui` 3-way merges upstream changes and writes a
 `.new` file next to anything you've edited that also changed upstream.

@@ -3,8 +3,8 @@ import { useLunora, useMutation, useQuery } from "@lunora/react";
 import type { ReactElement } from "react";
 import { useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import type { Doc as Document_ } from "../../lunora/_generated/dataModel.js";
+import { api } from "../../lunora/_generated/api";
+import type { Doc as Document_ } from "../../lunora/_generated/dataModel";
 
 // The VAPID **public** key the server signs with (`VAPID_PUBLIC_KEY`). Set it in
 // the client env as `VITE_VAPID_PUBLIC_KEY`; a real deploy generates the pair

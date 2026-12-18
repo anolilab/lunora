@@ -56,7 +56,7 @@
 
 import { fromBase64, toBase64 } from "../../../shared/base64";
 import type { NodeKind } from "../../../shared/classify-node";
-import { classifyNode, nativeHref, nativeMapEntries, nativeSetValues, nativeTime, nativeViewBytes } from "../../../shared/classify-node";
+import { classifyNode, nativeHref, nativeMapEntries, nativeSetValues, nativeTime, nativeViewBytes, WIRE_MAX_DEPTH } from "../../../shared/classify-node";
 import { isPlainObject } from "../../../shared/is-plain-object";
 
 /**
@@ -69,13 +69,12 @@ import { isPlainObject } from "../../../shared/is-plain-object";
 const TAG = "$lunora.wire$";
 
 /**
- * Max nesting depth the codec encodes/decodes, mirroring Cap'n Web's own 64-level
- * cap. Without it a hostile or accidental deeply-nested payload blows the recursion
- * stack — surfacing as a contextless `RangeError` on the *server* for inbound args.
- * This throws a clean, bounded error at the offending level instead. Real payloads
+ * Max nesting depth the codec encodes/decodes. Without it a hostile or accidental deeply-nested
+ * payload blows the recursion stack — surfacing as a contextless `RangeError` on the *server* for
+ * inbound args. This throws a clean, bounded error at the offending level instead. Real payloads
  * are far shallower than 64.
  */
-const MAX_DEPTH = 64;
+const MAX_DEPTH = WIRE_MAX_DEPTH;
 
 /**
  * Max decimal digits accepted for a wire `bigint` on decode. `BigInt()` decimal
@@ -390,9 +389,11 @@ const encodePlainObject = (source: Record<string, unknown>, depth: number): Reco
     for (const key of Object.keys(source)) {
         const field = source[key];
 
-        // Drop `undefined` fields (matches `JSON.stringify`, keeps pure-JSON
-        // objects byte-identical).
-        if (field !== undefined) {
+        // Drop `undefined` and function fields (matches `JSON.stringify`, keeps pure-JSON
+        // objects byte-identical). Copying a function would hand it to the later
+        // `JSON.stringify`, which calls a function-valued `toJSON` and so lets a
+        // field replace the whole object.
+        if (field !== undefined && typeof field !== "function") {
             // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion with encodeWire
             setField(result, key, encodeWire(field, depth));
         }
@@ -432,7 +433,8 @@ const encodeWire = (value: unknown, depth = 0): unknown => {
 
     if (typeof value !== "object") {
         // string, boolean — JSON-safe as-is. (function/symbol fall here too; they
-        // are not valid values and JSON.stringify would drop them — leave that.)
+        // are not valid values and JSON.stringify would drop them — leave that.
+        // An object FIELD that holds a function is dropped by `encodePlainObject`.)
         return value;
     }
 

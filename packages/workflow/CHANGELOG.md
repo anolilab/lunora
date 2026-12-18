@@ -1,3 +1,19 @@
+## @lunora/workflow [1.0.0-alpha.116](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.115...@lunora/workflow@1.0.0-alpha.116) (2026-12-06)
+
+- fix(values)!: type a write by what a v.from schema accepts (#1862)
+
+## @lunora/workflow [1.0.0-alpha.115](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.114...@lunora/workflow@1.0.0-alpha.115) (2026-12-06)
+
+- feat(workflow): reject bad workflow params before the run starts (#1854)
+
+## @lunora/workflow [1.0.0-alpha.114](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.113...@lunora/workflow@1.0.0-alpha.114) (2026-12-05)
+
+- fix: make names, errors and signatures consistent across packages (#1844)
+
+## @lunora/workflow [1.0.0-alpha.113](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.112...@lunora/workflow@1.0.0-alpha.113) (2026-12-05)
+
+- fix(errors)!: use TOO_MANY_REQUESTS as the only 429 code (#1847)
+
 ## @lunora/workflow [1.0.0-alpha.112](https://github.com/anolilab/lunora/compare/@lunora/workflow@1.0.0-alpha.111...@lunora/workflow@1.0.0-alpha.112) (2026-12-01)
 
 - Updated dependency @lunora/wire@1.0.0-alpha.7

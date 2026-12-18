@@ -32,7 +32,7 @@
             "title": "Auth — Clerk sessions (bring your own auth)"
         },
         {
-            "description": "Styled transactional email templates for the Lunora auth flows — verify address, reset password, magic link, one-time code, organization invitation, and the security notices that follow a change. Rendered server-side by @lunora/mail, so they are the same mail whichever frontend framework you use.",
+            "description": "Styled transactional email templates for the Lunora auth flows — verify address, reset password, magic link, one-time code, organization invitation, and the security notices that follow a change. Localized (English and German built in) and rendered server-side by @lunora/mail, so they are the same mail whichever frontend framework you use.",
             "name": "auth-emails",
             "title": "Auth — Email templates"
         },

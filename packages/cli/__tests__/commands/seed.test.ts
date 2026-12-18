@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { StreamingFetchLike } from "../../src/commands/data-transfer";
 import { runSeedCommand } from "../../src/commands/seed/handler";
+import { seedCommand } from "../../src/commands/seed/index";
 import { EXIT_CODE } from "../../src/util/exit-code";
 import type { Logger } from "../../src/util/logger";
 
@@ -254,91 +255,24 @@ export default defineSchema({
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("4 row(s) skipped"));
     });
 
-    it("rejects --reset against a remote or production target", async () => {
-        expect.assertions(2);
+    it("refuses --prod with no Worker url only once rows would be inserted, naming --url and lunora link", async () => {
+        expect.assertions(5);
 
         writeSchema();
 
-        const prodResult = await runSeedCommand({ cwd: workDir, logger: silentLogger(), prod: true, reset: true, url: "https://app.example.com" });
-        const remoteResult = await runSeedCommand({ cwd: workDir, logger: silentLogger(), reset: true, url: "https://app.example.com" });
+        const dryRun = await runSeedCommand({ count: 1, cwd: workDir, dryRun: true, format: "json", logger: silentLogger(), prod: true });
+        const result = await runSeedCommand({ count: 1, cwd: workDir, logger: silentLogger(), prod: true, yes: true });
 
-        expect(prodResult.code).toBe(EXIT_CODE.USAGE);
-        expect(remoteResult.code).toBe(EXIT_CODE.USAGE);
-    });
-
-    it("--reset does not wipe when there is nothing to seed", async () => {
-        expect.assertions(2);
-
-        writeSchema();
-
-        const statePath = join(workDir, ".wrangler", "state");
-
-        mkdirSync(statePath, { recursive: true });
-        writeFileSync(join(statePath, "live.sqlite"), "data", "utf8");
-
-        const result = await runSeedCommand({ count: 0, cwd: workDir, logger: silentLogger(), reset: true, yes: true });
-
-        expect(result.data?.generated).toBe(0);
-        // The wipe used to run first, so `--count 0` destroyed the dev database
-        // and then warned there was nothing to insert.
-        expect(existsSync(join(statePath, "live.sqlite"))).toBe(true);
-    });
-
-    it("--reset requires the same confirmation `lunora reset` does", async () => {
-        expect.assertions(3);
-
-        writeSchema();
-
-        const statePath = join(workDir, ".wrangler", "state");
-
-        mkdirSync(statePath, { recursive: true });
-        writeFileSync(join(statePath, "live.sqlite"), "data", "utf8");
-
-        const errors: string[] = [];
-        // Non-TTY and no --yes: `reset` refuses rather than deleting.
-        const result = await runSeedCommand({ count: 2, cwd: workDir, logger: { ...silentLogger(), error: (m) => errors.push(m) }, reset: true });
-
+        expect(dryRun.code).toBe(0);
         expect(result.code).toBe(EXIT_CODE.USAGE);
-        expect(existsSync(join(statePath, "live.sqlite"))).toBe(true);
-        expect(errors.join("\n")).toContain("--yes");
+        expect(result.error).toContain("--prod needs --url or a project linked to production with `lunora link`");
+        expect(result.data).toStrictEqual({ conflicts: 0, generated: dryRun.data?.generated, inserted: 0, tables: dryRun.data?.tables });
+        expect(result.ndjson).toBe(dryRun.ndjson);
     });
 
-    it("wipes local .wrangler/state before seeding when --reset is set", async () => {
-        expect.assertions(2);
+    it("has no --reset: clearing local data needs the dev server stopped, and seeding needs it running", () => {
+        expect.assertions(1);
 
-        writeSchema();
-        const statePath = join(workDir, ".wrangler", "state");
-        mkdirSync(statePath, { recursive: true });
-        writeFileSync(join(statePath, "stale.sqlite"), "old", "utf8");
-
-        const fetchImpl: StreamingFetchLike = async (url) => {
-            if (new URL(url).searchParams.get("dryRun") === "true") {
-                return checkResponse();
-            }
-
-            return {
-                body: null,
-                json: async () => {
-                    return { conflicts: 0, errors: [], inserted: { posts: 2, users: 2 } };
-                },
-                ok: true,
-                status: 200,
-                text: async () => "",
-            };
-        };
-
-        const result = await runSeedCommand({
-            count: 2,
-            cwd: workDir,
-            fetchImpl,
-            logger: silentLogger(),
-            reset: true,
-            token: "t",
-            url: "http://localhost:8787",
-            yes: true,
-        });
-
-        expect(result.code).toBe(0);
-        expect(existsSync(statePath)).toBe(false);
+        expect(seedCommand.options?.map((option) => option.name)).not.toContain("reset");
     });
 });

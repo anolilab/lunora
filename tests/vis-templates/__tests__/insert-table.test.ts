@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { insertTableIntoSchema } from "../../../.vis/templates/_helpers/insert-table.js";
+import { insertTableIntoSchema } from "../../../.vis/templates/_helpers/insert-table";
 
 const baseSchema = `import { defineSchema, defineTable, v } from "lunorash/server";
 

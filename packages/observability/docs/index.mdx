@@ -114,8 +114,7 @@ most that window of successful rows.
 
 **Type:** `(sql: SqlExec, options?: { maxSeries?: number; sinceMs?: number }) => MetricHistoryResult`
 
-Read the durable per-minute series for `ctx.metrics.*`. Each bucket is 60 seconds
-(`METRIC_HISTORY_BUCKET_MS`).
+Read the durable per-minute series for `ctx.metrics.*`. Each bucket is 60 seconds.
 
 ### `readErrorIssues(sql, options?)`
 

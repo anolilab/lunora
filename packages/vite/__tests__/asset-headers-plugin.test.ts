@@ -9,7 +9,8 @@ import type { ResolvedLunoraPluginOptions } from "../src/types";
 
 let projectRoot: string;
 
-const options = (target = "cloudflare"): ResolvedLunoraPluginOptions => ({ projectRoot, schemaDir: "lunora", target }) as ResolvedLunoraPluginOptions;
+const options = (target = "cloudflare"): ResolvedLunoraPluginOptions =>
+    ({ cloudflare: false, projectRoot, schemaDir: "lunora", target }) as ResolvedLunoraPluginOptions;
 
 /** Drive the plugin through the two hooks a client build calls, with the given plugin names in the resolved config. */
 const build = async (
@@ -178,11 +179,13 @@ describe(assetHeadersPlugin, () => {
     it("reads the wrangler config @cloudflare/vite-plugin was pointed at, not the project's own", async () => {
         expect.assertions(1);
 
-        const custom = join(projectRoot, "wrangler.spa.jsonc");
+        writeFileSync(
+            join(projectRoot, "wrangler.spa.jsonc"),
+            '{ "name": "app", "assets": { "directory": "./dist/client", "not_found_handling": "single-page-application" } }\n',
+            "utf8",
+        );
 
-        writeFileSync(custom, '{ "name": "app", "assets": { "directory": "./dist/client", "not_found_handling": "single-page-application" } }\n', "utf8");
-
-        await build(assetHeadersPlugin(options(), custom), ["vite-plugin-cloudflare"]);
+        await build(assetHeadersPlugin({ ...options(), wranglerConfigPath: "wrangler.spa.jsonc" }), ["vite-plugin-cloudflare"]);
 
         expect(readFileSync(headersFile(), "utf8")).not.toContain("Cache-Control");
     });

@@ -15,16 +15,13 @@
  * from the surfaces the developer is looking at while the agent talks to them.
  */
 import type { ErrorCatalogEntry, ErrorHint, Solution } from "@lunora/errors";
-import { findIssueSolution, getCatalogEntry, isInternalCode, resolveHint } from "@lunora/errors";
+import { ERROR_REFERENCE_URL, findIssueSolution, getCatalogEntry, isInternalCode, resolveDocumentationUrl, resolveHint } from "@lunora/errors";
 
 import { errorResult, okStructured, withErrorShape } from "./tool-result";
 import type { ToolDefinition, ToolInputSchema, ToolResult } from "./tool-types";
 
 /** Static catalog content: no state, no deployment, same answer every time. */
 const READ_ONLY_ANNOTATIONS = { destructiveHint: false, idempotentHint: true, openWorldHint: false, readOnlyHint: true } as const;
-
-/** The published reference this tool links into — the page generated from the same catalog. */
-const ERROR_REFERENCE_URL = "https://lunora.sh/docs/errors";
 
 const EXPLAIN_INPUT_SCHEMA: ToolInputSchema = {
     properties: {
@@ -78,20 +75,6 @@ const readText = (raw: unknown): string | undefined => (typeof raw === "string" 
 const flatten = (hint: ErrorHint): string => (typeof hint === "string" ? hint : hint.join("\n"));
 
 /**
- * Where to send the caller for more: the generated reference, anchored on the
- * heading it emits for that code (`### \`CONFLICT\`` → `#conflict`). Internal
- * codes have no section there — they are deliberately unpublished — so they get
- * the bare page.
- */
-const documentationUrlFor = (code: string | undefined, entry: ErrorCatalogEntry | undefined): string => {
-    if (code === undefined || entry === undefined || isInternalCode(code)) {
-        return ERROR_REFERENCE_URL;
-    }
-
-    return `${ERROR_REFERENCE_URL}#${code.toLowerCase()}`;
-};
-
-/**
  * Everything the catalog and the solution tables know about this code/message
  * pair, as the tool's `structuredContent`.
  *
@@ -106,7 +89,8 @@ const explainError = (code: string | undefined, message: string | undefined): Re
     const solution: Solution | undefined = message === undefined ? undefined : findIssueSolution(message);
 
     const explanation: Record<string, unknown> = {
-        docsUrl: documentationUrlFor(code, entry),
+        // Internal and unknown codes have no section in the reference, so they get the bare page.
+        docsUrl: (code === undefined ? undefined : resolveDocumentationUrl({ code })) ?? ERROR_REFERENCE_URL,
         found: entry !== undefined || solution !== undefined,
     };
 
@@ -158,4 +142,4 @@ const callErrorTool = (name: string, input: Record<string, unknown>): ToolResult
     return okStructured(explainError(code, message));
 };
 
-export { callErrorTool, ERROR_REFERENCE_URL, ERROR_TOOL_DEFINITIONS, ERROR_TOOL_NAMES };
+export { callErrorTool, ERROR_TOOL_DEFINITIONS, ERROR_TOOL_NAMES };

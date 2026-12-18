@@ -1,6 +1,6 @@
 import type { Dialog } from "@playwright/test";
 
-import { expect, test } from "../fixtures/lunora.js";
+import { expect, test } from "../fixtures/lunora";
 
 /**
  * The chat's message window and author names, past the first screenful.

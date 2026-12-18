@@ -13,6 +13,15 @@ Local development is `lunora dev` (see `lunora-quickstart`). If the deploy is
 blocked by a breaking schema change, stage it with `lunora-migration-helper`
 first.
 
+First deploy to a new Cloudflare account: check the prerequisites first
+(workers.dev subdomain, R2 enabled, token rights, sending domain) at
+https://lunora.sh/docs/deployment#first-deploy-to-a-new-account. A missing
+workers.dev subdomain stops `lunora deploy` (dry runs too) and fails `lunora doctor`,
+even with `workers_dev` off; the accounts of deployed services are checked too. A dry run
+checks none of the other prerequisites and logs which ones it skipped. The registered
+name is public: ask the user for it, never derive it from the account name or an email
+address.
+
 ## What `lunora deploy` does
 
 In order, stopping at the first failure:
@@ -34,7 +43,8 @@ In order, stopping at the first failure:
    compatibility date. R2 buckets are not auto-written (the bucket name is
    yours to choose); you get a warning instead.
 5. **Read-only checks** — blocks on a D1 `database_id` still set to
-   `<replace-with-d1-create-id>`, on a loopback URL (`localhost`, `127.x`,
+   `<replace-with-d1-create-id>` (unless `LUNORA_D1_ID_<BINDING>` supplies it, see
+   Common pitfalls), on a loopback URL (`localhost`, `127.x`,
    `::1`) in `vars`, on a missing container Dockerfile, or on no Docker engine
    when a container builds locally.
 6. **Validate `wrangler.jsonc`** — the `SHARD` binding to `ShardDO` (or
@@ -43,16 +53,22 @@ In order, stopping at the first failure:
    `compatibility_flags` are not checked; templates ship `nodejs_compat` for
    dependencies that import `node:` builtins.
 7. **Secrets gate** — lists the secrets the app's packages need and checks
-   which are set on the worker. Interactive runs offer to mint and push the
-   generatable ones (`BETTER_AUTH_SECRET`, `LUNORA_ADMIN_TOKEN`, …). In CI a
-   missing required secret aborts the deploy. Skipped for `--dry-run`, for
-   `lunora preview` (it uploads its own secrets), and when the worker doesn't
-   exist yet.
+   which are set on the worker. A missing one aborts the deploy, from a
+   terminal and in CI alike. When all the missing ones are generatable
+   (`BETTER_AUTH_SECRET`, `LUNORA_ADMIN_TOKEN`, …), a terminal run first offers
+   to mint and push them. `--dry-run` checks too, without asking or pushing,
+   and fails where the real deploy would; on celld, where the values reach
+   `vars` at deploy time, it only warns. Without credentials, or before the
+   first deploy, it warns `required secrets not checked` and passes. Skipped
+   for `lunora build` and `lunora preview` (it uploads its own secrets).
 8. **Services, then `wrangler deploy`** — services declared in
    `lunora.config` deploy first (`--skip-services` to skip), then the app.
 9. **After a successful deploy** — records the URL as the project link
-   (`lunora link`), optionally runs `--migrate` and `--health-check`, and only
-   then re-blesses the schema baseline.
+   (`lunora link`) and re-blesses the schema baseline, then runs `--health-check`,
+   then `--migrate`. A failed health check exits 8 with the new version live: probe
+   again with `lunora verify --health-url <url>` instead of redeploying. With
+   `--migrate` the baseline waits for the migrations, so a failed health check leaves
+   both undone: once the worker answers, run `lunora deploy --migrate` again.
 
 `lunora prepare` runs steps 1–6 without deploying (useful in CI), but it takes
 no `--env`, so it validates the top-level config only. `lunora verify` runs
@@ -61,14 +77,15 @@ take `--env`.
 
 Flags worth knowing:
 
-| Flag                   | Effect                                                                          |
-| ---------------------- | ------------------------------------------------------------------------------- |
-| `--env <name>`         | Deploy a wrangler environment; checks read that env's (non-inherited) bindings. |
-| `--dry-run`            | Run every gate and bundle without publishing; `wrangler.jsonc` edits roll back. |
-| `--health-check`       | Probe `/_lunora/health/ready` on the new version; fail if it never answers.     |
-| `--prebuilt`           | Skip codegen and the drift gate when `lunora prepare` already ran in this job.  |
-| `--migrate`            | Run every declared data migration (`up` is idempotent) against the live worker. |
-| `--allow-schema-drift` | Deploy despite blocked drift; checks nothing, the baseline is not advanced.     |
+| Flag                         | Effect                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------- |
+| `--env <name>`               | Deploy a wrangler environment; checks read that env's (non-inherited) bindings. |
+| `--dry-run`                  | Run every gate and bundle without publishing; `wrangler.jsonc` edits roll back. |
+| `--health-check`             | Probe `/_lunora/health/ready` on the new version; fail if it never answers.     |
+| `--health-check-timeout <s>` | How long that probe waits (default 10s; 120s for a custom domain).              |
+| `--prebuilt`                 | Skip codegen and the drift gate when `lunora prepare` already ran in this job.  |
+| `--migrate`                  | Run every declared data migration (`up` is idempotent) against the live worker. |
+| `--allow-schema-drift`       | Deploy despite blocked drift; checks nothing, the baseline is not advanced.     |
 
 `--migrate` is checked before wrangler runs, so a missing requirement aborts the
 whole deploy:
@@ -77,6 +94,9 @@ whole deploy:
 - `--migrate-url <https://…>` — required unless this checkout is linked for the
   same `--env` (a previous successful deploy links it automatically).
 - An admin token — `--migrate-token` or `LUNORA_ADMIN_TOKEN`.
+
+`--migrate-yes` is the user's confirmation, not yours: get their explicit approval
+before passing it against a live worker.
 
 ```bash
 lunora deploy --migrate --migrate-yes --migrate-url https://app.example.com
@@ -116,6 +136,28 @@ lunora preview delete 123             # Worker + every resource on its record
   Edit. Cloudflare only; celld and Node refuse.
 - `lunora init --ci github|gitlab` scaffolds the deploy-on-PR and
   delete-on-close jobs.
+
+## Alchemy instead of wrangler
+
+`lunora cloud eject` writes an Alchemy 2 program generated from `wrangler.jsonc`
+(`wranglerToAlchemy`, `@lunora/config/cloudflare`), but only for a managed deployment; a
+self-hosted project generates it with the script on the docs page. Install the versions its header
+names (`alchemy` and `@alchemy.run/cloudflare` at `2.0.0-beta.88`, `effect@4.2.1`); it
+has been typechecked against them, not deployed. It runs none of the steps above: run
+`lunora prepare` first and build the framework client yourself. For an app with a
+client, the program also declares the Worker, so `alchemy deploy` deploys it too. To keep
+`lunora deploy` for the Worker, delete the `Worker` block and the queue consumers from the
+generated file first, and change its final `return { url: worker.url }`, so Alchemy provisions
+only the declared resources (D1, R2, KV, queues, Vectorize; delete any you want to leave to
+wrangler, before the first deploy: once Alchemy has created a resource, deleting its declaration plans
+its deletion, so add `.pipe(RemovalPolicy.retain())` and deploy that first, then read the next plan before approving).
+It does not deploy or bind sibling Workers (`services`). It reads the top level of `wrangler.jsonc` only, so resources under
+`env.<name>` are not translated, so a program for a named environment is not supported. Never use it for a preview
+stage (it adopts production's resources by name). It does not create Vectorize metadata
+indexes (`lunora doctor` lists the commands) or run `lunora deploy --migrate`'s SQL and
+data migrations.
+Read its `unsupported` list. The docs page "Deploying with Alchemy" (`/docs/concepts/deploying-with-alchemy`) covers the
+resources-only shape, the D1 id handoff, and the full-deploy limits; read it before generating a program.
 
 ## Preflight
 
@@ -163,7 +205,7 @@ must be exported by the worker entry or wrangler rejects the deploy.
 Lunora writes the bindings but cannot create the remote resources:
 
 ```bash
-wrangler d1 create my-app              # paste the returned database_id into wrangler.jsonc
+wrangler d1 create my-app              # then LUNORA_D1_ID_DB=<returned id> lunora deploy, or paste it into wrangler.jsonc
 wrangler r2 bucket create my-app-uploads
 ```
 
@@ -178,13 +220,61 @@ never uploads it. Production secrets live in Cloudflare:
 
 ```bash
 lunora env diff --env production        # keys local-only vs set remotely
-lunora env push --env production --yes  # uploads .dev.vars values; refuses placeholders
+lunora env push --env production --yes  # uploads .dev.vars values; refuses placeholders, skips development-only keys
 wrangler secret put RESEND_API_KEY --env production   # set a prod-only value by hand
 ```
 
-`lunora env push` uploads the values from `.dev.vars`. If production needs
+`lunora env push` uploads the values from `.dev.vars`, except development-only keys
+(such as the dev payment provider's signing secret), which
+`deploy` never requires either. If production needs
 different values than dev (it usually does for provider keys), set those with
 `wrangler secret put` instead.
+
+Declare the secrets your own code reads so the gate and `env diff` know them:
+
+```jsonc
+// wrangler.jsonc
+{ "secrets": { "required": ["STRIPE_SECRET_KEY", "WEBHOOK_SECRET"] } }
+```
+
+`lunora deploy` refuses a target that lacks a `secrets.required` name of the `--env` it deploys, and
+`lunora env diff` lists it as `required, missing on the target`. Wrangler does not inherit `secrets` into an
+`env.<name>` block, so each environment you deploy needs its own list. Once the list exists, `wrangler dev` loads only the listed keys from `.dev.vars`, so list every secret the app reads, including the ones Lunora derives from its packages (`AUTH_SECRET`): `lunora prepare` warns about a missing one. Wrangler allows nothing but `required`
+under `secrets`, so the rest is declared in `.dev.vars.example`, with a comment above the key:
+
+```bash
+# Rotation key, empty by design.
+# lunora:optional
+SOMETHING_PREVIOUS=
+
+# Any random 32-byte hex is a valid value.
+# lunora:generate
+WEBHOOK_SECRET=replace-with-openssl-rand-hex-32
+```
+
+`lunora:optional` means `lunora doctor` and the gate do not call an empty value unfilled. It also drops a package's key your app does not need. When the app passes `secret: env.BETTER_AUTH_SECRET` to `@lunora/auth`, Lunora asks for that key instead of `AUTH_SECRET` without any marker. That detection reads the `createAuth` call from the syntax tree, so an aliased import, `auth.createAuth(...)`, `env["NAME"]` and a `const` bound from `env` all resolve; only files under `lunora/` and `src/` are read. It backs off whenever it cannot be sure (a computed or defaulted value, two names, a name that is not a plain variable name, options built by a call or spread it cannot read (a helper's return value, a `const` options object that is exported or that something else writes to), a `createAuth` loaded or re-exported at run time, shadowed or aliased by a local name, a local object, `let`, an `env` imported from anywhere but `cloudflare:workers` or reassigned, an `env` or a context whose `env` is written (assigned, or handed to an `Object` or `Reflect` function that may change it), an `env` read off a global other than the runtime's `process` or `env`, a `this.env` outside a class that extends `DurableObject`, `WorkerEntrypoint` or `WorkflowEntrypoint` without its own `env`, or `AUTH_SECRET` mentioned in code or a string anywhere in the source): then the gate asks for `AUTH_SECRET`, so mark `AUTH_SECRET` `lunora:optional` (and take it out of `secrets.required` if it is listed there: a name wrangler requires is never optional) and list the key the app reads in `secrets.required`. Mail and payments follow the configuration too: `RESEND_API_KEY` is not asked for when the deployed environment has a `send_email` binding and every mailer is a `createMailerFromEnv(env, …)` call that passes `cloudflareSend` (outright, or when `env.SEND_EMAIL` exists on the `env` imported from `cloudflare:workers`; a helper's `env` parameter does not count), and a payment adapter whose named imports are never used asks for no keys (a namespace import, `import * as`, always keeps them). Both keep every key when a module imports another workspace package, an installed package that depends on `@lunora/mail` or `@lunora/payment`, or a name that does not resolve (an alias missing from `tsconfig.json`). An adapter built on a runtime condition still does: mark its keys `lunora:optional` while billing is off. `lunora:generate`
+means `lunora dev`, `env generate` and the deploy may mint a value. The marker is the whole comment line, names
+and commas only: put an explanation on its own comment line.
+
+`env: { optional: ["SOMETHING_PREVIOUS"] }` in `lunora.config.ts` is the same as `# lunora:optional`. A value
+that is a placeholder (`changeme`) still counts as unfilled on an optional key.
+
+Give a CI job a named admin token, not the root `LUNORA_ADMIN_TOKEN`. Ask the user
+before you create or rotate one. Write it with `--output` to a file outside the
+repository, so the secret never reaches your context, a log or a commit. Do not read
+the file: tell the user where it is, and to delete it once the CI secret is set.
+Creating, rotating and revoking need the root token. `rotate` requires `--output`;
+the old token stops after `--grace-minutes` (default 60, 0 revokes it at once), so
+tell the user the time it prints.
+
+```bash
+lunora admin-token create ci-deploy --expires-days 90 --output ~/ci-deploy.token --prod --url https://app.example.com
+lunora admin-token rotate ci-deploy --output ~/ci-deploy-2.token --prod --url https://app.example.com
+```
+
+To host the Studio for a team, put it behind Cloudflare Access with the proxy
+Worker from the docs page "Host the Studio in production". Never build the admin
+token into the page.
 
 ## Schema-drift gate
 
@@ -208,13 +298,31 @@ stage the change with `lunora-migration-helper`.
 The runtime provisions `.global()` tables itself on first use
 (`CREATE TABLE IF NOT EXISTS` plus additive `ADD COLUMN` / indexes), so additive
 changes need no step. `lunora migrate generate` writes a reviewable SQL file for
-D1-backed global tables, but no command applies it, `lunora deploy` included.
-Destructive or hand-written statements in it (drops, a backfilling `UPDATE`, a
-rename) must be applied by hand:
+D1-backed global tables. `lunora deploy --migrate` and `lunora migrate apply`
+send those files to the worker, which records each one it has run. A file that
+drops, renames, truncates or replaces data also needs `--migrate-allow-destructive`
+(deploy) or `--allow-destructive` (apply). A migrations-scoped token may run only
+`CREATE TABLE`, a `CREATE INDEX` that is not `UNIQUE`, and `ADD COLUMN`; any other
+statement, including a `UNIQUE` index, a `DROP` or a row write, needs the root
+admin token, even with the destructive flag. On a database where no file has been recorded yet, the worker refuses any pending file that drops, replaces or writes rows, whatever the token or flag: it may already have run by hand. Record the files that already ran with `--baseline-through` first, then apply the new ones. Those flags are the only confirmation for remote and
+destructive SQL: show the user the files and the target and get their explicit
+approval first, and never add them on your own initiative. To run a file yourself instead:
+
+Before running a file by hand, confirm with the user that `wrangler d1 execute DB` (the `DB` binding in `wrangler.jsonc`, plus `--env` if one is used) targets the same database as the worker at `--url`: otherwise the file runs on one database and the baseline marks it applied on the other.
 
 ```bash
 wrangler d1 execute DB --remote --file=lunora/migrations/<file>.sql
 ```
+
+Running SQL by hand on a remote database needs the same explicit approval from
+the user, and so does the follow-up below: never run `wrangler d1 execute --remote`
+or pass `--yes` on your own initiative. A file run this way is not recorded on the
+worker, so a later `migrate apply` or `deploy --migrate` would send it again. Record
+it with `lunora migrate apply --baseline-through <file> --url <url> --yes` (baselining
+always needs the root admin token, even for an additive file), but only
+once `lunora migrate status --sql --url <url>` shows every earlier file as run:
+baselining marks every pending file up to and including that one as applied, so an
+earlier pending file would never run.
 
 See `lunora-migration-helper` for the full flow.
 
@@ -235,7 +343,10 @@ Rolling back code does not roll back data migrations or D1 DDL.
 
 1. **Placeholder `database_id`.** Reconcile writes
    `<replace-with-d1-create-id>`; deploy refuses it. Run `wrangler d1 create`
-   and paste the id.
+   and paste the id, or set `LUNORA_D1_ID_<BINDING>` (`DB` → `LUNORA_D1_ID_DB`) to
+   the id when another tool (Alchemy, Terraform) created the database: `lunora
+deploy` and `lunora prepare` write it into the config, and the supplied id wins
+   over a different one already there. Not used by `lunora preview` or celld.
 2. **DO class not exported.** Export `ShardDO` (and any generated container /
    workflow class) from the worker entry; `lunora doctor` names the gap.
 3. **Secrets only in `.dev.vars`.** They never reach production. Push or

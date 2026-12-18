@@ -67,7 +67,9 @@ const isRedirect = (response: Response): boolean => REDIRECT_STATUSES.has(respon
  * Workers.
  *
  * ```ts
- * import { cimd, jwt, mcp } from "@lunora/auth/plugins";
+ * import { jwt } from "@lunora/auth/plugins";
+ * import { cimd } from "@lunora/auth/plugins/cimd";
+ * import { mcp } from "@lunora/auth/plugins/mcp";
  * import workersCimdFetch from "@lunora/auth/cimd/workers";
  *
  * plugins: [

@@ -236,6 +236,51 @@ describe("lunora deploy — client build before wrangler", () => {
     });
 });
 
+// A copy an earlier build left: it records no environment, and it is what wrangler follows while the redirect to it stands.
+const SUPPLIED_D1_ID = "0b8f1a52-6c1e-4f7d-9c53-1f2a3b4c5d6e";
+const STALE_D1_ID = "9d3e7c10-2a4b-4c8d-8e6f-0a1b2c3d4e5f";
+
+describe("lunora deploy — a D1 id supplied with a build that writes no copy", () => {
+    beforeEach(() => {
+        workdir = mkdtempSync(join(tmpdir(), "lunora-deploy-d1-copy-"));
+        cpSync(join(fixtureRoot, "lunora"), join(workdir, "lunora"), { recursive: true });
+        writeFileSync(join(workdir, "wrangler.jsonc"), wranglerWith({ main: "virtual:lunora/worker" }), "utf8");
+        writeFileSync(join(workdir, "vite.config.ts"), "export default {};\n", "utf8");
+        mkdirSync(join(workdir, ".wrangler", "deploy"), { recursive: true });
+        mkdirSync(join(workdir, "dist"), { recursive: true });
+        writeFileSync(join(workdir, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+        writeFileSync(join(workdir, "dist", "wrangler.json"), JSON.stringify({ d1_databases: [{ binding: "DB", database_id: STALE_D1_ID }] }), "utf8");
+        vi.stubEnv("LUNORA_D1_ID_DB", SUPPLIED_D1_ID);
+    });
+
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        rmSync(workdir, { force: true, recursive: true });
+    });
+
+    // The build ran but wrote no redirect (an assets-only step), so the copy is an earlier build's, not this run's, and wrangler's
+    // redirect is gone: the ids belong in the source config alone.
+    it("writes the id into the source config and leaves an earlier build's copy alone when the client build writes no copy", async () => {
+        expect.assertions(2);
+
+        // A dry run restores the source config once it is done, so what wrangler read is captured while it runs.
+        const { spawner } = createRecordingSpawner();
+        const sourceAsWranglerReadIt: string[] = [];
+        const recording = (descriptor: SpawnDescriptor) => {
+            if (descriptor.args.includes("--dry-run")) {
+                sourceAsWranglerReadIt.push(readFileSync(join(workdir, "wrangler.jsonc"), "utf8"));
+            }
+
+            return spawner(descriptor);
+        };
+
+        await runDeployCommand({ cwd: workdir, dryRun: true, logger: silentLogger(), spawner: recording, secretLister: noSecretList });
+
+        expect(JSON.parse(readFileSync(join(workdir, "dist", "wrangler.json"), "utf8"))).toMatchObject({ d1_databases: [{ database_id: STALE_D1_ID }] });
+        expect(sourceAsWranglerReadIt.join("")).toContain(SUPPLIED_D1_ID);
+    });
+});
+
 describe("lunora deploy — a service's client build", () => {
     beforeEach(() => {
         workdir = mkdtempSync(join(tmpdir(), "lunora-deploy-service-"));
@@ -339,6 +384,43 @@ describe("lunora deploy — a service's client build", () => {
 
         expect(build).toBeDefined();
         expect(build?.descriptor.env?.CLOUDFLARE_ENV).toBe("staging");
+    });
+
+    it.each([
+        ["the app", ""],
+        ["a service", "services/parser"],
+    ])("stops before any upload when the build of %s names an account without a workers.dev subdomain", async (_label, directory) => {
+        expect.assertions(3);
+
+        const built = join(workdir, directory);
+        const fetchStub = vi.fn<typeof globalThis.fetch>(async (url) =>
+            (url as string).includes("/built-acc/")
+                ? Response.json({ errors: [{ code: 10_007, message: "no subdomain" }], success: false }, { status: 404 })
+                : Response.json({ result: { subdomain: "acme" }, success: true }),
+        );
+
+        vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+        vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+        vi.stubGlobal("fetch", fetchStub);
+        writeFileSync(join(built, "generated.jsonc"), wranglerWith({ account_id: "built-acc", main: "index.js" }), "utf8");
+
+        const { calls, spawner } = createRecordingSpawner();
+
+        try {
+            const result = await runDeployCommand({
+                cwd: workdir,
+                logger: silentLogger(),
+                secretLister: noSecretList,
+                spawner: withGeneratedConfig(built, spawner),
+            });
+
+            expect(result.error).toContain("/accounts/built-acc/workers/subdomain");
+            expect(calls.some((call) => isClientBuild(call.descriptor) && call.descriptor.cwd === built)).toBe(true);
+            expect(calls.filter((call) => call.descriptor.args.includes("deploy"))).toHaveLength(0);
+        } finally {
+            vi.unstubAllEnvs();
+            vi.unstubAllGlobals();
+        }
     });
 
     it("keeps the redirect a previous deploy left when the service's build is refused", async () => {

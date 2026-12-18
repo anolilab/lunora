@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, statSync } from "node:fs";
+import { open, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { claimOncePerProcessTree } from "./process-tree-once";
@@ -37,9 +38,11 @@ const LUNORA_SKILL_NAMES: ReadonlyArray<string> = [
     "lunora-setup-storage",
     "lunora-create-package",
     "lunora-migration-helper",
+    "lunora-migrate",
     "lunora-deploy",
     "lunora-performance-audit",
     "lunora-cloudflare-audit",
+    "lunora-report-bug",
 ];
 
 /** The router skill whose presence marks the rule set as installed. */
@@ -74,8 +77,66 @@ interface AgentRulesStatus {
     readonly present: ReadonlyArray<string>;
 }
 
-/** Absolute path to a skill's `SKILL.md` under a project root. */
-const skillFile = (projectRoot: string, name: string): string => join(projectRoot, AGENT_RULES_DIR, name, "SKILL.md");
+const skillFilePath = (projectRoot: string, name: string): string => join(projectRoot, AGENT_RULES_DIR, name, "SKILL.md");
+
+// Opening is the only probe Windows ACLs answer; an access check passes there on a file no one may read.
+// Non-blocking, and checked again once open: the path may have become a FIFO or a directory since the stat.
+// Windows has no O_NONBLOCK, though the type says it always does.
+// eslint-disable-next-line no-bitwise -- open(2) flags combine as a bit mask
+const skillOpenFlags = (): number => constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NONBLOCK);
+
+/**
+ * Whether `<root>/.agents/skills/<name>/SKILL.md` is a file an agent can load: a directory at that path, or a
+ * file the process may not read, is not.
+ * A path that cannot be read (a permission error, a symlink loop) counts as missing, so one bad entry does not stop the scan or the dev server that runs it.
+ */
+const hasSkillFile = (projectRoot: string, name: string): boolean => {
+    try {
+        const path = skillFilePath(projectRoot, name);
+
+        if (statSync(path, { throwIfNoEntry: false })?.isFile() !== true) {
+            return false;
+        }
+
+        const descriptor = openSync(path, skillOpenFlags());
+
+        try {
+            return fstatSync(descriptor).isFile();
+        } finally {
+            closeSync(descriptor);
+        }
+    } catch {
+        return false;
+    }
+};
+
+/**
+ * Whether the router skill is installed, as {@link detectAgentRules} decides it, without blocking the event loop:
+ * the Studio hosts render on a request, where a slow project filesystem would stall every other request.
+ */
+const probeAgentRulesInstalled = async (projectRoot: string): Promise<boolean> => {
+    const path = skillFilePath(projectRoot, ROOT_SKILL_NAME);
+
+    try {
+        const entry = await stat(path);
+
+        if (!entry.isFile()) {
+            return false;
+        }
+
+        const handle = await open(path, skillOpenFlags());
+
+        try {
+            const opened = await handle.stat();
+
+            return opened.isFile();
+        } finally {
+            await handle.close();
+        }
+    } catch {
+        return false;
+    }
+};
 
 /**
  * Detect whether the Lunora agent skills are installed in `projectRoot` by
@@ -89,15 +150,24 @@ const detectAgentRules = (projectRoot: string): AgentRulesStatus => {
     const missing: string[] = [];
 
     for (const name of LUNORA_SKILL_NAMES) {
-        if (existsSync(skillFile(projectRoot, name))) {
+        if (hasSkillFile(projectRoot, name)) {
             present.push(name);
         } else {
             missing.push(name);
         }
     }
 
-    return { installed: existsSync(skillFile(projectRoot, ROOT_SKILL_NAME)), missing, present };
+    return { installed: hasSkillFile(projectRoot, ROOT_SKILL_NAME), missing, present };
 };
 
 export type { AgentRulesStatus };
-export { AGENT_RULES_DIR, AGENT_RULES_HINT, AGENT_RULES_HINT_ENV, claimAgentRulesHint, detectAgentRules, LUNORA_SKILL_NAMES, ROOT_SKILL_NAME };
+export {
+    AGENT_RULES_DIR,
+    AGENT_RULES_HINT,
+    AGENT_RULES_HINT_ENV,
+    claimAgentRulesHint,
+    detectAgentRules,
+    LUNORA_SKILL_NAMES,
+    probeAgentRulesInstalled,
+    ROOT_SKILL_NAME,
+};

@@ -350,6 +350,7 @@ interface EmitAppOptions {
     liveStreamDeclarations?: ReadonlyArray<LiveStreamIR>;
     liveStreams?: boolean;
     liveStreamsWithheld?: boolean;
+    rlsProtectedTables?: ReadonlyArray<string>;
     securityHeaders?: boolean | SecurityHeadersOptions;
     spaAssetsBindings?: ReadonlyArray<string>;
     studioAssetsBinding?: string;
@@ -430,6 +431,11 @@ interface FunctionIR {
     filePath: string;
     kind: "action" | "mutation" | "query" | "stream";
     lifecycle?: "connect" | "disconnect" | "init" | "reactor" | "socket" | "whisper";
+    listener?: {
+        alias?: true;
+        event: string;
+        untraced?: true;
+    };
     meta?: Record<string, unknown> | "unloaded";
     output?: ValidatorIR;
     readsIp?: true;
@@ -613,6 +619,7 @@ interface LunoraProjectConfig {
     app?: unknown;
     codegen?: unknown;
     durableObjects?: unknown;
+    env?: unknown;
     remote?: unknown;
     security?: unknown;
     target?: unknown;
@@ -749,7 +756,7 @@ interface PlatformDiagnostic {
     feature?: CapabilityKey;
     level: "error" | "warn";
     message: string;
-    name: "platform_live_stream_delivery_authorization" | "platform_socket_delivery_authorization" | "platform_undeclared_feature" | "platform_unknown_target" | "platform_unreadable_target" | "platform_unsupported_feature" | "platform_vector_dimensions_out_of_range";
+    name: "browser_not_configured" | "platform_live_stream_delivery_authorization" | "platform_socket_delivery_authorization" | "platform_undeclared_feature" | "platform_unknown_target" | "platform_unreadable_target" | "platform_unsupported_feature" | "platform_vector_dimensions_out_of_range";
     remediation: string;
     target: string;
 }
@@ -773,6 +780,10 @@ interface ProjectConfigLiterals {
     };
     durableObjects?: {
         merge?: boolean;
+        unreadable?: boolean;
+    };
+    env?: {
+        optional?: string[];
         unreadable?: boolean;
     };
     remote?: boolean;
@@ -840,6 +851,7 @@ interface QueueIR {
     exportName: string;
     filePath: string;
     handlerSite?: HandlerSiteIR;
+    hasSchema?: true;
     line?: number;
     mode: "pull" | "push";
     name: string;
@@ -888,6 +900,7 @@ interface RlsMetadataIR {
 
 ```ts
 interface RlsPolicyIR {
+    effect?: "forbid";
     file: string;
     on: "delete" | "insert" | "read" | "update";
     procedure: string;
@@ -903,6 +916,7 @@ interface RlsProcedureIR {
     file: string;
     line?: number;
     rlsTables: string[];
+    rlsUnresolved?: boolean;
     tablesRead: string[];
     tablesWritten: string[];
     usesRls: boolean;
@@ -1113,6 +1127,7 @@ interface StorageRulesMetadataIR {
 interface TableIR {
     aggregateIndexed?: true;
     commitOrdered?: boolean;
+    componentInternal?: true;
     extensionFromPackage?: true;
     extensionKey?: string;
     externallyManaged?: boolean;
@@ -1169,6 +1184,7 @@ interface TargetScope {
 interface TopicIR {
     exportName: string;
     filePath: string;
+    hasSchema?: true;
     line?: number;
 }
 ```
@@ -1183,10 +1199,13 @@ const VERSION = "0.0.0";
 
 ```ts
 interface ValidatorIR {
+    acceptsUndefined?: true;
     bucket?: string;
     column?: ColumnMetaIR;
     hasRefinement?: boolean;
     inner?: ValidatorIR;
+    inputAcceptsUndefined?: true;
+    inputTsType?: string;
     keyType?: ValidatorIR;
     kind: string;
     literalValue?: string;
@@ -1590,13 +1609,13 @@ const emitScheduler: (hasScheduler: boolean) => string;
 ### `emitServer` (const)
 
 ```ts
-const emitServer: ({ agents, authClaims, capabilities, containers, env, hasVectors, hasFlags, hasNotify, identity, queues, schema, services, storageRuleBuckets, topics, useUmbrella, workflows }?: EmitServerOptions) => string;
+const emitServer: ({ agents, authClaims, capabilities, containers, env, hasVectors, hasEvents, hasFlags, hasNotify, identity, queues, schema, services, storageRuleBuckets, topics, useUmbrella, workflows }?: EmitServerOptions) => string;
 ```
 
 ### `emitShard` (const)
 
 ```ts
-const emitShard: ({ advisories, agents, capabilities, containers, env, flagKeys, hasFlags, hasNotify, hasRooms, hasSecretValues, hasSensitiveArgs, hasSockets, lazyFunctions, hasVectors, liveStreamDeclarations, liveStreams, maskMetadata, mutators, queues, rlsMetadata, schema, schemaSnapshot, shapes, storageRules, studioFeatures, hasIpReaders, services, topics, useUmbrella, workflowEvents, workflows }: EmitShardOptions) => string;
+const emitShard: ({ advisories, agents, capabilities, containers, env, flagKeys, eventListeners, hasFlags, hasNotify, hasRooms, hasSecretValues, hasSensitiveArgs, hasSockets, lazyFunctions, hasVectors, liveStreamDeclarations, liveStreams, maskMetadata, mutators, queues, rlsMetadata, schema, schemaSnapshot, shapes, storageRules, studioFeatures, hasIpReaders, services, topics, useUmbrella, workflowEvents, workflows }: EmitShardOptions) => string;
 ```
 
 ### `emitVectors` (const)
@@ -1790,6 +1809,12 @@ const readPackageDependencies: (projectRoot: string) => Set<string> | undefined;
 const readProjectConfigLiterals: (projectRoot: string) => ProjectConfigLiterals;
 ```
 
+### `readProjectEnvOptional` (const)
+
+```ts
+const readProjectEnvOptional: (projectRoot: string) => string[];
+```
+
 ### `readProjectLazyFunctions` (const)
 
 ```ts
@@ -1892,7 +1917,7 @@ const tsconfigFingerprint: (tsconfigPath: string) => string;
 ### `validatorIrToJsonSchema` (const)
 
 ```ts
-const validatorIrToJsonSchema: (validator: ValidatorIR) => JsonSchema;
+const validatorIrToJsonSchema: (validator: ValidatorIR, side: SchemaSide) => JsonSchema;
 ```
 
 ## `@lunora/codegen/sdk`
@@ -2374,7 +2399,7 @@ const CAPABILITY_ROWS: readonly [
         readonly serverCtxField: "\n    /** Browser Rendering (screenshots/PDF/scrape). Non-deterministic — available only in actions. */\n    readonly browser: import(\"@lunora/browser\").Browser;";
         readonly shardBinding: {
             readonly clientType: "Browser";
-            readonly missingMessage: "ctx.browser: provide a `browser` config thunk, e.g. `browser: (env) => createBrowser({ binding: env.BROWSER, playwright: () => import('@cloudflare/playwright') })`.";
+            readonly missingMessage: "ctx.browser: no browser helper is configured. Add `.browser((env) => createBrowser({ binding: env.BROWSER, playwright: () => import('@cloudflare/playwright') }))` to your defineApp() chain (or pass `browser` to createShardDO), and a `browser` binding named BROWSER to wrangler.jsonc.";
             readonly stubMethods: readonly [
                 "cancelCrawl",
                 "connect",
@@ -2481,6 +2506,7 @@ const CAPABILITY_ROWS: readonly [
                 };
                 readonly unvouchableReads: readonly [
                     "get",
+                    "getMany",
                     "getRaw",
                     "getWithMetadata",
                     "list"
@@ -2491,6 +2517,7 @@ const CAPABILITY_ROWS: readonly [
             readonly stubMethods: readonly [
                 "delete",
                 "get",
+                "getMany",
                 "getRaw",
                 "getWithMetadata",
                 "list",
@@ -2781,6 +2808,7 @@ interface EmitServerOptions {
     capabilities?: ReadonlySet<CapabilityKey>;
     containers?: ReadonlyArray<ContainerIR>;
     env?: EnvIR;
+    hasEvents?: boolean;
     hasFlags?: boolean;
     hasNotify?: boolean;
     hasVectors?: boolean;
@@ -2804,6 +2832,7 @@ interface EmitShardOptions {
     capabilities?: ReadonlySet<CapabilityKey>;
     containers?: ReadonlyArray<ContainerIR>;
     env?: EnvIR;
+    eventListeners?: Readonly<Record<string, ReadonlyArray<string>>>;
     flagKeys?: ReadonlyArray<{
         key: string;
         type: "boolean" | "number" | "object" | "string";

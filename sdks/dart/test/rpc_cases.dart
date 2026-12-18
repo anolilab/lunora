@@ -170,7 +170,7 @@ void caseAuthTokenRedactedWhenPrinted() {
   covers('auth_token_redacted_when_printed');
 
   const token = 'lunora-secret-7f3a9c'; // secret-scanner:allow -- test fixture
-  final client = LunoraClient(url: 'https://app.example', authToken: token);
+  final client = LunoraClient(url: 'https://app.example', authSubject: 'user-1', authToken: token);
 
   for (final (what, printed) in <(String, String)>[
     ('client', client.toString()),

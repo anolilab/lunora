@@ -26,6 +26,9 @@
  * for this out-of-package file under `tsc --noEmit`).
  */
 
+import { checkFlagSchema, isFlagDefault } from "./flag-schema";
+import type { FlagSchema, FlagSchemaVerdict, FlagValue } from "./flag-schema";
+
 /**
  * The reserved runtime path the generated flag-subscription read override
  * answers. Any `__lunora_flags__:` path routes there (the suffix is free), and
@@ -42,9 +45,6 @@
  * evaluation belongs in a server function, via `ctx.flags.*`.
  */
 const FLAGS_EVAL_PATH = "__lunora_flags__:eval";
-
-/** The value kinds a flag resolves to — OpenFeature's boolean / number / string / structured (JSON) flags. */
-type FlagValue = boolean | number | string | { [key: string]: unknown } | unknown[] | null;
 
 /** Wire args the generated flag-subscription read override reads: the key, its value kind, and the fallback. */
 interface FlagSubscribeArgs extends Record<string, unknown> {
@@ -84,11 +84,19 @@ interface FlagClient {
 /** A typed reference to the reserved flags channel so `client.subscribe` infers its args/return. */
 const flagsReference: FlagsReference = { __lunoraRef: FLAGS_EVAL_PATH };
 
-/** What identifies one flag read on the wire. */
+/** The options every single-flag client reader takes. */
+interface FlagReadOptions<T extends FlagValue> {
+    /** Each pushed value must satisfy it; a value that fails resolves the default and is logged. */
+    schema?: FlagSchema<T> | undefined;
+}
+
+/** What identifies one flag read. Only `default` and `key` go on the wire. */
 interface FlagSubscription<T extends FlagValue> {
     /** Held until the first evaluation lands, and re-applied on any failure (see {@link subscribeFlag}). */
     default: T;
     key: string;
+    /** Each pushed value must satisfy it; the caller gets the schema's output. */
+    schema?: FlagSchema<T> | undefined;
 }
 
 /**
@@ -103,28 +111,80 @@ interface FlagSubscription<T extends FlagValue> {
  * `ctx.flags`. Both halves live here so a future change to that contract is one
  * edit rather than ten.
  *
+ * With a `schema`, a pushed value that fails it (or makes it throw) resolves
+ * `default` too and is logged, through the same check as `ctx.flags.object` (`shared/flag-schema.ts`). A value equal
+ * to `default` is checked as well: the wire carries only the value, so a configured
+ * value that matches the default cannot be told from the default the server hands
+ * back for a missing flag, and skipping the schema would bypass its transforms. If
+ * the schema rejects such a value (the default is an output a transforming schema may
+ * not accept) the caller gets `default` without a log line, since the two are the
+ * same value. An async verdict is dropped once a newer push, an error or the
+ * unsubscribe overtakes it, so a slow check never overwrites a later value.
+ *
  * The caller owns its own SSR guard and reactive write-back; see the file
  * header.
  */
 const subscribeFlag = <T extends FlagValue>(client: FlagClient, args: FlagSubscription<T>, set: (value: T) => void): (() => void) => {
+    const { default: fallback, key, schema } = args;
+    let generation = 0;
+
+    const reject = (reason: string): void => {
+        console.error(`@lunora: flag "${key}" does not match its schema, using the default: ${reason}`);
+        set(fallback);
+    };
+
+    const receive = (next: FlagValue): void => {
+        generation += 1;
+
+        if (schema === undefined) {
+            set(next as T);
+
+            return;
+        }
+
+        const isDefault = isFlagDefault(next, fallback);
+        const current = generation;
+        const settle = (verdict: FlagSchemaVerdict<T>): void => {
+            if (current !== generation) {
+                return;
+            }
+
+            if (verdict.ok) {
+                set(verdict.value);
+            } else if (isDefault) {
+                set(fallback);
+            } else {
+                reject(verdict.message);
+            }
+        };
+
+        const verdict = checkFlagSchema(schema, next);
+
+        if ("then" in verdict) {
+            // `checkFlagSchema` turns a rejection into a failed verdict, so this never rejects.
+            void verdict.then(settle);
+        } else {
+            settle(verdict);
+        }
+    };
+
     try {
-        return client.subscribe(
-            flagsReference,
-            { default: args.default, key: args.key, type: flagKind(args.default) },
-            (next) => {
-                set(next as T);
+        const unsubscribe = client.subscribe(flagsReference, { default: fallback, key, type: flagKind(fallback) }, receive, {
+            onError: () => {
+                generation += 1;
+                set(fallback);
             },
-            {
-                onError: () => {
-                    set(args.default);
-                },
-            },
-        );
+        });
+
+        return () => {
+            generation += 1;
+            unsubscribe();
+        };
     } catch {
         // The attach threw (e.g. the client is closed). Keep the default.
         return () => {};
     }
 };
 
-export type { FlagSubscription, FlagValue };
+export type { FlagReadOptions, FlagSchema, FlagSubscription, FlagValue };
 export { flagKind, subscribeFlag };

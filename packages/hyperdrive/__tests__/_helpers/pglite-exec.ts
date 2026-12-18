@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite";
+import { PGlite, types } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 import type { SqlExec } from "@lunora/sql-store";
 
@@ -36,7 +36,13 @@ interface PgliteHarness {
  * hyperdrive suite goes through — to save a wasm registration nothing measured.
  */
 const createPgliteHarness = async (): Promise<PgliteHarness> => {
-    const database = new PGlite({ extensions: { vector } });
+    // PGlite parses a zone-less `timestamp` with `new Date(text)` (host local time) but serializes a `Date` with
+    // `toISOString()` (UTC), so a value read back and sent as a parameter shifts by the host's UTC offset and
+    // matches nothing outside UTC. Read it as UTC to make the round trip symmetric on any host timezone.
+    const database = new PGlite({
+        extensions: { vector },
+        parsers: { [types.TIMESTAMP]: (value: string) => new Date(`${value.replace(" ", "T")}Z`) },
+    });
 
     await database.waitReady;
 

@@ -1,3 +1,20 @@
+## @lunora/notify [1.0.0-alpha.118](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.117...@lunora/notify@1.0.0-alpha.118) (2026-12-06)
+
+- fix(notify): keep each receipt's reason when one payload is sent twice at once (#1864)
+
+## @lunora/notify [1.0.0-alpha.117](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.116...@lunora/notify@1.0.0-alpha.117) (2026-12-06)
+
+- feat(notify)!: per-tenant chat and webhook destinations with a guard (#1863)
+
+## @lunora/notify [1.0.0-alpha.116](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.115...@lunora/notify@1.0.0-alpha.116) (2026-12-06)
+
+- feat(queue): reject malformed queue and topic messages with a schema (#1856)
+
+## @lunora/notify [1.0.0-alpha.115](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.114...@lunora/notify@1.0.0-alpha.115) (2026-12-05)
+
+- fix: make silent failures loud across packages (#1846)
+- fix: treat a deploy as development only when every env var says so (#1843)
+
 ## @lunora/notify [1.0.0-alpha.114](https://github.com/anolilab/lunora/compare/@lunora/notify@1.0.0-alpha.113...@lunora/notify@1.0.0-alpha.114) (2026-12-01)
 
 - deps(test)!: update vitest to 5 and CodSpeed to 6 (#1804)

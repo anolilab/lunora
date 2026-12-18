@@ -15,7 +15,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { ArgsOf, FunctionReference, QueueWorkpool, Scheduler, Workpool } from "../src/types";
+import type { ArgsOf, CronTargetArgs, FunctionReference, QueueWorkpool, Scheduler, ScheduleTargetArgs, WorkflowReference, Workpool } from "../src/types";
 
 /** Stand-in for a generated `api.billing.charge` reference (see `_generated/api.ts`). */
 type ChargeRef = FunctionReference<"mutation", { amount: number; currency: string }, { ok: boolean }>;
@@ -82,5 +82,91 @@ describe("scheduling entry points", () => {
         };
 
         expect(typeChecks).toBeTypeOf("function");
+    });
+});
+
+describe("workflow targets", () => {
+    it("types a direct definition's args from its caller-side params, not the handler side", () => {
+        expect.assertions(1);
+
+        // The shape a `defineWorkflow` definition with a defaulting `params` schema has:
+        // callers may omit `priority`, the handler always sees it.
+        type Definition = WorkflowReference<{ orderId: string; priority: "high" | "normal" }> & {
+            readonly __paramsInput?: { orderId: string; priority?: "high" | "normal" };
+        };
+
+        const scheduled: ScheduleTargetArgs<Definition> = { orderId: "1" };
+        const cron: CronTargetArgs<Definition> = { orderId: "1" };
+
+        // @ts-expect-error -- `orderId` is still required
+        const missing: ScheduleTargetArgs<Definition> = {};
+
+        expect([scheduled, cron, missing]).toHaveLength(3);
+    });
+
+    it("rejects a primitive or null the schema accepts, since a scheduled start carries only an object", () => {
+        expect.assertions(1);
+
+        type Definition = WorkflowReference<{ orderId: string }> & { readonly __paramsInput?: string | { orderId: string } | null };
+
+        const accepted: CronTargetArgs<Definition> = { orderId: "1" };
+
+        // @ts-expect-error -- codegen would deploy this as `{}`
+        const primitive: CronTargetArgs<Definition> = "1";
+        // @ts-expect-error -- the run's shard stamp would spread it into an indexed object
+        const oneShot: ScheduleTargetArgs<Definition> = "1";
+        // @ts-expect-error -- the scheduler stores `null` args as `{}`
+        const nullArgs: ScheduleTargetArgs<Definition> = null;
+
+        expect([accepted, primitive, oneShot, nullArgs]).toHaveLength(4);
+    });
+
+    it("gives an untyped workflow reference an open record, not unknown", () => {
+        expect.assertions(1);
+
+        const record: CronTargetArgs<WorkflowReference<unknown>> = { region: "eu" };
+
+        // @ts-expect-error -- `jobs()` reports args as a record
+        const number: CronTargetArgs<WorkflowReference<unknown>> = 0;
+
+        expect([record, number]).toHaveLength(2);
+    });
+
+    it("keeps an array out of a cron's args, which codegen would deploy as {}", () => {
+        expect.assertions(1);
+
+        type Definition = WorkflowReference<string[]> & { readonly __paramsInput?: string[] | { tags: string[] } };
+
+        const accepted: CronTargetArgs<Definition> = { tags: ["a"] };
+
+        // @ts-expect-error -- an array is not an object literal
+        const array: CronTargetArgs<Definition> = ["a"];
+
+        expect([accepted, array]).toHaveLength(2);
+    });
+
+    it("schedules a generated reference whose params admit null", () => {
+        expect.assertions(1);
+
+        const typeChecks = (): void => {
+            const nullable = { className: "DigestWorkflow", isLunoraWorkflow: true, name: "digest" } as WorkflowReference<{ region: string } | null>;
+
+            scheduler.runAfter(1000, nullable, { region: "eu" }).catch(() => undefined);
+        };
+
+        expect(typeChecks).toBeTypeOf("function");
+    });
+
+    it("keeps reading a generated reference's params from __params", () => {
+        expect.assertions(1);
+
+        type Generated = WorkflowReference<{ orderId: string }>;
+
+        const accepted: ScheduleTargetArgs<Generated> = { orderId: "1" };
+
+        // @ts-expect-error -- `orderId` is required
+        const missing: CronTargetArgs<Generated> = {};
+
+        expect([accepted, missing]).toHaveLength(2);
     });
 });

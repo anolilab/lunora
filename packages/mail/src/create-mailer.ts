@@ -8,9 +8,46 @@ import { toQueuedPayload } from "./queue";
 import renderEmail from "./render";
 import createResendTransport from "./resend-transport";
 import { MailSendError } from "./send-error";
-import type { LunoraMailOptions, Mailer, MailTransport, SendOptions, SendPayload } from "./types";
+import type { LunoraMailOptions, Mailer, MailTransport, SendOptions, SendPayload, TemplateSendOptions } from "./types";
 
 const DEFAULT_SEND_TIMEOUT_MS = 60_000;
+
+const TEMPLATE_CONTENT_FIELDS = ["html", "react", "subject", "text"] as const;
+
+/** Copy the caller's recipient lists and headers, so one refilled for the next message while this one renders or waits is not sent. */
+const detach = <T extends Pick<SendOptions, "bcc" | "cc" | "headers" | "to">>(input: T): T => {
+    return {
+        ...input,
+        bcc: input.bcc && [...input.bcc],
+        cc: input.cc && [...input.cc],
+        headers: input.headers && { ...input.headers },
+        to: Array.isArray(input.to) ? [...input.to] : input.to,
+    };
+};
+
+/** Render a template send into a plain one, so every check below sees the subject and body it produced. */
+const fromTemplate = async (options: TemplateSendOptions): Promise<SendOptions> => {
+    const { locale, template, ...addressing } = options;
+    // The types forbid these beside a template, but a spread of an existing send's options or an untyped caller can
+    // still carry them, and `react` would fill a body part the template left out.
+    const carried: Readonly<Record<string, unknown>> = addressing;
+
+    if (TEMPLATE_CONTENT_FIELDS.some((field) => carried[field] !== undefined)) {
+        throw new MailSendError({
+            message: "@lunora/mail: a template renders its own subject and body — pass `subject`/`html`/`text`/`react` or `template`, not both",
+            retryable: false,
+        });
+    }
+
+    const rendered = await template.render({ locale });
+
+    // Whatever the transport takes, a template that renders no subject is broken, so refuse it before it is sent or queued.
+    if (rendered.subject === "") {
+        throw new MailSendError({ message: "@lunora/mail: a message needs a non-empty `subject`", retryable: false });
+    }
+
+    return { ...addressing, html: rendered.html, subject: rendered.subject, text: rendered.text };
+};
 
 /** `setTimeout`'s largest delay: anything above it fires at once, failing every send as outcome-unknown. */
 const MAX_SEND_TIMEOUT_MS = 2_147_483_647;
@@ -113,6 +150,10 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
     }
 
     const transport = options.transport ?? buildDefaultTransport(options);
+    // Both providers refuse an empty subject, and the dev capture stands in for one. A custom transport decides for
+    // itself, and a queue-only producer leaves it to the consumer's transport.
+    const refusesEmptySubject =
+        isCaptureTransport(transport) || (options.transport === undefined && (Boolean(options.cloudflareSend) || Boolean(options.apiKey)));
 
     const buildPayload = async (options_: SendOptions): Promise<SendPayload> => {
         let { html } = options_;
@@ -129,6 +170,10 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         // header block, so they need the same CR/LF rejection the address
         // fields get. Validated here so both send() and queue() are covered.
         assertSafeHeaderValue("subject", options_.subject);
+
+        if (options_.subject === "" && refusesEmptySubject) {
+            throw new MailSendError({ message: "@lunora/mail: a message needs a non-empty `subject`", retryable: false });
+        }
 
         // Checked at enqueue too, so a key the provider would refuse never reaches the consumer.
         assertValidIdempotencyKey(options_.idempotencyKey);
@@ -176,9 +221,12 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         };
     };
 
-    const send = async (options_: SendOptions): Promise<{ id: string }> => {
-        const payload = await buildPayload(options_);
-        const { idempotencyKey } = options_;
+    const send: Mailer["send"] = async (input) => {
+        // Copied before the first await, so a caller reusing one options object, or its arrays, gets each call's fields.
+        const own = detach(input);
+        const plain = own.template === undefined ? own : await fromTemplate(own);
+        const payload = await buildPayload(plain);
+        const { idempotencyKey } = plain;
 
         try {
             return await withSendDeadline(transport.send(payload, { idempotencyKey }), sendTimeoutMs);
@@ -203,7 +251,7 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         }
     };
 
-    const queue = async (options_: SendOptions): Promise<{ queued: true }> => {
+    const queue: Mailer["queue"] = async (input) => {
         if (!options.queue) {
             // Dev capture mode has no Queue binding, so a real enqueue is
             // impossible. Rather than throw (which would break any auth/registry
@@ -212,8 +260,8 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
             // studio inbox. Production paths always pass a real `queue` binding
             // and never hit this branch, so real-queue behavior is unchanged.
             if (isCaptureTransport(transport)) {
-                // Through `send()`, so the capture gets the same deadline and key as a real send.
-                await send(options_);
+                // Through `send()`, so the capture gets the same deadline and key as a real send, and a template renders once.
+                await send(input);
 
                 return { queued: true };
             }
@@ -225,7 +273,10 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         // cannot carry the raw `react` field. We render to html/text up
         // front and serialise only the rendered output — the consumer
         // pattern intentionally works on pre-rendered payloads.
-        const payload = await buildPayload(options_);
+        // Rendered only once a binding exists, so a missing one is reported without running the template.
+        const own = detach(input);
+        const plain = own.template === undefined ? own : await fromTemplate(own);
+        const payload = await buildPayload(plain);
 
         // Mint the idempotency key HERE, at enqueue time — never inside the
         // consumer, where Cloudflare Queues' at-least-once redelivery would mint
@@ -234,7 +285,7 @@ const createMailer = (options: LunoraMailOptions): Mailer => {
         // stable key a consumer can dedupe against. `randomSessionId` is the
         // shared generator: `randomUUID` where available, Web Crypto bytes
         // otherwise — a bare `crypto.randomUUID()` throws on runtimes lacking it.
-        const idempotencyKey = options_.idempotencyKey ?? randomSessionId();
+        const idempotencyKey = plain.idempotencyKey ?? randomSessionId();
 
         await options.queue.send(toQueuedPayload({ ...payload, idempotencyKey }));
 

@@ -1,3 +1,4 @@
+import { resolveWorkflowParams } from "@lunora/workflow";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentLoopOptions } from "../src/agent-loop";
@@ -185,6 +186,51 @@ describe(compileAgentWorkflow, () => {
 
             expect(received.instanceId).toBe("wf-instance-1");
             expect(received.step).toBeDefined();
+        });
+    });
+
+    describe("run params schema", () => {
+        const resolveParams = async (payload: unknown): Promise<unknown> => {
+            const { params: schema } = compileAgentWorkflow(minimalAgent(), "support");
+
+            return resolveWorkflowParams({ exportName: "support", payload, schema });
+        };
+
+        it("declares a params schema so a run started outside the typed API is checked", () => {
+            expect(compileAgentWorkflow(minimalAgent(), "support").params).toBeDefined();
+        });
+
+        it("accepts every field of AgentRunInput, optional ones absent or present", async () => {
+            await expect(resolveParams({ input: "hi", threadKey: "t-1" })).resolves.toStrictEqual({ input: "hi", threadKey: "t-1" });
+
+            const full = {
+                depth: 1,
+                input: "hi",
+                owner: "user-1",
+                replyRef: { channel: "slack", channelId: "C1", threadTs: "1.2" },
+                shardKey: "shard-a",
+                threadKey: "t-1",
+                title: "Title",
+            };
+
+            await expect(resolveParams(full)).resolves.toStrictEqual(full);
+        });
+
+        it("still accepts a ctx.parallel branch's params once the marker is removed", async () => {
+            await expect(resolveParams({ __lunoraBranch: { id: "b" }, input: "hi", threadKey: "t-1" })).resolves.toStrictEqual({
+                input: "hi",
+                threadKey: "t-1",
+            });
+        });
+
+        it.each([
+            ["a missing threadKey", { input: "hi" }, "threadKey"],
+            ["a non-string input", { input: 42, threadKey: "t-1" }, "input"],
+            ["a non-string owner", { input: "hi", owner: { id: 1 }, threadKey: "t-1" }, "owner"],
+            ["a non-numeric depth", { depth: "2", input: "hi", threadKey: "t-1" }, "depth"],
+            ["a replyRef on an unknown channel", { input: "hi", replyRef: { channel: "fax" }, threadKey: "t-1" }, "replyRef"],
+        ])("rejects %s with a VALIDATION_ERROR naming the field", async (_label, payload, field) => {
+            await expect(resolveParams(payload)).rejects.toMatchObject({ code: "VALIDATION_ERROR", message: expect.stringContaining(field) as string });
         });
     });
 });

@@ -1,7 +1,8 @@
 import type { LunoraAdminClient } from "@lunora/client/admin";
+import { ERROR_REFERENCE_URL } from "@lunora/errors";
 import { describe, expect, it, vi } from "vitest";
 
-import { ERROR_REFERENCE_URL, ERROR_TOOL_DEFINITIONS } from "../src/error-tools";
+import { ERROR_TOOL_DEFINITIONS } from "../src/error-tools";
 import { localTools } from "../src/local";
 import { callTool, toolDefinitions } from "../src/tools";
 

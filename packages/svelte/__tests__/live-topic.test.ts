@@ -5,6 +5,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, expectTypeOf, it, vi
 
 import { liveTopic } from "../src/live-topic";
 
+// The fetch the app gave its client: the adapter must hand it on, since the global one may not stream.
+const clientFetch = vi.hoisted(() => vi.fn<typeof fetch>());
+
 vi.mock(import("@lunora/client"), async (importOriginal) => {
     const actual = await importOriginal();
 
@@ -15,7 +18,7 @@ vi.mock(import("@lunora/client"), async (importOriginal) => {
 vi.mock(import("../src/context"), async (importOriginal) => {
     const actual = await importOriginal();
 
-    return { ...actual, getLunoraClient: () => ({ url: "https://api.test" }) as never };
+    return { ...actual, getLunoraClient: () => ({ configuredFetch: clientFetch, url: "https://api.test" }) as never };
 });
 
 const subscribeMock = vi.mocked(subscribeLiveTopic);
@@ -66,7 +69,9 @@ describe("liveTopic store", () => {
         const stop = store.subscribe(() => {});
 
         expect(subscribeMock).toHaveBeenCalledTimes(1);
-        expect(subscribeMock).toHaveBeenCalledWith(expect.objectContaining({ headers: { "x-tenant": "a" }, topic: "post:1", url: URL, withCredentials: true }));
+        expect(subscribeMock).toHaveBeenCalledWith(
+            expect.objectContaining({ fetch: clientFetch, headers: { "x-tenant": "a" }, topic: "post:1", url: URL, withCredentials: true }),
+        );
 
         stop();
     });

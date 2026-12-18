@@ -26,7 +26,7 @@ const validatorToDrizzleColumn = (validator: ValidatorIR): DrizzleColumn => {
                 builder: "text",
                 mode: "json",
                 notNull: true,
-                typeAnnotation: validatorToType(validator),
+                typeAnnotation: validatorToType(validator, "output"),
             };
         }
         case "bigint": {
@@ -50,7 +50,7 @@ const validatorToDrizzleColumn = (validator: ValidatorIR): DrizzleColumn => {
             // drizzle's json mode would `JSON.parse` that and throw on every read.
             // The `$type<…>()` annotation still carries the type recovered from
             // `~standard.types.output`, so `Doc_*` sees the real shape.
-            return { builder: "text", notNull: true, typeAnnotation: validatorToType(validator) };
+            return { builder: "text", notNull: true, typeAnnotation: validatorToType(validator, "output") };
         }
         case "id": {
             return { builder: "text", notNull: true };

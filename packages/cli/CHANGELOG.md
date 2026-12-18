@@ -1,3 +1,95 @@
+## @lunora/cli [1.0.0-alpha.544](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.543...@lunora/cli@1.0.0-alpha.544) (2026-12-18)
+
+- feat(runtime): let a named token open the live connection (#1950)
+
+## @lunora/cli [1.0.0-alpha.543](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.542...@lunora/cli@1.0.0-alpha.543) (2026-12-18)
+
+- fix(shard-engine): replay remote-write updates as the rows the mirror stored (#1939)
+
+## @lunora/cli [1.0.0-alpha.542](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.541...@lunora/cli@1.0.0-alpha.542) (2026-12-17)
+
+- feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)
+
+## @lunora/cli [1.0.0-alpha.541](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.540...@lunora/cli@1.0.0-alpha.541) (2026-12-17)
+
+- fix(runtime): keep a rotated admin token ended after a restore (#1933)
+
+## @lunora/cli [1.0.0-alpha.540](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.539...@lunora/cli@1.0.0-alpha.540) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+- fix(cli)!: stop the secrets gate asking for keys the app does not use (#1919)
+
+## @lunora/cli [1.0.0-alpha.539](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.538...@lunora/cli@1.0.0-alpha.539) (2026-12-17)
+
+- feat(studio): show remote-data sessions in Studio and run them under vite (#1928)
+
+## @lunora/cli [1.0.0-alpha.538](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.537...@lunora/cli@1.0.0-alpha.538) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
+## @lunora/cli [1.0.0-alpha.537](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.536...@lunora/cli@1.0.0-alpha.537) (2026-12-16)
+
+- fix(cli): stop a first deploy failing after it has already published (#1920)
+
+## @lunora/cli [1.0.0-alpha.536](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.535...@lunora/cli@1.0.0-alpha.536) (2026-12-16)
+
+- feat(studio)!: switch between named deployments and host the Studio safely (#1921)
+
+## @lunora/cli [1.0.0-alpha.535](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.534...@lunora/cli@1.0.0-alpha.535) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
+## @lunora/cli [1.0.0-alpha.534](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.533...@lunora/cli@1.0.0-alpha.534) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+- feat(cli)!: app secrets in the gate, `doctor --strict` replaces `env doctor`, `alchemy init` (#1881)
+- feat: explain an RLS decision from Studio, MCP and the CLI (#1895)
+- feat(mail)!: add localized email templates (#1900)
+- fix(vite): prepare .dev.vars beside the worker's wrangler config (#1902)
+
+## @lunora/cli [1.0.0-alpha.533](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.532...@lunora/cli@1.0.0-alpha.533) (2026-12-15)
+
+- fix(runtime): skip jurisdiction pin in local dev (#1889)
+
+## @lunora/cli [1.0.0-alpha.532](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.531...@lunora/cli@1.0.0-alpha.532) (2026-12-14)
+
+- fix!: close the remaining whisper refusal and join gaps (#1880)
+
+## @lunora/cli [1.0.0-alpha.531](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.530...@lunora/cli@1.0.0-alpha.531) (2026-12-13)
+
+- fix(config)!: carry jurisdiction and current-beta imports into the Alchemy program (#1877)
+
+## @lunora/cli [1.0.0-alpha.530](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.529...@lunora/cli@1.0.0-alpha.530) (2026-12-11)
+
+- fix!: count only files as skills, report whisper refusals (#1874)
+- fix(cli): say --prod falls back to the production link (#1875)
+- Release 1.0.0-alpha.530. Commit 5b9586c set this version and it was never published, so it is released from HEAD.
+
+## @lunora/cli [1.0.0-alpha.529](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.528...@lunora/cli@1.0.0-alpha.529) (2026-12-10)
+
+- feat!: add migrate and report-bug skills, default error docsUrl (#1869)
+
+## @lunora/cli [1.0.0-alpha.528](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.527...@lunora/cli@1.0.0-alpha.528) (2026-12-04)
+
+- fix(cli): add better-auth plugins at the app's own better-auth version (#1839)
+
+## @lunora/cli [1.0.0-alpha.527](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.526...@lunora/cli@1.0.0-alpha.527) (2026-12-04)
+
+- feat(payment)!: gate the dev provider on the shared dev rule (#1841)
+
+## @lunora/cli [1.0.0-alpha.526](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.525...@lunora/cli@1.0.0-alpha.526) (2026-12-04)
+
+- feat(payment): add an offline dev payment provider (#1838)
+
+## @lunora/cli [1.0.0-alpha.525](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.524...@lunora/cli@1.0.0-alpha.525) (2026-12-04)
+
+- fix(config): read .dev.vars when checking the scheduler origin in dev (#1824)
+
+## @lunora/cli [1.0.0-alpha.524](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.523...@lunora/cli@1.0.0-alpha.524) (2026-12-04)
+
+- fix(auth): mock the new plugin in the cli test and guard the audit key (#1834)
+
 ## @lunora/cli [1.0.0-alpha.523](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.522...@lunora/cli@1.0.0-alpha.523) (2026-12-02)
 
 - feat(auth): idempotent ensureUser on the admin plane and lunora auth seed (#1786)

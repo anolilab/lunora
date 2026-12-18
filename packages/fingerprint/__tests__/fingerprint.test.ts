@@ -187,7 +187,7 @@ describe("fingerprintError (Lunora adapter)", () => {
     it("falls back to code then culprit for the title when the message is empty", () => {
         expect.assertions(2);
 
-        expect(fingerprintError({ functionPath: "a:b", message: "", code: "RATE_LIMITED" }).title).toBe("RATE_LIMITED");
+        expect(fingerprintError({ functionPath: "a:b", message: "", code: "TOO_MANY_REQUESTS" }).title).toBe("TOO_MANY_REQUESTS");
         expect(fingerprintError({ functionPath: "a:b", message: "" }).title).toBe("a:b");
     });
 

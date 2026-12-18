@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { findTsconfig, fingerprintSchemaSources, listLunoraSourceFiles, PROJECT_CONFIG_FILENAMES, projectConfigCandidatePaths } from "@lunora/codegen";
 import {
+    activeWranglerEnvironment,
     AGENT_RULES_HINT,
     claimAgentRulesHint,
     CODEGEN_ENV,
@@ -14,6 +15,7 @@ import {
     fillDevSecrets,
     inferLunoraBindings,
     isCodegenDisabled,
+    localWorkerEnvFiles,
     lunoraLine,
     runPostCodegenHook,
     secretSourcesFromBindings,
@@ -31,6 +33,7 @@ import { createReusableProject, runCodegenPass } from "./codegen";
 import type { CompilationLike, CompilerLike } from "./compiler";
 import { resolveRunnableTargetOrThrow } from "./options";
 import type { ResolvedLunoraRspackOptions } from "./types";
+import { resolveDevWorkerTarget } from "./worker";
 
 /** Tap name Rspack attributes this plugin's hooks to, in stats and in profiling output. */
 const PLUGIN_NAME = "LunoraRspackPlugin";
@@ -184,29 +187,33 @@ const secretSourcesOrUndefined = async (
  * All three steps are the shared `@lunora/config` implementations;
  * non-interactive runs decline silently.
  */
-const prepareDevSession = async (options: ResolvedLunoraRspackOptions): Promise<void> => {
+const prepareDevSession = async (options: ResolvedLunoraRspackOptions, wranglerArgs: ReadonlyArray<string>): Promise<void> => {
     const info = (message: string): void => {
         consoleLogger.info(lunoraLine(message));
     };
 
-    const scaffold = await ensureDevVariables({
-        confirm: createConfirm("[lunora] "),
-        cwd: options.projectRoot,
-        info,
-        warn: (message) => {
-            consoleLogger.warn(lunoraLine(message));
-        },
-    });
+    const warn = (message: string): void => {
+        consoleLogger.warn(lunoraLine(message));
+    };
+
+    // The worker reads its dev-vars file beside the config `--config` selects, for the environment `--env` selects.
+    const { env: environment, path: configPath } = resolveDevWorkerTarget(options.projectRoot, options.target, wranglerArgs);
+    const target = { configPath, cwd: configPath === undefined ? options.projectRoot : dirname(configPath), environment, projectRoot: options.projectRoot };
+    const scaffold = await ensureDevVariables({ ...target, confirm: createConfirm("[lunora] "), info, warn });
 
     // An unreadable dev-vars file was reported as "nothing written"; writing `.dev.vars` now would contradict it.
     if (scaffold.status !== "unreadable") {
-        const secretSources = await secretSourcesOrUndefined(options.projectRoot, options.schemaDir, info);
-        fillDevSecrets({ cwd: options.projectRoot, info, secretSources });
+        // A refusal (a link, a file git would stage) was reported, and the fill would be refused the same way.
+        if (scaffold.status !== "refused") {
+            const secretSources = await secretSourcesOrUndefined(options.projectRoot, options.schemaDir, info);
+            fillDevSecrets({ ...target, info, secretSources, warn });
+        }
+
         // `wrangler dev` loads `.dev.vars` but sets no `WORKER_ENV` of its own, and
         // this plugin never runs the Worker — so without this a developer running
         // plain `wrangler dev` alongside their build spends the session with
         // `isDevEnvironment` false. (`lunora dev` passes `--var` and is unaffected.)
-        ensureDevWorkerEnv(options.projectRoot, info);
+        ensureDevWorkerEnv(options.projectRoot, info, { configPath, environment });
     }
 
     if (!detectAgentRules(options.projectRoot).installed && claimAgentRulesHint()) {
@@ -283,7 +290,11 @@ class LunoraRspackPlugin {
     /** {@link linkedSourceTargets} as of the last pass that ran; only a pass can change which sources are linked. */
     #linkedSources: string[] = [];
 
-    public constructor(options: ResolvedLunoraRspackOptions) {
+    /** The arguments the dev worker is spawned with; `--config` / `--env` decide which local env it boots with. */
+    readonly #wranglerArgs: ReadonlyArray<string>;
+
+    public constructor(options: ResolvedLunoraRspackOptions, wranglerArgs: ReadonlyArray<string> = []) {
+        this.#wranglerArgs = wranglerArgs;
         this.#options = options;
         this.#schemaDirectory = resolve(options.projectRoot, options.schemaDir);
         this.#codegenDisabled = isCodegenDisabled(process.env[CODEGEN_ENV]);
@@ -315,7 +326,7 @@ class LunoraRspackPlugin {
 
         this.#started = true;
 
-        await prepareDevSession(this.#options);
+        await prepareDevSession(this.#options, this.#wranglerArgs);
     }
 
     /**
@@ -382,6 +393,7 @@ class LunoraRspackPlugin {
             // candidate is watched as a missing one. The config codegen reads for the
             // schema directory may sit above it, so those candidates are watched too:
             // its `codegen.exclude` decides which `lunora/` files the Project is seeded with.
+            const selectedConfig = this.#localEnvTarget().localConfigPath;
             const watched = [
                 ...WRANGLER_FILES.map((name) => resolve(this.#options.projectRoot, name)),
                 ...PROJECT_CONFIG_FILENAMES.map((name) => resolve(this.#options.projectRoot, name)),
@@ -389,6 +401,8 @@ class LunoraRspackPlugin {
                 ...projectBoundaryMarkers(this.#schemaDirectory),
                 ...nearerTsconfigPaths(this.#schemaDirectory, tsconfigPath),
                 ...this.#linkedSources,
+                ...this.#localEnvFiles(),
+                ...(selectedConfig === undefined ? [] : [selectedConfig]),
             ];
 
             for (const path of new Set(watched)) {
@@ -529,7 +543,7 @@ class LunoraRspackPlugin {
         // ponytail: a NON-idempotent postcodegen that rewrites a SOURCE file
         // differently each run still oscillates. Vite caps that with
         // MAX_SETTLE_RERUNS; add the same counter here if anyone hits it.
-        const fingerprint = this.#fingerprint(projectInputs);
+        let fingerprint = this.#fingerprint(projectInputs, watching);
 
         if (this.#shouldSkip(fingerprint)) {
             return;
@@ -545,7 +559,11 @@ class LunoraRspackPlugin {
             // session — the one thing this plugin promises never to do. Leaving
             // `#started` unset on failure lets the next rebuild retry it.
             if (!this.#started && watching) {
-                await prepareDevSession(this.#options);
+                await prepareDevSession(this.#options, this.#wranglerArgs);
+
+                // It writes `.dev.vars`, which the fingerprint covers: keep the one taken before it
+                // and the next compilation sees a change nothing but this pass made.
+                fingerprint = this.#fingerprint(projectInputs, watching);
             }
 
             this.#started = true;
@@ -618,11 +636,41 @@ class LunoraRspackPlugin {
      * Each part is hashed to a fixed-width digest before being combined, so no
      * concatenation of one part's content can impersonate another's.
      */
-    #fingerprint(projectInputs: string): string {
-        const wranglerPath = findWranglerFile(this.#options.projectRoot);
-        const parts = [fingerprintSchemaSources(this.#schemaDirectory), projectInputs, wranglerPath === undefined ? "" : readFileOrEmpty(wranglerPath)];
+    #fingerprint(projectInputs: string, watching: boolean): string {
+        // Validation reads the project's own config; the worker boots from the one `--config` selects. Either may change.
+        const configs = new Set([findWranglerFile(this.#options.projectRoot), this.#localEnvTarget().localConfigPath]);
+        const parts = [
+            fingerprintSchemaSources(this.#schemaDirectory),
+            projectInputs,
+            ...[...configs].map((path) => (path === undefined ? "" : readFileOrEmpty(path))),
+        ];
+
+        // A watch pass counts the local env's vars, so an edit to those files has to re-run it.
+        if (watching) {
+            parts.push(...this.#localEnvFiles().map((path) => `${path}\n${readFileOrEmpty(path)}`));
+        }
 
         return parts.map((part) => createHash("sha256").update(part).digest("hex")).join("");
+    }
+
+    /** The config and environment the dev worker is started with: `--config` / `--env` in its arguments, else `CLOUDFLARE_ENV`. */
+    #localEnvTarget(): { localConfigPath: string | undefined; localEnvironment: string | undefined } {
+        // From the arguments alone, never the file: this runs from compiler hooks outside the pass's error handling, and
+        // a selected config that is unreadable or unparseable is still the one to watch, so repairing it reruns the pass.
+        const { env, path } = resolveDevWorkerTarget(this.#options.projectRoot, this.#options.target, this.#wranglerArgs);
+
+        return { localConfigPath: path, localEnvironment: env };
+    }
+
+    /** Every file the local dev env is read from, existing or not. */
+    #localEnvFiles(): string[] {
+        const { localConfigPath, localEnvironment } = this.#localEnvTarget();
+
+        return localWorkerEnvFiles({
+            configPath: localConfigPath ?? findWranglerFile(this.#options.projectRoot),
+            environment: localEnvironment ?? activeWranglerEnvironment(),
+            projectRoot: this.#options.projectRoot,
+        });
     }
 
     /** The pass proper, in the order the steps depend on each other. */
@@ -639,7 +687,16 @@ class LunoraRspackPlugin {
         await reconcileBindingsSafely(this.#options, consoleLogger);
 
         if (this.#options.validateWrangler) {
-            assertWranglerSatisfiesSchema(this.#options, consoleLogger.warn, "Update your wrangler.jsonc and rebuild.");
+            // A watch run boots the worker from the local `.dev.vars` / `.env*`, so a var set there counts; a one-shot
+            // build ships neither file and still warns. The dev worker's `--config` / `--env` describe that local worker
+            // only: a one-shot build deploys through a separate wrangler call, so it validates the project config.
+            const { localConfigPath, localEnvironment } = watching ? this.#localEnvTarget() : { localConfigPath: undefined, localEnvironment: undefined };
+
+            assertWranglerSatisfiesSchema(
+                { ...this.#options, includeLocalEnv: watching, localConfigPath, localEnvironment },
+                consoleLogger.warn,
+                "Update your wrangler.jsonc and rebuild.",
+            );
         }
 
         const { blockingMessage, markerFailure } = runCodegenPass(this.#options, consoleLogger, this.#project.get());

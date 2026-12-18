@@ -2,6 +2,8 @@ package dev.lunora;
 
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -30,11 +32,9 @@ import java.util.function.Supplier;
  * persistence adapter is SYNCHRONOUS (the browser client's is async because IndexedDB is; a
  * consumer here injects whatever it likes and owns its own threading, exactly as it does for the
  * HTTP poster and the frame sender); the identity stamp is the consumer's own {@code
- * Client.identity} when set (a stable, non-secret subject such as a user id), stored as given
- * rather than under the reference's {@code subj:} namespace, and with none set a {@link
- * Identity#tokenStamp} of the bearer token's digest, so a different token is a different identity —
- * typed rather than the reference's bare digest string, so no identity string can equal it; and
- * there is no multi-tab leader election, because there are no tabs.
+ * Client.identity} (a stable, non-secret subject such as a user id), stored as given. A bearer
+ * token is never stamped: the client refuses a token without an identity; and there is no multi-tab
+ * leader election, because there are no tabs.
  */
 public final class Offline {
     private Offline() {}
@@ -103,8 +103,7 @@ public final class Offline {
      * punctual. The delay comes from the envelope's {@code data.retryAfterMs} (see {@code
      * protocol/fixtures/rpc.json}'s {@code responseError.with-data}).
      */
-    public static final Set<String> RATE_LIMIT_ERROR_CODES =
-            Set.of("RATE_LIMITED", "TOO_MANY_REQUESTS");
+    public static final Set<String> RATE_LIMIT_ERROR_CODES = Set.of("TOO_MANY_REQUESTS");
 
     /**
      * Codes that refuse the CREDENTIAL, not the write, so a replay answered with one is held
@@ -179,14 +178,11 @@ public final class Offline {
      * carries no stamp at all — written before stamping existed — and replays ambiently under
      * whatever identity is current. {@code signedOut()} is a write made with nobody signed in,
      * which must replay signed out. {@code of(subject)} names the subject. {@code
-     * tokenStamp(token)} is a write made with no subject set, stamped with the token's {@link
-     * #tokenDigest}. Collapsing the first two would either strand every old record or silently push
-     * one user's queued writes as another.
-     *
-     * <p>A subject and a token digest are separate components, so an identity spelled like a digest
-     * never equals a token stamp, in either direction.
+     * unrecognised(stamp)} is a record a build before identities wrote (a token digest, say): it is
+     * kept as it was stored, and matches no identity. Collapsing the first two would either strand
+     * every old record or silently push one user's queued writes as another.
      */
-    public record Identity(boolean present, String subject, String tokenDigest) {
+    public record Identity(boolean present, String subject, Map<String, Object> unrecognised) {
         public static Identity absent() {
             return new Identity(false, null, null);
         }
@@ -199,46 +195,23 @@ public final class Offline {
             return new Identity(true, subject, null);
         }
 
-        /** The stamp a write made with {@code token} and no identity carries. */
-        public static Identity tokenStamp(String token) {
-            return new Identity(true, null, Offline.tokenDigest(token));
+        /**
+         * A stamp this build does not know: it matches no identity, and is written back as it was.
+         */
+        public static Identity unrecognised(Map<String, Object> stamp) {
+            return new Identity(
+                    true, null, Collections.unmodifiableMap(new LinkedHashMap<>(stamp)));
         }
 
-        /** True for the signed-out stamp: nobody named, no token held. */
+        /** True for the signed-out stamp: nobody named. */
         public boolean isSignedOut() {
-            return present && subject == null && tokenDigest == null;
+            return present && subject == null && unrecognised == null;
         }
-    }
-
-    /**
-     * The reference client's {@code hashToken}: who a bearer token stamps a write as.
-     *
-     * <p>A digest, not the token, because the stamp is persisted and a queue store should not
-     * become somewhere a credential sits at rest. FNV-1a and djb2 side by side over UTF-16 code
-     * UNITS ({@code charAt}, which is exactly JavaScript's {@code charCodeAt} walk, lone surrogates
-     * included), each base36 and prefixed by the length in code units.
-     */
-    public static String tokenDigest(String token) {
-        int fnv = 0x811C9DC5;
-        int djb2 = 5381;
-
-        for (int index = 0; index < token.length(); index++) {
-            char code = token.charAt(index);
-
-            fnv = (fnv ^ code) * 0x01000193;
-            djb2 = djb2 * 33 + code;
-        }
-
-        return Integer.toString(token.length(), 36)
-                + ":"
-                + Long.toString(Integer.toUnsignedLong(fnv), 36)
-                + ":"
-                + Long.toString(Integer.toUnsignedLong(djb2), 36);
     }
 
     /** What the identity gate decides for one queued write. */
     public enum ReplayVerdict {
-        /** The same identity, or a token stamp of the token held now: send it. */
+        /** The same identity, or no identity stamped at all: send it. */
         MATCH,
         /** Nobody is signed in, so whose write it is cannot be told: hold it, queued. */
         UNKNOWN,
@@ -248,21 +221,13 @@ public final class Offline {
 
     /**
      * The verdict for a write stamped {@code stamped}, given the identity in effect now ({@code
-     * current}: the explicit identity, else a token stamp, else signed out) and the bearer {@code
-     * token} held now. Mirrors the reference's {@code replayIdentityVerdict}.
+     * current}). Mirrors the reference's {@code replayIdentityVerdict}.
      *
-     * <p>A record with no stamp at all predates stamping and replays ambiently. A token stamp
-     * matches only a token stamp of the very token held now; an identity only the same identity.
+     * <p>A record with no stamp at all predates stamping and replays ambiently. A stamp this build
+     * does not know matches no identity.
      */
-    public static ReplayVerdict replayIdentityVerdict(
-            Identity stamped, Identity current, String token) {
+    public static ReplayVerdict replayIdentityVerdict(Identity stamped, Identity current) {
         if (stamped == null || !stamped.present() || stamped.equals(current)) {
-            return ReplayVerdict.MATCH;
-        }
-
-        if (stamped.tokenDigest() != null
-                && token != null
-                && stamped.equals(Identity.tokenStamp(token))) {
             return ReplayVerdict.MATCH;
         }
 
@@ -400,8 +365,8 @@ public final class Offline {
             if (identity != null && identity.present()) {
                 record.put(
                         "identity",
-                        identity.tokenDigest() != null
-                                ? Map.of("tokenDigest", identity.tokenDigest())
+                        identity.unrecognised() != null
+                                ? identity.unrecognised()
                                 : identity.subject());
             }
 
@@ -422,7 +387,7 @@ public final class Offline {
          * <p>The restored entry carries no resolve/reject: the caller that submitted it did not
          * survive the restart. A missing {@code identity} key restores as absent (a legacy record)
          * while a stored null restores as signed out — the distinction the identity gate turns on —
-         * and a stored {@code {"tokenDigest": …}} restores as a token stamp.
+         * and any other stamp object restores as unrecognised.
          *
          * <p>Throws {@link Wire.WireFormatException} when the stored args are not wire values.
          * Never substitutes: a record hydrated as empty args replays SUCCESSFULLY with the wrong
@@ -444,9 +409,11 @@ public final class Offline {
                 entry.identity = Identity.absent();
             } else if (stamp instanceof String subject) {
                 entry.identity = Identity.of(subject);
-            } else if (stamp instanceof Map<?, ?> token
-                    && token.get("tokenDigest") instanceof String digest) {
-                entry.identity = new Identity(true, null, digest);
+            } else if (stamp instanceof Map<?, ?> stored) {
+                Map<String, Object> copy = new HashMap<>();
+
+                stored.forEach((key, value) -> copy.put(String.valueOf(key), value));
+                entry.identity = Identity.unrecognised(copy);
             } else {
                 entry.identity = Identity.signedOut();
             }

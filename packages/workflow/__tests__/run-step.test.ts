@@ -92,6 +92,30 @@ describe("createRunStep", () => {
         expect(calls[0]?.name).toBe("greet");
     });
 
+    it("takes the args schema's input and hands the body its output", async () => {
+        expect.assertions(1);
+
+        // Defaults `draft`: the caller may omit it, the body always gets it.
+        const draftSchema = {
+            "~standard": {
+                types: undefined as unknown as { input: { draft?: boolean; title: string }; output: { draft: boolean; title: string } },
+                validate: (value: unknown) => {
+                    return { value: { draft: false, ...(value as { draft?: boolean; title: string }) } };
+                },
+                vendor: "test",
+                version: 1 as const,
+            },
+        };
+        const { runStep } = make();
+        const publish = defineStep("publish", {
+            args: { post: v.object({ body: v.from(draftSchema) }) },
+            handler: async (_ctx, { post }) => post.body.draft,
+        });
+
+        // Compiles only because `runStep` takes the input: `draft` is omitted.
+        await expect(runStep(publish, { post: { body: { title: "hi" } } })).resolves.toBe(false);
+    });
+
     it("rejects invalid args with a field-prefixed ValidationError before the body runs", async () => {
         expect.assertions(3);
 
@@ -257,7 +281,7 @@ describe("createRunStep", () => {
     it("keeps a 429 (rate limit) and a 500 dispatch failure retryable — rethrown unchanged", async () => {
         expect.assertions(2);
 
-        const rateLimited = new LunoraError("RATE_LIMITED", "slow down", { status: 429 });
+        const rateLimited = new LunoraError("TOO_MANY_REQUESTS", "slow down", { status: 429 });
         const flakyRateLimited = defineStep("flakyRateLimited", {
             args: {},
             handler: async () => {
@@ -494,6 +518,25 @@ describe("createRunStep — replay-dedup ids", () => {
         await runStep(charge, {});
 
         expect(dedupIds(run)).toStrictEqual(["orderPipeline/inst-1#step0.1", "orderPipeline/inst-1#step0.1"]);
+    });
+
+    it("forwards a per-call timeoutMs to the runner alongside the pinned dedup id", async () => {
+        expect.assertions(1);
+
+        const run = vi.fn<WorkflowRunFunction>(async () => undefined);
+        const runStep = createRunStep({ dedupNamespace: "orderPipeline/inst-1", env: {}, log: noopLog, run, step: makeRetryingStep(1) });
+        const charge = defineStep("charge", {
+            args: {},
+            handler: async (context) => {
+                await context.run({ __lunoraRef: "payments:charge" }, undefined, { timeoutMs: 5000 });
+
+                return "ok";
+            },
+        });
+
+        await runStep(charge, {});
+
+        expect(run.mock.calls[0]?.[2]).toStrictEqual({ dedupId: "orderPipeline/inst-1#step0.1", timeoutMs: 5000 });
     });
 
     it("gives each step call, and each call inside it, a distinct id — including two calls of one step name", async () => {

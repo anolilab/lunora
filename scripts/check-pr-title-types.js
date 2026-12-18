@@ -14,10 +14,9 @@
  * documented in `CLAUDE.md`. Neither direction failed anything until someone
  * used one.
  *
- * The workflow cannot derive the list at runtime — it is a `pull_request_target`
- * job with no checkout and no install, deliberately, because checking out and
- * executing PR code under that trigger is how a fork takes the repo's write
- * token. So the copy stays, and this compares it.
+ * The workflow cannot derive the list at runtime — it checks nothing out and
+ * installs nothing, deliberately, so it never runs a pull request's code. So the
+ * copy stays, and this compares it.
  *
  * Run: node scripts/check-pr-title-types.js
  */

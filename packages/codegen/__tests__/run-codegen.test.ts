@@ -141,6 +141,36 @@ describe("run-codegen", () => {
             expect(result.generated.dataModel).toContain("text: string;");
         });
 
+        it('hands the worker the tables an .rls("required") schema protects, and nothing without the mode', () => {
+            expect.assertions(2);
+
+            const schemaSource = (chain: string): string =>
+                `import { defineSchema, defineTable, v } from "@lunora/server";\n\nexport const schema = defineSchema({ docs: defineTable({ body: v.string() }), lobby: defineTable({ body: v.string() }).public() })${chain};\n\nexport default schema;\n`;
+
+            writeFileSync(join(workdir, "lunora", "schema.ts"), schemaSource(`.rls("required")`));
+
+            expect(runCodegen({ dryRun: true, projectRoot: workdir, wranglerQueueProducers: [] }).generated.app).toMatch(
+                /^ {12}rlsProtectedTables: \["docs"\],$/mu,
+            );
+
+            writeFileSync(join(workdir, "lunora", "schema.ts"), schemaSource(""));
+
+            expect(runCodegen({ dryRun: true, projectRoot: workdir, wranglerQueueProducers: [] }).generated.app).not.toContain("rlsProtectedTables");
+        });
+
+        it('reads .rls("required") off the export when the schema is bound to a local first', () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(workdir, "lunora", "schema.ts"),
+                `import { defineSchema, defineTable, v } from "@lunora/server";\n\nconst schema = defineSchema({ docs: defineTable({ body: v.string() }) });\n\nexport default schema.rls("required");\n`,
+            );
+
+            expect(runCodegen({ dryRun: true, projectRoot: workdir, wranglerQueueProducers: [] }).generated.app).toMatch(
+                /^ {12}rlsProtectedTables: \["docs"\],$/mu,
+            );
+        });
+
         it("pins voice sessions without an acknowledgement, and refuses DO-backed auth until acknowledged", () => {
             expect.assertions(3);
 
@@ -1203,6 +1233,25 @@ export default defineFlags({ provider: (env) => env.PROVIDER, identify: (auth) =
             expect(result.generated.server).toContain('readonly flags: import("@lunora/flags").LunoraFlags;');
         });
 
+        it("does not wire ctx.flags or ctx.notify when codegen.exclude matches their modules", () => {
+            expect.assertions(3);
+
+            writeFileSync(
+                join(workdir, "lunora", "flags.ts"),
+                `import { defineFlags } from "@lunora/flags";
+export default defineFlags({ provider: (env) => env.PROVIDER, identify: (auth) => auth.userId ?? undefined });
+`,
+                "utf8",
+            );
+            writeFileSync(join(workdir, "lunora.config.ts"), `export default { codegen: { exclude: ["flags.ts", "notify.ts"] } };\n`, "utf8");
+
+            const result = runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] });
+
+            expect(result.generated.shard).not.toContain("@lunora/flags");
+            expect(result.generated.shard).not.toContain("createNotify");
+            expect(result.generated.server).not.toContain("LunoraNotify");
+        });
+
         it("routes ctx.flags imports through the lunorash umbrella when the project depends on `lunorash`", () => {
             expect.assertions(4);
 
@@ -1831,7 +1880,7 @@ export default app.extend(() => ({ backupCron: "0 4 * * *" })).build();
             // Bound on first read, not once per table on every dispatch.
             expect(result.generated.shard).not.toContain("bindTableFacade(");
             expect(result.generated.shard).toContain("return { db, orm: bindOrm(facade) };");
-            expect(result.generated.shard).toContain("const databaseContext = makeDatabaseContext(scheduler);");
+            expect(result.generated.shard).toContain("const databaseContext = makeDatabaseContext(scheduler, contextKind);");
             expect(result.generated.shard).toContain("orm: databaseContext.orm,");
             expect(result.generated.shard).toContain("value: mutationDatabase.orm, writable: true },");
         });
@@ -2353,8 +2402,8 @@ export const buyReport = action.input({ url: v.string() }).action(async ({ args,
             // resolves through `idFromName` + `get` with no `getByName` fallback,
             // so both members have to be required at the declaration.
             expect(app).toContain("namespace?: Selector<Env, AuthNamespaceLike>;");
-            expect(app).toContain('import type { AuthNamespaceLike, LunoraAuth, LunoraAuthOptions } from "@lunora/auth";');
-            expect(app).toContain("if (authDeclaration && authNamespace) {");
+            expect(app).toContain('import type { AuthBackfills, AuthNamespaceLike, LunoraAuth, LunoraAuthOptions } from "@lunora/auth";');
+            expect(app).toContain("if (authDeclaration && authNamespace && authOptions) {");
 
             // Identity resolution becomes a call to the object, gated on the shared
             // secret, because DO storage is unreachable from the worker.
@@ -2364,7 +2413,7 @@ export const buyReport = action.input({ url: v.string() }).action(async ({ args,
             expect(app).toContain("options.authJurisdictionMove = authWiring.jurisdictionMove;");
             // Discovery paths are derived in the worker, so only those exact paths
             // cost a round-trip to the object.
-            expect(app).toContain("const discoveryPaths = authDiscoveryPathsFor(authDeclaration, env);");
+            expect(app).toContain("const discoveryPaths = authDiscoveryPathsFor(authOptions);");
             expect(app).toContain("options.authDiscoveryHandler = authWiring.discoveryHandler;");
 
             // Both modes must be rejected together — silently doing nothing is worse.
@@ -4546,7 +4595,8 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
                                 // Either order, and `v.literal(null)` spells the null member too.
                                 score: { kind: "union", members: [{ kind: "number" }, { kind: "null" }] },
                                 shown: { kind: "union", members: [{ kind: "literal", literalValue: "null" }, { kind: "boolean" }] },
-                                // `v.union(v.optional(v.number()), v.null())`: the scalar sits inside an optional member.
+                                // `v.union(v.optional(v.number()), v.null())`: the scalar sits inside an optional member,
+                                // which also lets an insert omit the field, as `InsertShape` does.
                                 rating: { kind: "union", members: [{ inner: { kind: "number" }, kind: "optional" }, { kind: "null" }] },
                                 // The wrapper may be the field's own too; the field stays insert-optional.
                                 maybe: {
@@ -4570,7 +4620,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             expect(columns.get("score")).toMatchObject({ nullable: true, type: "number" });
             expect(columns.get("shown")).toMatchObject({ nullable: true, type: "boolean" });
-            expect(columns.get("rating")).toMatchObject({ nullable: true, optional: false, type: "number" });
+            expect(columns.get("rating")).toMatchObject({ nullable: true, optional: true, type: "number" });
             expect(columns.get("maybe")).toMatchObject({ nullable: true, optional: true, type: "timestamp" });
             expect(columns.get("label")).toMatchObject({ type: "union" });
             expect(columns.get("label")).not.toHaveProperty("nullable");
@@ -4659,7 +4709,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             // Vectors variant: pull the adapters + the Vectorize binding type.
             expect(output).toContain(
-                'import { createContextVectors, createVectorBackfillSync, createVectors, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors"',
+                'import { createContextVectors, createRowVectors, createVectorBackfillSync, createVectors, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors"',
             );
             expect(output).toContain("VectorizeIndexLike");
             expect(output).toContain("WriteHook");
@@ -4680,6 +4730,52 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             );
             expect(output).toContain('throw new LunoraError("NOT_IMPLEMENTED", "vector backfill is unavailable');
             expect(output).toContain("ordered: async (read, work) => this.runOrderedAfterWrites(read, work),");
+        });
+
+        it("keeps Vectorize in sync through the admin writer, except for a changelog replay", () => {
+            expect.assertions(4);
+
+            const vectorTable = { field: "body", name: "by_body", table: "docs" };
+            const output = emitShard({
+                schema: {
+                    tables: [
+                        {
+                            indexes: [],
+                            name: "docs",
+                            rankIndexes: [],
+                            relations: [],
+                            searchIndexes: [],
+                            shape: { body: { kind: "string" } },
+                            shardMode: "root",
+                            vectorIndexes: [vectorTable],
+                        },
+                    ],
+                    vectorIndexes: [vectorTable],
+                },
+            });
+            const adminWriter = output.slice(
+                output.indexOf("protected override adminWriter("),
+                output.indexOf("protected override async runShardDataMigration("),
+            );
+
+            // A Studio row edit or a replayed remote-dev write syncs the index as a mutation's write does.
+            expect(adminWriter).toContain("const onWrite = options?.vectorSync === false ? undefined : this.vectorSync(env)?.onWrite;");
+            expect(adminWriter).toContain("...(onWrite === undefined ? {} : { onWrite: (event) => this.deferAfterCommit(() => onWrite(event)) }),");
+            // A follower replaying its owner's changelog leaves the owner's index alone, and an import is left to
+            // `backfillVectors`: the changelog replay and the import are the two writers built without the sync.
+            expect(output.split("const writer = this.adminWriter(undefined, undefined, { replay: args.replay === true, vectorSync: false });")).toHaveLength(3);
+            // Without a vector index the writer has neither.
+            expect(emitShard({ schema: { tables: [], vectorIndexes: [] } })).not.toContain("vectorSync: false");
+        });
+
+        it("routes a composed mutation's caller into its span and guards every handler ctx on a mirror", () => {
+            expect.assertions(3);
+
+            const output = emitShard({ schema: { tables: [], vectorIndexes: [] } });
+
+            expect(output).toContain("this.runMutationTransaction(mutationCtx, work, spanCaller)");
+            expect(output).toContain('this.guardRemoteSideEffects(composed, "mutation");');
+            expect(output).toContain("this.guardRemoteSideEffects(ctx, contextKind);");
         });
 
         it("emits the bare (namespace-less) createVectorSyncHook call for an unsharded (root) vectorized table", () => {
@@ -4706,10 +4802,10 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             // A `root`-mode vectorized table has exactly one canonical copy — no
             // shard key to scope by — so the emit must stay byte-identical to
             // today: no `namespace`, no `ROOT_SHARD_NAME` import, no shard-key read.
-            expect(output).toContain("onWrite: createVectorSyncHook({ schema: schema as unknown as VectorSchemaLike, vectors }),");
+            expect(output).toContain("onWrite: createVectorSyncHook({ schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),");
             // The read side (`ctx.vectors`) must stay just as bare as the write side.
             expect(output).toContain("vectors = createContextVectors(lunora, { deferAfterCommit: (work) => this.deferAfterCommit(work) });");
-            expect(output).not.toContain("namespace:");
+            expect(output).not.toContain("namespace: vectorShardKey");
             expect(output).not.toContain("ROOT_SHARD_NAME");
             // `ctx.newId()` reads the shard key to scope its ids (the only shard read a
             // root-mode shard makes); the vector wiring itself must stay shard-free.
@@ -4717,7 +4813,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
         });
 
         it("scopes the createVectorSyncHook auto-sync by the DO's shard key when the vectorized table is .shardBy()'d", () => {
-            expect.assertions(6);
+            expect.assertions(7);
 
             const schema: SchemaIR = {
                 tables: [
@@ -4746,7 +4842,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(output).toContain("ROOT_SHARD_NAME, ");
             expect(output).toContain("const vectorShardKey = this.currentShardKey();");
             expect(output).toContain(
-                "onWrite: createVectorSyncHook({ namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, schema: schema as unknown as VectorSchemaLike, vectors }),",
+                "onWrite: createVectorSyncHook({ namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),",
             );
             // The read side gets the same sentinel-mapped namespace default,
             // PLUS the set of index names it's actually valid for — the
@@ -4757,6 +4853,9 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             // any other listed index stays namespace-less, unaffected).
             expect(output).toContain(
                 'const vectors = createContextVectors(lunora, { deferAfterCommit: (work) => this.deferAfterCommit(work), namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, shardedIndexNames: ["by_body"] });',
+            );
+            expect(output).toContain(
+                'const rowVectors = createRowVectors(lunora, { namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, shardedIndexNames: ["by_body"] });',
             );
             expect(output).toContain("vectors,");
             expect(output).toContain("...(onWrite === undefined ? {} : { onWrite: (event) => this.deferAfterCommit(() => onWrite(event)) }),");
@@ -4794,7 +4893,7 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
             expect(output).toContain("ROOT_SHARD_NAME, ");
             expect(output).toContain("const vectorShardKey = this.currentShardKey();");
             expect(output).toContain(
-                "onWrite: createVectorSyncHook({ namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, schema: schema as unknown as VectorSchemaLike, vectors }),",
+                "onWrite: createVectorSyncHook({ namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, schema: schema as unknown as VectorSchemaLike, vectors: rowVectors }),",
             );
             expect(output).toContain(
                 'const vectors = createContextVectors(lunora, { deferAfterCommit: (work) => this.deferAfterCommit(work), namespace: vectorShardKey === ROOT_SHARD_NAME ? undefined : vectorShardKey, shardedIndexNames: ["by_body"] });',
@@ -5303,6 +5402,32 @@ export const ping = query({ args: { id: v.string() }, handler: async (_context, 
 
             expect(shard).toContain("createQueueContext(env, LUNORA_QUEUES)");
             expect(shard).toContain('{ binding: "QUEUE_EMAIL", exportName: "emailQueue", name: "email-queue" }');
+        });
+
+        it("loads a declared queue or topic schema lazily for the producer, and emits nothing for one without", () => {
+            expect.assertions(4);
+
+            const queues = [
+                {
+                    bindingName: "QUEUE_TYPED",
+                    exportName: "typed",
+                    filePath: "queues",
+                    hasSchema: true as const,
+                    mode: "push" as const,
+                    name: "typed",
+                    tuning: {},
+                },
+                { bindingName: "QUEUE_PLAIN", exportName: "plain", filePath: "queues", mode: "push" as const, name: "plain", tuning: {} },
+                { bindingName: "QUEUE_SUB", exportName: "sub", filePath: "queues", mode: "push" as const, name: "sub", topic: "signups", tuning: {} },
+            ];
+            const topics = [{ exportName: "signups", filePath: "queues", hasSchema: true as const }];
+            const shard = emitShard({ queues, schema: { tables: [], vectorIndexes: [] }, topics });
+
+            // A dynamic import: `lunora/queues.ts` imports `_generated/api`, so a static one would join the shard's graph.
+            expect(shard).toContain('loadSchema: () => import("../queues.js").then((module) => module.typed.schema)');
+            expect(shard).toContain('loadSchema: () => import("../queues.js").then((module) => module.signups.schema)');
+            expect(shard).not.toContain("module.plain.schema");
+            expect(shard).not.toContain("module.sub.schema");
         });
 
         it("wires ctx.topics to each subscription's binding and keeps subscriptions off ctx.queues", () => {

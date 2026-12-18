@@ -15,6 +15,7 @@ import type { NativeNonRetryableErrorConstructor } from "./errors";
 import { convertNonRetryableError, raiseNonRetryable } from "./errors";
 import type {
     InferStepArgs,
+    InferStepArgsInput,
     RunStepOptions,
     StepArgsValidator,
     StepDefinition,
@@ -77,7 +78,11 @@ const createRunStep = (deps: RunStepDeps): WorkflowRunStepFunction => {
      */
     let invocations = 0;
 
-    return async <A extends StepArgsValidator, Result>(step: StepDefinition<A, Result>, args: InferStepArgs<A>, options?: RunStepOptions): Promise<Result> => {
+    return async <A extends StepArgsValidator, Result>(
+        step: StepDefinition<A, Result>,
+        args: InferStepArgsInput<A>,
+        options?: RunStepOptions,
+    ): Promise<Result> => {
         const dedupScope = `${deps.dedupNamespace}#step${String(invocations)}`;
 
         invocations += 1;

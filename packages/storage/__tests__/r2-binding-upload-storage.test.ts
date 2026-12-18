@@ -229,6 +229,105 @@ describe(createR2BindingUploadStorage, () => {
         expect(bucket.partSizes).toStrictEqual([[R2_PART_SIZE, 2_000_000]]);
     });
 
+    const statusOf = async (response: Promise<Response>): Promise<number> => {
+        const resolved = await response;
+
+        return resolved.status;
+    };
+
+    it.each([
+        [
+            "lacks a field the provider reads",
+            (state: { upload: Record<string, unknown> }) => {
+                return { ...state, upload: { ...state.upload, segments: undefined } };
+            },
+        ],
+        [
+            "carries a field of the wrong type",
+            (state: { upload: Record<string, unknown> }) => {
+                return { ...state, upload: { ...state.upload, parts: "none" } };
+            },
+        ],
+        [
+            "declares no size",
+            (state: { file: Record<string, unknown> }) => {
+                return { ...state, file: { ...state.file, size: undefined } };
+            },
+        ],
+        [
+            "carries a negative byte count",
+            (state: { file: Record<string, unknown> }) => {
+                return { ...state, file: { ...state.file, bytesWritten: -1 } };
+            },
+        ],
+        [
+            "is stored under another upload's id",
+            (state: { file: Record<string, unknown> }) => {
+                return { ...state, file: { ...state.file, id: "another-upload" } };
+            },
+        ],
+        ["is not an upload state at all", () => ["old", "shape"]],
+    ])("treats a stored state that %s as no upload, so a resume answers 404 and the client restarts", async (_name, rewrite) => {
+        expect.hasAssertions();
+
+        const bucket = createFakeR2UploadBucket();
+        const bytes = pattern(1000);
+        const driver = tusDriver(handlerOver(bucket));
+        const location = await driver.create(bytes.byteLength);
+
+        await sendChunks(driver, location, bytes, 400, 0, 400);
+
+        const key = `${STATE_PREFIX}${location.split("/").pop() ?? ""}.json`;
+
+        await expect(statusOf(driver.head(location))).resolves.toBe(200);
+
+        // An upload started before a deploy that changed the state's shape.
+        await bucket.put(key, JSON.stringify(rewrite(readState(bucket, location))));
+
+        const resumed = tusDriver(handlerOver(bucket));
+
+        await expect(statusOf(resumed.head(location))).resolves.toBe(404);
+        await expect(statusOf(resumed.patch(location, 400, bytes.slice(400, 800)))).resolves.toBe(404);
+        expect(bucket.objects.has(key)).toBe(true);
+    });
+
+    it("treats a stored state that is not JSON as no upload", async () => {
+        expect.assertions(1);
+
+        const bucket = createFakeR2UploadBucket();
+        const driver = tusDriver(handlerOver(bucket));
+        const location = await driver.create(1000);
+
+        await bucket.put(`${STATE_PREFIX}${location.split("/").pop() ?? ""}.json`, "{not json");
+
+        await expect(statusOf(driver.head(location))).resolves.toBe(404);
+    });
+
+    it("surfaces a failed read of the stored state as an error, not as no upload", async () => {
+        expect.assertions(2);
+
+        const bucket = createFakeR2UploadBucket();
+        const driver = tusDriver(handlerOver(bucket));
+        const location = await driver.create(1000);
+        const stateKey = `${STATE_PREFIX}${location.split("/").pop() ?? ""}.json`;
+        const get = bucket.get.bind(bucket);
+
+        vi.spyOn(bucket, "get").mockImplementation(async (key, options) => {
+            const object = await get(key, options);
+
+            if (key === stateKey && object !== null) {
+                return { ...object, text: () => Promise.reject(new Error("R2 body read failed")) };
+            }
+
+            return object;
+        });
+
+        const status = await statusOf(driver.head(location));
+
+        expect(status).not.toBe(404);
+        expect(status).toBeGreaterThanOrEqual(500);
+    });
+
     it("drives a whole upload from the TUS client with its default 5 MiB chunks", async () => {
         expect.hasAssertions();
 
@@ -715,6 +814,26 @@ describe(createR2BindingUploadStorage, () => {
             expect.objectContaining({ reason: expect.objectContaining({ UploadErrorCode: "FileConflict" }) }),
         ]);
         expect(stateKeys(bucket)).toStrictEqual([`${STATE_PREFIX}same-upload-id.json`]);
+    });
+
+    it("restarts a client-named upload whose stored state is unreadable, and still refuses a readable one", async () => {
+        expect.hasAssertions();
+
+        const bucket = createFakeR2UploadBucket();
+        const storage = createR2BindingUploadStorage(bucket);
+        const init = { id: "named-upload", metadata: { name: "a.bin" }, size: 10 };
+        const key = `${STATE_PREFIX}named-upload.json`;
+
+        await storage.create(init);
+
+        // A readable state is never replaced.
+        await expect(storage.create(init)).rejects.toMatchObject({ UploadErrorCode: "FileConflict" });
+
+        await bucket.put(key, "{not json");
+
+        await expect(storage.create(init)).resolves.toMatchObject({ id: "named-upload" });
+        await expect(storage.getMeta("named-upload")).resolves.toMatchObject({ id: "named-upload", bytesWritten: 0 });
+        await expect(storage.create(init)).rejects.toMatchObject({ UploadErrorCode: "FileConflict" });
     });
 
     it("keeps a failed part upload from being stored as an oversized segment; the next PATCH resumes at the last part", async () => {

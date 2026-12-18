@@ -10,9 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 
 use crate::delta::{resolve_delta, Resolved};
-use crate::offline::{
-    random_id, same_shard, token_stamp, Identity, OfflineQueue, SettledHandler, CODE_PAYLOAD_TOO_LARGE, CODE_WIRE_DECODE_FAILED, MAX_RETRY_AFTER_MS,
-};
+use crate::offline::{random_id, same_shard, Identity, OfflineQueue, SettledHandler, CODE_PAYLOAD_TOO_LARGE, CODE_WIRE_DECODE_FAILED, MAX_RETRY_AFTER_MS};
 use crate::optimistic::{drop_confirmed_layers, fold, OptimisticState};
 pub use crate::submit::MutationSettled;
 use crate::submit::{args_key, matches};
@@ -115,6 +113,9 @@ pub enum ClientError {
     Api(Box<ApiError>),
     Wire(WireError),
     Transport(String),
+    /// A call that would leave a token without its identity, or an identity
+    /// cleared under a token, is refused rather than made.
+    Refused(&'static str),
 }
 
 impl fmt::Display for ClientError {
@@ -123,6 +124,7 @@ impl fmt::Display for ClientError {
             ClientError::Api(inner) => write!(formatter, "{inner}"),
             ClientError::Wire(inner) => write!(formatter, "{inner}"),
             ClientError::Transport(inner) => write!(formatter, "lunora: {inner}"),
+            ClientError::Refused(reason) => write!(formatter, "lunora: {reason}"),
         }
     }
 }
@@ -133,7 +135,7 @@ impl std::error::Error for ClientError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             ClientError::Api(inner) => inner.source(),
-            ClientError::Wire(_) | ClientError::Transport(_) => None,
+            ClientError::Wire(_) | ClientError::Transport(_) | ClientError::Refused(_) => None,
         }
     }
 }
@@ -169,6 +171,12 @@ pub type TokenExpiredHandler = Box<dyn Fn() + Send>;
 /// [`Client::on_token_expired`] and [`Client::whisper_subscribe`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ListenerId(u64);
+
+/// One [`Client::attach_socket`]. Frames read from that socket go to
+/// [`Client::handle_socket_frame`] with it, so a whisper refusal read once a later attach or
+/// a detach has replaced the socket reaches no listener and is not kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SocketId(u64);
 
 /// A joined room. Made by [`Client::connect_room`]; it holds no socket of its own,
 /// so [`Room::send`] and [`Room::close`] take the client.
@@ -562,10 +570,9 @@ pub struct Client {
     /// An opaque, stable, NON-SECRET stamp for whoever is signed in — a user id,
     /// not a bearer token. It is persisted alongside every queued write and
     /// re-checked before that write replays, so a restart cannot push one user's
-    /// queued writes as another. Left `None`, a write is stamped with a digest
-    /// of the bearer token instead ([`crate::offline::token_stamp`]; signed out
-    /// with no token either), so a new token is a new identity. Set through
-    /// [`Client::set_identity`], which evicts the previous session on a change.
+    /// queued writes as another. `None` is signed out, and is refused while a
+    /// token is set. Set through [`Client::set_identity`], which evicts the
+    /// previous session on a change.
     identity: Option<String>,
     /// The durable write queue backing [`Client::submit`].
     pub offline_queue: OfflineQueue,
@@ -602,7 +609,14 @@ pub struct Client {
     refused_generation: Option<u64>,
     token_expired_listeners: Vec<(ListenerId, TokenExpiredHandler)>,
     /// Joined whisper topics, ordered so every reconnect rejoins them in the same order.
-    whispers: BTreeMap<String, Vec<(ListenerId, WhisperHandler)>>,
+    /// Each listener carries the `on_error` it was registered with.
+    whispers: BTreeMap<String, Vec<(ListenerId, WhisperHandler, ErrorHandler)>>,
+    /// The refusal each joined topic got, with the attach generation of the socket that gave
+    /// it. A later listener on the topic sends no join of its own, so it would never hear the
+    /// verdict without it.
+    whisper_refusals: HashMap<String, (u64, SubscriptionError)>,
+    /// Advances on every attach, detach and close, naming the socket a frame was read from.
+    attach_generation: u64,
     next_listener_id: u64,
 }
 
@@ -648,6 +662,8 @@ impl Client {
             refused_generation: None,
             token_expired_listeners: Vec::new(),
             whispers: BTreeMap::new(),
+            whisper_refusals: HashMap::new(),
+            attach_generation: 0,
             next_listener_id: 0,
             shapes: HashMap::new(),
             subscriptions: HashMap::new(),
@@ -670,13 +686,19 @@ impl Client {
     /// queue gates on: a write made before the FIRST connect fails fast by
     /// default, so a misconfigured endpoint surfaces on the first write instead
     /// of silently filling a queue that will never flush.
-    pub fn attach_socket(&mut self, send: FrameSender, context: Option<&Value>) {
+    ///
+    /// Returns this socket's id, which [`Client::handle_socket_frame`] takes with each frame
+    /// read from it.
+    pub fn attach_socket(&mut self, send: FrameSender, context: Option<&Value>) -> SocketId {
         // Until this open has written its frames, nothing routes to the new socket.
         self.send = None;
+        self.attach_generation += 1;
         self.pending_retries.clear();
         self.clear_resubscribes();
         // A run is one socket's stream; a failed open never delivered the rest of it.
         self.discard_pending_runs();
+        // The rejoins below hear this socket's own verdicts.
+        self.whisper_refusals.clear();
 
         send(&build_connect_frame(Some(self.client_id.as_str()), context, self.session_token.as_deref()));
 
@@ -687,6 +709,8 @@ impl Client {
         self.socket_generation = Some(self.credential_generation);
         self.send = Some(send);
         self.was_ever_connected = true;
+
+        SocketId(self.attach_generation)
     }
 
     /// Forgets the sender, so subsequent writes queue rather than fail, and
@@ -703,9 +727,11 @@ impl Client {
     /// unwinds out of this call, as every other callback here does.
     pub fn detach_socket(&mut self, close_code: Option<u16>, reason: Option<&str>) {
         self.send = None;
+        self.attach_generation += 1;
         self.pending_retries.clear();
         self.clear_resubscribes();
         self.discard_pending_runs();
+        self.whisper_refusals.clear();
 
         let opened = self.socket_generation.take();
 
@@ -784,15 +810,33 @@ impl Client {
     /// a topic sends `whisper_subscribe` when a socket is attached, and every
     /// [`Client::attach_socket`] rejoins each topic. Returns the id that removes
     /// this listener.
-    pub fn whisper_subscribe(&mut self, topic: &str, listener: WhisperHandler) -> ListenerId {
+    ///
+    /// A denied join is silent. `on_error` receives the refusals the shard does
+    /// report: `NOT_IMPLEMENTED` for a topic its delivery mode cannot serve, and
+    /// `TOO_MANY_WHISPER_TOPICS` when the socket has used its 256 whisper authorizations
+    /// (one per distinct topic joined and per distinct non-room topic sent to, since a
+    /// room send is authorized on each message and takes none; a reconnect resets them),
+    /// which every joined topic receives. A listener that joins a topic after this
+    /// socket's `NOT_IMPLEMENTED` refusal of it is handed that refusal too, before this
+    /// returns: an `on_error` that panics then unwinds out of this call with nothing
+    /// registered. `TOO_MANY_WHISPER_TOPICS` reaches only the listeners registered when it
+    /// arrives.
+    pub fn whisper_subscribe(&mut self, topic: &str, listener: WhisperHandler, on_error: ErrorHandler) -> ListenerId {
         let id = self.next_listener();
-        let listeners = self.whispers.entry(topic.to_string()).or_default();
-        let joining = listeners.is_empty();
+        let joining = self.whispers.get(topic).is_none_or(Vec::is_empty);
 
-        listeners.push((id, listener));
+        if let (false, Some((generation, refusal)), Some(handler)) = (joining, self.whisper_refusals.get(topic), &on_error) {
+            if *generation == self.attach_generation {
+                handler(refusal);
+            }
+        }
 
-        if let (true, Some(send)) = (joining, &self.send) {
-            send(&build_whisper_subscribe_frame(topic));
+        self.whispers.entry(topic.to_string()).or_default().push((id, listener, on_error));
+
+        if joining {
+            if let Some(send) = &self.send {
+                send(&build_whisper_subscribe_frame(topic));
+            }
         }
 
         id
@@ -804,13 +848,13 @@ impl Client {
         let Some(topic) = self
             .whispers
             .iter()
-            .find_map(|(topic, listeners)| listeners.iter().any(|(listener, _)| *listener == id).then(|| topic.clone()))
+            .find_map(|(topic, listeners)| listeners.iter().any(|(listener, _, _)| *listener == id).then(|| topic.clone()))
         else {
             return;
         };
 
         if let Some(listeners) = self.whispers.get_mut(&topic) {
-            listeners.retain(|(listener, _)| *listener != id);
+            listeners.retain(|(listener, _, _)| *listener != id);
 
             if !listeners.is_empty() {
                 return;
@@ -818,6 +862,7 @@ impl Client {
         }
 
         self.whispers.remove(&topic);
+        self.whisper_refusals.remove(&topic);
 
         if let Some(send) = &self.send {
             send(&build_whisper_unsubscribe_frame(&topic));
@@ -840,11 +885,43 @@ impl Client {
 
     /// Joins the room `room:<name>` and delivers its whispers to `listener`. A room
     /// join is never acknowledged, so [`Room::send`] may be called straight away.
-    pub fn connect_room(&mut self, name: &str, listener: WhisperHandler) -> Room {
+    /// `on_error` is [`Client::whisper_subscribe`]'s.
+    pub fn connect_room(&mut self, name: &str, listener: WhisperHandler, on_error: ErrorHandler) -> Room {
         let topic = format!("room:{name}");
-        let listener = self.whisper_subscribe(&topic, listener);
+        let listener = self.whisper_subscribe(&topic, listener, on_error);
 
         Room { topic, listener }
+    }
+
+    /// Hands a whisper refusal to the `on_error` of [`Client::whisper_subscribe`].
+    /// Whisper frames carry no id. The socket's authorization cap reaches every topic,
+    /// whether or not the frame names one; `NOT_IMPLEMENTED` reaches the topic it names, and
+    /// is kept for the listeners that join it later. A frame from a socket a newer attach or a
+    /// detach has replaced reaches nobody and is not kept: the listeners registered now belong
+    /// to the replacement (`read_under` is the attach generation it was read under). No other
+    /// id-less error is a whisper verdict.
+    fn fail_whispers(&mut self, topic: Option<&Value>, code: Option<&str>, error: &SubscriptionError, read_under: u64) {
+        if read_under != self.attach_generation {
+            return;
+        }
+
+        if let (Some(Value::String(topic)), Some("NOT_IMPLEMENTED")) = (topic, code) {
+            if self.whispers.contains_key(topic) {
+                self.whisper_refusals.insert(topic.clone(), (read_under, error.clone()));
+            }
+        }
+
+        let listeners: Vec<&(ListenerId, WhisperHandler, ErrorHandler)> = match (topic, code) {
+            (_, Some("TOO_MANY_WHISPER_TOPICS")) => self.whispers.values().flatten().collect(),
+            (Some(Value::String(topic)), Some("NOT_IMPLEMENTED")) => self.whispers.get(topic).into_iter().flatten().collect(),
+            _ => Vec::new(),
+        };
+
+        for (_, _, on_error) in listeners {
+            if let Some(handler) = on_error {
+                handler(error);
+            }
+        }
     }
 
     /// Whether a socket is currently attached.
@@ -868,6 +945,7 @@ impl Client {
     pub fn close(&mut self) {
         self.closed = true;
         self.send = None;
+        self.attach_generation += 1;
 
         let discarded = self.offline_queue.clear();
 
@@ -879,6 +957,7 @@ impl Client {
         self.pokes.clear();
         self.poke_order.clear();
         self.whispers.clear();
+        self.whisper_refusals.clear();
     }
 
     /// Who is signed in, as last set by [`Client::set_identity`].
@@ -894,16 +973,15 @@ impl Client {
 
     /// Sets the bearer token every RPC carries; the next call picks it up.
     ///
-    /// With no [`Client::identity`] set the token's digest IS the identity, so a
-    /// new or cleared token retires the previous one's session exactly as a
-    /// change of identity does (see [`Client::set_identity`]), and a write queued
-    /// under the old token is rejected `OFFLINE_IDENTITY_CHANGED` by the next
-    /// flush rather than sent with the new one. Set an identity to keep them
-    /// across a refresh. With an identity set the digest is not consulted, and a
-    /// token refresh is not a change of user. This client never flushes on its
-    /// own: after a refresh, call [`Client::flush_offline_queue`], as on a
-    /// reconnect.
-    pub fn set_auth_token(&mut self, token: Option<String>) {
+    /// A token names the user it belongs to, so it is refused unless
+    /// [`Client::identity`] is set first (`Err`, the token is not set). `None`
+    /// clears the token. This client never flushes on its own: after a refresh,
+    /// call [`Client::flush_offline_queue`], as on a reconnect.
+    pub fn set_auth_token(&mut self, token: Option<String>) -> Result<(), ClientError> {
+        if token.is_some() && self.identity.is_none() {
+            return Err(ClientError::Refused("a token needs its identity: call set_identity before set_auth_token"));
+        }
+
         let previous = self.identity_fingerprint();
 
         self.auth_token = token;
@@ -911,19 +989,17 @@ impl Client {
         if previous != Identity::SignedOut && previous != self.identity_fingerprint() {
             self.evict_session();
         }
+
+        Ok(())
     }
 
-    /// Who a write queued now belongs to: [`Client::identity`] when set, else a
-    /// [`token_stamp`] of the bearer token, else signed out — the reference's
-    /// `identityFingerprint`. Without the digest branch every write made with no
-    /// identity was stamped signed out and matched any token, so a flush after
-    /// an account switch sent the previous user's writes with the new user's
-    /// credential.
+    /// Who a write queued now belongs to: [`Client::identity`] when set, else
+    /// signed out — the reference's `identityFingerprint`. A token is never the
+    /// identity: it is refused without one.
     pub fn identity_fingerprint(&self) -> Identity {
-        match (&self.identity, &self.auth_token) {
-            (Some(subject), _) => Identity::Subject(subject.clone()),
-            (None, Some(token)) => token_stamp(token),
-            (None, None) => Identity::SignedOut,
+        match &self.identity {
+            Some(subject) => Identity::Subject(subject.clone()),
+            None => Identity::SignedOut,
         }
     }
 
@@ -937,15 +1013,22 @@ impl Client {
     /// resuming from them under the new one splices a diff onto someone else's
     /// view. Every subscription resubscribes cold, and every shape view is
     /// emptied and its `on_rows` told so (`[]`). A first sign-in and a
-    /// re-assertion of the same identity evict nothing. With no identity set,
-    /// [`Client::set_auth_token`] evicts the same way when a new token changes
-    /// the digest.
-    pub fn set_identity(&mut self, identity: Option<String>) {
+    /// re-assertion of the same identity evict nothing. Clearing the identity
+    /// while a token is set is refused (`Err`, the identity is unchanged).
+    pub fn set_identity(&mut self, identity: Option<String>) -> Result<(), ClientError> {
+        if identity.is_none() && self.auth_token.is_some() {
+            return Err(ClientError::Refused(
+                "the identity cannot be cleared while a token is set: call set_auth_token(None) first",
+            ));
+        }
+
         let previous = std::mem::replace(&mut self.identity, identity);
 
         if previous.is_some() && previous != self.identity {
             self.evict_session();
         }
+
+        Ok(())
     }
 
     fn discard_pending_runs(&mut self) {
@@ -1412,7 +1495,21 @@ impl Client {
 
     /// Applies one server frame and returns its type. Unknown types are ignored,
     /// per the protocol's forward-compatibility rule.
+    ///
+    /// The frame is taken as the attached socket's. A socket's own reader passes its frames
+    /// to [`Client::handle_socket_frame`] instead, which knows the socket they came from.
     pub fn handle_frame(&mut self, raw: &str) -> Result<Option<String>, ClientError> {
+        self.apply_frame(raw, self.attach_generation)
+    }
+
+    /// [`Client::handle_frame`] for a frame read from `socket`: a whisper topic refusal it
+    /// reads once a later attach or a detach has replaced that socket reaches no listener and
+    /// is not kept.
+    pub fn handle_socket_frame(&mut self, socket: SocketId, raw: &str) -> Result<Option<String>, ClientError> {
+        self.apply_frame(raw, socket.0)
+    }
+
+    fn apply_frame(&mut self, raw: &str, read_under: u64) -> Result<Option<String>, ClientError> {
         if raw == "lunora-ping" || raw == "lunora-pong" {
             return Ok(None);
         }
@@ -1638,6 +1735,10 @@ impl Client {
                     handler(&error);
                 }
 
+                if frame.get("id").is_none() {
+                    self.fail_whispers(frame.get("topic"), code, &error, read_under);
+                }
+
                 if self.subscriptions.contains_key(&id) {
                     match retry_after(envelope) {
                         // A late frame from a detached or closed socket must not arm a retry no sender can fire.
@@ -1700,7 +1801,7 @@ impl Client {
 
                 if let (Some(topic), Some(payload)) = (topic, frame.get("data")) {
                     if let (Ok(value), Some(listeners)) = (decode_wire(payload), self.whispers.get(topic)) {
-                        for (_, listener) in listeners {
+                        for (_, listener, _) in listeners {
                             listener(&value);
                         }
                     }

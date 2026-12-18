@@ -20,7 +20,7 @@ import { join } from "node:path";
 
 import { createTemplate } from "@visulima/vis/generate";
 
-import { camelCase, dashCase } from "./_helpers/case.js";
+import { camelCase, dashCase } from "./_helpers/case";
 
 const IMPORT_LINE = `import { defineQueue } from "@lunora/queue";`;
 

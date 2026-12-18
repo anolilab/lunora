@@ -21,6 +21,8 @@ allow = [
   "CDLA-Permissive-2.0",
   # unicode-ident (AND Unicode-3.0) and the icu_* crates under url's IDNA.
   "Unicode-3.0",
+  # foldhash, under serde_json.
+  "Zlib",
 ]
 
 # lunora-hostd itself is FSL-1.1-Apache-2.0 and `publish = false`: not a dependency.

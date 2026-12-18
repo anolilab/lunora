@@ -1,16 +1,30 @@
 import { LunoraError } from "@lunora/errors";
-import type { CallExpression, Expression, Identifier, ObjectLiteralExpression } from "ts-morph";
+import type { CallExpression, Expression, Identifier, ObjectLiteralExpression, Type } from "ts-morph";
 import { Node, VariableDeclarationKind } from "ts-morph";
 
 import { diagnosticAt } from "./diagnostics";
 import { staticPropertyName } from "./discover/property-name";
 import type { ColumnMetaIR, ValidatorIR } from "./ir";
 
+/** One side of a wrapped Standard Schema's declared `~standard.types`. */
+interface StandardSchemaSide {
+    /**
+     * `undefined extends` the type: `Infer` makes such a key optional and the
+     * parser accepts the field absent. Known even when `text` is not, because an
+     * unrenderable type still decides optionality.
+     */
+    acceptsUndefined: boolean;
+    /** The type as TS source valid inside `_generated/`; `undefined` when it cannot be rendered safely. */
+    text: string | undefined;
+}
+
 /**
- * Resolves a `v.from(...)` argument expression to the wrapped Standard Schema's
- * inferred type, rendered as TS source valid inside `_generated/`.
+ * Resolves a `v.from(...)` argument expression to one side of the wrapped
+ * Standard Schema's inferred type; `undefined` when the schema declares none.
+ * `schemaType` stands in for the node's own type when the schema is only reachable
+ * through it, such as an event definition's `payload`.
  */
-type StandardTypeResolver = (node: Node) => string | undefined;
+type StandardTypeResolver = (node: Node, side: "input" | "output", schemaType?: Type) => StandardSchemaSide | undefined;
 
 /**
  * Registered by the codegen run, because recovering the type needs the type
@@ -156,6 +170,9 @@ const resolvingAliases = new Set<Identifier>();
  */
 const spreadingShapes = new Set<ObjectLiteralExpression>();
 
+/** The object literals {@link resolveObjectLiteral} found during a {@link parseValidatorReadingShapes} call. */
+let shapesRead: Set<ObjectLiteralExpression> | undefined;
+
 /**
  * Follow a bare identifier to the validator expression its `const` holds.
  *
@@ -237,6 +254,8 @@ const resolveObjectLiteral = (expression: Expression): ObjectLiteralExpression |
     }
 
     if (Node.isObjectLiteralExpression(expression)) {
+        shapesRead?.add(expression);
+
         return expression;
     }
 
@@ -326,7 +345,9 @@ const parseValidator = (expression: Expression): ValidatorIR => {
         // the run. Two forms that are supposed to be interchangeable must not
         // diverge on the error path, so the check happens before the parse and
         // anything that gets past it throws exactly as the inline form does.
-        if (target !== undefined && rootsAtValidatorFactory(target)) {
+        // `const` only, as for an args record: a `let` reassigned after its initializer holds
+        // another validator, and the initializer's would be compiled in place of the one in use.
+        if (target !== undefined && isConstBinding(target) && rootsAtValidatorFactory(target)) {
             resolvingAliases.add(expression);
 
             try {
@@ -334,6 +355,18 @@ const parseValidator = (expression: Expression): ValidatorIR => {
             } finally {
                 resolvingAliases.delete(expression);
             }
+        }
+
+        // A `let` or `var` holding a validator is left unread, and masked: what it holds when the
+        // procedure runs may be a `v.sensitive` codegen cannot see.
+        // Its type is the binding's declared one, which every validator it may hold satisfies, so a
+        // typed call still has to pass a field the live validator requires.
+        if (target !== undefined && rootsAtValidatorFactory(target)) {
+            const declared = expression.getSymbol()?.getValueDeclaration()?.getType();
+            // eslint-disable-next-line @typescript-eslint/no-use-before-define -- parseFrom is defined with the builder parsers below
+            const typed = declared === undefined ? undefined : parseFrom(expression, declared);
+
+            return { ...(typed?.tsType === undefined ? { kind: "any" } : typed), sensitive: true, sourceText: expression.getText() };
         }
     }
 
@@ -526,10 +559,45 @@ const renderLiteralSource = (node: Node | undefined): string => {
  * Falls back to a bare `from` node when unrecoverable, so
  * the emitted type is `unknown` exactly as before.
  */
-const parseFrom = (schemaArgument: Node | undefined): ValidatorIR => {
-    const tsType = schemaArgument && standardTypeResolver ? standardTypeResolver(schemaArgument) : undefined;
+const parseFrom = (schemaArgument: Node | undefined, schemaType?: Type): ValidatorIR => {
+    if (!schemaArgument || !standardTypeResolver) {
+        return { kind: "from" };
+    }
 
-    return tsType === undefined ? { kind: "from" } : { kind: "from", tsType };
+    const output = standardTypeResolver(schemaArgument, "output", schemaType);
+    const input = standardTypeResolver(schemaArgument, "input", schemaType);
+    const node: ValidatorIR = {
+        ...(output?.acceptsUndefined ? { acceptsUndefined: true } : {}),
+        ...(input?.acceptsUndefined ? { inputAcceptsUndefined: true } : {}),
+        kind: "from",
+    };
+
+    // Each side falls back to `unknown` on its own: a transform's output says nothing about what it accepts.
+    const outputText = output?.text ?? "unknown";
+    const inputText = input?.text ?? "unknown";
+
+    return {
+        ...node,
+        ...(outputText === "unknown" ? {} : { tsType: outputText }),
+        ...(inputText === outputText ? {} : { inputTsType: inputText }),
+    };
+};
+
+/**
+ * Parse as {@link parseValidator} does, and collect every object literal a shape was read from, so a
+ * caller can check that no code replaces a member of one after it is written.
+ */
+const parseValidatorReadingShapes = (expression: Expression): { shapes: ReadonlySet<ObjectLiteralExpression>; validator: ValidatorIR } => {
+    const outer = shapesRead;
+    const shapes = new Set<ObjectLiteralExpression>();
+
+    shapesRead = shapes;
+
+    try {
+        return { shapes, validator: parseValidator(expression) };
+    } finally {
+        shapesRead = outer;
+    }
 };
 
 /**
@@ -694,11 +762,13 @@ export {
     COLUMN_MODIFIERS,
     METADATA_MODIFIERS,
     PARSE_BEHAVIOR_MODIFIERS,
+    parseFrom,
     parseObjectShape,
     parseValidator,
+    parseValidatorReadingShapes,
     REFINEMENT_MODIFIERS,
     resolveObjectLiteral,
     setStandardTypeResolver,
     validatorContainsSensitive,
 };
-export type { StandardTypeResolver };
+export type { StandardSchemaSide, StandardTypeResolver };

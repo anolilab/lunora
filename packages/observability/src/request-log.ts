@@ -65,15 +65,29 @@ const REQUEST_LOG_EVENT_SOURCE = "lunora";
  * {@link ensureRequestLogTable}. A new column is one entry here plus the matching
  * line in the `CREATE`; nothing else needs a migration.
  */
-const ADDED_COLUMNS = ["error_fingerprint TEXT", "trace_id TEXT", "deployment_id TEXT", "version_tag TEXT"];
+const ADDED_COLUMNS = ["error_fingerprint TEXT", "trace_id TEXT", "deployment_id TEXT", "version_tag TEXT", "data_source_env TEXT", "data_source_seq INTEGER"];
 
 /** Outcome of one dispatch — `ok` for a returned result, `error` for a thrown handler. */
 type RequestOutcome = "error" | "ok";
+
+/**
+ * Where a dispatch's rows came from when they were not this shard's own: `lunora dev --remote-data <env>` answers
+ * from a local mirror of the deployed shard (plan 798), and this names that environment and the deployed changelog
+ * position the mirror stood at when the dispatch ran.
+ */
+interface RequestLogDataSource {
+    /** The deployed changelog seq the mirror had applied: every deployed change up to it was visible to the dispatch. */
+    changelogSeq: number;
+    /** The deployed environment the session follows, as passed to `--remote-data`. */
+    environment: string;
+}
 
 /** One recorded `/rpc` dispatch, in monotonic `seq` order. */
 interface RequestLogEntry {
     /** Whether the result was served from the reactive cache; `undefined` when the cache is disabled or the path isn't cached (a write/action). */
     cacheHit?: boolean;
+    /** Set when the dispatch read a deployed environment's rows (`lunora dev --remote-data`); absent for local rows. */
+    dataSource?: RequestLogDataSource;
     /** Worker deployment id from the `CF_VERSION_METADATA` binding; `undefined` when the binding isn't declared. Group on this to answer "did this start with a deploy?". */
     deploymentId?: string;
     /** Handler wall-clock duration in milliseconds (before the subscription write-flush, matching the per-function metrics). */
@@ -112,6 +126,7 @@ interface RequestLogEntry {
 /** Fields accepted when appending one request-log entry; `seq` is assigned by the table. */
 interface AppendRequestLogEntry {
     cacheHit?: boolean;
+    dataSource?: RequestLogDataSource;
     deploymentId?: string;
     durationMs: number;
     errorMessage?: string;
@@ -913,7 +928,9 @@ const ensureRequestLogTable = (sql: SqlExec): void => {
             tables_read TEXT NOT NULL DEFAULT '[]',
             tables_written TEXT NOT NULL DEFAULT '[]',
             cache_hit INTEGER,
-            subscriptions_rerun INTEGER NOT NULL DEFAULT 0
+            subscriptions_rerun INTEGER NOT NULL DEFAULT 0,
+            data_source_env TEXT,
+            data_source_seq INTEGER
         )`,
     );
 
@@ -1085,6 +1102,10 @@ const buildRequestLogRow = (entry: AppendRequestLogEntry, captureRaw = false): R
         encodeTables(entry.tablesWritten),
         cacheHitColumn(entry.cacheHit),
         entry.subscriptionsReRun ?? 0,
+        // eslint-disable-next-line unicorn/no-null -- local rows: no remote data source.
+        entry.dataSource?.environment ?? null,
+        // eslint-disable-next-line unicorn/no-null -- local rows: no remote data source.
+        entry.dataSource?.changelogSeq ?? null,
     ];
 };
 
@@ -1144,8 +1165,8 @@ const appendRequestLogRows = (sql: SqlExec, rows: ReadonlyArray<RequestLogRowVal
             runSql(
                 sql,
                 `INSERT INTO "${REQUEST_LOG_TABLE}"
-                    (ts, function_path, shard_key, user_id, identity, args, outcome, error_message, error_fingerprint, trace_id, deployment_id, version_tag, duration_ms, tables_read, tables_written, cache_hit, subscriptions_rerun)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    (ts, function_path, shard_key, user_id, identity, args, outcome, error_message, error_fingerprint, trace_id, deployment_id, version_tag, duration_ms, tables_read, tables_written, cache_hit, subscriptions_rerun, data_source_env, data_source_seq)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 ...row,
             );
         } catch (error) {
@@ -1191,6 +1212,7 @@ const emitRequestLogEvent = (entry: AppendRequestLogEntry, options: RequestLogWr
     const event = {
         args: entry.redactedArgs === undefined ? undefined : redactedValue(entry.redactedArgs, captureRaw),
         cacheHit: entry.cacheHit,
+        dataSource: entry.dataSource,
         // Deploy attribution on EVERY invocation, so "did this start with a
         // specific deploy?" is a group-by in the Workers Logs Query Builder
         // rather than a correlation against a deploy timeline. Requires the
@@ -1409,6 +1431,8 @@ const pushScopeFilters = (conjuncts: string[], parameters: unknown[], options: {
 interface RequestLogRow {
     args: null | string;
     cache_hit: null | number;
+    data_source_env: null | string;
+    data_source_seq: null | number;
     deployment_id: null | string;
     duration_ms: number;
     error_message: null | string;
@@ -1425,6 +1449,18 @@ interface RequestLogRow {
     user_id: null | string;
     version_tag: null | string;
 }
+
+/** The correlation and provenance columns of a row, each key present only when its column is set. */
+const attributionOf = (row: RequestLogRow): Pick<RequestLogEntry, "dataSource" | "deploymentId" | "traceId" | "versionTag"> => {
+    return {
+        ...(row.trace_id === null ? {} : { traceId: row.trace_id }),
+        ...(row.deployment_id === null ? {} : { deploymentId: row.deployment_id }),
+        ...(row.version_tag === null ? {} : { versionTag: row.version_tag }),
+        ...(row.data_source_env === null || row.data_source_seq === null
+            ? {}
+            : { dataSource: { changelogSeq: row.data_source_seq, environment: row.data_source_env } }),
+    };
+};
 
 /** Parse a JSON string array column back to `string[]`, tolerating a malformed/empty value. */
 const decodeTables = (text: string): string[] => {
@@ -1506,7 +1542,7 @@ const readRequestLog = (sql: SqlExec, options: ReadRequestLogOptions = {}): Requ
 
     const rows = runSql<RequestLogRow>(
         sql,
-        `SELECT seq, ts, function_path, shard_key, user_id, identity, args, outcome, error_message, trace_id, deployment_id, version_tag, duration_ms, tables_read, tables_written, cache_hit, subscriptions_rerun
+        `SELECT seq, ts, function_path, shard_key, user_id, identity, args, outcome, error_message, trace_id, deployment_id, version_tag, duration_ms, tables_read, tables_written, cache_hit, subscriptions_rerun, data_source_env, data_source_seq
          FROM "${REQUEST_LOG_TABLE}" WHERE ${conjuncts.join(" AND ")} ORDER BY seq ${direction} LIMIT ?`,
         ...parameters,
     ).toArray();
@@ -1555,19 +1591,7 @@ const readRequestLog = (sql: SqlExec, options: ReadRequestLogOptions = {}): Requ
             base.cacheHit = row.cache_hit === 1;
         }
 
-        if (row.trace_id !== null) {
-            base.traceId = row.trace_id;
-        }
-
-        if (row.deployment_id !== null) {
-            base.deploymentId = row.deployment_id;
-        }
-
-        if (row.version_tag !== null) {
-            base.versionTag = row.version_tag;
-        }
-
-        return base;
+        return { ...base, ...attributionOf(row) };
     });
 };
 
@@ -1738,6 +1762,7 @@ export type {
     LogEventInput,
     ReadIssuesOptions,
     ReadRequestLogOptions,
+    RequestLogDataSource,
     RequestLogEntry,
     RequestLogResult,
     RequestLogRowValues,
