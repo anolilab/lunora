@@ -5649,6 +5649,49 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         ),
     );
 
+    /**
+     * Relay tier (plan 075 Phase 2): when the shard is promoted, route this NEW connection to one of its relays so the
+     * owner sheds connection + fan-out load — invisible to the client (same socket, same whispers). Returns the shard
+     * namespace binding the DO needs to address siblings for the hub (`undefined` when the worker has none), the shard
+     * to forward to, and the region hint a new relay is created near.
+     */
+    const routeSocketUpgrade = async (
+        request: Request,
+        env: unknown,
+        url: URL,
+        shardKey: string,
+    ): Promise<{ binding: string | undefined; regionHint: RegionHint | undefined; target: string }> => {
+        const binding = resolveShardBindingName(env, options.shardDO);
+
+        if (binding === undefined) {
+            return { binding, regionHint: undefined, target: shardKey };
+        }
+
+        // A route socket runs its handler on the shard that accepted it, so a relay would write through its own
+        // storage. A route upgrade therefore stays on the owner; only the shared subscription socket spreads to relays.
+        const relayCount = socketRoutePaths.has(url.pathname) ? 0 : await probeRelayCount(shardDO, shardKey);
+
+        if (relayCount <= 0) {
+            return { binding, regionHint: undefined, target: shardKey };
+        }
+
+        // Spread connections across the relay set at random, and hint
+        // the client's region so a relay is CREATED near real traffic.
+        //
+        // The spread is load-levelling and stays random on purpose: the
+        // relay tier exists because per-flush fan-out on one DO becomes
+        // the bottleneck at ~8k sockets, so routing a whole region to
+        // `hash(region) % relayCount` would pile a single-region app —
+        // the common case — back onto one relay and re-create the exact
+        // wall promotion was meant to escape. Locality rides on the hint
+        // instead: each relay lands in the region of whichever client
+        // first drew it, so a single-region app gets every relay in its
+        // own region, and a multi-region one spreads them across the
+        // regions actually generating load.
+        // eslint-disable-next-line sonarjs/pseudo-random -- load distribution across relays, not a security-sensitive value
+        return { binding, regionHint: regionHintFromRequest(request), target: relayName(shardKey, Math.floor(Math.random() * relayCount)) };
+    };
+
     const handleWebSocketUpgrade = async (request: Request, env: unknown, url: URL): Promise<Response> => {
         if (!isWebSocketUpgrade(request)) {
             throw new LunoraError("WebSocket upgrade header missing", { code: "BAD_REQUEST", status: 426 });
@@ -5759,39 +5802,11 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             );
         }
 
-        // Relay tier (plan 075 Phase 2): when the shard is promoted, route this NEW
-        // connection to one of its relays so the owner sheds connection + fan-out
-        // load — invisible to the client (same socket, same whispers). Tell the DO
-        // its namespace binding so it can address siblings for the hub.
-        const binding = resolveShardBindingName(env, options.shardDO);
-        let target = shardKey;
-        let regionHint: RegionHint | undefined;
+        const { binding, regionHint, target } = await routeSocketUpgrade(request, env, url, shardKey);
 
+        // Tell the DO its namespace binding so it can address siblings for the relay hub.
         if (binding !== undefined) {
             upgradeHeaders.set("x-lunora-shard-binding", binding);
-
-            // A route socket runs its handler on the shard that accepted it, so a relay would write through its own
-            // storage. A route upgrade therefore stays on the owner; only the shared subscription socket spreads to relays.
-            const relayCount = socketRoutePaths.has(url.pathname) ? 0 : await probeRelayCount(shardDO, shardKey);
-
-            if (relayCount > 0) {
-                // Spread connections across the relay set at random, and hint
-                // the client's region so a relay is CREATED near real traffic.
-                //
-                // The spread is load-levelling and stays random on purpose: the
-                // relay tier exists because per-flush fan-out on one DO becomes
-                // the bottleneck at ~8k sockets, so routing a whole region to
-                // `hash(region) % relayCount` would pile a single-region app —
-                // the common case — back onto one relay and re-create the exact
-                // wall promotion was meant to escape. Locality rides on the hint
-                // instead: each relay lands in the region of whichever client
-                // first drew it, so a single-region app gets every relay in its
-                // own region, and a multi-region one spreads them across the
-                // regions actually generating load.
-                // eslint-disable-next-line sonarjs/pseudo-random -- load distribution across relays, not a security-sensitive value
-                target = relayName(shardKey, Math.floor(Math.random() * relayCount));
-                regionHint = regionHintFromRequest(request);
-            }
         }
 
         const response = await forwardToShard(shardDO, target, new Request(request, { headers: upgradeHeaders }), regionHint);
@@ -7590,8 +7605,7 @@ interface FrameworkTriggers {
  * {@link withFrameworkWorker} drop them with the type checker's blessing.
  */
 type FrameworkHostHandler =
-    | ((request: Request, env?: unknown, context?: ExecutionContextLike) => Promise<Response> | Response)
-    | (HttpRouterLike & Partial<FrameworkTriggers>);
+    ((request: Request, env?: unknown, context?: ExecutionContextLike) => Promise<Response> | Response) | (HttpRouterLike & Partial<FrameworkTriggers>);
 
 /** Lunora worker options for {@link withFrameworkWorker} — everything except `httpRouter` (supplied from the framework host). */
 type FrameworkWorkerOptions = Omit<WorkerOptions, "httpRouter">;
