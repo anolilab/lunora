@@ -153,6 +153,17 @@ describe("accessSessionResponse", () => {
         await expect(answerSession(probe(), anonymous, undefined, undefined, previous)).resolves.toBe(previous);
     });
 
+    it("answers the probe under a custom auth base path", async () => {
+        expect.assertions(1);
+
+        const response = await accessSessionResponse(
+            new Request("https://app.test/auth/get-session"),
+            resolverReturning({ email: "dana@acme.test", userId: "u-1" }),
+        );
+
+        expect(response?.status).toBe(200);
+    });
+
     it("passes every other request through to the previous handler", async () => {
         expect.assertions(1);
 

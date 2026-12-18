@@ -45,6 +45,20 @@ describe("createAccessResolver — linkUserId", () => {
         expect(identity?.email).toBe("dana@acme.test");
     });
 
+    it("keeps the Access id when the lookup throws before it returns a promise", async () => {
+        expect.assertions(1);
+
+        const resolve = createAccessResolver({
+            linkUserId: () => {
+                throw new Error("binding missing");
+            },
+        });
+
+        const identity = await resolve(new Request("https://app.test/"), undefined, contextWith(visitor));
+
+        expect(identity?.userId).toBe("access-sub-1");
+    });
+
     it("does not consult the lookup for an anonymous request", async () => {
         expect.assertions(2);
 

@@ -3,13 +3,14 @@ import { nonEmpty } from "../../../shared/jwt-verify";
 import type { ResolvedIdentityLike, ResolveIdentityFunction } from "./types";
 
 /**
- * The probe `@lunora/client` sends to learn the signed-in user: `GET` on
- * `/api/auth/get-session`, the default auth base path.
+ * The probe `@lunora/client` sends to learn the signed-in user: `GET` on `get-session` under the auth
+ * base path. The runtime hands the auth handler only requests under that base, so the suffix is enough
+ * whatever base the app configured.
  */
-const GET_SESSION_PATH = "/api/auth/get-session";
+const GET_SESSION_SUFFIX = "/get-session";
 
 /** Whether a request is the browser's session probe. */
-const isProbe = (request: Request): boolean => request.method === "GET" && new URL(request.url).pathname === GET_SESSION_PATH;
+const isProbe = (request: Request): boolean => request.method === "GET" && new URL(request.url).pathname.endsWith(GET_SESSION_SUFFIX);
 
 const stringField = (record: unknown, key: string): string | undefined => {
     if (typeof record !== "object" || record === null) {
