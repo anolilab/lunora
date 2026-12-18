@@ -1,7 +1,7 @@
 import type { RateLimitConfigMap } from "@lunora/ratelimit";
 import { dbRateLimit } from "@lunora/ratelimit";
 
-import { action, query } from "./_generated/server.js";
+import { action, query } from "./_generated/server";
 
 // 10 seeds per minute per caller — plenty for a demo, and it models the
 // public-write rate-limiting the schema advisor expects (see avatars.ts).

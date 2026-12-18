@@ -95,7 +95,7 @@ describe("lunoraClient.streamRpc", () => {
         const fetchMock = vi.fn<typeof fetch>(async () => sseResponse([terminal({ degraded: false })]));
         const withToken = client(fetchMock);
 
-        withToken.setAuthToken("admin-token");
+        withToken.setAuthToken("admin-token", "admin-token");
         await withToken.streamRpc(CHAT, { prompt: "hi" }, { shardKey: "channel:demo" });
 
         const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];

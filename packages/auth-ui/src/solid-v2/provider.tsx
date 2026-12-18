@@ -3,7 +3,7 @@ import type { JSX } from "@solidjs/web";
 import type { Component, Context } from "solid-js";
 import { createContext, createMemo, createSignal, onCleanup, Show, useContext } from "solid-js";
 
-import type { AuthUIConfig, ControllerContext } from "../core/config";
+import type { AuthUIConfig, ControllerContext, ForwardedConfig } from "../core/config";
 import { DEFAULT_BASE_PATH, resolveContext } from "../core/config";
 import { defaultNav } from "../core/default-nav";
 import type { DiscoveredConfig } from "../core/discovery";
@@ -142,10 +142,11 @@ const AuthUIProvider = (props: AuthUIProviderProps): JSX.Element => {
                 password: props.password,
                 plugins: props.plugins,
                 redirects: props.redirects,
+                signOutUrl: props.signOutUrl,
                 social: props.social,
                 theme: props.theme,
                 viewPaths: props.viewPaths,
-            },
+            } satisfies ForwardedConfig,
             discovered(),
         ),
     );

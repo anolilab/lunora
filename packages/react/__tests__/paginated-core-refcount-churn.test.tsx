@@ -86,7 +86,7 @@ const createCountingBackend = (initial: string[]) => {
         onAuthTokenChange: vi.fn<() => Unsubscribe>(() => () => undefined),
         onIdentityChange: vi.fn<() => Unsubscribe>(() => () => undefined),
         query,
-        setAuthToken: vi.fn<(token: string | null) => void>(),
+        setAuthToken: vi.fn<(token: string | null, subject: string | null) => void>(),
         subscribe,
     } as unknown as LunoraClient;
 

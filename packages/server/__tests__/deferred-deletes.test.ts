@@ -1,3 +1,4 @@
+import { refuseRemoteSideEffects, REMOTE_WRITE_SIDE_EFFECTS } from "@lunora/shard-engine";
 import { describe, expect, it } from "vitest";
 
 import type { DeferredDeleteFlushResult } from "../src/deferred-deletes";
@@ -97,6 +98,23 @@ describe("withDeferredDeletes", () => {
 });
 
 describe("flushDeferredDeletes", () => {
+    it("drains the queue through the view a --remote-data mirror puts over ctx.storage", async () => {
+        expect.assertions(2);
+
+        const { deleted, root } = makeStorage();
+        const ctx: Record<string, unknown> = { storage: withDeferredDeletes(root) };
+
+        refuseRemoteSideEffects(ctx, REMOTE_WRITE_SIDE_EFFECTS, (call) => new Error(`refused ${call}`));
+
+        const settle = beginDeferredDeletes(ctx);
+
+        (ctx["storage"] as Facade).deleteAfterCommit("committed.png");
+        settle(true);
+
+        await expect(flushDeferredDeletes(ctx)).resolves.toStrictEqual({ attempted: 1, failures: [] });
+        expect(deleted).toStrictEqual(["committed.png"]);
+    });
+
     it("drains, so a second flush is a no-op", async () => {
         expect.assertions(3);
 

@@ -266,6 +266,35 @@ describe("lunora deploy", () => {
                 expect(result.code).toBe(0);
             });
 
+            // `send_email` bindings exist only on Cloudflare, so the project's own target would ask for a Resend key here.
+            it("writes the binding manifest for the --target it deploys to", async () => {
+                expect.assertions(2);
+
+                writeFileSync(join(workdir, "wrangler.jsonc"), JSON.stringify({ ...JSON.parse(VALID_WRANGLER), send_email: [{ name: "SEND_EMAIL" }] }), "utf8");
+                writeFileSync(join(workdir, "lunora.config.ts"), `export default { target: "node" };\n`, "utf8");
+                writeFileSync(
+                    join(workdir, "lunora", "mail.ts"),
+                    'import { createMailerFromEnv } from "@lunora/mail";\nconst mailer = (env) => createMailerFromEnv(env, { cloudflareSend: () => {} });\n',
+                    "utf8",
+                );
+
+                const { spawner } = createRecordingSpawner();
+                const { logger } = silentLogger();
+
+                const result = await runDeployCommand({
+                    cwd: workdir,
+                    dryRun: true,
+                    emitBindings: "bindings.json",
+                    logger,
+                    secretLister: noRemoteSecrets,
+                    spawner,
+                    target: "cloudflare",
+                });
+
+                expect(result.code).toBe(0);
+                expect((JSON.parse(readFileSync(join(workdir, "bindings.json"), "utf8")) as { secrets: string[] }).secrets).not.toContain("RESEND_API_KEY");
+            });
+
             // celld refuses the Cloudflare-only keys the reconciler writes (it
             // always adds `observability`), so the deploy must hand celld the
             // projection — and run the `celld` binary itself, never through
@@ -494,6 +523,34 @@ describe("lunora deploy", () => {
                 expect(projected["observability"]).toBeUndefined();
                 expect(projected["durable_objects"]).toBeDefined();
                 expect(warns.some((message) => message.includes("observability"))).toBe(true);
+            });
+
+            it("links and probes the https URL another host's deploy printed", async () => {
+                expect.assertions(4);
+
+                writeFileSync(join(workdir, "wrangler.jsonc"), CELLD_WRANGLER, "utf8");
+
+                const { spawner } = deployingSpawner("deployed lunora-app\n  https://app.cells.example.net\n");
+                const { logger } = silentLogger();
+                const healthFetch = vi.fn<HealthFetch>(async () => {
+                    return { headers: new Headers(), ok: true, status: 200 };
+                });
+                const result = await runDeployCommand({
+                    cwd: workdir,
+                    healthCheck: true,
+                    healthFetch,
+                    logger,
+                    secretLister: noRemoteSecrets,
+                    spawner,
+                    target: "celld",
+                    celldToolchain: celldReady,
+                });
+                const link = JSON.parse(readFileSync(join(workdir, ".lunora", "project.json"), "utf8")) as { workerUrl?: string };
+
+                expect(result.code).toBe(0);
+                expect(result.deployment?.url).toBe("https://app.cells.example.net");
+                expect(link.workerUrl).toBe("https://app.cells.example.net");
+                expect(healthFetch.mock.calls.map(([url]) => url)).toStrictEqual(["https://app.cells.example.net/_lunora/health/ready"]);
             });
 
             it("dry-runs celld with `celld deploy --dry-run`", async () => {
@@ -2984,6 +3041,471 @@ export const backfillNames = defineMigration({
             });
         });
 
+        describe("--health-check on a custom domain", () => {
+            const CUSTOM_DOMAIN_WRANGLER = VALID_WRANGLER.replace(
+                `"name": "lunora-app",`,
+                `"name": "lunora-app",\n    "workers_dev": false,\n    "routes": [{ "pattern": "app.example.com", "custom_domain": true }],`,
+            );
+            /** Wrangler's output for it: the domain has no scheme, and the only URL is a docs link. */
+            const CUSTOM_DOMAIN_OUTPUT =
+                "warning: see https://developers.cloudflare.com/workers/\nDeployed lunora-app triggers (4.18 sec)\n  app.example.com (custom domain)\n";
+
+            const answering = (ok: boolean) =>
+                vi.fn<HealthFetch>(async () => {
+                    return { headers: new Headers(), ok, status: ok ? 200 : 503 };
+                });
+
+            const readBaseline = (): string => readFileSync(join(workdir, "lunora", ".lunora-schema.json"), "utf8");
+
+            const deployCustomDomain = async (healthFetch: HealthFetch, options: Partial<Parameters<typeof runDeployCommand>[0]> = {}) => {
+                writeFileSync(join(workdir, "wrangler.jsonc"), CUSTOM_DOMAIN_WRANGLER, "utf8");
+
+                const { calls, spawner } = deployingSpawner(CUSTOM_DOMAIN_OUTPUT);
+                const recorded = silentLogger();
+                const delays: number[] = [];
+                const result = await runDeployCommand({
+                    cwd: workdir,
+                    healthCheck: true,
+                    healthFetch,
+                    healthSleep: async (ms) => {
+                        delays.push(ms);
+                    },
+                    logger: recorded.logger,
+                    secretLister: noRemoteSecrets,
+                    spawner,
+                    ...options,
+                });
+
+                return { ...recorded, calls, delays, result };
+            };
+
+            it("probes the host of the generated config a prebuilt deploy uploads, not the source config's", async () => {
+                expect.assertions(3);
+
+                mkdirSync(join(workdir, ".wrangler", "deploy"), { recursive: true });
+                mkdirSync(join(workdir, "dist"), { recursive: true });
+                writeFileSync(join(workdir, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+                writeFileSync(join(workdir, "dist", "wrangler.json"), CUSTOM_DOMAIN_WRANGLER.replace("app.example.com", "built.example.com"), "utf8");
+
+                const healthFetch = answering(true);
+                const { result } = await deployCustomDomain(healthFetch, { skipCodegen: true });
+
+                expect(result.code).toBe(0);
+                expect(result.deployment?.url).toBe("https://built.example.com");
+                expect(String(healthFetch.mock.calls[0]?.[0])).toContain("https://built.example.com/");
+            });
+
+            /** Deploy once for a baseline (codegen writes the first one itself), then add a column only a re-bless records. */
+            const driftSchema = async (): Promise<void> => {
+                await deployCustomDomain(answering(true));
+
+                const schemaPath = join(workdir, "lunora", "schema.ts");
+
+                writeFileSync(
+                    schemaPath,
+                    readFileSync(schemaPath, "utf8").replace(
+                        "title: v.optional(v.string()),",
+                        "title: v.optional(v.string()),\n        subtitle: v.optional(v.string()),",
+                    ),
+                    "utf8",
+                );
+                rmSync(join(workdir, ".lunora"), { force: true, recursive: true });
+            };
+
+            it("probes, links and reports the configured domain, not a URL from the output", async () => {
+                expect.assertions(5);
+
+                const healthFetch = answering(true);
+                const { infos, result } = await deployCustomDomain(healthFetch);
+                const link = JSON.parse(readFileSync(join(workdir, ".lunora", "project.json"), "utf8")) as { workerUrl?: string };
+
+                expect(result.code).toBe(0);
+                expect(healthFetch.mock.calls.map(([url]) => url)).toStrictEqual(["https://app.example.com/_lunora/health/ready"]);
+                expect(result.deployment?.url).toBe("https://app.example.com");
+                expect(link.workerUrl).toBe("https://app.example.com");
+                expect(infos).toContain("  url:     https://app.example.com");
+            });
+
+            it("waits longer by default than for a workers.dev URL, and as long as --health-check-timeout says", async () => {
+                expect.assertions(4);
+
+                const byDefault = await deployCustomDomain(answering(false));
+                const chosen = await deployCustomDomain(answering(false), { healthCheckTimeout: 30 });
+
+                expect(byDefault.delays).toHaveLength(59);
+                expect(byDefault.errors.join("\n")).toContain("did not answer within 120s");
+                expect(chosen.delays).toHaveLength(14);
+                expect(chosen.errors.join("\n")).toContain("did not answer within 30s");
+            });
+
+            it.each([
+                ["zero", { healthCheckTimeout: 0 }, "must be a positive number"],
+                ["not a number", { healthCheckTimeout: Number.NaN }, "must be a positive number"],
+                ["endless in milliseconds", { healthCheckTimeout: 1e308 }, "must be a positive number"],
+                ["given without --health-check", { healthCheck: false, healthCheckTimeout: 30 }, "needs --health-check"],
+            ])("refuses a timeout that is %s before anything runs", async (_label, options, reason) => {
+                expect.assertions(3);
+
+                const { calls, result } = await deployCustomDomain(answering(true), options);
+
+                expect(result.code).toBe(EXIT_CODE.USAGE);
+                expect(result.error).toContain(reason);
+                expect(calls).toHaveLength(0);
+            });
+
+            it("records the deploy before the probe, so a failed probe leaves only the probe failed", async () => {
+                expect.assertions(4);
+
+                await driftSchema();
+
+                expect(readBaseline()).not.toContain("subtitle");
+
+                const { result } = await deployCustomDomain(answering(false));
+
+                expect(result.code).toBe(EXIT_CODE.UNAVAILABLE);
+                expect(readBaseline()).toContain("subtitle");
+                expect(existsSync(join(workdir, ".lunora", "project.json"))).toBe(true);
+            });
+
+            it("keeps the baseline back when --migrate never ran because the probe failed", async () => {
+                expect.assertions(3);
+
+                await driftSchema();
+
+                const fetchImpl = vi.fn<StreamingFetchLike>();
+                const { result } = await deployCustomDomain(answering(false), {
+                    fetchImpl,
+                    migrate: true,
+                    migrateToken: "token",
+                    migrateUrl: "https://app.example.com",
+                    migrateYes: true,
+                });
+
+                expect(result.code).toBe(EXIT_CODE.UNAVAILABLE);
+                expect(readBaseline()).not.toContain("subtitle");
+                expect(fetchImpl.mock.calls.filter(([url]) => url.includes("migrate"))).toHaveLength(0);
+            });
+        });
+
+        describe("workers.dev subdomain preflight", () => {
+            afterEach(() => {
+                vi.unstubAllEnvs();
+                vi.unstubAllGlobals();
+            });
+
+            const deployTo = async (
+                answer: (...request: Parameters<typeof globalThis.fetch>) => Promise<Response>,
+                options: Partial<Parameters<typeof runDeployCommand>[0]> = {},
+                config: string = VALID_WRANGLER,
+            ) => {
+                writeFileSync(join(workdir, "wrangler.jsonc"), config, "utf8");
+
+                const fetchStub = vi.fn<typeof globalThis.fetch>(answer);
+
+                vi.stubEnv("CLOUDFLARE_API_TOKEN", "secret-token-value");
+                vi.stubGlobal("fetch", fetchStub);
+
+                const { calls, spawner } = deployingSpawner();
+                const recorded = silentLogger();
+
+                vi.mocked(runCodegen).mockClear();
+
+                const result = await runDeployCommand({ cwd: workdir, logger: recorded.logger, secretLister: noRemoteSecrets, spawner, ...options });
+                const asked = fetchStub.mock.calls.map(([url]) => url as string).filter((url) => url.endsWith("/workers/subdomain"));
+
+                return { ...recorded, asked, calls, result };
+            };
+
+            const missing = async (): Promise<Response> =>
+                Response.json({ errors: [{ code: 10_007, message: "no subdomain" }], result: null, success: false }, { status: 404 });
+
+            it.each([
+                ["a deploy", false],
+                ["a dry run", true],
+            ])("stops %s to an account without one before codegen or wrangler runs", async (_label, dryRun) => {
+                expect.assertions(5);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+
+                const { calls, errors, result } = await deployTo(missing, { dryRun });
+
+                expect(result.code).toBe(EXIT_CODE.FAILURE);
+                expect(result.error).toContain("has no workers.dev subdomain");
+                expect(errors.join("\n")).toContain("/accounts/acc/workers/subdomain");
+                expect(calls).toHaveLength(0);
+                expect(runCodegen).not.toHaveBeenCalled();
+            });
+
+            it("asks the account of the deployed environment", async () => {
+                expect.assertions(1);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
+
+                const config = validWranglerWithEnv("staging").replace(`"staging": {`, `"staging": {\n            "account_id": "staging-acc",`);
+                const { asked } = await deployTo(missing, { env: "staging" }, config);
+
+                expect(asked).toStrictEqual(["https://api.cloudflare.com/client/v4/accounts/staging-acc/workers/subdomain"]);
+            });
+
+            it.each([
+                ["a refused token", async () => Response.json({ errors: [{ code: 10_000 }], success: false }, { status: 403 }), "HTTP 403"],
+                [
+                    "a network failure",
+                    async () => {
+                        throw new TypeError("fetch failed");
+                    },
+                    "fetch failed",
+                ],
+            ])("deploys anyway on %s, saying it was not checked", async (_label, answer: () => Promise<Response>, reason) => {
+                expect.assertions(3);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+
+                const { calls, infos, result } = await deployTo(answer);
+
+                expect(result.code).toBe(0);
+                expect(calls).toHaveLength(1);
+                expect(infos.find((line) => line.includes("subdomain was not checked"))).toContain(reason);
+            });
+
+            const declareServices = (): void => {
+                writeFileSync(
+                    join(workdir, "lunora.config.ts"),
+                    `export default { services: { mailer: { dir: "./services/mailer" }, parser: { dir: "./services/parser" }, twin: { dir: "./services/twin" } } };\n`,
+                    "utf8",
+                );
+
+                for (const [name, accountId] of [
+                    ["mailer", "mailer-acc"],
+                    ["parser", "parser-acc"],
+                    ["twin", "app-acc"],
+                ] as const) {
+                    mkdirSync(join(workdir, "services", name), { recursive: true });
+                    writeFileSync(
+                        join(workdir, "services", name, "wrangler.jsonc"),
+                        JSON.stringify({ account_id: accountId, main: "src/index.ts", name }),
+                        "utf8",
+                    );
+                }
+            };
+            const APP_WITH_ACCOUNT = VALID_WRANGLER.replace(`"name": "lunora-app",`, `"name": "lunora-app",\n    "account_id": "app-acc",`);
+            const asksAbout = (accountId: string): string => `https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/subdomain`;
+
+            it("asks each account the services deploy to once, and stops before any build when one has none", async () => {
+                expect.assertions(5);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
+                declareServices();
+
+                const { asked, calls, errors, result } = await deployTo(
+                    async (url) =>
+                        (url as string).includes("/parser-acc/") ? await missing() : Response.json({ result: { subdomain: "acme" }, success: true }),
+                    {},
+                    APP_WITH_ACCOUNT,
+                );
+
+                expect(asked.toSorted((a, b) => a.localeCompare(b))).toStrictEqual([asksAbout("app-acc"), asksAbout("mailer-acc"), asksAbout("parser-acc")]);
+                expect(result.code).toBe(EXIT_CODE.FAILURE);
+                expect(errors).toHaveLength(1);
+                expect(errors[0]).toMatch(/^account parser-acc: .*has no workers\.dev subdomain/u);
+                expect(calls).toHaveLength(0);
+            });
+
+            it("asks only the app's account with --skip-services", async () => {
+                expect.assertions(1);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
+                declareServices();
+
+                const { asked } = await deployTo(missing, { skipServices: true }, APP_WITH_ACCOUNT);
+
+                expect(asked).toStrictEqual([asksAbout("app-acc")]);
+            });
+
+            it("asks CLOUDFLARE_ACCOUNT_ID only for a config that names no account, as wrangler does", async () => {
+                expect.assertions(2);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "env-acc");
+                declareServices();
+
+                const named = await deployTo(missing, { skipServices: true }, APP_WITH_ACCOUNT);
+                const unnamed = await deployTo(missing);
+
+                expect(named.asked).toStrictEqual([asksAbout("app-acc")]);
+                expect(unnamed.asked.toSorted((a, b) => a.localeCompare(b))).toStrictEqual(
+                    ["app-acc", "env-acc", "mailer-acc", "parser-acc"].map((accountId) => asksAbout(accountId)),
+                );
+            });
+
+            it("asks the account a prebuilt service's generated config names, not its source config's", async () => {
+                expect.assertions(2);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
+                declareServices();
+
+                const parser = join(workdir, "services", "parser");
+
+                mkdirSync(join(parser, ".wrangler", "deploy"), { recursive: true });
+                mkdirSync(join(parser, "dist"), { recursive: true });
+                writeFileSync(join(parser, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+                writeFileSync(join(parser, "dist", "wrangler.json"), JSON.stringify({ account_id: "built-acc", name: "parser" }), "utf8");
+
+                const { asked, calls } = await deployTo(missing, { frameworkBuild: false }, APP_WITH_ACCOUNT);
+
+                expect(asked.toSorted((a, b) => a.localeCompare(b))).toStrictEqual([asksAbout("app-acc"), asksAbout("built-acc"), asksAbout("mailer-acc")]);
+                expect(calls).toHaveLength(0);
+            });
+
+            it("asks nothing for a --temporary deploy, whose account wrangler makes", async () => {
+                expect.assertions(2);
+
+                vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+
+                const { asked, result } = await deployTo(missing, { temporary: true });
+
+                expect(result.code).toBe(0);
+                expect(asked).toHaveLength(0);
+            });
+        });
+
+        describe("first-deploy prerequisites a dry run does not check", () => {
+            const prerequisitesOf = async (config: string, options: Partial<Parameters<typeof runDeployCommand>[0]> = {}): Promise<string[]> => {
+                writeFileSync(join(workdir, "wrangler.jsonc"), config, "utf8");
+
+                const { spawner } = deployingSpawner();
+                const { infos, logger } = silentLogger();
+
+                await runDeployCommand({ cwd: workdir, dryRun: true, logger, secretLister: noRemoteSecrets, spawner, ...options });
+
+                return infos.filter((line) => line.startsWith("dry run: not checked"));
+            };
+            const line = (needs: string): string =>
+                `dry run: not checked, and a first deploy needs: ${needs}. See https://lunora.sh/docs/deployment#first-deploy-to-a-new-account`;
+
+            it("names the ones the config makes relevant", async () => {
+                expect.assertions(2);
+
+                const config = VALID_WRANGLER.replace(
+                    `"name": "lunora-app",`,
+                    `"name": "lunora-app",
+    "routes": [{ "pattern": "app.example.com", "custom_domain": true }],
+    "r2_buckets": [{ "binding": "FILES", "bucket_name": "files" }],
+    "send_email": [{ "name": "EMAIL" }],`,
+                );
+
+                await expect(prerequisitesOf(config)).resolves.toStrictEqual([
+                    line("the API token's permissions, R2 being enabled, the custom domain's DNS and certificate, the email sending domain"),
+                ]);
+                await expect(prerequisitesOf(VALID_WRANGLER)).resolves.toStrictEqual([line("the API token's permissions")]);
+            });
+
+            it("reads them from the generated config a prebuilt deploy uploads", async () => {
+                expect.assertions(1);
+
+                mkdirSync(join(workdir, ".wrangler", "deploy"), { recursive: true });
+                mkdirSync(join(workdir, "dist"), { recursive: true });
+                writeFileSync(join(workdir, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../dist/wrangler.json" }), "utf8");
+                writeFileSync(
+                    join(workdir, "dist", "wrangler.json"),
+                    VALID_WRANGLER.replace(`"name": "lunora-app",`, `"name": "lunora-app",\n    "send_email": [{ "name": "EMAIL" }],`),
+                    "utf8",
+                );
+
+                await expect(prerequisitesOf(VALID_WRANGLER, { skipCodegen: true })).resolves.toStrictEqual([
+                    line("the API token's permissions, the email sending domain"),
+                ]);
+            });
+
+            it("names the ones only a service deployed with the app makes relevant", async () => {
+                expect.assertions(2);
+
+                mkdirSync(join(workdir, "services", "mailer", "src"), { recursive: true });
+                writeFileSync(join(workdir, "lunora.config.ts"), `export default { services: { mailer: { dir: "./services/mailer" } } };\n`, "utf8");
+                writeFileSync(join(workdir, "services", "mailer", "src", "index.ts"), "export default {};\n", "utf8");
+                writeFileSync(
+                    join(workdir, "services", "mailer", "wrangler.jsonc"),
+                    JSON.stringify({
+                        compatibility_date: "2026-04-07",
+                        main: "src/index.ts",
+                        name: "mailer",
+                        routes: [{ custom_domain: true, pattern: "mailer.example.com" }],
+                        send_email: [{ name: "EMAIL" }],
+                    }),
+                    "utf8",
+                );
+
+                await expect(prerequisitesOf(VALID_WRANGLER)).resolves.toStrictEqual([
+                    line("the API token's permissions, the custom domain's DNS and certificate, the email sending domain"),
+                ]);
+                await expect(prerequisitesOf(VALID_WRANGLER, { skipServices: true })).resolves.toStrictEqual([line("the API token's permissions")]);
+            });
+
+            it("reads a service no build ran for from its source config, whatever an earlier build left", async () => {
+                expect.assertions(1);
+
+                const mailer = join(workdir, "services", "mailer");
+
+                mkdirSync(join(mailer, ".wrangler", "deploy"), { recursive: true });
+                mkdirSync(join(mailer, "src"), { recursive: true });
+                writeFileSync(join(workdir, "lunora.config.ts"), `export default { services: { mailer: { dir: "./services/mailer" } } };\n`, "utf8");
+                writeFileSync(join(mailer, "src", "index.ts"), "export default {};\n", "utf8");
+                writeFileSync(
+                    join(mailer, "wrangler.jsonc"),
+                    JSON.stringify({ compatibility_date: "2026-04-07", main: "src/index.ts", name: "mailer", send_email: [{ name: "EMAIL" }] }),
+                    "utf8",
+                );
+                writeFileSync(join(mailer, ".wrangler", "deploy", "config.json"), JSON.stringify({ configPath: "../../stale.json" }), "utf8");
+                writeFileSync(join(mailer, "stale.json"), JSON.stringify({ name: "mailer", r2_buckets: [{ binding: "FILES", bucket_name: "files" }] }), "utf8");
+
+                await expect(prerequisitesOf(VALID_WRANGLER)).resolves.toStrictEqual([line("the API token's permissions, the email sending domain")]);
+            });
+
+            it.each([
+                ["a real deploy", { dryRun: false }],
+                ["a --temporary dry run, whose account wrangler makes", { temporary: true }],
+                ["`lunora build`", { commandName: "build" as const }],
+            ])("says nothing on %s", async (_label, options) => {
+                expect.assertions(1);
+
+                await expect(prerequisitesOf(VALID_WRANGLER, options)).resolves.toStrictEqual([]);
+            });
+        });
+
+        describe("vectorize metadata indexes", () => {
+            it.each([
+                ["creates them on a deploy to the configured account", {}, 1],
+                ["leaves the configured account alone on --temporary", { temporary: true }, 0],
+            ])("%s", async (_label, options, created) => {
+                expect.assertions(2);
+
+                writeFileSync(
+                    join(workdir, "wrangler.jsonc"),
+                    VALID_WRANGLER.replace(`"main":`, `"vectorize": [{ "binding": "MESSAGES", "index_name": "messages-text" }],\n    "main":`),
+                    "utf8",
+                );
+
+                const schemaPath = join(workdir, "lunora", "schema.ts");
+
+                writeFileSync(
+                    schemaPath,
+                    readFileSync(schemaPath, "utf8")
+                        .replace("export const schema", "const embed = async (text: string): Promise<number[]> => [text.length];\n\nexport const schema")
+                        .replace(
+                            `        .shardBy("channelId")`,
+                            `        .shardBy("channelId")\n        .vectorize("text", { dimensions: 1024, embed, index: "messages-text", metadata: ["channelId"], metric: "cosine" })`,
+                        ),
+                    "utf8",
+                );
+
+                const { calls, spawner } = deployingSpawner();
+                const { logger } = silentLogger();
+                const result = await runDeployCommand({ cwd: workdir, logger, secretLister: noRemoteSecrets, spawner, ...options });
+
+                expect(result.error).toBeUndefined();
+                expect(calls.filter((call) => call.descriptor.args.includes("create-metadata-index"))).toHaveLength(created);
+            });
+        });
+
         describe("missing-secret gate", () => {
             it("mints a missing secret, records it in .dev.vars, and never logs the value", async () => {
                 expect.assertions(6);
@@ -3765,10 +4287,12 @@ export default defineNotify({ fcm: ${fcmValue}, webPush: (env) => webPushFromEnv
                 // An unscoped `env generate --set` mints every generatable key and `env push` uploads them all,
                 // rotating the ones already live on the target.
                 expect(result.error).not.toMatch(/env generate --set|env push/u);
-                expect(result.error).toContain("wrangler secret put STRIPE_API_KEY --env staging");
-                expect(result.error).toContain("for LUNORA_ADMIN_TOKEN, run `lunora deploy --env staging` from a terminal");
-                // A provider-issued key cannot be generated, so it is never sent down the deploy path.
-                expect(result.error).not.toMatch(/for [^;]*STRIPE_API_KEY/u);
+                expect(result.error).toContain(
+                    `\`wrangler secret bulk --env staging < secrets.json\`, where secrets.json is ${JSON.stringify({ LUNORA_ADMIN_TOKEN: "<value>", STRIPE_API_KEY: "<value>" })}`,
+                );
+                expect(result.error).toContain("LUNORA_ADMIN_TOKEN can be any random value");
+                // A provider-issued key cannot be generated, so a random value is never suggested for it.
+                expect(result.error).not.toMatch(/STRIPE_API_KEY can be/u);
             });
 
             it("refuses to mint for an environment whose values cannot be recorded locally, before asking or pushing", async () => {
@@ -3856,7 +4380,7 @@ export default defineNotify({ fcm: ${fcmValue}, webPush: (env) => webPushFromEnv
                 });
 
                 expect(result.code).toBe(EXIT_CODE.USAGE);
-                expect(errors.some((line) => line.includes("lunora deploy --env staging") && !line.includes("--prod"))).toBe(true);
+                expect(errors.some((line) => line.includes("wrangler secret bulk --env staging") && !line.includes("--prod"))).toBe(true);
             });
         });
 

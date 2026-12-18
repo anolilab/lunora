@@ -30,7 +30,7 @@ interface DeploySummaryInputs {
     mintedSecretsFile?: string;
 
     /**
-     * The URL this deploy published to, when it was read from wrangler's output.
+     * The URL this deploy published to, when one could be resolved.
      * Preferred over the recorded link: the link can be stale (a custom domain
      * added, the worker renamed) or absent entirely on a first deploy, while
      * this value comes from the run that just finished.

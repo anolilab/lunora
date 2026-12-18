@@ -78,7 +78,7 @@ describe(setAuthTokenProvider, () => {
         const lifetimes = [4, -10, 60];
         const fetchToken = vi.fn<() => Promise<string>>(async () => jwt(nowSeconds() + (lifetimes.shift() ?? 60), "short"));
 
-        const stop = setAuthTokenProvider(client, fetchToken);
+        const stop = setAuthTokenProvider(client, fetchToken, { subject: "user_1" });
 
         // 4 s left: refreshed at 2 s, before exp.
         await vi.advanceTimersByTimeAsync(2000);
@@ -104,7 +104,7 @@ describe(setAuthTokenProvider, () => {
         // A year out: past setTimeout's 2^31-1 ms ceiling, which would otherwise fire at once and loop.
         const fetchToken = vi.fn<() => Promise<string>>(async () => jwt(nowSeconds() + 365 * 86_400, "long"));
 
-        const stop = setAuthTokenProvider(client, fetchToken);
+        const stop = setAuthTokenProvider(client, fetchToken, { subject: "user_1" });
 
         await vi.advanceTimersByTimeAsync(86_399_000);
 
@@ -123,7 +123,7 @@ describe(setAuthTokenProvider, () => {
         const { client, expire } = fakeClient();
         const fetchToken = vi.fn<() => Promise<string>>(async () => jwt(nowSeconds() + 60, "t"));
 
-        const stop = setAuthTokenProvider(client, fetchToken);
+        const stop = setAuthTokenProvider(client, fetchToken, { subject: "user_1" });
 
         await vi.advanceTimersByTimeAsync(0);
         expire();
@@ -150,7 +150,7 @@ describe(setAuthTokenProvider, () => {
             .mockRejectedValueOnce(new Error("network"))
             .mockResolvedValue(jwt(nowSeconds() + 60, "t"));
 
-        const stop = setAuthTokenProvider(client, fetchToken);
+        const stop = setAuthTokenProvider(client, fetchToken, { subject: "user_1" });
 
         await vi.advanceTimersByTimeAsync(0);
 
@@ -174,7 +174,7 @@ describe(setAuthTokenProvider, () => {
 
         await vi.advanceTimersByTimeAsync(120_000);
 
-        expect(installs).toStrictEqual([[null, undefined]]);
+        expect(installs).toStrictEqual([[null, null]]);
 
         stop();
         expire();

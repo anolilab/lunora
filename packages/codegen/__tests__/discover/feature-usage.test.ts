@@ -50,6 +50,7 @@ const NO_SIGNALS = {
     containerCount: 0,
     cronCount: 0,
     dependencies: new Set<string>(),
+    hasEvents: false,
     hasPaymentTables: false,
     queueCount: 0,
     storageColumnCount: 0,
@@ -690,6 +691,12 @@ describe("discover/feature-usage", () => {
             expect(buildStudioFeatures({ ...ALL_OFF, vectors: true }, NO_SIGNALS)).toMatchObject({ vectors: false });
         });
 
+        it("shows the scheduler page for an app that declares events, whose listeners are scheduler jobs", () => {
+            expect.assertions(1);
+
+            expect(buildStudioFeatures(ALL_OFF, { ...NO_SIGNALS, hasEvents: true }).scheduler).toBe(true);
+        });
+
         it("shows a page from its schema/project signal even with no code usage", () => {
             expect.assertions(4);
 
@@ -697,6 +704,7 @@ describe("discover/feature-usage", () => {
                 containerCount: 0,
                 cronCount: 1,
                 dependencies: new Set<string>(),
+                hasEvents: false,
                 hasPaymentTables: false,
                 queueCount: 0,
                 storageColumnCount: 2,

@@ -30,8 +30,8 @@ retries and socket library:
 
 ```rust
 let mut client = Client::new("https://my-app.example.com", Some(my_poster));
-client.set_auth_token(Some("…".into())); // redacted from the client's `{:?}`
-client.set_identity(Some(current_user_id));
+client.set_identity(Some(current_user_id))?; // first: a token without its identity is refused
+client.set_auth_token(Some("…".into()))?; // redacted from the client's `{:?}`
 // `client_id` is minted per instance. Pin a stable per-device one only when the
 // offline queue is durable — a replayed write is namespaced server-side under
 // the id that issued it.
@@ -329,28 +329,7 @@ retried: the replay could only return the same result. An online `submit` report
 the same thing: `Ok` with status `Committed`, a `Null` value and
 `MutationOutcome::error` holding the coded `WIRE_DECODE_FAILED`.
 
-The identity is an opaque, **non-secret** stamp — a user id, not a bearer token
-— set with `client.set_identity(…)`. It is persisted with every queued write and
-re-checked before that write replays, so a restart cannot push one user's queued
-writes as another. Left `None`, a write is stamped `Identity::Token` with a
-digest of the bearer token instead (`token_digest`, the reference client's, never
-the token itself; persisted as `{"tokenDigest": …}`), and `SignedOut` only when
-there is no token either — so a write queued under one token is never sent with
-another. Under a different token it is rejected `OFFLINE_IDENTITY_CHANGED`; with
-no token at all it is held, unsettled and still persisted, until one is set. A
-flush sends every request of a pass with the token its identity was checked
-against. Setting an identity is what lets a token refresh keep the queue. A
-record persisted by an earlier build with a `null` stamp is rejected the same way
-once a token is held, since `null` then said nothing about whose write it was.
-The identity may be any string: a token stamp is its own variant, so no identity,
-however it is spelled, can match a token's writes, nor a token stamp an
-identity's. Changing it FROM a set identity (another user, or signed out) evicts
-the previous session: every query and shape resubscribes cold, and every shape
-view is emptied and its `on_rows` told so with `[]`. A first sign-in and
-re-setting the same value evict nothing. With no identity set,
-`set_auth_token` with a different token (or `None`) evicts the same way, since
-the token's digest is then the identity. `&str` cannot hold a lone surrogate, so
-the digest's UTF-16 walk sees exactly the code units JavaScript's string would.
+A token needs its identity: call `set_identity` before `set_auth_token`. Both return `Err(ClientError::Refused(..))` for a token set with no identity, and for clearing the identity while a token is set. A write is stamped with its identity alone, never with a digest of the token, so no credential sits in the queue store.
 
 ### Two shapes the borrow checker chose
 

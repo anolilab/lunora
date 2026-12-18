@@ -76,17 +76,18 @@ query and returns a serializable token; the token crosses the RSC boundary as a
 plain object, so there is no second network call on the client.
 
 ```tsx title="app/page.tsx (Server Component)"
-import { createServerClient, preloadQuery } from "@lunora/react/server";
-import { cookies } from "next/headers";
+import { createServerClient, getServerSession, preloadQuery } from "@lunora/react/server";
+import { headers } from "next/headers";
 
+import { auth } from "@/lib/auth"; // your better-auth instance
 import { api } from "@/lunora/_generated/api";
 import { MessageFeed } from "@/components/message-feed";
 
 export default async function Page() {
-    const client = createServerClient({
-        url: process.env.NEXT_PUBLIC_LUNORA_URL!,
-        token: (await cookies()).get("session")?.value,
-    });
+    const session = await getServerSession(await headers(), auth); // { user, session } | null
+    const url = process.env.NEXT_PUBLIC_LUNORA_URL!;
+    // A token goes with the id of the user it belongs to.
+    const client = createServerClient(session ? { subject: session.user.id, token: session.session.token, url } : { url });
 
     const preloaded = await preloadQuery(client, api.messages.list, {});
 

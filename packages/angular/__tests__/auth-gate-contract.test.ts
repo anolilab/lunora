@@ -34,7 +34,7 @@ const flushAsync = (): Promise<void> =>
 const clientWith = (fetchImpl: typeof fetch, token: string | null): LunoraClient => {
     const client = new LunoraClient({ fetch: fetchImpl, url: "https://app.example", WebSocket: DeadSocket as unknown as typeof WebSocket });
 
-    client.setAuthToken(token);
+    client.setAuthToken(token, token);
 
     return client;
 };

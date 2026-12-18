@@ -1,3 +1,10 @@
+/** The `--remote-data` session a dev host reports to the studio, see {@link StudioHtmlConfig.remoteData}. */
+export interface StudioRemoteData {
+    readonly environment: string;
+    /** Whether mutations write the deployed environment; `false` for a read-only session. */
+    readonly writable: boolean;
+}
+
 /** Config injected into the studio document before the bundle loads. */
 export interface StudioHtmlConfig {
     /** Admin token sent with admin requests; omitted (and not injected) when unset. */
@@ -21,6 +28,12 @@ export interface StudioHtmlConfig {
      * developer can edit; a static deploy leaves it off (read-only) by default.
      */
     readonly dataEditable?: boolean;
+
+    /**
+     * Set while a `lunora dev --remote-data <env>` session runs: shard rows are the deployed environment's, and the
+     * studio shows a banner naming it and whether writes reach it. Injected as `window.__LUNORA_REMOTE_DATA__`.
+     */
+    readonly remoteData?: StudioRemoteData;
 
     /**
      * Whether the project's Lunora agent skills ("rules") are installed. Injected

@@ -49,7 +49,7 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
-### `ServerClientOptions` (interface)
+### `ServerClientOptions` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 

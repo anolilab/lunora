@@ -255,9 +255,12 @@ const provision = (env) => (exec) => runD1GlobalTableMigrationsOnce(env.DB, exec
 // Each backfill runs unless switched off, for an app that runs its own.
 const backfills = { canonicalEmail: true, invitationEmail: true };
 
-// One init per isolate, held as a promise so concurrent first requests share it;
-// a failure is dropped so the next request retries.
-let authInit;
+// One init per isolate. Remember only the finished instance: an in-flight promise
+// held here would never settle if the request that started it were cancelled
+// (on Workers a promise only settles inside its own request), and every later
+// request would fail awaiting it. Concurrent first requests each run the init,
+// which is safe; a failure is not remembered, so the next request retries.
+let auth;
 let options;
 
 const initAuth = async (env) => {
@@ -276,12 +279,9 @@ const initAuth = async (env) => {
 
 export default {
     async fetch(request, env, ctx) {
-        authInit ??= initAuth(env).catch((error) => {
-            authInit = undefined;
-            throw error;
-        });
+        auth ??= await initAuth(env);
 
-        const authResponse = await handleAuthRequest(await authInit, request);
+        const authResponse = await handleAuthRequest(auth, request);
         if (authResponse) return authResponse;
 
         // … hand off to your Lunora worker
@@ -313,7 +313,7 @@ const authWorkerOptions = (env, auth) => {
 };
 
 // … spread it into the options you give `createWorker`:
-// createWorker({ ...yourOptions, ...authWorkerOptions(env, await authInit) })
+// createWorker({ ...yourOptions, ...authWorkerOptions(env, auth) })
 ```
 
 - `provision` creates the `.global()` tables before auth's first statement.
@@ -399,7 +399,7 @@ function Account() {
     return (
         <div>
             <span>{user?.email}</span>
-            <button onClick={() => setToken(null)}>Sign out</button>
+            <button onClick={() => setToken(null, null)}>Sign out</button>
         </div>
     );
 }
@@ -413,8 +413,8 @@ cases. The four states and what each one means are tabulated in the
 [`@lunora/client` reference](/docs/packages/client); `unreachable` is the one
 worth knowing about, and it gates as **authenticated**.
 
-`setToken(jwt)` stamps the bearer on every later **query, mutation and action**;
-`setToken(null)` signs out. A socket is authenticated once, at upgrade. In a
+`setToken(jwt, userId)` stamps the bearer on every later **query, mutation and action**;
+`setToken(null, null)` signs out. A socket is authenticated once, at upgrade. In a
 browser the session cookie authenticates it by default. On React Native the
 session bearer rides the upgrade's `Authorization` header. A browser client
 created with `authTokenOnUpgrade: true` offers the bearer as a
@@ -431,7 +431,7 @@ server; the [React Native guide](/docs/frameworks/react-native) explains why. `u
 `get-session` endpoint and refetched whenever the token changes. The value is
 shared across every mounted `useAuth`, so a sign-in in one component re-renders
 the rest. Outside React, the underlying primitives are
-`client.setAuthToken(token)` / `getAuthToken()` / `onAuthTokenChange(fn)` on the
+`client.setAuthToken(token, userId)` / `getAuthToken()` / `onAuthTokenChange(fn)` on the
 `LunoraClient`.
 
 ### Cookie sessions: how the client learns the session changed

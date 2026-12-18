@@ -1,4 +1,4 @@
-import { ratelimit } from "./ratelimit/schema.js";
+import { ratelimit } from "./ratelimit/schema";
 import { defineSchema, defineTable, v } from "lunorash/server";
 
 export default defineSchema({

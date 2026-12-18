@@ -185,7 +185,7 @@ pub fn a_reconnect_mid_drain_starts_a_fresh_window() {
 pub fn a_queued_one_carries_the_cursor_it_has_when_it_goes_out() {
     let mut client = Client::new("https://app.example", None);
 
-    client.set_identity(Some("alice".to_string()));
+    client.set_identity(Some("alice".to_string())).expect("set");
     client.attach_socket(Box::new(|_frame| {}), None);
 
     for index in 0..4 {
@@ -200,7 +200,7 @@ pub fn a_queued_one_carries_the_cursor_it_has_when_it_goes_out() {
 
     client.attach_socket(recording_sender(&sent), None);
     client.resend_subscriptions().expect("resend");
-    client.set_identity(Some("bob".to_string()));
+    client.set_identity(Some("bob".to_string())).expect("set");
 
     let window = subscribes(&sent);
 

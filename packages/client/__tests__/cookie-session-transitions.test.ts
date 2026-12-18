@@ -303,9 +303,9 @@ describe("cookie session: the server's answer drives every transition", () => {
 
         expect(client.currentIdentity()).toBeNull();
 
-        client.setAuthToken("tok-b");
+        client.setAuthToken("tok-b", "tok-b");
 
-        expect(client.currentIdentity()).toMatch(/^[\da-z]+:[\da-z]+:[\da-z]+$/u);
+        expect(client.currentIdentity()).toBe("subj:tok-b");
 
         client.close();
     });

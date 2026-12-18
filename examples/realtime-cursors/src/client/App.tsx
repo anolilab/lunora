@@ -2,8 +2,8 @@ import { useMutation, useQuery } from "@lunora/react";
 import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import type { Doc as Document_ } from "../../lunora/_generated/dataModel.js";
+import { api } from "../../lunora/_generated/api";
+import type { Doc as Document_ } from "../../lunora/_generated/dataModel";
 
 const Cursor = ({ cursor }: { cursor: Document_<"cursors"> }): ReactElement => (
     <div

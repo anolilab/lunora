@@ -211,7 +211,8 @@ const preloaded = await preloadQuery(client, api.messages.list, { channelId }, {
 <ChannelView client:load preloaded={preloaded} />
 ```
 
-`createServerClient(options)` takes `{ url, fetch?, token? }`. Create one **per
+`createServerClient(options)` takes `{ url, fetch? }`, plus `token` and `subject`
+(the user id the token belongs to) together for a bearer. Create one **per
 request**. The bearer token and forwarded cookies are per-user, so a shared
 module-level client would leak one request's identity into another. `preloadQuery`
 returns a plain JSON-serializable `Preloaded` token
@@ -236,7 +237,8 @@ instead:
 import { createServerClient, getServerSession } from "@lunora/astro/server";
 
 const session = await getServerSession(Astro.request, auth); // { user, session } | null
-const client = createServerClient({ token: session?.session.token, url });
+// A token goes with the id of the user it belongs to.
+const client = createServerClient(session ? { subject: session.user.id, token: session.session.token, url } : { url });
 ```
 
 `getServerSession` wraps `auth.api.getSession({ headers })`; pass a real

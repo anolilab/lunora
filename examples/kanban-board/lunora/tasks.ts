@@ -1,10 +1,10 @@
 import { rateLimit } from "lunorash/ratelimit";
 
-import type { Doc as Document_ } from "./_generated/dataModel.js";
-import type { Id, MutationCtx } from "./_generated/server.js";
-import { mutation, query, v } from "./_generated/server.js";
-import { midpoint } from "./ordering.js";
-import { makeRateLimiter } from "./ratelimit/schema.js";
+import type { Doc as Document_ } from "./_generated/dataModel";
+import type { Id, MutationCtx } from "./_generated/server";
+import { mutation, query, v } from "./_generated/server";
+import { midpoint } from "./ordering";
+import { makeRateLimiter } from "./ratelimit/schema";
 
 /**
  * Every write here is unauthenticated — this demo has no sign-in — so the only

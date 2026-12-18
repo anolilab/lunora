@@ -13,6 +13,15 @@ Local development is `lunora dev` (see `lunora-quickstart`). If the deploy is
 blocked by a breaking schema change, stage it with `lunora-migration-helper`
 first.
 
+First deploy to a new Cloudflare account: check the prerequisites first
+(workers.dev subdomain, R2 enabled, token rights, sending domain) at
+https://lunora.sh/docs/deployment#first-deploy-to-a-new-account. A missing
+workers.dev subdomain stops `lunora deploy` (dry runs too) and fails `lunora doctor`,
+even with `workers_dev` off; the accounts of deployed services are checked too. A dry run
+checks none of the other prerequisites and logs which ones it skipped. The registered
+name is public: ask the user for it, never derive it from the account name or an email
+address.
+
 ## What `lunora deploy` does
 
 In order, stopping at the first failure:
@@ -44,16 +53,22 @@ In order, stopping at the first failure:
    `compatibility_flags` are not checked; templates ship `nodejs_compat` for
    dependencies that import `node:` builtins.
 7. **Secrets gate** — lists the secrets the app's packages need and checks
-   which are set on the worker. Interactive runs offer to mint and push the
-   generatable ones (`BETTER_AUTH_SECRET`, `LUNORA_ADMIN_TOKEN`, …). In CI a
-   missing required secret aborts the deploy. Skipped for `--dry-run`, for
-   `lunora preview` (it uploads its own secrets), and when the worker doesn't
-   exist yet.
+   which are set on the worker. A missing one aborts the deploy, from a
+   terminal and in CI alike. When all the missing ones are generatable
+   (`BETTER_AUTH_SECRET`, `LUNORA_ADMIN_TOKEN`, …), a terminal run first offers
+   to mint and push them. `--dry-run` checks too, without asking or pushing,
+   and fails where the real deploy would; on celld, where the values reach
+   `vars` at deploy time, it only warns. Without credentials, or before the
+   first deploy, it warns `required secrets not checked` and passes. Skipped
+   for `lunora build` and `lunora preview` (it uploads its own secrets).
 8. **Services, then `wrangler deploy`** — services declared in
    `lunora.config` deploy first (`--skip-services` to skip), then the app.
 9. **After a successful deploy** — records the URL as the project link
-   (`lunora link`), optionally runs `--migrate` and `--health-check`, and only
-   then re-blesses the schema baseline.
+   (`lunora link`) and re-blesses the schema baseline, then runs `--health-check`,
+   then `--migrate`. A failed health check exits 8 with the new version live: probe
+   again with `lunora verify --health-url <url>` instead of redeploying. With
+   `--migrate` the baseline waits for the migrations, so a failed health check leaves
+   both undone: once the worker answers, run `lunora deploy --migrate` again.
 
 `lunora prepare` runs steps 1–6 without deploying (useful in CI), but it takes
 no `--env`, so it validates the top-level config only. `lunora verify` runs
@@ -62,14 +77,15 @@ take `--env`.
 
 Flags worth knowing:
 
-| Flag                   | Effect                                                                          |
-| ---------------------- | ------------------------------------------------------------------------------- |
-| `--env <name>`         | Deploy a wrangler environment; checks read that env's (non-inherited) bindings. |
-| `--dry-run`            | Run every gate and bundle without publishing; `wrangler.jsonc` edits roll back. |
-| `--health-check`       | Probe `/_lunora/health/ready` on the new version; fail if it never answers.     |
-| `--prebuilt`           | Skip codegen and the drift gate when `lunora prepare` already ran in this job.  |
-| `--migrate`            | Run every declared data migration (`up` is idempotent) against the live worker. |
-| `--allow-schema-drift` | Deploy despite blocked drift; checks nothing, the baseline is not advanced.     |
+| Flag                         | Effect                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------- |
+| `--env <name>`               | Deploy a wrangler environment; checks read that env's (non-inherited) bindings. |
+| `--dry-run`                  | Run every gate and bundle without publishing; `wrangler.jsonc` edits roll back. |
+| `--health-check`             | Probe `/_lunora/health/ready` on the new version; fail if it never answers.     |
+| `--health-check-timeout <s>` | How long that probe waits (default 10s; 120s for a custom domain).              |
+| `--prebuilt`                 | Skip codegen and the drift gate when `lunora prepare` already ran in this job.  |
+| `--migrate`                  | Run every declared data migration (`up` is idempotent) against the live worker. |
+| `--allow-schema-drift`       | Deploy despite blocked drift; checks nothing, the baseline is not advanced.     |
 
 `--migrate` is checked before wrangler runs, so a missing requirement aborts the
 whole deploy:
@@ -236,12 +252,29 @@ SOMETHING_PREVIOUS=
 WEBHOOK_SECRET=replace-with-openssl-rand-hex-32
 ```
 
-`lunora:optional` means `lunora doctor` and the gate do not call an empty value unfilled. It also drops a package's key your app does not need. When the app passes `secret: env.BETTER_AUTH_SECRET` to `@lunora/auth`, Lunora asks for that key instead of `AUTH_SECRET` without any marker. That detection reads the `createAuth` call from the syntax tree, so an aliased import, `auth.createAuth(...)`, `env["NAME"]` and a `const` bound from `env` all resolve; only files under `lunora/` and `src/` are read. It backs off whenever it cannot be sure (a computed or defaulted value, two names, a name that is not a plain variable name, options built by a call or spread it cannot read (a helper's return value, a `const` options object that is exported or that something else writes to), a `createAuth` loaded or re-exported at run time, shadowed or aliased by a local name, a local object, `let`, an `env` imported from anywhere but `cloudflare:workers` or reassigned, an `env` or a context whose `env` is written (assigned, or handed to an `Object` or `Reflect` function that may change it), an `env` read off a global other than the runtime's `process` or `env`, a `this.env` outside a class that extends `DurableObject`, `WorkerEntrypoint` or `WorkflowEntrypoint` without its own `env`, or `AUTH_SECRET` mentioned in code or a string anywhere in the source): then the gate asks for `AUTH_SECRET`, so mark `AUTH_SECRET` `lunora:optional` (and take it out of `secrets.required` if it is listed there: a name wrangler requires is never optional) and list the key the app reads in `secrets.required`. `lunora:generate`
+`lunora:optional` means `lunora doctor` and the gate do not call an empty value unfilled. It also drops a package's key your app does not need. When the app passes `secret: env.BETTER_AUTH_SECRET` to `@lunora/auth`, Lunora asks for that key instead of `AUTH_SECRET` without any marker. That detection reads the `createAuth` call from the syntax tree, so an aliased import, `auth.createAuth(...)`, `env["NAME"]` and a `const` bound from `env` all resolve; only files under `lunora/` and `src/` are read. It backs off whenever it cannot be sure (a computed or defaulted value, two names, a name that is not a plain variable name, options built by a call or spread it cannot read (a helper's return value, a `const` options object that is exported or that something else writes to), a `createAuth` loaded or re-exported at run time, shadowed or aliased by a local name, a local object, `let`, an `env` imported from anywhere but `cloudflare:workers` or reassigned, an `env` or a context whose `env` is written (assigned, or handed to an `Object` or `Reflect` function that may change it), an `env` read off a global other than the runtime's `process` or `env`, a `this.env` outside a class that extends `DurableObject`, `WorkerEntrypoint` or `WorkflowEntrypoint` without its own `env`, or `AUTH_SECRET` mentioned in code or a string anywhere in the source): then the gate asks for `AUTH_SECRET`, so mark `AUTH_SECRET` `lunora:optional` (and take it out of `secrets.required` if it is listed there: a name wrangler requires is never optional) and list the key the app reads in `secrets.required`. Mail and payments follow the configuration too: `RESEND_API_KEY` is not asked for when the deployed environment has a `send_email` binding and every mailer is a `createMailerFromEnv(env, …)` call that passes `cloudflareSend` (outright, or when `env.SEND_EMAIL` exists on the `env` imported from `cloudflare:workers`; a helper's `env` parameter does not count), and a payment adapter whose named imports are never used asks for no keys (a namespace import, `import * as`, always keeps them). Both keep every key when a module imports another workspace package, an installed package that depends on `@lunora/mail` or `@lunora/payment`, or a name that does not resolve (an alias missing from `tsconfig.json`). An adapter built on a runtime condition still does: mark its keys `lunora:optional` while billing is off. `lunora:generate`
 means `lunora dev`, `env generate` and the deploy may mint a value. The marker is the whole comment line, names
 and commas only: put an explanation on its own comment line.
 
 `env: { optional: ["SOMETHING_PREVIOUS"] }` in `lunora.config.ts` is the same as `# lunora:optional`. A value
 that is a placeholder (`changeme`) still counts as unfilled on an optional key.
+
+Give a CI job a named admin token, not the root `LUNORA_ADMIN_TOKEN`. Ask the user
+before you create or rotate one. Write it with `--output` to a file outside the
+repository, so the secret never reaches your context, a log or a commit. Do not read
+the file: tell the user where it is, and to delete it once the CI secret is set.
+Creating, rotating and revoking need the root token. `rotate` requires `--output`;
+the old token stops after `--grace-minutes` (default 60, 0 revokes it at once), so
+tell the user the time it prints.
+
+```bash
+lunora admin-token create ci-deploy --expires-days 90 --output ~/ci-deploy.token --prod --url https://app.example.com
+lunora admin-token rotate ci-deploy --output ~/ci-deploy-2.token --prod --url https://app.example.com
+```
+
+To host the Studio for a team, put it behind Cloudflare Access with the proxy
+Worker from the docs page "Host the Studio in production". Never build the admin
+token into the page.
 
 ## Schema-drift gate
 

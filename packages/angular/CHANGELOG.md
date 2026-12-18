@@ -1,3 +1,11 @@
+## @lunora/angular [1.0.0-alpha.279](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.278...@lunora/angular@1.0.0-alpha.279) (2026-12-18)
+
+- feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)
+
+## @lunora/angular [1.0.0-alpha.278](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.277...@lunora/angular@1.0.0-alpha.278) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+
 ## @lunora/angular [1.0.0-alpha.277](https://github.com/anolilab/lunora/compare/@lunora/angular@1.0.0-alpha.276...@lunora/angular@1.0.0-alpha.277) (2026-12-06)
 
 - feat(flags): validate object flags against a schema (#1861)

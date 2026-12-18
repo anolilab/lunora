@@ -1278,11 +1278,11 @@ describe("lunoraClient — cross-tab channel scoped to deployment + identity (pl
 
         const clientA = new LunoraClient({ crossTabSync: true, fetch: fetchMock, url });
 
-        clientA.setAuthToken("token-A");
+        clientA.setAuthToken("token-A", "token-A");
 
         const clientB = new LunoraClient({ crossTabSync: true, fetch: fetchMock, url });
 
-        clientB.setAuthToken("token-B");
+        clientB.setAuthToken("token-B", "token-B");
 
         try {
             const channelA = `lunora-bridge::${url}::${clientA.currentIdentity() ?? "anon"}`;
@@ -1556,7 +1556,7 @@ describe("lunoraClient — identity-change coordinator restart promotes immediat
             // `promoteImmediately`, this tab wouldn't reconnect until ANOTHER
             // full leaderTimeout elapsed on the new channel, freezing every
             // live query for the same 3s window this exact pattern
-            // (`setAuthToken(token)` on every JWT refresh, no stable
+            // (`setAuthToken(token, token)` on every JWT refresh, no stable
             // `subject`) hits on every single refresh.
             client.setAuthToken("token-1", "user-1");
 

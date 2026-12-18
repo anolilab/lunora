@@ -338,6 +338,40 @@ describe("auth audit trail", () => {
         });
     });
 
+    describe("auth audit store — a first call that never settles", () => {
+        // A request cancelled on Workers leaves the DDL it started neither resolved nor rejected; a later
+        // write on the same long-lived executor must not wait for it.
+        it("does not hold a later call on an earlier one that never settles", async () => {
+            expect.assertions(2);
+
+            let reached: () => void = () => {};
+            const stopped = new Promise<void>((resolve) => {
+                reached = resolve;
+            });
+            let hung = false;
+            const hangingOnce: SqlExecutor = {
+                all: (sql, parameters) => executor.all(sql, parameters),
+                run: (sql, parameters) => {
+                    if (!hung && sql.trimStart().startsWith("CREATE TABLE")) {
+                        hung = true;
+                        reached();
+
+                        return new Promise<never>(() => {});
+                    }
+
+                    return executor.run(sql, parameters);
+                },
+            };
+
+            ensureAuthAuditTable(hangingOnce).catch(() => {});
+
+            await stopped;
+
+            await expect(appendAuthAuditEntry(hangingOnce, { event: "sign-in", outcome: "success", ts: 1 })).resolves.toBeDefined();
+            await expect(readAuthAuditLog(hangingOnce)).resolves.toHaveLength(1);
+        });
+    });
+
     describe("buildAuditEntry — classification & extraction", () => {
         it("classifies the endpoint path into a security event", () => {
             expect.assertions(5);

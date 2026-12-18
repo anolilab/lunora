@@ -64,7 +64,7 @@ export type { DevEnvCheck, DevEnvCheckOptions, EnvKeyFailure } from "./dev-env-c
 export { checkDevEnv, describeDevEnvCheck, ENV_FILENAME } from "./dev-env-check";
 export type { DevProcess, DevProcessOptions, DevProcessSpawner } from "./dev-process";
 export { acceptsConnection, startDevProcess } from "./dev-process";
-export type { ClaimDevServerStateResult, DevServerMode, DevServerPhase, DevServerState } from "./dev-server-state";
+export type { ClaimDevServerStateResult, DevServerDevVariables, DevServerMode, DevServerPhase, DevServerState } from "./dev-server-state";
 export {
     claimDevServerState,
     clearDevServerState,
@@ -155,6 +155,9 @@ export {
 export { readProjectDependencies, readProjectDependencyNames, readProjectManifest } from "./project-manifest";
 export type { MultiSelectOption, SelectOption } from "./prompt";
 export { createConfirm, isInteractive, promptMultiSelect, promptSelect, promptText, promptYesNo } from "./prompt";
+export { default as readSchemaDirectory } from "./read-schema-directory";
+export type { RemoteDataSessionFacts } from "./remote-data-session";
+export { acknowledgeRemoteDataSession, describeRemoteDataSession, readRemoteDataSession, REMOTE_DATA_SESSION_ENV } from "./remote-data-session";
 export { default as resolveSchemaDirectory } from "./resolve-schema-directory";
 export type {
     AugmentPlan,

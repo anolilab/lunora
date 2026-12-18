@@ -67,7 +67,7 @@ describe("resolveClient", () => {
         await createLunoraMcpServer({ token: "admin-token", url: "https://example.workers.dev" });
 
         expect(setAuthToken).toHaveBeenCalledTimes(1);
-        expect(setAuthToken).toHaveBeenCalledWith("admin-token");
+        expect(setAuthToken).toHaveBeenCalledWith("admin-token", "mcp-admin");
     });
 
     // Every tool reaches admin-gated `/_lunora/admin/*` routes — introspection,

@@ -235,7 +235,7 @@ describe("a write stamped before the first session answer", () => {
         const early = client.writeIdentityStamp();
 
         client.setAuthToken("token-a", "user-a");
-        client.setAuthToken(null);
+        client.setAuthToken(null, null);
 
         // Composed signed out: anonymous, not the early write's stamp bound to user-a.
         expect(client.writeIdentityStamp()).toBeNull();
@@ -280,7 +280,7 @@ describe("a write stamped before the first session answer", () => {
         const stamp = client.writeIdentityStamp();
 
         // Bound to the token hash, then relabelled to the subject that token resolves to.
-        client.setAuthToken("token-a");
+        client.setAuthToken("token-a", "token-a");
         await resolveSession(alice);
         client.setAuthToken("token-b", "user-a");
 

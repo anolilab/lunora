@@ -414,31 +414,24 @@ const ensureAuthAuditTableUncached = async (executor: SqlExecutor): Promise<void
 };
 
 /**
- * Single-flight per executor reference: after the first call, the DDL above
- * (whose `ALTER` throws-and-swallows on every re-run) never re-executes for the
- * same long-lived executor — the Workers isolate-reuse case, where the audit
- * hook's `config.executor` lives for the isolate. Distinct executor objects
- * targeting the same DB do NOT share an entry, so a fresh executor still
- * self-provisions. Mirrors `migrate.ts`'s `migrating` WeakMap.
+ * Executors whose audit table is known to exist: after the first successful call, the DDL above (whose `ALTER`
+ * throws-and-swallows on every re-run) never re-executes for the same long-lived executor — the Workers
+ * isolate-reuse case, where the audit hook's `config.executor` lives for the isolate. Distinct executor objects
+ * targeting the same DB do NOT share an entry, so a fresh executor still self-provisions.
+ *
+ * Only the settled result is shared across requests, never an in-flight promise: on Workers a promise can only
+ * settle inside the request that created it, so one left behind by a cancelled request would fail every later
+ * audit write in the isolate. Concurrent callers each run the DDL, which is idempotent.
  */
-const ensured = new WeakMap<SqlExecutor, Promise<void>>();
+const ensured = new WeakSet<SqlExecutor>();
 
-const ensureAuthAuditTable = (executor: SqlExecutor): Promise<void> => {
-    const inFlight = ensured.get(executor);
-
-    if (inFlight) {
-        return inFlight;
+const ensureAuthAuditTable = async (executor: SqlExecutor): Promise<void> => {
+    if (ensured.has(executor)) {
+        return;
     }
 
-    const run = ensureAuthAuditTableUncached(executor);
-
-    ensured.set(executor, run);
-
-    // On rejection, evict so a transiently-failing first call doesn't poison
-    // the executor forever. The caller still sees the original rejection.
-    run.catch(() => ensured.delete(executor));
-
-    return run;
+    await ensureAuthAuditTableUncached(executor);
+    ensured.add(executor);
 };
 
 /**

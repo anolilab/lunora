@@ -11,8 +11,8 @@ import { join } from "node:path";
 
 import { createTemplate } from "@visulima/vis/generate";
 
-import { camelCase, isJsIdentifier } from "./_helpers/case.js";
-import { insertTableIntoSchema } from "./_helpers/insert-table.js";
+import { camelCase, isJsIdentifier } from "./_helpers/case";
+import { insertTableIntoSchema } from "./_helpers/insert-table";
 
 const freshSchema = (tableName: string): string => `import { defineSchema, defineTable, v } from "lunorash/server";
 

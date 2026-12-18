@@ -21,7 +21,7 @@ extension ConformanceTests {
 
     func testConnectFrameFirstAndCarriesSessionToken() throws {
         let frames = try XCTUnwrap(fixture("ws-frames.json")["clientFrames"] as? [String: Any])
-        let client = LunoraClient(url: "https://app.example", authToken: "bearer-rpc-secret")
+        let client = LunoraClient(url: "https://app.example", identity: "user-a", authToken: "bearer-rpc-secret")
         client.clientID = "client-test"
         client.sessionToken = "session-token"
 
@@ -58,7 +58,7 @@ extension ConformanceTests {
     }
 
     func testWSURLCarriesOnlyTheAdminTicket() throws {
-        let client = LunoraClient(url: "https://app.example", authToken: "bearer-rpc-secret")
+        let client = LunoraClient(url: "https://app.example", identity: "user-a", authToken: "bearer-rpc-secret")
         client.sessionToken = "session-token"
 
         let ticketed = client.wsURL(shardKey: "tenant_a", wsTicket: "ticket-abc")

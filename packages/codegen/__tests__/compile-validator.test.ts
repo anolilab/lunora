@@ -206,6 +206,13 @@ describe("compileArgsValidator — modelled behaviour", () => {
         expect(compileArgsValidator(irFromSnippet("{ x: v.any() }") as never)).toBeDefined();
     });
 
+    it("declines an object whose fields are built at runtime instead of rebuilding it from the fields codegen saw", () => {
+        expect.assertions(2);
+
+        expect(compileArgsValidator(irFromSnippet("{ user: v.object(makeFields()) }") as never)).toBeUndefined();
+        expect(compileArgsValidator(irFromSnippet("{ user: v.object({ id: v.string() }) }") as never)).toBeDefined();
+    });
+
     it("declines a `.check(...)` refinement (IR hasRefinement) so the predicate is never skipped", () => {
         expect.assertions(2);
 

@@ -83,6 +83,7 @@ final class SocketSessionTest {
         Client client = new Client("https://app.example", null);
 
         client.clientId = "client-test";
+        client.identity("user-1");
         client.authToken("rpc-bearer");
         client.wsToken(() -> "session-token");
         client.subscribe("messages:list", Map.of("channel", "general"), value -> {}, null, null);
@@ -147,6 +148,7 @@ final class SocketSessionTest {
 
         Client client = new Client("https://app.example", null);
 
+        client.identity("user-1");
         client.authToken("rpc-bearer");
         client.wsToken(() -> "session-token");
 

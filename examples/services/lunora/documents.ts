@@ -1,4 +1,4 @@
-import { action, v } from "./_generated/server.js";
+import { action, v } from "./_generated/server";
 
 /**
  * Calls both services: the fetch service the way an existing HTTP client would

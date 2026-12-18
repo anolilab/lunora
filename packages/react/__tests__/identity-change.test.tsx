@@ -171,7 +171,7 @@ describe("useQuery across an identity change", () => {
         const switchedAt = renders.length;
 
         await act(async () => {
-            client.setAuthToken(null);
+            client.setAuthToken(null, null);
             await settle();
         });
 

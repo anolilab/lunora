@@ -40,7 +40,7 @@ const Probe = (): ReactElement => {
 const mountGates = (fetchImpl: typeof fetch, token: string | null): LunoraClient => {
     const client = new LunoraClient({ fetch: fetchImpl, url: "https://app.example", WebSocket: DeadSocket as unknown as typeof WebSocket });
 
-    client.setAuthToken(token);
+    client.setAuthToken(token, token);
 
     render(
         <LunoraProvider client={client}>

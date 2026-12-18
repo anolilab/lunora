@@ -93,10 +93,9 @@ A signed-out cache never leaks into a new session, and an identity change clears
 the cache outright. The offline outbox is gated by the same rule, so queued
 writes are never replayed under a different user.
 
-By default the fingerprint is a hash of the bearer token, so a **token refresh**
-(same user, new JWT) reads as an identity change and would discard queued
-writes. Pass a stable subject (the user id) so a refresh during an offline
-window keeps them:
+The fingerprint is the subject you set with the token: the user id. A **token
+refresh** for the same subject keeps the queued writes, so a refresh during an
+offline window loses nothing:
 
 ```ts
 client.setAuthToken(accessToken, user.id); // identity keyed on user.id, not the token bytes
@@ -108,15 +107,11 @@ client.onTokenExpired(async () => {
 });
 ```
 
-The subject is **sticky**: a later `setAuthToken(refreshedToken)` that omits it
-keeps the established subject, and establishing the subject for the first time on
-an unchanged token (e.g. the user id resolves a tick after the token was set)
-re-stamps in-flight queued writes rather than dropping them. A real user switch
-(the token _and_ subject both change) still drops the previous user's writes; pass
-`null` to clear the subject on an explicit sign-out. Prefer passing a stable id
-consistently, and avoid a `user?.id` that's transiently `undefined` across a reload
-boundary, since a value queued under the token-hash and replayed under the subject
-after a reload can still mismatch.
+The subject is required: `setAuthToken(token)` without it throws, since a token
+alone cannot say whether it is a refresh or another user's sign-in. A different
+subject drops the previous user's writes. On sign-out call
+`setAuthToken(null, null)`. Wait until the user id is known before you set the
+token, rather than passing a `user?.id` that is briefly `undefined`.
 
 ### Offline reads need a bearer token
 
@@ -256,7 +251,7 @@ it does not move when a single shard's socket drops and reconnects. To follow on
 shard, ask the client directly (the adapters expose only the aggregate):
 
 ```ts
-client.shardConnectionStatus("room-42"); // that shard's socket alone; "idle" when the client holds none
+client.shardConnectionStatus("room-42"); // that shard's socket alone; "idle" when the client holds none, or released it for a hidden tab
 const off = client.onShardConnectionStatus("room-42", (status) => render(status));
 ```
 

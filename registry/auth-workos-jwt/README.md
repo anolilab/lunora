@@ -38,7 +38,7 @@ const client = useMemo(() => new LunoraClient({ url: location.origin, authTokenO
 
 useEffect(() => {
     if (isLoading) return undefined;
-    if (!user) return client.setAuthToken(null);
+    if (!user) return client.setAuthToken(null, null);
 
     const fetchToken = async () => {
         try {

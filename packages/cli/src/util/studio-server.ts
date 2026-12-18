@@ -28,7 +28,7 @@ import { pipeline } from "node:stream";
 
 import type { CodegenOptions } from "@lunora/codegen";
 import { probeAgentRulesInstalled, resolveLazyFunctions, resolveSchemaDirectory } from "@lunora/config";
-import type { LocalEndpointHandler } from "@lunora/config/studio-host";
+import type { LocalEndpointHandler, StudioRemoteData } from "@lunora/config/studio-host";
 import {
     ADVISOR_PROCEDURES_ENDPOINT,
     assetContentType,
@@ -205,10 +205,11 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
                     // The admin token grants full read/write over the local worker. Only embed
                     // it for a loopback bind: a non-loopback (LAN/0.0.0.0) bind would otherwise
                     // hand the token to any network client that GETs `/`.
-                    adminToken: isLoopback ? resolveAdminToken(options.cwd) : undefined,
+                    adminToken: isLoopback ? resolveAdminToken(options.cwd, options.environment) : undefined,
                     advisorProcedures: isLoopback,
                     basePath: "/",
                     dataEditable: isLoopback,
+                    remoteData: options.remoteData,
                     rulesInstalled,
                     runAsIdentity: isLoopback,
                     schemaEditable: isLoopback,
@@ -218,6 +219,7 @@ export const startStudioServer = async (options: StudioServerOptions): Promise<S
             );
         },
         options.logger,
+        options.environment,
     );
 
     const sendAsset = (request: IncomingMessage, response: ServerResponse, body: Buffer, contentType: string, fileName: string): void => {
@@ -482,6 +484,12 @@ export interface StudioServerOptions {
     apiSpec?: CodegenOptions["apiSpec"];
     /** Project root — `.dev.vars` is read from here for the admin token. */
     cwd: string;
+
+    /**
+     * The wrangler environment the worker was started with (`wrangler dev --env`), whose `.dev.vars.<env>` holds
+     * the token it verifies. Unset, the shell's `CLOUDFLARE_ENV` decides, as it does for the worker.
+     */
+    environment?: string;
     /** Loopback host to bind. Defaults to `127.0.0.1` (admin tooling stays local). */
     host?: string;
     /** Lazy function mode the host runs codegen with, forwarded to local source-edit endpoints. */
@@ -490,6 +498,8 @@ export interface StudioServerOptions {
     logger?: { error?: (message: string) => void; warnOnce?: (message: string) => void };
     /** Port to listen on. */
     port: number;
+    /** The `--remote-data` session the worker runs under, for the studio's banner. */
+    remoteData?: StudioRemoteData;
     /** Origin of the `wrangler dev` worker, e.g. `http://localhost:8787`. */
     workerOrigin: string;
 }

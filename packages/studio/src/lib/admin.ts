@@ -1121,6 +1121,12 @@ export type RequestOutcome = "error" | "ok";
 export interface RequestLogEntry {
     /** Whether the result was served from the reactive cache; absent when the cache is off or the path isn't cached. */
     cacheHit?: boolean;
+
+    /**
+     * Set when the dispatch read a deployed environment's rows (`lunora dev --remote-data <env>`): that environment
+     * and the deployed changelog seq the local mirror had applied. Absent for local rows.
+     */
+    dataSource?: { changelogSeq: number; environment: string };
     /** Handler wall-clock duration in milliseconds. */
     durationMs: number;
     /** Error message when `outcome === "error"`; absent on success. */

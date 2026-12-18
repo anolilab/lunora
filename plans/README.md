@@ -29,6 +29,8 @@ When a plan ships: delete its file and remove its row here in the same change.
 | [364](./364-studio-conversational-assistant.md)             | Conversational assistant for the Studio                         | W1–W4, W6–W10 and W12 shipped (assistant reachable studio-wide, server-side data-sharing ladder, hardened markdown); W5 (streaming) blocked — needs its own transport plan |
 | [458](./458-cloud-celld-vps-target.md)                      | Lunora Cloud manages a customer VPS (`celld-vps` target)        | Control plane, hostd and install path landed on PR #85; live-box gates open                                                                                                |
 | [365](./365-cloud-spend-guardrails-and-anomaly-research.md) | Cloud spend guardrails, anomaly alerting, recursion protection  | W0–W8 shipped (code); live checks in §4b open                                                                                                                              |
+| [797](./797-dev-remote-durable-objects.md)                  | Local function code against deployed Durable Object data        | A (`lunora pull` snapshot) shipped; Studio indicator and live remote data need decisions (§9)                                                                              |
+| [798](./798-dev-live-remote-shards.md)                      | Live remote shard data for `lunora dev` (797 workstream C)      | Phase 1 (read-only follower, `--remote-data <env>`) on `feat/dev-remote-shards`; phase 2 (opt-in writes, `--allow-remote-writes`) on `feat/dev-remote-writes` (§7–8)       |
 
 ## Open (TODO)
 

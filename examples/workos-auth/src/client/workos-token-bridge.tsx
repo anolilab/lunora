@@ -25,7 +25,7 @@ export const WorkOsTokenBridge = ({ children, client }: { children: ReactNode; c
         }
 
         if (userId === undefined) {
-            client.setAuthToken(null);
+            client.setAuthToken(null, null);
 
             return undefined;
         }

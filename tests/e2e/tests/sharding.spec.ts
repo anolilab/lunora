@@ -1,7 +1,7 @@
 import type { APIRequestContext, Dialog } from "@playwright/test";
 
-import type { TestUser } from "../fixtures/lunora.js";
-import { expect, test } from "../fixtures/lunora.js";
+import type { TestUser } from "../fixtures/lunora";
+import { expect, test } from "../fixtures/lunora";
 
 /**
  * Sharding E2E — proves `shardBy("channelId")` routes each channel's writes

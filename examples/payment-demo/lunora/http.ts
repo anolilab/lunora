@@ -1,7 +1,7 @@
 import { readWebhookBody, webhookResponse } from "@lunora/payment";
 import { httpAction, httpRouter } from "lunorash/server";
 
-import { processWebhook } from "./billing.js";
+import { processWebhook } from "./billing";
 
 /**
  * The Stripe webhook endpoint.

@@ -299,8 +299,12 @@ const ERROR_CATALOG = {
      */
     ADMIN_FORBIDDEN: { status: 403, title: "Admin access forbidden" },
     ADMIN_ROOT_REQUIRED: { status: 403, title: "Root admin token required" },
-    /** A named admin token without the `migrations` scope asked for the SQL migration route. */
-    ADMIN_SCOPE_REQUIRED: { status: 403, title: "Migrations scope required" },
+
+    /**
+     * A named admin token without the scope an op needs: `migrations` for the SQL migration route,
+     * `remote-dev:write` for a `lunora dev --remote-data` session's writes.
+     */
+    ADMIN_SCOPE_REQUIRED: { status: 403, title: "Admin token scope required" },
     ADMIN_TOKEN_EXISTS: { status: 409, title: "Admin token name already in use" },
     ADMIN_TOKEN_NOT_CONFIGURED: { status: 400, title: "Admin token not configured" },
 
@@ -489,6 +493,7 @@ const ERROR_CATALOG = {
     SOCKET_AUTH_NOT_LITERAL: { status: 500, title: "Socket route auth is not a literal boolean" },
     SOCKET_PATH_INVALID: { status: 500, title: "Socket route path is not a plain URL path" },
     SOCKET_PATH_NOT_LITERAL: { status: 500, title: "Socket route path is not a string literal" },
+    LISTENER_EVENT_UNRESOLVED: { status: 500, title: "Listener event cannot be resolved" },
     LIVE_STREAM_DUPLICATE: { status: 500, title: "Duplicate live stream id or export name" },
     LIVE_STREAM_NOT_EXPORTED: { status: 500, title: "Live stream is not a named export" },
     LIVE_STREAM_NOT_LITERAL: { status: 500, title: "Live stream declaration is not a literal" },
@@ -593,6 +598,28 @@ const ERROR_CATALOG = {
     REPLICA_NOT_READY: { status: 421, title: "Replica not caught up" },
     /** A write reached a read replica. Same `421` routing verdict — writes belong to the owner. */
     REPLICA_READ_ONLY: { status: 421, title: "Replica is read-only" },
+
+    /**
+     * `lunora dev --remote-data <env>`: a write reached a shard that mirrors a deployed environment read-only. Not a
+     * routing verdict like `REPLICA_READ_ONLY`: there is no owner to retry against in the dev session.
+     */
+    REMOTE_DATA_READ_ONLY: { status: 403, title: "Remote data is read-only" },
+
+    /**
+     * `lunora dev --remote-data <env>`: a handler called something outside the mirror's rolled-back transaction that
+     * the session cannot let through: a `ctx.vectors` write on any mirror, or (with `--allow-remote-writes`) storage,
+     * KV, queue, workflow and similar I/O inside a mutation, which a write-conflict retry would repeat.
+     */
+    REMOTE_DATA_SIDE_EFFECT: { status: 403, title: "Side effect refused on remote data" },
+    /** `lunora dev --remote-data <env>`: the local shard could not bring its copy of the deployed shard up to date. */
+    REMOTE_DATA_UNAVAILABLE: { status: 503, title: "Remote data unavailable" },
+
+    /**
+     * `lunora dev --remote-data <env> --allow-remote-writes`: the deployed shard refused a write set because a table
+     * it read or wrote changed after its reads. The local shard pulls and retries; the caller sees it only once the
+     * retries run out.
+     */
+    REMOTE_WRITE_CONFLICT: { status: 409, title: "Remote write conflict" },
 
     /**
      * A search index is provisioned but still covers only part of its table, so

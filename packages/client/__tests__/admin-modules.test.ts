@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { LunoraAdminClient } from "../src/admin/admin-client";
-import { createAdminToken, listAdminTokens, revokeAdminToken } from "../src/admin/admin-tokens";
+import { createAdminToken, getAdminTokenIdentity, listAdminTokens, revokeAdminToken } from "../src/admin/admin-tokens";
 import { getCronJobs, runCronJob } from "../src/admin/functions";
 import { listGlobalTables } from "../src/admin/global-tables";
 import type { AdminHost } from "../src/admin/host";
@@ -19,6 +19,7 @@ import {
 import { listStorageBuckets, uploadStorageObject } from "../src/admin/storage";
 import { listVectorIndexes } from "../src/admin/vector-indexes";
 import {
+    ADMIN_TOKEN_SELF_PATH,
     ADMIN_TOKENS_PATH,
     CRON_JOBS_PATH,
     CRON_JOBS_RUN_PATH,
@@ -189,6 +190,16 @@ describe("admin modules: request shape", () => {
         expect(calls[0]).toMatchObject({ method: "GET", path: ADMIN_TOKENS_PATH });
         expect(calls[1]).toMatchObject({ method: "POST", path: ADMIN_TOKENS_PATH, payload: { name: "ci" } });
         expect(calls[2]).toMatchObject({ method: "DELETE", path: `${ADMIN_TOKENS_PATH}?name=ci` });
+    });
+
+    it("getAdminTokenIdentity returns the server's answer about the presented credential", async () => {
+        expect.assertions(2);
+
+        const identity = { kind: "named", name: "ci", scopes: [] };
+        const { calls, host } = recordingHost(identity);
+
+        await expect(getAdminTokenIdentity(host)).resolves.toBe(identity);
+        expect(calls[0]).toMatchObject({ method: "GET", path: ADMIN_TOKEN_SELF_PATH });
     });
 
     it("listKvNamespaces gets the namespaces and defaults to none", async () => {

@@ -428,7 +428,7 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
-### `ServerClientOptions` (interface)
+### `ServerClientOptions` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -453,6 +453,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `preloadedQueryResult` (const)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `requireServerSession` (const)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 

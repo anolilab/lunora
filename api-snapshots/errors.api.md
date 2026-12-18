@@ -351,7 +351,7 @@ const ERROR_CATALOG: {
     };
     readonly ADMIN_SCOPE_REQUIRED: {
         readonly status: 403;
-        readonly title: "Migrations scope required";
+        readonly title: "Admin token scope required";
     };
     readonly ADMIN_TOKEN_EXISTS: {
         readonly status: 409;
@@ -699,6 +699,10 @@ const ERROR_CATALOG: {
         readonly status: 500;
         readonly title: "Socket route path is not a string literal";
     };
+    readonly LISTENER_EVENT_UNRESOLVED: {
+        readonly status: 500;
+        readonly title: "Listener event cannot be resolved";
+    };
     readonly LIVE_STREAM_DUPLICATE: {
         readonly status: 500;
         readonly title: "Duplicate live stream id or export name";
@@ -867,6 +871,22 @@ const ERROR_CATALOG: {
     readonly REPLICA_READ_ONLY: {
         readonly status: 421;
         readonly title: "Replica is read-only";
+    };
+    readonly REMOTE_DATA_READ_ONLY: {
+        readonly status: 403;
+        readonly title: "Remote data is read-only";
+    };
+    readonly REMOTE_DATA_SIDE_EFFECT: {
+        readonly status: 403;
+        readonly title: "Side effect refused on remote data";
+    };
+    readonly REMOTE_DATA_UNAVAILABLE: {
+        readonly status: 503;
+        readonly title: "Remote data unavailable";
+    };
+    readonly REMOTE_WRITE_CONFLICT: {
+        readonly status: 409;
+        readonly title: "Remote write conflict";
     };
     readonly SEARCH_INDEX_BUILDING: {
         readonly status: 503;

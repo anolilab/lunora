@@ -12,7 +12,7 @@
     import type { Snippet } from "svelte";
     import { untrack } from "svelte";
 
-    import type { AuthUIConfig } from "../core/config";
+    import type { AuthUIConfig, ForwardedConfig } from "../core/config";
     import { DEFAULT_BASE_PATH, resolveContext } from "../core/config";
     import { defaultNav } from "../core/default-nav";
     import type { DiscoveredConfig } from "../core/discovery";
@@ -38,6 +38,7 @@
         password,
         plugins,
         redirects,
+        signOutUrl,
         social,
         theme,
         viewPaths,
@@ -106,10 +107,11 @@
             password,
             plugins,
             redirects,
+            signOutUrl,
             social,
             theme,
             viewPaths,
-        };
+        } satisfies ForwardedConfig;
     });
 
     /*

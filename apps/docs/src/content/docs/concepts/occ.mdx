@@ -141,3 +141,128 @@ not participate in a shard's transaction. `@lunora/d1` wraps the Sessions API so
 that reads following your own writes see them, but a mutation that writes both a
 shard-local and a `.global()` table is not writing both atomically. Treat the
 global write as a separate step that can fail independently.
+
+## Fence a write against global state
+
+A mutation sometimes has to refuse a write because of global state, for example
+"do not store a message for an account that is being erased". Reading a
+`.global()` marker first is not enough: another request can set the marker after
+the read and before the write. Close that gap with a row in the shard itself,
+which the shard's own serialization protects.
+
+The following schema holds the global marker, the list of shards that may hold
+an account's rows, and the fence each of those shards checks:
+
+```ts title="lunora/schema.ts"
+import { defineSchema, defineTable, v } from "lunorash/server";
+
+export default defineSchema({
+    accountErasures: defineTable({ accountId: v.string() }).global().index("by_account", ["accountId"], { unique: true }),
+    accountChannels: defineTable({ accountId: v.string(), channelId: v.string() })
+        .global()
+        .index("by_account_channel", ["accountId", "channelId"], { unique: true }),
+    closedAccounts: defineTable({ accountId: v.string(), channelId: v.string() }).shardBy("channelId").index("by_account", ["accountId"]),
+    messages: defineTable({ accountId: v.string(), channelId: v.string(), text: v.string() }).shardBy("channelId").index("by_account", ["accountId"]),
+});
+```
+
+The write records its shard before it reads the marker, then checks the fence. It
+runs on the channel's shard, so a call that names another shard is refused:
+
+```ts title="lunora/messages.ts"
+import { LunoraError } from "lunorash/server";
+
+import { internalMutation, mutation, v } from "@/lunora/_generated/server";
+
+export const send = mutation.input({ channelId: v.string(), text: v.string() }).mutation(async ({ ctx, args: { channelId, text } }) => {
+    const accountId = ctx.auth.userId;
+
+    if (!accountId) {
+        throw new LunoraError("UNAUTHORIZED", "Sign in to post");
+    }
+
+    if (ctx.shardKey !== channelId) {
+        throw new LunoraError("BAD_REQUEST", "call send on the channel's shard");
+    }
+
+    // `null` when an earlier send already recorded this channel.
+    const recorded = await ctx.db.accountChannels.insert({ accountId, channelId }, { skipDuplicates: true });
+
+    const erasing = await ctx.db.accountErasures.findFirst({ where: { accountId }, consistency: "primary" });
+    const closed = await ctx.db.closedAccounts.findFirst({ where: { accountId, channelId } });
+
+    if (erasing || closed) {
+        if (recorded) {
+            await ctx.db.accountChannels.delete(recorded);
+        }
+
+        throw new LunoraError("FORBIDDEN", "this account is being erased");
+    }
+
+    await ctx.db.messages.insert({ accountId, channelId, text });
+});
+
+export const closeAccount = internalMutation
+    .input({ accountId: v.string(), channelId: v.string() })
+    .mutation(async ({ ctx, args: { accountId, channelId } }) => {
+        const closed = await ctx.db.closedAccounts.findFirst({ where: { accountId, channelId } });
+
+        if (!closed) {
+            await ctx.db.closedAccounts.insert({ accountId, channelId });
+        }
+
+        const { page } = await ctx.db.messages.findMany({ where: { accountId, channelId }, limit: 500 });
+
+        await ctx.db.messages.deleteMany(page.map((message) => message._id));
+
+        return { done: page.length < 500 };
+    });
+```
+
+Callers pick the shard with `shardKey`, for `send` and `closeAccount` alike:
+
+```ts
+await client.mutation(api.messages.send, { channelId, text }, { shardKey: channelId });
+```
+
+`closeAccount` deletes 500 rows per call, the most a batch delete accepts by
+default. A larger batch throws, which would roll back the fence as well.
+
+The erasure runs in this order:
+
+1. Insert the `accountErasures` row.
+2. Read the account's `accountChannels` rows with `consistency: "primary"`.
+3. Run `closeAccount` on each of those shards until it returns `done: true`, for
+   example as steps of a [workflow](/docs/packages/workflow).
+4. Delete the account's rows in the other `.global()` tables. Keep the
+   `accountErasures` and `accountChannels` rows for as long as you could restore
+   one of those shards to a time before step 3: together they say what to erase
+   again. Keep the `accountErasures` row longer if the account can still sign in,
+   since it is what refuses a `send` to a channel the erasure never saw.
+
+Each step closes one part of the gap:
+
+- A `send` records its shard before it reads the marker, and the erasure sets the
+  marker before it reads the shards. So either the `send` sees the marker and
+  refuses, or the erasure sees the shard and closes it.
+- A shard runs one mutation at a time, including the time a mutation spends
+  waiting on a `.global()` read or write. `closeAccount` therefore runs after a
+  `send` that passed the checks and deletes its row, or before a `send` that then
+  finds the fence.
+- Global rows are deleted last, when no `send` that passed the checks is still
+  running.
+- A `send` that is refused removes the `accountChannels` row it just added. That
+  is safe because the shard holds nothing from the account yet. A `send` that
+  crashes in between can leave the row behind.
+
+A restored shard brings the account's messages back and loses its fence. After you
+restore a shard to a time before an erasure, find the `accountChannels` rows that name
+it for each account in `accountErasures`, and run step 3 on that shard again.
+[Point-in-time recovery](/docs/concepts/backups#point-in-time-recovery) reaches back
+30 days, and a snapshot for as long as you keep it. Once neither can go back to before
+the erasure, delete the account's `accountChannels` rows, and its `accountErasures`
+row if the account can no longer sign in.
+
+Keep the checks and the write in one **mutation**. An
+[action](/docs/concepts/actions) does not hold the shard while it waits, so a
+check in an action fences nothing.

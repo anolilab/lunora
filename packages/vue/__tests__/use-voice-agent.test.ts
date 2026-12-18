@@ -82,7 +82,7 @@ interface VoiceHarness {
     result: UseVoiceAgentResult;
     scope: EffectScope;
     /** Set the auth token (and optionally the subject) on the fake client. */
-    setAuthToken: (token: string | null, subject?: string | null) => void;
+    setAuthToken: (token: string | null, subject: string | null) => void;
     socket: () => FakeSocket;
     sockets: FakeSocket[];
     speaker: () => SpeakerHandle;

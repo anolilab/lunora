@@ -18,12 +18,28 @@ describe("studioApp credentials", () => {
         vi.mocked(createAdminWsTokenProvider).mockClear();
     });
 
-    it("builds the first post-login client with the token, not 300 ms later", () => {
+    it("offers no default URL when that is plain http on another machine", async () => {
         expect.assertions(2);
+
+        render(<StudioApp baseUrl="http://app.example" />);
+        fireEvent.change(await screen.findByTestId("lunora-studio-login-token"), { target: { value: "s3cret" } });
+
+        expect(screen.queryAllByText(/^Leave empty to use/u)).toHaveLength(0);
+
+        fireEvent.click(screen.getByTestId("lunora-studio-login-submit"));
+
+        expect(screen.getAllByTestId("lunora-studio-login-url-error")).toHaveLength(1);
+    });
+
+    it("builds the first post-login client with the token, not 300 ms later", async () => {
+        expect.assertions(3);
 
         render(<StudioApp baseUrl="https://app.example" />);
 
-        fireEvent.change(screen.getByTestId("lunora-studio-login-token"), { target: { value: "s3cret" } });
+        fireEvent.change(await screen.findByTestId("lunora-studio-login-token"), { target: { value: "s3cret" } });
+
+        expect(screen.getAllByText("Leave empty to use https://app.example.")).toHaveLength(1);
+
         fireEvent.click(screen.getByTestId("lunora-studio-login-submit"));
 
         // The gate opens on the RAW token, so the client the shell mounts against

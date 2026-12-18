@@ -51,15 +51,6 @@ module Lunora
   # user's queued writes as another.
   ABSENT_IDENTITY = :absent
 
-  # The stamp a write made with no identity set carries: a digest of the bearer
-  # token held when it was queued (see +Lunora.token_stamp+).
-  #
-  # A type of its own rather than the digest string: an identity is any string
-  # the app chooses, and one spelled like a digest must not match that token's
-  # writes. A TokenStamp only ever equals a TokenStamp, and it persists as
-  # +{"tokenDigest" => digest}+, which no identity string can be read back as.
-  TokenStamp = Struct.new(:digest)
-
   # A coded, queue-scoped failure.
   class OfflineError < StandardError
     attr_reader :code
@@ -123,9 +114,7 @@ module Lunora
     def to_record(version = nil)
       record = { "args" => Lunora.encode_wire(args.nil? ? {} : args), "functionPath" => function_path, "id" => id }
       record["clientId"] = client_id unless client_id.nil?
-      unless identity == Lunora::ABSENT_IDENTITY
-        record["identity"] = identity.is_a?(TokenStamp) ? { "tokenDigest" => identity.digest } : identity
-      end
+      record["identity"] = identity unless identity == Lunora::ABSENT_IDENTITY
       record["shardKey"] = shard_key unless shard_key.nil?
       record["version"] = version unless version.nil?
       record
@@ -136,8 +125,8 @@ module Lunora
     # The restored entry carries no settle handles: the caller that submitted it
     # did not survive the restart. A missing "identity" key restores as
     # ABSENT_IDENTITY (a legacy record) while a stored null restores as nil
-    # (queued signed out) — the distinction the identity gate turns on. A stored
-    # +{"tokenDigest" => ...}+ restores as the TokenStamp it was written from.
+    # (queued signed out) — the distinction the identity gate turns on. Any other
+    # stored stamp restores as it was written: it equals no identity.
     #
     # Raises WireFormatError when the stored args are not wire values. Never
     # substitutes: a record hydrated as empty args replays SUCCESSFULLY with the
@@ -158,8 +147,7 @@ module Lunora
     def self.restore_identity(record)
       return Lunora::ABSENT_IDENTITY unless record.key?("identity")
 
-      stored = record["identity"]
-      stored.is_a?(Hash) ? TokenStamp.new(stored["tokenDigest"]) : stored
+      record["identity"]
     end
     private_class_method :restore_identity
   end
@@ -196,51 +184,19 @@ module Lunora
   # writes shaped for an older schema.
   def stale_version?(current, stamped) = !current.nil? && stamped != current
 
-  # The reference client's +hashToken+: who a bearer token stamps a write as.
-  #
-  # A digest, not the token, because the stamp is persisted and a queue store
-  # should not become somewhere a credential sits at rest. FNV-1a and djb2 side
-  # by side over UTF-16 code UNITS (JavaScript's +charCodeAt+ walk), each base36
-  # and prefixed by the length in code units, so the two cannot encode to one
-  # string through variable-width concatenation.
-  #
-  # A Ruby string cannot hold a lone surrogate as valid UTF-8 (the literal and
-  # JSON.parse both refuse one), so the reference's lone-surrogate digests have
-  # no Ruby input. Bytes that are not valid in the token's encoding digest as
-  # their replacement characters rather than raising: the digest runs inside
-  # +submit+ and every flush, and a token must never be able to make either throw.
-  def token_digest(token)
-    fnv = 0x811C9DC5
-    djb2 = 5381
-    units = token.encode(Encoding::UTF_16LE, invalid: :replace, undef: :replace).unpack("v*")
-
-    units.each do |code|
-      fnv = ((fnv ^ code) * 0x01000193) & 0xFFFFFFFF
-      djb2 = ((djb2 * 33) + code) & 0xFFFFFFFF
-    end
-
-    "#{units.length.to_s(36)}:#{fnv.to_s(36)}:#{djb2.to_s(36)}"
-  end
-
-  # The stamp a write made with +token+ and no identity carries.
-  def token_stamp(token) = TokenStamp.new(token_digest(token))
-
   # +:match+, +:unknown+ or +:mismatch+ for a write stamped +stamped+, judged
-  # against +current+ (the identity in effect now: the app's identity, else the
-  # held token's stamp, else nil) and +token+ (the bearer held now). Mirrors the
-  # reference's +replayIdentityVerdict+:
+  # against +current+ (the identity in effect now: the app's identity, else nil).
+  # Mirrors the reference's +replayIdentityVerdict+:
   #
-  # - +:match+ — the same identity, nil (signed out) included, or a TokenStamp
-  #   of the very token held now. A TokenStamp only ever equals a TokenStamp,
-  #   and an identity string only an identity string. A record with no stamp at
-  #   all predates stamping and replays ambiently.
+  # - +:match+ — the same identity, nil (signed out) included. A record with no
+  #   stamp at all predates stamping and replays ambiently.
   # - +:unknown+ — nobody is signed in, so whose write it is cannot be told. The
   #   write is HELD, neither sent nor dropped, until someone is.
   # - +:mismatch+ — someone else is signed in. Terminal: replaying would
-  #   attribute one user's write to another.
-  def replay_identity_verdict(stamped, current, token)
+  #   attribute one user's write to another. A stamp this build does not know
+  #   equals no identity, so it is a mismatch too.
+  def replay_identity_verdict(stamped, current)
     return :match if stamped == ABSENT_IDENTITY || stamped == current
-    return :match if stamped.is_a?(TokenStamp) && !token.nil? && token_stamp(token) == stamped
 
     current.nil? ? :unknown : :mismatch
   end

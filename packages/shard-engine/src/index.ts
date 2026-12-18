@@ -31,7 +31,15 @@ export {
     validateImportRow,
 } from "./admin-export-import";
 export type { AdminTokenSummary } from "./admin-tokens";
-export { ADMIN_TOKEN_TABLE, adminTokenExists, createAdminTokenRecord, listAdminTokens, revokeAdminTokenRecord, verifyAdminTokenDigest } from "./admin-tokens";
+export {
+    ADMIN_TOKEN_TABLE,
+    adminTokenExists,
+    createAdminTokenRecord,
+    expireAdminTokenRecord,
+    listAdminTokens,
+    revokeAdminTokenRecord,
+    verifyAdminTokenDigest,
+} from "./admin-tokens";
 export { AGGREGATE_SQL_FUNCTION, aggregateSqlFunction, matchesStaticWhere, normalizeCountArgument, throwingScheduler } from "./aggregate-sql";
 export type { AggregateTally } from "./aggregate-tally";
 export { aggregateTableName, coerceAggregateNumber, encodeAggregateKey, foldAggregateTally, readAggregateValue } from "./aggregate-tally";
@@ -380,8 +388,44 @@ export type {
 export { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, relayCountFor, shapeRoutingKey } from "./relay";
 export type { RelayHost, RelayPokeDelivery } from "./relay-hub";
 export { createRelayLink, DEFAULT_MAX_RELAYS, OwnerRelay, RelayMember } from "./relay-hub";
+export type { RemoteCommitAnswer, RemoteDataLink, RemoteDataVerdict } from "./remote-data";
+export {
+    createRemoteDataLink,
+    remoteDataPollIntervalMs,
+    remoteDataReadOnlyError,
+    remoteDataSideEffectError,
+    remoteDataUnavailableError,
+    remoteDataVerdict,
+    remoteWriteRefusedError,
+    remoteWriteRetries,
+} from "./remote-data";
+export type {
+    RefusedCalls,
+    RemoteWrite,
+    RemoteWriteCaptureLike,
+    RemoteWriteConflict,
+    RemoteWriteHooks,
+    RemoteWriteOwnerView,
+    RemoteWriteSet,
+    StoredUpdate,
+} from "./remote-writes";
+export {
+    applicationRowChanges,
+    parseRemoteWriteSet,
+    recordRemoteWrites,
+    refuseRemoteSideEffects,
+    refuseRemoteWrites,
+    REMOTE_WRITE_SIDE_EFFECTS,
+    remoteWriteConflictError,
+    remoteWriteRefusals,
+    replayRemoteWrites,
+    storedUpdateOf,
+    triggerInsertedIdIn,
+    validateRemoteWriteSet,
+    VECTOR_WRITE_METHODS,
+} from "./remote-writes";
 export type { ReplicaFollowerHost, ReplicaOwnerHost, ReplicaReadiness, ShardSiblingHost } from "./replica";
-export { createReplicaLink, gateReplicaDispatch, handleReplicaControl } from "./replica";
+export { createReplicaLink, gateReplicaDispatch, handleReplicaControl, serveReplicaFrame } from "./replica";
 export {
     buildReprojectionMigration,
     countLegacyRows,
@@ -404,6 +448,7 @@ export type {
     CrossShardCountArgs,
     CrossShardReadArgs,
     DatabaseWriterLike,
+    DeleteOptions,
     DeleteVerifier,
     FanOutBudget,
     GeoFilterBuilderLike,
@@ -446,9 +491,11 @@ export type {
     RelatedStartReference,
     RelationDefinitionLike,
     RelationEdge,
+    ReplaceOptions,
     ResolveWithOptions,
     ResolveWithResult,
     RestrictableQueryOptions,
+    RowWriteDetail,
     SchedulableWorkflowReferenceLike,
     SchedulerLike,
     SchemaLike,

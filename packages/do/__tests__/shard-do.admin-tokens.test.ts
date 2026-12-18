@@ -186,6 +186,7 @@ describe("shardDO named admin tokens", () => {
 
     it.each([
         ADMIN_FUNCTIONS.createAdminToken,
+        ADMIN_FUNCTIONS.expireAdminToken,
         ADMIN_FUNCTIONS.listAdminTokens,
         ADMIN_FUNCTIONS.revokeAdminToken,
         ADMIN_FUNCTIONS.verifyAdminToken,
@@ -386,6 +387,25 @@ describe("shardDO named admin tokens", () => {
 
         expect(unqualified.status).toBe(400);
         expect(database.raw('SELECT name FROM "__lunora_admin_tokens__"').map((row) => row["name"])).toStrictEqual(["ci"]);
+    });
+
+    it("ends a token at the expiry it is given, audits it, and answers none for another issuance", async () => {
+        expect.assertions(4);
+
+        await shard.fetch(asRoot(ADMIN_FUNCTIONS.createAdminToken, { createdAt: 777, digest: DIGEST, name: "ci" }));
+
+        const other = await shard.fetch(asRoot(ADMIN_FUNCTIONS.expireAdminToken, { createdAt: 776, expiresAt: 1000, name: "ci" }));
+        const ended = await shard.fetch(asRoot(ADMIN_FUNCTIONS.expireAdminToken, { createdAt: 777, expiresAt: 1000, name: "ci" }));
+        const verified = await shard.fetch(asRoot(ADMIN_FUNCTIONS.verifyAdminToken, { digest: DIGEST, name: "ci" }));
+
+        await expect(other.json()).resolves.toStrictEqual({ result: {} });
+        await expect(ended.json()).resolves.toStrictEqual({ result: { expiresAt: 1000 } });
+        await expect(verified.json()).resolves.toStrictEqual({ result: { known: true, ok: false } });
+
+        const auditResponse = await shard.fetch(asRoot(ADMIN_FUNCTIONS.getAuditLog));
+        const audit = await auditResponse.json<{ result: { entries: { id?: string; op: string }[] } }>();
+
+        expect(audit.result.entries.filter((entry) => entry.op === "expireAdminToken").map((entry) => entry.id)).toStrictEqual(["ci"]);
     });
 
     it("stores the issuance identity the worker chose, so it can sit past every revoked one", async () => {

@@ -42,6 +42,7 @@ export type {
     RagVectors,
     RagVectorUpsertInput,
     RemoveInput,
+    RemoveResult,
     RetrievedChunk,
     RetrieveOptions,
     RetrieveResult,

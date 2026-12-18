@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runBuildCommand } from "../../src/commands/build/handler";
 import { runDeployCommand } from "../../src/commands/deploy/handler";
+import type { DeployCommandOptions } from "../../src/commands/deploy/types";
 import { runPrepareCommand } from "../../src/commands/prepare/handler";
 import type { VerifyCommandData } from "../../src/commands/verify/handler";
 import { execute as verify } from "../../src/commands/verify/handler";
@@ -52,7 +53,11 @@ describe("lazy deployment", () => {
     });
 
     describe.each([
-        { name: "deploy", run: runDeployCommand },
+        {
+            name: "deploy",
+            // A dry-run deploy lists the target's secrets; without this it would spawn the real wrangler.
+            run: (options: DeployCommandOptions) => runDeployCommand({ ...options, secretLister: () => Promise.resolve({ names: [], ok: false }) }),
+        },
         { name: "build", run: runBuildCommand },
         { name: "prepare", run: runPrepareCommand },
     ])("$name lazy regeneration", ({ run }) => {

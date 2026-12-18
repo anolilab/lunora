@@ -135,10 +135,10 @@ Future<void> caseHeldWriteReplaysAfterTokenRefresh() async {
   equals(canonical(queued()), canonical(afterRefusal['queuedAfterFlush']), 'the write is held');
   equals(store.removed.length, 0, 'and stays persisted');
 
-  // A refresh: the new token, and the subject set again beside it.
+  // A refresh: the same subject, then its new token.
   client
-    ..authToken = scenario['freshToken']! as String
-    ..authSubject = identity;
+    ..authSubject = identity
+    ..authToken = scenario['freshToken']! as String;
 
   await Future<void>.delayed(Duration.zero);
   await Future<void>.delayed(Duration.zero);
@@ -149,25 +149,26 @@ Future<void> caseHeldWriteReplaysAfterTokenRefresh() async {
   equals(canonical(headers), canonical(scenario['authorizationHeaders']), 'the replay carries the token current when it is sent');
 }
 
-/// What a new token does to a held write, by what it can say about WHO holds it.
+/// What an account switch does to a held write.
 ///
-/// A token alone, with a subject set, may be a refresh or another user's
-/// sign-in: the write is held, not sent under it. The same token with the
-/// subject set again replays it; another subject rejects it without sending it.
-/// With no subject at all the identity IS the token, so a new one is a different
-/// identity and the write is rejected, as the reference client rejects it. A
-/// write queued under a token before a subject named it replays once one does.
+/// The previous user's write is rejected, never sent under the next user's token.
+/// A write queued under the new subject before its token is set is held: the token
+/// is still the previous user's. Setting the new token replays it.
 Future<void> caseTokenChangeGatesHeldWrites() async {
   const refusal = LunoraHttpResponse(401, '{"error":{"code":"TOKEN_EXPIRED","message":"expired"}}');
 
-  Future<(LunoraClient, List<String>, List<String>)> held({String? subject}) async {
+  Future<(LunoraClient, List<String>, List<String>, StreamIterator<String>)> held({String? subject}) async {
     final sent = <String>[];
     final settled = <String>[];
+    final settlements = StreamController<String>();
     final client = LunoraClient(
       url: 'https://app.example',
       authToken: 'stale',
       authSubject: subject,
-      offlineQueue: OfflineQueue(onSettled: (entry, error) => settled.add(error == null ? 'committed' : (error as LunoraApiException).code)),
+      offlineQueue: OfflineQueue(onSettled: (entry, error) {
+        settled.add(error == null ? 'committed' : (error as LunoraApiException).code);
+        settlements.add(settled.last);
+      }),
       post: (url, headers, body) async {
         sent.add(headers['authorization'] ?? '');
 
@@ -182,71 +183,86 @@ Future<void> caseTokenChangeGatesHeldWrites() async {
     client.setConnected(true);
     await Future<void>.delayed(Duration.zero);
 
-    return (client, sent, settled);
+    return (client, sent, settled, StreamIterator(settlements.stream));
   }
 
-  Future<void> settle() async {
-    for (var index = 0; index < 3; index += 1) {
-      await Future<void>.delayed(Duration.zero);
-    }
-  }
-
-  final (unconfirmed, unconfirmedSent, unconfirmedSettled) = await held(subject: 'user-a');
-
-  unconfirmed.authToken = 'fresh';
-  await settle();
-  equals(canonical(unconfirmedSent), canonical(<String>['Bearer stale']), 'a token alone does not send the write under it');
-  equals(canonical(unconfirmedSettled), canonical(<String>[]), 'and does not settle it');
-  equals(unconfirmed.pendingWrites, 1, 'it is held');
-
-  unconfirmed.authSubject = 'user-a';
-  await settle();
-  equals(canonical(unconfirmedSent), canonical(<String>['Bearer stale', 'Bearer fresh']), 'the subject set again replays it');
-  equals(canonical(unconfirmedSettled), canonical(<String>['committed']), 'and it commits');
-
-  final (switched, switchedSent, switchedSettled) = await held(subject: 'user-a');
+  final (switched, switchedSent, switchedSettled, switchedSettlements) = await held(subject: 'user-a');
 
   switched
+    ..authSubject = 'user-1'
     ..authToken = 'fresh'
     ..authSubject = 'user-b';
-  await settle();
+  await switchedSettlements.moveNext();
   equals(canonical(switchedSent), canonical(<String>['Bearer stale']), 'another user\'s token never carries the write');
   equals(canonical(switchedSettled), canonical(<String>[offlineIdentityChanged]), 'it is rejected');
 
-  final (bare, bareSent, bareSettled) = await held();
+  final (halfway, halfwaySent, halfwaySettled, halfwaySettlements) = await held(subject: 'user-a');
 
-  bare.authToken = 'fresh';
-  await settle();
-  equals(canonical(bareSent), canonical(<String>['Bearer stale']), 'with no subject a new token is a new identity: nothing is sent');
-  equals(canonical(bareSettled), canonical(<String>[offlineIdentityChanged]), 'and the write is rejected, as the reference rejects it');
+  halfway
+    ..setConnected(false)
+    ..authSubject = 'user-b';
+  unawaited(halfway.mutation('messages:send', args: const <String, Object?>{}).then((_) {}, onError: (_) {}));
+  halfway.setConnected(true);
+  await halfwaySettlements.moveNext();
+  equals(canonical(halfwaySent), canonical(<String>['Bearer stale']), 'the new user\'s write waits for the new user\'s token');
+  equals(canonical(halfwaySettled), canonical(<String>[offlineIdentityChanged]), 'only the previous user\'s write is rejected');
 
-  final namedSent = <String>[];
-  final namedSettled = <String>[];
-  final named = LunoraClient(
+  halfway.authToken = 'fresh';
+  await halfwaySettlements.moveNext();
+  equals(canonical(halfwaySent), canonical(<String>['Bearer stale', 'Bearer fresh']), 'and replays under it');
+  equals(canonical(halfwaySettled), canonical(<String>[offlineIdentityChanged, 'committed']), 'and commits');
+}
+
+/// A flush pass was gated on one token, so a later chunk never goes out with one set mid-flush.
+Future<void> caseTokenSwappedMidFlushDoesNotCarryTheRest() async {
+  final sent = <String>[];
+  late final LunoraClient client;
+
+  client = LunoraClient(
     url: 'https://app.example',
-    authToken: 'fresh',
-    offlineQueue: OfflineQueue(onSettled: (entry, error) => namedSettled.add(error == null ? 'committed' : (error as LunoraApiException).code)),
+    authSubject: 'user-a',
+    authToken: 'token-a',
+    offlineQueue: OfflineQueue(maxItems: lunoraMaxBatchEntries + 1),
     post: (url, headers, body) async {
-      namedSent.add(headers['authorization'] ?? '');
+      sent.add(headers['authorization'] ?? '');
+      client
+        ..authSubject = 'user-b'
+        ..authToken = 'token-b';
 
-      return const LunoraHttpResponse(200, '{"result":null}');
+      final calls = (jsonDecode(body) as Map<String, Object?>)['calls'] as List<Object?>?;
+
+      return LunoraHttpResponse(
+        200,
+        jsonEncode(calls == null
+            ? <String, Object?>{'result': null}
+            : <String, Object?>{
+                'results': <Object?>[
+                  for (final call in calls)
+                    <String, Object?>{
+                      'id': (call! as Map<String, Object?>)['id'],
+                      'body': const <String, Object?>{'result': null}
+                    },
+                ],
+              }),
+      );
     },
   )
     ..attachSocket((_) {})
     ..setConnected(true)
     ..setConnected(false);
 
-  unawaited(named.mutation('messages:send', args: const <String, Object?>{}).then((_) {}, onError: (_) {}));
-  named
-    ..authSubject = 'user-a'
-    ..setConnected(true);
-  await settle();
-  equals(canonical(namedSent), canonical(<String>['Bearer fresh']), 'queued under the token a subject now names: sent once');
-  equals(canonical(namedSettled), canonical(<String>['committed']), 'and committed, not rejected as another identity');
+  final writes = [
+    for (var index = 0; index <= lunoraMaxBatchEntries; index += 1) client.mutation('messages:send', args: const <String, Object?>{}),
+  ];
+
+  client.setConnected(true);
+  await Future.wait(writes);
+
+  equals(canonical(sent), canonical(<String>['Bearer token-a', 'Bearer token-a']), 'both chunks carry the token the pass was gated on');
 }
 
-/// A write held because the new token's subject is unconfirmed is reported
-/// through `OfflineQueue.onHeld`, so a queue stalled that way can be found.
+/// A write held because nobody is signed in is reported through
+/// `OfflineQueue.onHeld`, so a queue stalled that way can be found.
 Future<void> caseHeldWritesAreReported() async {
   final heldIds = <List<String>>[];
   final client = LunoraClient(
@@ -262,7 +278,8 @@ Future<void> caseHeldWritesAreReported() async {
 
   unawaited(client.mutation('messages:send', args: const <String, Object?>{}, mutationId: 'h1').then((_) {}, onError: (_) {}));
   client
-    ..authToken = 'fresh'
+    ..authToken = null
+    ..authSubject = null
     ..setConnected(true);
 
   for (var index = 0; index < 3; index += 1) {

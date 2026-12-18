@@ -193,6 +193,14 @@ export interface RunOptions {
     pool?: string;
     /** Per-job retry policy. Falls back to the DO's built-in defaults when omitted. */
     retry?: RetryPolicy;
+
+    /**
+     * The args hold values marked `v.sensitive`. The job still runs with them as given, but every
+     * view of it outside the dispatch (`list`, `get`, `dead`, the job history and Studio's live
+     * list) shows each top-level argument as `"[redacted]"`. `ctx.events.emit` sets it for an
+     * event whose payload validator holds a marked field.
+     */
+    sensitive?: boolean;
     /** Routing hint — forwarded to the Worker so the call lands on the right shard. */
     shardKey?: string;
 }
@@ -257,6 +265,12 @@ export interface ScheduleRecord {
     /** Per-job retry policy (see {@link RetryPolicy}); absent means DO defaults. */
     retry?: RetryPolicy;
     scheduledFor: number;
+
+    /**
+     * Set when the job was scheduled with {@link RunOptions.sensitive}: the stored args stay
+     * intact for the dispatch, and the SchedulerDO masks them in every record it answers.
+     */
+    sensitive?: true;
     shardKey?: string;
 
     /**

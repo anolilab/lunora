@@ -455,6 +455,7 @@ async def flush_queue(client: LunoraClient, shard_key: Optional[str] = None) -> 
         queue = client.offline_queue
         current_identity = client._identity_fingerprint()
         current_token = client._auth_token
+        token_matches = client._token_matches_identity()
         pending = queue.items()
 
     # The consumer's predicate, evaluated with the lock RELEASED and over a
@@ -486,14 +487,15 @@ async def flush_queue(client: LunoraClient, shard_key: Optional[str] = None) -> 
     # token snapshotted beside it, never the one held when its request goes out,
     # or a token swapped mid-flush would carry the rest of the pass. A write
     # whose owner cannot be told (nobody signed in) is HELD: back on the queue,
-    # still persisted, unsettled — the reference's "unknown" verdict.
+    # still persisted, unsettled — the reference's "unknown" verdict. So is one
+    # whose identity is set but whose token is still the previous user's.
     sendable: list = []
     terminal: list = []
 
     for item in drained:
-        verdict = replay_identity_verdict(item.identity, current_identity, current_token)
+        verdict = replay_identity_verdict(item.identity, current_identity)
 
-        if verdict == "unknown":
+        if verdict == "unknown" or (verdict == "match" and not token_matches):
             continue
 
         if verdict == "mismatch":

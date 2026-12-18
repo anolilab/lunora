@@ -147,6 +147,10 @@ a write path, asks for the primary:
 const lock = await ctx.db.orgSettings.findFirst({ where: { orgId }, consistency: "primary" });
 ```
 
+The read is current when it runs, but it does not hold back a later commit. When
+a write on a shard depends on the answer, see
+[Fence a write against global state](/docs/concepts/occ#fence-a-write-against-global-state).
+
 `consistency: "primary"` is accepted by `findMany` and `findFirst` on any table.
 On a shard-local table it changes nothing, since that table is already
 authoritative. It applies to the top-level rows of a `.global()` read; a

@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
-import { nestFile, wireWorkerEntryReexport, WORKFLOWS_TARGET } from "../../../.vis/templates/_helpers/wire-worker-entry.js";
+import { nestFile, wireWorkerEntryReexport, WORKFLOWS_TARGET } from "../../../.vis/templates/_helpers/wire-worker-entry";
 
 let workdir: string;
 

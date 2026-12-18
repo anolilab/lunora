@@ -66,6 +66,7 @@ export type { SyncWatermark } from "./subscription";
 export type { SubscriptionCallback, SubscriptionError, SubscriptionErrorCallback, SubscriptionState } from "./subscription";
 export { SubscriptionRegistry } from "./subscription";
 export type {
+    AdminTokenIdentity,
     AdminTokenSummary,
     ArgsOf,
     AuthCapabilities,

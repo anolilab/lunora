@@ -129,66 +129,6 @@ const createServer = (): { fetch: typeof fetch; observed: string[] } => {
 };
 
 describe("offline queue ordering vs a live mutation", () => {
-    it("sends a live write behind an older write held for subject re-confirmation", async () => {
-        expect.hasAssertions();
-
-        const sockets: MockSocket[] = [];
-        const server = createServer();
-        const client = new LunoraClient({
-            fetch: server.fetch,
-            heartbeatIntervalMs: 0,
-            offlineQueue: { queueBeforeFirstConnect: true },
-            persistence: createInMemoryPersistence(),
-            url: "http://app.test",
-            WebSocket: createMockWebSocket(sockets),
-        });
-
-        client.setAuthToken("jwt-1", "user-1");
-        client.subscribe(fnRef("todos.list"), {}, () => {});
-
-        // A — written offline, queued under `user-1`.
-        const older = client.mutation(fnRef("todos.set"), { text: "OLDER" });
-        const olderOutcome = older.then(
-            () => "committed",
-            (error: unknown) => `rejected:${String((error as { code?: string }).code)}`,
-        );
-
-        await settle();
-
-        // The JWT is refreshed while offline. The subject is sticky, so the
-        // label still says `user-1` — but it has not been checked against the
-        // new credential, so every replay verdict is `"hold"`.
-        client.setAuthToken("jwt-2");
-
-        // Back online: the flush drains A, holds it, and re-queues it. No
-        // barrier is left behind in `offlineFlushes`.
-        sockets.at(-1)?.open();
-        await settle();
-
-        expect(server.observed).toStrictEqual([]);
-
-        // B — issued while the socket is open, but A is still held. It must go
-        // BEHIND A rather than out live; the cost of that choice is that B does
-        // not settle until the hold lifts, which is asserted here too.
-        const newer = client.mutation(fnRef("todos.set"), { text: "NEWER" });
-        const newerOutcome = newer.then(
-            () => "committed",
-            (error: unknown) => `rejected:${String((error as { code?: string }).code)}`,
-        );
-
-        await settle();
-
-        expect(server.observed).toStrictEqual([]);
-
-        // The session finally resolves; both writes replay, oldest first.
-        client.setAuthToken("jwt-2", "user-1");
-        await settle();
-
-        await expect(olderOutcome).resolves.toBe("committed");
-        await expect(newerOutcome).resolves.toBe("committed");
-        expect(server.observed).toStrictEqual(["OLDER", "NEWER"]);
-    });
-
     it("still sends a live write directly when nothing is queued for the shard", async () => {
         expect.hasAssertions();
 
@@ -235,7 +175,7 @@ describe("offline queue ordering vs a live mutation", () => {
         held.catch(() => undefined);
         await settle();
 
-        client.setAuthToken("jwt-2");
+        client.setAuthToken("jwt-2", "jwt-2");
         sockets.at(-1)?.open();
         await settle();
 
@@ -246,47 +186,5 @@ describe("offline queue ordering vs a live mutation", () => {
         await client.mutation(fnRef("todos.set"), { text: "REPLAYED" }, { mutationId: "outbox:1", replayBaseline: null });
 
         expect(server.observed).toStrictEqual(["REPLAYED"]);
-    });
-
-    it("sends an importRows chunk behind an older held write, despite its idempotency key", async () => {
-        expect.hasAssertions();
-
-        const sockets: MockSocket[] = [];
-        const server = createServer();
-        const client = new LunoraClient({
-            fetch: server.fetch,
-            heartbeatIntervalMs: 0,
-            offlineQueue: { queueBeforeFirstConnect: true },
-            persistence: createInMemoryPersistence(),
-            url: "http://app.test",
-            WebSocket: createMockWebSocket(sockets),
-        });
-
-        client.setAuthToken("jwt-1", "user-1");
-        client.subscribe(fnRef("todos.list"), {}, () => {});
-
-        const older = client.mutation(fnRef("todos.set"), { text: "OLDER" });
-
-        older.catch(() => undefined);
-        await settle();
-
-        client.setAuthToken("jwt-2");
-        sockets.at(-1)?.open();
-        await settle();
-
-        // `importRows` sends every chunk with a `mutationId` of its own. That is
-        // an idempotency key, not a durable replay, so it must not skip the gate.
-        const imported = client.importRows(fnRef("todos.import"), ["NEWER"], { importId: "import-1" });
-
-        imported.catch(() => undefined);
-        await settle();
-
-        expect(server.observed).toStrictEqual([]);
-
-        client.setAuthToken("jwt-2", "user-1");
-        await settle();
-
-        await expect(imported).resolves.toStrictEqual({ chunks: 1, imported: 1, queued: 0 });
-        expect(server.observed).toStrictEqual(["OLDER", "NEWER"]);
     });
 });

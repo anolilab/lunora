@@ -272,7 +272,7 @@ fun Client.flushOfflineQueue(shardKey: String? = null): FlushReport {
     val held = mutableListOf<QueuedMutation>()
 
     for (item in drained) {
-        when (replayIdentityVerdict(item.identity, current, token)) {
+        when (replayIdentityVerdict(item.identity, current)) {
             Verdict.MATCH -> stamped
             Verdict.UNKNOWN -> held
             Verdict.MISMATCH -> foreign

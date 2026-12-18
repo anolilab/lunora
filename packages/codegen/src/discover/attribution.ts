@@ -25,7 +25,7 @@ import { Node, SyntaxKind, ts, VariableDeclarationKind } from "ts-morph";
 
 import type { CallSiteScope, FunctionIR } from "../ir";
 import { isBindingName } from "../reserved-words";
-import { descendantsOfKind, isWriteTarget, unwrapExpression } from "./ast";
+import { descendantsOfKind, isWriteTarget, outermostValueWrapper, unwrapExpression } from "./ast";
 
 type TopLevelDeclaration = FunctionDeclaration | VariableDeclaration;
 
@@ -297,6 +297,9 @@ const isLibraryDeclarationFile = (sourceFile: SourceFile): boolean => {
     return sourceFile.isDeclarationFile() && (TYPESCRIPT_LIB_FILE.test(path) || path.includes("/@types/node/"));
 };
 
+/** A declaration that creates a named binding whose writes {@link isReassignedBinding} can look for. */
+type Binding = BindingElement | FunctionDeclaration | ParameterDeclaration | VariableDeclaration;
+
 /**
  * The `const` / `let` / `var` list `binding` belongs to through its own
  * destructuring pattern, or `undefined` for a parameter, a `catch` binding or a
@@ -304,7 +307,7 @@ const isLibraryDeclarationFile = (sourceFile: SourceFile): boolean => {
  * list is wrong for a parameter of a callback that a `const` initializer holds
  * (`const rows = q.filter(({ m }) => …)`).
  */
-const declarationListOf = (binding: BindingElement | FunctionDeclaration | ParameterDeclaration | VariableDeclaration): VariableDeclarationList | undefined => {
+const declarationListOf = (binding: Binding): VariableDeclarationList | undefined => {
     let declaration: TsNode = binding;
 
     while (Node.isBindingElement(declaration)) {
@@ -317,6 +320,12 @@ const declarationListOf = (binding: BindingElement | FunctionDeclaration | Param
     return Node.isVariableDeclarationList(list) ? list : undefined;
 };
 
+/** The function (or file) whose body can hold a write to `binding`: the whole of it, not only the part after the declaration. */
+const writeScopeOf = (binding: Binding): TsNode =>
+    Node.isFunctionDeclaration(binding)
+        ? binding.getSourceFile()
+        : (binding.getFirstAncestor((ancestor) => Node.isFunctionLikeDeclaration(ancestor) || Node.isArrowFunction(ancestor)) ?? binding.getSourceFile());
+
 /**
  * Whether the binding a declaration creates is assigned after it: a parameter,
  * a `let` / `var` (or an element of either) or a `function` declaration whose
@@ -328,7 +337,7 @@ const declarationListOf = (binding: BindingElement | FunctionDeclaration | Param
  * whole file, so scanning it walked every identifier of the ~40k-line
  * `lib.dom.d.ts` on each codegen run — ~1s per run, ~15s under v8 coverage.
  */
-const isReassignedBinding = (binding: BindingElement | FunctionDeclaration | ParameterDeclaration | VariableDeclaration): boolean => {
+const isReassignedBinding = (binding: Binding): boolean => {
     const nameNode = binding.getNameNode();
 
     if (
@@ -342,9 +351,7 @@ const isReassignedBinding = (binding: BindingElement | FunctionDeclaration | Par
     let reassigned = REASSIGNED_CACHE.get(binding.compilerNode);
 
     if (reassigned === undefined) {
-        const scope = Node.isFunctionDeclaration(binding)
-            ? binding.getSourceFile()
-            : (binding.getFirstAncestor((ancestor) => Node.isFunctionLikeDeclaration(ancestor) || Node.isArrowFunction(ancestor)) ?? binding.getSourceFile());
+        const scope = writeScopeOf(binding);
         const name = nameNode.getText();
 
         reassigned = scope
@@ -360,6 +367,136 @@ const isReassignedBinding = (binding: BindingElement | FunctionDeclaration | Par
     }
 
     return reassigned;
+};
+
+/** What {@link assignedValuesOf} found: the values written, and whether every write to the binding was understood. */
+interface AssignedValues {
+    /** `false` when a write was not modelled (a destructuring target, a `for…of` target), so `values` may be partial. */
+    complete: boolean;
+    /** What a write appends to the value the binding already held (`key + x`, `key += x`): the appended expression. */
+    extensions: ReadonlyArray<TsNode>;
+    values: ReadonlyArray<TsNode>;
+}
+
+/** Per-binding {@link assignedValuesOf} results, keyed on the compiler node so a re-parse recomputes. */
+const ASSIGNED_VALUES_CACHE = new WeakMap<ts.Node, AssignedValues>();
+
+/** The assignment operators whose right side becomes (or, for `||=` / `??=` / `&&=`, may become) the binding's value. */
+const VALUE_ASSIGNMENT_OPERATORS: ReadonlySet<SyntaxKind> = new Set([
+    SyntaxKind.AmpersandAmpersandEqualsToken,
+    SyntaxKind.BarBarEqualsToken,
+    SyntaxKind.EqualsToken,
+    SyntaxKind.QuestionQuestionEqualsToken,
+]);
+
+/**
+ * Whether `value` is the binding's own value with something appended (`key + x`, `` `${key}x` ``): it keeps whatever
+ * prefix the binding held, so it is no new source, like a `+=`.
+ */
+const extendsOwnValue = (value: TsNode, isBinding: (node: TsNode | undefined) => boolean): boolean => {
+    const unwrapped = unwrapExpression(value);
+
+    if (Node.isBinaryExpression(unwrapped)) {
+        return unwrapped.getOperatorToken().getKind() === SyntaxKind.PlusToken && isBinding(unwrapExpression(unwrapped.getLeft()));
+    }
+
+    if (Node.isTemplateExpression(unwrapped)) {
+        const [first] = unwrapped.getTemplateSpans();
+
+        return unwrapped.getHead().getLiteralText() === "" && first !== undefined && isBinding(unwrapExpression(first.getExpression()));
+    }
+
+    return false;
+};
+
+/** How one write to a binding counts: a value it takes, one derived from its old value, or one the scan does not model. */
+type WriteKind = { kind: "derived" } | { kind: "extension"; value: TsNode } | { kind: "unmodelled" } | { kind: "value"; value: TsNode };
+
+/** Classify the write `reference` (an identifier that is a write target) makes. */
+const classifyWrite = (reference: TsNode, isBinding: (node: TsNode | undefined) => boolean): WriteKind => {
+    const target = outermostValueWrapper(reference);
+    const parent = target.getParent();
+
+    if (Node.isBinaryExpression(parent) && parent.getLeft() === target) {
+        const right = parent.getRight();
+        const operator = parent.getOperatorToken().getKind();
+
+        if (operator === SyntaxKind.PlusEqualsToken || (VALUE_ASSIGNMENT_OPERATORS.has(operator) && extendsOwnValue(right, isBinding))) {
+            return { kind: "extension", value: right };
+        }
+
+        return VALUE_ASSIGNMENT_OPERATORS.has(operator) ? { kind: "value", value: right } : { kind: "derived" };
+    }
+
+    return Node.isPrefixUnaryExpression(parent) || Node.isPostfixUnaryExpression(parent) ? { kind: "derived" } : { kind: "unmodelled" };
+};
+
+/**
+ * The right-hand side of every plain assignment to the `let` / `var` `binding` creates, anywhere in its scope
+ * (`key = args.key`, `(key) = args.key`, `key ??= args.key`). The same symbol-resolved scan and target normalization
+ * as {@link isReassignedBinding}, so loops and closures are covered wherever the write sits.
+ *
+ * A write that appends to the old value (`+=`, an assignment that extends the binding's own value, see
+ * {@link extendsOwnValue}) is collected as an `extension` instead: it keeps the prefix the binding held, so it is only
+ * as scoped as that prefix. The other compound operators and `++` / `--` derive from the old value and are not
+ * collected. A write that is not modelled at all (destructuring assignment, a `for…of` / `for…in` target) makes the result `complete: false`, so
+ * a caller keeps the check it had before rather than treat `values` as everything the binding may hold.
+ */
+const assignedValuesOf = (binding: VariableDeclaration): AssignedValues => {
+    const nameNode = binding.getNameNode();
+
+    if (!Node.isIdentifier(nameNode) || isLibraryDeclarationFile(binding.getSourceFile())) {
+        return { complete: true, extensions: [], values: [] };
+    }
+
+    let found = ASSIGNED_VALUES_CACHE.get(binding.compilerNode);
+
+    if (found === undefined) {
+        const name = nameNode.getText();
+        const isBinding = (node: TsNode | undefined): boolean =>
+            Node.isIdentifier(node) && node.getText() === name && declarationOf(node)?.compilerNode === binding.compilerNode;
+        const extensions: TsNode[] = [];
+        const values: TsNode[] = [];
+        let complete = true;
+
+        for (const reference of writeScopeOf(binding).getDescendantsOfKind(SyntaxKind.Identifier)) {
+            if (reference === nameNode || !isBinding(reference) || !isWriteTarget(reference)) {
+                continue;
+            }
+
+            const write = classifyWrite(reference, isBinding);
+
+            switch (write.kind) {
+                case "extension": {
+                    extensions.push(write.value);
+
+                    break;
+                }
+
+                case "unmodelled": {
+                    complete = false;
+
+                    break;
+                }
+
+                case "value": {
+                    values.push(write.value);
+
+                    break;
+                }
+
+                default: {
+                    // "derived": a write from the old value, no new source.
+                    break;
+                }
+            }
+        }
+
+        found = { complete, extensions, values };
+        ASSIGNED_VALUES_CACHE.set(binding.compilerNode, found);
+    }
+
+    return found;
 };
 
 /** The symbols and spellings of the helpers' own names, for the one identifier pass. */
@@ -638,6 +775,7 @@ const byExportPreference = (left: string, right: string): number =>
 
 export {
     addressableExportNameOf,
+    assignedValuesOf,
     callSiteScopeOf,
     completeCallersOf,
     declarationOf,

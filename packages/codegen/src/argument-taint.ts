@@ -2611,6 +2611,9 @@ export const singleHopDeclaration = (node: TsNode): VariableDeclaration | undefi
 /** The initializer of {@link singleHopDeclaration}: for a destructured binding, the whole object it was taken from. */
 export const singleHopInitializer = (node: TsNode): TsNode | undefined => singleHopDeclaration(node)?.getInitializer();
 
+/** {@link trustedInitializerOf} for feeders outside this file: the initializer of a binding that cannot have been repointed. */
+export const unrepointedInitializerOf = trustedInitializerOf;
+
 /**
  * True when `expression` is derived from the handler's `args` — directly (`args.x`,
  * a template / `new URL(...)` / helper call embedding `args.*`), through one local

@@ -891,6 +891,7 @@ const buildDoTypeImports = (hasVectors: boolean, hasWorkflows: boolean, hasQueue
     "SubscriptionIdentity",
     "SystemReaderStorageLike",
     "TelemetrySink",
+    "TransactionCaller",
     ...(hasVectors ? ["VectorBackfillProgress"] : []),
     ...(hasWorkflows ? ["WorkflowsResult"] : []),
     ...(hasVectors ? ["WriteHook"] : []),

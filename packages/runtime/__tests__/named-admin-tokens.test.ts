@@ -1,8 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ADMIN_SIGNAL_HEADER, verifyAdminSignal } from "../../../shared/admin-token";
+import { ADMIN_SIGNAL_HEADER, mintAdminSignal, verifyAdminSignal, verifyAdminSignalGrant } from "../../../shared/admin-token";
+import { mintNamedWsAdminToken, NAMED_WS_ADMIN_SOCKET_WINDOW_MS, verifyNamedWsAdminToken, verifyWsAdminToken } from "../../../shared/ws-admin-token";
 import { createAuthAuditReader, createAuthAuditWriter } from "../../auth/src/audit";
 import type { SqlExecutor } from "../../auth/src/sql-store";
 import type { AdminTokenLookup } from "../src/admin-token-verifier";
@@ -18,10 +19,10 @@ const TOKENS = `${ORIGIN}/_lunora/admin/tokens`;
 const REGISTRY: FunctionRegistryLike = { "messages:list": { kind: "query" } };
 
 /**
- * The admin revocation Durable Object: serves the same two routes, answers only the root bearer,
+ * The admin revocation Durable Object: serves the same routes, answers only the root bearer,
  * and can be made to refuse writes. Shared by the worker wrapper below so a test can inspect it.
  */
-const revocationStore = { failReads: false, failWrites: false, revoked: new Map<string, number[]>() };
+const revocationStore = { expiries: new Map<string, number>(), failReads: false, failWrites: false, revoked: new Map<string, number[]>() };
 
 const fakeRevocations = (): ShardNamespaceLike => {
     const fetch = async (request: Request): Promise<Response> => {
@@ -43,6 +44,20 @@ const fakeRevocations = (): ShardNamespaceLike => {
             return Response.json({ revoked: true });
         }
 
+        if (url.pathname === "/expire") {
+            if (revocationStore.failWrites) {
+                return new Response("down", { status: 503 });
+            }
+
+            const { createdAt, expiresAt, name } = await request.json<{ createdAt: number; expiresAt: number; name: string }>();
+            const key = `${name}:${String(createdAt)}`;
+            const next = Math.min(expiresAt, revocationStore.expiries.get(key) ?? expiresAt);
+
+            revocationStore.expiries.set(key, next);
+
+            return Response.json({ expiresAt: next });
+        }
+
         if (revocationStore.failReads) {
             return new Response("down", { status: 503 });
         }
@@ -59,7 +74,12 @@ const fakeRevocations = (): ShardNamespaceLike => {
             return Response.json({ latest: highest ?? null });
         }
 
-        return Response.json({ revoked: revoked.includes(Number(url.searchParams.get("createdAt"))) });
+        const createdAt = Number(url.searchParams.get("createdAt"));
+
+        return Response.json({
+            expiresAt: revocationStore.expiries.get(`${url.searchParams.get("name") ?? ""}:${String(createdAt)}`),
+            revoked: revoked.includes(createdAt),
+        });
     };
 
     return {
@@ -125,6 +145,7 @@ const fakeShards = (
     revocationStore.failReads = false;
     revocationStore.failWrites = false;
     revocationStore.revoked.clear();
+    revocationStore.expiries.clear();
 
     const store = new Map<string, { createdAt: number; digest: string; expiresAt?: number; scopes?: string[] }>();
     const seen: SeenRequest[] = [];
@@ -167,6 +188,17 @@ const fakeShards = (
                 });
 
                 return reply(issued.answer);
+            }
+            case "__lunora_admin__:expireAdminToken": {
+                const held = store.get(String(args.name));
+
+                if (held === undefined || held.createdAt !== args.createdAt) {
+                    return reply({});
+                }
+
+                held.expiresAt = Math.min(Number(args.expiresAt), held.expiresAt ?? Number.POSITIVE_INFINITY);
+
+                return reply({ expiresAt: held.expiresAt });
             }
             case "__lunora_admin__:listAdminTokens": {
                 return reply({
@@ -594,7 +626,7 @@ describe("named admin tokens", () => {
         expect(seen).toHaveLength(before);
     });
 
-    it("keeps a named token out of token management and the WebSocket admin plane", async () => {
+    it("keeps a named token out of token management, and out of the live connection unless it holds `studio:live`", async () => {
         expect.assertions(4);
 
         const { token, worker } = await setup();
@@ -602,7 +634,7 @@ describe("named admin tokens", () => {
         await expect(errorCodeOf(call(worker, TOKENS, token))).resolves.toBe("ADMIN_ROOT_REQUIRED");
         await expect(errorCodeOf(call(worker, TOKENS, token, { body: JSON.stringify({ name: "ci2" }), method: "POST" }))).resolves.toBe("ADMIN_ROOT_REQUIRED");
         await expect(errorCodeOf(call(worker, `${TOKENS}?name=ci`, token, { method: "DELETE" }))).resolves.toBe("ADMIN_ROOT_REQUIRED");
-        await expect(errorCodeOf(call(worker, `${ORIGIN}/_lunora/admin/ws-token`, token, { method: "POST" }))).resolves.toBe("ADMIN_ROOT_REQUIRED");
+        await expect(errorCodeOf(call(worker, `${ORIGIN}/_lunora/admin/ws-token`, token, { method: "POST" }))).resolves.toBe("ADMIN_SCOPE_REQUIRED");
     });
 
     it("gives the migrations scope to the SQL route alone, and a scoped token still cannot manage tokens or open admin sockets", async () => {
@@ -631,7 +663,7 @@ describe("named admin tokens", () => {
         await expect(errorCodeOf(call(worker, sql, plainToken, { body: JSON.stringify({ files: [] }), method: "POST" }))).resolves.toBe("ADMIN_SCOPE_REQUIRED");
         await expect(errorCodeOf(call(worker, TOKENS, scopedToken))).resolves.toBe("ADMIN_ROOT_REQUIRED");
         await expect(errorCodeOf(call(worker, `${TOKENS}?name=migrate`, scopedToken, { method: "DELETE" }))).resolves.toBe("ADMIN_ROOT_REQUIRED");
-        await expect(errorCodeOf(call(worker, `${ORIGIN}/_lunora/admin/ws-token`, scopedToken, { method: "POST" }))).resolves.toBe("ADMIN_ROOT_REQUIRED");
+        await expect(errorCodeOf(call(worker, `${ORIGIN}/_lunora/admin/ws-token`, scopedToken, { method: "POST" }))).resolves.toBe("ADMIN_SCOPE_REQUIRED");
     });
 
     it("lets a named token list and revoke a user's API keys, the same as it revokes sessions", async () => {
@@ -976,6 +1008,30 @@ describe("named admin tokens", () => {
         expect(JSON.stringify(seen)).not.toContain(token.split(".")[2]);
     });
 
+    it("signs a token's scopes into the signal, so the shard enforces them itself", async () => {
+        expect.assertions(2);
+
+        const { namespace, seen } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        const created = await call(worker, TOKENS, ROOT, { body: JSON.stringify({ name: "dev-laptop", scopes: ["remote-dev:write"] }), method: "POST" });
+        const { token } = await created.json<{ token: string }>();
+
+        await call(worker, `${ORIGIN}/_lunora/rpc`, token, {
+            body: JSON.stringify({ args: {}, functionPath: "__lunora_admin__:commitRemoteWrites" }),
+            method: "POST",
+        });
+
+        const signal = seen.at(-1)?.headers[ADMIN_SIGNAL_HEADER] ?? "";
+
+        await expect(verifyAdminSignalGrant(ROOT, signal)).resolves.toStrictEqual({
+            expiresAtMs: expect.any(Number),
+            name: "dev-laptop",
+            scopes: ["remote-dev:write"],
+        });
+        // A scope cannot be added on the way: the signature covers it.
+        await expect(verifyAdminSignalGrant(ROOT, signal.replace("remote-dev:write", "migrations,remote-dev:write"))).resolves.toBeUndefined();
+    });
+
     it("forwards neither secret nor signal for an unverified named token", async () => {
         expect.assertions(2);
 
@@ -991,6 +1047,238 @@ describe("named admin tokens", () => {
 
         expect(forwarded.headers.authorization).toBeUndefined();
         expect(forwarded.headers[ADMIN_SIGNAL_HEADER]).toBeUndefined();
+    });
+});
+
+describe("ending a token for a rotation", () => {
+    const listTables = { body: JSON.stringify({ args: {}, functionPath: "__lunora_admin__:listTables" }), method: "POST" };
+
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(5000);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("keeps the token working through its grace period and refuses it after, even from a warm cache", async () => {
+        expect.assertions(4);
+
+        const { seen, token, worker } = await setup();
+        const signalled = async (): Promise<boolean> => {
+            seen.length = 0;
+            await call(worker, `${ORIGIN}/_lunora/rpc`, token, listTables);
+
+            return seen.some((request) => request.headers[ADMIN_SIGNAL_HEADER] !== undefined);
+        };
+
+        // Cached before the rotation, with no expiry.
+        await expect(signalled()).resolves.toBe(true);
+
+        const ended = await call(worker, `${TOKENS}?name=ci&createdAt=5000&graceMs=60000`, ROOT, { method: "DELETE" });
+
+        await expect(ended.json()).resolves.toStrictEqual({ expiresAt: 65_000, revoked: false });
+
+        vi.setSystemTime(64_999);
+
+        await expect(signalled()).resolves.toBe(true);
+
+        vi.setSystemTime(65_000);
+
+        await expect(signalled()).resolves.toBe(false);
+    });
+
+    it("ends the token on time after a restore brought its row back with no expiry", async () => {
+        expect.assertions(5);
+
+        const { namespace, seen, store } = fakeShards();
+        const options = { adminToken: ROOT, functions: REGISTRY, shardDO: namespace };
+        const worker = createWorker(options);
+        const created = await call(worker, TOKENS, ROOT, { body: JSON.stringify({ name: "ci" }), method: "POST" });
+        const { token } = await created.json<{ token: string }>();
+        const row = { ...(store.get("ci") as NonNullable<ReturnType<typeof store.get>>) };
+        // A fresh isolate each time, so only the stores decide.
+        const honoured = async (): Promise<boolean> => {
+            seen.length = 0;
+            await call(createWorker(options), `${ORIGIN}/_lunora/rpc`, token, listTables);
+
+            return seen.some((request) => request.headers[ADMIN_SIGNAL_HEADER] !== undefined);
+        };
+
+        await call(worker, `${TOKENS}?name=ci&createdAt=5000&graceMs=60000`, ROOT, { method: "DELETE" });
+        // A point-in-time restore of the default shard to before the rotation.
+        store.set("ci", row);
+
+        expect(row).not.toHaveProperty("expiresAt");
+
+        const listed = await call(worker, TOKENS, ROOT);
+
+        await expect(listed.json()).resolves.toStrictEqual({ tokens: [{ createdAt: 5000, expiresAt: 65_000, name: "ci", scopes: [] }] });
+
+        vi.setSystemTime(64_999);
+
+        await expect(honoured()).resolves.toBe(true);
+
+        vi.setSystemTime(65_000);
+
+        await expect(honoured()).resolves.toBe(false);
+
+        // A second rotation after the restore cannot give the token more time than the first left it.
+        const again = await call(worker, `${TOKENS}?name=ci&createdAt=5000&graceMs=60000`, ROOT, { method: "DELETE" });
+
+        await expect(again.json()).resolves.toStrictEqual({ expiresAt: 65_000, revoked: false });
+    });
+
+    it("fails the rotation, and leaves the token row alone, when the outside write fails", async () => {
+        expect.assertions(2);
+
+        const { namespace, store } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+
+        await call(worker, TOKENS, ROOT, { body: JSON.stringify({ name: "ci" }), method: "POST" });
+        revocationStore.failWrites = true;
+
+        await expect(status(call(worker, `${TOKENS}?name=ci&graceMs=60000`, ROOT, { method: "DELETE" }))).resolves.toBe(503);
+        expect(store.get("ci")).not.toHaveProperty("expiresAt");
+    });
+
+    it("gives a shorter grace period one cache lifetime, so no other isolate honours the token past the time it answers", async () => {
+        expect.assertions(3);
+
+        const { namespace, seen } = fakeShards();
+        const options = { adminToken: ROOT, functions: REGISTRY, shardDO: namespace };
+        const rotating = createWorker(options);
+        const other = createWorker(options);
+        const created = await call(rotating, TOKENS, ROOT, { body: JSON.stringify({ name: "ci" }), method: "POST" });
+        const { token } = await created.json<{ token: string }>();
+        const honoured = async (): Promise<boolean> => {
+            seen.length = 0;
+            await call(other, `${ORIGIN}/_lunora/rpc`, token, listTables);
+
+            return seen.some((request) => request.headers[ADMIN_SIGNAL_HEADER] !== undefined);
+        };
+
+        await expect(honoured()).resolves.toBe(true);
+
+        const ended = await call(rotating, `${TOKENS}?name=ci&createdAt=5000&graceMs=1000`, ROOT, { method: "DELETE" });
+        const { expiresAt } = await ended.json<{ expiresAt: number }>();
+
+        expect(expiresAt).toBe(35_000);
+
+        vi.setSystemTime(expiresAt);
+
+        await expect(honoured()).resolves.toBe(false);
+    });
+
+    it.each(["", "&graceMs=10000"])("answers 409 and changes nothing when the name belongs to another token (%j)", async (grace) => {
+        expect.assertions(3);
+
+        const { namespace, store } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+
+        await call(worker, TOKENS, ROOT, { body: JSON.stringify({ name: "ci" }), method: "POST" });
+
+        await expect(status(call(worker, `${TOKENS}?name=ci&createdAt=4999${grace}`, ROOT, { method: "DELETE" }))).resolves.toBe(409);
+        expect(store.get("ci")).not.toHaveProperty("expiresAt");
+        expect(revocationStore.revoked.has("ci")).toBe(false);
+    });
+
+    it.each(["graceMs=", "graceMs=-1", "graceMs=1e3", "createdAt=x"])("refuses %s instead of revoking at once", async (query) => {
+        expect.assertions(2);
+
+        const { seen, worker } = await setup();
+
+        seen.length = 0;
+
+        await expect(status(call(worker, `${TOKENS}?name=ci&${query}`, ROOT, { method: "DELETE" }))).resolves.toBe(400);
+        expect(seen).toHaveLength(0);
+    });
+});
+
+describe("which credential a caller holds", () => {
+    const SELF = `${TOKENS}/self`;
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("tells a named token its own name, scopes and expiry, and never its secret", async () => {
+        expect.assertions(4);
+
+        const { namespace } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        const expiresAt = Date.now() + 3_600_000;
+        const created = await call(worker, TOKENS, ROOT, { body: JSON.stringify({ expiresAt, name: "ci", scopes: ["migrations"] }), method: "POST" });
+        const { token } = await created.json<{ token: string }>();
+
+        const response = await call(worker, SELF, token);
+        const text = await response.text();
+
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(JSON.parse(text)).toStrictEqual({ expiresAt, kind: "named", name: "ci", scopes: ["migrations"] });
+        expect(text).not.toContain(token.split(".")[2]);
+
+        const forever = await setup();
+        const answer = await call(forever.worker, SELF, forever.token);
+
+        // No expiry is an absent field, not a null or a date in the past.
+        await expect(answer.json()).resolves.toStrictEqual({ kind: "named", name: "ci", scopes: [] });
+    });
+
+    it("tells the root token and an admin gate grant apart", async () => {
+        expect.assertions(3);
+
+        const { namespace } = fakeShards();
+        const worker = createWorker({
+            adminGate: (request) => request.headers.get("x-access") === "ok",
+            adminToken: ROOT,
+            functions: REGISTRY,
+            shardDO: namespace,
+        });
+
+        const root = await call(worker, SELF, ROOT);
+
+        await expect(root.json()).resolves.toStrictEqual({ kind: "root" });
+
+        const gate = await worker.fetch(new Request(SELF, { headers: { "x-access": "ok" } }), {}, fakeContext);
+
+        await expect(gate.json()).resolves.toStrictEqual({ kind: "gate" });
+        await expect(status(call(worker, SELF, undefined))).resolves.toBe(403);
+    });
+
+    it("refuses a revoked token, a forged one, and any method but GET", async () => {
+        expect.assertions(4);
+
+        const { token, worker } = await setup();
+
+        await expect(status(call(worker, SELF, token, { method: "DELETE" }))).resolves.toBe(405);
+        await expect(status(call(worker, SELF, `lnat.ci.${"z".repeat(43)}`))).resolves.toBe(403);
+
+        await call(worker, `${TOKENS}?name=ci`, ROOT, { method: "DELETE" });
+
+        const refused = await call(worker, SELF, token);
+
+        expect(refused.status).toBe(403);
+        await expect(refused.json()).resolves.toMatchObject({ error: { code: "ADMIN_FORBIDDEN" } });
+    });
+
+    it("refuses a token past its expiry, even one it has just described", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(5000);
+
+        const { namespace } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        const created = await call(worker, TOKENS, ROOT, { body: JSON.stringify({ expiresAt: 6000, name: "ci" }), method: "POST" });
+        const { token } = await created.json<{ token: string }>();
+
+        await expect(status(call(worker, SELF, token))).resolves.toBe(200);
+
+        vi.setSystemTime(6000);
+
+        await expect(status(call(worker, SELF, token))).resolves.toBe(403);
     });
 });
 
@@ -1950,5 +2238,297 @@ describe(createAdminTokenVerifier, () => {
             await expect(verifier.verify(withName("ci"))).resolves.toBeUndefined();
             expect(lookup).not.toHaveBeenCalled();
         });
+    });
+});
+
+describe("the live connection of a named token", () => {
+    const MINT = `${ORIGIN}/_lunora/admin/ws-token`;
+    const WS = `${ORIGIN}/_lunora/ws`;
+
+    interface Minted {
+        expiresAtMs: number;
+        token: string;
+    }
+
+    const createToken = async (
+        worker: ReturnType<typeof createWorker>,
+        body: { expiresAt?: number; name: string; scopes?: string[] },
+    ): Promise<{ createdAt: number; token: string }> => {
+        const created = await call(worker, TOKENS, ROOT, { body: JSON.stringify(body), method: "POST" });
+
+        return created.json<{ createdAt: number; token: string }>();
+    };
+
+    const mintTicket = async (worker: ReturnType<typeof createWorker>, bearer: string): Promise<Minted> => {
+        const response = await call(worker, MINT, bearer, { method: "POST" });
+
+        return response.json<Minted>();
+    };
+
+    const upgrade = async (worker: ReturnType<typeof createWorker>, ticket: string, headers: Record<string, string> = {}): Promise<Response> =>
+        worker.fetch(new Request(`${WS}?token=${encodeURIComponent(ticket)}`, { headers: { ...headers, Upgrade: "websocket" } }), {}, fakeContext);
+
+    const liveSetup = async (
+        body: { expiresAt?: number; scopes?: string[] } = {},
+    ): Promise<{ seen: SeenRequest[]; ticket: Minted; token: string; worker: ReturnType<typeof createWorker> }> => {
+        const { namespace, seen } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        const { token } = await createToken(worker, { name: "console", scopes: ["studio:live"], ...body });
+        const minted = await call(worker, MINT, token, { method: "POST" });
+
+        return { seen, ticket: await minted.json<Minted>(), token, worker };
+    };
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("mints a ticket for a named token with `studio:live`, signed for that token and no one else's", async () => {
+        expect.assertions(6);
+
+        const { ticket, worker } = await liveSetup();
+        const verified = await verifyNamedWsAdminToken(ROOT, ticket.token);
+
+        expect(verified).toMatchObject({ name: "console", scopes: ["studio:live"] });
+        expect(ticket.expiresAtMs).toBeGreaterThan(Date.now());
+        expect(ticket.expiresAtMs).toBeLessThanOrEqual(Date.now() + 60_000);
+        // A root ticket's verifier, which is what every root-only socket gate runs, never takes it for one.
+        await expect(verifyWsAdminToken(ROOT, ticket.token)).resolves.toBe(false);
+        await expect(verifyNamedWsAdminToken("another-root", ticket.token)).resolves.toBeUndefined();
+        await expect(status(upgrade(worker, ticket.token))).resolves.toBe(200);
+    });
+
+    it("caps the ticket at the token's own expiry", async () => {
+        expect.assertions(2);
+
+        const expiresAt = Date.now() + 20_000;
+        const { ticket } = await liveSetup({ expiresAt });
+
+        expect(ticket.expiresAtMs).toBeLessThanOrEqual(expiresAt);
+        await expect(verifyNamedWsAdminToken(ROOT, ticket.token)).resolves.toMatchObject({ tokenExpiresAt: expiresAt });
+    });
+
+    it("mints a verifiable ticket for a token whose expiry is fractional", async () => {
+        expect.assertions(1);
+
+        const minted = await mintNamedWsAdminToken(ROOT, { createdAt: 5, expiresAt: Date.now() + 120_000.5, name: "console", scopes: ["studio:live"] });
+
+        await expect(verifyNamedWsAdminToken(ROOT, minted.token)).resolves.toMatchObject({ createdAt: 5, name: "console" });
+    });
+
+    it("admits the upgrade, handing the shard a signal for the token and withholding its secret and its ticket's authority", async () => {
+        expect.assertions(6);
+
+        const { seen, ticket, token, worker } = await liveSetup({ scopes: ["studio:live", "migrations"] });
+
+        seen.length = 0;
+
+        const response = await upgrade(worker, ticket.token);
+
+        expect(response.status).toBe(200);
+
+        const forwarded = seen.find((request) => request.body === "");
+        const signal = forwarded?.headers[ADMIN_SIGNAL_HEADER];
+        const grant = signal === undefined ? undefined : await verifyAdminSignalGrant(ROOT, signal);
+
+        expect(grant).toMatchObject({ name: "console", scopes: ["migrations", "studio:live"] });
+        // The socket's authority ends within the window, and never after the ticket's token does.
+        expect(grant?.expiresAtMs).toBeLessThanOrEqual(Date.now() + NAMED_WS_ADMIN_SOCKET_WINDOW_MS);
+        expect(grant?.expiresAtMs).toBeGreaterThan(Date.now());
+        expect(forwarded?.headers["authorization"]).toBeUndefined();
+        expect(JSON.stringify(forwarded?.headers)).not.toContain(token.split(".")[2] as string);
+    });
+
+    it("ends the socket's authority at the token's expiry when that comes before the window", async () => {
+        expect.assertions(1);
+
+        const { seen, ticket, worker } = await liveSetup({ expiresAt: Date.now() + 30_000 });
+
+        seen.length = 0;
+        await upgrade(worker, ticket.token);
+
+        const signal = seen.find((request) => request.body === "")?.headers[ADMIN_SIGNAL_HEADER] as string;
+        const grant = await verifyAdminSignalGrant(ROOT, signal);
+
+        expect(grant?.expiresAtMs).toBeLessThanOrEqual(Date.now() + 30_000);
+    });
+
+    it("refuses the upgrade of a revoked token's ticket, forwarding nothing", async () => {
+        expect.assertions(4);
+
+        const { seen, ticket, worker } = await liveSetup();
+
+        seen.length = 0;
+
+        await expect(status(upgrade(worker, ticket.token))).resolves.toBe(200);
+
+        const revoked = await call(worker, `${TOKENS}?name=console`, ROOT, { method: "DELETE" });
+
+        expect(revoked.status).toBe(200);
+
+        seen.length = 0;
+
+        // The ticket is still signed and unexpired; it is the revocation store that refuses it.
+        const refused = await upgrade(worker, ticket.token);
+
+        expect(refused.status).toBe(403);
+        expect(seen).toHaveLength(0);
+    });
+
+    it("refuses an old ticket once the name is issued again", async () => {
+        expect.assertions(2);
+
+        const { ticket, worker } = await liveSetup();
+
+        await call(worker, `${TOKENS}?name=console`, ROOT, { method: "DELETE" });
+        await createToken(worker, { name: "console", scopes: ["studio:live"] });
+
+        await expect(status(upgrade(worker, ticket.token))).resolves.toBe(403);
+
+        // A token issued under another name mints its own.
+        const other = await createToken(worker, { name: "console2", scopes: ["studio:live"] });
+        const next = await mintTicket(worker, other.token);
+
+        await expect(status(upgrade(worker, next.token))).resolves.toBe(200);
+    });
+
+    it("refuses a ticket after its token expires", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(1_000_000);
+
+        const { ticket, worker } = await liveSetup({ expiresAt: 1_000_000 + 30_000 });
+
+        await expect(status(upgrade(worker, ticket.token))).resolves.toBe(200);
+
+        vi.setSystemTime(1_000_000 + 31_000);
+
+        await expect(status(upgrade(worker, ticket.token))).resolves.toBe(403);
+    });
+
+    it("refuses a ticket whose token has too little life left to carry the upgrade", async () => {
+        expect.assertions(1);
+
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(1_000_000);
+
+        const { ticket, worker } = await liveSetup({ expiresAt: 1_000_000 + 30_000 });
+
+        vi.setSystemTime(1_000_000 + 27_000);
+
+        await expect(status(upgrade(worker, ticket.token))).resolves.toBe(403);
+    });
+
+    it("fails closed when the revocation store cannot answer", async () => {
+        expect.assertions(1);
+
+        const { ticket, worker } = await liveSetup();
+
+        revocationStore.failReads = true;
+
+        await expect(status(upgrade(worker, ticket.token))).resolves.toBe(403);
+    });
+
+    it("treats a string that is not a ticket this worker signed as an ordinary socket, which the shard never reads as admin", async () => {
+        expect.assertions(4);
+
+        const { seen, ticket, worker } = await liveSetup();
+        const forged = ticket.token.replace(".console.", ".other.");
+
+        seen.length = 0;
+
+        await expect(status(upgrade(worker, forged))).resolves.toBe(200);
+        await expect(status(upgrade(worker, `${ticket.token}x`))).resolves.toBe(200);
+        expect(seen.filter((request) => request.body === "")).toHaveLength(2);
+        expect(seen.some((request) => request.headers[ADMIN_SIGNAL_HEADER] !== undefined)).toBe(false);
+    });
+
+    it("refuses a named ticket on an app WebSocket route, which would otherwise take it for a session credential", async () => {
+        expect.assertions(2);
+
+        const { namespace } = fakeShards();
+        const worker = createWorker({
+            adminToken: ROOT,
+            functions: { ...REGISTRY, "rooms:chat": { kind: "mutation", lifecycle: "socket", socketPath: "/_lunora/ws/chat" } },
+            shardDO: namespace,
+        });
+        const { token } = await createToken(worker, { name: "console", scopes: ["studio:live"] });
+        const minted = await mintTicket(worker, token);
+
+        await expect(status(upgrade(worker, minted.token))).resolves.toBe(200);
+        await expect(
+            status(
+                worker.fetch(
+                    new Request(`${ORIGIN}/_lunora/ws/chat?token=${encodeURIComponent(minted.token)}`, { headers: { Upgrade: "websocket" } }),
+                    {},
+                    fakeContext,
+                ),
+            ),
+        ).resolves.toBe(403);
+    });
+
+    it("lets a named token's request header nothing: a forged signal on the upgrade is stripped", async () => {
+        expect.assertions(1);
+
+        const { namespace, seen } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        const forged = await mintAdminSignal("some-other-root", "console");
+
+        seen.length = 0;
+        await worker.fetch(new Request(WS, { headers: { [ADMIN_SIGNAL_HEADER]: forged, Upgrade: "websocket" } }), {}, fakeContext);
+
+        expect(seen.find((request) => request.body === "")?.headers[ADMIN_SIGNAL_HEADER]).toBeUndefined();
+    });
+
+    it("lifts a deployment pause for a named ticket's Studio socket and for no other upgrade", async () => {
+        expect.assertions(3);
+
+        const { namespace } = fakeShards();
+        const scheduler: ShardNamespaceLike = {
+            get: () => {
+                return { fetch: async () => Response.json({ paused: true }) };
+            },
+            idFromName: (name) => {
+                return { __name: name };
+            },
+        };
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, schedulerDO: scheduler, shardDO: namespace });
+        const { token } = await createToken(worker, { name: "console", scopes: ["studio:live"] });
+        const minted = await mintTicket(worker, token);
+        const upgradeAt = async (path: string): Promise<number> => {
+            const response = await worker.fetch(
+                new Request(`${ORIGIN}${path}?token=${encodeURIComponent(minted.token)}`, { headers: { Upgrade: "websocket" } }),
+                {},
+                fakeContext,
+            );
+
+            return response.status;
+        };
+
+        await expect(upgradeAt("/_lunora/ws")).resolves.toBe(200);
+        // Another upgrade path stays paused: the ticket was minted for the console.
+        await expect(upgradeAt("/_lunora/rpc")).resolves.toBe(503);
+        await expect(
+            worker.fetch(new Request(`${ORIGIN}/_lunora/ws`, { headers: { Upgrade: "websocket" } }), {}, fakeContext).then((r) => r.status),
+        ).resolves.toBe(503);
+    });
+
+    it("leaves the root token's live connection as it was", async () => {
+        expect.assertions(5);
+
+        const { namespace, seen } = fakeShards();
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, shardDO: namespace });
+        const minted = await mintTicket(worker, ROOT);
+
+        await expect(verifyWsAdminToken(ROOT, minted.token)).resolves.toBe(true);
+        await expect(verifyNamedWsAdminToken(ROOT, minted.token)).resolves.toBeUndefined();
+
+        seen.length = 0;
+
+        await expect(status(upgrade(worker, minted.token))).resolves.toBe(200);
+        // A root socket carries no named token's signal: the shard reads it as root authority.
+        expect(seen.find((request) => request.body === "")?.headers[ADMIN_SIGNAL_HEADER]).toBeUndefined();
+        await expect(status(call(worker, MINT, undefined, { method: "POST" }))).resolves.toBe(403);
     });
 });

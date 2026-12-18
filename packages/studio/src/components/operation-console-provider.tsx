@@ -47,7 +47,7 @@ const OperationConsoleContext = createContext<OperationConsoleValue | undefined>
 /**
  * Holds the operation console's open/focus state for the whole Studio shell.
  *
- * Separate from the tape itself (`lib/operation-log.ts`, a module singleton
+ * Separate from the tape itself (`lib/operation-log.ts`, kept per client
  * because the recording choke point is not a component): recording is always on
  * and independent of whether anything is rendered, while *showing* the drawer is
  * ordinary UI state. Lifting it here is what lets `ErrorAlert` — rendered deep

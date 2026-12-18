@@ -1902,6 +1902,7 @@ public final class ConformanceTest {
         String token = "lunora-secret-7f3a9c"; // secret-scanner:allow -- test fixture
         Client client = new Client("https://app.example", null);
 
+        client.identity("user-1");
         client.authToken(token);
 
         for (String printed : List.of(client.toString(), String.valueOf(client))) {

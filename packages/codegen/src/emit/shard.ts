@@ -27,7 +27,7 @@ import { isShardByTable, plainQueues } from "../ir";
 import renderJsonData from "../json-data";
 import renderLazyJsonData from "../lazy-json-data";
 import splitAdvisoryRules from "./advisory-rules";
-import ADMIN_WRITE_METHODS from "./shard-admin";
+import adminWriteMethods from "./shard-admin";
 import {
     emitCapabilityShardWiring,
     emitEnvFragments,
@@ -69,6 +69,12 @@ interface EmitShardOptions {
 
     /** The single `defineEnv(...)` contract declared in `lunora/env.ts` — applies the accessor to the worker `env` to populate `ctx.env`. */
     env?: EnvIR;
+
+    /**
+     * Event name → listener function paths, when the project declares `lunora/events.ts`
+     * and the target supports events — wires `ctx.events` onto mutation and action ctx.
+     */
+    eventListeners?: Readonly<Record<string, ReadonlyArray<string>>>;
     /** Statically-discovered `ctx.flags.<type>("key")` reads — the studio Flags page + reactive evaluation iterate these. */
     flagKeys?: ReadonlyArray<{ key: string; type: "boolean" | "number" | "object" | "string" }>;
     /** The project declares `lunora/flags.ts` — wires `ctx.flags` (OpenFeature) onto every ctx. */
@@ -150,6 +156,15 @@ interface EmitShardOptions {
     workflows?: ReadonlyArray<WorkflowIR>;
 }
 
+/**
+ * The event → listener paths map as an object literal. A `"__proto__"` key is written computed:
+ * as a plain literal key it would set the object's prototype and drop the event's listeners.
+ */
+const renderEventListeners = (eventListeners: Readonly<Record<string, ReadonlyArray<string>>>): string =>
+    `{${Object.entries(eventListeners)
+        .map(([event, paths]) => `${event === "__proto__" ? `[${JSON.stringify(event)}]` : JSON.stringify(event)}:${JSON.stringify(paths)}`)
+        .join(",")}}`;
+
 const emitShard = ({
     advisories = [],
     agents = [],
@@ -157,6 +172,7 @@ const emitShard = ({
     containers = [],
     env,
     flagKeys = [],
+    eventListeners,
     hasFlags = false,
     hasNotify = false,
     hasRooms = false,
@@ -208,6 +224,13 @@ const emitShard = ({
 const LUNORA_SCHEMA_SNAPSHOT: { hash: string; json: string } = { hash: ${JSON.stringify(hashSchemaSnapshot(schemaSnapshot))}, json: ${JSON.stringify(schemaSnapshotJson)} };
 `;
     const snapshotArgument = schemaSnapshot === undefined ? "" : ", schemaSnapshot: LUNORA_SCHEMA_SNAPSHOT";
+    const eventListenersConst =
+        eventListeners === undefined
+            ? ""
+            : `
+/** Each declared event's \`defineListener\` function paths — what \`ctx.events.emit\` schedules, one job per listener. */
+const LUNORA_EVENT_LISTENERS: Readonly<Record<string, readonly string[]>> = ${renderEventListeners(eventListeners)};
+`;
     // The package-backed `ctx.*` helpers, wired off the CAPABILITIES table in
     // table order. Each row's `tier` places it: `"every"` (e.g. `kv`, `analytics`,
     // `access`) on every ctx, `"action"` (e.g. `ai`, `images`, `sql`, `browser`)
@@ -460,13 +483,14 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
     if (hasVectorIndexes) {
         importLines.push(
             `import type { SchemaLike as VectorSchemaLike, VectorBackfillSync, VectorizeIndexLike, VectorSearchLike } from "@lunora/bindings/vectors";`,
-            `import { createContextVectors, createVectorBackfillSync, createVectors, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors";`,
+            `import { createContextVectors, createRowVectors, createVectorBackfillSync, createVectors, createVectorSyncHook, vectorBackfillTargets } from "@lunora/bindings/vectors";`,
         );
     }
 
     importLines.push(
         ...capabilityWiring.importLines,
         ...flagsFragments.importLines,
+        ...(eventListeners === undefined ? [] : [`import { createEvents } from "${base.server}";`, `import eventCatalog from "../events.js";`]),
         ...notifyFragments.importLines,
         ...envFragments.importLines,
         ...containerImportLines,
@@ -584,9 +608,13 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
                         this.recordChangedTable(delta.table, delta.indexKeys);
                     }`
         : "                    this.recordChangedTable(delta.table, delta.indexKeys);";
+    // `recordRemoteWriteDelta` sees each insert and update before its `after` triggers run, a trigger's own included:
+    // a `--allow-remote-writes` capture ships the image a handler call stored, and refuses a by-id write to a row a
+    // trigger inserted and a `.memory()` write a trigger or cascade made.
     const databaseOptions = `{
                 ...this.ctxDbTuning(),${authField}
-                broadcast: (delta) => {
+                broadcast: (delta, write) => {
+                    this.recordRemoteWriteDelta(delta, write);
 ${broadcastBody}
                 },
                 // Read at call time, not captured: the baseline belongs to the
@@ -704,7 +732,7 @@ ${broadcastBody}
                 get userId(): string | undefined {
                     return readUserId();
                 },
-            };\n            const globalDb: DatabaseWriterLike = ${globalDatabaseThunk}?.(env, globalRequest) ?? globalDbStub;\n`
+            };\n            const globalDb: DatabaseWriterLike = this.handlerGlobalDb(${globalDatabaseThunk}?.(env, globalRequest) ?? globalDbStub);\n`
         : "";
 
     const globalShapeReaderOverride =
@@ -761,7 +789,18 @@ ${broadcastBody}
     // So the clear still runs, the hooks are deferred, and the `ensureShardInit` override
     // (awaited at every runtime entry point, like the base) runs them once the migration
     // finds nothing blocked, before that entry's own dispatch proceeds.
-    const shardInitOverride = `
+    // A remote write (`lunora dev --allow-remote-writes`) refuses a memory table: its writes skip the changelog, so a
+    // deployed commit of one would never reach the local mirror.
+    const memoryTablesOverride = hasMemoryTables
+        ? `
+        private readonly memoryTableSet: ReadonlySet<string> = new Set<string>(${JSON.stringify(schema.tables.filter((table) => table.memory === true).map((table) => table.name))});
+
+        protected override memoryTables(): ReadonlySet<string> {
+            return this.memoryTableSet;
+        }
+`
+        : "";
+    const shardInitOverride = `${memoryTablesOverride}
         private shardInitDeferred = false;
         private deferredShardInit?: Promise<void>;
 
@@ -1081,7 +1120,7 @@ const LUNORA_STUDIO_FEATURES = ${renderLazyJsonData(studioFeaturesData, "StudioF
 
 /** How long a shard with a UNIQUE index blocked by duplicate rows serves the cached diagnostic before re-attempting the build. */
 const BLOCKED_MIGRATION_RETRY_MS = 5000;
-${tableFacadesConst}${schemaSnapshotConst}${shardRegistryFragments.constant}${flagsOverrides.constant}${workflowsMetadataConst}${workflowEventsConst}${queuesMetadataConst}${containerSpecs}${workflowSpecs}${queueSpecs}${topicSpecs}${servicesFragments.specs}${agentSpecs}
+${tableFacadesConst}${eventListenersConst}${schemaSnapshotConst}${shardRegistryFragments.constant}${flagsOverrides.constant}${workflowsMetadataConst}${workflowEventsConst}${queuesMetadataConst}${containerSpecs}${workflowSpecs}${queueSpecs}${topicSpecs}${servicesFragments.specs}${agentSpecs}
 export interface ShardDOConfig {
     /** Opt into change-data-capture: records a post-image to \`__cdc_log\` on every write (backs streaming export + replay-PITR). */
     cdc?: boolean;
@@ -1222,7 +1261,7 @@ ${flagsOverrides.evaluateOverride}${flagsOverrides.subscriptionOverride}${workfl
             return LUNORA_ADVISORIES();
         }
 
-${ADMIN_WRITE_METHODS}
+${adminWriteMethods(hasVectorIndexes)}
 
         /**
          * Migrate the base schema. A UNIQUE index that existing duplicate rows block
@@ -1284,7 +1323,7 @@ ${
 `
         : ""
 }${vectorSyncMethod}
-${renderBuildContext({ hasSensitiveArgs: sensitiveArgs, lazyFunctions, actionOnlyFields, agentsBuild, agentsContextField, agentsSchedulerSource, containersBuild, containersContextField, databaseOptions, everyContextBuild, everyContextField, facadeBlock, globalDatabaseLine, notifyBuild, ormContextField, paymentsBuild, paymentsContextField, queuesBuild, queuesContextField, topicsBuild, topicsContextField, vectorsBuild, vectorsContextField, workflowsBuild, workflowsContextField, actionOnlyBuild })}
+${renderBuildContext({ hasEvents: eventListeners !== undefined, hasSensitiveArgs: sensitiveArgs, lazyFunctions, actionOnlyFields, agentsBuild, agentsContextField, agentsSchedulerSource, containersBuild, containersContextField, databaseOptions, everyContextBuild, everyContextField, facadeBlock, globalDatabaseLine, notifyBuild, ormContextField, paymentsBuild, paymentsContextField, queuesBuild, queuesContextField, topicsBuild, topicsContextField, vectorsBuild, vectorsContextField, workflowsBuild, workflowsContextField, actionOnlyBuild })}
     };
 `;
 };

@@ -1,6 +1,7 @@
 import { runCodegen } from "@lunora/codegen";
 import type { ClaimDevServerStateResult, ContainerLogStreamHandle, DiscoveryCache } from "@lunora/config";
 import {
+    activeWranglerEnvironment,
     AGENT_RULES_HINT,
     checkDevEnv,
     claimAgentRulesHint,
@@ -8,6 +9,7 @@ import {
     clearDevServerState,
     createDiscoveryCache,
     describeDevEnvCheck,
+    describeRemoteDataSession,
     detectAgentRules,
     detectAiAgent,
     DEV_BINDINGS_FILE,
@@ -25,6 +27,7 @@ import {
     inferLunoraBindings,
     isInteractive,
     isRecordedProcessCurrent,
+    promptText,
     readDevServerState,
     readProjectRemotePreference,
     releaseBindingScan,
@@ -47,23 +50,72 @@ import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
 import { resolveDevTargetOrError, servesDevInProcess } from "../../util/deploy-target-resolve";
 import type { ReadinessProbe } from "../../util/dev-probe";
+import effectiveEnvironment from "../../util/effective-environment";
 import { EXIT_CODE } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
 import { forceJsonLogging } from "../../util/logger";
+import { describePulledSnapshots, readPulledSnapshots } from "../../util/pulled-snapshot";
 import type { StudioServerHandle } from "../../util/studio-server";
 import { startStudioServer } from "../../util/studio-server";
 import { createTuiConfirm } from "../../util/tui-prompts";
 import markWorkerReadyWhenServing from "../../util/worker-ready";
 import { answerExistingServer, readLiveReportingExited } from "./existing-server";
+import { recordSessionExternalSql } from "./external-sql";
 import type { DevOptions } from "./index";
 import { codegenRequested, detectDevFlavor, printCloudflareCliConfigWarning, runLifecycleSubcommand, serverReplacesRecord, startBackground } from "./lifecycle";
 import { startNodeDevWorker } from "./node-dev-server";
 import { resolveTargetFlavor, startCelldWorker } from "./own-dev-server";
-import { buildDevPlan } from "./plan";
+import { buildDevPlan, remoteDataRefusal } from "./plan";
+import { confirmRemoteWrites } from "./remote-data";
 import type { Teardown } from "./supervise";
-import { defaultWorkerSpawner, startContainerLogStreaming, superviseWorkers, teardown, waitForInterrupt } from "./supervise";
+import { defaultWorkerSpawner, SIGINT_GRACE_MS, startContainerLogStreaming, superviseWorkers, teardown, waitForInterrupt } from "./supervise";
 import { normalizeAllowMail, printPublicWarning, startTunnelForPlan } from "./tunnel";
 import type { DevCommandOptions, DevCommandPlan, DevTunnelRequest, NodeDevWorker, WorkerProcess, WorkerSpawner } from "./types";
+
+/** The banner row saying the local data is a copy of a deployed environment, when `lunora pull` recorded one. */
+const warnPulledSnapshots = (logger: Logger, cwd: string): void => {
+    const pulled = readPulledSnapshots(cwd);
+
+    if (pulled.length > 0) {
+        logger.warn(`  ➜  Data:       ${describePulledSnapshots(pulled)}`);
+    }
+};
+
+/** The banner rows naming the bindings that reach deployed resources, and the remote-only ones a logged-out session left out. */
+const printRemoteRows = (logger: Logger, plan: DevCommandPlan): void => {
+    if (plan.remote.enabled) {
+        if (plan.remote.bindings.length > 0) {
+            logger.info(`  ➜  Remote:     ${plan.remote.bindings.join(", ")} → deployed worker`);
+            logger.warn(
+                plan.remoteData === undefined
+                    ? "  ➜  Writes to those bindings change deployed data; Durable Object shards stay local (`lunora pull` copies them)"
+                    : "  ➜  Writes to those bindings change deployed data: an action that writes one directly is not refused",
+            );
+        } else if (plan.remote.reason !== undefined) {
+            // No reason means the session still runs with a temp config (only
+            // a remote-only binding was withheld), so "running fully local" would be wrong.
+            logger.warn(`  ➜  Remote:     requested but inactive (${plan.remote.reason}) — running fully local`);
+        }
+    }
+
+    for (const binding of plan.remote.withheld) {
+        logger.warn(`  ➜  ${describeWithheld(binding)}`);
+    }
+};
+
+/**
+ * The wrangler flavor prints these rows in its banner once the worker is up; the Vite flavors print no banner of ours.
+ * The framework-worker sidecar's bindings are this process's to name: the framework dev server does not run that worker.
+ */
+const warnWithoutBanner = (plan: DevCommandPlan, logger: Logger, cwd: string): void => {
+    if (plan.flavor === "framework-worker") {
+        printRemoteRows(logger, plan);
+    }
+
+    if (plan.flavor !== "wrangler") {
+        warnPulledSnapshots(logger, cwd);
+    }
+};
 
 /** Print the Convex-style startup banner once the studio + worker URLs are known. */
 const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUrl: string | undefined, manifestPath: string | undefined): void => {
@@ -99,19 +151,13 @@ const printBanner = (logger: Logger, plan: DevCommandPlan, cwd: string, studioUr
         logger.info(`  ➜  Supervisor: ${manifestPath} (needs) · ${DEV_STATE_FILE} (status)`);
     }
 
-    if (plan.remote.enabled) {
-        if (plan.remote.bindings.length > 0) {
-            logger.info(`  ➜  Remote:     ${plan.remote.bindings.join(", ")} → deployed worker`);
-        } else if (plan.remote.reason !== undefined) {
-            // No reason means the session still runs with a temp config (only
-            // a remote-only binding was withheld), so "running fully local" would be wrong.
-            logger.warn(`  ➜  Remote:     requested but inactive (${plan.remote.reason}) — running fully local`);
-        }
+    if (plan.remoteData !== undefined) {
+        logger.warn(`  ➜  Data:       ${describeRemoteDataSession(plan.remoteData)}`);
     }
 
-    for (const binding of plan.remote.withheld) {
-        logger.warn(`  ➜  ${describeWithheld(binding)}`);
-    }
+    printRemoteRows(logger, plan);
+
+    warnPulledSnapshots(logger, cwd);
 
     logger.info("");
 };
@@ -356,6 +402,10 @@ const answerLostClaim = async (claim: ClaimDevServerStateResult, logger: Logger,
     return undefined;
 };
 
+/** The environment the dev worker runs as. Wrangler also reads its name from `.env`; Lunora's own dev servers do not. */
+const devEnvironment = (cwd: string, target: string): string | undefined =>
+    target === "cloudflare" ? effectiveEnvironment(undefined, cwd) : activeWranglerEnvironment();
+
 /**
  * Write the binding manifest describing what this Worker needs and where it
  * serves.
@@ -443,6 +493,9 @@ const startStudioBestEffort = async (
             apiSpec: options.apiSpec,
             lazyFunctions: resolveLazyFunctions(options.lazyFunctions),
             cwd,
+            // The worker reads the dev-vars file of the environment it runs, which is not the shell's under
+            // `--remote-data <env>`, so the token Studio embeds must come from the same file.
+            environment: plan.remote.environment,
             logger: {
                 error: (message) => {
                     logger.error(message);
@@ -452,6 +505,7 @@ const startStudioBestEffort = async (
                 },
             },
             port: plan.studioPort,
+            ...(plan.remoteData === undefined ? {} : { remoteData: { environment: plan.remoteData.environment, writable: plan.remoteData.writable } }),
             workerOrigin: plan.workerOrigin,
         });
     } catch (error: unknown) {
@@ -504,6 +558,10 @@ const ensureSidecarGenerated = (plan: DevCommandPlan, options: DevCommandOptions
         logger.warn(`codegen (pre-sidecar) failed: ${error instanceof Error ? error.message : String(error)} — the framework dev server will retry`);
     }
 };
+
+/** Whether this process provisions the bindings before planning: no Vite plugin does it first for what it plans. */
+const provisionsBeforePlanning = (flavor: DevCommandPlan["flavor"], options: DevCommandOptions): boolean =>
+    flavor === "wrangler" || (flavor === "framework-worker" && options.remoteData !== undefined);
 
 /** The startup line: Vite owns everything on its flavor; otherwise it names the worker's dev server (the child's tag). */
 const startBanner = (plan: DevCommandPlan): string =>
@@ -675,6 +733,62 @@ const startEmbeddedHyperdrive = async (options: DevCommandOptions, cwd: string, 
     return hyperdrive;
 };
 
+/** How long a `--remote-data` session waits for `@lunora/vite` to confirm it wired the worker: a cold Vite config load. */
+const REMOTE_DATA_ACK_DEADLINE_MS = 60_000;
+
+/**
+ * Whether the dev server confirmed it runs the shard worker on the session's vars and mirror, where it is the one
+ * that wires them. A project can depend on `@lunora/vite` without its `vite.config` calling `lunora()`, and its worker
+ * would then serve local rows while the session names a deployed environment.
+ */
+const remoteDataWired = async (plan: DevCommandPlan, worker: WorkerProcess, logger: Logger): Promise<boolean> => {
+    if (plan.awaitRemoteDataAck === undefined || plan.remoteData === undefined) {
+        return true;
+    }
+
+    // A dev server that exits first is the supervisor's to report, under its own exit code.
+    const wired = await Promise.race([plan.awaitRemoteDataAck(REMOTE_DATA_ACK_DEADLINE_MS), worker.exited.then(() => true)]);
+
+    if (!wired) {
+        const { environment } = plan.remoteData;
+
+        logger.error(
+            `--remote-data ${environment}: the dev server did not confirm within ${String(REMOTE_DATA_ACK_DEADLINE_MS / 1000)}s that its worker follows ${environment}, ` +
+                "so it was stopped rather than serve local rows under that name. Check that vite.config registers `lunora()` from @lunora/vite.",
+        );
+    }
+
+    return wired;
+};
+
+/** Run {@link superviseWorkers} while {@link remoteDataWired} waits; a worker on local rows is stopped and fails the run. */
+const superviseWiredWorkers = async (plan: DevCommandPlan, worker: WorkerProcess, sidecar: WorkerProcess | undefined, logger: Logger): Promise<number> => {
+    // Supervised from the spawn, not from the confirmation: its signal handlers are what stop the children on a SIGTERM
+    // during the wait, and let the caller's teardown close the session; without them Node exits on the signal.
+    const supervised = superviseWorkers(worker, sidecar, logger);
+
+    if (await remoteDataWired(plan, worker, logger)) {
+        return supervised;
+    }
+
+    worker.kill("SIGTERM");
+    sidecar?.kill("SIGTERM");
+
+    // The supervisor escalates only after a SIGINT, so a child that ignores this SIGTERM would hold the await forever.
+    const escalation = setTimeout(() => {
+        worker.kill("SIGKILL");
+        sidecar?.kill("SIGKILL");
+    }, SIGINT_GRACE_MS);
+
+    try {
+        await supervised;
+    } finally {
+        clearTimeout(escalation);
+    }
+
+    return EXIT_CODE.FAILURE;
+};
+
 /**
  * Start codegen watch + the studio server, spawn `wrangler dev`, print the
  * banner, and resolve when the worker exits or the user interrupts — tearing
@@ -735,9 +849,13 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
     // binding this call had just written. Same ordering the Vite plugin's remote
     // path had to adopt.
     //
+    // The framework-worker sidecar under `--remote-data` runs a copy of `wrangler.dev.jsonc` taken while planning,
+    // before the framework's own `@lunora/vite` provisions the services it declares: provisioned only there, a
+    // service added since the last start would reach the file but not the copy the sidecar runs.
+    //
     // Loaded here rather than at the top of the file: the deploy handler's graph is about as large as
     // the rest of `lunora dev`'s, and `dev status|stop|logs` never reach this line.
-    if (flavor === "wrangler") {
+    if (provisionsBeforePlanning(flavor, planOptions)) {
         const { provisionBindings } = await import("../deploy/handler");
 
         await provisionBindings(cwd, logger, undefined, target, undefined, discoveryCache);
@@ -801,6 +919,8 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
 
         logger.info(startBanner(plan));
 
+        warnWithoutBanner(plan, logger, cwd);
+
         // Before anything is spawned — see the helper.
         printCloudflareCliConfigWarning(logger, cwd);
 
@@ -810,7 +930,7 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
 
         // The manifest's list of secrets is one more scan, and one made after the release below would keep its parse in this process
         // beside the watcher's. The manifest itself is written later, since the watcher's first pass is what finishes the config it describes.
-        const secrets = await resolveManifestSecrets(cwd);
+        const secrets = await resolveManifestSecrets(cwd, { environment: devEnvironment(cwd, target), target });
 
         // Binding inference is done for this session (provisioning and the scaffold above), and its parse is gigabytes on a
         // large backend: kept, it shares this process with the watcher's codegen program and the two exceed the default heap.
@@ -911,6 +1031,10 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
 
         ensureSidecarGenerated(plan, options, cwd, logger, target);
 
+        // Just before the spawn: after the embedded Hyperdrive start, which sets the connection strings this reads, and
+        // after the startup `postcodegen` hook, which can rewrite the wrangler config the worker then loads.
+        handles.stopExternalSqlWatch = recordSessionExternalSql(plan, options, cwd, target, logger);
+
         const spawn = options.startWorker ?? defaultWorkerSpawner;
         const worker = await startPlannedWorker(plan, options, spawn, cwd, logger, { codegen: handles.codegen, reload: nodeReload });
 
@@ -935,7 +1059,7 @@ const runDevCommand = async (options: DevCommandOptions): Promise<{ code: number
 
         printAgentRulesHint(logger, cwd);
 
-        const code = await superviseWorkers(worker, sidecar, logger);
+        const code = await superviseWiredWorkers(plan, worker, sidecar, logger);
 
         return { code, plan };
     } finally {
@@ -983,9 +1107,27 @@ const negatableDevFlags = (options: Pick<DevOptions, "codegen" | "studio" | "wor
  * without `--tunnel` there is nothing for it to protect, and an entry that is
  * not an email address (or `*@domain`) protects nothing either.
  */
-const devFlagConflict = (options: Pick<DevOptions, "allowMail" | "local" | "remote" | "tunnel">): string | undefined => {
+const devFlagConflict = (
+    options: Partial<Pick<DevOptions, "allowRemoteWrites" | "yes">> & Pick<DevOptions, "allowMail" | "local" | "remote" | "tunnel"> & { remoteData?: string },
+): string | undefined => {
     if (options.local === true && options.remote === true) {
         return "`--local` and `--remote` are mutually exclusive — pass at most one.";
+    }
+
+    if (options.remoteData !== undefined && options.local === true) {
+        return "`--local` and `--remote-data` are mutually exclusive — `--remote-data` reads the deployed environment.";
+    }
+
+    if (options.remoteData === "") {
+        return "`--remote-data` names the deployed environment to read, e.g. `--remote-data staging`.";
+    }
+
+    if (options.allowRemoteWrites === true && options.remoteData === undefined) {
+        return "`--allow-remote-writes` lets a `--remote-data` session write the environment it reads — add `--remote-data <env>`.";
+    }
+
+    if (options.yes === true && options.allowRemoteWrites !== true) {
+        return "`--yes` confirms `--allow-remote-writes`, and nothing else in `lunora dev` asks.";
     }
 
     const { entries, invalid } = normalizeAllowMail(options.allowMail);
@@ -1004,6 +1146,45 @@ const devFlagConflict = (options: Pick<DevOptions, "allowMail" | "local" | "remo
 /** The `--tunnel` request, built once from the parsed flags; `undefined` without `--tunnel`. */
 const tunnelRequest = (options: Pick<DevOptions, "allowMail" | "tunnel">): DevTunnelRequest | undefined =>
     options.tunnel === true ? { allowMail: normalizeAllowMail(options.allowMail).entries } : undefined;
+
+/**
+ * Why `--remote-data` cannot run in this session, or `undefined`. Checked before the background branch, so a
+ * refused start fails in this terminal rather than in a detached daemon's log.
+ */
+const remoteDataUsageError = (cwd: string, options: DevOptions): string | undefined =>
+    options.remoteData === undefined
+        ? undefined
+        : remoteDataRefusal(
+              { target: options.target, tunnel: tunnelRequest(options), worker: options.worker === false ? false : undefined },
+              detectDevFlavor(cwd),
+              cwd,
+          );
+
+/**
+ * Why `--allow-remote-writes` was not confirmed, or `undefined` once it was (or was not asked for). Asked before the
+ * background branch: a daemon has no terminal, so it gets the answer as --yes.
+ */
+const remoteWritesRefusal = async (options: DevOptions, logger: Logger): Promise<string | undefined> =>
+    options.allowRemoteWrites === true && options.remoteData !== undefined
+        ? await confirmRemoteWrites({
+              environment: options.remoteData,
+              interactive: isInteractive(),
+              logger,
+              prompt: async (message) => await promptText(message),
+              yes: options.yes === true,
+          })
+        : undefined;
+
+/** `--remote-data` implies remote bindings: shard rows from the deployed shard beside local D1 rows would mix two worlds. */
+const resolveDevRemote = (cwd: string, options: DevOptions): boolean => {
+    if (options.remoteData !== undefined) {
+        return true;
+    }
+
+    return options.local === true
+        ? false
+        : resolveRemoteEnabled({ configPreference: readProjectRemotePreference(cwd), envValue: process.env["LUNORA_REMOTE"], flag: options.remote });
+};
 
 /**
  * Answer a foreground start that finds another live dev server, before `runDevCommand`'s binding scan
@@ -1083,7 +1264,7 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
     // `resolveRemoteEnabled` in @lunora/config.
     // `--local` is the opposite request, so the two flags together are a usage
     // error; on its own it beats a remote default from the env or the config.
-    const usageError = devFlagConflict(options);
+    const usageError = devFlagConflict(options) ?? remoteDataUsageError(cwd, options) ?? (await remoteWritesRefusal(options, logger));
 
     if (usageError !== undefined) {
         logger.error(`dev: ${usageError}`);
@@ -1092,15 +1273,7 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
     }
 
     const tunnel = tunnelRequest(options);
-
-    const remote =
-        options.local === true
-            ? false
-            : resolveRemoteEnabled({
-                  configPreference: readProjectRemotePreference(cwd),
-                  envValue: process.env["LUNORA_REMOTE"],
-                  flag: options.remote,
-              });
+    const remote = resolveDevRemote(cwd, options);
 
     if (!isDaemon && (options.background === true || agent !== undefined)) {
         // A live record is answered, not overwritten: exit 0 when its server answers, 8 otherwise.
@@ -1135,8 +1308,10 @@ const execute: CommandHandler<DevOptions> = defineHandler<DevOptions>(async ({ a
             logger,
             port: options.port,
             remote,
-            // Only a default: an explicit `--remote` is the flag's own request.
-            remoteFromDefault: remote && options.remote !== true ? true : undefined,
+            remoteData: options.remoteData,
+            remoteDataWrites: options.allowRemoteWrites === true ? true : undefined,
+            // Only a default: an explicit `--remote` (or `--remote-data`) is the flag's own request.
+            remoteFromDefault: remote && options.remote !== true && options.remoteData === undefined ? true : undefined,
             target: options.target,
             tunnel,
             workerPort: options.workerPort,

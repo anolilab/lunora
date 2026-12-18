@@ -14,7 +14,7 @@ import type { MetricsSnapshot, ShardMetrics } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { CLOUDFLARE_DURABLE_OBJECTS_URL } from "../../lib/cf-links";
 import { adminRef, callOptions, errorMessage, fireAndForget } from "../../lib/internal";
-import { loadRecentShards, recordShard } from "../../lib/shard-history";
+import { loadRecentShards, recordShard, useShardScope } from "../../lib/shard-history";
 import { InstrumentsTable } from "./instruments-table";
 import type { ShardMetricsResult } from "./metrics-aggregate";
 import { aggregateMetrics, computeLatencyPercentiles, enrichQueryStats, shardsToAggregate } from "./metrics-aggregate";
@@ -60,6 +60,8 @@ const resolveTab = (hasQueryStats: boolean, activeTab: MetricsTab): MetricsTab =
  * old shard's series for a frame.
  */
 const useShardMetrics = (queryShardKey: string): AdminQueryResult<ShardMetrics> & { history: ReadonlyArray<number> } => {
+    const shardScope = useShardScope();
+
     // One-shot read + always-on live subscription for the committed shard. Each
     // server push folds in like a refresh; `liveError` holds a rejection message
     // (e.g. missing admin token) so the panel can say why it stopped updating. The
@@ -76,9 +78,9 @@ const useShardMetrics = (queryShardKey: string): AdminQueryResult<ShardMetrics> 
 
     useEffect(() => {
         if (data !== undefined) {
-            recordShard(queryShardKey);
+            recordShard(shardScope, queryShardKey);
         }
-    }, [data, queryShardKey]);
+    }, [data, queryShardKey, shardScope]);
 
     useEffect(() => {
         if (data === undefined) {
@@ -123,6 +125,7 @@ const useShardAggregate = (
     shardResults: ShardMetricsResult[] | null;
 } => {
     const client = useStudioClient();
+    const shardScope = useShardScope();
 
     // Avoid setState after unmount from the manual all-shards aggregate.
     const mountedRef = useRef(true);
@@ -147,7 +150,7 @@ const useShardAggregate = (
         setAggregating(true);
 
         const startedFor = shardKey;
-        const shards = shardsToAggregate(startedFor, loadRecentShards());
+        const shards = shardsToAggregate(startedFor, loadRecentShards(shardScope));
 
         // react-doctor-disable-next-line react-hooks-js/todo -- React Compiler cannot lower `try` without `catch`; the `finally` must still clear the busy flag on the throw path, and adding a catch just to satisfy the compiler would swallow the error
         try {

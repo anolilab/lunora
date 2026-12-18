@@ -1,5 +1,12 @@
 /** The options `lunora dev` takes and the plan it builds — shared by the planner, the supervisor and the package API. */
-import type { ensureDevVariables, ensureDevVarsExample, fillDevSecrets, startCelldDevSession, writeCelldDevProjection } from "@lunora/config";
+import type {
+    ensureDevVariables,
+    ensureDevVarsExample,
+    fillDevSecrets,
+    RemoteDataSessionFacts,
+    startCelldDevSession,
+    writeCelldDevProjection,
+} from "@lunora/config";
 import type { materializeDevWranglerConfig, materializeServiceDevConfigs, RemotePlan, startLocalHyperdrive } from "@lunora/config/cloudflare";
 
 import type { ApiSpec } from "../../util/api-spec";
@@ -9,6 +16,7 @@ import type { Logger } from "../../util/logger";
 import type { SpawnDescriptor, Spawner } from "../../util/spawn";
 import type { startStudioServer } from "../../util/studio-server";
 import type { DevFlavor } from "./lifecycle";
+import type { RemoteDataSession, startRemoteDataSession } from "./remote-data";
 
 /** A running worker child the orchestrator controls: send signals, await its exit. */
 interface WorkerProcess {
@@ -161,6 +169,16 @@ interface DevCommandOptions {
     probeReady?: ReadinessProbe;
     /** Proxy D1/KV/R2 bindings to the deployed worker during dev (`LUNORA_REMOTE=1` / `--remote`); DO shards stay local. */
     remote?: boolean;
+
+    /**
+     * `--remote-data <env>`: shard reads come live, read-only, from that deployed environment (plan 798). Implies
+     * `remote`.
+     */
+    remoteData?: string;
+    /** The running `--remote-data` proxy the planner wires into the worker; set by `buildDevPlan`, not by a caller. */
+    remoteDataSession?: RemoteDataSession;
+    /** `--allow-remote-writes`, already confirmed: the `--remote-data` proxy forwards mutations' write sets. */
+    remoteDataWrites?: boolean;
     /** `remote` came from LUNORA_REMOTE or the project's `lunora.config` default rather than an explicit `--remote`. */
     remoteFromDefault?: boolean;
     /** Starts the celld dev session for the celld target; injected in tests. */
@@ -171,6 +189,8 @@ interface DevCommandOptions {
     startHyperdrive?: typeof startLocalHyperdrive;
     /** Starts the Node host for the node target; injected in tests. */
     startNodeWorker?: (inputs: NodeDevWorkerInputs) => Promise<NodeDevWorker>;
+    /** Injection seam for tests — defaults to the real `--remote-data` proxy. */
+    startRemoteData?: typeof startRemoteDataSession;
     /** Injection seam for tests — defaults to the real studio server. */
     startStudio?: typeof startStudioServer;
     /** Injection seam for tests — defaults to spawning a real `wrangler dev`. */
@@ -202,6 +222,12 @@ interface DevCommandOptions {
 }
 
 interface DevCommandPlan {
+    /**
+     * Set under `--remote-data` where the spawned dev server wires the shard worker (the vite flavor): resolves `true`
+     * once `@lunora/vite` confirms the session's vars and mirror reached the worker, `false` when `deadlineMs` passes.
+     */
+    awaitRemoteDataAck?: (deadlineMs: number) => Promise<boolean>;
+
     /**
      * `true` when the worker is a celld dev session (a target running its own
      * dev server) rather than {@link DevCommandPlan.wrangler}'s process: services
@@ -238,6 +264,8 @@ interface DevCommandPlan {
 
     /** The remote-binding decision: which D1/KV/R2 bindings hit the deployed worker. */
     remote: RemotePlan;
+    /** Set under `--remote-data`: the deployed environment shard reads come from, for the banner and the studio. */
+    remoteData?: Pick<RemoteDataSessionFacts, "environment" | "origin" | "writable">;
     runsCodegenWatch: boolean;
 
     /**

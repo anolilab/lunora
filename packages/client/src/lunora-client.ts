@@ -8,6 +8,7 @@ import { PAGE_DELTA_CAPABILITY } from "../../../shared/page-result";
 import { REFRESH_BATCH_CAPABILITY } from "../../../shared/refresh-batch";
 import { onSessionChanged, sessionSourceDeclared } from "../../../shared/session-change";
 import { CLAIMS_FINGERPRINT_PATH, IDENTITY_CHANGED_CLOSE_REASON, IDENTITY_STALE_CLOSE_CODE, SOCKET_REAUTH_PATH } from "../../../shared/socket-reauth";
+import { randomId } from "../../../shared/uuid";
 import { encodeBearerProtocol, LUNORA_WS_PROTOCOL } from "../../../shared/ws-bearer-protocol";
 import type { AdminHost } from "./admin/host";
 import { decodeRecordArgs } from "./admin/scheduler";
@@ -88,6 +89,7 @@ import {
 import { abortReason, raceAbort, withinRpcDeadline } from "./rpc-deadline";
 import type { PokeBuffer, ShapeCallback, ShapeSubscriptionState } from "./shape-state";
 import { commitPokeSlice, emitShapeRows, failUndecodableShapes, PokeAssembler } from "./shape-state";
+import { isOrdered, ShardOrderStreams } from "./shard-order-streams";
 import createSnapshotPrecondition from "./snapshot-precondition";
 import { registerSnapshotSource, snapshotSourceOf } from "./snapshot-precondition-source";
 import type { StreamHandle, StreamIterable } from "./stream";
@@ -727,6 +729,32 @@ const slotRefusal = (error: Extract<BatchSlot, { ok: false }>["error"]): NonNull
  * Reconnect, offline queueing, and optimistic updates are all handled here;
  * see the package README for the wire protocol.
  */
+
+/**
+ * `setAuthToken`'s subject rule, checked for a caller the types do not hold to it: the subject is a user id, `null` when signed
+ * out, and a token always names its user. A token without one is refused, since an unnamed refresh would start a new ordering
+ * counter that the shard cannot match.
+ */
+const refuseUnnamedToken = (token: unknown, subject: unknown): void => {
+    if (typeof subject !== "string" && subject !== undefined && subject !== null) {
+        throw new TypeError("LunoraClient: setAuthToken needs the subject, the user id, or null when signed out");
+    }
+
+    if (subject === undefined) {
+        throw new TypeError("LunoraClient: setAuthToken needs the subject, the user id, or null when signed out");
+    }
+
+    if (token !== null && subject === null) {
+        throw new TypeError("LunoraClient: a token needs its subject, the user id it belongs to; pass null as the token when signed out");
+    }
+};
+
+/** The longest delay `setTimeout` holds: a larger one overflows and fires at once, so such an option is read as off. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+/** Whether the tab is hidden. `false` where there is no page (SSR, workers, React Native). */
+const isPageHidden = (): boolean => (globalThis as { document?: { visibilityState?: string } }).document?.visibilityState === "hidden";
+
 class LunoraClient {
     /** Hard cap on concurrently-buffered pokes — a backstop that reclaims buffers abandoned by a mid-poke disconnect (no `pokeEnd`). Far above any real concurrent-in-flight count. */
     private static readonly MAX_POKE_BUFFERS = 256;
@@ -851,11 +879,27 @@ class LunoraClient {
 
     /**
      * The server's own name for the default shard (`defaultShardKey`), learned
-     * from the first response to a call that named no shard. `undefined` until
+     * from the first response that carries it. `undefined` until
      * then, which is why `cursorKeyFor` falls back to a placeholder entry that
      * `learnDefaultShardKey` folds in once the name arrives.
      */
     private defaultShardKey: string | undefined;
+
+    /**
+     * The shard the last call that named none reached, once an app was seen to send such calls somewhere other than the
+     * default, as one that gives each user a shard does. Undefined while they reach the default. It holds for the session
+     * (`epoch`) that saw it: another user's calls may go elsewhere. `varies` says this session saw more than one.
+     */
+    private rerouted: { epoch: number; shard: string; varies: boolean } | undefined;
+
+    /** Direct mutations sent without a shard name that have not answered yet; a probe waits for them. */
+    private readonly omittedSends = new Set<Promise<unknown>>();
+
+    /** The probe that asks for the default's name, while it is out, and the shard it was sent to. */
+    private defaultShardProbe: { shard: string } | undefined;
+
+    /** Direct mutations held behind the probe, resumed in the order they were issued once it answers. */
+    private readonly heldBehindProbe: { resume: () => Promise<void>; shard: string | undefined }[] = [];
 
     /**
      * `true` when the constructor's hydration microtask has finished loading the
@@ -901,8 +945,29 @@ class LunoraClient {
     /** Orders offline-queued writes by when they were issued; see {@link QueuedMutation.issueSeq}. */
     private mutationIssueCounter = 0;
 
+    /**
+     * This client's direct mutations to each shard and client id, by position in
+     * that shard's stream, and the positions it has not heard back on. The server
+     * holds a mutation until every earlier position has settled; see `ClientOrder`
+     * in `@lunora/do`. The positions still in flight are kept under the identity
+     * they were issued under.
+     */
+    private readonly shardOrder = new ShardOrderStreams();
+
     /** Bumped each time an identity's optimistic layers are dropped, so a mutation can tell its user was signed out mid-update. */
     private identityRetirements = 0;
+
+    /**
+     * Counts the identity changes that retire `retirePreviousIdentity` handles, including a first sign-in on an anonymous
+     * session, which leaves `identityRetirements` where it was. A held write issued before a change is refused, not sent.
+     */
+    private orderEpoch = 0;
+
+    /**
+     * Names this client instance's ordering streams. A reload is a new instance and gets a new one, so its counter from 1
+     * is not held behind the position the last instance left on the shard's stream.
+     */
+    private readonly orderIncarnation = randomId();
 
     private readonly persistence: PersistenceAdapter | undefined;
 
@@ -911,6 +976,15 @@ class LunoraClient {
 
     /** Removes the page-hide flush listeners on close (see `installPageHideFlush`). */
     private releasePageHideFlush: (() => void) | undefined;
+
+    /** Armed while the tab is hidden; fires `parkHiddenSockets`. See `releaseHiddenAfterMs`. */
+    private hiddenReleaseTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /** Removes the visibility listener on close (see `installHiddenRelease`). */
+    private releaseHiddenListener: (() => void) | undefined;
+
+    /** `releaseHiddenAfterMs`: how long a tab stays hidden before its sockets are released; `undefined` = never. */
+    private readonly releaseHiddenAfterMs: number | undefined;
 
     /** Releases the multi-tab outbox-leader Web Lock on close (see `hydrateAsOutboxLeader`). */
     private outboxLeaderRelease: (() => void) | undefined;
@@ -1024,7 +1098,6 @@ class LunoraClient {
     private authToken: string | null = null;
 
     /** Hash of the current bearer, keyed on the token so a new token misses once. `setAuthToken` drops it on every change, so a replaced or signed-out bearer is not retained. */
-    private tokenFingerprint: { hash: string; token: string } | undefined;
 
     /**
      * Optional STABLE identity subject (a user id), the basis of the offline-queue
@@ -1035,19 +1108,8 @@ class LunoraClient {
      */
     private authSubject: string | null | undefined = undefined;
 
-    /**
-     * The bearer token `authSubject` was last asserted against. A subject
-     * is a claim about WHO a specific credential belongs to; once the token
-     * rotates, the sticky label is carried forward on the assumption it is the
-     * same user — but nothing has confirmed that yet, and the alternative (an
-     * account switch) would replay one user's queued writes as another. While
-     * this is out of step with `authToken` the identity counts as unconfirmed
-     * and every replay verdict is `"unknown"` (hold), until the next session
-     * resolve re-asserts the subject. Only used when a subject is established;
-     * a token-hash identity is self-confirming.
-     */
-    // eslint-disable-next-line unicorn/no-null -- mirrors `authToken`'s "no credential" sentinel
-    private subjectToken: string | null = null;
+    /** The subject the caller named with the current bearer; `undefined` when the install named none. */
+    private bearerSubject: string | undefined = undefined;
 
     /**
      * How many `getCurrentUser()` round trips are in flight.
@@ -1409,6 +1471,10 @@ class LunoraClient {
         };
         this.pollingFallbackIntervalMs = options.pollingFallback?.intervalMs ?? DEFAULT_POLLING_FALLBACK_INTERVAL_MS;
         this.authTokenOnUpgrade = options.authTokenOnUpgrade ?? false;
+        this.releaseHiddenAfterMs =
+            options.releaseHiddenAfterMs !== undefined && options.releaseHiddenAfterMs > 0 && options.releaseHiddenAfterMs <= MAX_TIMER_DELAY_MS
+                ? options.releaseHiddenAfterMs
+                : undefined;
         this.pollingFallbackAfterFailedAttempts = options.pollingFallback?.afterFailedAttempts ?? DEFAULT_POLLING_FALLBACK_AFTER_FAILED_ATTEMPTS;
         this.defaultConnectionContext = options.connectionContext;
         // Auto-probe durable stores: an omitted option defaults to IndexedDB when
@@ -1473,6 +1539,7 @@ class LunoraClient {
         }
 
         this.installPageHideFlush();
+        this.installHiddenRelease();
 
         if (this.queryCache) {
             // Load the durable read cache into `hydratedQueryCache` so the first
@@ -1533,25 +1600,16 @@ class LunoraClient {
      * {@link onAuthTokenChange} listeners so React hooks like `useAuth` stay in
      * sync across all mounted instances.
      *
-     * Pass a STABLE `subject` (the user id) to key the offline-queue identity on
-     * it instead of the token bytes, so a token *refresh* (same user, new JWT)
-     * doesn't read as an identity change and discard queued writes. The subject is
-     * **sticky**: a later call that omits it (or passes `undefined`) keeps the
-     * established subject — so `setAuthToken(refreshedToken)` after a prior
-     * `setAuthToken(token, user.id)` retains the identity. Clearing the token
-     * clears it too — a credential-less subject would let the NEXT sign-in
-     * inherit the previous user's identity (and their queue and read cache).
-     * Establishing the subject on an UNCHANGED token (e.g. the user id resolves a
-     * tick after the token was set — see {@link getCurrentUser}, which does this
-     * for every adapter) re-stamps any in-flight queued writes rather than
-     * dropping them: same credential, just a more stable label. A real user
-     * switch still drops the previous user's writes.
+     * Every token comes with its subject, the user id it belongs to, and `null` as
+     * the token when signed out (the subject is then `null` too). The subject keys
+     * the ordering and offline-queue identity, so a token *refresh* for the same
+     * user keeps queued writes and their positions, and a switch to another user
+     * drops the previous user's. A token without a subject is refused: an unnamed
+     * refresh would otherwise start a new ordering counter that the shard cannot
+     * match.
      *
-     * A sticky subject carried across a token change is not re-confirmed until
-     * the next session resolve says which user the NEW credential belongs to.
-     * Queued writes are HELD (never sent, never dropped) for that window — see
-     * {@link replayIdentityVerdict} — so a refresh can't replay them and an
-     * account switch can't replay the previous user's writes as the new one.
+     * Writes still held for an identity check are never sent as another user; see
+     * {@link replayIdentityVerdict}.
      *
      * Does NOT update the WebSocket auth — a socket keeps the session credential
      * it connected with for its life. To refresh live WS auth, call
@@ -1561,7 +1619,9 @@ class LunoraClient {
      * `Authorization` header), a sign-in from signed-out (a token where there was
      * none) reconnects the sockets, cold, so the upgrade presents it.
      */
-    public setAuthToken(token: string | null, subject?: string | null): void {
+    public setAuthToken(token: string | null, subject: string | null): void {
+        refuseUnnamedToken(token, subject);
+
         const tokenChanged = this.authToken !== token;
 
         if (tokenChanged) {
@@ -1572,12 +1632,6 @@ class LunoraClient {
         // raw token, so a same-subject refresh doesn't trip the identity-change
         // drain. Capture the old fingerprint before mutating the inputs.
         const previousIdentity = this.identityFingerprint();
-        // Was the outgoing subject established against the token being replaced?
-        // Only then is a relabel provably the SAME credential, which is what makes
-        // migrating (rather than dropping) the queue safe. An unestablished
-        // subject is the first-resolve case and equally safe.
-        const subjectWasConfirmed = this.authSubject === undefined || this.subjectToken === this.authToken;
-        const wasAwaitingReconfirm = this.subjectAwaitingReconfirm();
         // A cookie session the server has answered "nobody" for — see
         // `adoptCookieSubject`. Distinct from a subject not known YET
         // (`undefined`): leaving "nobody" for a user is a change of session.
@@ -1585,14 +1639,11 @@ class LunoraClient {
         const previousToken = this.authToken;
 
         this.authToken = token;
+        // The subject the caller named with this token, and only that: an install without one must not inherit the previous
+        // subject, or a write would look same-user when the account may have changed.
+        this.bearerSubject = typeof subject === "string" ? subject : undefined;
 
-        // The cache holds the raw bearer it hashed. Neither a sign-out nor a
-        // subject-labelled identity ever re-hashes, so nothing else evicts it.
-        if (tokenChanged) {
-            this.tokenFingerprint = undefined;
-        }
-
-        this.applySubject(token, subject);
+        this.applySubject(subject);
 
         const newIdentity = this.identityFingerprint();
 
@@ -1605,7 +1656,7 @@ class LunoraClient {
         // outgoing user's included — sits at `authToken === null`, so treating
         // two absent tokens as one hands the outgoing user's queued writes to
         // the incoming one, relabelled as theirs.
-        const sameCredential = !tokenChanged && token !== null && subjectWasConfirmed;
+        const sameCredential = !tokenChanged && token !== null;
         // The one null-token relabel that carries no authorship: a cookie
         // session being NAMED for the first time. `adoptResolvedSubject` lands
         // here as `setAuthToken(null, id)` with nothing established before it,
@@ -1618,7 +1669,7 @@ class LunoraClient {
         // Only out of NOT KNOWN: a session the server already said is nobody's
         // was that — its socket and rows are anonymous, and a user signing in
         // on it is a new session, not the same one getting a name.
-        const subjectFirstNamed = !tokenChanged && token === null && previousIdentity === null && subjectWasConfirmed && !wasKnownNobody;
+        const subjectFirstNamed = !tokenChanged && token === null && previousIdentity === null && !wasKnownNobody;
 
         const identityChanged = newIdentity !== previousIdentity;
         let evicted = false;
@@ -1638,6 +1689,7 @@ class LunoraClient {
                 this.restampQueuedIdentity(previousIdentity, newIdentity);
                 this.restampWatermarks(previousIdentity, newIdentity);
                 this.restampConnectionIdentity(previousIdentity, newIdentity);
+                this.shardOrder.relabel(JSON.stringify(previousIdentity), JSON.stringify(newIdentity));
                 // The read cache is the other side of the same relabel: an entry
                 // stamped `subj:<id>` in a previous session could not be matched
                 // against the raw token this one started with, and the
@@ -1652,6 +1704,7 @@ class LunoraClient {
                 // durable read cache becomes usable for a cookie app at all.
                 this.restampWatermarks(previousIdentity, newIdentity);
                 this.restampConnectionIdentity(previousIdentity, newIdentity);
+                this.shardOrder.relabel(JSON.stringify(previousIdentity), JSON.stringify(newIdentity));
                 this.reseedFromHydratedCache();
             } else {
                 evicted = this.retirePreviousIdentity(previousIdentity, wasKnownNobody, previousToken, token);
@@ -1669,8 +1722,6 @@ class LunoraClient {
             this.restartTabCoordinatorForIdentity();
         }
 
-        this.syncReadCacheToCredential(wasAwaitingReconfirm);
-
         // Notify token listeners only on an actual token change (useAuth refetch).
         if (tokenChanged) {
             this.authTokenListeners.emit(token);
@@ -1685,12 +1736,12 @@ class LunoraClient {
         // the client deliberately holds while offline.
         //
         // Only when something the replay gate reads changed: the identity, the
-        // credential, or a subject re-confirmed. A re-assertion of the same
+        // credential. A re-assertion of the same
         // subject changes no verdict — and re-flushing on it looped: a write
         // the worker refuses (`IDENTITY_MISMATCH`) probes the session, whose
         // unchanged answer landed here and replayed the write straight into
         // the same refusal.
-        const verdictInputsChanged = newIdentity !== previousIdentity || tokenChanged || wasAwaitingReconfirm;
+        const verdictInputsChanged = newIdentity !== previousIdentity || tokenChanged;
 
         if (verdictInputsChanged && this.offlineQueue.size > 0 && isLiveStatus(this.computeStatus())) {
             this.flushAllOfflineQueues();
@@ -2796,8 +2847,8 @@ class LunoraClient {
 
     /**
      * Current status of the one socket for `shardKey` (`undefined` and `""` are the same shard). `"idle"` when
-     * the client holds no connection for it. Unlike {@link connectionStatus}, a drop on this shard shows here even
-     * while another shard's socket stays open.
+     * the client holds no connection for it, or released it for a hidden tab (`releaseHiddenAfterMs`). Unlike
+     * {@link connectionStatus}, a drop on this shard shows here even while another shard's socket stays open.
      */
     public shardConnectionStatus(shardKey?: string): ConnectionStatus {
         return this.computeShardStatus(shardKey ?? "");
@@ -3082,6 +3133,11 @@ class LunoraClient {
 
         if (conn === undefined || conn.wsState === "open") {
             return true;
+        }
+
+        // Released for a hidden tab: no socket and no reconnect is coming, so nothing will be pushed until it reopens.
+        if (conn.parked === true) {
+            return false;
         }
 
         return conn.polling.isPolling() || !conn.polling.hasFailedOpen();
@@ -3814,6 +3870,7 @@ class LunoraClient {
 
         return () => {
             this.shapeSubscriptions.delete(id);
+            this.cancelSubscriptionRetry(id);
             this.sendOrQueueUnsubscribe(state.shardKey, id, "shape_unsubscribe");
             this.releaseIdleShard(state.shardKey);
             this.emitSyncStatus();
@@ -4120,6 +4177,9 @@ class LunoraClient {
         this.releasePageHideFlush?.();
         this.releasePageHideFlush = undefined;
 
+        this.releaseHiddenListener?.();
+        this.releaseHiddenListener = undefined;
+
         // Release multi-tab outbox leadership so another tab can take over.
         this.outboxLeaderRelease?.();
         this.outboxLeaderRelease = undefined;
@@ -4230,6 +4290,9 @@ class LunoraClient {
      * left live. `true` when it evicted, which reconnects every socket cold.
      */
     private retirePreviousIdentity(previousIdentity: string | null, wasKnownNobody: boolean, previousToken: string | null, token: string | null): boolean {
+        // Every identity change reaches here except a same-credential relabel.
+        this.orderEpoch += 1;
+
         const leaving = leavesSessionBehind(previousIdentity, wasKnownNobody, token);
 
         // Before the rejections below: each rolls back synchronously, and a
@@ -4412,8 +4475,7 @@ class LunoraClient {
 
     /**
      * Whether anything still needs `key`'s socket: a live or shape
-     * subscription, a stream, a whisper topic, a connection context (presence
-     * rides its `connect` envelope), or a write queued for or flushing to it.
+     * subscription, a connection context held for it, or the work {@link shardHasLiveWork} names.
      */
     private shardInUse(key: string): boolean {
         const onShard = (shardKey: string | undefined): boolean => connectionKey(shardKey) === key;
@@ -4421,13 +4483,160 @@ class LunoraClient {
         return (
             this.subscriptions.all().some((state) => onShard(state.shardKey)) ||
             [...this.shapeSubscriptions.values()].some((state) => onShard(state.shardKey)) ||
-            [...this.streams.values()].some((stream) => onShard(stream.shardKey)) ||
-            this.whisperHandlers.has(key) ||
             this.connectionContexts.has(key) ||
             this.connectionContextHolders.has(key) ||
-            this.offlineFlushes.has(key) ||
-            this.offlineQueue.hasPending((item) => onShard(item.shardKey))
+            this.shardHasLiveWork(key)
         );
+    }
+
+    /**
+     * Whether `key`'s socket carries something a closed-and-resumed socket would break: a stream, a whisper
+     * topic (rooms ride these), or a write queued for or flushing to it. A subscription is not listed: it
+     * resumes from its cursor. A connection context is not either, because who counts as holding one differs:
+     * an idle shard ignores the client-wide default, a hidden tab's release does not.
+     */
+    private shardHasLiveWork(key: string): boolean {
+        return (
+            [...this.streams.values()].some((stream) => connectionKey(stream.shardKey) === key) ||
+            this.whisperHandlers.has(key) ||
+            this.offlineFlushes.has(key) ||
+            this.offlineQueue.hasPending((item) => connectionKey(item.shardKey) === key)
+        );
+    }
+
+    /**
+     * Release the shard sockets once the tab has been hidden `releaseHiddenAfterMs`, and reopen them when it is
+     * visible again. Browser lifecycle events only: a runtime without a `document` installs nothing. Separate
+     * from {@link installPageHideFlush}, which installs only when something is persisted.
+     */
+    private installHiddenRelease(): void {
+        const target = globalThis as { document?: EventTarget & { visibilityState?: string } };
+        const page = target.document;
+
+        if (this.releaseHiddenAfterMs === undefined || page === undefined || typeof page.addEventListener !== "function") {
+            return;
+        }
+
+        const onVisibilityChange = (): void => {
+            if (isPageHidden()) {
+                this.scheduleHiddenRelease();
+
+                return;
+            }
+
+            clearTimeout(this.hiddenReleaseTimer);
+            this.hiddenReleaseTimer = undefined;
+
+            for (const conn of this.connections.values()) {
+                conn.releaseOnOpen = false;
+            }
+
+            this.resumeParkedSockets();
+        };
+
+        page.addEventListener("visibilitychange", onVisibilityChange);
+
+        this.releaseHiddenListener = (): void => {
+            page.removeEventListener("visibilitychange", onVisibilityChange);
+            clearTimeout(this.hiddenReleaseTimer);
+            this.hiddenReleaseTimer = undefined;
+        };
+
+        this.scheduleHiddenRelease();
+    }
+
+    /** Arm the release for a hidden tab; a no-op when the option is off, the tab is visible, or one is armed. */
+    private scheduleHiddenRelease(): void {
+        if (this.releaseHiddenAfterMs === undefined || this.hiddenReleaseTimer !== undefined || this.closed || !isPageHidden()) {
+            return;
+        }
+
+        this.hiddenReleaseTimer = setTimeout(() => {
+            this.hiddenReleaseTimer = undefined;
+            this.parkHiddenSockets();
+        }, this.releaseHiddenAfterMs);
+    }
+
+    /**
+     * Whether a hidden tab may give sockets back now. With cross-tab sync the leader's socket may be the only one
+     * other tabs read through, and a hidden leader does not know that, so nothing is released.
+     */
+    private canReleaseHidden(): boolean {
+        return !this.closed && this.tabCoordinator === undefined && isPageHidden();
+    }
+
+    /**
+     * Park every open shard socket nothing holds live work on. A socket still connecting is left to release itself
+     * when it opens, since the tab has been hidden for the whole delay by then. A socket kept for live work is
+     * looked at again after another delay, since that work may have ended.
+     */
+    private parkHiddenSockets(): void {
+        if (!this.canReleaseHidden()) {
+            return;
+        }
+
+        let kept = false;
+
+        for (const [key, conn] of this.connections) {
+            if (conn.wsState === "connecting") {
+                conn.releaseOnOpen = true;
+            } else if (this.parkIdleShard(key, conn)) {
+                kept = true;
+            }
+        }
+
+        if (kept) {
+            this.scheduleHiddenRelease();
+        }
+    }
+
+    /** Park `conn`'s open socket unless live work needs it, or its own delay has not passed; whether it was kept. */
+    private parkIdleShard(key: string, conn: ShardConnection): boolean {
+        if (conn.wsState !== "open" || conn.parked === true) {
+            return false;
+        }
+
+        if (this.shardHasLiveWork(key) || this.effectiveConnectionContext(key) !== undefined || Date.now() < (conn.releaseNotBefore ?? 0)) {
+            return true;
+        }
+
+        this.parkShard(conn);
+
+        return false;
+    }
+
+    /**
+     * Close `conn`'s socket on purpose and leave the rest of the connection as a dropped one is: the
+     * subscriptions keep their resume cursors and are marked unanswered, so the reopen resubscribes. No
+     * reconnect is armed (see {@link handleDisconnect}).
+     */
+    private parkShard(conn: ShardConnection): void {
+        /* eslint-disable no-param-reassign -- mutate the shared ShardConnection state machine in place, as `teardownConnection` does */
+        conn.parked = true;
+
+        const { socket } = conn;
+
+        // Released BEFORE closing, so a `close` event dispatched synchronously trips the identity guard
+        // instead of running a second disconnect.
+        conn.socket = undefined;
+        /* eslint-enable no-param-reassign */
+
+        try {
+            socket?.close();
+        } catch {
+            /* ignore */
+        }
+
+        this.handleDisconnect(conn);
+    }
+
+    /** Reopen every parked socket: the tab is visible again. */
+    private resumeParkedSockets(): void {
+        for (const conn of this.connections.values()) {
+            if (conn.parked === true) {
+                this.ensureSocket(conn.shardKey);
+            }
+        }
     }
 
     /**
@@ -4823,7 +5032,7 @@ class LunoraClient {
 
         // Second half of the ordering barrier above, for the case the barrier
         // cannot cover: a queued write can be HELD at flush time (its identity
-        // isn't re-confirmed yet — see `replayGateVerdict`), and a held queue
+        // isn't known yet — see `replayGateVerdict`), and a held queue
         // publishes no `offlineFlushes` entry to wait on. This write would then
         // go out live over the open socket and land BEFORE the older queued one;
         // last-writer-wins silently resurrects the older value. So while the
@@ -4878,18 +5087,31 @@ class LunoraClient {
         }
 
         let commitCursor: number | undefined;
-
         try {
-            const result = (await this.rpc(function_.__lunoraRef, argsRecord, options.shardKey, {
-                baselineSeq: composedBaselineSeq,
-                captureBookmark: true,
-                clientId: options.replayClientId,
-                ...replay?.flags,
-                mutationId,
-                onCommitCursor: (cursor) => {
-                    commitCursor = cursor;
+            const result = (await this.sendAfterDefaultShardProbe(
+                options.shardKey,
+                { bearer: this.authToken, cookieSubject: this.authSubject, epoch: this.orderEpoch, subject: this.bearerSubject },
+                (answerProbe, bearer, expectSubject) => {
+                    const order = this.takeOrder(options);
+
+                    return this.rpc(function_.__lunoraRef, argsRecord, options.shardKey, {
+                        authToken: bearer,
+                        baselineSeq: composedBaselineSeq,
+                        captureBookmark: true,
+                        clientId: options.replayClientId,
+                        expectSubject,
+                        clientOrder: order.clientOrder,
+                        ...replay?.flags,
+                        mutationId,
+                        onCommitCursor: (cursor) => {
+                            commitCursor = cursor;
+                        },
+                    }).finally(() => {
+                        answerProbe();
+                        order.settle();
+                    });
                 },
-            })) as ReturnOf<F>;
+            )) as ReturnOf<F>;
 
             // Confirm each per-call optimistic layer against the write's committed
             // CDC cursor: the layer drops gaplessly when (or once) a frame at that
@@ -5458,22 +5680,6 @@ class LunoraClient {
     }
 
     /**
-     * Move the durable read cache in or out of view as the CREDENTIAL changes —
-     * which the identity fingerprint does not track: a sticky subject rides
-     * across a token change (the account-switch shape), leaving the label
-     * unmoved, so `setAuthToken`'s identity-change block never runs for it.
-     * Revoke while that pairing is unchecked, and hand the values back once the
-     * next session resolve confirms the credential really is that subject's.
-     */
-    private syncReadCacheToCredential(wasAwaitingReconfirm: boolean): void {
-        if (this.subjectAwaitingReconfirm()) {
-            this.revokeCacheSeededValues();
-        } else if (wasAwaitingReconfirm) {
-            this.reseedFromHydratedCache();
-        }
-    }
-
-    /**
      * A server frame owns this key now, so the read cache may neither take its
      * seeded value back ({@link revokeCacheSeededValues}) nor hold an entry for
      * a later `subscribe()` of the same key to replay a stale session over.
@@ -5518,7 +5724,7 @@ class LunoraClient {
      * screen, and return its entry to {@link hydratedQueryCache} so the identity
      * gate — not this call — decides whether it is ever shown again. A
      * same-credential refresh gets its offline-first value back the moment the
-     * next session resolve re-confirms the subject; a genuine account switch
+     * next session resolve confirms the subject; a genuine account switch
      * never does, and {@link clearQueryCacheForIdentityChange} wipes it.
      *
      * Only cache-seeded values: a server frame has been delivered under a socket
@@ -5652,10 +5858,7 @@ class LunoraClient {
             // Only stamp the credential when the delivering identity IS the one
             // this client holds a token for — a frame from a previous user's
             // still-open socket must not be labelled with the current bearer.
-            // Nor while the subject awaits re-confirmation: the label and the
-            // token in hand are the pairing nothing has checked, so stamping
-            // would file this user's rows under the NEXT user's credential.
-            ...(identity === this.identityFingerprint() && !this.subjectAwaitingReconfirm() ? this.credentialStamp() : {}),
+            ...(identity === this.identityFingerprint() ? this.credentialStamp() : {}),
             ...(state.serverEpoch === undefined ? {} : { serverEpoch: state.serverEpoch }),
             ...(this.persistenceVersion === undefined ? {} : { version: this.persistenceVersion }),
         });
@@ -5754,9 +5957,20 @@ class LunoraClient {
             return "idle";
         }
 
+        const live = AGGREGATE_STATUS_ORDER.find((status) => statuses.has(status));
+
+        if (live !== undefined) {
+            return live;
+        }
+
+        // Only released sockets are left: closed on purpose while the tab is hidden, not down.
+        if (statuses.size === 1 && statuses.has("idle")) {
+            return "idle";
+        }
+
         // Sockets exist but none is open, polling or actively connecting — i.e. all are
         // down between reconnect attempts.
-        return AGGREGATE_STATUS_ORDER.find((status) => statuses.has(status)) ?? "offline";
+        return "offline";
     }
 
     /** One shard's status: what {@link computeStatus} would report were this shard the client's only connection. */
@@ -6201,7 +6415,8 @@ class LunoraClient {
         }
 
         const conn = this.getConnection(shardKey);
-        const idleClosed = conn === undefined && this.idleClosedShards.has(connectionKey(shardKey));
+        // A parked socket is as deliberately closed as an idle shard's: a write is not "offline", it goes over HTTP.
+        const idleClosed = (conn === undefined && this.idleClosedShards.has(connectionKey(shardKey))) || conn?.parked === true;
 
         return {
             hasSocket: conn?.socket !== undefined,
@@ -6539,6 +6754,167 @@ class LunoraClient {
      * so a mutation the server already committed returns its cached result
      * instead of running twice.
      */
+
+    /**
+     * Runs `send` at once, unless a probe for the default's name is out. A named mutation may be the default while the name is
+     * unknown, so the first one asks for the name itself: it is the probe, and it is sent at once. Every other mutation waits
+     * behind the probe while it is out, so their order holds.
+     */
+    private sendAfterDefaultShardProbe<T>(
+        shardKey: string | undefined,
+        issued: { bearer: null | string; cookieSubject: null | string | undefined; epoch: number; subject: string | undefined },
+        send: (answerProbe: () => void, bearer: null | string, expectSubject: null | string | undefined) => Promise<T>,
+    ): Promise<T> {
+        // A send that waited may have been overtaken by `close()`, or by a session change: it is refused, and the caller
+        // unwinds its optimistic layers through its error path.
+        const dispatch = (answerProbe: () => void): Promise<T> => {
+            this.assertOpen();
+
+            // An identity change moved the ordering epoch. The write belongs to the identity it was issued under, so it is refused
+            // rather than sent under the new one.
+            if (this.orderEpoch !== issued.epoch) {
+                throw new LunoraError("INTERNAL", "the session changed while this write waited, so it was not sent");
+            }
+
+            // A refreshed token for the same named subject sends with the live token, so an expired bearer does not fail
+            // it. Otherwise the write goes out under the bearer it was issued under, as a replay does: a token installed
+            // without a named subject cannot send it as another account.
+            const sameSubject = issued.subject !== undefined && this.bearerSubject === issued.subject;
+            const bearer = sameSubject ? this.authToken : issued.bearer;
+            // A cookie session names the user the write was issued under, so the worker refuses it if another user holds the
+            // cookie by the time it arrives. A held write may wait across that switch before this client hears of it.
+            const expectSubject = bearer === null && issued.cookieSubject !== undefined ? issued.cookieSubject : undefined;
+
+            const sent = send(answerProbe, bearer, expectSubject);
+
+            if (shardKey === undefined) {
+                this.trackOmittedSend(sent);
+            }
+
+            return sent;
+        };
+
+        const probe = this.defaultShardProbe;
+
+        // While the name is unknown every send waits, since it may be the default. Once it is known, only a send to the probe's own
+        // shard waits: the probe is unpositioned there, so a later write to that shard must not overtake it.
+        if (probe !== undefined && (this.defaultShardKey === undefined || (shardKey ?? this.omittedShardKey()) === probe.shard)) {
+            // Re-entered when released, so a send that finds the name still unknown asks for it rather than going out unordered.
+            return this.holdBehindProbe(() => this.sendAfterDefaultShardProbe(shardKey, issued, send), shardKey);
+        }
+
+        if (shardKey === undefined || this.defaultShardKey !== undefined) {
+            return dispatch(() => undefined);
+        }
+
+        const askedProbe = { shard: shardKey };
+        const answerProbe = (): void => {
+            if (this.defaultShardProbe === askedProbe) {
+                this.settleDefaultShardProbe();
+            }
+        };
+
+        this.defaultShardProbe = askedProbe;
+
+        // The probe is an unpositioned write, so it waits for the omitted-shard writes already sent: it must not overtake them.
+        return this.omittedSendsSettled()
+            .then(() => dispatch(answerProbe))
+            .catch((error: unknown) => {
+                answerProbe();
+                throw error;
+            });
+    }
+
+    /** Records a direct mutation sent without a shard name, until its answer or failure. */
+    private trackOmittedSend(sent: Promise<unknown>): void {
+        const settle = (): void => {
+            this.omittedSends.delete(sent);
+        };
+
+        this.omittedSends.add(sent);
+        sent.finally(settle).catch(() => undefined);
+    }
+
+    /** Resolves once every direct mutation sent without a shard name so far has answered or failed. */
+    private omittedSendsSettled(): Promise<void> {
+        return Promise.allSettled(this.omittedSends).then(() => undefined);
+    }
+
+    /**
+     * Holds a send until the probe for the default's name settles, and then resumes it. A resumed send runs synchronously, in
+     * the order the sends were held, so none can be issued between them.
+     */
+    private holdBehindProbe<T>(resume: () => Promise<T>, shard: string | undefined): Promise<T> {
+        return new Promise<T>((resolve, reject) => {
+            this.heldBehindProbe.push({
+                resume: async () => {
+                    // A refusal thrown on resume rejects this send, rather than escaping the loop that resumes the others.
+                    try {
+                        resolve(await resume());
+                    } catch (error: unknown) {
+                        reject(error instanceof Error ? error : new Error(String(error)));
+                    }
+                },
+                shard,
+            });
+        });
+    }
+
+    /**
+     * Resumes the held sends that no longer wait on the probe now that the name is known: every one except those to the probe's
+     * own shard, which keep their place behind it until it answers. The rest stay in the order they were held.
+     */
+    private releaseHeldOffProbeShard(): void {
+        const probe = this.defaultShardProbe;
+
+        if (probe === undefined) {
+            return;
+        }
+
+        const keep = this.heldBehindProbe.filter((entry) => (entry.shard ?? this.omittedShardKey()) === probe.shard);
+        const release = this.heldBehindProbe.filter((entry) => !keep.includes(entry));
+
+        this.heldBehindProbe.splice(0, this.heldBehindProbe.length, ...keep);
+
+        for (const entry of release) {
+            entry.resume().catch(() => undefined);
+        }
+    }
+
+    /** Ends the probe and resumes the sends held behind it, in the order they were held. */
+    private settleDefaultShardProbe(): void {
+        this.defaultShardProbe = undefined;
+
+        for (const entry of this.heldBehindProbe.splice(0)) {
+            entry.resume().catch(() => undefined);
+        }
+    }
+
+    /**
+     * The position a direct mutation is sent under, and the call that releases it. A call that names a shard before the
+     * default's name is known takes no position; see `isOrdered`.
+     */
+    private takeOrder(options: { replayClientId?: string; shardKey?: string }): {
+        clientOrder: { base: number; incarnation: string; seq: number } | undefined;
+        settle: () => void;
+    } {
+        const request = {
+            clientId: options.replayClientId ?? this.clientId,
+            identity: JSON.stringify(this.identityFingerprint()),
+            incarnation: this.orderIncarnation,
+            omittedShard: this.omittedShardKey(),
+            shardKey: options.shardKey,
+        };
+
+        if (!isOrdered(options.shardKey, this.defaultShardKey)) {
+            return { clientOrder: undefined, settle: () => {} };
+        }
+
+        const position = this.shardOrder.take(request);
+
+        return { clientOrder: { base: position.base, incarnation: position.incarnation, seq: position.seq }, settle: position.settle };
+    }
+
     private rpcRequestHeaders(
         flags: {
             attachBookmark?: boolean;
@@ -6546,6 +6922,7 @@ class LunoraClient {
             authToken?: null | string;
             baselineSeq?: number;
             clientId?: string;
+            clientOrder?: { base: number; incarnation: string; seq: number };
             clientSeq?: number;
             expectSubject?: null | string;
             mutationId?: string;
@@ -6567,7 +6944,7 @@ class LunoraClient {
         // to it; everywhere else the header is inert. Sent on every call rather
         // than only on reads — a write is routed to the owner regardless, so
         // there is no branch here that could get the two out of step.
-        const shardCursor = this.shardCursors.get(this.cursorKeyFor(shardKey));
+        const shardCursor = this.shardCursorFor(shardKey);
 
         if (shardCursor !== undefined) {
             headers["x-lunora-min-seq"] = shardCursor.toString();
@@ -6581,6 +6958,12 @@ class LunoraClient {
 
         if (flags.mutationId) {
             headers["x-lunora-mutation-id"] = flags.mutationId;
+        }
+
+        if (flags.clientOrder !== undefined) {
+            headers["x-lunora-client-order"] = flags.clientOrder.seq.toString();
+            headers["x-lunora-client-order-base"] = flags.clientOrder.base.toString();
+            headers["x-lunora-client-order-incarnation"] = flags.clientOrder.incarnation;
         }
 
         // Custom-mutator push protocol (server reads these in `classifyClientMutation`):
@@ -6633,6 +7016,8 @@ class LunoraClient {
             baselineSeq?: number;
             captureBookmark?: boolean;
             clientId?: string;
+            /** This write's position in its shard stream; see `ShardOrderStreams`. */
+            clientOrder?: { base: number; incarnation: string; seq: number };
             clientSeq?: number;
             /** The user a replayed write was queued by; see `replayExpectation`. */
             expectSubject?: null | string;
@@ -6659,6 +7044,7 @@ class LunoraClient {
         // `ArrayBuffer`/typed arrays, `NaN`/±Infinity); a pure-JSON `args`
         // encodes byte-identically, so a pre-codec server still interops.
         const requestBody = JSON.stringify({ args: encodeCallArgs(args, `args for '${functionPath}'`), functionPath, shardKey });
+        const issuedEpoch = this.orderEpoch;
 
         // The deadline covers the body read as well as the connection: a stalled
         // response holds the shard's whole write chain just as a stalled connect does.
@@ -6675,6 +7061,9 @@ class LunoraClient {
                 }
             },
         );
+
+        // Read before any error is raised: a probe that fails with a coded error still teaches the default's name.
+        const reachedShard = this.learnDefaultShardKey(response, shardKey, issuedEpoch);
 
         if (flags.captureBookmark) {
             const value = response.headers.get("x-d1-bookmark");
@@ -6728,10 +7117,9 @@ class LunoraClient {
         this.noteCredentialAccepted(sentToken);
 
         // Remember how far this shard had committed, so a later read can demand
-        // at least this much from a replica — filed under the one key both an
-        // implicit call and an explicit default-shard call resolve to.
-        this.learnDefaultShardKey(response, shardKey);
-        this.recordShardCursor(shardKey, body.commitCursor);
+        // at least this much from a replica — filed under the shard the call
+        // really reached, so a later read sees it however it names that shard.
+        this.recordShardCursor(reachedShard, body.commitCursor);
 
         try {
             return decodeWire(body.result);
@@ -6837,12 +7225,17 @@ class LunoraClient {
         return this.connectionContexts.get(key) ?? this.defaultConnectionContext;
     }
 
-    /** Re-send the `connect` envelope for a shard whose effective context just changed (if its socket is open). */
+    /**
+     * Re-send the `connect` envelope for a shard whose effective context just changed (if its socket is open). A
+     * context on a shard released for a hidden tab needs its socket back: the server learns of it only over one.
+     */
     private refreshConnectionContext(key: string): void {
         const conn = this.connections.get(key);
 
         if (conn?.wsState === "open") {
             this.sendConnectEnvelope(conn);
+        } else if (conn?.parked === true && this.effectiveConnectionContext(key) !== undefined) {
+            this.ensureSocket(conn.shardKey);
         }
     }
 
@@ -6925,10 +7318,20 @@ class LunoraClient {
 
         const conn = this.getOrCreateConnection(shardKey);
 
+        // Something needs this socket now (a subscription, a stream, a queued write), so a release made for a
+        // hidden tab no longer holds; the timer parks it again once it is idle.
+        if (conn.parked === true) {
+            conn.parked = false;
+            conn.reconnect.reset();
+        }
+
+        this.scheduleHiddenRelease();
+
         if (conn.wsState === "open" || conn.wsState === "connecting") {
             return;
         }
 
+        conn.releaseNotBefore = this.releaseHiddenAfterMs === undefined ? undefined : Date.now() + this.releaseHiddenAfterMs;
         conn.wsState = "connecting";
         this.emitConnectionStatus();
 
@@ -7136,6 +7539,19 @@ class LunoraClient {
                 /* eslint-disable no-param-reassign -- mutate the shared ShardConnection state machine in place */
                 conn.wsState = "open";
                 conn.wasEverConnected = true;
+                // A socket that was still connecting when the hidden timer fired was skipped, and nothing else would look at it
+                // again; the tab has been hidden for the whole delay by now.
+                if (conn.releaseOnOpen === true) {
+                    conn.releaseOnOpen = false;
+                    // This socket alone, after the rest of the open handler has run: a client-wide sweep would also take a
+                    // shard that was reopened on demand a moment ago, before its subscriber has an answer.
+                    setTimeout(() => {
+                        if (this.canReleaseHidden() && this.parkIdleShard(connectionKey(conn.shardKey), conn)) {
+                            this.scheduleHiddenRelease();
+                        }
+                    }, 0);
+                }
+
                 // A new socket has confirmed no identity and rejoined no room yet.
                 conn.identityConfirmed = false;
                 conn.connectionId = undefined;
@@ -7292,6 +7708,8 @@ class LunoraClient {
         // Intentional mutation of the shared, long-lived connection record so
         // the open/close/error handlers all observe the same state machine.
         /* eslint-disable no-param-reassign -- mutate the shared ShardConnection state machine in place */
+        // The attempt a release was waiting on has ended: a socket opened for it later is a new demand with a delay of its own.
+        conn.releaseOnOpen = false;
         stopHeartbeat(conn);
 
         // The connect timer's deadline has been overtaken by this close, and the
@@ -7358,7 +7776,7 @@ class LunoraClient {
             this.forgetStream(id);
         }
 
-        if (this.WebSocketImpl === undefined) {
+        if (this.WebSocketImpl === undefined || conn.parked === true) {
             return;
         }
 
@@ -7892,6 +8310,8 @@ class LunoraClient {
                 this.emitSyncStatus();
             }
 
+            // Armed before fanning, as for a query: a callback that unsubscribes the shape cancels it.
+            this.scheduleShapeRetry(shapeState, (message.error as { retryAfterMs?: unknown } | undefined)?.retryAfterMs);
             fanSubscriptionError(shapeState.errorCallbacks, buildSubscriptionError(message));
 
             return;
@@ -8106,6 +8526,38 @@ class LunoraClient {
             if (!this.closed && this.subscriptions.getById(state.id) === state && this.resnapshotSubscription(state)) {
                 // eslint-disable-next-line no-param-reassign -- the flag is the shared subscription's own state
                 state.awaitingSnapshot = true;
+            }
+        }, retryAfterMs);
+
+        this.pendingSubscriptionRetries.set(state.id, timer);
+    }
+
+    /**
+     * Re-send a refused `shape_subscribe` once after the server's retry hint. A refused shape is not registered on
+     * the server, so nothing there brings it back once the cause clears (a `--remote-data` follow that failed, say).
+     * Shares the query retries' timer map: shape ids are `shape_*`, so the two never collide, and close clears both.
+     */
+    private scheduleShapeRetry(state: ShapeSubscriptionState, retryAfterMs: unknown): void {
+        this.cancelSubscriptionRetry(state.id);
+
+        if (this.closed || typeof retryAfterMs !== "number" || !Number.isFinite(retryAfterMs) || retryAfterMs < 0) {
+            return;
+        }
+
+        const timer = setTimeout(() => {
+            this.pendingSubscriptionRetries.delete(state.id);
+
+            if (!this.closed && this.shapeSubscriptions.get(state.id) === state) {
+                // The refusal counted as an answer; the retry is a new subscribe, pending until the server answers it.
+                // eslint-disable-next-line no-param-reassign -- the flag is the shared shape subscription's own state
+                state.answered = false;
+                this.emitSyncStatus();
+
+                // A status listener runs synchronously and may have unsubscribed the shape; a close only stops the
+                // send, which needs an open socket.
+                if (this.shapeSubscriptions.get(state.id) === state) {
+                    this.sendShapeSubscribeIfOpen(state);
+                }
             }
         }, retryAfterMs);
 
@@ -9044,28 +9496,10 @@ class LunoraClient {
     // which means "not stamped / hydrated"); the two must not be conflated.
 
     private identityFingerprint(): string | null {
-        // A stable subject (user id), when supplied to `setAuthToken`, is the
-        // identity — so a same-user token refresh keeps the same fingerprint and
-        // doesn't discard queued writes. `null` subject = explicitly signed out.
-        if (this.authSubject !== undefined) {
-            // `subj:` is a distinct namespace from the token-hash format
-            // (`<len>:<hash>`) so a subject can never alias a token fingerprint.
-            // eslint-disable-next-line unicorn/no-null -- signed-out identity sentinel, distinct from undefined
-            return this.authSubject === null ? null : `subj:${this.authSubject}`;
-        }
-
-        const token = this.authToken;
-
-        if (token === null) {
-            // eslint-disable-next-line unicorn/no-null -- signed-out identity sentinel, distinct from undefined
-            return null;
-        }
-
-        if (this.tokenFingerprint?.token !== token) {
-            this.tokenFingerprint = { hash: this.hashToken(token), token };
-        }
-
-        return this.tokenFingerprint.hash;
+        // The subject `setAuthToken` was given is the identity, so a same-user token refresh keeps the same fingerprint and
+        // doesn't discard queued writes. `null` is the signed-out identity, and `undefined` (nothing set yet) reads the same.
+        // eslint-disable-next-line unicorn/no-null -- signed-out identity sentinel, distinct from undefined
+        return this.authSubject === null || this.authSubject === undefined ? null : `subj:${this.authSubject}`;
     }
 
     /**
@@ -9130,8 +9564,8 @@ class LunoraClient {
      * token so far, but it is byte-for-byte the credential the entry was written
      * under. This is the direction the strict comparison missed entirely, and it
      * is the normal shape of every reload: every adapter calls
-     * `setAuthToken(token)` from storage and only learns the subject a
-     * `/get-session` round trip later — which offline never completes at all.
+     * `setAuthToken(token, subject)` from storage, with the subject it was stored
+     * under — which offline is the only copy this client has.
      * Without it the durable read cache never seeded for a bearer-token app.
      *
      * All three want a credential this client actually HOLDS, which is why a
@@ -9145,15 +9579,6 @@ class LunoraClient {
      * later mismatch does not repair it: that check can only run once
      * connectivity returns, which is exactly the state where the offline seed
      * was not needed. Offline-first reads require a bearer token.
-     *
-     * Case 1 is suspended while the subject awaits re-confirmation
-     * ({@link subjectAwaitingReconfirm}): the fingerprint then labels a
-     * credential nothing has checked it against, which is precisely the
-     * account-switch shape — `setAuthToken(otherAccountsToken)` with no subject,
-     * what every adapter does on a reload, still reading `subj:<previous user>`.
-     * Matching on that label alone hands the new account the previous account's
-     * cached rows. Cases 2 and 3 both PROVE the credential, so the reload this
-     * gate exists for still seeds.
      */
     private cachedQueryMatchesIdentity(entry: CachedQuery): boolean {
         // A `null` fingerprint with a session resolve still in flight is not an
@@ -9173,7 +9598,7 @@ class LunoraClient {
             return false;
         }
 
-        if (!this.subjectAwaitingReconfirm() && entry.identity === this.identityFingerprint()) {
+        if (entry.identity === this.identityFingerprint()) {
             return true;
         }
 
@@ -9324,12 +9749,9 @@ class LunoraClient {
      * stays a re-flush of a live connection rather than a reason to replay an
      * offline queue.
      *
-     * Only for a `null` fingerprint, which is the ONLY hold this probe owns:
+     * Only for a `null` fingerprint, which is the hold this probe owns:
      * {@link replayIdentityVerdict}'s unresolved-identity hold tests
-     * `current === null`, while its other hold — a sticky subject awaiting
-     * re-confirmation — requires an established subject and so a
-     * `subj:<id>` fingerprint. That one is already on the `noteHeldRetryDelay`
-     * backoff and must stay there.
+     * `current === null`.
      *
      * Re-flushing it from here instead was an unbounded loop, not a slow
      * backoff: `drainOfflineQueue` answers a subject-awaiting hold by probing
@@ -9543,32 +9965,10 @@ class LunoraClient {
     }
 
     /**
-     * The subject half of {@link setAuthToken}.
-     *
-     * Sticky: only an explicit value (incl. `null` = signed out) changes the
-     * subject; omitting it keeps the established one. Two exceptions, both about
-     * a subject that must not outlive the credential it described:
-     *
-     * - Clearing the token clears a user subject — see `setAuthToken`'s
-     * docblock. A `null` one stays: a cookie session known to be nobody's is
-     * still nobody's.
-     * - A token arriving on a session known to be nobody's drops the `null`,
-     * so the identity falls back to the token itself rather than staying
-     * "nobody" while a credential is held.
+     * The subject half of {@link setAuthToken}: the subject the token belongs to.
      */
-    private applySubject(token: string | null, subject: string | null | undefined): void {
-        if (subject !== undefined) {
-            this.authSubject = subject;
-            this.subjectToken = token;
-
-            return;
-        }
-
-        if ((token === null && this.authSubject !== null) || (token !== null && this.authSubject === null)) {
-            this.authSubject = undefined;
-            // eslint-disable-next-line unicorn/no-null -- mirrors `authToken`'s cleared value so `subjectToken === authToken` holds
-            this.subjectToken = null;
-        }
+    private applySubject(subject: string | null): void {
+        this.authSubject = subject;
     }
 
     /**
@@ -9578,17 +9978,6 @@ class LunoraClient {
      */
     private isKnownNobody(): boolean {
         return this.authSubject === null && this.authToken === null;
-    }
-
-    /**
-     * True while an established subject labels a credential it was never checked
-     * against — see the `subjectToken` field. Every replay verdict is
-     * `"unknown"` (hold) until the next session resolve re-asserts the subject.
-     */
-    private subjectAwaitingReconfirm(): boolean {
-        // An unestablished (`undefined`) or explicitly cleared (`null`) subject
-        // has nothing to re-confirm: identity falls back to the token itself.
-        return this.authSubject !== undefined && this.authSubject !== null && this.subjectToken !== this.authToken;
     }
 
     /**
@@ -10384,22 +10773,6 @@ class LunoraClient {
 
         this.offlineQueue.requeue(held);
 
-        if (held.length > 0 && this.subjectAwaitingReconfirm()) {
-            // Held because a token refresh hasn't been re-attributed to a user
-            // yet. The app's own session resolve may already have failed (it
-            // fires on the token change, which is typically while offline), so
-            // ask again from here — nothing else would, and the writes would
-            // stay held for the life of the session.
-            this.getCurrentUser().catch(() => undefined);
-            // ...and ask AGAIN later if that probe fails too. One probe is not a
-            // retry policy: over a socket that stays up there is no reconnect to
-            // re-flush, so a `/get-session` that keeps failing wedged the queue
-            // for the whole session. Held for any other reason (nobody signed in
-            // at all) schedules nothing — `setAuthToken` is that hold's only
-            // exit, and it re-flushes on its own.
-            this.noteHeldRetryDelay(shardKey);
-        }
-
         if (sendable.length === 0) {
             this.scheduleRateLimitedRetry(shardKey);
 
@@ -10458,7 +10831,7 @@ class LunoraClient {
 
     /**
      * Ask for another flush of this shard after a backoff, because every entry it
-     * drained was HELD for an identity that is not re-confirmed yet.
+     * drained was HELD for an identity that is not known yet.
      *
      * Same state and same timer as a rate-limited replay
      * ({@link LunoraClient.noteReplayRetryDelay}) — one pending flush per shard
@@ -10587,10 +10960,6 @@ class LunoraClient {
      * there), without a credential: the built-in queue sends with its own pinned token.
      */
     private identityVerdict(stamp: null | string | undefined): "match" | "mismatch" | "unknown" {
-        if (this.subjectAwaitingReconfirm()) {
-            return "unknown";
-        }
-
         if (stamp !== null && stamp !== undefined && this.retiredProvisionalStamps.has(stamp)) {
             return "mismatch";
         }
@@ -10707,32 +11076,94 @@ class LunoraClient {
      * entry.
      */
     private cursorKeyFor(shardKey: string | undefined): string {
-        return shardKey ?? this.defaultShardKey ?? "";
+        return shardKey ?? this.omittedShardKey() ?? "";
     }
 
     /**
-     * Learn the server's own name for the default shard from a response to a
-     * call that named no shard.
+     * The cursor a call to `shardKey` must see. Where a rerouted call that names no shard goes is unknown until this
+     * session's first answer, so it asks for the highest cursor of any shard: the owner then answers, rather than a replica
+     * that may be missing this client's write.
+     */
+    private shardCursorFor(shardKey: string | undefined): number | undefined {
+        const destinationUnknown = this.rerouted !== undefined && (this.rerouted.varies || this.rerouted.epoch !== this.orderEpoch);
+
+        if (shardKey === undefined && destinationUnknown) {
+            return this.shardCursors.size === 0 ? undefined : Math.max(...this.shardCursors.values());
+        }
+
+        return this.shardCursors.get(this.cursorKeyFor(shardKey));
+    }
+
+    /** The shard a call that names none reaches, or undefined until an answer to this session has told it. */
+    private omittedShardKey(): string | undefined {
+        if (this.rerouted === undefined) {
+            return this.defaultShardKey;
+        }
+
+        return this.rerouted.epoch === this.orderEpoch ? this.rerouted.shard : undefined;
+    }
+
+    /**
+     * Learn the server's own name for the default shard from any answer that
+     * carries `x-lunora-default-shard`. The worker percent-encodes both names
+     * so any shard name fits a header value.
+     *
+     * The name is the worker's configured default. An app may reroute omitted
+     * calls before the worker sees them; the answer to one then names another
+     * shard in `x-lunora-shard-key`, and from there on the client treats that
+     * shard, not the default, as the one omitted calls reach. Returns the shard
+     * this call reached.
      *
      * Any cursor recorded before the name was known sits under the placeholder
      * entry, so it is folded in rather than stranded — otherwise the requirement
      * from a client's first write would be lost exactly once, which is the kind
      * of gap that only shows up as a stale read under load.
      */
-    private learnDefaultShardKey(response: { headers: { get: (name: string) => null | string } }, shardKey: string | undefined): void {
-        const canonical = response.headers.get("x-lunora-shard-key");
+    private learnDefaultShardKey(
+        response: { headers: { get: (name: string) => null | string } },
+        shardKey: string | undefined,
+        issuedEpoch: number,
+    ): string | undefined {
+        const encoded = response.headers.get("x-lunora-default-shard");
 
-        if (canonical === null || shardKey !== undefined || this.defaultShardKey === canonical) {
-            return;
+        if (encoded === null) {
+            return shardKey;
+        }
+
+        const canonical = decodeURIComponent(encoded);
+        const reached = shardKey ?? decodeURIComponent(response.headers.get("x-lunora-shard-key") ?? encoded);
+
+        // An answer to the previous session's call says nothing about where this session's calls go.
+        if (shardKey === undefined && issuedEpoch === this.orderEpoch && (this.rerouted !== undefined || reached !== canonical)) {
+            const seen = this.rerouted?.epoch === issuedEpoch ? this.rerouted : undefined;
+
+            this.rerouted = { epoch: issuedEpoch, shard: reached, varies: seen !== undefined && (seen.varies || seen.shard !== reached) };
+            this.foldPlaceholderCursor(reached);
+        }
+
+        if (this.defaultShardKey === canonical) {
+            return reached;
         }
 
         this.defaultShardKey = canonical;
 
+        // The name is known, so the sends held for other shards go out now, rather than when the probe that asked for it answers.
+        this.releaseHeldOffProbeShard();
+
+        if (this.rerouted === undefined) {
+            this.foldPlaceholderCursor(canonical);
+        }
+
+        return reached;
+    }
+
+    /** Moves a cursor recorded before the shard of omitted calls was known to that shard. */
+    private foldPlaceholderCursor(shard: string): void {
         const pending = this.shardCursors.get("");
 
-        if (pending !== undefined) {
-            this.shardCursors.set(canonical, Math.max(this.shardCursors.get(canonical) ?? 0, pending));
+        if (pending !== undefined && shard !== "") {
             this.shardCursors.delete("");
+            this.recordShardCursor(shard, pending);
         }
     }
 

@@ -284,11 +284,21 @@ straight in: `lunora env generate AUTH_SECRET | cut -d= -f2- | wrangler secret p
 `wrangler deploy` never pushes `.dev.vars` values, so `lunora deploy` checks the
 target worker's secrets first:
 
-- **Interactively**, it offers to generate + push any missing _generatable_
-  secret before shipping, and flags provider keys for you to set by hand.
-- **Non-interactively (CI)**, a missing required secret **aborts the deploy**:
-  better a failed pipeline than a worker that crashes on a missing secret. Set
-  the secrets (the error lists them) and re-deploy.
+- A missing required secret **aborts the deploy**, from a terminal and in CI alike:
+  better a failed deploy than a worker that crashes on a missing secret. The error
+  lists the names and how to set them, in CI as one
+  `wrangler secret bulk --env <name> < secrets.json`.
+- From a terminal, when every missing secret is a _generatable_ one, it first offers to
+  generate + push them. Declining aborts too.
+- A key the app does not read is not required once you
+  [mark it optional](/docs/concepts/environment-variables#declaring-your-apps-own-secrets).
+
+`lunora deploy --dry-run` makes the same check without asking, generating or pushing
+anything. It exits non-zero when the real deploy would stop, so a pull request's check
+catches the missing secret. From a terminal, when every missing secret is generatable
+and the deploy could record it, it passes with a warning that a deploy in CI would stop. Without credentials, or before the first deploy, it warns
+that the secrets were not checked, and why, and passes. On celld, where the values reach
+`vars` at deploy time, it only warns. `lunora build` does not run the check.
 
 The check is best-effort: a brand-new worker (nothing deployed yet) or an
 unauthenticated wrangler can't be queried, so the deploy proceeds. Lunora never
@@ -388,6 +398,47 @@ types:
 
 - **`lunora verify`** writes nothing and adds `tsc --noEmit`, so it is the
   lighter gate for a pull-request check.
+
+### First deploy to a new account
+
+A Cloudflare account that has never run a Worker needs a few things before the first
+`lunora deploy`:
+
+- **A workers.dev subdomain.** Cloudflare refuses every Worker upload without one
+  (`code: 10063`), even when the app sets `workers_dev: false` and uses a custom
+  domain. `lunora deploy` (also with `--dry-run`) and `lunora doctor` check for it when
+  `CLOUDFLARE_API_TOKEN` and an account id are set, and say so when they could not
+  check. It is the only item on this list a dry run checks; the dry run names the others
+  that apply to your config. Register one under a name you choose:
+
+    ```bash
+    curl -X PUT "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" \
+        -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+        -H "Content-Type: application/json" \
+        --data '{"subdomain":"<name>"}'
+    ```
+
+    The name is public, as part of every workers.dev hostname of the account. Opening
+    the Workers page in the dashboard can register one for you, but the name may come
+    from the account's name, which can be an email address.
+
+- **R2 enabled**, when the app binds a bucket. R2 is a subscription with a free
+  allowance, added through a checkout in the dashboard
+  ([Get started](https://developers.cloudflare.com/r2/get-started/)).
+- **A token with the rights the app needs.** Workers Scripts: Edit covers the upload,
+  the workers.dev subdomain and a `custom_domain` route. Add D1, Workers R2 Storage and
+  Queues: Edit for the resources the app binds. A plain route (`app.example.com/*`)
+  belongs to the zone, so it needs Workers Routes: Edit on that zone.
+- **The domain's zone in the account**, for a custom domain. Cloudflare creates the DNS
+  record and the certificate on the first deploy, so the domain does not answer at
+  once. `lunora deploy --health-check` waits up to 120 seconds for it;
+  `--health-check-timeout <seconds>` changes that.
+- **An onboarded sending domain**, when the app sends through a `send_email` binding.
+  Cloudflare rejects a sender whose domain is not set up for sending
+  ([Send emails from Workers](https://developers.cloudflare.com/email-routing/email-workers/send-email-workers/)).
+
+Secrets can be set before the first deploy: when the Worker does not exist yet,
+`wrangler secret bulk` creates an empty one under that name and stores them on it.
 
 ### Cloudflare CLI (`cf`)
 

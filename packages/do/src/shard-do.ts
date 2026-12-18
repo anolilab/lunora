@@ -17,6 +17,7 @@ import type {
     LogEventInput,
     MetricHistoryOptions,
     QueryStatEntry,
+    RequestLogDataSource,
     RequestLogRowValues,
     RequestLogWriteOptions,
     SpanCollection,
@@ -74,6 +75,7 @@ import type {
     CdcChangeKey,
     ColumnMeta,
     CreateWorkflowInstanceResult,
+    DatabaseWriterLike,
     DependencyTracker,
     DurableStreamSink,
     ExportRow,
@@ -100,13 +102,22 @@ import type {
     RelayHost,
     RelayRoomEvent,
     RelayRoomVerdict,
+    RemoteDataLink,
+    RemoteWrite,
+    RemoteWriteConflict,
+    RemoteWriteOwnerView,
+    RemoteWriteSet,
+    ReplicaFollowerHost,
     ReplicaOwnerHost,
+    ReplicaReadiness,
     ResolvedShape,
     RlsPoliciesResult,
+    RowWriteDetail,
     RpcRequest,
     ScheduleOutbox,
     SchedulerLike,
     SearchBackfillProgress,
+    ServerDefaultContextLike,
     ShapeDiffCache,
     ShapePokeCursorRow,
     ShapePokePart,
@@ -120,6 +131,7 @@ import type {
     SocketAttachment,
     SqlExec,
     StorageRulesResult,
+    StoredUpdate,
     StudioFeaturesResult,
     SubscriptionEnvelope,
     SubscriptionIdentity,
@@ -140,6 +152,7 @@ import {
     adminTokenExists,
     advanceClientWatermark,
     appendAuditEntry,
+    applicationRowChanges,
     armRestore,
     awaitWsDrain,
     buildPokeFrames,
@@ -160,6 +173,7 @@ import {
     createGlobalPollCounters,
     createReadFootprint,
     createRelayLink,
+    createRemoteDataLink,
     createReplicaLink,
     createShapeDiffCache,
     createShapeProbeCounters,
@@ -175,6 +189,7 @@ import {
     DurableStreamRunner,
     envOptionalPositiveInt,
     envPositiveInt,
+    expireAdminTokenRecord,
     FLAGS_FUNCTION_PREFIX,
     gateReplicaDispatch,
     GlobalPollTick,
@@ -189,6 +204,7 @@ import {
     MAX_PAGE_SIZE,
     mergeChangedKeys,
     migrateClientWatermark,
+    migrateIdempotency,
     minCdcReplayableSeq,
     minCdcSeq,
     minShapePokeCursor,
@@ -196,6 +212,7 @@ import {
     OwnerRelay,
     parseExportShardArgs,
     parseImportShardArgs,
+    parseRemoteWriteSet,
     projectColumns,
     quoteIdentifier,
     ReactiveCache,
@@ -219,28 +236,45 @@ import {
     recordFanoutPass,
     recordGlobalPollPass,
     recordQueueMessages,
+    recordRemoteWrites,
     recordShapeProbePass,
+    refuseRemoteSideEffects,
+    refuseRemoteWrites,
     RELATION_FUNCTION_PREFIX,
     RELAY_SIGNATURE_HEADER,
     RelayMember,
+    remoteDataPollIntervalMs,
+    remoteDataReadOnlyError,
+    remoteDataSideEffectError,
+    remoteDataUnavailableError,
+    remoteDataVerdict,
+    remoteWriteConflictError,
+    remoteWriteRefusals,
+    remoteWriteRefusedError,
+    replayRemoteWrites,
     revokeAdminTokenRecord,
     runSocketPool,
     SCAN_DEP,
     selectExpiredIds,
     selectMatchingIds,
     selectShapeRows,
+    serveReplicaFrame,
     ShardRunner,
     siblingSecretOf,
     stableStringify,
     stableWireKey,
+    storedUpdateOf,
     subscriptionFrames,
     summarizeFanoutTopics,
     summarizeSubscriptions,
     TransactionHeadroomTracker,
+    triggerInsertedIdIn,
     trimIdempotent,
     trySendFrame,
     UNVOUCHABLE_DEP,
+    validateRemoteWriteSet,
     VECTOR_BACKFILL_MAX_PAGES,
+    VECTOR_WRITE_METHODS,
     verifyAdminTokenDigest,
     verifySiblingBody,
     writeGlobalShapeSnapshot,
@@ -252,7 +286,8 @@ import {
 } from "@lunora/shard-engine";
 import { decodeWire, encodeWire, isPlainObject, needsWireEncoding } from "@lunora/wire";
 
-import { ADMIN_SIGNAL_HEADER, isValidAdminTokenName, verifyAdminSignal } from "../../../shared/admin-token";
+import { ADMIN_SIGNAL_HEADER, isValidAdminTokenName, verifyAdminSignalGrant } from "../../../shared/admin-token";
+import type { AdminTokenScope } from "../../../shared/admin-token-scope";
 import { ADMIN_TOKEN_SCOPES, isAdminTokenScope } from "../../../shared/admin-token-scope";
 import { toBase64Url } from "../../../shared/base64";
 import type { BatchEntry } from "../../../shared/batch-wire";
@@ -393,6 +428,7 @@ import {
 import { buildBatchEntryRequest } from "./batch";
 import CdcMeta from "./cdc-meta";
 import { CdcRetentionRunner } from "./cdc-retention";
+import { ClientOrder } from "./client-order";
 import { deliveryAccessDenied, isDeliveryAccessDenied } from "./delivery-access-denied";
 import type { DeliveryAuthorization, DeliveryAuthorizationRequest, DeliveryPermit } from "./delivery-authorization";
 import { DeliveryFence, validDeliveryPermit } from "./delivery-authorization";
@@ -420,6 +456,7 @@ import watchPendingWork from "./unawaited-work";
  */
 const ROOT_ONLY_ADMIN_OPS: ReadonlySet<string> = new Set([
     ADMIN_FUNCTIONS.createAdminToken,
+    ADMIN_FUNCTIONS.expireAdminToken,
     ADMIN_FUNCTIONS.listAdminTokens,
     ADMIN_FUNCTIONS.pitrRestore,
     ADMIN_FUNCTIONS.recordAuthEvent,
@@ -430,6 +467,33 @@ const ROOT_ONLY_ADMIN_OPS: ReadonlySet<string> = new Set([
     ADMIN_FUNCTIONS.runAs,
     ADMIN_FUNCTIONS.verifyAdminToken,
 ]);
+
+/**
+ * The frames a named token's admin socket may send: its handshake and unsubscribes, and subscriptions to admin reads that
+ * are not root-only. Anything else (a user query, a table `shape_subscribe`, a `stream`, a whisper) would run beside the
+ * admin reads on a socket that skipped the tenant gate at upgrade, and does more than that token's HTTP admin calls can.
+ */
+const namedAdminFrameAllowed = (envelope: SubscriptionEnvelope): boolean => {
+    if (envelope.type === "connect" || envelope.type === "unsubscribe") {
+        return true;
+    }
+
+    const functionPath = envelope.query?.functionPath;
+
+    return (
+        envelope.type === "subscribe" &&
+        typeof functionPath === "string" &&
+        functionPath.startsWith(ADMIN_FUNCTION_PREFIX) &&
+        !ROOT_ONLY_ADMIN_OPS.has(functionPath)
+    );
+};
+
+/** An upgrade carrying an admin signal that no credential here accepted. */
+const refusesUnacceptedSignal = (request: Request, admitted: boolean): boolean => !admitted && request.headers.has(ADMIN_SIGNAL_HEADER);
+
+/** The attachment fields that mark a socket as a named token's, and when its authority ends. A root socket carries neither. */
+const namedAdminStamp = (grant: undefined | { name?: string; until?: number }): Pick<SocketAttachment, "adminToken" | "adminUntil"> =>
+    grant?.name === undefined || grant.until === undefined ? {} : { adminToken: grant.name, adminUntil: grant.until };
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/u;
 
@@ -621,6 +685,12 @@ const MAX_PENDING_SOCKETS = 1024;
  * ponytail: a pending socket on a quiet shard lingers until the next upgrade; it holds a slot, not work.
  */
 const PENDING_CONNECT_DEADLINE_MS = 10_000;
+
+/**
+ * How long a mutation waits for an earlier one its client sent to this shard. Past it the stream
+ * goes on without the missing request, so one lost request cannot stall a client for longer.
+ */
+const CLIENT_ORDER_WAIT_MS = 5000;
 
 /** `authenticated: false` only on a pending socket, so the attachment budget is spent only when the flag matters. */
 const pendingAttachment = (authenticated: boolean, now: number): { authenticated?: false; pendingSince?: number } =>
@@ -1222,6 +1292,8 @@ interface RequestScope {
  */
 interface QueryAttribution {
     cacheHit?: boolean;
+    /** The deployed rows a `--remote-data` dispatch ran against, fixed when it passed the gate. */
+    dataSource?: RequestLogDataSource;
     readTables?: Set<string>;
 }
 
@@ -2140,6 +2212,136 @@ const IMPORT_SESSION_FUNCTIONS: ReadonlySet<string> = new Set([
  * `serializeAttachment` so they survive hibernation.
  */
 
+/** Throws unless this session may commit a mutation to the deployed shard. */
+const assertRemoteWritable = (link: RemoteDataLink, system: boolean): void => {
+    if (!link.writes) {
+        throw remoteDataReadOnlyError(link.environment);
+    }
+
+    if (system) {
+        throw remoteWriteRefusedError(link.environment, "a scheduled, cron or lifecycle-hook mutation");
+    }
+};
+
+/** One mutation run's `--allow-remote-writes` capture: what its `ctx.db` wrote and the tables it read. */
+interface RemoteWriteCapture {
+    /** The function whose `ctx.db` made the first write, named in the deployed audit entry. */
+    functionPath?: string;
+    /** Every row an insert stored during the run, a trigger's included, as stored before its `after` triggers ran. */
+    inserted: Map<string, Map<string, Record<string, unknown>>>;
+    /** A `.memory()` table a trigger or cascade wrote during the run, which the handler-facing `ctx.db` cannot see. */
+    memoryWrite?: string;
+    /** Why the set must not commit though the handler returned: a bulk write it caught had partly applied. */
+    refused?: Error;
+    tables: Set<string>;
+    /** Every update stored outside a trigger during the run, in order, as `storedUpdateOf` reads it. */
+    updated: StoredUpdate[];
+    writes: RemoteWrite[];
+}
+
+/**
+ * The caller a mutation span runs for, resolved by the ctx that opened it rather than read from the shard's
+ * per-request fields, which a sibling dispatch may have overwritten by the time an action's `ctx.runMutation` runs.
+ * Only a `--remote-data` mirror reads it: the deployed replay runs as `identity` / `userId`, a `system` dispatch is
+ * refused, and `replay` keys the deployed dedup row.
+ */
+interface TransactionCaller {
+    identity?: Record<string, unknown>;
+    /** The span's own replay key: a composed mutation's is derived from its action's key and call order. */
+    replay?: { mutationId: string; namespace: string };
+    /** A scheduler, cron or lifecycle dispatch. */
+    system: boolean;
+    userId?: string;
+}
+
+interface RemoteWriteRun<T> extends RemoteWriteCapture {
+    position: { appliedSeq: number; epoch: string };
+    result: T;
+}
+
+/** The replay key of a write set whose ops did not parse, when the rest of it does. */
+const replayKeyOf = (args: Record<string, unknown>): RemoteWriteSet["replay"] => {
+    try {
+        return parseRemoteWriteSet({ ...args, writes: [] }).replay;
+    } catch {
+        return undefined;
+    }
+};
+
+/** The local caller a remote write set replays as, or `undefined` for an anonymous one. */
+const remoteWriteCaller = (userId: string | undefined, identity: Record<string, unknown> | undefined): RemoteWriteSet["identity"] =>
+    userId === undefined && identity === undefined
+        ? undefined
+        : { ...(identity === undefined ? {} : { identity }), ...(userId === undefined ? {} : { userId }) };
+
+/** A captured run's write set; `tables` covers what it wrote as well as what it read, a blind write included. */
+const remoteWriteSetOf = (
+    run: RemoteWriteRun<unknown>,
+    caller: RemoteWriteSet["identity"],
+    replay: Omit<NonNullable<RemoteWriteSet["replay"]>, "result"> | undefined,
+): RemoteWriteSet => {
+    return {
+        baseSeq: run.position.appliedSeq,
+        epoch: run.position.epoch,
+        ...(run.functionPath === undefined ? {} : { functionPath: run.functionPath }),
+        ...(caller === undefined ? {} : { identity: caller }),
+        ...(replay === undefined ? {} : { replay: { ...replay, result: run.result } }),
+        tables: [...new Set([...run.tables, ...run.writes.map((write) => write.table)])],
+        writes: run.writes,
+    };
+};
+
+/** The `ctx.db` methods that write a row. */
+const DATABASE_WRITE_METHODS: ReadonlySet<string> = new Set([
+    "delete",
+    "deleteAll",
+    "deleteMany",
+    "deleteWhere",
+    "insert",
+    "insertMany",
+    "insertManyUnsafe",
+    "patch",
+    "patchIf",
+    "patchMany",
+    "patchWhere",
+    "replace",
+    "restore",
+    "wipeShard",
+]);
+
+/** A `--remote-data` mirror's `ctx.db`: reads pass, and every write is refused before it reaches SQLite. */
+const refuseMirrorWrites = <T extends object>(database: T, environment: string, functionPath: string): T =>
+    new Proxy(database, {
+        get(target, property, receiver) {
+            const value: unknown = Reflect.get(target, property, receiver);
+
+            if (typeof property === "string" && DATABASE_WRITE_METHODS.has(property) && typeof value === "function") {
+                // A rejection, not a throw: a writer method's caller may only attach `.catch()`.
+                return (): Promise<never> => Promise.reject(remoteDataReadOnlyError(environment, functionPath));
+            }
+
+            return value;
+        },
+    });
+
+/**
+ * The `ensureFresh` calls one wait for a cursor may take. A call can join a catch-up started for a weaker
+ * requirement, which ends short of the cursor and answers `stale`; the next call starts a catch-up of its own.
+ */
+const REMOTE_DATA_FRESH_CALLS = 3;
+
+/** Bring a `--remote-data` mirror up to at least `minSeq`: `stale` only once every call fell short. */
+const remoteDataFreshAt = async (link: RemoteDataLink, minSeq: number | undefined): Promise<ReplicaReadiness> => {
+    let readiness = await link.replica.ensureFresh(minSeq);
+
+    for (let call = 1; readiness === "stale" && call < REMOTE_DATA_FRESH_CALLS; call += 1) {
+        // eslint-disable-next-line no-await-in-loop -- each call starts the catch-up the previous one could only join
+        readiness = await link.replica.ensureFresh(minSeq);
+    }
+
+    return readiness;
+};
+
 abstract class ShardDO {
     /**
      * Per-socket cap on concurrent stream iterators. Each in-flight stream
@@ -2798,6 +3000,12 @@ abstract class ShardDO {
     private currentRequestClientSeq: number | undefined;
 
     /**
+     * Admits each client's mutations in the order the client sent them. The
+     * stream lives in this shard's memory; see {@link ClientOrder}.
+     */
+    private readonly clientOrder = new ClientOrder(CLIENT_ORDER_WAIT_MS);
+
+    /**
      * The in-flight push's custom-mutator classification, stashed by `fetch`
      * before `handleRpc` so the in-transaction bookkeeping ({@link
      * ShardDO.commitMutationBookkeeping}) can advance the `__client_watermark` for
@@ -3341,6 +3549,29 @@ abstract class ShardDO {
     private readonly replica: ReturnType<typeof createReplicaLink>;
 
     /**
+     * Set when `lunora dev --remote-data <env>` started this worker and this DO is an owner: `replica` is then the
+     * follower of the DEPLOYED shard of the same name (plan 798), and this DO refuses every write so its copy can
+     * never disagree with the rows it mirrors.
+     */
+    private readonly remoteData: RemoteDataLink | undefined;
+
+    /** Whether the last `--remote-data` follow tick failed, so open live queries hear of an outage once. */
+    private remoteDataFollowFailing = false;
+
+    /**
+     * The changelog seq of a deployed commit this session made that the mirror has not pulled yet. Every follow waits
+     * for it until it lands: the staleness window would otherwise answer the next read from rows without it.
+     */
+    private remoteDataCommitFloor: number | undefined;
+
+    /**
+     * The `--allow-remote-writes` capture in flight: the logical writes the handler-facing `ctx.db` recorded and the
+     * tables the mutation read. Set only inside the capture transaction, which holds the writer gate, so it belongs
+     * to the one mutation running (see {@link ShardDO.captureRemoteWrites}).
+     */
+    private remoteWriteCapture: RemoteWriteCapture | undefined;
+
+    /**
      * The owner half of the replica seam — what answers `/_lunora/replica` for
      * the replicas following this shard. Present on every DO, because a DO
      * cannot know whether anything follows it until something asks.
@@ -3626,7 +3857,7 @@ abstract class ShardDO {
                     .filter((table) => this.tableColumns(table.name).length > 0)
                     .reduce((total, table) => total + table.rowCount, 0),
         };
-        this.replica = createReplicaLink({
+        const followerHost: ReplicaFollowerHost = {
             ...sibling,
             applyChanges: async (changes) => {
                 // One storage transaction per page: the follow cursor only moves past a
@@ -3634,7 +3865,7 @@ abstract class ShardDO {
                 // before it applied behind a cursor that says they were not.
                 // Independent: waits for the writer gate rather than failing the page when another
                 // transaction happens to be open on this DO.
-                const { applied } = await this.runInTransaction(() => this.runShardApplyCdc({ changes }), { independent: true });
+                const { applied } = await this.runLocalTransaction(() => this.runShardApplyCdc({ changes, replay: true }), { independent: true });
 
                 // Same post-replay step the `applyCdc` admin RPC takes: replayed
                 // rows are real writes, so any live subscriber on this DO has to
@@ -3651,12 +3882,16 @@ abstract class ShardDO {
                 return applied;
             },
             exportRows: async () => this.runShardExport({}),
-            importRows: async (rows) => this.runShardImport({ rows }),
+            // Both replay arms copy rows the source's triggers already wrote, so the writer must not fire them again.
+            importRows: async (rows) => this.runShardImport({ replay: true, rows }),
             reportError: (scope, error) => {
                 this.recordShapeError(scope, error);
             },
             transactionLimits: () => this.transactionLimits(),
-        });
+        };
+
+        this.remoteData = createRemoteDataLink(followerHost, this.currentShardKey());
+        this.replica = this.remoteData?.replica ?? createReplicaLink(followerHost);
 
         this.armWebSocketKeepalive();
     }
@@ -3673,39 +3908,8 @@ abstract class ShardDO {
         if (!this.deliveryAuthorization) {
             return this.runner.handleFetch(request);
         }
-        const url = new URL(request.url);
-        if (url.pathname === "/_lunora/delivery-fence") {
-            return this.installDeliveryFence(request);
-        }
-        if (!this.deliveryRoleSupported()) {
-            if (this.runner.shardKey !== undefined && parseReplicaName(this.runner.shardKey) !== undefined) {
-                return new Response("replica does not support delivery authorization; route to owner", { status: 421 });
-            }
-            return jsonResponse({ error: { code: "NOT_IMPLEMENTED", message: DELIVERY_MODE_UNSUPPORTED } }, 501);
-        }
-        if (request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
-            // A `defineWebSocket` route runs its mutations per frame, which delivery authorization does not cover: its
-            // broadcasts would be dropped while the handler still ran. Refused, as the other unsupported modes are.
-            if (this.socketRoute(url.pathname) !== undefined) {
-                return jsonResponse({ error: { code: "NOT_IMPLEMENTED", message: DELIVERY_MODE_UNSUPPORTED } }, 501);
-            }
-            return this.runner.handleFetch(request);
-        }
-        if (url.pathname === "/rpc-batch" && request.method === "POST") {
-            return this.runner.handleFetch(request);
-        }
-        if (url.pathname === "/_lunora/route") {
-            return jsonResponse({ relayCount: 0 });
-        }
-        // The socket's scheduled re-auth: it moves a deadline and compares claims, and delivers nothing, so it is not
-        // a mode the authorization hook has to cover. Refusing it would reconnect every socket each half window.
-        if (url.pathname === SOCKET_REAUTH_PATH && request.method === "POST") {
-            return this.runner.handleFetch(request);
-        }
-        if (url.pathname !== "/rpc" || request.method !== "POST") {
-            return jsonResponse({ error: { code: "NOT_IMPLEMENTED", message: DELIVERY_MODE_UNSUPPORTED } }, 501);
-        }
-        return this.fetchAuthorizedRpc(request);
+
+        return this.fetchWithDeliveryAuthorization(request);
     }
 
     /**
@@ -4178,7 +4382,9 @@ abstract class ShardDO {
     protected async dispatchReactors(changed: Set<string>, runs: Map<string, number>): Promise<void> {
         const paths = this.lifecycleHookPaths("reactor");
 
-        if (paths.length === 0) {
+        // A mirror's rows move only by replaying the deployed changelog, which already carries what the deployed
+        // reactors wrote.
+        if (paths.length === 0 || this.remoteData !== undefined) {
             return;
         }
 
@@ -4599,128 +4805,23 @@ abstract class ShardDO {
         }
     }
 
-    protected async runInTransaction<T>(handler: () => Promise<T> | T, options?: { independent: true }): Promise<T> {
-        // Generated dispatch tracks nesting by caller context. An independent
-        // caller must wait on the writer gate even if another transaction is open.
-        if (this.transactionDepth > 0 && !options?.independent) {
-            throw new LunoraError("NESTED_TRANSACTION", "nested transactions are not supported in SQLite-in-DO", { status: 500 });
+    /**
+     * `onRetry` runs whenever a `--remote-data` mirror abandons a run of `handler`: before running it again after
+     * a write conflict, and before answering with the result an earlier run of the same request committed. A caller
+     * that buffers per-run side effects (the generated mutation span's deferred object deletes) drops the run's.
+     */
+    protected async runInTransaction<T>(
+        handler: () => Promise<T> | T,
+        options?: { caller?: TransactionCaller; independent: true; onRetry?: () => void },
+    ): Promise<T> {
+        // Every mutation opens its span here however it was reached: the RPC, an action's `ctx.runMutation`, a room
+        // handler, a lifecycle hook. On a `--remote-data` mirror none of them may write the mirror; the follower's own
+        // replay is the one writer, and it calls `runLocalTransaction` directly.
+        if (this.remoteData !== undefined) {
+            return this.runRemoteDataTransaction(this.remoteData, handler, options);
         }
 
-        const sqlHandle = this.shardHost.sql as TransactionSqlLike | undefined;
-
-        if (!sqlHandle || typeof sqlHandle.exec !== "function") {
-            throw new LunoraError("SQL_UNAVAILABLE", "storage.sql is not available on this ShardDO state", { status: 500 });
-        }
-
-        // workerd FORBIDS raw `BEGIN`/`COMMIT`/`SAVEPOINT` SQL inside a Durable
-        // Object ("please use the state.storage.transaction() ... APIs instead")
-        // — issuing them throws and fails every transactional mutation. Both
-        // guarantees the handler needs are contract primitives:
-        // `ShardHost.runSerialized` is the single-writer gate and
-        // `ShardHost.transaction` the atomic, auto-rolling-back boundary, and
-        // `ShardRunner.runInTransaction` composes them in that order. The
-        // `storage.sql` guard above still ensures the handler's SQL has a
-        // connection.
-        //
-        // Only the depth bookkeeping stays here: it is `ShardDO` state, and the
-        // nested-transaction error above reads it.
-        // Opened INSIDE the gate, next to `transactionDepth`, so a dispatch still
-        // waiting on `runSerialized` cannot install its queue over the one the
-        // running transaction is filling. `queued` escapes to the flush below;
-        // when the transaction throws we never reach it and the work is dropped.
-        const requestScope = this.captureRequestScope();
-        let queued: (() => Promise<void> | void)[] = [];
-        // This transaction's link in the shard-wide hook chain. Assigned by
-        // `onCommitted` below, which the runner calls before it releases the gate.
-        let flushed: Promise<void> = Promise.resolve();
-
-        let result: T;
-
-        try {
-            result = await this.runner.runInTransaction(
-                async () => {
-                    // Reached only once the gate admits this call, so a queued independent caller sees
-                    // 0 here. A call that re-entered the gate from inside an open transaction sees 1
-                    // and must fail before touching the outer transaction's bookkeeping, which its
-                    // `finally` below would otherwise clear while that transaction is still running.
-                    // The Node host never reaches this for a re-entrant call: its lock is re-entrant, so the
-                    // nested `BEGIN` fails in SQLite first, which is just as loud.
-                    if (this.transactionDepth > 0) {
-                        throw new LunoraError("NESTED_TRANSACTION", "nested transactions are not supported in SQLite-in-DO", { status: 500 });
-                    }
-
-                    // Another dispatch may have run while this caller waited on the gate, leaving its
-                    // identity in the shared per-request fields; pin this caller's back before its handler.
-                    this.restoreRequestScope(requestScope);
-                    this.transactionDepth = 1;
-                    this.transactionRequestScope = requestScope;
-                    queued = [];
-                    this.afterCommitQueue = queued;
-
-                    try {
-                        return await handler();
-                    } finally {
-                        this.transactionDepth = 0;
-                        this.transactionRequestScope = undefined;
-                        this.afterCommitQueue = undefined;
-                    }
-                },
-                () => {
-                    // The hooks themselves must NOT run under the gate — one is a
-                    // remote embed plus a Vectorize upsert, and holding the gate for
-                    // that stalls every dispatch on the shard. But run loose, two of
-                    // them race: the gate admits the next mutation the moment this
-                    // one commits, so a slow hook for `body: "v1"` can land AFTER the
-                    // fast hook for the `"v2"` that overwrote it — and the row then
-                    // says "v2" while its vector says "v1", permanently, until the
-                    // next write to that row. Insert-then-delete is the worse shape:
-                    // the delete's hook lands first, the insert's upsert after it,
-                    // and the vector outlives the row it points at.
-                    //
-                    // So only the LINKING happens here, inside the gate, where commit
-                    // order is the one thing that is knowable; the work itself runs
-                    // on the chain, outside it. Ordered, not serialized: the next
-                    // transaction still commits while this hook is in flight.
-                    // A transaction that queued nothing has no hooks to order, so it
-                    // takes no link: an empty one would grow the chain on every
-                    // mutation of a shard that has no hooks at all, and — the reason
-                    // it matters here — would make such a mutation inherit the wait
-                    // of a stalled hook it has nothing to do with.
-                    if (queued.length === 0) {
-                        return;
-                    }
-
-                    // Stall recovery rides on the link itself — see `linkAfterCommit`.
-                    flushed = this.linkAfterCommit(async () => flushAfterCommit(queued));
-                },
-            );
-        } catch (error) {
-            // The rollback undid any companion marker this transaction verified; a memo
-            // that still held it would skip the re-check on the next write. Here rather
-            // than in the RPC catch, so every caller (reactors included) is covered.
-            this.invalidateCompanionMemo();
-            // Same for an epoch minted or bumped, or a `__cdc_log` migrated, inside it.
-            this.cdcMeta.invalidateCdcMetaCache();
-
-            throw error;
-        }
-
-        // Wait for THIS transaction's link (and, transitively, every earlier one)
-        // rather than for `afterCommitTail`, which a later transaction may have
-        // already extended. The dispatch's response still implies its own hooks
-        // were attempted, as it did before the chain.
-        //
-        // Bounded, and bounded on the WAIT rather than on the chain — see
-        // {@link waitForAfterCommit} for why the distinction is the whole fix.
-        // A transaction that queued no hooks has no link and skips this outright;
-        // one arriving at an already-stalled chain links and skips it too.
-        if (queued.length === 0 || this.afterCommitStalled) {
-            return result;
-        }
-
-        this.afterCommitStalled = !(await waitForAfterCommit(flushed));
-
-        return result;
+        return this.runLocalTransaction(handler, options);
     }
 
     /**
@@ -4813,6 +4914,45 @@ abstract class ShardDO {
             message: `dropStalePatches: discarded a stale patch on "${event.table}" row ${event.id} (fields: ${event.fields.join(", ")}) — those fields changed after the caller's baseline`,
             timestamp: Date.now(),
         });
+    }
+
+    /**
+     * Note a row write while a remote-write capture is open. The generated handler ctx calls it from the writer's
+     * `broadcast`, which reports an insert or update after the row is stored and before its `after` triggers run:
+     * what a trusted replay must store, since the deployed writer runs those triggers again.
+     */
+    protected recordRemoteWriteDelta(delta: MutationDelta, write: RowWriteDetail): void {
+        const capture = this.remoteWriteCapture;
+
+        if (capture === undefined) {
+            return;
+        }
+
+        // A derived write bypasses the handler-facing refusal, and the deployed replay derives it again into a row
+        // that emits no changelog entry, so the mirror would never see it.
+        if (this.memoryTables().has(delta.table)) {
+            capture.memoryWrite ??= delta.table;
+        }
+
+        const update = storedUpdateOf(delta, write);
+
+        if (update !== undefined) {
+            capture.updated.push(update);
+        }
+
+        if (delta.op !== "insert" || delta.row === undefined) {
+            return;
+        }
+
+        let rows = capture.inserted.get(delta.table);
+
+        if (rows === undefined) {
+            rows = new Map();
+            capture.inserted.set(delta.table, rows);
+        }
+
+        // Copied: the `after` triggers receive this same object and may change it in place.
+        rows.set(delta.key, structuredClone(delta.row));
     }
 
     /**
@@ -5287,6 +5427,44 @@ abstract class ShardDO {
     // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass overrides this and uses `this` to build a schema-aware writer
     protected runShardImport(_args: RunShardImportArgs): Promise<ImportShardResult> {
         return Promise.resolve({ conflicts: 0, deleted: 0, errors: [], inserted: {}, replaced: 0 });
+    }
+
+    /**
+     * The schema-aware writer admin ops write through; `auth` stamps `.serverDefault()` columns as that caller. It
+     * keeps Vectorize in sync like a mutation's writer unless `vectorSync: false` (a changelog replay), and fires no
+     * app triggers under `replay` (a follower copying rows its source's triggers already wrote).
+     */
+    // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass overrides this and uses `this` to build a schema-aware writer
+    protected adminWriter(
+        _headroom?: TransactionHeadroomTracker,
+        _auth?: ServerDefaultContextLike["auth"],
+        _options?: { replay?: boolean; vectorSync?: false },
+    ): DatabaseWriterLike {
+        throw new LunoraError("NOT_IMPLEMENTED", "this shard has no schema bound, so it has no writer", { status: 500 });
+    }
+
+    /**
+     * The deployed changelog a remote write set is validated against, or `undefined` when this shard keeps none.
+     * A seam so a test can script the changelog the way the follow tests do.
+     */
+    protected remoteWriteOwnerView(): RemoteWriteOwnerView | undefined {
+        const epoch = this.currentCdcEpoch();
+
+        if (epoch === undefined) {
+            return undefined;
+        }
+
+        const sql = this.sql as SqlExec;
+
+        return {
+            cursor: () => this.currentCdcCursor() ?? 0,
+            // Read when validation runs, under the writer gate: a reset or restore while the set waited for the gate
+            // changes it, and the set must then be refused as forked.
+            epoch: () => this.currentCdcEpoch() ?? epoch,
+            // The KEY floor: validation asks whether any entry touched a table, which compacted payloads still answer.
+            keyFloor: () => minCdcSeq(sql),
+            touches: (sinceSeq, tables) => cdcTouchesTables(sql, sinceSeq, tables),
+        };
     }
 
     /**
@@ -5837,29 +6015,7 @@ abstract class ShardDO {
                 this.deliveryFence.recordReceipt(namespace, this.currentRequestMutationId, this.currentDeliveryPermit, now);
             }
 
-            // Throttled GC: drop dedup rows past the retention window at most once
-            // per interval per warm instance.
-            if (now - this.lastIdempotencyTrimAt > IDEMPOTENCY_GC_INTERVAL_MS) {
-                // Stamp BEFORE the sweep, not after: the throttle guard is the
-                // only thing that stops this running again, so a trim that
-                // throws must still push the next attempt out by a full
-                // interval. Stamping after left a persistently failing
-                // full-scan DELETE re-running inside every subsequent
-                // mutation's write transaction, swallowed by the catch below
-                // and getting more expensive each time. Both siblings
-                // (`durable-stream-runner.trim`, `cdc-retention`) stamp first.
-                this.lastIdempotencyTrimAt = now;
-                try {
-                    if (this.deliveryAuthorization) {
-                        this.deliveryFence.trimReceipts(now - IDEMPOTENCY_RETENTION_MS);
-                    }
-                    // Keep the authority marker and native result in lockstep: a
-                    // failed receipt delete must leave the corresponding result row.
-                    trimIdempotent(this.sql as SqlExec, now - IDEMPOTENCY_RETENTION_MS);
-                } catch {
-                    // Retention is best-effort; receipt writes above still fail the mutation atomically.
-                }
-            }
+            this.trimIdempotencyThrottled(now);
         } catch (error) {
             if (this.deliveryAuthorization) {
                 throw error;
@@ -6125,7 +6281,14 @@ abstract class ShardDO {
      * and CDC-off shards.
      */
     protected mutationCommitCursor(): number | undefined {
-        return this.currentRequestMutationId === undefined ? undefined : this.currentCdcCursor();
+        // A `--remote-data` mirror that has not pulled a commit of this session holds no cursor of its own that proves
+        // the write is there: a client already at its cursor would drop the optimistic layer and refold without it.
+        // With none, the client keeps the optimistic value until a frame supersedes it.
+        if (this.currentRequestMutationId === undefined || this.remoteDataCommitFloor !== undefined) {
+            return undefined;
+        }
+
+        return this.currentCdcCursor();
     }
 
     /**
@@ -6958,7 +7121,22 @@ abstract class ShardDO {
      * `forget` land on opposite sides of the COMMIT.
      */
     protected scheduleOutbox(): ScheduleOutbox {
-        return this.scheduleOutboxRunner.scheduleOutbox();
+        const outbox = this.scheduleOutboxRunner.scheduleOutbox();
+        const link = this.remoteData;
+
+        if (link === undefined) {
+            return outbox;
+        }
+
+        // A mutation's schedules are taken into custody inside its transaction. On a mirror that transaction is
+        // rolled back and committed deployed-side without them, and the job would run on the local scheduler, so the
+        // custody step refuses and the throw rolls the mutation back with it.
+        return {
+            ...outbox,
+            record: () => {
+                throw this.remoteDataRefusedError(link, "ctx.scheduler inside a mutation is not replayed to the deployed shard");
+            },
+        };
     }
 
     /**
@@ -7498,6 +7676,8 @@ abstract class ShardDO {
         return (table, idOrScan, exact) => {
             scope?.tracker.recordRead(table, idOrScan ?? SCAN_DEP);
             scope?.footprint.onRead(table, idOrScan ?? SCAN_DEP, exact);
+            // A remote write set is validated against every table its mutation read.
+            this.remoteWriteCapture?.tables.add(table);
 
             // Attribute a scan ONLY on the explicit `SCAN_DEP` sentinel. A
             // predicated (indexed) `findMany` calls `onRead(table)` with no id
@@ -7568,7 +7748,7 @@ abstract class ShardDO {
      *
      * One accessor rather than three, because it is one decision — "how this
      * deployment configured its ctx-db" — and the emitter should not have to
-     * grow a line per knob. Only keys the app actually set are present, so
+     * grow a line per knob. Only knobs the app actually set are present, so
      * spreading never overwrites an engine default with `undefined`.
      *
      * Handing over `cache` is what makes writes invalidate at row + index-range
@@ -7588,11 +7768,17 @@ abstract class ShardDO {
         cache?: ReactiveCache;
         companionMemo: CompanionMemo;
         maxRelationKeys?: number;
+        onForeignKeyRead: (table: string) => void;
         relationExistsPushDown?: "always" | "auto" | "never";
     } {
         return {
             ...this.ctxDbRelationOptions,
             companionMemo: this.companionMemo,
+            // Only a remote write set treats a foreign-key check as a read: the parent changing deployed-side must
+            // conflict it. Outside a capture this is a no-op, so live queries and reactors keep their watch sets.
+            onForeignKeyRead: (table) => {
+                this.remoteWriteCapture?.tables.add(table);
+            },
             ...(this.reactiveCache === undefined ? {} : { cache: this.reactiveCache }),
         };
     }
@@ -8053,8 +8239,65 @@ abstract class ShardDO {
         scope: SensitiveScope = NO_SENSITIVE_SCOPE,
     ): T {
         const deps = this.databaseTelemetryDeps("db", functionPath, anchor, sink, scope);
+        const instrumented = deps === undefined ? database : instrumentDatabase(database, deps);
 
-        return deps === undefined ? database : instrumentDatabase(database, deps);
+        // An action writes through `ctx.db` with no transaction, past the `runInTransaction` refusal. The follower's
+        // replay writes through its own writer, never one built here, so it is unaffected. A mirror started with
+        // `--allow-remote-writes` lets a mutation's writes through to `handlerDb`'s capture, which refuses the rest.
+        return this.remoteData === undefined || this.remoteData.writes
+            ? instrumented
+            : refuseMirrorWrites(instrumented, this.remoteData.environment, functionPath);
+    }
+
+    /**
+     * The handler-facing `ctx.db` for a function of `kind`. On a `--remote-data` mirror its writes join the open
+     * remote-write capture only when `kind` is `mutation`, so an action's direct write is refused even while a
+     * mutation's capture is open beside it; elsewhere it is `database` itself.
+     */
+    protected handlerDb<T extends object>(database: T, functionPath: string, kind: string | undefined): T {
+        return this.remoteData === undefined ? database : this.recordRemoteDataWrites(this.remoteData, database, functionPath, kind);
+    }
+
+    /**
+     * Refuse, on a handler `ctx` of `kind`, the calls a `--remote-data` mirror cannot let through. On any mirror,
+     * `ctx.vectors` writes: the deployed replay syncs the deployed index from the rows it commits, and a direct write
+     * would land in that index beside it. In a mutation with `--allow-remote-writes`, the unbuffered I/O a write
+     * conflict would repeat (see `remoteWriteRefusals`). Elsewhere it changes nothing.
+     */
+    protected guardRemoteSideEffects(context: Record<string, unknown>, kind: string | undefined): void {
+        const link = this.remoteData;
+
+        if (link === undefined) {
+            return;
+        }
+
+        refuseRemoteSideEffects(context, { vectors: VECTOR_WRITE_METHODS }, (call) =>
+            remoteDataSideEffectError(
+                link.environment,
+                call,
+                "the deployed shard syncs its Vectorize index from the rows it commits; a direct vector write would bypass that",
+            ),
+        );
+
+        if (link.writes && kind === "mutation") {
+            refuseRemoteSideEffects(context, remoteWriteRefusals(context), (call) =>
+                remoteDataSideEffectError(
+                    link.environment,
+                    call,
+                    "a write conflict runs this mutation again, which would repeat it; call it from an action after ctx.runMutation commits",
+                ),
+            );
+        }
+    }
+
+    /**
+     * The `.global()` writer a handler's `ctx.db` routes to. On a `--remote-data` mirror it is the deployed D1, so
+     * every write on it is refused, a cascade's or a trigger's included; elsewhere it is `database` itself.
+     */
+    protected handlerGlobalDb<T extends object>(database: T): T {
+        const link = this.remoteData;
+
+        return link === undefined ? database : refuseRemoteWrites(database, (reason) => this.remoteDataRefusedError(link, reason));
     }
 
     /**
@@ -8428,6 +8671,21 @@ abstract class ShardDO {
             return;
         }
 
+        // A named token's admin socket reads admin introspection and does nothing else (see `namedAdminFrameAllowed`).
+        if (inboundAttachment.adminToken !== undefined && !namedAdminFrameAllowed(envelope)) {
+            this.sendFrame(
+                ws,
+                JSON.stringify({
+                    id: (envelope as { id?: string }).id,
+                    message: "a named admin token's socket may only subscribe to admin reads",
+                    type: "error",
+                }),
+                "control",
+            );
+
+            return;
+        }
+
         // The topics whose refusal this socket's cleanup did send, so the gate below does not send one a second time.
         const retiredTopics = new Set<string>();
 
@@ -8484,6 +8742,38 @@ abstract class ShardDO {
             return;
         }
 
+        // A subscription's first run reads the mirror like a query does, so it catches up first. The follow alarm is
+        // armed here, on an accepted socket: one armed during the upgrade can fire before the socket counts, and stop.
+        if (this.remoteData !== undefined && (envelope.type === "subscribe" || envelope.type === "shape_subscribe" || envelope.type === "stream")) {
+            const following = this.followRemoteData(this.remoteData);
+
+            // The follow is a network round-trip: an unsubscribe for this id, or the socket closing, during it makes
+            // the frame moot, and it must neither register nor be answered.
+            if (
+                !(await this.subscribeOutlivedLoad(
+                    ws,
+                    envelope.id,
+                    following.then(() => undefined),
+                ))
+            ) {
+                return;
+            }
+
+            const unavailable = await following;
+
+            // With a retry hint, as `refuseLiveQueriesOnce` gives: the query is not registered, so no follow tick
+            // could bring it back once the deployed shard answers again.
+            if (unavailable !== undefined) {
+                const retryAfterMs = this.remoteData.replica.isDivergent() ? undefined : remoteDataPollIntervalMs(this.env);
+
+                this.sendSubscriptionError(ws, envelope.id, unavailable.code, unavailable.message, undefined, retryAfterMs);
+
+                return;
+            }
+
+            await this.armRemoteDataFollow(this.remoteData);
+        }
+
         if (envelope.type === "subscribe" && envelope.query) {
             await this.handleSubscribeFrame(ws, envelope, envelope.query);
 
@@ -8530,8 +8820,54 @@ abstract class ShardDO {
      * routes. Injected into {@link ShardRunner} as the host-specific handler while
      * the engine is progressively extracted.
      */
-    // eslint-disable-next-line sonarjs/cognitive-complexity -- the DO's central request router; the branching IS the route table, and splitting the request lifecycle across helpers would hurt readability more than the score costs
     protected async handleFetchCloudflare(request: Request): Promise<Response> {
+        const release = await this.admitInClientOrder(request);
+
+        try {
+            return await this.dispatchFetchCloudflare(request);
+        } finally {
+            release();
+        }
+    }
+
+    /**
+     * Waits until the mutation this request carries is the next one its client
+     * sent to this shard. A request without the order headers, a query or a
+     * client that predates them, is not held.
+     */
+    protected async admitInClientOrder(request: Request): Promise<() => void> {
+        const noHold = (): void => {};
+        const clientId = request.headers.get("x-lunora-client-id");
+        const seq = Number(request.headers.get("x-lunora-client-order"));
+        const lowestInFlight = Number(request.headers.get("x-lunora-client-order-base") ?? seq);
+
+        if (clientId === null || !Number.isSafeInteger(seq) || seq < 1 || !Number.isSafeInteger(lowestInFlight) || lowestInFlight < 1 || lowestInFlight > seq) {
+            return noHold;
+        }
+
+        // Only a mutation is ordered. Queries that carry the headers must not occupy the stream, so the function is read
+        // before admission. The copy leaves the body the dispatcher reads untouched.
+        const functionPath = await request
+            .clone()
+            .json()
+            .then((body) => (typeof body === "object" && body !== null && "functionPath" in body ? body.functionPath : undefined))
+            .catch(() => undefined);
+
+        if (typeof functionPath !== "string" || !this.isMutationFunction(functionPath)) {
+            return noHold;
+        }
+
+        // The identity is the one the worker verified; it strips any copy the caller sent.
+        const user = decodeUserIdHeader(request.headers.get("x-lunora-userid")) ?? "";
+
+        // The instance names the stream, so a reload's counter from 1 is not held behind the last instance's position.
+        const incarnation = request.headers.get("x-lunora-client-order-incarnation") ?? "";
+
+        return this.clientOrder.admit(`${user}\u0000${clientId}\u0000${incarnation}`, seq, lowestInFlight);
+    }
+
+    // eslint-disable-next-line sonarjs/cognitive-complexity -- the DO's central request router; the branching IS the route table, and splitting the request lifecycle across helpers would hurt readability more than the score costs
+    protected async dispatchFetchCloudflare(request: Request): Promise<Response> {
         const url = new URL(request.url);
 
         // Learn the DO namespace binding the runtime routes through, so this DO can
@@ -8572,8 +8908,20 @@ abstract class ShardDO {
         }
 
         // A replica serves ONLY the reads the runtime explicitly routed to it,
-        // and only once it has caught up far enough to answer them.
-        if (this.replica !== undefined) {
+        // and only once it has caught up far enough to answer them. A
+        // `--remote-data` follower is asked by the local runtime like an owner,
+        // so it classifies the call itself.
+        let dataSource: RequestLogDataSource | undefined;
+
+        if (this.remoteData !== undefined) {
+            const gate = await this.remoteDataGate(this.remoteData, payload.functionPath);
+
+            if (gate instanceof Response) {
+                return gate;
+            }
+
+            dataSource = gate;
+        } else if (this.replica !== undefined) {
             const refusal = await gateReplicaDispatch(this.replica, request, payload.functionPath);
 
             if (refusal !== undefined) {
@@ -8594,6 +8942,8 @@ abstract class ShardDO {
             request,
             payload.functionPath,
         );
+
+        dispatchAttribution.dataSource = dataSource;
 
         this.recordSchedulerLag(request, payload.functionPath, dispatchStartedAt);
 
@@ -8820,7 +9170,7 @@ abstract class ShardDO {
 
             if (dedupMutationId === undefined) {
                 dispatchOutcome = { kind: "ran", result: await runHandler() };
-            } else if (this.isMutationFunction(payload.functionPath)) {
+            } else if (this.isMutationFunction(payload.functionPath) && this.remoteData === undefined) {
                 dispatchOutcome = await this.shardHost.runSerialized(async () => {
                     this.restoreRequestScope(requestScope);
 
@@ -8867,9 +9217,16 @@ abstract class ShardDO {
                 dispatchOutcome = gated;
             } else {
                 // The UNGATED path: an action carrying an
-                // `x-lunora-mutation-id`. The cache read, the claim and the
-                // handler start are synchronous with no `await` between them, so
-                // they are atomic against every sibling dispatch.
+                // `x-lunora-mutation-id`, or a mutation on a `--remote-data` mirror.
+                // The cache read, the claim and the handler start are synchronous
+                // with no `await` between them, so they are atomic against every
+                // sibling dispatch.
+                //
+                // A mirror's mutation must not hold the gate: it waits on the
+                // mirror's catch-up, which applies its pages under that gate, and on
+                // the round trip to the deployed shard. Its dedup is the deployed
+                // shard's (the set carries the key), and its local run takes the
+                // gate on its own, through `runInTransaction`.
                 const cached = this.readIdempotentResult(dedupMutationId);
 
                 if (cached === undefined) {
@@ -9164,6 +9521,12 @@ abstract class ShardDO {
         // on a replica is the replica's own name, so a full pull would match
         // nothing and diff every replicated row into a delete. Background work
         // belongs to the single writer; a follower only ever replays.
+        if (this.remoteData !== undefined) {
+            await this.remoteDataAlarmTick(this.remoteData);
+
+            return;
+        }
+
         if (this.replica !== undefined) {
             return;
         }
@@ -9432,6 +9795,11 @@ abstract class ShardDO {
             return;
         }
 
+        // A named token's socket reads admin data only: it answers the handshake but runs no app `onConnect`/`onDisconnect` hook.
+        if (attachment.adminToken !== undefined) {
+            return;
+        }
+
         if (envelope.context !== undefined) {
             attachment.context = envelope.context;
         }
@@ -9653,6 +10021,8 @@ abstract class ShardDO {
 
     /** A `shape_unsubscribe` frame. */
     private handleShapeUnsubscribeFrame(ws: ShardSocketLike, envelope: SubscriptionEnvelope): void {
+        // A shape subscribe still waiting on a `--remote-data` follow must not register after this.
+        this.loadingSubscribes.get(ws)?.delete(envelope.id);
         this.shapeUnsubscribe(ws, envelope.id);
         this.sendFrame(ws, JSON.stringify({ id: envelope.id, type: "ack" }), "control");
     }
@@ -11052,6 +11422,171 @@ abstract class ShardDO {
         );
     }
 
+    private async fetchWithDeliveryAuthorization(request: Request): Promise<Response> {
+        // Delivery authorization serves its fenced RPC paths before the dispatch gate that keeps a mirror read-only.
+        if (this.remoteData !== undefined) {
+            return this.errorToResponse(
+                new LunoraError("REMOTE_DATA_UNAVAILABLE", "lunora dev --remote-data does not support an app that configures delivery authorization"),
+            );
+        }
+
+        const url = new URL(request.url);
+        if (url.pathname === "/_lunora/delivery-fence") {
+            return this.installDeliveryFence(request);
+        }
+        if (!this.deliveryRoleSupported()) {
+            if (this.runner.shardKey !== undefined && parseReplicaName(this.runner.shardKey) !== undefined) {
+                return new Response("replica does not support delivery authorization; route to owner", { status: 421 });
+            }
+            return jsonResponse({ error: { code: "NOT_IMPLEMENTED", message: DELIVERY_MODE_UNSUPPORTED } }, 501);
+        }
+        if (request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
+            // A `defineWebSocket` route runs its mutations per frame, which delivery authorization does not cover: its
+            // broadcasts would be dropped while the handler still ran. Refused, as the other unsupported modes are.
+            if (this.socketRoute(url.pathname) !== undefined) {
+                return jsonResponse({ error: { code: "NOT_IMPLEMENTED", message: DELIVERY_MODE_UNSUPPORTED } }, 501);
+            }
+            return this.runner.handleFetch(request);
+        }
+        if (url.pathname === "/rpc-batch" && request.method === "POST") {
+            return this.runner.handleFetch(request);
+        }
+        if (url.pathname === "/_lunora/route") {
+            return jsonResponse({ relayCount: 0 });
+        }
+        // The socket's scheduled re-auth: it moves a deadline and compares claims, and delivers nothing, so it is not
+        // a mode the authorization hook has to cover. Refusing it would reconnect every socket each half window.
+        if (url.pathname === SOCKET_REAUTH_PATH && request.method === "POST") {
+            return this.runner.handleFetch(request);
+        }
+        if (url.pathname !== "/rpc" || request.method !== "POST") {
+            return jsonResponse({ error: { code: "NOT_IMPLEMENTED", message: DELIVERY_MODE_UNSUPPORTED } }, 501);
+        }
+        return this.fetchAuthorizedRpc(request);
+    }
+
+    /**
+     * The `--remote-data` gate (plan 798): a write is refused, and a read of rows first brings the mirror up to the
+     * deployed shard. Actions run after the same catch-up: a mutation they compose is refused by `runInTransaction`.
+     * @returns the refusal, or the data source the request log files the dispatch under
+     */
+    private async remoteDataGate(link: RemoteDataLink, functionPath: string): Promise<RequestLogDataSource | Response> {
+        const verdict = remoteDataVerdict(functionPath, this.functionKind(functionPath), link.writes);
+
+        if (verdict === "refuse") {
+            return this.errorToResponse(remoteDataReadOnlyError(link.environment, functionPath));
+        }
+
+        if (verdict === "follow") {
+            const unavailable = await this.followRemoteData(link);
+
+            if (unavailable !== undefined) {
+                return this.errorToResponse(unavailable);
+            }
+
+            if (!functionPath.startsWith(ADMIN_FUNCTION_PREFIX)) {
+                // eslint-disable-next-line no-console -- the dev terminal's record that this read was answered with deployed rows, not local ones
+                console.info(
+                    `[lunora] remote-data ${link.environment}: ${functionPath} read deployed rows (changelog seq ${String(link.replica.appliedSeq())})`,
+                );
+            }
+        }
+
+        // Taken here, before the handler awaits anything: a follow another dispatch drives meanwhile moves the mirror on,
+        // and the entry should name the position this dispatch started from. An action's own queries follow again.
+        return { changelogSeq: link.replica.appliedSeq(), environment: link.environment };
+    }
+
+    /**
+     * One alarm tick of a `--remote-data` mirror, while any socket is open: catch the mirror up (replayed rows flush
+     * the live queries they touch, see `applyChanges`) and poll the `.global()` shapes, whose backend the session
+     * proxies too, so neither kind of subscription goes quiet. The other background tiers write rows, and a mirror
+     * holds only the deployed shard's, so they never run here.
+     */
+    private async remoteDataAlarmTick(link: RemoteDataLink): Promise<void> {
+        this.globalPollArmedAt = undefined;
+
+        if (this.runner.sockets().length === 0) {
+            return;
+        }
+
+        const unavailable = await this.followRemoteData(link);
+
+        if (unavailable === undefined) {
+            this.remoteDataFollowFailing = false;
+        } else {
+            this.recordShapeError("remote-data.follow", unavailable);
+            this.refuseLiveQueriesOnce(link, unavailable);
+        }
+
+        let globalShapesRemaining: number;
+
+        try {
+            globalShapesRemaining = await this.pollGlobalShapes();
+        } catch (error) {
+            this.recordShapeError("shape:poll", error);
+            globalShapesRemaining = 1;
+        }
+
+        await (link.replica.isDivergent() && globalShapesRemaining > 0 ? this.scheduleGlobalPoll() : this.armRemoteDataFollow(link));
+    }
+
+    /**
+     * Tell every open live query that the mirror stopped following, once per outage: the client keeps its last
+     * result otherwise, and it would read as deployed data that is current. A retry hint brings each one back through
+     * the subscribe path, which catches up first, unless the follower diverged, which this session cannot undo.
+     */
+    private refuseLiveQueriesOnce(link: RemoteDataLink, unavailable: LunoraError): void {
+        if (this.remoteDataFollowFailing) {
+            return;
+        }
+
+        this.remoteDataFollowFailing = true;
+
+        const retryAfterMs = link.replica.isDivergent() ? undefined : remoteDataPollIntervalMs(this.env);
+
+        for (const ws of this.runner.sockets()) {
+            const attachment = this.readAttachment(ws);
+
+            for (const subId of Object.keys(attachment.subs)) {
+                this.sendSubscriptionError(ws, subId, unavailable.code, unavailable.message, undefined, retryAfterMs);
+            }
+
+            // A local shape reads the mirror as a live query does. A `.global()` shape does not: its backend is still
+            // polled, so it keeps its rows and hears nothing.
+            for (const [subId, shape] of Object.entries(attachment.shapes ?? {})) {
+                if (!this.isGlobalShape(shape, attachment)) {
+                    this.sendSubscriptionError(ws, subId, unavailable.code, unavailable.message, undefined, retryAfterMs);
+                }
+            }
+        }
+    }
+
+    /** Whether a held shape reads a `.global()` table; one that no longer resolves is not, since it reads nothing. */
+    private isGlobalShape(shape: ShapeSubscriptionQuery, attachment: SocketAttachment): boolean {
+        try {
+            return this.resolveShape(shape.name, structuredClone(shape.args ?? {}), socketIdentity(attachment))?.global === true;
+        } catch {
+            return false;
+        }
+    }
+
+    /** Only ever moves the wake earlier (see `scheduleGlobalPoll`), so a stream of new sockets cannot push it out. */
+    private async armRemoteDataFollow(link: RemoteDataLink): Promise<void> {
+        // A diverged follower never recovers in this session; polling it would only repeat the error.
+        if (!link.replica.isDivergent()) {
+            await this.scheduleGlobalPoll(Date.now() + remoteDataPollIntervalMs(this.env));
+        }
+    }
+
+    private functionKind(functionPath: string): "action" | "mutation" | "query" {
+        if (this.isQueryFunction(functionPath)) {
+            return "query";
+        }
+
+        return this.isMutationFunction(functionPath) ? "mutation" : "action";
+    }
+
     /**
      * Map a thrown value to a JSON response. `ValidationError` from
      * `@lunora/values` becomes a 400 with code `VALIDATION_ERROR`. A
@@ -11398,6 +11933,759 @@ abstract class ShardDO {
         return adminResponse(result);
     }
 
+    /**
+     * Drop dedup rows past the retention window, at most once per interval per warm instance. Run inside the write
+     * transaction that stored a row, by every path that stores one.
+     */
+    private trimIdempotencyThrottled(now: number): void {
+        if (now - this.lastIdempotencyTrimAt <= IDEMPOTENCY_GC_INTERVAL_MS) {
+            return;
+        }
+
+        // Stamp BEFORE the sweep, not after: the throttle guard is the
+        // only thing that stops this running again, so a trim that
+        // throws must still push the next attempt out by a full
+        // interval. Stamping after left a persistently failing
+        // full-scan DELETE re-running inside every subsequent
+        // mutation's write transaction, swallowed by the catch below
+        // and getting more expensive each time. Both siblings
+        // (`durable-stream-runner.trim`, `cdc-retention`) stamp first.
+        this.lastIdempotencyTrimAt = now;
+
+        try {
+            if (this.deliveryAuthorization) {
+                this.deliveryFence.trimReceipts(now - IDEMPOTENCY_RETENTION_MS);
+            }
+
+            // Keep the authority marker and native result in lockstep: a
+            // failed receipt delete must leave the corresponding result row.
+            trimIdempotent(this.sql as SqlExec, now - IDEMPOTENCY_RETENTION_MS);
+        } catch {
+            // Retention is best-effort; receipt writes still fail the mutation atomically.
+        }
+    }
+
+    /**
+     * A mutation on a `--remote-data` mirror: refused in a read-only session; with `--allow-remote-writes`, run
+     * against the mirror, rolled back, committed to the deployed shard, and answered only once the mirror has pulled
+     * the commit back (plan 798 phase 2). A conflict pulls and runs the handler again, a bounded number of times.
+     *
+     * Only a mutation a caller asked for writes: a system dispatch (a scheduled or cron job, an `onShardInit` /
+     * `onConnect` hook) is refused, because the local scheduler and lifecycle would replay work the deployed
+     * environment already does on its own.
+     */
+    private async runRemoteDataTransaction<T>(
+        link: RemoteDataLink,
+        handler: () => Promise<T> | T,
+        options: { caller?: TransactionCaller; independent?: true; onRetry?: () => void } | undefined,
+    ): Promise<T> {
+        // Read before the first await: without a caller of its own, the span runs for the request in flight, whose
+        // per-request fields another dispatch may overwrite.
+        const caller = options?.caller ?? this.requestTransactionCaller();
+
+        assertRemoteWritable(link, caller.system);
+
+        const identity = remoteWriteCaller(caller.userId, caller.identity);
+        let pullTo: number | undefined;
+
+        for (let attempt = 1; ; attempt += 1) {
+            // eslint-disable-next-line no-await-in-loop -- each attempt must see the pull the previous conflict asked for
+            const unavailable = await this.followRemoteData(link, pullTo);
+
+            if (unavailable !== undefined) {
+                throw unavailable;
+            }
+
+            // eslint-disable-next-line no-await-in-loop -- see above
+            const local = await this.captureOrStoredResult(link, handler, caller.replay, options);
+
+            if ("answered" in local) {
+                return local.answered;
+            }
+
+            const { run } = local;
+
+            const committedKey = this.remoteWriteReplayKey(run.functionPath, caller, options?.caller !== undefined);
+            // eslint-disable-next-line no-await-in-loop -- see above
+            const answer = await link.commit(remoteWriteSetOf(run, identity, committedKey));
+
+            if ("committed" in answer) {
+                // eslint-disable-next-line no-await-in-loop -- the reply waits for the mirror to hold the commit
+                await this.pullRemoteCommit(link, answer.committed, run.writes.length);
+
+                if (answer.replayed === undefined) {
+                    return run.result;
+                }
+
+                // A retry of a request whose first run committed answers what that run returned, not this re-run,
+                // whose own deletes target rows the deployed shard never saw it delete.
+                options?.onRetry?.();
+
+                return answer.replayed.result as T;
+            }
+
+            if ("error" in answer) {
+                // eslint-disable-next-line no-await-in-loop -- answers this attempt; no further attempt follows
+                const stored = await this.storedResultOfRefusal(link, answer, committedKey);
+
+                options?.onRetry?.();
+
+                return stored.result as T;
+            }
+
+            if (attempt > link.retries) {
+                throw new LunoraError("REMOTE_WRITE_CONFLICT", `${answer.conflict} (gave up after ${String(attempt)} attempts)`, { status: 409 });
+            }
+
+            // Past the deployed position the refusal reported, so the retry reads what the conflict was about.
+            pullTo = answer.cursor ?? run.position.appliedSeq + 1;
+            options?.onRetry?.();
+        }
+    }
+
+    /**
+     * One captured run, or the answer when the run has nothing to ship. A retry of a request whose first run committed
+     * runs against a mirror that holds that commit, so it may refuse ("already exists") or write nothing where the
+     * first run wrote: the stored result answers it, and `onRetry` drops what the run buffered.
+     */
+    private async captureOrStoredResult<T>(
+        link: RemoteDataLink,
+        handler: () => Promise<T> | T,
+        replay: TransactionCaller["replay"],
+        options: { independent?: true; onRetry?: () => void } | undefined,
+    ): Promise<{ answered: T } | { run: RemoteWriteRun<T> }> {
+        let run: RemoteWriteRun<T>;
+
+        try {
+            run = await this.captureRemoteWrites(link, handler, options?.independent);
+        } catch (error) {
+            const stored = await this.storedRemoteResult(link, replay);
+
+            if (stored === undefined) {
+                throw error;
+            }
+
+            options?.onRetry?.();
+
+            return { answered: stored.result as T };
+        }
+
+        if (run.writes.length > 0) {
+            return { run };
+        }
+
+        const stored = await this.storedRemoteResult(link, replay);
+
+        if (stored === undefined) {
+            return { answered: run.result };
+        }
+
+        options?.onRetry?.();
+
+        return { answered: stored.result as T };
+    }
+
+    /**
+     * The result a refused set's key already committed, or the refusal. A shard on an older protocol refuses ops it
+     * cannot read before it looks the key up, and a set refused here (`unsent`: too large, or unencodable) never
+     * reached the key at all, so a retry of a set that committed there asks before taking the refusal.
+     */
+    private async storedResultOfRefusal(
+        link: RemoteDataLink,
+        { error, unsent }: { error: LunoraError; unsent?: true },
+        replay: TransactionCaller["replay"],
+    ): Promise<{ result: unknown }> {
+        const stored = unsent === true || error.code === "BAD_REQUEST" ? await this.storedRemoteResult(link, replay) : undefined;
+
+        if (stored === undefined) {
+            throw error;
+        }
+
+        return stored;
+    }
+
+    /** The caller of the request in flight, for a span opened without one of its own. */
+    private requestTransactionCaller(): TransactionCaller {
+        const identity = this.getCurrentIdentity();
+        const mutationId = this.getCurrentMutationId();
+        const namespace = this.idempotencyNamespace();
+        const userId = this.getCurrentUserId();
+
+        return {
+            ...(identity === undefined ? {} : { identity }),
+            ...(mutationId === undefined || namespace === undefined ? {} : { replay: { mutationId, namespace } }),
+            system: this.isSystemDispatch(),
+            ...(userId === undefined ? {} : { userId }),
+        };
+    }
+
+    /**
+     * The result a set with this replay key already committed deployed-side, asked with an empty set. `undefined`
+     * when there is no key, nothing is stored, or the probe failed: the caller then keeps its own outcome.
+     */
+    private async storedRemoteResult(link: RemoteDataLink, replay: TransactionCaller["replay"]): Promise<{ result: unknown } | undefined> {
+        const position = link.replica.position();
+
+        if (replay === undefined || position === undefined) {
+            return undefined;
+        }
+
+        const answer = await link.commit({
+            baseSeq: position.appliedSeq,
+            epoch: position.epoch,
+            replay: { ...replay, result: undefined },
+            tables: [],
+            writes: [],
+        });
+
+        if (!("committed" in answer) || answer.replayed === undefined) {
+            return undefined;
+        }
+
+        await this.pullRemoteCommit(link, answer.committed, 0);
+
+        return answer.replayed;
+    }
+
+    /**
+     * The replay key a set may carry. A span opened for the request carries the request's key only when the request
+     * called a mutation: an action's key belongs to the action. A span whose ctx passed its own caller (a composed
+     * mutation) carries the key derived for it (see {@link TransactionCaller.replay}).
+     */
+    private remoteWriteReplayKey(functionPath: string | undefined, caller: TransactionCaller, ownCaller: boolean): TransactionCaller["replay"] {
+        if (ownCaller) {
+            return caller.replay;
+        }
+
+        return functionPath !== undefined && this.isMutationFunction(functionPath) ? caller.replay : undefined;
+    }
+
+    /**
+     * Run `handler` against the mirror with the handler-facing `ctx.db` recording, then roll the transaction back:
+     * the mirror moves only by the follower's replay, so the commit reaches it the same way every other deployed
+     * write does. The position is read inside the writer gate, where no replayed page can land between it and the
+     * handler's reads.
+     */
+    private async captureRemoteWrites<T>(link: RemoteDataLink, handler: () => Promise<T> | T, independent: true | undefined): Promise<RemoteWriteRun<T>> {
+        const rollback = new Error("remote-write capture rollback");
+        // An independent span (every generated mutation's) queues on the writer gate behind an overlapping mutation's
+        // capture; without the flag it fails NESTED_TRANSACTION while that capture is open.
+        const spanOptions = independent === undefined ? undefined : { independent };
+        let captured: RemoteWriteRun<T> | undefined;
+
+        try {
+            await this.runLocalTransaction(async () => {
+                const position = link.replica.position();
+
+                if (position === undefined) {
+                    throw remoteDataUnavailableError(link);
+                }
+
+                const capture: RemoteWriteCapture = { inserted: new Map(), tables: new Set<string>(), updated: [], writes: [] };
+
+                this.remoteWriteCapture = capture;
+
+                try {
+                    const result = await handler();
+
+                    if (capture.refused !== undefined) {
+                        throw capture.refused;
+                    }
+
+                    if (capture.memoryWrite !== undefined) {
+                        throw this.remoteDataRefusedError(
+                            link,
+                            `a trigger or cascade wrote the .memory() table "${capture.memoryWrite}", whose deployed commit the changelog never brings back to the mirror`,
+                        );
+                    }
+
+                    const triggerRow = triggerInsertedIdIn(capture, result);
+
+                    if (triggerRow !== undefined) {
+                        throw this.remoteDataRefusedError(
+                            link,
+                            `the mutation returned or wrote the id of "${triggerRow.table}" row "${triggerRow.id}", which a trigger inserted during this mutation: the deployed replay runs the trigger again, which gives that row another id`,
+                        );
+                    }
+
+                    captured = { position, result, ...capture };
+                } finally {
+                    this.remoteWriteCapture = undefined;
+                }
+
+                throw rollback;
+            }, spanOptions);
+        } catch (error) {
+            if (error !== rollback) {
+                throw error;
+            }
+        }
+
+        // `captured` is set on every path that reaches here: the rollback is thrown only after it is assigned.
+        return captured as NonNullable<typeof captured>;
+    }
+
+    /**
+     * Pull until the mirror holds the deployed commit, so the mutation's caller reads its own write. The write has
+     * committed either way, so a mirror that cannot catch up is reported, not thrown: a client told "failed" would
+     * retry a write that stands.
+     */
+    private async pullRemoteCommit(link: RemoteDataLink, cursor: number, writes: number): Promise<void> {
+        // Before the pull, which clears it once the mirror holds the commit: a pull that throws must leave it standing.
+        this.remoteDataCommitFloor = Math.max(this.remoteDataCommitFloor ?? 0, cursor);
+
+        let unavailable: Error | undefined;
+
+        try {
+            // The dev terminal's record of the commit is the session proxy's log line, which every write passes through.
+            unavailable = await this.followRemoteData(link, cursor);
+        } catch (error) {
+            unavailable = error instanceof Error ? error : remoteDataUnavailableError(link);
+        }
+
+        if (unavailable === undefined) {
+            return;
+        }
+
+        // The floor lives on this instance only: a restarted mirror would answer from its saved rows inside the
+        // staleness window, so the window goes too, and the next read pulls past the commit or is refused.
+        try {
+            link.replica.expire();
+        } catch {
+            // The same SQLite that failed the pull may fail this; the in-memory floor still holds this instance's reads.
+        }
+
+        this.recordShapeError(
+            "remote-data.write",
+            new LunoraError(
+                "REMOTE_DATA_UNAVAILABLE",
+                `committed ${String(writes)} write(s) to ${link.environment} at changelog seq ${String(cursor)}, but the local copy could not pull them yet: ${unavailable.message}`,
+            ),
+        );
+    }
+
+    /**
+     * Bring a `--remote-data` mirror up to `minSeq` and to any commit of this session it has not pulled yet, or say why
+     * it cannot be. A read refused here is one that would otherwise miss a write this session already committed.
+     */
+    private async followRemoteData(link: RemoteDataLink, minSeq?: number): Promise<LunoraError | undefined> {
+        const floor = this.remoteDataCommitFloor;
+        const target = floor === undefined ? minSeq : Math.max(floor, minSeq ?? 0);
+
+        if ((await remoteDataFreshAt(link, target)) !== "fresh") {
+            return remoteDataUnavailableError(link);
+        }
+
+        // Another follow may have raised the floor while this one waited, so only a floor the mirror now holds clears.
+        if (this.remoteDataCommitFloor !== undefined && link.replica.appliedSeq() >= this.remoteDataCommitFloor) {
+            this.remoteDataCommitFloor = undefined;
+        }
+
+        return undefined;
+    }
+
+    /** The span every local write opens; see {@link ShardDO.runInTransaction}. */
+    private async runLocalTransaction<T>(handler: () => Promise<T> | T, options?: { independent: true }): Promise<T> {
+        // Generated dispatch tracks nesting by caller context. An independent
+        // caller must wait on the writer gate even if another transaction is open.
+        if (this.transactionDepth > 0 && !options?.independent) {
+            throw new LunoraError("NESTED_TRANSACTION", "nested transactions are not supported in SQLite-in-DO", { status: 500 });
+        }
+
+        const sqlHandle = this.shardHost.sql as TransactionSqlLike | undefined;
+
+        if (!sqlHandle || typeof sqlHandle.exec !== "function") {
+            throw new LunoraError("SQL_UNAVAILABLE", "storage.sql is not available on this ShardDO state", { status: 500 });
+        }
+
+        // workerd FORBIDS raw `BEGIN`/`COMMIT`/`SAVEPOINT` SQL inside a Durable
+        // Object ("please use the state.storage.transaction() ... APIs instead")
+        // — issuing them throws and fails every transactional mutation. Both
+        // guarantees the handler needs are contract primitives:
+        // `ShardHost.runSerialized` is the single-writer gate and
+        // `ShardHost.transaction` the atomic, auto-rolling-back boundary, and
+        // `ShardRunner.runInTransaction` composes them in that order. The
+        // `storage.sql` guard above still ensures the handler's SQL has a
+        // connection.
+        //
+        // Only the depth bookkeeping stays here: it is `ShardDO` state, and the
+        // nested-transaction error above reads it.
+        // Opened INSIDE the gate, next to `transactionDepth`, so a dispatch still
+        // waiting on `runSerialized` cannot install its queue over the one the
+        // running transaction is filling. `queued` escapes to the flush below;
+        // when the transaction throws we never reach it and the work is dropped.
+        const requestScope = this.captureRequestScope();
+        let queued: (() => Promise<void> | void)[] = [];
+        // This transaction's link in the shard-wide hook chain. Assigned by
+        // `onCommitted` below, which the runner calls before it releases the gate.
+        let flushed: Promise<void> = Promise.resolve();
+
+        let result: T;
+
+        try {
+            result = await this.runner.runInTransaction(
+                async () => {
+                    // Reached only once the gate admits this call, so a queued independent caller sees
+                    // 0 here. A call that re-entered the gate from inside an open transaction sees 1
+                    // and must fail before touching the outer transaction's bookkeeping, which its
+                    // `finally` below would otherwise clear while that transaction is still running.
+                    // The Node host never reaches this for a re-entrant call: its lock is re-entrant, so the
+                    // nested `BEGIN` fails in SQLite first, which is just as loud.
+                    if (this.transactionDepth > 0) {
+                        throw new LunoraError("NESTED_TRANSACTION", "nested transactions are not supported in SQLite-in-DO", { status: 500 });
+                    }
+
+                    // Another dispatch may have run while this caller waited on the gate, leaving its
+                    // identity in the shared per-request fields; pin this caller's back before its handler.
+                    this.restoreRequestScope(requestScope);
+                    this.transactionDepth = 1;
+                    this.transactionRequestScope = requestScope;
+                    queued = [];
+                    this.afterCommitQueue = queued;
+
+                    try {
+                        return await handler();
+                    } finally {
+                        this.transactionDepth = 0;
+                        this.transactionRequestScope = undefined;
+                        this.afterCommitQueue = undefined;
+                    }
+                },
+                () => {
+                    // The hooks themselves must NOT run under the gate — one is a
+                    // remote embed plus a Vectorize upsert, and holding the gate for
+                    // that stalls every dispatch on the shard. But run loose, two of
+                    // them race: the gate admits the next mutation the moment this
+                    // one commits, so a slow hook for `body: "v1"` can land AFTER the
+                    // fast hook for the `"v2"` that overwrote it — and the row then
+                    // says "v2" while its vector says "v1", permanently, until the
+                    // next write to that row. Insert-then-delete is the worse shape:
+                    // the delete's hook lands first, the insert's upsert after it,
+                    // and the vector outlives the row it points at.
+                    //
+                    // So only the LINKING happens here, inside the gate, where commit
+                    // order is the one thing that is knowable; the work itself runs
+                    // on the chain, outside it. Ordered, not serialized: the next
+                    // transaction still commits while this hook is in flight.
+                    // A transaction that queued nothing has no hooks to order, so it
+                    // takes no link: an empty one would grow the chain on every
+                    // mutation of a shard that has no hooks at all, and — the reason
+                    // it matters here — would make such a mutation inherit the wait
+                    // of a stalled hook it has nothing to do with.
+                    if (queued.length === 0) {
+                        return;
+                    }
+
+                    // Stall recovery rides on the link itself — see `linkAfterCommit`.
+                    flushed = this.linkAfterCommit(async () => flushAfterCommit(queued));
+                },
+            );
+        } catch (error) {
+            // The rollback undid any companion marker this transaction verified; a memo
+            // that still held it would skip the re-check on the next write. Here rather
+            // than in the RPC catch, so every caller (reactors included) is covered.
+            this.invalidateCompanionMemo();
+            // Same for an epoch minted or bumped, or a `__cdc_log` migrated, inside it.
+            this.cdcMeta.invalidateCdcMetaCache();
+
+            throw error;
+        }
+
+        // Wait for THIS transaction's link (and, transitively, every earlier one)
+        // rather than for `afterCommitTail`, which a later transaction may have
+        // already extended. The dispatch's response still implies its own hooks
+        // were attempted, as it did before the chain.
+        //
+        // Bounded, and bounded on the WAIT rather than on the chain — see
+        // {@link waitForAfterCommit} for why the distinction is the whole fix.
+        // A transaction that queued no hooks has no link and skips this outright;
+        // one arriving at an already-stalled chain links and skips it too.
+        if (queued.length === 0 || this.afterCommitStalled) {
+            return result;
+        }
+
+        this.afterCommitStalled = !(await waitForAfterCommit(flushed));
+
+        return result;
+    }
+
+    /**
+     * Every handler-facing `ctx.db` on a `--remote-data` mirror: its writes join the open remote-write capture, and
+     * a write with none open is refused before it reaches the mirror. That covers what `runInTransaction` cannot see:
+     * an action's direct `ctx.db` write, which commits on its own outside any span.
+     */
+    private recordRemoteDataWrites<T extends object>(link: RemoteDataLink, database: T, functionPath: string, kind: string | undefined): T {
+        return recordRemoteWrites(database, {
+            capture: () => {
+                const capture = this.remoteWriteCapture;
+
+                if (capture === undefined || kind !== "mutation") {
+                    return undefined;
+                }
+
+                capture.functionPath ??= functionPath;
+
+                return capture;
+            },
+            globalTables: this.globalTables(),
+            memoryTables: this.memoryTables(),
+            refuse: (reason) => this.remoteDataRefusedError(link, reason),
+            rowChanges: () => applicationRowChanges(this.sql as SqlExec),
+        });
+    }
+
+    // eslint-disable-next-line class-methods-use-this -- kept beside its two callers, which pick the session's refusal
+    private remoteDataRefusedError(link: RemoteDataLink, reason: string): LunoraError {
+        return link.writes ? remoteWriteRefusedError(link.environment, reason) : remoteDataReadOnlyError(link.environment);
+    }
+
+    /** The two ops a `lunora dev --remote-data` session calls on the deployed shard (plan 798). */
+    private remoteDataAdminRpc(functionPath: string, args: Record<string, unknown>): Promise<Response> | undefined {
+        if (functionPath === ADMIN_FUNCTIONS.replicaFrame) {
+            return this.serveRemoteDataFrame(args);
+        }
+
+        return functionPath === ADMIN_FUNCTIONS.commitRemoteWrites ? this.serveRemoteWrites(args) : undefined;
+    }
+
+    /**
+     * The write set, or the answer a set with its replay key already committed here. A retry whose ops this shard
+     * cannot read (a mirror on another protocol version) still carries the key of a commit that stood, so the stored
+     * result is looked up before the ops refuse it: refused, the caller may take it as proof nothing committed.
+     */
+    private async parseRemoteWriteSetOrReplay(args: Record<string, unknown>): Promise<RemoteWriteSet | Response> {
+        try {
+            return parseRemoteWriteSet(args);
+        } catch (error) {
+            const replay = replayKeyOf(args);
+            const previous = replay === undefined ? undefined : await this.storedRemoteWrite(replay);
+
+            if (replay !== undefined && previous !== undefined) {
+                return this.answerStoredRemoteWrite(args, replay, previous);
+            }
+
+            // Refused before anything ran, and still an authorized caller's attempt: audited with what is safe to keep.
+            this.recordAudit(args, "remoteDevWriteFailed", {
+                detail: {
+                    error: error instanceof LunoraError ? error.code : "BAD_REQUEST",
+                    token: this.adminCallTokens.get(args) ?? "root",
+                    ...(typeof args["functionPath"] === "string" ? { functionPath: args["functionPath"] } : {}),
+                    ...(typeof args["baseSeq"] === "number" ? { baseSeq: args["baseSeq"] } : {}),
+                },
+            });
+
+            throw error;
+        }
+    }
+
+    /**
+     * Serve `__lunora_admin__:commitRemoteWrites`: validate a `lunora dev --allow-remote-writes` mutation's write set
+     * against this shard's changelog and, if nothing it read or wrote changed since, replay its logical writes
+     * through this shard's own writer, so the triggers, validators, changelog and live queries are this deployment's.
+     * Validation and replay share one transaction under the writer gate. Every attempt is audited with the token that
+     * made it, a conflict included.
+     */
+    private async serveRemoteWrites(args: Record<string, unknown>): Promise<Response> {
+        const owner = this.remoteWriteOwnerView();
+
+        if (owner === undefined) {
+            return this.errorToResponse(
+                new LunoraError(
+                    "REMOTE_DATA_UNAVAILABLE",
+                    "this deployment has no changelog to validate a remote write against; add .cdc() to defineApp() and deploy",
+                ),
+            );
+        }
+
+        const set = await this.parseRemoteWriteSetOrReplay(args);
+
+        if (set instanceof Response) {
+            return set;
+        }
+
+        if (set.writes.length === 0) {
+            return this.serveRemoteWriteProbe(args, set);
+        }
+
+        // eslint-disable-next-line unicorn/no-null -- the writer's auth contract spells "no caller" as null
+        const auth = { identity: set.identity?.identity ?? null, userId: set.identity?.userId ?? null };
+        const sql = this.sql as SqlExec;
+        // Its own namespace: the key is the dev client's, and must not answer a deployed client's mutation.
+        const replayIdentity = set.replay === undefined ? undefined : `remote-dev:${set.replay.namespace}`;
+        const audit = (op: string, extra: Record<string, unknown>): void => {
+            this.recordAudit(args, op, {
+                detail: {
+                    baseSeq: set.baseSeq,
+                    ops: set.writes.map((write) => `${write.op} ${write.table}`),
+                    token: this.adminCallTokens.get(args) ?? "root",
+                    ...(set.functionPath === undefined ? {} : { functionPath: set.functionPath }),
+                    ...(set.identity?.userId === undefined ? {} : { asUserId: set.identity.userId }),
+                    ...extra,
+                },
+            });
+        };
+        let outcome: { conflict: RemoteWriteConflict } | { replayed: unknown } | undefined;
+
+        try {
+            outcome = await this.runInTransaction(async () => {
+                // Before validation: the first run's own commit changed its tables, so a retry would conflict, pull past
+                // it, and commit a second time.
+                if (set.replay !== undefined && replayIdentity !== undefined) {
+                    migrateIdempotency(sql);
+
+                    const previous = readIdempotent(sql, replayIdentity, set.replay.mutationId);
+
+                    if (previous !== undefined) {
+                        return { replayed: decodeWire(JSON.parse(previous.resultJson)) };
+                    }
+                }
+
+                const conflict = validateRemoteWriteSet(owner, set);
+
+                if (conflict !== undefined) {
+                    return { conflict };
+                }
+
+                await replayRemoteWrites(this.adminWriter(undefined, auth), set.writes);
+
+                if (set.replay !== undefined && replayIdentity !== undefined) {
+                    const now = Date.now();
+
+                    writeIdempotent(sql, replayIdentity, set.replay.mutationId, JSON.stringify(encodeWire(set.replay.result)), now);
+                    // A shard that only ever takes remote-dev commits runs no keyed dispatch, the other caller of the sweep.
+                    this.trimIdempotencyThrottled(now);
+                }
+
+                return undefined;
+            });
+        } catch (error) {
+            // A replay the deployed writer refused (a validator, a unique index) rolled back; the attempt is still audited.
+            audit("remoteDevWriteFailed", { error: error instanceof LunoraError ? error.code : "RPC_FAILED" });
+
+            throw error;
+        }
+
+        const cursor = owner.cursor();
+
+        if (outcome !== undefined && "conflict" in outcome) {
+            audit("remoteDevWriteConflict", { conflict: outcome.conflict, cursor });
+
+            return this.errorToResponse(remoteWriteConflictError(outcome.conflict, cursor));
+        }
+
+        // The set has committed: an audit write that fails now must not answer it as failed, or a caller without a
+        // replay key sends it again.
+        const auditCommitted = (op: string, extra: Record<string, unknown>): void => {
+            try {
+                audit(op, extra);
+            } catch (error: unknown) {
+                // eslint-disable-next-line no-console -- server-side diagnostic: the write committed, only its audit entry was lost
+                console.error(`[@lunora/do] ${op} audit write failed at changelog seq ${String(cursor)}; the write was committed:`, error);
+            }
+        };
+
+        if (outcome !== undefined) {
+            auditCommitted("remoteDevWriteReplayed", { cursor, mutationId: set.replay?.mutationId });
+
+            return adminResponse({ cursor, replayed: true, result: outcome.replayed });
+        }
+
+        auditCommitted("remoteDevWrite", { cursor });
+
+        // The replay wrote through the writer, which recorded the touched tables; live subscribers re-run here.
+        await this.flushChangedTables();
+
+        return adminResponse({ cursor });
+    }
+
+    /**
+     * An empty write set: whether a set with its replay key already committed here, and with what result. A retried
+     * request whose re-run wrote nothing, or refused, asks this before answering. Nothing is written, so only a hit
+     * is audited, as the replay it stands for.
+     */
+    private async serveRemoteWriteProbe(args: Record<string, unknown>, set: RemoteWriteSet): Promise<Response> {
+        const replay = set.replay as NonNullable<RemoteWriteSet["replay"]>;
+        const previous = await this.storedRemoteWrite(replay);
+
+        return previous === undefined ? adminResponse({ cursor: this.currentCdcCursor() ?? 0 }) : this.answerStoredRemoteWrite(args, replay, previous);
+    }
+
+    private async storedRemoteWrite(replay: { mutationId: string; namespace: string }): Promise<{ resultJson: string } | undefined> {
+        const sql = this.sql as SqlExec;
+
+        return this.runInTransaction(() => {
+            migrateIdempotency(sql);
+
+            return readIdempotent(sql, `remote-dev:${replay.namespace}`, replay.mutationId);
+        });
+    }
+
+    private answerStoredRemoteWrite(args: Record<string, unknown>, replay: { mutationId: string }, previous: { resultJson: string }): Response {
+        const cursor = this.currentCdcCursor() ?? 0;
+
+        // Best-effort, as on a replayed set: a mirror told "failed" treats the probe as a miss and answers its re-run.
+        try {
+            this.recordAudit(args, "remoteDevWriteReplayed", {
+                detail: { cursor, mutationId: replay.mutationId, token: this.adminCallTokens.get(args) ?? "root" },
+            });
+        } catch (error: unknown) {
+            // eslint-disable-next-line no-console -- server-side diagnostic: the stored result still answers the probe
+            console.error(`[@lunora/do] remoteDevWriteReplayed audit write failed at changelog seq ${String(cursor)}; the probe still answers:`, error);
+        }
+
+        return adminResponse({ cursor, replayed: true, result: decodeWire(JSON.parse(previous.resultJson)) });
+    }
+
+    /**
+     * A socket a follower refuses, or `undefined`. A region replica has no live pipeline: its rows advance only when
+     * a read triggers a catch-up, so a subscription served from it would be a live query that mostly is not. A
+     * `--remote-data` mirror serves live queries (the follow alarm keeps it moving while a socket is open) but not a
+     * route socket, which runs its mutations per frame.
+     */
+    private async followerUpgradeRefusal(route: { functionPath: string } | undefined): Promise<Response | undefined> {
+        if (this.remoteData === undefined) {
+            return this.replica === undefined ? undefined : new Response("replica does not serve subscriptions", { status: 421 });
+        }
+
+        if (route !== undefined) {
+            return this.errorToResponse(remoteDataReadOnlyError(this.remoteData.environment, route.functionPath));
+        }
+
+        await this.armRemoteDataFollow(this.remoteData);
+
+        return undefined;
+    }
+
+    /**
+     * Serve `__lunora_admin__:replicaFrame`: the follow feed a `lunora dev --remote-data` session reads this shard
+     * through (plan 798). The admin gate stands in for the sibling channel's HMAC. A bootstrap hands out every row,
+     * so it is audited with the caller's token name; pull pages are not, one a second per follower would bury the log.
+     */
+    private async serveRemoteDataFrame(args: Record<string, unknown>): Promise<Response> {
+        const answer = await serveReplicaFrame(this.replicaOwnerHost, args["frame"]);
+
+        if ("refused" in answer && answer.status === 400) {
+            return this.errorToResponse(new LunoraError("BAD_REQUEST", answer.refused));
+        }
+
+        if ("refused" in answer) {
+            const message =
+                answer.reason === "no-changelog"
+                    ? "this deployment has no changelog to follow; add .cdc() to defineApp() and deploy, or copy the rows with lunora pull"
+                    : answer.refused;
+
+            return this.errorToResponse(new LunoraError("REMOTE_DATA_UNAVAILABLE", message));
+        }
+
+        if ("rows" in answer.body) {
+            this.recordAudit(args, "remoteDataBootstrap", {
+                detail: { cursor: answer.body.cursor, rows: answer.body.rows.length, truncated: answer.body.truncated === true },
+            });
+        }
+
+        return adminResponse(answer.body);
+    }
+
     /** Admit an admin call (its caller) or answer its 403. Root-only ops refuse a named token. */
     private async authorizeAdminCall(request: Request, functionPath: string): Promise<Response | { tokenName?: string }> {
         const caller = await this.adminCaller(request);
@@ -11408,6 +12696,20 @@ abstract class ShardDO {
 
         if (caller.tokenName !== undefined && ROOT_ONLY_ADMIN_OPS.has(functionPath)) {
             return jsonResponse({ error: { code: "ADMIN_ROOT_REQUIRED", message: `${functionPath} requires the root admin token` } }, 403);
+        }
+
+        // Writing a deployed shard from a laptop's mutation code is granted to a named token only by name. The root
+        // token keeps its full power, as for every other admin op.
+        if (caller.tokenName !== undefined && functionPath === ADMIN_FUNCTIONS.commitRemoteWrites && !(caller.scopes ?? []).includes("remote-dev:write")) {
+            return jsonResponse(
+                {
+                    error: {
+                        code: "ADMIN_SCOPE_REQUIRED",
+                        message: `this named admin token has no \`remote-dev:write\` scope, so it cannot commit lunora dev writes. Mint one with \`lunora admin-token create <name> --scope remote-dev:write\`.`,
+                    },
+                },
+                403,
+            );
         }
 
         return caller;
@@ -11475,7 +12777,7 @@ abstract class ShardDO {
                 return adminResponse({ rows });
             }
 
-            const importing = this.importAdminRpc(functionPath, args);
+            const importing = this.importAdminRpc(functionPath, args) ?? this.remoteDataAdminRpc(functionPath, args);
 
             if (importing !== undefined) {
                 // Awaited so a rejected import reaches the catch below and answers with the structured error envelope.
@@ -11837,26 +13139,26 @@ abstract class ShardDO {
      * `handleAdminRpc`'s caller (the same `LUNORA_ADMIN_TOKEN` bearer as every
      * other admin write).
      *
-     * An `error`-level lifecycle event (a crash/`onError`, or a non-zero-exit
-     * `stop`) is ALSO appended as an `error`-outcome row to the durable
+     * An `error`-level lifecycle event (an `onError`, or a `stop` the container
+     * classified as a crash) is ALSO appended as an `error`-outcome row to the durable
      * `__lunora_reqlog__` — the same readout `getIssues` groups over — so a
      * crash-looping container folds into the Issues list right beside Worker
      * errors (they share the `fingerprintError` hash over `functionPath ::
      * bucket(message)`). The in-memory buffer stays the live Logs feed; the
      * durable row is what survives hibernation for triage.
      */
-    private async handleRecordContainerEvent(args: Record<string, unknown>): Promise<Response> {
+    private handleRecordContainerEvent(args: Record<string, unknown>): Response {
         const entry = parseRecordContainerEventArgs(args);
 
         this.logs.push(entry);
 
-        // A crash is either an explicit `error`-level event (an `onError`) OR a
-        // `stop` that exited non-zero — the normal crash-loop signal. The exit
-        // code rides the `stop` message as `(exit <n>)` and is parsed onto
-        // `entry.exitCode`; a `stop` is always `level: "info"`, so without the
-        // exit-code arm the common crash path would never fold into Issues (only
-        // `onError` would), contradicting this method's contract.
-        const crashed = entry.level === "error" || (entry.exitCode !== undefined && entry.exitCode !== 0);
+        // The Container DO decides the severity: it knows why it stopped, which a
+        // bare exit code does not say (SIGTERM from `sleepAfter`, `hardTimeout` or
+        // `stop()` exits 143 and is routine). Only an `error`-level event is a
+        // crash; inferring one from a non-zero exit would file every idle stop
+        // under Issues.
+        const crashed = entry.level === "error";
+        let deferred = false;
 
         if (crashed) {
             const logEntry: AppendRequestLogEntry = {
@@ -11871,18 +13173,17 @@ abstract class ShardDO {
             // Shared seam with `recordRequestLog` — persists the durable row AND
             // streams the Logpush event, so a container crash reaches external
             // sinks like every other error (best-effort throughout).
-            const deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
+            deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
+        }
 
-            // The row lands through raw SQL the change-tracker can't observe, and
-            // a container push carries no other write — so without this the live
-            // `getIssues`/`getLogs` subscriptions (admin-wildcard memos, re-run
-            // only when a flush finds a changed table) would show the crash only
-            // once some unrelated write happened to flush. A row the host refused
-            // and put back is marked by the retry that writes it instead.
-            if (!deferred) {
-                this.recordChangedTable(REQUEST_LOG_TABLE);
-            }
-            await this.flushChangedTables();
+        // The buffer entry and a crash row both land outside the change-tracker,
+        // and a container push carries no other write, so the live `getLogs` and
+        // `getIssues` subscriptions would show the event only once some unrelated
+        // write happened to flush. A routine stop needs this too: the Containers
+        // panel reads the buffer entry. A crash row the host refused and put back
+        // is marked by the retry that writes it instead.
+        if (!deferred) {
+            this.refreshLogSubscriptions();
         }
 
         return adminResponse({ recorded: true });
@@ -12637,6 +13938,7 @@ abstract class ShardDO {
             [ADMIN_FUNCTIONS.createAdminToken]: (args) => this.handleCreateAdminToken(args),
             [ADMIN_FUNCTIONS.createWorkflowInstance]: (args) => this.handleCreateWorkflowInstance(args),
             [ADMIN_FUNCTIONS.dropOutboxEntry]: (args) => this.handleDropOutboxEntry(args),
+            [ADMIN_FUNCTIONS.expireAdminToken]: (args) => this.handleExpireAdminToken(args),
             [ADMIN_FUNCTIONS.explainIssue]: (args) => this.handleExplainIssue(args),
             [ADMIN_FUNCTIONS.getWorkflowInstanceStatus]: (args) => this.handleGetWorkflowInstanceStatus(args),
             [ADMIN_FUNCTIONS.listAdminTokens]: () => adminResponse({ tokens: listAdminTokens(this.shardHost.sql) }),
@@ -12716,6 +14018,23 @@ abstract class ShardDO {
         }
 
         return adminResponse({ revoked });
+    }
+
+    /** Bring a token's expiry closer. The answer carries the expiry in force, and none when the issuance is not here. */
+    private handleExpireAdminToken(args: Record<string, unknown>): Response {
+        const { createdAt, expiresAt, name } = args;
+
+        if (typeof name !== "string" || typeof createdAt !== "number" || typeof expiresAt !== "number") {
+            throw new LunoraError("BAD_REQUEST", "expireAdminToken: expected { name, createdAt, expiresAt }", { status: 400 });
+        }
+
+        const inForce = expireAdminTokenRecord(this.shardHost.sql, name, createdAt, expiresAt);
+
+        if (inForce !== undefined) {
+            this.recordAuditAfterTokenChange(args, "expireAdminToken", name);
+        }
+
+        return adminResponse({ expiresAt: inForce });
     }
 
     private handleVerifyAdminToken(args: Record<string, unknown>): Response {
@@ -13042,6 +14361,7 @@ abstract class ShardDO {
         // (unless `captureRaw` in dev), so the two stay byte-consistent.
         const entry: AppendRequestLogEntry = {
             cacheHit: attribution.cacheHit,
+            dataSource: attribution.dataSource,
             durationMs,
             errorMessage,
             functionPath,
@@ -13166,7 +14486,7 @@ abstract class ShardDO {
         // An error row the host refused earlier missed the mark its dispatch would
         // have made, so the write that finally lands it delivers that refresh.
         if (batch.slice(0, consumed).some((row) => row.isError && row.retried)) {
-            this.refreshForRetriedErrorRows();
+            this.refreshLogSubscriptions();
         }
 
         if (consumed < batch.length) {
@@ -13179,13 +14499,14 @@ abstract class ShardDO {
     }
 
     /**
-     * Re-run the live Logs/Issues subscriptions after a retried error row landed.
+     * Re-run the live Logs/Issues subscriptions after a retried error row landed, or
+     * after a container event reached the log buffer.
      * Merged straight into the refresh state, as the global poll tick does, rather
      * than through `recordChangedTable` + `flushChangedTables`: this can run from the
      * timer or inside another dispatch, and draining the shared changed-table set
      * there would take an in-flight dispatch's writes from it. Never throws.
      */
-    private refreshForRetriedErrorRows(): void {
+    private refreshLogSubscriptions(): void {
         this.mergeSubscriptionRefresh(new Set([REQUEST_LOG_TABLE]), undefined, undefined);
         this.startSubscriptionRefresh().catch((error: unknown) => {
             this.recordShapeError("reqlog:refresh", error);
@@ -13226,7 +14547,7 @@ abstract class ShardDO {
      * write runs outside any request, so it swallows everything rather than throw
      * into the event loop. Like every success write it does not mark the table
      * changed; only landing an error row the host refused earlier refreshes (see
-     * {@link ShardDO.refreshForRetriedErrorRows}). On Cloudflare a pending timer keeps the instance from hibernating
+     * {@link ShardDO.refreshLogSubscriptions}). On Cloudflare a pending timer keeps the instance from hibernating
      * until it fires, at most this one delay per burst.
      */
     private armRequestLogTimer(): void {
@@ -14057,7 +15378,7 @@ abstract class ShardDO {
      * by default — and the root token is also the signal's key, so named tokens
      * go dark with it.
      */
-    private async adminCaller(request: Request): Promise<undefined | { tokenName?: string }> {
+    private async adminCaller(request: Request): Promise<undefined | { scopes?: AdminTokenScope[]; tokenName?: string }> {
         const token = ((this.env ?? {}) as { LUNORA_ADMIN_TOKEN?: string }).LUNORA_ADMIN_TOKEN;
 
         if (!token || token.length === 0) {
@@ -14071,9 +15392,9 @@ abstract class ShardDO {
         }
 
         const signal = request.headers.get(ADMIN_SIGNAL_HEADER);
-        const tokenName = signal === null ? undefined : await verifyAdminSignal(token, signal);
+        const grant = signal === null ? undefined : await verifyAdminSignalGrant(token, signal);
 
-        return tokenName === undefined ? undefined : { tokenName };
+        return grant === undefined ? undefined : { scopes: grant.scopes, tokenName: grant.name };
     }
 
     /**
@@ -16630,6 +17951,12 @@ abstract class ShardDO {
         return NO_POLLED_GLOBAL_TABLES;
     }
 
+    /** Every `.memory()` table of the schema, which a remote write refuses. The codegen subclass overrides it. */
+    // eslint-disable-next-line class-methods-use-this, @typescript-eslint/member-ordering -- base-class override hook (the codegen subclass names the schema's memory tables), beside its global-table sibling
+    protected memoryTables(): ReadonlySet<string> {
+        return NO_POLLED_GLOBAL_TABLES;
+    }
+
     /**
      * The two answers a `/rpc` can earn between the replica gate and
      * `beginDispatch`: a reserved admin RPC (served under its own scope and
@@ -17212,6 +18539,21 @@ abstract class ShardDO {
      * result is not pushed again.
      */
     private async refreshFromGlobalPoll(poll: GlobalPollRead): Promise<void> {
+        // A live query that reads a `.global()` table can read the mirror too, and the follow just failed: a re-run
+        // would push stale mirror rows as a good result over the refusal its subscriber was sent. The global shapes
+        // are polled apart from this, so they keep going.
+        if (this.remoteData !== undefined && this.remoteDataFollowFailing) {
+            // This tick already moved the poll cursor past these changes, so no later tick names them again: a cached
+            // read of a moved table has to go now, or it is served stale after the follow recovers.
+            if (poll.visible) {
+                for (const table of poll.tables ?? this.polledGlobalTables()) {
+                    this.reactiveCache?.invalidateTable(table);
+                }
+            }
+
+            return;
+        }
+
         // A changelog that cannot be read often stays that way (a table never migrated), and a rerun of every global
         // live query at the primary on each tick would bill it every time, so a blind pass runs at most once per
         // resync interval, as a shape's unconditional re-read does, and says why.
@@ -18175,7 +19517,11 @@ abstract class ShardDO {
      * Takes the verdict of {@link isUpgradeAuthenticated} rather than re-reading the
      * credential, so the route gate and the attachment stamp cannot disagree.
      */
-    private isUpgradeAllowed(request: Request, isRouteSocket: boolean, authenticated: boolean): boolean {
+    private upgradeRefusal(
+        request: Request,
+        isRouteSocket: boolean,
+        authenticated: boolean,
+    ): "WS_BEARER_REFUSED" | "WS_ORIGIN_REFUSED" | "WS_TOKEN_IN_URL" | undefined {
         const env = (this.env ?? {}) as { LUNORA_ADMIN_TOKEN?: string; LUNORA_ALLOWED_ORIGINS?: string; LUNORA_WS_BEARER?: string };
         const allowedOrigins = env.LUNORA_ALLOWED_ORIGINS;
 
@@ -18183,7 +19529,7 @@ abstract class ShardDO {
             const origin = request.headers.get("origin");
 
             if (!origin) {
-                return false;
+                return "WS_ORIGIN_REFUSED";
             }
 
             const list = new Set(
@@ -18194,7 +19540,7 @@ abstract class ShardDO {
             );
 
             if (!list.has("*") && !list.has(origin)) {
-                return false;
+                return "WS_ORIGIN_REFUSED";
             }
         }
 
@@ -18206,9 +19552,13 @@ abstract class ShardDO {
             rawCredentials.some((raw) => raw !== undefined && raw.length > 0 && constantTimeEqual(queryToken, raw)),
         );
 
+        if (rawInQuery) {
+            return "WS_TOKEN_IN_URL";
+        }
+
         // A route socket has no `connect` frame to present the session credential in,
         // so the upgrade itself must authenticate it.
-        return !rawInQuery && (!isRouteSocket || authenticated);
+        return isRouteSocket && !authenticated ? "WS_BEARER_REFUSED" : undefined;
     }
 
     /**
@@ -18249,6 +19599,30 @@ abstract class ShardDO {
      * path so admin streaming is opt-in rather than exposed by default.
      */
     private async isAdminSocket(request: Request): Promise<boolean> {
+        return (await this.adminSocketGrant(request)) !== undefined;
+    }
+
+    /**
+     * Who the upgrade's admin credential is: `{}` for root authority, `{ name, until }` for a named token the worker vouched
+     * for with a signed signal (set only after it checked the token's ticket and revocation), or `undefined`. The signal's
+     * own expiry is when the socket's authority ends. A named token's secret never reaches a shard, nor does its ticket
+     * admit anything here: the signal is the only way in, so a revoked token's ticket opens at most an ordinary socket.
+     */
+    private async adminSocketGrant(request: Request): Promise<undefined | { name?: string; until?: number }> {
+        if (await this.hasRootAdminCredential(request)) {
+            return {};
+        }
+
+        const root = ((this.env ?? {}) as { LUNORA_ADMIN_TOKEN?: string }).LUNORA_ADMIN_TOKEN;
+        const signal = request.headers.get(ADMIN_SIGNAL_HEADER);
+        const grant = root === undefined || root.length === 0 || signal === null ? undefined : await verifyAdminSignalGrant(root, signal);
+
+        // The worker signs the scopes its ticket carried; `studio:live` is what let that token mint one. Checked here too, as
+        // `commitRemoteWrites` checks its scope, so a signal made for any other purpose never opens an admin socket.
+        return grant?.scopes.includes("studio:live") === true ? { name: grant.name, until: grant.expiresAtMs } : undefined;
+    }
+
+    private async hasRootAdminCredential(request: Request): Promise<boolean> {
         const adminToken = ((this.env ?? {}) as { LUNORA_ADMIN_TOKEN?: string }).LUNORA_ADMIN_TOKEN;
 
         if (!adminToken || adminToken.length === 0) {
@@ -18309,6 +19683,11 @@ abstract class ShardDO {
      */
     private async attachmentAdminAuthorized(attachment: SocketAttachment): Promise<boolean> {
         if (attachment.admin !== true) {
+            return false;
+        }
+
+        // A named token's socket holds its authority only until the deadline the worker set from the token's own expiry.
+        if (attachment.adminUntil !== undefined && Date.now() >= attachment.adminUntil) {
             return false;
         }
 
@@ -18498,6 +19877,20 @@ abstract class ShardDO {
         return jsonResponse({ ok: true });
     }
 
+    private async serveReplicaControl(request: Request): Promise<Response> {
+        // A mirror's rows are only as fresh as its last follow, and a regional replica stamps what it copies as
+        // fresh. Caught up first, or refused, so the replica answers 421 and the read falls back to this owner.
+        if (this.remoteData !== undefined) {
+            const unavailable = await this.followRemoteData(this.remoteData);
+
+            if (unavailable !== undefined) {
+                return new Response(unavailable.message, { status: 503 });
+            }
+        }
+
+        return handleReplicaControl(this.replicaOwnerHost, request);
+    }
+
     private async routeNonRpc(url: URL, request: Request): Promise<Response | undefined> {
         if (url.pathname === "/_lunora/relay" && request.method === "POST") {
             // The relay tier is inert on an unnamed (single-DO) DO — nothing forwards
@@ -18510,14 +19903,16 @@ abstract class ShardDO {
         // `LUNORA_RELAY_SECRET` HMAC as the relay channel, and refused by a DO
         // that is itself a replica.
         if (url.pathname === "/_lunora/replica" && request.method === "POST") {
-            return handleReplicaControl(this.replicaOwnerHost, request);
+            return this.serveReplicaControl(request);
         }
 
         // Promotion probe (plan 075 Phase 2): the runtime asks the owner how many
         // relays to spread new connections across before a WS upgrade. Internal —
         // reachable only via the runtime's worker-side forward, returns just a count.
         if (url.pathname === "/_lunora/route" && request.method === "GET") {
-            return jsonResponse({ relayCount: this.relay?.relayCount() ?? 0 });
+            // A mirror keeps every socket: its follow alarm runs only while the owner holds one, so a shape held on a
+            // relay would stop hearing deployed changes once the owner's last socket closed.
+            return jsonResponse({ relayCount: this.remoteData === undefined ? (this.relay?.relayCount() ?? 0) : 0 });
         }
 
         // Batch dispatch (plan 088): each entry replays through the single-call
@@ -18548,16 +19943,41 @@ abstract class ShardDO {
         return undefined;
     }
 
+    /**
+     * What an accepted upgrade owes once it is stamped: the alarm that closes a named token's socket at its deadline (not
+     * only on the next write or frame; it only ever moves the wake earlier), and a route socket's `onOpen`.
+     */
+    private async startAcceptedSocket(
+        accepted: ShardSocketLike,
+        route: undefined | { functionPath: string },
+        path: string,
+        adminUntil: number | undefined,
+    ): Promise<void> {
+        if (adminUntil !== undefined) {
+            await this.scheduleGlobalPoll(adminUntil);
+        }
+
+        // Fire the route's `onOpen` under the socket's verified identity, exactly as `onConnect` fires for the
+        // subscription socket. Not awaited: a slow or stuck handler must not hold the handshake, and the per-socket
+        // chain in `dispatchSocketEvent` still runs it before any frame the socket sends. A throwing handler is
+        // logged and swallowed there. Handed to the host's `waitUntil`, so an eviction cannot cut the handler's mutation off.
+        if (route !== undefined) {
+            // Created before the hand-off: `waitUntil?.(…)` would skip evaluating its argument on a host without one.
+            const opened = this.dispatchSocketEvent(accepted, { functionPath: route.functionPath, path }, "open").catch(() => undefined);
+
+            this.shardHost.waitUntil?.(opened);
+            // A route socket joins its reserved topic here and sends no `connect` frame, so on a relay this is where
+            // the relay announces itself. Without it the owner never forwards route broadcasts to this relay.
+            this.relay?.announce().catch(() => undefined);
+        }
+    }
+
     private async handleWebSocketUpgrade(request: Request): Promise<Response> {
         // A replica has no live pipeline: its rows advance only when a READ
         // happens to trigger a catch-up, so a subscription served from here
         // would be a live query that mostly is not. Nothing routes an upgrade to
         // a replica name — only a hand-written `?shard=` can reach this — and it
         // is refused for the same reason the dispatch gate refuses writes.
-        if (this.replica !== undefined) {
-            return new Response("replica does not serve subscriptions", { status: 421 });
-        }
-
         // A `defineWebSocket` route is an upgrade at a declared custom path; the
         // ordinary subscription socket upgrades at the reserved `/_lunora/ws`
         // path and resolves to no route. The route carries the registered
@@ -18566,13 +19986,24 @@ abstract class ShardDO {
         const url = new URL(request.url);
         const route = this.socketRoute(url.pathname);
 
+        const followerRefusal = await this.followerUpgradeRefusal(route);
+
+        if (followerRefusal !== undefined) {
+            return followerRefusal;
+        }
+
         // One verdict for the whole upgrade. A ticket that lapses between two reads would pass the
         // route gate and then be stamped unauthenticated. A socket the upgrade cannot authenticate
         // waits for `connect.token`, except a route socket, which has no `connect` frame and is refused here.
         const authenticated = await this.isUpgradeAuthenticated(request);
 
-        if (!this.isUpgradeAllowed(request, route !== undefined, authenticated)) {
-            return new Response("Forbidden", { status: 403 });
+        const refusal = this.upgradeRefusal(request, route !== undefined, authenticated);
+
+        if (refusal) {
+            // The body stays a bare "Forbidden"; the reason code rides a header so
+            // the worker can log which gate refused the upgrade (and strip it
+            // before the response reaches the client).
+            return new Response("Forbidden", { headers: { "x-lunora-ws-refusal": refusal }, status: 403 });
         }
 
         // Capture the verified identity the runtime forwarded on the upgrade
@@ -18601,7 +20032,15 @@ abstract class ShardDO {
         // Resolve the admin flag BEFORE accepting the socket: the (async)
         // sub-token HMAC verify must not sit between `acceptWebSocket` and the
         // attachment stamp, or an early frame could race an unstamped socket.
-        const admin = await this.isAdminSocket(request);
+        const adminGrant = await this.adminSocketGrant(request);
+        const admin = adminGrant !== undefined;
+
+        // Only the worker sets this header (it strips a client's), and it skips the tenant gate on the strength of it. A signal
+        // this shard does not accept (lapsed in transit, another key, no `studio:live`) must not leave an ordinary socket
+        // behind, on a shard the tenant gate would have refused.
+        if (refusesUnacceptedSignal(request, admin)) {
+            return new Response("Forbidden", { status: 403 });
+        }
 
         const acceptedAt = Date.now();
 
@@ -18649,6 +20088,7 @@ abstract class ShardDO {
             subs: {},
             ...pendingAttachment(authenticated, acceptedAt),
             ...(adminBinding === undefined ? {} : { adminBinding }),
+            ...namedAdminStamp(adminGrant),
             ...(expiresAt === undefined ? {} : { expiresAt }),
             ...(identity === undefined ? {} : { identity }),
             ...(ip === undefined ? {} : { ip }),
@@ -18660,19 +20100,7 @@ abstract class ShardDO {
 
         this.liveSocketsByConnection.set(connectionId, accepted);
 
-        // Fire the route's `onOpen` under the socket's verified identity, exactly as `onConnect` fires for the
-        // subscription socket. Not awaited: a slow or stuck handler must not hold the handshake, and the per-socket
-        // chain in `dispatchSocketEvent` still runs it before any frame the socket sends. A throwing handler is
-        // logged and swallowed there. Handed to the host's `waitUntil`, so an eviction cannot cut the handler's mutation off.
-        if (route !== undefined) {
-            // Created before the hand-off: `waitUntil?.(…)` would skip evaluating its argument on a host without one.
-            const opened = this.dispatchSocketEvent(accepted, { functionPath: route.functionPath, path: url.pathname }, "open").catch(() => undefined);
-
-            this.shardHost.waitUntil?.(opened);
-            // A route socket joins its reserved topic here and sends no `connect` frame, so on a relay this is where
-            // the relay announces itself. Without it the owner never forwards route broadcasts to this relay.
-            this.relay?.announce().catch(() => undefined);
-        }
+        await this.startAcceptedSocket(accepted, route, url.pathname, adminGrant?.until);
 
         return this.socketHost.upgradeResponse(client);
     }
@@ -18709,9 +20137,16 @@ abstract class ShardDO {
      * @returns whether the socket was dropped
      */
     private dropIfLapsed(ws: ShardSocketLike, attachment: SocketAttachment = this.readAttachment(ws), now: number = Date.now()): boolean {
-        const { expiresAt, revalidateAt } = attachment;
+        const { adminUntil, expiresAt, revalidateAt } = attachment;
 
-        // No expiry, no window, no user to give one: nothing here can lapse (an anonymous socket, a user-less admin socket).
+        // A named token's admin socket ends at its deadline; the client reconnects with a ticket the token must still be able to mint.
+        if (adminUntil !== undefined && now >= adminUntil) {
+            this.dropLapsedSocket(ws, 4001, "token_expired");
+
+            return true;
+        }
+
+        // No expiry, no window, no user to give one: nothing here can lapse (an anonymous socket, a user-less root admin socket).
         if (expiresAt === undefined && revalidateAt === undefined && attachment.userId === undefined) {
             return false;
         }
@@ -20689,4 +22124,5 @@ export type {
     SubscriptionOutcome,
     TelemetrySink,
     TraceRefLike,
+    TransactionCaller,
 };

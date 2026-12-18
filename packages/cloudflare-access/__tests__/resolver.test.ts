@@ -148,41 +148,6 @@ describe("createAccessResolver", () => {
         await expect(resolve(requestWithHeader(token))).resolves.toBeNull();
     });
 
-    it("falls back to the derived id when mapClaims returns an empty userId", async () => {
-        expect.assertions(1);
-
-        const resolve = createAccessResolver({
-            aud: AUD,
-            keySet: publicKey,
-            mapClaims: () => {
-                return { userId: "" };
-            },
-            teamDomain: TEAM,
-        });
-        const token = await sign({ sub: "user-7" });
-
-        const identity = await resolve(requestWithHeader(token));
-
-        expect(identity?.userId).toBe("user-7");
-    });
-
-    it("never lets mapClaims set the identity's expiry", async () => {
-        expect.assertions(2);
-
-        const resolve = createAccessResolver({
-            aud: AUD,
-            keySet: publicKey,
-            mapClaims: () => {
-                return { exp: 9_999_999_999, expiresAtMs: Date.now() + 86_400_000 };
-            },
-            teamDomain: TEAM,
-        });
-        const identity = await resolve(requestWithHeader(await sign({ sub: "user-7" })));
-
-        expect(identity?.exp).toBeLessThan(9_999_999_999);
-        expect(identity).not.toHaveProperty("expiresAtMs");
-    });
-
     it("mints the mapped roles as an identity claim, where both RLS paths read them", async () => {
         expect.assertions(2);
 
@@ -216,43 +181,6 @@ describe("createAccessResolver", () => {
         // deployments permissions their policies never intended.
         expect(withoutOption?.roles).toBeUndefined();
         expect(withDroppedGroups?.roles).toBeUndefined();
-    });
-
-    it("lets mapClaims replace the mapped roles", async () => {
-        expect.assertions(1);
-
-        const resolve = createAccessResolver({
-            aud: AUD,
-            keySet: publicKey,
-            mapClaims: () => {
-                return { roles: ["support"] };
-            },
-            roles: { "idp-admins": "admin" },
-            teamDomain: TEAM,
-        });
-        const token = await sign({ groups: ["idp-admins"], sub: "user-1" });
-        const identity = await resolve(requestWithHeader(token));
-
-        expect(identity?.roles).toEqual(["support"]);
-    });
-
-    it("lets mapClaims override the derived userId and add claims", async () => {
-        expect.assertions(2);
-
-        const resolve = createAccessResolver({
-            aud: AUD,
-            keySet: publicKey,
-            mapClaims: (claims) => {
-                return { tenant: "acme", userId: `cf:${String(claims.sub)}` };
-            },
-            teamDomain: TEAM,
-        });
-        const token = await sign({ sub: "user-1" });
-
-        const identity = await resolve(requestWithHeader(token));
-
-        expect(identity?.userId).toBe("cf:user-1");
-        expect(identity?.tenant).toBe("acme");
     });
 });
 

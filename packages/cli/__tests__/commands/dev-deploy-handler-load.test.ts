@@ -40,7 +40,7 @@ vi.mock(import("../../src/util/deploy-target-resolve"), async (importOriginal) =
     };
 });
 
-const { execute } = await import("../../src/commands/dev/handler");
+const { execute, runDevCommand } = await import("../../src/commands/dev/handler");
 
 let workdir: string;
 
@@ -84,6 +84,46 @@ describe("lunora dev and the deploy handler", () => {
         expect(deployHandler.evaluated).toBe(false);
         // The early check only reads: the incumbent's record is untouched.
         expect(readDevServerState(workdir)?.pid).toBe(process.ppid);
+    });
+
+    it("provisions the bindings before the --remote-data sidecar copies wrangler.dev.jsonc", async () => {
+        expect.assertions(1);
+
+        const order: string[] = [];
+
+        deployHandler.provisionBindings.mockImplementationOnce(async () => {
+            order.push("provision");
+        });
+
+        await runDevCommand({
+            codegen: false,
+            cwd: workdir,
+            flavor: "framework-worker",
+            logger: { error: () => {}, info: () => {}, success: () => {}, warn: () => {} },
+            materializeDev: () => {
+                order.push("copy");
+
+                return { cleanup: () => {}, configPath: join(workdir, "wrangler.sidecar-tmp.jsonc"), remoteBindings: [], withheld: [] };
+            },
+            remoteData: "staging",
+            startRemoteData: async () => {
+                return {
+                    ackUrl: "http://127.0.0.1:1/ack",
+                    close: async () => {},
+                    environment: "staging",
+                    origin: "https://app-staging.example.workers.dev",
+                    persistDirectory: join(workdir, ".lunora", "remote-data", "staging"),
+                    vars: {},
+                    waitForAck: async () => true,
+                    writes: false,
+                };
+            },
+            startWorker: () => {
+                return { exited: Promise.resolve(0), kill: () => {} };
+            },
+        });
+
+        expect(order).toStrictEqual(["provision", "copy"]);
     });
 
     describe("beside a running server", () => {

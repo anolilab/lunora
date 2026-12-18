@@ -53,8 +53,15 @@ import {
 import { CLAIMS_FINGERPRINT_PATH, SOCKET_REAUTH_PATH } from "../../../shared/socket-reauth";
 import { buildSystemDispatchHeaders, readForwardedDispatchIdentity } from "../../../shared/system-dispatch-headers";
 import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
-import { mintWsAdminToken, verifyWsAdminToken } from "../../../shared/ws-admin-token";
-import { createAdminRevocations } from "./admin-revocations";
+import {
+    isNamedWsAdminToken,
+    mintNamedWsAdminToken,
+    mintWsAdminToken,
+    NAMED_WS_ADMIN_SOCKET_WINDOW_MS,
+    verifyNamedWsAdminToken,
+    verifyWsAdminToken,
+} from "../../../shared/ws-admin-token";
+import { createAdminRevocations, earlierExpiry } from "./admin-revocations";
 import { buildAdminTokenRoutes } from "./admin-token-routes";
 import { createAdminTokenVerifier } from "./admin-token-verifier";
 import type { AiChatRpcDeps } from "./ai-chat-rpc";
@@ -78,7 +85,7 @@ import type { ExplainableFunction } from "./explain-access-rpc";
 import { buildExplainAccess, EXPLAIN_ACCESS_OP } from "./explain-access-rpc";
 import type { AuthDataPort } from "./export-sections";
 import { exportSectionRows } from "./export-sections";
-import { prepareExportRows } from "./export-stream";
+import { exportReadsTable, prepareExportRows } from "./export-stream";
 import type { ExportCursorStore, ExportSink } from "./export-tap";
 import type { HealthProbe } from "./health-routes";
 import { buildHealthRoutes, d1Probe, durableObjectProbe, presenceProbe } from "./health-routes";
@@ -103,6 +110,7 @@ import { beginDispatchTrace, injectTraceContext } from "./otel-trace";
 import type PROCEDURE_META from "./procedure-meta-key";
 import type { FanOutSpec, QueryCoordinator } from "./query-coordinator";
 import { createDefaultShardRegistry, createQueryCoordinator, refreshedShardHeaders, refreshShardHeadersPerCall } from "./query-coordinator";
+import { isRefusal, logRefusal, reportShardRefusal } from "./refusal-log";
 import type { DurableObjectJurisdiction, ResolvedShard, ShardNamespaceLike } from "./resolve-shard";
 import { pinNamespace, resolveShard } from "./resolve-shard";
 import { createResourceAttributeResolver } from "./resource-detect";
@@ -260,6 +268,7 @@ interface SchedulerRunOptions {
         maxAttempts?: number;
         maxMs?: number;
     };
+    sensitive?: boolean;
     shardKey?: string;
 }
 
@@ -1277,7 +1286,7 @@ interface WorkerOptions {
      * Omit it and the host keeps calling `handleAuthRequest` itself; the SLO
      * signal is then absent but auth behaves identically.
      */
-    authHandler?: (request: Request) => Promise<Response | undefined>;
+    authHandler?: (request: Request, context: ExecutionContextLike) => Promise<Response | undefined>;
 
     /**
      * Copies DO-backed auth from its un-pinned object into the jurisdiction-pinned
@@ -2596,6 +2605,26 @@ const queueNameOf = (batch: unknown): string => {
  */
 const executionContextByRequest = new WeakMap<Request, ExecutionContextLike>();
 
+/** A shard name is any string, but a header value is ASCII: the client decodes this back to the name. */
+const encodeShardHeader = (name: string): string => encodeURIComponent(name.toWellFormed());
+
+/** The client's direct-mutation ordering headers, forwarded verbatim to the shard that holds the stream. */
+const CLIENT_ORDER_HEADERS = ["x-lunora-client-order", "x-lunora-client-order-base", "x-lunora-client-order-incarnation"] as const;
+
+const clientOrderHeadersOf = (request: Request): Record<string, string> => {
+    const forwarded: Record<string, string> = {};
+
+    for (const name of CLIENT_ORDER_HEADERS) {
+        const value = request.headers.get(name);
+
+        if (value) {
+            forwarded[name] = value;
+        }
+    }
+
+    return forwarded;
+};
+
 const resolveForwardContext = async (
     request: Request,
     env: unknown,
@@ -2625,6 +2654,8 @@ const resolveForwardContext = async (
     // so a forged value can only reorder a caller's own mutator stream.
     const clientId = request.headers.get("x-lunora-client-id");
     const clientSeq = request.headers.get("x-lunora-client-seq");
+    // The position of a mutation in its client's stream to this shard, and the lowest position that client still has in
+    // flight. Forwarded verbatim: the shard only ever orders the caller's own stream, and drops a stream it cannot read.
     // The caller's CDC baseline — the changelog cursor its view of the data was at
     // when it composed this write. Forwarded verbatim, and safe to: a
     // `.dropStalePatches()` table only ever uses it to DISCARD the caller's own
@@ -2655,6 +2686,8 @@ const resolveForwardContext = async (
     if (clientSeq) {
         headers["x-lunora-client-seq"] = clientSeq;
     }
+
+    Object.assign(headers, clientOrderHeadersOf(request));
 
     if (baseSeq) {
         headers["x-lunora-base-seq"] = baseSeq;
@@ -3321,6 +3354,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     const isTrustedUpstream = resolveTraceTrust(options.trustInboundTraceContext);
     const noticeDroppedTrace = createDroppedTraceNotice(options.trustInboundTraceContext);
     const defaultShard = options.defaultShardKey ?? "__root__";
+    const defaultShardHeader = encodeShardHeader(defaultShard);
 
     // The worker knows `defaultShardKey`; the shard DO does not (see shared/scheduler-dispatch).
     const assertAgentRunOnDefaultShard = (functionPath: string, shardKey: string | undefined): void => {
@@ -3494,7 +3528,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     // every extracted admin-route builder. A `WeakMap` keyed by the request lets the
     // entry be collected with the request, and concurrent requests never alias.
     // A named-token grant carries the token's name; an `adminGate` grant carries none.
-    const adminGrants = new WeakMap<Request, { scopes?: ReadonlyArray<AdminTokenScope>; tokenName?: string }>();
+    const adminGrants = new WeakMap<Request, { createdAt?: number; expiresAt?: number; scopes?: ReadonlyArray<AdminTokenScope>; tokenName?: string }>();
 
     // The unified admin predicate every `/_lunora/admin/*` gate routes through: the
     // static bearer, OR a grant `handle` recorded from `options.adminGate` or a
@@ -3502,8 +3536,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     const requestIsAdmin = (request: Request): boolean => checkBearerToken(request, effectiveAdminToken()) || adminGrants.has(request);
 
     // Root authority: everything `requestIsAdmin` admits except a named token. Gates
-    // token management and the long-lived admin sockets, which would otherwise
-    // outlive a named token's revocation.
+    // token management and the root admin sockets. A named token opens its own socket
+    // through `resolveWsAdminAccess`, which checks its revocation on every upgrade and
+    // ends the socket's authority within `NAMED_WS_ADMIN_SOCKET_WINDOW_MS`.
     const requestIsRootAdmin = (request: Request): boolean => {
         const grant = adminGrants.get(request);
 
@@ -3586,20 +3621,25 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                     return { live: false, nameKnown: answer.known !== false };
                 }
 
-                // Either store saying "revoked" wins, so a restored row cannot revive a token.
+                // Either store saying "revoked" wins, and the earlier expiry, so a restored row cannot revive a token.
                 // Without the outside store, or its answer, a named token fails closed.
                 if (adminRevocations === undefined || typeof answer.createdAt !== "number") {
                     throw new LunoraError("the admin revocation store is not available", { code: "ADMIN_TOKEN_NOT_CONFIGURED", status: 400 });
                 }
 
-                if (await adminRevocations.isRevoked(name, answer.createdAt)) {
+                const recorded = await adminRevocations.lookup(name, answer.createdAt);
+                const expiresAt = earlierExpiry(typeof answer.expiresAt === "number" ? answer.expiresAt : undefined, recorded.expiresAt);
+
+                if (recorded.revoked || (expiresAt !== undefined && expiresAt <= Date.now())) {
                     return { live: false, nameKnown: true };
                 }
 
                 // Scopes are read from the store's answer and kept only if recognised, so an unknown one grants nothing.
                 const scopes = Array.isArray(answer.scopes) ? answer.scopes.filter(isAdminTokenScope) : [];
 
-                return typeof answer.expiresAt === "number" ? { expiresAt: answer.expiresAt, live: true, scopes } : { live: true, scopes };
+                return expiresAt === undefined
+                    ? { createdAt: answer.createdAt, live: true, scopes }
+                    : { createdAt: answer.createdAt, expiresAt, live: true, scopes };
             } catch (error) {
                 // An unreachable store refuses rather than 500s (the root token still
                 // works), uncached so the token recovers with the store. Logged, or an
@@ -3612,6 +3652,62 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             }
         },
     });
+
+    /**
+     * What an upgrade's `?token=` ticket proves. `root`: the root credential's own ticket (or bearer). `named`: a ticket
+     * minted for a named admin token, whose token is still live; `until` is when the socket's authority ends. `refused`:
+     * a named ticket whose token was revoked, expired or cannot be checked: unlike an unrecognised ticket it must not fall
+     * through to an ordinary socket. `none`: no admin ticket at all.
+     */
+    type WsAdminAccess = { kind: "named"; name: string; scopes: AdminTokenScope[]; until: number } | { kind: "none" } | { kind: "refused" } | { kind: "root" };
+
+    /**
+     * Decide an upgrade's admin standing. A named ticket is stateless and signed, so it is only half the answer: the
+     * revocation store is asked about its exact issuance on every upgrade (not the 30 s grant cache), failing closed
+     * when it cannot answer.
+     */
+    const resolveWsAdminAccess = async (request: Request): Promise<WsAdminAccess> => {
+        const secret = effectiveAdminToken();
+
+        if (requestIsRootAdmin(request) || (await checkAdminWsToken(request, secret))) {
+            return { kind: "root" };
+        }
+
+        const supplied = new URL(request.url).searchParams.get("token");
+
+        if (secret === undefined || supplied === null || !isNamedWsAdminToken(supplied)) {
+            return { kind: "none" };
+        }
+
+        const ticket = await verifyNamedWsAdminToken(secret, supplied);
+
+        // Not a ticket this worker signed: an ordinary socket, which the shard does not read as admin whatever its URL says.
+        if (ticket === undefined) {
+            return { kind: "none" };
+        }
+
+        const now = Date.now();
+
+        // From here the ticket is genuine, so a lapsed, revoked or unverifiable one is refused rather than opened as a plain socket.
+        if (ticket.expiresAtMs <= now || adminRevocations === undefined) {
+            return { kind: "refused" };
+        }
+
+        try {
+            const recorded = await adminRevocations.lookup(ticket.name, ticket.createdAt);
+            const expiresAt = earlierExpiry(ticket.tokenExpiresAt, recorded.expiresAt);
+            const until = Math.min(now + NAMED_WS_ADMIN_SOCKET_WINDOW_MS, expiresAt ?? Number.POSITIVE_INFINITY);
+
+            // Too little left to carry the upgrade to the shard: refuse rather than open a socket the shard would not admit.
+            if (recorded.revoked || until - now < ADMIN_SIGNAL_MIN_TTL_MS) {
+                return { kind: "refused" };
+            }
+
+            return { kind: "named", name: ticket.name, scopes: ticket.scopes, until };
+        } catch {
+            return { kind: "refused" };
+        }
+    };
 
     /**
      * Evaluate `options.adminGate` once for this request and record the grant
@@ -3633,7 +3729,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         const grant = isNamedAdminBearer(request, effectiveAdminToken()) ? await adminTokenVerifier.verify(request.headers.get("authorization")) : undefined;
 
         if (grant !== undefined) {
-            adminGrants.set(request, { scopes: grant.scopes, tokenName: grant.name });
+            adminGrants.set(request, { createdAt: grant.createdAt, expiresAt: grant.expiresAt, scopes: grant.scopes, tokenName: grant.name });
 
             return;
         }
@@ -3716,6 +3812,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                         tokenName,
                         now,
                         Math.min(Math.max(grant.until, now + ADMIN_SIGNAL_MIN_TTL_MS), grant.expiresAt ?? Number.POSITIVE_INFINITY),
+                        // The shard checks a scope-gated op (`commitRemoteWrites`) itself, so the scopes ride the signal.
+                        grant.scopes,
                     );
                 };
                 const first = await signal();
@@ -4132,6 +4230,21 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         }
     };
 
+    // The live-connection mint's gate: root authority, or a named token granted `studio:live`. A named token is refused by
+    // scope rather than as "root only", so the caller knows which token to mint.
+    const assertWsTokenMinter = (request: Request): void => {
+        assertAdminAuthorized(request);
+
+        if (requestIsRootAdmin(request) || (adminGrants.get(request)?.scopes ?? []).includes("studio:live")) {
+            return;
+        }
+
+        throw new LunoraError(
+            "this named admin token has no `studio:live` scope, so it cannot open the Studio console's live connection. Mint one with `lunora admin-token create <name> --scope studio:live`.",
+            { code: "ADMIN_SCOPE_REQUIRED", status: 403 },
+        );
+    };
+
     /** Assert admin auth, then assert a worker option is configured; return it (narrowed non-undefined). */
     const requireAdminOption = <T>(request: Request, value: T | undefined, notConfigured: NotConfiguredError): T => {
         assertAdminAuthorized(request);
@@ -4159,7 +4272,18 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // ticket lifted from a socket URL would lift the pause for that call.
             const isUpgrade = request.headers.get("upgrade")?.toLowerCase() === "websocket";
 
-            return requestIsAdmin(request) || (isUpgrade && (await checkAdminWsToken(request, effectiveAdminToken())));
+            if (requestIsAdmin(request)) {
+                return true;
+            }
+
+            if (!isUpgrade) {
+                return false;
+            }
+
+            const { kind } = await resolveWsAdminAccess(request);
+
+            // A named ticket lifts the pause for the Studio's socket only, not for every upgrade a caller could aim it at.
+            return kind === "root" || (kind === "named" && new URL(request.url).pathname === WS_PATH);
         },
         instanceStub: (name) => (schedulerDO === undefined ? undefined : resolveShard(schedulerDO, name)),
         stub: cronRunStub,
@@ -4808,6 +4932,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         assertAdmin: assertAdminAuthorized,
         assertRootAdmin,
         exportCursorStore: options.exportCursorStore,
+        exportReadsTable: (table) => exportReadsTable(options, table),
         exportSinks: options.exportSinks,
         defaultShardKey: defaultShard,
         // Codegen supplies the schema's table list, so "every table" is a real list
@@ -4955,9 +5080,19 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
     });
 
     const adminTokenRoutes = buildAdminTokenRoutes({
+        assertAdmin: assertAdminAuthorized,
         assertRootAdmin,
         callStore: callTokenStore,
         evict: adminTokenVerifier.evict,
+        identify: (request) => {
+            const grant = adminGrants.get(request);
+
+            if (grant?.tokenName !== undefined) {
+                return { expiresAt: grant.expiresAt, kind: "named", name: grant.tokenName, scopes: [...(grant.scopes ?? [])] };
+            }
+
+            return { kind: checkBearerToken(request, effectiveAdminToken()) ? "root" : "gate" };
+        },
         revocations: adminRevocations,
         readJsonBody: readJsonBodyWithLimit,
     });
@@ -5164,6 +5299,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 scheduledFor: Math.ceil(scheduledFor),
                 // The SchedulerDO sanitizes the policy (`normalizeRetry`), so it is forwarded as given.
                 retry: runOptions?.retry,
+                ...(runOptions?.sensitive === true ? { sensitive: true } : {}),
                 shardKey: runOptions?.shardKey,
                 ...fields,
             });
@@ -5513,6 +5649,49 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         ),
     );
 
+    /**
+     * Relay tier (plan 075 Phase 2): when the shard is promoted, route this NEW connection to one of its relays so the
+     * owner sheds connection + fan-out load — invisible to the client (same socket, same whispers). Returns the shard
+     * namespace binding the DO needs to address siblings for the hub (`undefined` when the worker has none), the shard
+     * to forward to, and the region hint a new relay is created near.
+     */
+    const routeSocketUpgrade = async (
+        request: Request,
+        env: unknown,
+        url: URL,
+        shardKey: string,
+    ): Promise<{ binding: string | undefined; regionHint: RegionHint | undefined; target: string }> => {
+        const binding = resolveShardBindingName(env, options.shardDO);
+
+        if (binding === undefined) {
+            return { binding, regionHint: undefined, target: shardKey };
+        }
+
+        // A route socket runs its handler on the shard that accepted it, so a relay would write through its own
+        // storage. A route upgrade therefore stays on the owner; only the shared subscription socket spreads to relays.
+        const relayCount = socketRoutePaths.has(url.pathname) ? 0 : await probeRelayCount(shardDO, shardKey);
+
+        if (relayCount <= 0) {
+            return { binding, regionHint: undefined, target: shardKey };
+        }
+
+        // Spread connections across the relay set at random, and hint
+        // the client's region so a relay is CREATED near real traffic.
+        //
+        // The spread is load-levelling and stays random on purpose: the
+        // relay tier exists because per-flush fan-out on one DO becomes
+        // the bottleneck at ~8k sockets, so routing a whole region to
+        // `hash(region) % relayCount` would pile a single-region app —
+        // the common case — back onto one relay and re-create the exact
+        // wall promotion was meant to escape. Locality rides on the hint
+        // instead: each relay lands in the region of whichever client
+        // first drew it, so a single-region app gets every relay in its
+        // own region, and a multi-region one spreads them across the
+        // regions actually generating load.
+        // eslint-disable-next-line sonarjs/pseudo-random -- load distribution across relays, not a security-sensitive value
+        return { binding, regionHint: regionHintFromRequest(request), target: relayName(shardKey, Math.floor(Math.random() * relayCount)) };
+    };
+
     const handleWebSocketUpgrade = async (request: Request, env: unknown, url: URL): Promise<Response> => {
         if (!isWebSocketUpgrade(request)) {
             throw new LunoraError("WebSocket upgrade header missing", { code: "BAD_REQUEST", status: 426 });
@@ -5527,12 +5706,13 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // (no cookie), and `csrf.trustedOrigins` upgrades pass.
         // eslint-disable-next-line @typescript-eslint/no-use-before-define -- `resolvedSecurity` is a closure-captured `let` assigned at construction and re-resolved per request in `fetch()` before routing ever reaches this handler
         const blockedUpgrade = enforceWebSocketOrigin(request, resolvedSecurity);
+        const shardKey = url.searchParams.get("shard") ?? defaultShard;
 
         if (blockedUpgrade) {
+            logRefusal({ code: "FORBIDDEN_ORIGIN", shardKey, transport: "ws" });
+
             return blockedUpgrade;
         }
-
-        const shardKey = url.searchParams.get("shard") ?? defaultShard;
 
         // Resolve the calling identity once: it both gates the shard and is
         // forwarded to the DO so the socket carries a verified userId (the basis
@@ -5559,9 +5739,39 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // the credential per socket at upgrade AND on every write flush, so an
         // admin subscription dies with a rotated token, and the only other
         // admin-prefixed socket surface (`stream`) is refused outright there.
-        const adminUpgrade = requestIsRootAdmin(request) || (await checkAdminWsToken(request, effectiveAdminToken()));
+        const access = await resolveWsAdminAccess(request);
 
-        await assertShardAuthorized(identity, shardKey, adminUpgrade);
+        // A named ticket whose token is revoked or expired is refused outright. Falling through would open an ordinary socket
+        // on the default shard with the ticket still in its URL, which says nothing to the console about why it is not live.
+        if (access.kind === "refused") {
+            throw new LunoraError("the admin ticket is no longer valid: its token was revoked or has expired, or cannot be checked", {
+                code: "ADMIN_FORBIDDEN",
+                status: 403,
+            });
+        }
+
+        // A route socket (`defineWebSocket`) runs the app's own handlers, which an admin ticket would otherwise let past the
+        // session credential. A named token's socket is for the console's reads only.
+        if (access.kind === "named" && socketRoutePaths.has(url.pathname)) {
+            throw new LunoraError("a named admin token's ticket opens the Studio console's socket only, not an app WebSocket route", {
+                code: "ADMIN_FORBIDDEN",
+                status: 403,
+            });
+        }
+
+        const adminUpgrade = access.kind === "root" || access.kind === "named";
+
+        try {
+            await assertShardAuthorized(identity, shardKey, adminUpgrade);
+        } catch (error) {
+            if (isRefusal(error)) {
+                // An anonymous caller is the common, expected cause; name it apart
+                // from a resolved identity that simply doesn't own the shard.
+                logRefusal({ code: identity === null ? "WS_NO_IDENTITY" : error.code, hasIdentity: identity !== null, shardKey, transport: "ws" }, error);
+            }
+
+            throw error;
+        }
 
         // Clone the upgrade request, attaching only the resolved identity headers.
         // The original headers — crucially `Upgrade: websocket` — are preserved so
@@ -5576,42 +5786,32 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // the socket. Only an authenticated `resolveForwardContext` result may set them.
         const upgradeHeaders = withoutBearerProtocol(buildUpgradeHeaders(request, forwardedHeaders, effectiveAdminToken()), upgrade);
 
-        // Relay tier (plan 075 Phase 2): when the shard is promoted, route this NEW
-        // connection to one of its relays so the owner sheds connection + fan-out
-        // load — invisible to the client (same socket, same whispers). Tell the DO
-        // its namespace binding so it can address siblings for the hub.
-        const binding = resolveShardBindingName(env, options.shardDO);
-        let target = shardKey;
-        let regionHint: RegionHint | undefined;
+        // A named token's socket is admitted by a signal the shard checks with the root token, set here and nowhere else
+        // (`buildUpgradeHeaders` stripped any the client sent). Its expiry is when the socket's authority ends, and the shard
+        // drops the socket then; the ticket in the URL alone admits nothing there.
+        if (access.kind === "named") {
+            const root = effectiveAdminToken();
 
-        if (binding !== undefined) {
-            upgradeHeaders.set("x-lunora-shard-binding", binding);
-
-            // A route socket runs its handler on the shard that accepted it, so a relay would write through its own
-            // storage. A route upgrade therefore stays on the owner; only the shared subscription socket spreads to relays.
-            const relayCount = socketRoutePaths.has(url.pathname) ? 0 : await probeRelayCount(shardDO, shardKey);
-
-            if (relayCount > 0) {
-                // Spread connections across the relay set at random, and hint
-                // the client's region so a relay is CREATED near real traffic.
-                //
-                // The spread is load-levelling and stays random on purpose: the
-                // relay tier exists because per-flush fan-out on one DO becomes
-                // the bottleneck at ~8k sockets, so routing a whole region to
-                // `hash(region) % relayCount` would pile a single-region app —
-                // the common case — back onto one relay and re-create the exact
-                // wall promotion was meant to escape. Locality rides on the hint
-                // instead: each relay lands in the region of whichever client
-                // first drew it, so a single-region app gets every relay in its
-                // own region, and a multi-region one spreads them across the
-                // regions actually generating load.
-                // eslint-disable-next-line sonarjs/pseudo-random -- load distribution across relays, not a security-sensitive value
-                target = relayName(shardKey, Math.floor(Math.random() * relayCount));
-                regionHint = regionHintFromRequest(request);
+            if (root === undefined) {
+                throw new LunoraError("the admin ticket is no longer valid: no admin token is configured", { code: "ADMIN_FORBIDDEN", status: 403 });
             }
+
+            upgradeHeaders.set(
+                ADMIN_SIGNAL_HEADER,
+                await mintAdminSignal(root, access.name, Date.now(), access.until, access.scopes, NAMED_WS_ADMIN_SOCKET_WINDOW_MS),
+            );
         }
 
-        return selectLunoraProtocol(upgrade, await forwardToShard(shardDO, target, new Request(request, { headers: upgradeHeaders }), regionHint));
+        const { binding, regionHint, target } = await routeSocketUpgrade(request, env, url, shardKey);
+
+        // Tell the DO its namespace binding so it can address siblings for the relay hub.
+        if (binding !== undefined) {
+            upgradeHeaders.set("x-lunora-shard-binding", binding);
+        }
+
+        const response = await forwardToShard(shardDO, target, new Request(request, { headers: upgradeHeaders }), regionHint);
+
+        return selectLunoraProtocol(upgrade, reportShardRefusal(response, { hasIdentity: identity !== null, shardKey }));
     };
 
     /**
@@ -5987,7 +6187,10 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             // explicitly because a bare `Response(body, { status })` drops it.
             const stamped = new Response(response.body, { headers: response.headers, status: response.status, statusText: response.statusText });
 
-            stamped.headers.set("x-lunora-shard-key", shardKey);
+            stamped.headers.set("x-lunora-shard-key", encodeShardHeader(shardKey));
+            // The name the worker treats as the default shard, on every response. A client learns it from the first answer
+            // it gets, including one to a call that named a shard, so it can order named calls from then on.
+            stamped.headers.set("x-lunora-default-shard", defaultShardHeader);
             // The unredacted error is for the sinks above, never the client.
             stamped.headers.delete(ERROR_DETAIL_HEADER);
 
@@ -6812,7 +7015,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         let authResponse: Response | undefined;
 
         try {
-            authResponse = await options.authHandler(capped?.request ?? request);
+            authResponse = await options.authHandler(capped?.request ?? request, context);
         } catch (error) {
             if (capped?.overflowed()) {
                 throw new LunoraError("Body too large", { code: "PAYLOAD_TOO_LARGE", status: 413 });
@@ -6951,15 +7154,18 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         [CRON_JOBS_RUN_PATH]: (request, env, _url, context) => handleRunCronJob(request, env, context),
         [PAUSE_PATH]: async (request) => deploymentPause.handleRoute(request),
         // Mint a short-lived HMAC-signed WS admin sub-token. Gated by the master
-        // admin bearer (header) / `adminGate`; the studio then sends the minted
-        // token — not the master credential — in the WS `?token=`
+        // admin bearer (header) / `adminGate`, or by a named admin token holding the
+        // `studio:live` scope; the studio then sends the minted
+        // token — not the credential — in the WS `?token=`
         // query string. Signed with the master token itself, so both isolates
         // verify statelessly and rotating `LUNORA_ADMIN_TOKEN` invalidates every
-        // outstanding sub-token. `no-store` keeps the token out of caches.
+        // outstanding sub-token. A named token's ticket is capped by that token's
+        // expiry and carries its issuance and scopes, so the upgrade can check the
+        // token is still live. `no-store` keeps the token out of caches.
         [ADMIN_WS_TOKEN_PATH]: async (request) => {
             assertMethod(request, "POST", "ws-token");
 
-            assertRootAdmin(request);
+            assertWsTokenMinter(request);
 
             const signingSecret = effectiveAdminToken();
 
@@ -6969,7 +7175,24 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                 throw new LunoraError("ws-token minting requires a configured admin token", { code: "ADMIN_TOKEN_NOT_CONFIGURED", status: 400 });
             }
 
-            const minted = await mintWsAdminToken(signingSecret);
+            const named = adminGrants.get(request);
+            let minted: Awaited<ReturnType<typeof mintWsAdminToken>>;
+
+            if (named?.tokenName === undefined) {
+                minted = await mintWsAdminToken(signingSecret);
+            } else {
+                // A ticket without its issuance could not be checked for revocation at the upgrade, so none is minted.
+                if (named.createdAt === undefined) {
+                    throw new LunoraError("the admin token store did not report this token's issuance", { code: "SHARD_UNAVAILABLE", status: 503 });
+                }
+
+                minted = await mintNamedWsAdminToken(signingSecret, {
+                    createdAt: named.createdAt,
+                    expiresAt: named.expiresAt,
+                    name: named.tokenName,
+                    scopes: named.scopes ?? [],
+                });
+            }
 
             return Response.json(minted, { headers: { "cache-control": "no-store" } });
         },
@@ -7247,6 +7470,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             const blocked = enforceOrigin(request, resolvedSecurity);
 
             if (blocked) {
+                logRefusal({ code: "FORBIDDEN_ORIGIN", method: request.method, path: new URL(request.url).pathname, transport: "csrf" });
+
                 return decorateResponse(blocked, request, resolvedSecurity);
             }
 
@@ -7255,6 +7480,13 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
                 return decorateResponse(servedAssets.has(response) ? asStaticAsset(response) : response, request, resolvedSecurity);
             } catch (error: unknown) {
+                // Admin-bearer, scheduler-signature and every other `403` the runtime raises come from
+                // many handlers; the ones that have a shard or table to name are logged where they are
+                // thrown, the rest here, once, where the error becomes a response.
+                if (isRefusal(error)) {
+                    logRefusal({ code: error.code, method: request.method, path: new URL(request.url).pathname, transport: "http" }, error);
+                }
+
                 return decorateResponse(toErrorResponse(error), request, resolvedSecurity);
             } finally {
                 // Invocation boundary: ship whatever the (batching) sink buffered
@@ -7612,7 +7844,7 @@ const defineRpcEnvelope = (envelope: RpcEnvelope): RpcEnvelope => envelope;
 export { composeWorker, createLunoraHandler, createWorker, defineRpcEnvelope, probeRelayCount, resolveLunoraOptions, withFrameworkWorker };
 export { type AiRunBinding } from "../../../shared/ai-chat";
 export { type AccessContextLike, type AccessIdentityLike, type ExecutionContextLike, NOOP_EXECUTION_CONTEXT } from "../../../shared/execution-context";
-export type { AdminTokenSummary, CreatedAdminToken } from "./admin-token-routes";
+export type { AdminTokenIdentity, AdminTokenSummary, CreatedAdminToken } from "./admin-token-routes";
 export type {
     AuthAdmin,
     AuthCapabilities,

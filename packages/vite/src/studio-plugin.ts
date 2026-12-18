@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 // internal `@lunora/config` layer, so the studio is the same app at the same URL
 // under either bundler. The heavy `@lunora/studio` SPA it hosts stays an
 // optional peer — resolved lazily, degrading gracefully when it isn't installed.
-import { devTriggerHints, formatDevBannerRow, targetRunsOwnDevServer } from "@lunora/config";
+import { devTriggerHints, formatDevBannerRow, readRemoteDataSession, REMOTE_DATA_SESSION_ENV, targetRunsOwnDevServer } from "@lunora/config";
 import { createStudioMiddleware, isNonLoopbackHost, STUDIO_PATH, studioMountPath } from "@lunora/config/studio-host";
 import type { Plugin, ViteDevServer } from "vite";
 
@@ -80,6 +80,8 @@ const studioPlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
             const isNonLoopbackBind = isNonLoopbackHost(server.config.server?.host);
             // Vite's root, as the Cloudflare plugin resolves a relative `configPath` against it.
             const workerConfigPath = cloudflareConfigPath(options, server.config.root);
+            // Set by `lunora dev --remote-data` on the dev server it spawns, whichever process runs the shards.
+            const session = readRemoteDataSession(process.env[REMOTE_DATA_SESSION_ENV]);
 
             server.middlewares.use(
                 createStudioMiddleware({
@@ -97,6 +99,7 @@ const studioPlugin = (options: ResolvedLunoraPluginOptions): Plugin => {
                     // The plugin's own `projectRoot` — NOT Vite's `root`. `lunora()`
                     // resolves every other file it touches against this one.
                     projectRoot: options.projectRoot,
+                    ...(session === undefined ? {} : { remoteData: { environment: session.environment, writable: session.writable } }),
                     schemaDirectory: options.schemaDir,
                 }),
             );

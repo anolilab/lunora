@@ -1,3 +1,27 @@
+## @lunora/errors [1.0.0-alpha.106](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.105...@lunora/errors@1.0.0-alpha.106) (2026-12-18)
+
+- fix(errors): warn on a custom code with no status (#1947)
+
+## @lunora/errors [1.0.0-alpha.105](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.104...@lunora/errors@1.0.0-alpha.105) (2026-12-18)
+
+- fix(shard-engine)!: replay soft-delete stamps as the mirror stored them (#1941)
+
+## @lunora/errors [1.0.0-alpha.104](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.103...@lunora/errors@1.0.0-alpha.104) (2026-12-18)
+
+- fix(shard-engine): replay remote-write updates as the rows the mirror stored (#1939)
+
+## @lunora/errors [1.0.0-alpha.103](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.102...@lunora/errors@1.0.0-alpha.103) (2026-12-17)
+
+- feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)
+
+## @lunora/errors [1.0.0-alpha.102](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.101...@lunora/errors@1.0.0-alpha.102) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
+## @lunora/errors [1.0.0-alpha.101](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.100...@lunora/errors@1.0.0-alpha.101) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
 ## @lunora/errors [1.0.0-alpha.100](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.99...@lunora/errors@1.0.0-alpha.100) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)

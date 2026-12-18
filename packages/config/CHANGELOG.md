@@ -1,3 +1,30 @@
+## @lunora/config [1.0.0-alpha.496](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.495...@lunora/config@1.0.0-alpha.496) (2026-12-17)
+
+- fix(cli)!: stop the secrets gate asking for keys the app does not use (#1919)
+
+## @lunora/config [1.0.0-alpha.495](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.494...@lunora/config@1.0.0-alpha.495) (2026-12-17)
+
+- fix(config): check the config a configPath names (#1931)
+
+## @lunora/config [1.0.0-alpha.494](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.493...@lunora/config@1.0.0-alpha.494) (2026-12-17)
+
+- feat(studio): show remote-data sessions in Studio and run them under vite (#1928)
+
+## @lunora/config [1.0.0-alpha.493](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.492...@lunora/config@1.0.0-alpha.493) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
+## @lunora/config [1.0.0-alpha.492](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.491...@lunora/config@1.0.0-alpha.492) (2026-12-16)
+
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
+## @lunora/config [1.0.0-alpha.491](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.490...@lunora/config@1.0.0-alpha.491) (2026-12-16)
+
+- feat(cli)!: app secrets in the gate, `doctor --strict` replaces `env doctor`, `alchemy init` (#1881)
+- fix(config): harden dev-vars scaffolding against pipes, links and stale state (#1914)
+- fix(vite): prepare .dev.vars beside the worker's wrangler config (#1902)
+- feat(vite): name the BYO Cloudflare plugin's config (#1897)
+
 ## @lunora/config [1.0.0-alpha.490](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.489...@lunora/config@1.0.0-alpha.490) (2026-12-15)
 
 - fix(ci): stop type checks reading their own half-built dist (#1896)

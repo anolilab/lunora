@@ -40,6 +40,8 @@ async def main() -> None:
     client = LunoraClient(
         url=url,
         auth_token=os.environ.get("LUNORA_TOKEN"),
+        # The user id the token belongs to: required with a token.
+        identity=os.environ.get("LUNORA_USER_ID"),
         ws_token=ws_token_provider,
     )
 

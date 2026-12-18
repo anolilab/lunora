@@ -14,7 +14,7 @@ import { useT } from "../../i18n/i18n-context";
 import type { LogEntry, LogsResult, TracesResult, TraceSummary } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { formatTimestamp } from "../../lib/internal";
-import { recordShard } from "../../lib/shard-history";
+import { recordShard, useShardScope } from "../../lib/shard-history";
 import type { PendingTraceFilter } from "../../lib/trace-handoff";
 import { clearPendingTraceFilter, peekPendingTraceFilter } from "../../lib/trace-handoff";
 import LogLine from "../logs/log-line";
@@ -155,6 +155,7 @@ interface TracesPanelProps {
  */
 const TracesPanel = ({ initialShardKey }: TracesPanelProps): ReactElement => {
     const t = useT();
+    const shardScope = useShardScope();
 
     // Apply a one-shot exemplar hand-off (a metric's Trace link): seed the search
     // with the trace id AND switch to the shard it was recorded on, so an exemplar
@@ -201,9 +202,9 @@ const TracesPanel = ({ initialShardKey }: TracesPanelProps): ReactElement => {
     // matching the nine other shard-scoped panels.
     useEffect(() => {
         if (data !== undefined) {
-            recordShard(queryShardKey);
+            recordShard(shardScope, queryShardKey);
         }
-    }, [data, queryShardKey]);
+    }, [data, queryShardKey, shardScope]);
 
     const traces = tracesOf(data);
     // The RPC returns only the newest `DEFAULT_TRACE_LIMIT` traces; `total` is how

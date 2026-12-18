@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { insertCronJob } from "../../../.vis/templates/_helpers/insert-cron.js";
+import { insertCronJob } from "../../../.vis/templates/_helpers/insert-cron";
 
 const baseCrons = `import { cronJobs } from "@lunora/scheduler";
 

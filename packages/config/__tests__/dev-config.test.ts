@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -114,6 +114,16 @@ describe("writeDevConfig and the stale sweep", () => {
         expect(() => {
             written.cleanup();
         }).not.toThrow();
+    });
+
+    it("lets only its owner read the file, which can carry a --remote-data session key", () => {
+        expect.assertions(1);
+
+        const written = writeDevConfig(root, "dev", '{ "vars": { "LUNORA_REMOTE_DATA_KEY": "k" } }', root);
+
+        expect(statSync(written.configPath).mode.toString(8).slice(-3)).toBe("600");
+
+        written.cleanup();
     });
 
     it("removes configs whose owning process is gone and keeps live ones", () => {

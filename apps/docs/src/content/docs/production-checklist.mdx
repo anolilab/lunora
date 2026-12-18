@@ -64,8 +64,9 @@ Cloudflare Worker secrets, set per environment. `wrangler deploy` never pushes
 - [ ] If you use Cloudflare Secrets Store bindings, functions read them with
       `ctx.secrets.get(name)`; confirm the store binding exists in the target
       environment.
-- [ ] CI deploys rely on the built-in guard: a non-interactive `lunora deploy`
-      **aborts** when a required secret is missing on the target worker.
+- [ ] CI deploys rely on the built-in guard: `lunora deploy` **aborts** when a
+      required secret is missing on the target worker, and so does
+      `lunora deploy --dry-run` when it has credentials to look.
 
 ## `LUNORA_ADMIN_TOKEN` and the admin plane
 
@@ -120,12 +121,23 @@ data export/import, migrations, the Studio, scheduled-job admin.
       bind it, and call `.adminRevocations((env) => env.ADMIN_REVOCATIONS)`;
       without it no named token can be created and any that exist are refused,
       leaving the root token as the only admin credential.
+- [ ] **Rotate named tokens with `lunora admin-token rotate <name>`.** It writes
+      the replacement to the required `--output <file>`, which keeps the secret out
+      of the terminal and CI logs. The old token stops an hour later, or after
+      `--grace-minutes`. `AdminRevocationDO` holds that time too, so a restore
+      does not extend it.
+- [ ] **A hosted Studio holds no token in the page.** Put it behind Cloudflare
+      Access with a proxy Worker, as in
+      [Host the Studio in production](/docs/concepts/host-the-studio). KV keys,
+      storage keys and user search text travel in query strings, so treat that
+      Worker's logs as sensitive.
 - [ ] **Ephemeral WS tokens stay enforced.** A browser WebSocket cannot set an
       `Authorization` header, so admin sockets authenticate via `?token=`,
       which lands in access logs and browser history. Instead of the raw
       master token, the worker mints a short-lived (60s) HMAC-signed sub-token
       via `POST /_lunora/admin/ws-token` (itself gated by the master token in
-      the `Authorization` header). The worker accepts only a minted sub-token in
+      the `Authorization` header, or by a named token with the `studio:live`
+      scope, whose ticket also ends when that token is revoked or expires). The worker accepts only a minted sub-token in
       `?token=`, never the master token. It forwards the request as it arrived, and
       the Durable Object refuses a raw master token or raw session bearer in
       `?token=`. Only minted sub-tokens (or the master token in the `Authorization`

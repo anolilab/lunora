@@ -110,7 +110,7 @@ export const ratelimit = definePlugin("ratelimit", {
  * scaffold (`templates/standalone/lunora/schema.ts`), asserted by
  * `__tests__/commands/overlay.test.ts`.
  */
-const LUNORA_SCHEMA = `import { ratelimit } from "./ratelimit/schema.js";
+const LUNORA_SCHEMA = `import { ratelimit } from "./ratelimit/schema";
 import { defineSchema, defineTable, v } from "lunorash/server";
 
 export default defineSchema({
@@ -134,7 +134,7 @@ export default defineSchema({
  */
 const LUNORA_MESSAGES = `import { rateLimit } from "lunorash/ratelimit";
 
-import { makeRateLimiter } from "./ratelimit/schema.js";
+import { makeRateLimiter } from "./ratelimit/schema";
 import type { MutationCtx } from "#lunora/_generated/server.js";
 import { mutation, query, v } from "#lunora/_generated/server.js";
 

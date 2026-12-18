@@ -28,7 +28,7 @@
  * thing that reconnects; a terminal `complete`/`error` frame, a non-2xx status,
  * and a consumer `.cancel()` / external abort all end the stream.
  */
-import { HTTP_STREAM_NO_BODY_HINT, LunoraError } from "@lunora/errors";
+import { getCatalogEntry, HTTP_STREAM_NO_BODY_HINT, LunoraError } from "@lunora/errors";
 import { decodeWire } from "@lunora/wire";
 
 import frameDocumentationUrlOption from "./frame-documentation-url";
@@ -253,9 +253,11 @@ const handleSseFrame = (frame: SseFrame, handle: UntypedHandle): boolean => {
 
         const message = typeof payload.message === "string" ? payload.message : "stream error";
         const code = typeof payload.code === "string" ? payload.code : "HTTP_STREAM_ERROR";
+        // The wire carries no status; passing one keeps this rebuild from warning about the code.
         const error: LunoraError & { why?: string } = new LunoraError(code, message, {
             ...frameHintOption(payload.hint),
             ...frameDocumentationUrlOption(payload.docsUrl),
+            status: getCatalogEntry(code)?.status ?? 500,
         });
 
         if (typeof payload.why === "string") {

@@ -20,7 +20,9 @@ read-only `QueryCtx`). It enqueues a function to run later:
   time, given as an epoch-millisecond number. Pass `date.getTime()` for a
   `Date`: anything that is not a finite number is refused with `INVALID_INPUT`.
 
-`options.retry` sets the job's [retry policy](#retry-policy).
+`options.retry` sets the job's [retry policy](#retry-policy). `options.sensitive`
+marks args that hold `v.sensitive` values: the job runs with them, but Studio,
+the admin client and `ctx.scheduler.get`/`list` show each argument as `"[redacted]"`.
 
 Both return the scheduled job's id (a string) so you can track or cancel it. The
 target is either a generated reference (`internal.notifications.notifySubscribers`,

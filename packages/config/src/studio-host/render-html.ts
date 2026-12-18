@@ -46,6 +46,12 @@ const renderStudioHtml = (config: StudioHtmlConfig): string => {
         settings.push("window.__LUNORA_ADVISOR_PROCEDURES__=true;");
     }
 
+    if (config.remoteData !== undefined) {
+        const remoteData = { environment: config.remoteData.environment, writable: config.remoteData.writable };
+
+        settings.push(`window.__LUNORA_REMOTE_DATA__=${JSON.stringify(remoteData).replaceAll("<", String.raw`\u003c`)};`);
+    }
+
     if (config.rulesInstalled === false) {
         // Only emitted when explicitly missing, so a static deploy (flag unset) never nags.
         // eslint-disable-next-line no-secrets/no-secrets -- a static JS assignment string, not a credential

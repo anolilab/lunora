@@ -31,6 +31,7 @@ import join from "./path";
 /** The slice of one wrangler environment (or the top level) the env is assembled from. */
 interface WorkerEnvScope {
     secrets?: { required?: unknown } | null;
+    send_email?: unknown;
     vars?: Record<string, unknown> | null;
 }
 

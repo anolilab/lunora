@@ -99,7 +99,7 @@ describe("emitShard — untracked ctx.runQuery", () => {
         // Every composed call admits the callee's sensitive arguments into the caller's scope first.
         expect(emitted.match(/this\.admitSensitiveArgs\(options\.sensitive, reference\.__lunoraRef, fnArgs\);/g)).toHaveLength(3);
         expect(emitted).toContain(
-            'return dispatchRun("mutation", reference.__lunoraRef, fnArgs, mutationCtx, kind, async (work) => this.runMutationTransaction(mutationCtx, work));',
+            'return dispatchRun("mutation", reference.__lunoraRef, fnArgs, mutationCtx, kind, async (work) => this.runMutationTransaction(mutationCtx, work, spanCaller));',
         );
         expect(emitted).not.toContain('dispatchRun("mutation", reference.__lunoraRef, fnArgs, target, kind,');
         expect(emitted).toContain("installRun(ctx, contextKind);");

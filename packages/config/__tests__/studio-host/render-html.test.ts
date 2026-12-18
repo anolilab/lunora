@@ -16,6 +16,23 @@ describe("renderStudioHtml", () => {
         expect(html).not.toContain("__LUNORA_ADMIN_TOKEN__");
     });
 
+    it("injects a --remote-data session for the studio banner, script-safe, and nothing without one", () => {
+        expect.assertions(3);
+
+        const live = renderStudioHtml({
+            basePath: "/",
+            remoteData: { environment: "staging</script>", writable: false },
+            scriptSrc: "/studio.js",
+            styleHref: "/styles.css",
+        });
+        const local = renderStudioHtml({ basePath: "/", scriptSrc: "/studio.js", styleHref: "/styles.css" });
+
+        // eslint-disable-next-line no-secrets/no-secrets -- the injected session global, not a credential
+        expect(live).toContain(String.raw`window.__LUNORA_REMOTE_DATA__={"environment":"staging\u003c/script>","writable":false};`);
+        expect(live).not.toContain("staging</script>");
+        expect(local).not.toContain("__LUNORA_REMOTE_DATA__");
+    });
+
     it("injects the editable flag only when dataEditable is set", () => {
         expect.assertions(2);
 

@@ -38,6 +38,21 @@ interface AccessIdentityLike {
 type AdminTableResolver = (table: string) => ShardingInfo | undefined;
 ```
 
+### `AdminTokenIdentity` (type)
+
+```ts
+type AdminTokenIdentity = {
+    kind: "gate";
+} | {
+    expiresAt?: number;
+    kind: "named";
+    name: string;
+    scopes: AdminTokenScope[];
+} | {
+    kind: "root";
+};
+```
+
 ### `AdminTokenSummary` (interface)
 
 ```ts
@@ -2536,7 +2551,7 @@ interface WorkerOptions {
     authBasePath?: string;
     authData?: AuthDataPort;
     authDiscoveryHandler?: (request: Request) => Promise<Response | undefined>;
-    authHandler?: (request: Request) => Promise<Response | undefined>;
+    authHandler?: (request: Request, context: ExecutionContextLike) => Promise<Response | undefined>;
     authJurisdictionMove?: AuthJurisdictionMove;
     authorizeFanOut?: (identity: ResolvedIdentity | null, table: string, functionPath: string) => boolean | Promise<boolean>;
     authorizeShard?: (caller: ShardCaller) => boolean | Promise<boolean>;
@@ -3032,7 +3047,9 @@ public API and is gated as one. Listed once per package, sorted by name.
 
 ```ts
 const ADMIN_TOKEN_SCOPES: readonly [
-    "migrations"
+    "migrations",
+    "remote-dev:write",
+    "studio:live"
 ];
 ```
 
@@ -3616,6 +3633,7 @@ interface SchedulerRunOptions {
         maxAttempts?: number;
         maxMs?: number;
     };
+    sensitive?: boolean;
     shardKey?: string;
 }
 ```

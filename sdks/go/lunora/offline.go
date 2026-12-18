@@ -20,24 +20,19 @@ package lunora
 //     own concurrency, exactly as it does for the HTTP poster and frame sender.
 //   - The identity stamp is the consumer's own Client.Identity when set (a
 //     stable, non-secret subject such as a user id), stored as given rather than
-//     under the reference's `subj:` namespace, so records persisted before token
-//     digests existed keep matching. With none set it is TokenStamp of the bearer
-//     token — {"tokenDigest": <digest>} in the record — so a different token is a
-//     different identity; with neither it is SignedOut. The token stamp is a
-//     distinct variant rather than the reference's bare string because the
-//     identity carries no `subj:` namespace: no identity string, however it is
-//     spelled, can equal it, so neither can be taken for the other.
+//     under the reference's `subj:` namespace. With none set it is SignedOut. A
+//     bearer token is never stamped: the client refuses a token set without an
+//     identity, so no write is ever stamped with a digest of a credential.
 //   - There is no multi-tab leader election. There are no tabs.
 
 import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
-	"strconv"
 	"sync/atomic"
 	"time"
-	"unicode/utf16"
 )
 
 const (
@@ -83,18 +78,18 @@ func (e OfflineError) Unwrap() error { return e.Err }
 // Identity stamps who made a queued write.
 //
 // Four states, and the differences are load-bearing. A write made while signed
-// out (Present, no Subject, no TokenDigest) must replay signed out; a record
-// written before stamping existed (not Present) replays ambiently under whatever
-// identity is current; a Subject names the consumer's user; a TokenDigest names
-// the bearer token the write was made with when no subject was set. Collapsing
-// any two would either strand old records or push one user's queued writes as
-// another's.
+// out (Present, no Subject) must replay signed out; a record written before
+// stamping existed (not Present) replays ambiently under whatever identity is
+// current; a Subject names the consumer's user; an Unrecognised stamp is one
+// this build cannot read, and names no one. Collapsing any two would either
+// strand old records or push one user's queued writes as another's.
 type Identity struct {
 	Present bool
 	Subject *string
-	// TokenDigest is TokenDigest(token) for a token stamp, else "". Never set
-	// beside Subject, and never "" when set: a digest always carries its `:`s.
-	TokenDigest string
+	// Unrecognised is the JSON of a persisted stamp this build does not know (an
+	// earlier build's token digest, say), kept as it was written so it is written
+	// back unchanged. "" for every stamp this build makes.
+	Unrecognised string
 }
 
 // AbsentIdentity is the stamp of a record that carries none.
@@ -106,48 +101,40 @@ func SignedOut() Identity { return Identity{Present: true} }
 // IdentityOf stamps a write with a subject.
 func IdentityOf(subject string) Identity { return Identity{Present: true, Subject: &subject} }
 
-// TokenStamp is the stamp a write made with token and no identity carries.
-//
-// Typed, not the digest string itself: an identity is any string the app
-// chooses, and one spelled like a digest must not match that token's writes.
-func TokenStamp(token string) Identity {
-	return Identity{Present: true, TokenDigest: TokenDigest(token)}
-}
-
-// Equal reports whether two stamps name the same identity.
+// Equal reports whether two stamps name the same identity. An unrecognised stamp
+// names none, so it equals nothing, itself included.
 func (i Identity) Equal(other Identity) bool {
-	if i.Present != other.Present || i.TokenDigest != other.TokenDigest || (i.Subject == nil) != (other.Subject == nil) {
+	if i.Unrecognised != "" || other.Unrecognised != "" {
+		return false
+	}
+
+	if i.Present != other.Present || (i.Subject == nil) != (other.Subject == nil) {
 		return false
 	}
 
 	return i.Subject == nil || *i.Subject == *other.Subject
 }
 
-func (i Identity) signedOut() bool { return i.Present && i.Subject == nil && i.TokenDigest == "" }
+func (i Identity) signedOut() bool { return i.Present && i.Subject == nil && i.Unrecognised == "" }
 
-// TokenDigest is the reference client's hashToken: who a bearer token stamps a
-// write as.
-//
-// A digest, not the token, because the stamp is persisted and a queue store
-// should not become somewhere a credential sits at rest. FNV-1a and djb2 side by
-// side over UTF-16 code UNITS (JavaScript's charCodeAt walk), each base36 and
-// prefixed by the length in code units, so the two cannot encode to one string
-// through variable-width concatenation.
-//
-// A Go string is bytes, not code units, so it is decoded to runes and re-encoded
-// as UTF-16: a non-BMP rune becomes its surrogate pair, as in JavaScript. A Go
-// string cannot hold a lone surrogate — []rune turns invalid UTF-8, an encoded
-// surrogate included, into U+FFFD — so such a token digests as U+FFFD would.
-func TokenDigest(token string) string {
-	units := utf16.Encode([]rune(token))
-	fnv, djb2 := uint32(0x811C9DC5), uint32(5381)
-
-	for _, code := range units {
-		fnv = (fnv ^ uint32(code)) * 0x01000193
-		djb2 = djb2*33 + uint32(code)
+// identityFromRecord reads a stored identity stamp: a subject, null for signed
+// out, and anything else as an unrecognised stamp, kept as its JSON.
+func identityFromRecord(raw any) Identity {
+	switch stamp := raw.(type) {
+	case nil:
+		return SignedOut()
+	case string:
+		return IdentityOf(stamp)
 	}
 
-	return strconv.FormatUint(uint64(len(units)), 36) + ":" + strconv.FormatUint(uint64(fnv), 36) + ":" + strconv.FormatUint(uint64(djb2), 36)
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		// A value read from a JSON store always marshals back. Should one not,
+		// it still names no identity.
+		return Identity{Present: true, Unrecognised: fmt.Sprintf("%#v", raw)}
+	}
+
+	return Identity{Present: true, Unrecognised: string(encoded)}
 }
 
 // ReplayVerdict is the identity gate's answer for one queued write.
@@ -165,22 +152,17 @@ const (
 )
 
 // ReplayIdentityVerdict judges a write stamped stamped against current, the
-// identity in effect now (see Client.Identity), with token the bearer held now
-// ("" for none). Mirrors the reference's replayIdentityVerdict:
+// identity in effect now (see Client.Identity). Mirrors the reference's
+// replayIdentityVerdict:
 //
-//   - ReplayMatch — the same identity, SignedOut included, or a TokenStamp of
-//     the very token held now (the write was queued under this credential
-//     before an identity named it). A token stamp only ever equals a token
-//     stamp, and a subject only a subject. A record with no stamp at all
-//     predates stamping and replays ambiently: there is nothing to wait for.
+//   - ReplayMatch — the same identity, SignedOut included. A record with no
+//     stamp at all predates stamping and replays ambiently: there is nothing to
+//     wait for.
 //   - ReplayUnknown — nobody is signed in now.
-//   - ReplayMismatch — someone else is.
-func ReplayIdentityVerdict(stamped Identity, current Identity, token string) ReplayVerdict {
+//   - ReplayMismatch — someone else is, or the stamp is unrecognised and names
+//     no identity.
+func ReplayIdentityVerdict(stamped Identity, current Identity) ReplayVerdict {
 	if !stamped.Present || stamped.Equal(current) {
-		return ReplayMatch
-	}
-
-	if stamped.TokenDigest != "" && token != "" && TokenDigest(token) == stamped.TokenDigest {
 		return ReplayMatch
 	}
 
@@ -291,8 +273,8 @@ func (m *QueuedMutation) Record(version string) (map[string]any, error) {
 		switch {
 		case m.Identity.Subject != nil:
 			record["identity"] = *m.Identity.Subject
-		case m.Identity.TokenDigest != "":
-			record["identity"] = map[string]any{"tokenDigest": m.Identity.TokenDigest}
+		case m.Identity.Unrecognised != "":
+			record["identity"] = json.RawMessage(m.Identity.Unrecognised)
 		default:
 			record["identity"] = nil
 		}
@@ -313,9 +295,10 @@ func (m *QueuedMutation) Record(version string) (map[string]any, error) {
 //
 // The restored entry carries no OnSettled handler and no live awaiter: the
 // caller that submitted it did not survive the restart, so the client's own
-// settled listeners are its only report. A missing identity key restores as absent (a legacy
-// record); a stored null restores as signed out — the distinction the identity
-// gate turns on — and {"tokenDigest": …} as a token stamp.
+// settled listeners are its only report. A missing identity key restores as
+// absent (a legacy record); a stored null restores as signed out — the
+// distinction the identity gate turns on — and any other stamp this build does
+// not know as unrecognised, which names no one.
 //
 // It fails when the stored args are not wire values, and never substitutes: a
 // record hydrated as empty args replays SUCCESSFULLY with the wrong arguments,
@@ -346,16 +329,7 @@ func mutationFromRecord(record map[string]any) (*QueuedMutation, error) {
 	}
 
 	if raw, present := record["identity"]; present {
-		entry.Identity = SignedOut()
-
-		switch stamp := raw.(type) {
-		case string:
-			entry.Identity = IdentityOf(stamp)
-		case map[string]any:
-			if digest, ok := stamp["tokenDigest"].(string); ok && digest != "" {
-				entry.Identity = Identity{Present: true, TokenDigest: digest}
-			}
-		}
+		entry.Identity = identityFromRecord(raw)
 	}
 
 	return entry, nil

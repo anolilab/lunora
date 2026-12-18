@@ -1,7 +1,7 @@
 import type { App, Component, InjectionKey, ShallowRef } from "vue";
 import { inject, provide, shallowRef, watch } from "vue";
 
-import type { AuthUIConfig, AvatarConfig, ControllerContext, NavAdapter, PluginFlags, RedirectConfig, ViewPaths } from "../core/config";
+import type { AuthUIConfig, AvatarConfig, ControllerContext, ForwardedConfig, NavAdapter, PluginFlags, RedirectConfig, ViewPaths } from "../core/config";
 import { DEFAULT_BASE_PATH, resolveContext } from "../core/config";
 import { defaultNav } from "../core/default-nav";
 import type { DiscoveredConfig } from "../core/discovery";
@@ -67,6 +67,8 @@ interface AuthUIProviderProps {
     password?: PasswordPolicy;
     plugins?: PluginFlags;
     redirects?: RedirectConfig;
+    /** Where sign-out sends the browser when Better Auth does not own the session; see `core/config.ts`. */
+    signOutUrl?: string;
     /** OAuth providers to render social buttons for (server-side config required). */
     social?: ReadonlyArray<string>;
     /** Retint the cards from config; see `core/theme.ts`. */
@@ -138,10 +140,11 @@ const buildContext = (config: AuthUIProviderProps): { context: AuthUIVueContext;
                 password: config.password,
                 plugins: config.plugins,
                 redirects: config.redirects,
+                signOutUrl: config.signOutUrl,
                 social: config.social,
                 theme: config.theme,
                 viewPaths: config.viewPaths,
-            },
+            } satisfies ForwardedConfig,
             discovered,
         );
 

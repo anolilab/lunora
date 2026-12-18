@@ -156,6 +156,33 @@ const buildFrameworkHostLine = (options: ResolvedAppOptions): string =>
 const buildAgentWorkflowLines = (options: ResolvedAppOptions): string[] =>
     options.agentWorkflows === undefined ? [] : [`        options.agentWorkflows = ${JSON.stringify(options.agentWorkflows)};`];
 
+/** The Cloudflare Access wiring of `buildWorkerOptions`: the resolver, and the get-session probe in front of any auth handler. */
+const buildAccessWorkerLines = (options: ResolvedAppOptions): string[] =>
+    // Cloudflare Access — runs AFTER the auth block so it can compose ahead of
+    // the better-auth resolver rather than clobber it. With `.auth()` present,
+    // a request carrying a verified Access JWT is authenticated by Access and
+    // everyone else falls through to the app session; without it, Access is the
+    // sole resolver.
+    options.hasAccess
+        ? [
+              `        if (this.accessSelector) {
+            const accessResolver = memoizeIdentityPerRequest(createAccessResolver(this.accessSelector(env)));
+${
+    options.hasAuth
+        ? `            const fallback = options.resolveIdentity;
+
+            options.resolveIdentity = fallback ? composeResolvers(accessResolver, fallback) : accessResolver;`
+        : "            options.resolveIdentity = accessResolver;"
+}
+            // Answers the browser's \`/api/auth/get-session\` probe: a better-auth session first, then the Access identity.
+            // Anything else under the auth base path is the previous handler's, or the app's when there is none.
+            const previousAuthHandler = options.authHandler;
+            options.authHandler = async (request, context) =>
+                answerSession(request, accessResolver, env, context, await previousAuthHandler?.(request, context));
+        }`,
+          ]
+        : [];
+
 /** The per-capability blocks of `buildWorkerOptions` (the worker-side fan-out). */
 const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
     ...buildTableShardingLines(options),
@@ -548,25 +575,7 @@ const buildWorkerOptionLines = (options: ResolvedAppOptions): string[] => [
         }`,
           ]
         : []),
-    // Cloudflare Access — runs AFTER the auth block so it can compose ahead of
-    // the better-auth resolver rather than clobber it. With `.auth()` present,
-    // a request carrying a verified Access JWT is authenticated by Access and
-    // everyone else falls through to the app session; without it, Access is the
-    // sole resolver.
-    ...(options.hasAccess
-        ? [
-              options.hasAuth
-                  ? `        if (this.accessSelector) {
-            const accessResolver = createAccessResolver(this.accessSelector(env));
-            const fallback = options.resolveIdentity;
-
-            options.resolveIdentity = fallback ? composeResolvers(accessResolver, fallback) : accessResolver;
-        }`
-                  : `        if (this.accessSelector) {
-            options.resolveIdentity = createAccessResolver(this.accessSelector(env));
-        }`,
-          ]
-        : []),
+    ...buildAccessWorkerLines(options),
     ...buildAgentWorkflowLines(options),
     // Voice-enabled agents: map each export name to its `VOICE_*` Durable Object
     // namespace so the runtime serves `/_lunora/voice/<exportName>`. Read off

@@ -386,6 +386,43 @@ describe("lunora deploy — a service's client build", () => {
         expect(build?.descriptor.env?.CLOUDFLARE_ENV).toBe("staging");
     });
 
+    it.each([
+        ["the app", ""],
+        ["a service", "services/parser"],
+    ])("stops before any upload when the build of %s names an account without a workers.dev subdomain", async (_label, directory) => {
+        expect.assertions(3);
+
+        const built = join(workdir, directory);
+        const fetchStub = vi.fn<typeof globalThis.fetch>(async (url) =>
+            (url as string).includes("/built-acc/")
+                ? Response.json({ errors: [{ code: 10_007, message: "no subdomain" }], success: false }, { status: 404 })
+                : Response.json({ result: { subdomain: "acme" }, success: true }),
+        );
+
+        vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+        vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+        vi.stubGlobal("fetch", fetchStub);
+        writeFileSync(join(built, "generated.jsonc"), wranglerWith({ account_id: "built-acc", main: "index.js" }), "utf8");
+
+        const { calls, spawner } = createRecordingSpawner();
+
+        try {
+            const result = await runDeployCommand({
+                cwd: workdir,
+                logger: silentLogger(),
+                secretLister: noSecretList,
+                spawner: withGeneratedConfig(built, spawner),
+            });
+
+            expect(result.error).toContain("/accounts/built-acc/workers/subdomain");
+            expect(calls.some((call) => isClientBuild(call.descriptor) && call.descriptor.cwd === built)).toBe(true);
+            expect(calls.filter((call) => call.descriptor.args.includes("deploy"))).toHaveLength(0);
+        } finally {
+            vi.unstubAllEnvs();
+            vi.unstubAllGlobals();
+        }
+    });
+
     it("keeps the redirect a previous deploy left when the service's build is refused", async () => {
         expect.assertions(2);
 

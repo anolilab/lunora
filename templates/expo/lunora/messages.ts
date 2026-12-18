@@ -1,9 +1,9 @@
 import { rateLimit } from "lunorash/ratelimit";
 import { LunoraError } from "lunorash/server";
 
-import type { Id, MutationCtx } from "./_generated/server.js";
-import { mutation, query, v } from "./_generated/server.js";
-import { makeRateLimiter } from "./ratelimit/schema.js";
+import type { Id, MutationCtx } from "./_generated/server";
+import { mutation, query, v } from "./_generated/server";
+import { makeRateLimiter } from "./ratelimit/schema";
 
 /**
  * Everyone posting here is signed in, so the limit keys on the user — one

@@ -62,7 +62,7 @@ describe("createServerClient", () => {
         expect.assertions(2);
 
         const fetchImpl = mockFetch({ ok: true });
-        const client = createServerClient({ fetch: fetchImpl as unknown as typeof fetch, token: "jwt-123", url: "https://app.example.dev" });
+        const client = createServerClient({ fetch: fetchImpl as unknown as typeof fetch, subject: "user-1", token: "jwt-123", url: "https://app.example.dev" });
 
         await client.query(queryRef<Record<string, never>, { ok: boolean }>("posts:list"), {});
 
@@ -157,7 +157,7 @@ describe("fetchQuery / fetchMutation / fetchAction", () => {
         const fetchImpl = mockFetch({ id: "m1" });
 
         const value = await fetchMutation(
-            { fetch: fetchImpl as unknown as typeof fetch, token: "jwt-9", url: "https://app.example.dev" },
+            { fetch: fetchImpl as unknown as typeof fetch, subject: "user-9", token: "jwt-9", url: "https://app.example.dev" },
             queryRef<{ title: string }, { id: string }>("posts:create"),
             { title: "hi" },
         );

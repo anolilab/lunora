@@ -1,3 +1,7 @@
+## @lunora/seed [1.0.0-alpha.284](https://github.com/anolilab/lunora/compare/@lunora/seed@1.0.0-alpha.283...@lunora/seed@1.0.0-alpha.284) (2026-12-16)
+
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
 ## @lunora/seed [1.0.0-alpha.283](https://github.com/anolilab/lunora/compare/@lunora/seed@1.0.0-alpha.282...@lunora/seed@1.0.0-alpha.283) (2026-11-14)
 
 - fix(seed): record seeded rows only after persist succeeds (#1535)

@@ -2,9 +2,9 @@ import type { RateLimitConfigMap } from "@lunora/ratelimit";
 import { dbRateLimit } from "@lunora/ratelimit";
 
 // eslint-disable-next-line unicorn/prevent-abbreviations -- "Doc" is the generated dataModel type name; aliasing it breaks codegen
-import type { Doc } from "./_generated/dataModel.js";
-import type { Id } from "./_generated/server.js";
-import { mutation, query, v } from "./_generated/server.js";
+import type { Doc } from "./_generated/dataModel";
+import type { Id } from "./_generated/server";
+import { mutation, query, v } from "./_generated/server";
 
 // 10 channel creations per minute per user, durable via the DB-backed store.
 const limits = { create: { kind: "token bucket", period: 60_000, rate: 10 } } satisfies RateLimitConfigMap;

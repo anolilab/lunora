@@ -1,6 +1,6 @@
 import type { Dialog } from "@playwright/test";
 
-import { expect, test } from "../fixtures/lunora.js";
+import { expect, test } from "../fixtures/lunora";
 
 /**
  * Real-time subscription E2E — the *load-bearing* test for Lunora.

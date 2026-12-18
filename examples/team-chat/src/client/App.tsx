@@ -2,10 +2,10 @@ import { useMutation, useQuery } from "@lunora/react";
 import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
 
-import { api } from "../../lunora/_generated/api.js";
-import { authClient } from "./auth-client.js";
-import { Channel } from "./Channel.js";
-import { SignIn } from "./SignIn.js";
+import { api } from "../../lunora/_generated/api";
+import { authClient } from "./auth-client";
+import { Channel } from "./Channel";
+import { SignIn } from "./SignIn";
 
 /**
  * Sign out, reporting a failure to the console rather than to an unhandled

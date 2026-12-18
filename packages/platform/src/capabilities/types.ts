@@ -32,7 +32,7 @@
  * `agents`, `ai`, `aiSearch`, `analytics`, `analyticsSql`, `artifacts`, `browser`, `cloudflareModules`, `commitOrderedTables`,
  * `containerEgressPolicy`, `containerRuntimeScheduling`, `containerSandboxTools`, `containers`,
  * `cronTriggers`, `cronWorkflowTriggers`, `crossShardFanout`,
- * `durableStreams`, `globalTables`, `hyperdrive`, `images`, `keyValueStore`,
+ * `durableStreams`, `events`, `globalTables`, `hyperdrive`, `images`, `keyValueStore`,
  * `mail`, `objectStorage`, `pipelines`, `queues`, `relationGraph`,
  * `scheduler`, `secretValues`, `secrets`, `services`, `topics`, `vectorStore`, `workerLoaders`, `workflowRollback`,
  * `workflowSchedules`, `workflows`.
@@ -97,7 +97,7 @@
  * pass that diagnoses app-declared features with no `ctx.*` capability row
  * (`agents`, `commitOrderedTables`, `containerEgressPolicy`,
  * `containerRuntimeScheduling`, `containerSandboxTools`, `cronTriggers`,
- * `cronWorkflowTriggers`, `crossShardFanout`, `durableStreams`, `globalTables`, `queues`,
+ * `cronWorkflowTriggers`, `crossShardFanout`, `durableStreams`, `events`, `globalTables`, `queues`,
  * `relationGraph`, `secretValues`, `secrets`, `services`, `topics`, `vectorStore`, `workflowRollback`,
  * `workflowSchedules`).
  * Promoting one is three lines there: a `PlatformSignals` field, plus its entry
@@ -440,6 +440,21 @@ export interface PlatformCapabilities {
          * undeliverable — see `createDroppedTraceNotice` in `@lunora/runtime`.
          */
         edgeRequestMetadata?: Capability;
+
+        /**
+         * Application events — `defineEvents` in `lunora/events.ts` → `ctx.events.emit`,
+         * delivered to `defineListener` exports.
+         *
+         * Not a delivery engine of its own: each listener is one
+         * `ctx.scheduler.runAfter(0, …)`, so an emit inside a mutation rides the shard's
+         * schedule outbox (scheduled only on commit) and each listener gets the
+         * scheduler's retries and dead-letter. Carried by the same seams the scheduler
+         * is (`ShardHost.sql` for the outbox, the scheduler namespace through
+         * `ShardDirectory`), so a host rates it no higher than its `scheduler`.
+         * Gate-bearing: codegen sets the `events` `PlatformSignals` flag when the app
+         * declares `lunora/events.ts`.
+         */
+        events?: Capability;
 
         /** Global (replicated) tables backed by a SQL store. */
         globalTables?: Capability;

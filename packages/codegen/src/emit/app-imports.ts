@@ -15,7 +15,7 @@ const buildAccessImports = (hasAccess: boolean, hasAuth: boolean): string[] =>
     hasAccess
         ? [
               `import type { CreateAccessResolverOptions } from "@lunora/cloudflare-access";`,
-              `import { createAccessResolver${hasAuth ? ", composeResolvers" : ""} } from "@lunora/cloudflare-access";`,
+              `import { answerSession, createAccessResolver${hasAuth ? ", composeResolvers" : ""} } from "@lunora/cloudflare-access";`,
           ]
         : [];
 
@@ -109,6 +109,7 @@ const buildRuntimeImports = (options: ResolvedAppOptions): string[] => {
             ? ["loadStudioDocument"]
             : []),
         ...(options.hasAuth ? ["memoizeIdentity"] : []),
+        ...(options.hasAccess ? ["memoizeIdentityPerRequest"] : []),
         ...(hasFramework ? ["withFrameworkWorker"] : []),
     ].join(", ");
 

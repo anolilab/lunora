@@ -136,9 +136,13 @@ const compileNode = (node: ValidatorIR, inExpr: string, context: EmitContext): N
     //   unconditional pass-through) would bypass the actual validator and accept
     //   input the interpreted parser rejects.
     //
-    // In both cases keep the function on the interpreted path. Genuine `v.any()`
-    // carries neither flag and still compiles to a pass-through below.
-    if (node.unmodelledRefinement || node.sourceText !== undefined) {
+    // - `unresolvedShape` — a `v.object(...)` whose fields are built at runtime
+    //   (`v.object(makeFields())`): the object build below would rebuild the value
+    //   from the partial shape and drop every field codegen could not see.
+    //
+    // In all three cases keep the function on the interpreted path. Genuine `v.any()`
+    // carries no flag and still compiles to a pass-through below.
+    if (node.unmodelledRefinement || node.sourceText !== undefined || node.unresolvedShape === true) {
         return undefined;
     }
 

@@ -573,6 +573,15 @@ interface DevSecretsFillPlan {
 }
 ```
 
+### `DevServerDevVariables` (interface)
+
+```ts
+interface DevServerDevVariables {
+    directory: string;
+    environment?: string;
+}
+```
+
 ### `DevServerMode` (type)
 
 ```ts
@@ -590,7 +599,9 @@ type DevServerPhase = "launching" | "ready" | "starting";
 ```ts
 interface DevServerState {
     background?: boolean;
+    devVariables?: DevServerDevVariables;
     exitedAt?: string;
+    externalSql?: string[];
     launcherPid?: number;
     logFile?: string;
     mode: DevServerMode;
@@ -867,10 +878,12 @@ type HookSpawner = (descriptor: HookSpawnDescriptor) => Promise<{
 ```ts
 interface InferOptions {
     cache?: DiscoveryCache;
+    environment?: string;
     projectRoot: string;
     scanDirs?: ReadonlyArray<string>;
     schemaDir?: string;
     skipCompanion?: boolean;
+    target?: string;
 }
 ```
 
@@ -926,6 +939,7 @@ interface InferredBindings {
     usesPipelines: boolean;
     usesR2sql: boolean;
     usesRequestSecretTool: boolean;
+    usesResend: boolean;
     usesScheduler: boolean;
     usesStorage: boolean;
     usesWorkerLoader: boolean;
@@ -1208,10 +1222,31 @@ interface ProjectedConfig {
 type ProjectionPurpose = "deploy" | "dev";
 ```
 
+### `REMOTE_DATA_SESSION_ENV` (const)
+
+```ts
+const REMOTE_DATA_SESSION_ENV = "LUNORA_REMOTE_DATA_SESSION";
+```
+
 ### `ROOT_SKILL_NAME` (const)
 
 ```ts
 const ROOT_SKILL_NAME = "lunora";
+```
+
+### `RemoteDataSessionFacts` (interface)
+
+```ts
+interface RemoteDataSessionFacts {
+    environment: string;
+    origin: string;
+    worker?: {
+        ackUrl: string;
+        persistDirectory: string;
+        vars: Record<string, string>;
+    };
+    writable: boolean;
+}
 ```
 
 ### `RemotePreference` (type)
@@ -1425,6 +1460,12 @@ Re-exported from `@lunora/codegen` — signature tracked at its source.
 const acceptsConnection: (port: number) => Promise<boolean>;
 ```
 
+### `acknowledgeRemoteDataSession` (const)
+
+```ts
+const acknowledgeRemoteDataSession: (session: RemoteDataSessionFacts, fetchImpl?: typeof fetch) => Promise<void>;
+```
+
 ### `activeWranglerEnvironment` (const)
 
 ```ts
@@ -1571,6 +1612,12 @@ const describeDevEnvCheck: (check: DevEnvCheck, schemaDirectory: string, { wasIn
 };
 ```
 
+### `describeRemoteDataSession` (const)
+
+```ts
+const describeRemoteDataSession: (session: Pick<RemoteDataSessionFacts, "environment" | "origin" | "writable">) => string;
+```
+
 ### `detectAgentRules` (const)
 
 ```ts
@@ -1664,7 +1711,9 @@ const ensureDevWorkerEnv: (projectRoot: string, info: (message: string) => void,
 ### `ensureGitignoreEntries` (const)
 
 ```ts
-const ensureGitignoreEntries: (directory: string, patterns: ReadonlyArray<string>) => string[];
+const ensureGitignoreEntries: (directory: string, patterns: ReadonlyArray<string>, options?: {
+    dryRun?: boolean;
+}) => string[];
 ```
 
 ### `escapeRegExp` (const)
@@ -2035,6 +2084,18 @@ const readProjectRemotePreference: (projectRoot: string) => RemotePreference;
 
 ```ts
 const readProjectTarget: (projectRoot: string) => string | undefined;
+```
+
+### `readRemoteDataSession` (const)
+
+```ts
+const readRemoteDataSession: (value: string | undefined) => RemoteDataSessionFacts | undefined;
+```
+
+### `readSchemaDirectory` (const)
+
+```ts
+const readSchemaDirectory: (projectRoot: string) => string | undefined;
 ```
 
 ### `releaseBindingScan` (const)
@@ -2852,6 +2913,18 @@ interface ExportGap {
 }
 ```
 
+### `ExternalSqlOptions` (interface)
+
+```ts
+interface ExternalSqlOptions {
+    configPath: string | undefined;
+    env?: NodeJS.ProcessEnv;
+    environment?: string;
+    projectRoot: string;
+    remoteProxy?: boolean;
+}
+```
+
 ### `GLOBAL_FETCH_STRICTLY_PUBLIC_FLAG` (const)
 
 ```ts
@@ -2983,9 +3056,13 @@ interface ManifestConfigShape extends WranglerConfigShape {
 
 ```ts
 interface MaterializeDevOptions {
+    environment?: string;
     hasCredentials?: () => boolean;
     projectRoot: string;
     remote: boolean;
+    resourcesFrom?: string;
+    vars?: Readonly<Record<string, string>>;
+    wranglerPath?: string;
 }
 ```
 
@@ -2995,6 +3072,7 @@ interface MaterializeDevOptions {
 interface MaterializeDevResult {
     cleanup: () => void;
     configPath?: string;
+    environment?: string;
     reason?: string;
     remoteBindings: RemoteBindingPlan[];
     withheld: WithheldBinding[];
@@ -3188,6 +3266,7 @@ interface RemotePlan {
     cleanup: () => void;
     configPath?: string;
     enabled: boolean;
+    environment?: string;
     reason?: string;
     withheld: WithheldBinding[];
 }
@@ -3721,6 +3800,12 @@ const detectCloudflareCliConfig: (projectRoot: string) => CloudflareCliConfigFin
 const emitProjectAssetHeaders: (input: ProjectAssetHeadersInput, logger: AssetHeadersLogger) => ProjectAssetHeadersOutcome;
 ```
 
+### `externalSqlBindings` (const)
+
+```ts
+const externalSqlBindings: (options: ExternalSqlOptions) => string[] | undefined;
+```
+
 ### `findWranglerFile` (const)
 
 ```ts
@@ -3743,6 +3828,12 @@ const injectRemoteFlags: (text: string, plans: ReadonlyArray<RemoteBindingPlan>)
 
 ```ts
 const isCacheEnabled: (parsed: WranglerCacheShape | null | undefined) => boolean;
+```
+
+### `isLocalConnectionString` (const)
+
+```ts
+const isLocalConnectionString: (value: string) => boolean;
 ```
 
 ### `isOwnedStudioAssets` (const)
@@ -3919,6 +4010,12 @@ const withheldBindings: (config: RemoteOnlyBindings | undefined, hasCredentials:
 
 ```ts
 const wranglerCodegenInputs: (projectRoot: string, target?: string) => WranglerCodegenInputs;
+```
+
+### `wranglerDefaultConfig` (const)
+
+```ts
+const wranglerDefaultConfig: (projectRoot: string) => string | undefined;
 ```
 
 ### `wranglerToAlchemy` (const)
@@ -4122,6 +4219,7 @@ interface StudioHtmlConfig {
     readonly advisorProcedures?: boolean;
     readonly basePath: string;
     readonly dataEditable?: boolean;
+    readonly remoteData?: StudioRemoteData;
     readonly rulesInstalled?: boolean;
     readonly runAsIdentity?: boolean;
     readonly schemaEditable?: boolean;
@@ -4139,6 +4237,16 @@ interface StudioMiddlewareOptions extends LocalEndpointContext {
     isNonLoopbackBind: boolean;
     logger?: WarnLogger;
     projectRoot: string;
+    remoteData?: StudioRemoteData;
+}
+```
+
+### `StudioRemoteData` (interface)
+
+```ts
+interface StudioRemoteData {
+    readonly environment: string;
+    readonly writable: boolean;
 }
 ```
 
@@ -4174,7 +4282,7 @@ const consumeStudioWrite: (path: string, now?: number) => boolean;
 ### `createStudioDocumentCache` (const)
 
 ```ts
-const createStudioDocumentCache: <T>(root: string, render: () => Promise<T>, logger?: WarnLogger) => (() => Promise<T>);
+const createStudioDocumentCache: <T>(root: string, render: () => Promise<T>, logger?: WarnLogger, environment?: string) => (() => Promise<T>);
 ```
 
 ### `createStudioMiddleware` (const)
@@ -4525,6 +4633,7 @@ interface WorkerEnvScope {
     secrets?: {
         required?: unknown;
     } | null;
+    send_email?: unknown;
     vars?: Record<string, unknown> | null;
 }
 ```

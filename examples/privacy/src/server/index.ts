@@ -1,7 +1,7 @@
 import { handleAuthRequest } from "@lunora/auth";
 import type { ExecutionContextLike, ScheduledControllerLike } from "lunorash/runtime";
 
-import { createShardDO } from "../../lunora/_generated/shard.js";
+import { createShardDO } from "../../lunora/_generated/shard";
 import { authFor } from "./auth";
 import type { WorkerEnv } from "./worker";
 import { buildWorker } from "./worker";
@@ -10,10 +10,10 @@ import { buildWorker } from "./worker";
 const AUTH_PATH_PREFIX = "/api/auth/";
 
 // Records revoked named admin tokens where a restore of the shard cannot rewind them.
-export { AdminRevocationDO } from "../../lunora/_generated/adminRevocations.js";
+export { AdminRevocationDO } from "../../lunora/_generated/adminRevocations";
 
 // The two Workflow classes must be exported from the entry, or wrangler provisions no binding for them.
-export * from "../../lunora/_generated/workflows.js";
+export * from "../../lunora/_generated/workflows";
 
 // The erasure tombstones' own Durable Object (`PRIVACY_TOMBSTONES`), outside the shard.
 export { PrivacyTombstonesDO } from "./privacy-tombstones-do";

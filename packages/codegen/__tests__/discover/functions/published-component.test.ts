@@ -394,6 +394,30 @@ export declare const functions: { lobby: RegisteredRoom<{ text: string }> };
         );
     });
 
+    it("refuses a published listener, which no emit of this app could reach", () => {
+        expect.assertions(1);
+
+        mkdirSync(join(workdir, "node_modules/listener-component"), { recursive: true });
+        writeFileSync(join(workdir, "node_modules/listener-component/package.json"), JSON.stringify({ name: "listener-component", types: "index.d.ts" }));
+        writeFileSync(
+            join(workdir, "node_modules/listener-component/index.d.ts"),
+            `export declare const functions: {
+    onCreated: {
+        readonly args: { payload: { readonly kind: "string" } };
+        readonly handler: (context: unknown, args: { payload: string }) => Promise<void>;
+        readonly kind: "action";
+        readonly listener: { readonly event: "created" };
+        readonly visibility: "internal";
+    };
+};
+`,
+        );
+
+        expect(() => discover({ "events-relay.ts": `import { functions } from "listener-component";\nexport const { onCreated } = functions;\n` })).toThrow(
+            /re-exports an event listener from a published package/u,
+        );
+    });
+
     it("refuses an internal function whose type lets the value omit its marker", () => {
         expect.assertions(1);
 

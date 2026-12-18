@@ -1,3 +1,48 @@
+## @lunora/do [1.0.0-alpha.325](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.324...@lunora/do@1.0.0-alpha.325) (2026-12-18)
+
+- feat(runtime): log why a request was refused (#1949)
+- feat(runtime): let a named token open the live connection (#1950)
+
+## @lunora/do [1.0.0-alpha.324](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.323...@lunora/do@1.0.0-alpha.324) (2026-12-18)
+
+- fix(shard-engine)!: replay soft-delete stamps as the mirror stored them (#1941)
+
+## @lunora/do [1.0.0-alpha.323](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.322...@lunora/do@1.0.0-alpha.323) (2026-12-18)
+
+- fix(shard-engine): replay remote-write updates as the rows the mirror stored (#1939)
+
+## @lunora/do [1.0.0-alpha.322](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.321...@lunora/do@1.0.0-alpha.322) (2026-12-17)
+
+- feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)
+
+## @lunora/do [1.0.0-alpha.321](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.320...@lunora/do@1.0.0-alpha.321) (2026-12-17)
+
+- fix(runtime): keep a rotated admin token ended after a restore (#1933)
+
+## @lunora/do [1.0.0-alpha.320](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.319...@lunora/do@1.0.0-alpha.320) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+
+## @lunora/do [1.0.0-alpha.319](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.318...@lunora/do@1.0.0-alpha.319) (2026-12-17)
+
+- feat(studio): show remote-data sessions in Studio and run them under vite (#1928)
+
+## @lunora/do [1.0.0-alpha.318](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.317...@lunora/do@1.0.0-alpha.318) (2026-12-17)
+
+- fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)
+
+## @lunora/do [1.0.0-alpha.317](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.316...@lunora/do@1.0.0-alpha.317) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
+## @lunora/do [1.0.0-alpha.316](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.315...@lunora/do@1.0.0-alpha.316) (2026-12-16)
+
+- feat(studio)!: switch between named deployments and host the Studio safely (#1921)
+
+## @lunora/do [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.314...@lunora/do@1.0.0-alpha.315) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+
 ## @lunora/do [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.313...@lunora/do@1.0.0-alpha.314) (2026-12-15)
 
 - fix(ci): stop type checks reading their own half-built dist (#1896)

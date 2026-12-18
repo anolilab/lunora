@@ -8,7 +8,7 @@ import { useLunora } from "./context";
 import type { SolidChildren, SolidElement } from "./solid-compat";
 
 interface UseAuthResult {
-    setToken: (token: string | null) => void;
+    setToken: (token: string | null, subject: string | null) => void;
 
     /**
      * The resolved auth state. Branch on this, not on `user() === null` — see the
@@ -22,7 +22,7 @@ interface UseAuthResult {
 
 /**
  * Token + identity plumbing for Solid. Returns `{ token, user, setToken }`
- * where `token` and `user` are fine-grained signals. `setToken(jwt)` after
+ * where `token` and `user` are fine-grained signals. `setToken(jwt, userId)` after
  * sign-in updates the shared client token; `user` resolves asynchronously via
  * `client.getCurrentUser()` and updates on every token change.
  */
@@ -49,8 +49,8 @@ const createAuth = (): UseAuthResult => {
         unsubUser();
     });
 
-    const setToken = (next: string | null): void => {
-        client.setAuthToken(next);
+    const setToken = (next: string | null, subject: string | null): void => {
+        client.setAuthToken(next, subject);
     };
 
     return { setToken, status, token, user };

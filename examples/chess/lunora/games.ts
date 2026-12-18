@@ -1,10 +1,10 @@
 import { LunoraError } from "@lunora/errors";
 import { rateLimit } from "lunorash/ratelimit";
 
-import type { Doc as Document_, Id } from "./_generated/dataModel.js";
-import type { MutationCtx } from "./_generated/server.js";
-import { mutation, query, v } from "./_generated/server.js";
-import type { PieceType } from "./chess.js";
+import type { Doc as Document_, Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { mutation, query, v } from "./_generated/server";
+import type { PieceType } from "./chess";
 import {
     applyMove,
     createInitialState,
@@ -15,9 +15,9 @@ import {
     isValidMove,
     nameToSquare,
     serializeState,
-} from "./chess.js";
-import { ratingUpdates } from "./players.js";
-import { makeRateLimiter } from "./ratelimit/schema.js";
+} from "./chess";
+import { ratingUpdates } from "./players";
+import { makeRateLimiter } from "./ratelimit/schema";
 
 /** The terminal/check marker a move produced, or `undefined` for an ordinary move. */
 const specialOf = (position: { isCheck: boolean; isCheckmate: boolean; isStalemate: boolean }): string | undefined => {

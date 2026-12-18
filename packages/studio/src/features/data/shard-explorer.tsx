@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { useT } from "../../i18n/i18n-context";
 import type { TableInfo } from "../../lib/admin";
 import { fireAndForget } from "../../lib/internal";
-import { loadRecentShards } from "../../lib/shard-history";
+import { loadRecentShards, useShardScope } from "../../lib/shard-history";
 
 /**
  * The maximum number of rows shown in the shard summary table. Bounded so the
@@ -66,8 +66,9 @@ const ShardButton = ({ active, onPick, shard }: ShardButtonProps): ReactElement 
  */
 const ShardExplorer = ({ onFetchTables, onSelect }: ShardExplorerProps): ReactElement | null => {
     const t = useT();
+    const shardScope = useShardScope();
     // Snapshot once on mount so the list stays stable during a session.
-    const [recents] = useState<ReadonlyArray<string>>(() => loadRecentShards());
+    const [recents] = useState<ReadonlyArray<string>>(() => loadRecentShards(shardScope));
 
     const [open, setOpen] = useState<boolean>(false);
     const [activeShard, setActiveShard] = useState<string | undefined>(undefined);

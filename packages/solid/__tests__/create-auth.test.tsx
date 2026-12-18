@@ -79,7 +79,7 @@ describe("createAuth (Solid)", () => {
 
     it("setToken forwards to the client", () => {
         const fake = createAuthFakeClient();
-        let capturedSetToken: ((t: string | null) => void) | undefined;
+        let capturedSetToken: ((t: string | null, subject: string | null) => void) | undefined;
 
         render(
             () => {
@@ -91,15 +91,15 @@ describe("createAuth (Solid)", () => {
             { wrapper: (props) => <LunoraProvider client={fake.client}>{props.children}</LunoraProvider> },
         );
 
-        capturedSetToken!("jwt-abc");
+        capturedSetToken!("jwt-abc", "jwt-abc");
 
-        expect(fake.setAuthToken).toHaveBeenCalledWith("jwt-abc");
+        expect(fake.setAuthToken).toHaveBeenCalledWith("jwt-abc", "jwt-abc");
     });
 
     it("user resolves after token is set", async () => {
         const fake = createAuthFakeClient();
         fake.setCurrentUser({ id: "u_1" });
-        let capturedSetToken: ((t: string | null) => void) | undefined;
+        let capturedSetToken: ((t: string | null, subject: string | null) => void) | undefined;
 
         const { container } = render(
             () => {
@@ -113,7 +113,7 @@ describe("createAuth (Solid)", () => {
 
         expect(container.textContent).toBe("anon");
 
-        capturedSetToken!("jwt-abc");
+        capturedSetToken!("jwt-abc", "jwt-abc");
         await flushMicrotasks();
 
         expect(container.textContent).toBe("u_1");
@@ -163,7 +163,7 @@ describe("auth gates (Solid)", () => {
     it("flips to the authenticated gate once the user resolves", async () => {
         const fake = createAuthFakeClient();
         fake.setCurrentUser({ id: "u_1" });
-        let capturedSetToken: ((t: string | null) => void) | undefined;
+        let capturedSetToken: ((t: string | null, subject: string | null) => void) | undefined;
 
         const rendered = render(
             () => {
@@ -175,7 +175,7 @@ describe("auth gates (Solid)", () => {
             { wrapper: (props) => <LunoraProvider client={fake.client}>{props.children}</LunoraProvider> },
         );
 
-        capturedSetToken!("jwt-abc");
+        capturedSetToken!("jwt-abc", "jwt-abc");
         await flushMicrotasks();
 
         expect(rendered.queryByTestId("in")).not.toBeNull();
@@ -185,7 +185,7 @@ describe("auth gates (Solid)", () => {
 
     it("holds the loading gate while the user is still resolving", async () => {
         const fake = createAuthFakeClient(false);
-        let capturedSetToken: ((t: string | null) => void) | undefined;
+        let capturedSetToken: ((t: string | null, subject: string | null) => void) | undefined;
 
         const rendered = render(
             () => {
@@ -197,7 +197,7 @@ describe("auth gates (Solid)", () => {
             { wrapper: (props) => <LunoraProvider client={fake.client}>{props.children}</LunoraProvider> },
         );
 
-        capturedSetToken!("jwt-abc");
+        capturedSetToken!("jwt-abc", "jwt-abc");
         await flushMicrotasks();
 
         expect(rendered.queryByTestId("loading")).not.toBeNull();

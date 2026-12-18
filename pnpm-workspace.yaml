@@ -801,11 +801,11 @@ catalogs:
     react-native: 0.86.3
     react-native-safe-area-context: ~5.11.1
   mail:
-    "@visulima/email": 4.2.1
+    "@visulima/email": 4.2.3
     "@react-email/render": 2.3.1
     "postal-mime": 4.2.1
   notify:
-    "@visulima/notification": 2.0.3
+    "@visulima/notification": 2.0.4
   mcp:
     "@modelcontextprotocol/sdk": ^1.32.2
     # The SDK's eval-free JSON Schema provider (`sdk/validation/cfworker`) needs
@@ -1205,6 +1205,9 @@ allowBuilds:
 #   - 'better-auth@1.6.13 || 1.6.14'
 # When bumping a dependency, UPDATE its existing line — do not append a new one.
 minimumReleaseAgeExclude:
+  # Published 2026-12-15 15:58 UTC with the quoted-printable long-line fix; drop once it ages past the window.
+  - '@visulima/email@4.2.2'
+  - '@visulima/notification@2.0.4'
   # oxlint/oxfmt presets published 2026-10-21 and 2026-11-03; drop once they age past the window.
   # Published 2026-11-04 21:19 UTC for the vis 6.6.0 bump; drop each entry once it ages past the 24h window.
   - '@visulima/vis@6.6.0'

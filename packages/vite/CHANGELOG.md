@@ -1,3 +1,27 @@
+## @lunora/vite [1.0.0-alpha.443](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.442...@lunora/vite@1.0.0-alpha.443) (2026-12-17)
+
+- feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)
+
+## @lunora/vite [1.0.0-alpha.442](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.441...@lunora/vite@1.0.0-alpha.442) (2026-12-17)
+
+- fix(config): check the config a configPath names (#1931)
+
+## @lunora/vite [1.0.0-alpha.441](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.440...@lunora/vite@1.0.0-alpha.441) (2026-12-17)
+
+- feat(studio): show remote-data sessions in Studio and run them under vite (#1928)
+
+## @lunora/vite [1.0.0-alpha.440](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.439...@lunora/vite@1.0.0-alpha.440) (2026-12-16)
+
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
+## @lunora/vite [1.0.0-alpha.439](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.438...@lunora/vite@1.0.0-alpha.439) (2026-12-16)
+
+- fix(config): harden dev-vars scaffolding against pipes, links and stale state (#1914)
+- fix(vite): close the watch bench's servers so no regeneration outlives a row (#1912)
+- feat(vite): show a lunora error's docs link in the dev overlay (#1893)
+- fix(vite): prepare .dev.vars beside the worker's wrangler config (#1902)
+- feat(vite): name the BYO Cloudflare plugin's config (#1897)
+
 ## @lunora/vite [1.0.0-alpha.438](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.437...@lunora/vite@1.0.0-alpha.438) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)

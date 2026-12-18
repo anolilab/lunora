@@ -1,3 +1,39 @@
+## @lunora/runtime [1.0.0-alpha.321](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.320...@lunora/runtime@1.0.0-alpha.321) (2026-12-18)
+
+- feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)
+
+## @lunora/runtime [1.0.0-alpha.320](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.319...@lunora/runtime@1.0.0-alpha.320) (2026-12-18)
+
+- fix(errors): warn on a custom code with no status (#1947)
+- feat(runtime): log why a request was refused (#1949)
+- feat(runtime): let a named token open the live connection (#1950)
+
+## @lunora/runtime [1.0.0-alpha.319](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.318...@lunora/runtime@1.0.0-alpha.319) (2026-12-17)
+
+- feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)
+
+## @lunora/runtime [1.0.0-alpha.318](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.317...@lunora/runtime@1.0.0-alpha.318) (2026-12-17)
+
+- fix(runtime): keep a rotated admin token ended after a restore (#1933)
+
+## @lunora/runtime [1.0.0-alpha.317](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.316...@lunora/runtime@1.0.0-alpha.317) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+
+## @lunora/runtime [1.0.0-alpha.316](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.315...@lunora/runtime@1.0.0-alpha.316) (2026-12-16)
+
+- feat(studio)!: switch between named deployments and host the Studio safely (#1921)
+
+## @lunora/runtime [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.314...@lunora/runtime@1.0.0-alpha.315) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+- feat(cli)!: add lunora pull to copy deployed shard data into dev (#1899)
+
+## @lunora/runtime [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.313...@lunora/runtime@1.0.0-alpha.314) (2026-12-16)
+
+- feat: explain an RLS decision from Studio, MCP and the CLI (#1895)
+- feat(runtime)!: follow declared jurisdiction in clients (#1890)
+
 ## @lunora/runtime [1.0.0-alpha.313](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.312...@lunora/runtime@1.0.0-alpha.313) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)

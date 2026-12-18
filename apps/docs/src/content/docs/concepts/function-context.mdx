@@ -60,7 +60,9 @@ riding the same transaction — a composed mutation does not open a second one.
 `ctx.scheduler` is transactional too: a `runAfter`/`runAt` issued inside a
 mutation is held until the mutation commits, and discarded if it rolls back. You
 still get the job id back synchronously, so you can store it on the row you just
-wrote and `cancel` it later.
+wrote and `cancel` it later. When the app declares `lunora/events.ts`,
+[`ctx.events.emit`](/docs/concepts/events) rides the same mechanism: its
+listeners are scheduled only once the mutation commits.
 
 ### `ActionCtx`
 

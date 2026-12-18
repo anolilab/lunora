@@ -118,7 +118,27 @@ const seedLegacyAccount =
     };
 
 describe("ensureMigrated", () => {
-    it("single-flights concurrent callers onto one migration run", async () => {
+    it("runs the schema step once, then skips it on the warm path", async () => {
+        expect.assertions(2);
+
+        const runMigrations = vi.fn<() => Promise<void>>(async () => {});
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue(makeMigrations(runMigrations) as never);
+
+        const options = { database: sqliteWithUsers() };
+
+        await ensureMigrated({ options });
+        await ensureMigrated({ options });
+        await ensureMigrated({ options });
+
+        expect(mockGetMigrations).toHaveBeenCalledTimes(1);
+        expect(runMigrations).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not share an in-flight run between concurrent callers", async () => {
+        // A promise created by one request can only settle inside that request on Workers, so
+        // concurrent callers each run their own idempotent check.
         expect.assertions(2);
 
         const runMigrations = vi.fn<() => Promise<void>>(async () => {});
@@ -130,11 +150,32 @@ describe("ensureMigrated", () => {
 
         await Promise.all([ensureMigrated({ options }), ensureMigrated({ options })]);
 
-        expect(mockGetMigrations).toHaveBeenCalledTimes(1);
+        expect(mockGetMigrations).toHaveBeenCalledTimes(2);
+        expect(runMigrations).toHaveBeenCalledTimes(2);
+    });
+
+    it("is not poisoned by a first request whose migration never settles", async () => {
+        // Models a cancelled cold-start request: the run it started neither resolves nor rejects.
+        // A later request with the same options must still complete instead of awaiting it.
+        expect.assertions(2);
+
+        const runMigrations = vi.fn<() => Promise<void>>(async () => {});
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockImplementationOnce(() => new Promise<never>(() => {}));
+        mockGetMigrations.mockResolvedValue(makeMigrations(runMigrations) as never);
+
+        const options = { database: sqliteWithUsers() };
+
+        ensureMigrated({ options }).catch(() => {});
+
+        await ensureMigrated({ options });
+
+        expect(mockGetMigrations).toHaveBeenCalledTimes(2);
         expect(runMigrations).toHaveBeenCalledTimes(1);
     });
 
-    it("evicts the cached run on failure so the next call retries", async () => {
+    it("retries on the next call after a failed run", async () => {
         expect.assertions(2);
 
         mockGetMigrations.mockReset();
@@ -150,11 +191,10 @@ describe("ensureMigrated", () => {
         expect(mockGetMigrations).toHaveBeenCalledTimes(2);
     });
 
-    it("does NOT share the single-flight cache across distinct options objects", async () => {
-        // The WeakMap is keyed by the `options` reference, so two distinct
-        // option objects — even targeting the same DB — each launch their own
-        // run. This pins the current (documented) behaviour so a caller that
-        // builds `createAuth({...})` per request knows the diff re-runs.
+    it("does not skip the schema step for a distinct options object", async () => {
+        // The `WeakSet` is keyed by the `options` reference, so two distinct option objects, even
+        // targeting the same DB, each run the step. This pins the documented behaviour so a caller
+        // that builds `createAuth({...})` per request knows the diff re-runs.
         expect.assertions(1);
 
         const runMigrations = vi.fn<() => Promise<void>>(async () => {});
@@ -168,6 +208,146 @@ describe("ensureMigrated", () => {
         await ensureMigrated({ options: { database } });
 
         expect(mockGetMigrations).toHaveBeenCalledTimes(2);
+    });
+
+    it("re-applies its own plan with IF NOT EXISTS when another run wins the race", async () => {
+        expect.assertions(3);
+
+        const database = sqliteWithUsers();
+        const exec = vi.spyOn(database, "exec");
+        const runMigrations = vi
+            .fn<() => Promise<void>>()
+            .mockRejectedValueOnce(new Error("D1_ERROR: table user already exists: SQLITE_ERROR"))
+            .mockResolvedValue(undefined);
+        const compileMigrations = vi.fn<() => Promise<string>>(
+            async () => 'create table "session" ("id" text);\n\ncreate index "session_userId_idx" on "session" ("id");',
+        );
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue({ compileMigrations, runMigrations } as never);
+
+        const options = { database };
+
+        await ensureMigrated({ options });
+
+        expect(exec.mock.calls.map(([sql]) => sql)).toStrictEqual([
+            'create table if not exists "session" ("id" text)',
+            'create index if not exists "session_userId_idx" on "session" ("id");',
+        ]);
+        // The plan is re-applied from the SAME diff (a re-diff alone drops the indexes of tables the
+        // other run already created), then diffed once more for the columns a narrower table lacks.
+        expect(mockGetMigrations).toHaveBeenCalledTimes(2);
+
+        await ensureMigrated({ options });
+
+        expect(mockGetMigrations).toHaveBeenCalledTimes(2);
+    });
+
+    it("replays through the D1 binding when the database is one", async () => {
+        expect.assertions(2);
+
+        const d1 = fakeD1();
+        const prepare = vi.spyOn(d1, "prepare");
+        const runMigrations = vi
+            .fn<() => Promise<void>>()
+            .mockRejectedValueOnce(new Error("D1_ERROR: table session already exists"))
+            .mockResolvedValue(undefined);
+        const compileMigrations = vi.fn<() => Promise<string>>(
+            async () => 'create table "session" ("id" text);\n\ncreate index "session_userId_idx" on "session" ("id");',
+        );
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue({ compileMigrations, runMigrations } as never);
+
+        await ensureMigrated({ options: { database: d1 } });
+
+        expect(prepare.mock.calls.map(([sql]) => sql).filter((sql) => sql.includes("session"))).toStrictEqual([
+            'create table if not exists "session" ("id" text)',
+            'create index if not exists "session_userId_idx" on "session" ("id");',
+        ]);
+        expect(d1.indexNames()).toContain("session_userId_idx");
+    });
+
+    it("recovers from a concurrent add-column and skips statements that are already applied", async () => {
+        expect.assertions(2);
+
+        const database = sqliteWithUsers();
+        const exec = vi.spyOn(database, "exec").mockImplementationOnce(() => {
+            throw new Error("D1_ERROR: duplicate column name: image: SQLITE_ERROR");
+        });
+        const runMigrations = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("duplicate column name: image")).mockResolvedValue(undefined);
+        const compileMigrations = vi.fn<() => Promise<string>>(
+            async () => 'alter table "user" add column "image" text;\n\ncreate index "user_image_idx" on "user" ("id");',
+        );
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue({ compileMigrations, runMigrations } as never);
+
+        await ensureMigrated({ options: { database } });
+
+        expect(exec).toHaveBeenCalledTimes(2);
+        expect(exec).toHaveBeenLastCalledWith('create index if not exists "user_image_idx" on "user" ("id");');
+    });
+
+    it("recognises an already-exists error wrapped in a cause", async () => {
+        expect.assertions(1);
+
+        const database = sqliteWithUsers();
+        const exec = vi.spyOn(database, "exec").mockImplementation(() => {});
+        const runMigrations = vi
+            .fn<() => Promise<void>>()
+            .mockRejectedValueOnce(new Error("Failed query", { cause: new Error("table user already exists") }))
+            .mockResolvedValue(undefined);
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue(makeMigrations(runMigrations) as never);
+
+        await ensureMigrated({ options: { database } });
+
+        expect(exec).toHaveBeenCalledWith("SQL");
+    });
+
+    it("still fails when a replayed statement fails for another reason", async () => {
+        expect.assertions(1);
+
+        const database = sqliteWithUsers();
+
+        vi.spyOn(database, "exec").mockImplementation(() => {
+            throw new Error("D1_ERROR: no such table: user");
+        });
+
+        const runMigrations = vi.fn<() => Promise<void>>().mockRejectedValue(new Error("table user already exists"));
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue(makeMigrations(runMigrations) as never);
+
+        await expect(ensureMigrated({ options: { database } })).rejects.toThrow("no such table");
+    });
+
+    it("rethrows an already-exists error when the database has no way to run a statement", async () => {
+        expect.assertions(1);
+
+        const runMigrations = vi.fn<() => Promise<void>>().mockRejectedValue(new Error("index x already exists"));
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue(makeMigrations(runMigrations) as never);
+
+        await expect(ensureMigrated({ options: { database: { dialect: {} } } })).rejects.toThrow("already exists");
+    });
+
+    it("does not re-apply for unrelated migration errors", async () => {
+        expect.assertions(2);
+
+        const database = sqliteWithUsers();
+        const exec = vi.spyOn(database, "exec");
+        const runMigrations = vi.fn<() => Promise<void>>().mockRejectedValue(new Error("D1_ERROR: no such table"));
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue(makeMigrations(runMigrations) as never);
+
+        await expect(ensureMigrated({ options: { database } })).rejects.toThrow("no such table");
+
+        expect(exec).not.toHaveBeenCalled();
     });
 
     it("createMigrationAuth accepts a raw database and hands its options to ensureMigrated", async () => {
@@ -724,6 +904,42 @@ describe("compileMigrationsSql", () => {
         expect(mockGetMigrations).toHaveBeenCalledWith(expect.objectContaining({ rateLimit: expect.objectContaining({ enabled: true, storage: "database" }) }));
         expect(compileMigrations).toHaveBeenCalledTimes(1);
         expect(sql).toBe("CREATE TABLE user (...)");
+    });
+
+    it("emits idempotent CREATE TABLE / CREATE INDEX for double-quoted dialects", async () => {
+        expect.assertions(1);
+
+        const compileMigrations = vi.fn<() => Promise<string>>(
+            async () =>
+                'create table "user" ("id" text primary key not null);\n\n' +
+                'create index "session_userId_idx" on "session" ("userId");\n\n' +
+                'create unique index "user_email_uidx" on "user" ("email");\n\n' +
+                'create table if not exists "kept" ("id" text);',
+        );
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue({ compileMigrations, runMigrations: vi.fn<() => Promise<void>>(async () => {}) } as never);
+
+        await expect(compileMigrationsSql({ database: { db: {} } })).resolves.toBe(
+            'create table if not exists "user" ("id" text primary key not null);\n\n' +
+                'create index if not exists "session_userId_idx" on "session" ("userId");\n\n' +
+                'create unique index if not exists "user_email_uidx" on "user" ("email");\n\n' +
+                'create table if not exists "kept" ("id" text);',
+        );
+    });
+
+    it("leaves backtick-quoted (MySQL) DDL untouched", async () => {
+        expect.assertions(1);
+
+        const ddl = "create index `session_userId_idx` on `session` (`userId`);";
+
+        mockGetMigrations.mockReset();
+        mockGetMigrations.mockResolvedValue({
+            compileMigrations: vi.fn<() => Promise<string>>(async () => ddl),
+            runMigrations: vi.fn<() => Promise<void>>(async () => {}),
+        } as never);
+
+        await expect(compileMigrationsSql({ database: { db: {} } })).resolves.toBe(ddl);
     });
 });
 

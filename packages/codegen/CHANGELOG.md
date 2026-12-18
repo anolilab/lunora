@@ -1,3 +1,58 @@
+## @lunora/codegen [1.0.0-alpha.481](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.480...@lunora/codegen@1.0.0-alpha.481) (2026-12-18)
+
+- feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)
+
+## @lunora/codegen [1.0.0-alpha.480](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.479...@lunora/codegen@1.0.0-alpha.480) (2026-12-18)
+
+- fix(codegen): follow assignments to a let that holds a sink key (#1954)
+
+## @lunora/codegen [1.0.0-alpha.479](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.478...@lunora/codegen@1.0.0-alpha.479) (2026-12-18)
+
+- fix(codegen): judge getMany batches built by filter, flat and flatMap (#1952)
+
+## @lunora/codegen [1.0.0-alpha.478](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.477...@lunora/codegen@1.0.0-alpha.478) (2026-12-18)
+
+- feat(bindings): read many KV keys in one operation with ctx.kv.getMany (#1942)
+
+## @lunora/codegen [1.0.0-alpha.477](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.476...@lunora/codegen@1.0.0-alpha.477) (2026-12-18)
+
+- fix(auth): stop sharing in-flight migration promises across requests (#1948)
+
+## @lunora/codegen [1.0.0-alpha.476](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.475...@lunora/codegen@1.0.0-alpha.476) (2026-12-18)
+
+- fix(shard-engine): replay remote-write updates as the rows the mirror stored (#1939)
+
+## @lunora/codegen [1.0.0-alpha.475](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.474...@lunora/codegen@1.0.0-alpha.475) (2026-12-17)
+
+- feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)
+
+## @lunora/codegen [1.0.0-alpha.474](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.473...@lunora/codegen@1.0.0-alpha.474) (2026-12-17)
+
+- fix(bindings): stop deletes leaving vectors behind for deleted rows (#1918)
+
+## @lunora/codegen [1.0.0-alpha.473](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.472...@lunora/codegen@1.0.0-alpha.473) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
+## @lunora/codegen [1.0.0-alpha.472](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.471...@lunora/codegen@1.0.0-alpha.472) (2026-12-16)
+
+- fix(codegen): stop tracing listener events through getters and name their file (#1926)
+
+## @lunora/codegen [1.0.0-alpha.471](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.470...@lunora/codegen@1.0.0-alpha.471) (2026-12-16)
+
+- feat(codegen): trace listener events through const objects and warn when one cannot be traced (#1925)
+
+## @lunora/codegen [1.0.0-alpha.470](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.469...@lunora/codegen@1.0.0-alpha.470) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
+## @lunora/codegen [1.0.0-alpha.469](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.468...@lunora/codegen@1.0.0-alpha.469) (2026-12-16)
+
+- feat(server): add forbid() policies and nudge towards rls("required") (#1901)
+- feat(cli)!: app secrets in the gate, `doctor --strict` replaces `env doctor`, `alchemy init` (#1881)
+- feat: explain an RLS decision from Studio, MCP and the CLI (#1895)
+- feat(runtime)!: follow declared jurisdiction in clients (#1890)
+
 ## @lunora/codegen [1.0.0-alpha.468](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.467...@lunora/codegen@1.0.0-alpha.468) (2026-12-15)
 
 - fix(runtime): skip jurisdiction pin in local dev (#1889)

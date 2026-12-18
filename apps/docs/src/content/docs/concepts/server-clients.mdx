@@ -39,6 +39,7 @@ import { api } from "@/lunora/_generated/api";
 const client = createServerClient({
     url: process.env.LUNORA_URL!,
     token: sessionToken, // runs the load as the signed-in user
+    subject: userId, // the user the token belongs to, required with it
 });
 
 const messages = await client.query(api.messages.list, { channelId });
@@ -104,7 +105,7 @@ import asyncio
 from lunora import LunoraClient, WireBigInt
 
 async def main():
-    client = LunoraClient(url="https://my-app.example.com", auth_token="…")
+    client = LunoraClient(url="https://my-app.example.com", auth_token="…", identity=user_id)
 
     messages = await client.query("messages:list", {"channel": "general"})
     await client.mutation("ledger:add", {"amount": WireBigInt(1000)})

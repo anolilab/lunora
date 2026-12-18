@@ -259,4 +259,44 @@ describe("ctx-db triggers — aggregates and rank", () => {
             expect(counts).toEqual([1]);
         });
     });
+
+    describe("a replay writer (skipTriggers)", () => {
+        it("fires no trigger on insert, replace or delete, and still steps the aggregate companion", async () => {
+            expect.assertions(3);
+
+            const fired: string[] = [];
+            const record = (op: "delete" | "insert" | "update") => {
+                return {
+                    handler: () => {
+                        fired.push(op);
+                    },
+                    op,
+                    timing: "after" as const,
+                };
+            };
+            const schema: SchemaLike = {
+                tables: {
+                    todos: {
+                        aggregateIndexes: [byProject],
+                        indexes: [],
+                        shape: { projectId: { kind: "string" } },
+                        triggerMap: { onDelete: record("delete"), onInsert: record("insert"), onUpdate: record("update") },
+                    },
+                },
+            };
+
+            runShardMigrations(harness.sql, schema);
+
+            const writer = createShardContextDatabase({ clock: () => 1_700_000_000_000, schema, skipTriggers: true, sql: harness.sql });
+
+            await writer.insert("todos", { _id: "t1", projectId: "p1" }, { allowExplicitId: true });
+            await writer.insert("todos", { _id: "t2", projectId: "p1" }, { allowExplicitId: true });
+            await writer.replace("todos", "t2", { projectId: "p2" }, { allowExplicitId: true });
+            await writer.delete("todos", "t1");
+
+            expect(fired).toStrictEqual([]);
+            await expect(writer.count("todos", { projectId: "p1" })).resolves.toBe(0);
+            await expect(writer.count("todos", { projectId: "p2" })).resolves.toBe(1);
+        });
+    });
 });

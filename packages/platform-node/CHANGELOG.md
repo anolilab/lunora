@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.238](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.237...@lunora/platform-node@1.0.0-alpha.238) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
 ## @lunora/platform-node [1.0.0-alpha.237](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.236...@lunora/platform-node@1.0.0-alpha.237) (2026-12-09)
 
 - feat(docs): markdown docs pages, a public roadmap, and 404s for unknown pages (#1870)

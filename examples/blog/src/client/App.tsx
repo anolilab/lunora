@@ -1,8 +1,8 @@
 import type { ReactElement } from "react";
 
-import { Auth } from "./Auth.js";
-import { authClient } from "./auth-client.js";
-import { Dashboard } from "./Dashboard.js";
+import { Auth } from "./Auth";
+import { authClient } from "./auth-client";
+import { Dashboard } from "./Dashboard";
 
 export const App = (): ReactElement => {
     const session = authClient.useSession();

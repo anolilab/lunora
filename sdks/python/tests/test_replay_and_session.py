@@ -267,7 +267,7 @@ class TestRpcManifestCases(unittest.TestCase):
     def test_auth_token_redacted_when_printed(self):
         covers("auth_token_redacted_when_printed")
         token = "lunora-secret-7f3a9c"  # secret-scanner:allow -- test fixture
-        client = LunoraClient("https://app.example", auth_token=token)
+        client = LunoraClient("https://app.example", identity="user-1", auth_token=token)
 
         for rendered in (repr(client), str(client), f"{client}", f"{client!r}", format(client)):
             self.assertNotIn(token, rendered)
@@ -409,22 +409,23 @@ class TestFrameManifestCases(unittest.TestCase):
                     self.assertEqual(len(client._shapes["shape_1"].rows), retained["shapeRowCount"])
                     self.assertEqual(shape_rows, [])
 
-    def test_a_new_token_without_an_identity_evicts_the_previous_session(self):
-        # With no identity the token's digest is the identity, so a token change
-        # is a change of user for the session as it is for the queue. Only a
-        # change FROM a token evicts, as only a change from a set identity does.
+    def test_a_change_of_identity_or_signed_in_state_evicts_the_previous_session(self):
+        # A session is evicted when its identity changes or it is signed out. A
+        # refresh for the same identity keeps it, and a first sign-in evicts
+        # nothing, as in the reference.
         case = FRAMES["identityChange"]
         transitions = [
-            ("token-a", "token-b", None, True),
-            ("token-a", None, None, True),
-            ("token-a", "token-a", None, False),
-            (None, "token-a", None, False),
-            ("token-a", "token-b", "user-a", False),
+            # (identity before, token before, identity after, token after, evicts)
+            ("user-a", "token-a", "user-b", "token-b", True),
+            ("user-a", "token-a", "user-a", "token-b", False),
+            ("user-a", "token-a", None, None, True),
+            (None, None, "user-a", "token-a", False),
+            ("user-a", "token-a", "user-a", "token-a", False),
         ]
 
-        for before, after, identity, evicts in transitions:
-            with self.subTest(before=before, after=after, identity=identity):
-                client = LunoraClient("https://app.example", auth_token=before, identity=identity)
+        for before_identity, before_token, after_identity, after_token, evicts in transitions:
+            with self.subTest(before_identity=before_identity, after_identity=after_identity):
+                client = LunoraClient("https://app.example", identity=before_identity, auth_token=before_token)
                 client.attach_socket(lambda _frame: None)
                 client.subscribe("messages:list", {}, lambda _value: None)
                 client.subscribe_shape("roomMessages", {"room": "general"}, lambda _rows: None)
@@ -432,7 +433,12 @@ class TestFrameManifestCases(unittest.TestCase):
                 for frame in FRAMES["shape"]["pokeSequence"]:
                     client.handle_frame(frame)
 
-                client.auth_token = after
+                if after_token is None:
+                    client.auth_token = None
+                    client.identity = after_identity
+                else:
+                    client.identity = after_identity
+                    client.auth_token = after_token
 
                 resent = self._resend_all(client)
                 self.assertEqual("sinceSeq" not in resent["subscribe"]["query"], evicts)

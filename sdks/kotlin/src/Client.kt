@@ -129,12 +129,9 @@ class Client(
      * An opaque, stable, NON-SECRET stamp for whoever is signed in — a user id,
      * not a bearer token. It is persisted alongside every queued write and
      * re-checked before that write replays, so a restart cannot push one user's
-     * queued writes as another. Left null, a write is stamped with a digest of
-     * [authToken] instead ([Identity.Token]; signed out with no token either), so a
-     * new token is a new identity: a token refresh rejects the writes queued under
-     * the old one and evicts its session. Set this to keep them across a refresh.
-     * Any string is accepted: no identity, however it is spelled, equals a token
-     * stamp.
+     * queued writes as another. It is set before [authToken]: a token set with no
+     * identity is refused, and an identity is not cleared while a token is set.
+     * Any string is accepted.
      *
      * Changing it FROM a set value to a different one — a sign-out, or another
      * user signing in — evicts the previous session: every query and shape
@@ -144,11 +141,18 @@ class Client(
      * those rows were what IT could see; resuming from them asks the server for a
      * diff against a view the new identity never held. A first sign-in (from
      * null) and re-asserting the same identity evict nothing.
+     *
+     * @throws IllegalStateException clearing it while [authToken] is set: call
+     * `authToken = null` first. The identity is left unchanged.
      */
     @Volatile
     var identity: String? = identity
         set(value) {
             val cleared = synchronized(lock) {
+                if (value == null && authToken != null) {
+                    throw IllegalStateException("the identity cannot be cleared while a token is set: set authToken = null first")
+                }
+
                 val previous = field
 
                 field = value
@@ -188,40 +192,38 @@ class Client(
     /**
      * The bearer token every RPC carries; the next call picks up a new one.
      *
-     * With [identity] unset the token's digest IS the identity, so a different
-     * token (or none) retires the previous one's session exactly as [identity]
-     * changing from a set value does. With [identity] set a token change is a
-     * refresh, not a change of user, and evicts nothing. Setting it flushes
-     * nothing: the app calls [flushOfflineQueue] after a refresh, as on a
-     * reconnect.
+     * A token names the user it belongs to, so it is refused unless [identity] is
+     * set first: an [IllegalStateException] is thrown and the token is not set.
+     * Null clears it. Setting a token is a refresh, not a change of user, so it
+     * evicts nothing and flushes nothing: the app calls [flushOfflineQueue] after
+     * a refresh, as on a reconnect.
+     *
+     * @throws IllegalStateException a non-null token while [identity] is unset.
      */
     @Volatile
     var authToken: String? = authToken
         set(value) {
-            val cleared = synchronized(lock) {
-                val previous = effectiveIdentity()
+            synchronized(lock) {
+                if (value != null && identity == null) {
+                    throw IllegalStateException("a token needs its identity: set identity before authToken")
+                }
 
                 field = value
-
-                if (previous == Identity.SignedOut || previous == effectiveIdentity()) return
-
-                evictPreviousIdentitySession()
             }
-
-            for (onRows in cleared) onRows(emptyList())
         }
 
+    init {
+        if (authToken != null && identity == null) {
+            throw IllegalStateException("a token needs its identity: pass identity alongside authToken")
+        }
+    }
+
     /**
-     * Who a write queued now belongs to; call with [lock] held. [identity] when set,
-     * else [Identity.Token] of [authToken], else [Identity.SignedOut] — the
-     * reference's `identityFingerprint`. Without the token branch every write made
-     * with no identity was stamped signed out and matched any token, so a flush
-     * after an account switch sent the previous user's writes with the new user's
-     * credential.
+     * Who a write queued now belongs to; call with [lock] held: [identity] when
+     * set, else [Identity.SignedOut] — the reference's `identityFingerprint`. A
+     * token is never the identity.
      */
-    internal fun effectiveIdentity(): Identity = identity?.let { Identity.Of(it) }
-        ?: authToken?.let { Identity.Token(tokenDigest(it)) }
-        ?: Identity.SignedOut
+    internal fun effectiveIdentity(): Identity = identity?.let { Identity.Of(it) } ?: Identity.SignedOut
 
     /**
      * Guards every field below, and the `cursor`/`epoch`/row state hanging off

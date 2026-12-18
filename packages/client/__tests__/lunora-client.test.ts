@@ -391,7 +391,7 @@ describe("lunoraClient", () => {
                 WebSocket: createMockWebSocket(),
             });
 
-            client.setAuthToken("tkn");
+            client.setAuthToken("tkn", "tkn");
             await client.query(fnRef("any:thing"), {});
 
             const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
@@ -2745,7 +2745,7 @@ describe("lunoraClient", () => {
             // Sign in before hydration settles (queue is still empty, so this
             // does not drain anything). The current identity is now a non-null
             // fingerprint, which must mismatch the persisted `null` stamp at flush.
-            client.setAuthToken("signed-in-token");
+            client.setAuthToken("signed-in-token", "signed-in-token");
 
             await flushMicrotasks();
             latestSocket().open();
@@ -2796,7 +2796,7 @@ describe("lunoraClient", () => {
                 WebSocket: createMockWebSocket(),
             });
 
-            client.setAuthToken("user-a-token");
+            client.setAuthToken("user-a-token", "user-a-token");
 
             // Get online so the queue arms, then drop the socket so the writes
             // queue instead of sending immediately.
@@ -2809,7 +2809,7 @@ describe("lunoraClient", () => {
 
             // Rotate identity once the batch replay is in flight.
             rotate = () => {
-                client.setAuthToken("user-b-token");
+                client.setAuthToken("user-b-token", "user-b-token");
             };
 
             // Reconnect and flush. Bounded rather than `runAllTimersAsync`: the
@@ -2885,7 +2885,7 @@ describe("lunoraClient", () => {
 
             // The common React pattern: token set before the user id is known
             // (`user?.id` is transiently undefined), so identity is the token hash.
-            client.setAuthToken("token-1");
+            client.setAuthToken("token-1", "token-1");
 
             client.subscribe(fnRef("posts:list"), {}, () => undefined);
             latestSocket().open();
@@ -2906,47 +2906,6 @@ describe("lunoraClient", () => {
 
             client.close();
             vi.useRealTimers();
-        });
-
-        it("a hydrated write stamped under a token replays after the subject is established on that same token", async () => {
-            expect.assertions(2);
-
-            const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ result: { ok: true } }));
-            const persistence = createInMemoryPersistence();
-
-            // Compute the token-hash "token-1" fingerprints to — the stamp a write
-            // queued before the subject resolved would carry.
-            const probe = new LunoraClient({ url: "https://app.example", WebSocket: createMockWebSocket() });
-
-            probe.setAuthToken("token-1");
-            const tokenHash = probe.currentIdentity();
-
-            probe.close();
-
-            // A durable write persisted under the token hash (subject not yet known).
-            await persistence.append({ args: { title: "queued" }, functionPath: "posts:create", id: "m1", identity: tokenHash });
-
-            const client = new LunoraClient({
-                fetch: fetchMock,
-                persistence,
-                url: "https://app.example",
-                WebSocket: createMockWebSocket(),
-            });
-
-            // On reload the app re-sets the SAME token and now knows the user id, so
-            // the live identity is `subj:user-1`. The hydrated write still carries
-            // the token hash; it must replay (the credential never changed) rather
-            // than be dropped as an identity mismatch.
-            client.setAuthToken("token-1", "user-1");
-
-            await flushMicrotasks();
-            latestSocket().open();
-            await flushMicrotasks();
-
-            expect(fetchMock).toHaveBeenCalledTimes(1);
-            await expect(persistence.load()).resolves.toEqual([]);
-
-            client.close();
         });
 
         it("pendingCount and onPendingChange track queued writes draining on reconnect", async () => {
@@ -3622,7 +3581,7 @@ describe("lunoraClient", () => {
                 WebSocket: createMockWebSocket(),
             });
 
-            client.setAuthToken("tkn");
+            client.setAuthToken("tkn", "tkn");
 
             await expect(client.listScheduledJobs()).rejects.toMatchObject({ code: "CONFLICT", why: "row moved" });
         });
@@ -3640,7 +3599,7 @@ describe("lunoraClient", () => {
                 WebSocket: createMockWebSocket(),
             });
 
-            client.setAuthToken("tkn");
+            client.setAuthToken("tkn", "tkn");
 
             const error = await client.listScheduledJobs().catch((error_: unknown) => error_);
 
@@ -3660,7 +3619,7 @@ describe("lunoraClient", () => {
                 WebSocket: createMockWebSocket(),
             });
 
-            client.setAuthToken("tkn");
+            client.setAuthToken("tkn", "tkn");
 
             const result = await client.listScheduledJobs();
 
@@ -3688,7 +3647,7 @@ describe("lunoraClient", () => {
 
             const client = new LunoraAdminClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
 
-            client.setAuthToken("tkn");
+            client.setAuthToken("tkn", "tkn");
 
             await expect(client.listScheduledJobs()).resolves.toStrictEqual([{ ...stored, args }]);
             await expect(client.listDeadJobs()).resolves.toStrictEqual([{ ...stored, args }]);
@@ -3725,7 +3684,7 @@ describe("lunoraClient", () => {
 
             const client = new LunoraAdminClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
 
-            client.setAuthToken("tkn");
+            client.setAuthToken("tkn", "tkn");
 
             const result = await client.listDeadJobs();
 
@@ -3783,7 +3742,7 @@ describe("lunoraClient", () => {
                 WebSocket: createMockWebSocket(),
             });
 
-            client.setAuthToken("tkn");
+            client.setAuthToken("tkn", "tkn");
 
             const result = await client.schedulerStatus();
 
@@ -4485,7 +4444,7 @@ describe("lunoraClient", () => {
 
             // After close() the listener registries are cleared, so a later
             // token change must not invoke the previously-registered listener.
-            client.setAuthToken("post-close-token");
+            client.setAuthToken("post-close-token", "post-close-token");
 
             // The auth listener never fired (close cleared the Set before the
             // token change), and the status listener only saw the immediate
@@ -5078,7 +5037,7 @@ describe("lunoraClient", () => {
                 WebSocket: createMockWebSocket(),
             });
 
-            client.setAuthToken("jwt-1");
+            client.setAuthToken("jwt-1", "jwt-1");
 
             const user = await client.getCurrentUser();
 
@@ -7391,7 +7350,7 @@ describe("lunoraClient", () => {
             });
 
             try {
-                client.setAuthToken("token-1");
+                client.setAuthToken("token-1", "token-1");
 
                 const tokenIdentity = client.currentIdentity();
 

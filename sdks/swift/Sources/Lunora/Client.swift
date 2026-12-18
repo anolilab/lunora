@@ -148,28 +148,27 @@ public final class LunoraClient {
     /// The bearer token sent on every RPC. Behind the lock like everything else,
     /// so an app thread can rotate it while a socket reader is mid-frame.
     ///
-    /// With ``identity`` unset, a digest of this token is who a queued write
-    /// belongs to, so a new token is a new identity: writes queued under the old
-    /// one are rejected `OFFLINE_IDENTITY_CHANGED` on the next flush, and setting a
-    /// different token (or clearing it) evicts the previous session as an identity
-    /// change does. With ``identity`` set the token is not consulted, and a refresh
-    /// is not a change of user. Nothing flushes on its own here: after setting it,
-    /// call ``flushOfflineQueue(shardKey:)`` as on a reconnect.
+    /// A token names the user it belongs to, so it is refused while ``identity``
+    /// is unset: set the identity first, then the token. Setting a new token under
+    /// the same identity is a refresh, not a change of user, and keeps the queued
+    /// writes. Refusing is a precondition failure, since a setter cannot throw. Nothing
+    /// flushes on its own here: after setting it, call ``flushOfflineQueue(shardKey:)``
+    /// as on a reconnect.
+    ///
+    /// ```swift
+    /// client.identity = userID // the same id for a refresh, the new one for a switch
+    /// client.authToken = token
+    /// ```
     public var authToken: String? {
         get { withLock { storedAuthToken } }
         set {
-            let emptied = withLock { () -> [([Any]) -> Void] in
-                let previous = identityFingerprintLocked()
+            withLock {
+                precondition(
+                    !LunoraClient.refusesCredentials(identity: storedIdentity, token: newValue),
+                    "a token needs its identity: set `identity` (the user id the token belongs to) before `authToken`"
+                )
 
                 storedAuthToken = newValue
-
-                guard previous != .signedOut, previous != identityFingerprintLocked() else { return [] }
-
-                return evictSessionLocked()
-            }
-
-            for onRows in emptied {
-                onRows([])
             }
         }
     }
@@ -194,9 +193,16 @@ public final class LunoraClient {
     }
 
     /// Who a write queued now belongs to; call with the lock held. See
-    /// ``LunoraIdentity/stamp(identity:token:)``.
+    /// ``LunoraIdentity/stamp(identity:)``.
     func identityFingerprintLocked() -> LunoraIdentity {
-        LunoraIdentity.stamp(identity: storedIdentity, token: storedAuthToken)
+        LunoraIdentity.stamp(identity: storedIdentity)
+    }
+
+    /// Whether an identity and a token may be held together: a token is refused
+    /// without its identity, and an identity is not cleared while a token is set.
+    /// Both setters enforce this rule, and it is the one place it is written down.
+    static func refusesCredentials(identity: String?, token: String?) -> Bool {
+        token != nil && identity == nil
     }
 
     var storedAuthToken: String?
@@ -474,12 +480,13 @@ public final class LunoraClient {
     /// An opaque, stable, NON-SECRET stamp for whoever is signed in — a user id,
     /// not a bearer token. It is persisted alongside every queued write and
     /// re-checked before that write replays, so a restart cannot push one user's
-    /// queued writes as another. Left nil, a write is stamped with a digest of
-    /// ``authToken`` instead (signed out with no token either), so a new token is
-    /// a new identity: a token refresh rejects the writes queued under the old
-    /// one and evicts its session. Set this to keep them across a refresh. Any
-    /// string is accepted: a token write is stamped ``LunoraIdentity/token(digest:)``,
-    /// which no identity string can equal.
+    /// queued writes as another. Left nil, a write is stamped signed out. Any
+    /// string is accepted.
+    ///
+    /// A token belongs to this identity, so it is set first: ``authToken`` is
+    /// refused while this is nil, and this is refused clearing while a token is
+    /// set (clear the token, then the identity). Refusing is a precondition
+    /// failure, since a setter cannot throw.
     ///
     /// Changing it FROM a set value to a different one — a sign-out, or another
     /// user signing in — evicts what the previous identity left live: every
@@ -493,6 +500,11 @@ public final class LunoraClient {
         get { withLock { storedIdentity } }
         set {
             let emptied = withLock { () -> [([Any]) -> Void] in
+                precondition(
+                    !LunoraClient.refusesCredentials(identity: newValue, token: storedAuthToken),
+                    "the identity cannot be cleared while a token is set: set `authToken` to nil first"
+                )
+
                 let previous = storedIdentity
 
                 storedIdentity = newValue
@@ -540,9 +552,10 @@ public final class LunoraClient {
         set { withLock { storedOfflineQueue = newValue } }
     }
 
-    public init(url: String, post: LunoraHTTPPoster? = nil, authToken: String? = nil) {
+    public init(url: String, post: LunoraHTTPPoster? = nil, identity: String? = nil, authToken: String? = nil) {
         self.baseURL = url
         self.post = post
+        self.storedIdentity = identity
         self.authToken = authToken
     }
 

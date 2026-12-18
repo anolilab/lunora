@@ -291,6 +291,13 @@ interface BackgroundCommandOptions {
     probe?: ReadinessProbe;
     /** Injection seam for tests — defaults to `resolveReadyTimeoutMs` (LUNORA_DEV_READY_TIMEOUT_MS, else two minutes). */
     readyTimeoutMs?: number;
+
+    /**
+     * Only a record the dev server wrote itself counts as ready. Set for a Vite `--remote-data` start: the daemon's
+     * provisional record guesses a URL that answers once Vite listens, whether or not `lunora()` wired the worker, and
+     * the dev-state plugin replaces it only after the remote-bindings plugin's `configureServer` got its confirmation.
+     */
+    requireServerRecord?: boolean;
     /** Injection seam for tests — defaults to the real detached spawner. */
     spawnDetached?: DetachedSpawner;
     /** `--tunnel` was requested: after ready, wait for and print the tunnel URL. */
@@ -314,8 +321,9 @@ const waitUntilReady = async (parameters: {
     deadline: number;
     pollIntervalMs: number;
     probe: ReadinessProbe;
+    requireServerRecord: boolean;
 }): Promise<ReadyOutcome> => {
-    const { child, cwd, deadline, pollIntervalMs, probe } = parameters;
+    const { child, cwd, deadline, pollIntervalMs, probe, requireServerRecord } = parameters;
     const exited = child.exited.then((code): { exitCode: number } => {
         return { exitCode: code };
     });
@@ -328,7 +336,7 @@ const waitUntilReady = async (parameters: {
         // recorded PID must be alive (readLive guarantees it) and must not be
         // this parent process.
         // eslint-disable-next-line no-await-in-loop -- readiness polling: each tick re-samples record + socket.
-        if (state !== undefined && state.pid !== process.pid && (await probe(state.url))) {
+        if (state !== undefined && state.pid !== process.pid && !(requireServerRecord && state.provisional === true) && (await probe(state.url))) {
             return { state, status: "ready" };
         }
 
@@ -412,6 +420,7 @@ const runDevBackground = async (options: BackgroundCommandOptions): Promise<{ co
         deadline: Date.now() + timeout,
         pollIntervalMs: options.pollIntervalMs ?? POLL_INTERVAL_MS,
         probe: options.probe ?? defaultProbe,
+        requireServerRecord: options.requireServerRecord === true,
     });
 
     if (outcome.status === "ready") {
@@ -566,7 +575,9 @@ const startBackground = async (context: {
         // bare Vite dev script is not one — so a tunneled Vite project runs
         // through the daemon, which spawns Vite itself and tunnels the URL Vite
         // records (the same arrangement as a foreground `lunora dev --tunnel`).
-        if (flavor === "vite" && options.tunnel !== true) {
+        // `--remote-data` likewise: its proxy lives in the process that started
+        // the session, and this one exits once the server is up.
+        if (flavor === "vite" && options.tunnel !== true && options.remoteData === undefined) {
             // This branch spawns the framework dev script directly — it does not
             // go through `planDevCommand`, so anything {@link withViteChildEnv}
             // does not carry is dropped for good.
@@ -586,6 +597,7 @@ const startBackground = async (context: {
             env: handoff,
             json: jsonLogs,
             logger,
+            requireServerRecord: flavor === "vite" && options.remoteData !== undefined,
             tunnel: options.tunnel === true,
         });
     } finally {

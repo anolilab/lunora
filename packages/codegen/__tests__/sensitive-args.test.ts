@@ -69,6 +69,29 @@ describe("v.sensitive in the build-time IR", () => {
         expect(validatorContainsSensitive(definition?.args["value"] ?? { kind: "any" })).toBe(true);
     });
 
+    it("masks an argument a let holds, inline, nested or shorthand, since what it holds is not read", () => {
+        expect.assertions(3);
+
+        writeFunction(
+            "vault.ts",
+            `
+            import { mutation, v } from "@lunora/server";
+            let value = v.sensitive(v.string());
+            let inner = v.sensitive(v.string());
+            export const store = mutation({
+                args: { label: value, nested: v.object({ inner }), value },
+                handler: () => ({ ok: true }),
+            });
+        `,
+        );
+
+        const [definition] = discoverFunctions(new Project({ skipAddingFilesFromTsConfig: true }), workdir);
+
+        expect(definition?.args["label"]).toStrictEqual({ kind: "any", sensitive: true, sourceText: "value" });
+        expect(definition?.args["value"]).toStrictEqual({ kind: "any", sensitive: true, sourceText: "value" });
+        expect(validatorContainsSensitive(definition?.args["nested"] ?? { kind: "any" })).toBe(true);
+    });
+
     it("sees a marker nested under an object or optional wrapper, and not on a plain tree", () => {
         expect.assertions(2);
 

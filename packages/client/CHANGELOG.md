@@ -1,3 +1,31 @@
+## @lunora/client [1.0.0-alpha.320](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.319...@lunora/client@1.0.0-alpha.320) (2026-12-18)
+
+- feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)
+
+## @lunora/client [1.0.0-alpha.319](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.318...@lunora/client@1.0.0-alpha.319) (2026-12-18)
+
+- feat(client): let a hidden tab give its sockets back with releaseHiddenAfterMs (#1943)
+
+## @lunora/client [1.0.0-alpha.318](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.317...@lunora/client@1.0.0-alpha.318) (2026-12-18)
+
+- fix(errors): warn on a custom code with no status (#1947)
+
+## @lunora/client [1.0.0-alpha.317](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.316...@lunora/client@1.0.0-alpha.317) (2026-12-17)
+
+- fix(do): run a client's mutations on a shard in the order it sent them (#1923)
+
+## @lunora/client [1.0.0-alpha.316](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.315...@lunora/client@1.0.0-alpha.316) (2026-12-17)
+
+- feat(cli): follow deployed shard data live under lunora dev --remote-data (#1927)
+
+## @lunora/client [1.0.0-alpha.315](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.314...@lunora/client@1.0.0-alpha.315) (2026-12-16)
+
+- feat(studio)!: switch between named deployments and host the Studio safely (#1921)
+
+## @lunora/client [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.313...@lunora/client@1.0.0-alpha.314) (2026-12-16)
+
+- feat(server): add typed application events (#1898)
+
 ## @lunora/client [1.0.0-alpha.313](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.312...@lunora/client@1.0.0-alpha.313) (2026-12-14)
 
 - fix!: close the remaining whisper refusal and join gaps (#1880)

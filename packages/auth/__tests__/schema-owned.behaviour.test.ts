@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 
-import { runD1GlobalTableMigrations } from "@lunora/d1";
+import { runD1GlobalTableMigrations, runD1GlobalTableMigrationsOnce } from "@lunora/d1";
 import type { TableDefinition } from "@lunora/server";
 import { defineSchema, defineTable } from "@lunora/server";
 import { v } from "@lunora/values";
@@ -168,6 +168,51 @@ describe("createSchemaOwnedAuth", () => {
         expect(columnsOf("rateLimit")).toContain("_creationTime");
         // One sweep for the data steps and the adapter's statements together.
         expect(provision).toHaveBeenCalledTimes(1);
+    });
+
+    it("is not held by an earlier call whose provisioning sweep belongs to a request that has ended", async () => {
+        // The whole chain: `createSchemaOwnedAuth` -> `provision` -> the shared sweep. A first call that is cancelled
+        // mid-sweep must not leave every later call in the isolate failing on the sweep it left behind.
+        expect.assertions(2);
+
+        let release: (error: unknown) => void = () => {};
+        const gate = new Promise<never>((_resolve, reject) => {
+            release = reject;
+        });
+        let reached: () => void = () => {};
+        const stopped = new Promise<void>((resolve) => {
+            reached = resolve;
+        });
+        const sweep = (hang: boolean) => async (executor: SqlExecutor) =>
+            runD1GlobalTableMigrationsOnce(
+                d1,
+                hang
+                    ? {
+                          ...executor,
+                          all: async (query, parameters) => {
+                              reached();
+                              await gate;
+
+                              return executor.all(query, parameters);
+                          },
+                      }
+                    : executor,
+                schema as never,
+            );
+
+        createSchemaOwnedAuth(d1, options, { provision: sweep(true), schema }).catch(() => {});
+
+        await stopped;
+
+        const later = createSchemaOwnedAuth(d1, options, { provision: sweep(false), schema });
+
+        release(new Error("This promise was created by a request that has since ended, so it can never settle."));
+
+        const auth = await later;
+        const { user } = await auth!.api.signUpEmail({ body: { email: "ada@example.com", name: "Ada", password: PASSWORD } });
+
+        expect(auth).not.toBeNull();
+        expect(user.email).toBe("ada@example.com");
     });
 
     it("passes the backfill switches through to the data steps", async () => {

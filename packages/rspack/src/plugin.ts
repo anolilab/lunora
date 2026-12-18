@@ -19,7 +19,6 @@ import {
     lunoraLine,
     runPostCodegenHook,
     secretSourcesFromBindings,
-    targetRunsOwnDevServer,
 } from "@lunora/config";
 import {
     assertWranglerSatisfiesSchema,
@@ -34,7 +33,7 @@ import { createReusableProject, runCodegenPass } from "./codegen";
 import type { CompilationLike, CompilerLike } from "./compiler";
 import { resolveRunnableTargetOrThrow } from "./options";
 import type { ResolvedLunoraRspackOptions } from "./types";
-import { resolveWranglerTarget } from "./worker";
+import { resolveDevWorkerTarget } from "./worker";
 
 /** Tap name Rspack attributes this plugin's hooks to, in stats and in profiling output. */
 const PLUGIN_NAME = "LunoraRspackPlugin";
@@ -197,9 +196,8 @@ const prepareDevSession = async (options: ResolvedLunoraRspackOptions, wranglerA
         consoleLogger.warn(lunoraLine(message));
     };
 
-    // The worker reads its dev-vars file beside the config `--config` selects, for the environment `--env` selects. A
-    // target that runs its own dev server (celld) is started without those flags and reads the project's own files.
-    const { env: environment, path: configPath } = resolveWranglerTarget(options.projectRoot, targetRunsOwnDevServer(options.target) ? [] : wranglerArgs);
+    // The worker reads its dev-vars file beside the config `--config` selects, for the environment `--env` selects.
+    const { env: environment, path: configPath } = resolveDevWorkerTarget(options.projectRoot, options.target, wranglerArgs);
     const target = { configPath, cwd: configPath === undefined ? options.projectRoot : dirname(configPath), environment, projectRoot: options.projectRoot };
     const scaffold = await ensureDevVariables({ ...target, confirm: createConfirm("[lunora] "), info, warn });
 
@@ -659,7 +657,7 @@ class LunoraRspackPlugin {
     #localEnvTarget(): { localConfigPath: string | undefined; localEnvironment: string | undefined } {
         // From the arguments alone, never the file: this runs from compiler hooks outside the pass's error handling, and
         // a selected config that is unreadable or unparseable is still the one to watch, so repairing it reruns the pass.
-        const { env, path } = resolveWranglerTarget(this.#options.projectRoot, this.#wranglerArgs);
+        const { env, path } = resolveDevWorkerTarget(this.#options.projectRoot, this.#options.target, this.#wranglerArgs);
 
         return { localConfigPath: path, localEnvironment: env };
     }

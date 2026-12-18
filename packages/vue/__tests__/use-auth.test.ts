@@ -12,7 +12,7 @@ const createAuthFakeClient = () => {
     let currentUser: User | null = null;
     const tokenListeners = new Set<(t: string | null) => void>();
 
-    const setAuthToken = vi.fn<(next: string | null) => void>((next) => {
+    const setAuthToken = vi.fn<(next: string | null, subject: string | null) => void>((next) => {
         token = next;
         for (const listener of tokenListeners) listener(next);
     });
@@ -82,7 +82,7 @@ afterAll(() => {
 describe("useAuth (Vue)", () => {
     it("token reflects current client token", () => {
         const fake = createAuthFakeClient();
-        fake.setAuthToken("tok-1");
+        fake.setAuthToken("tok-1", "tok-1");
 
         const scope = effectScope();
         const { token } = scope.run(() => fake.provide(() => useAuth()))!;
@@ -100,10 +100,10 @@ describe("useAuth (Vue)", () => {
 
         expect(token.value).toBeNull();
 
-        setToken("jwt-abc");
+        setToken("jwt-abc", "jwt-abc");
         await nextTick();
 
-        expect(fake.setAuthToken).toHaveBeenCalledWith("jwt-abc");
+        expect(fake.setAuthToken).toHaveBeenCalledWith("jwt-abc", "jwt-abc");
         expect(token.value).toBe("jwt-abc");
 
         scope.stop();
@@ -118,7 +118,7 @@ describe("useAuth (Vue)", () => {
 
         expect(user.value).toBeNull();
 
-        setToken("jwt-abc");
+        setToken("jwt-abc", "jwt-abc");
         await flushAsync();
 
         expect(user.value).toStrictEqual({ id: "u_1" });
@@ -133,12 +133,12 @@ describe("useAuth (Vue)", () => {
         const scope = effectScope();
         const { setToken, user } = scope.run(() => fake.provide(() => useAuth()))!;
 
-        setToken("jwt-abc");
+        setToken("jwt-abc", "jwt-abc");
         await flushAsync();
 
         expect(user.value).toStrictEqual({ id: "u_1" });
 
-        setToken(null);
+        setToken(null, null);
         await nextTick();
 
         expect(user.value).toBeNull();

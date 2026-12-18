@@ -133,7 +133,7 @@ const buildLongTailMethods = (options: ResolvedAppOptions): string[] =>
 const buildMethodBlocks = (options: ResolvedAppOptions): string[] => [
     ...(options.hasAccess
         ? [
-              `    /** Wire Cloudflare Access (Zero Trust) — feeds the verified Access identity into \`ctx.auth\` / RLS via \`resolveIdentity\`. Call it with no argument when the Access policy is attached to the Worker (the identity arrives on the execution context; nothing to configure); pass \`teamDomain\` + \`aud\` for a hostname-scoped Access application, whose \`Cf-Access-Jwt-Assertion\` JWT is verified against your team JWKS. When \`.auth(...)\` is also configured, Access is composed ahead of it (Access wins when it authenticated the caller; everyone else falls through to the app session). */
+              `    /** Wire Cloudflare Access (Zero Trust) — feeds the verified Access identity into \`ctx.auth\` / RLS via \`resolveIdentity\`. Call it with no argument when the Access policy is attached to the Worker (the identity arrives on the execution context; nothing to configure); pass \`teamDomain\` + \`aud\` for a hostname-scoped Access application, whose \`Cf-Access-Jwt-Assertion\` JWT is verified against your team JWKS. When \`.auth(...)\` is also configured, Access is composed ahead of it (Access wins when it authenticated the caller; everyone else falls through to the app session). The resolver is memoised per request, and the browser's \`/api/auth/get-session\` probe is answered from the Access identity. */
     public access(selector?: Selector<Env, CreateAccessResolverOptions>): this {
         this.accessSelector = selector ?? (() => undefined);
 

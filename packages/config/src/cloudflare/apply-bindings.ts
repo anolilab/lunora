@@ -60,7 +60,7 @@ const writeDevConfig = (devConfig: WranglerBindingsPlan["devConfig"], wranglerCh
 
         return undefined;
     } catch (error: unknown) {
-        return `${wranglerChanged ? "wrangler.jsonc was updated, but " : ""}writing ${devConfig.path} failed: ${error instanceof Error ? error.message : String(error)}. The dev sidecar keeps its previous service bindings until the next reconcile writes it.`;
+        return `${wranglerChanged ? "wrangler.jsonc was updated, but " : ""}writing ${devConfig.path} failed: ${error instanceof Error ? error.message : String(error)}. The dev sidecar keeps its previous bindings until the next reconcile writes it.`;
     }
 };
 

@@ -1,10 +1,10 @@
 import type { ExecutionContextLike, ShardNamespaceLike } from "lunorash/runtime";
 import { createWorker } from "lunorash/runtime";
 
-import { createShardDO } from "../../lunora/_generated/shard.js";
+import { createShardDO } from "../../lunora/_generated/shard";
 
 // Records revoked named admin tokens where a restore of the shard cannot rewind them.
-export { AdminRevocationDO } from "../../lunora/_generated/adminRevocations.js";
+export { AdminRevocationDO } from "../../lunora/_generated/adminRevocations";
 
 export const ShardDO = createShardDO();
 

@@ -1,7 +1,7 @@
 import { paymentExtension } from "@lunora/payment";
 import { defineSchema } from "lunorash/server";
 
-import { ratelimit } from "./ratelimit/schema.js";
+import { ratelimit } from "./ratelimit/schema";
 
 /**
  * payment-demo schema.

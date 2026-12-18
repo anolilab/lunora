@@ -68,6 +68,18 @@ describe("adminRevocationDO (workerd)", () => {
         await expect(latestFor("durable", "ci")).resolves.toStrictEqual({ latest: 1234 });
     });
 
+    it("keeps a rotation's cutoff once the object has been evicted", async () => {
+        expect.assertions(2);
+
+        const body = JSON.stringify({ createdAt: 1234, expiresAt: 9000, name: "ci" });
+
+        await expect(statusOf(call("rotated", "/expire", { bearer: ROOT, body, method: "POST" }))).resolves.toBe(200);
+
+        await evictDurableObject(env.ADMIN_REVOCATIONS.getByName("rotated"));
+
+        await expect(isRevoked("rotated", "ci", 1234)).resolves.toStrictEqual({ expiresAt: 9000, revoked: false });
+    });
+
     it("keys a revocation by name and createdAt", async () => {
         expect.assertions(4);
 

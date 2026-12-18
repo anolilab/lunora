@@ -17,7 +17,7 @@ export interface AdvisorKvKeyAccess {
     file: string;
     /** 1-based line of the `ctx.kv` call, or `0` when unknown. */
     line: number;
-    /** The `ctx.kv` method invoked: `get` / `getRaw` / `getWithMetadata` / `put` / `delete`. */
+    /** The `ctx.kv` method invoked: `get` / `getMany` / `getRaw` / `getWithMetadata` / `put` / `delete`. */
     method: string;
     /** Who the site runs on behalf of — see {@link AdvisorCallSiteScope}. */
     scope: AdvisorCallSiteScope;

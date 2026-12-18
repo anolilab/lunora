@@ -30,6 +30,25 @@ describe("discoverStorageKeyAccesses", () => {
         rmSync(workdir, { force: true, recursive: true });
     });
 
+    it("flags a storage key held in a let that the caller's key is assigned to", () => {
+        expect.assertions(1);
+
+        write("assigned.ts", `export const read = query(async ({ ctx, args }) => { let key; key = args.key; return ctx.storage.files.get(key); });`);
+
+        expect(discoverStorageKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
+    });
+
+    it("ignores a storage key held in a let reassigned only to an identity-prefixed key", () => {
+        expect.assertions(1);
+
+        write(
+            "assigned-scoped.ts",
+            `export const read = query(async ({ ctx, args }) => { let key = "default"; if (args.n) { key = \`\${ctx.auth.userId}/\${args.n}\`; } return ctx.storage.files.get(key); });`,
+        );
+
+        expect(discoverStorageKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+    });
+
     it("flags a direct ctx.storage.<bucket>.get(args.key)", () => {
         expect.assertions(2);
 
@@ -328,6 +347,29 @@ export const getAttachment = query(async ({ ctx, args }) => {
         write("chat.ts", teamChat("await requireMember(ctx, message.channelId);"));
 
         expect(discoverStorageKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+    });
+
+    it("accepts a guarded row's key held in a let that is assigned before the sink", () => {
+        expect.assertions(2);
+
+        const viaLet = "let key = 'none'; key = message.attachmentKey; return ctx.storage.attachments.getSignedUrl(key, { expiresIn: 60 });";
+        const viaEmptyLet = "let key; key = message.attachmentKey; return ctx.storage.attachments.getSignedUrl(key, { expiresIn: 60 });";
+
+        write("chat-let.ts", teamChat("await requireMember(ctx, message.channelId);", viaLet));
+
+        expect(discoverStorageKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+
+        write("chat-let.ts", teamChat("await requireMember(ctx, message.channelId);", viaEmptyLet));
+
+        expect(discoverStorageKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+    });
+
+    it("flags an unguarded row's key held in a let that is assigned before the sink", () => {
+        expect.assertions(1);
+
+        write("chat-let.ts", teamChat("", "let key; key = message.attachmentKey; return ctx.storage.attachments.getSignedUrl(key, { expiresIn: 60 });"));
+
+        expect(discoverStorageKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
     });
 
     it("accepts a helper that destructures the caller's id from ctx.auth", () => {

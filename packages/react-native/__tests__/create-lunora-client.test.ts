@@ -407,7 +407,7 @@ describe("createLunoraClient — socket credential", () => {
         withGlobalWebSocket(() => {
             const client = createLunoraClient({ url: "https://api.example.com" });
 
-            client.setAuthToken("tok-a"); // secret-scanner:allow -- test fixture, not a real credential
+            client.setAuthToken("tok-a", "tok-a"); // secret-scanner:allow -- test fixture, not a real credential
             client.subscribe(ref, {}, () => undefined);
             client.close();
         });
@@ -423,7 +423,7 @@ describe("createLunoraClient — socket credential", () => {
             const client = createLunoraClient({ url: "https://api.example.com" });
 
             client.subscribe(ref, {}, () => undefined);
-            client.setAuthToken("tok-a"); // secret-scanner:allow -- test fixture, not a real credential
+            client.setAuthToken("tok-a", "tok-a"); // secret-scanner:allow -- test fixture, not a real credential
 
             expect(upgrades[0]!.closed).toBe(true);
 
@@ -442,7 +442,7 @@ describe("createLunoraClient — socket credential", () => {
                 url: "https://api.example.com",
             });
 
-            client.setAuthToken("tok-a"); // secret-scanner:allow -- test fixture, not a real credential
+            client.setAuthToken("tok-a", "tok-a"); // secret-scanner:allow -- test fixture, not a real credential
             client.subscribe(ref, {}, () => undefined);
             client.close();
         });
@@ -459,7 +459,7 @@ describe("createLunoraClient — socket credential", () => {
             withGlobalWebSocket(() => {
                 const client = createLunoraClient({ url: "https://api.example.com" });
 
-                client.setAuthToken("tok-a"); // secret-scanner:allow -- test fixture, not a real credential
+                client.setAuthToken("tok-a", "tok-a"); // secret-scanner:allow -- test fixture, not a real credential
                 client.subscribe(ref, {}, () => undefined);
                 client.close();
             });
@@ -486,7 +486,7 @@ describe("createLunoraClient — socket credential", () => {
                     url: "https://api.example.com",
                 });
 
-                client.setAuthToken("tok-a"); // secret-scanner:allow -- test fixture, not a real credential
+                client.setAuthToken("tok-a", "tok-a"); // secret-scanner:allow -- test fixture, not a real credential
                 client.subscribe(ref, {}, () => undefined);
                 client.close();
             });
@@ -508,7 +508,7 @@ describe("createLunoraClient — socket credential", () => {
                 const client = createLunoraClient({ url: "https://api.example.com" });
 
                 client.subscribe(ref, {}, () => undefined);
-                client.setAuthToken("tok-a"); // secret-scanner:allow -- test fixture, not a real credential
+                client.setAuthToken("tok-a", "tok-a"); // secret-scanner:allow -- test fixture, not a real credential
 
                 // The upgrade cannot carry the bearer, so a reconnect would only blank the views.
                 expect(upgrades[0]!.closed).toBe(false);
