@@ -11,8 +11,11 @@
  * - `remote-dev:write`: commit the writes of a `lunora dev --remote-data <env> --allow-remote-writes` session to the
  *   deployed shards (plan 798). Reading a deployed shard needs no scope; writing to one through a laptop's mutation
  *   code is granted only by name, so a token minted for CI or a dashboard cannot be reused for it.
+ * - `studio:live`: mint the short-lived ticket that opens the Studio console's live connection
+ *   (`POST /_lunora/admin/ws-token`). The socket it opens can read admin introspection data and nothing else, and it
+ *   lapses with the token (revoked, expired) and after a short window, so a host fronting the console needs no root token.
  */
-const ADMIN_TOKEN_SCOPES = ["migrations", "remote-dev:write"] as const;
+const ADMIN_TOKEN_SCOPES = ["migrations", "remote-dev:write", "studio:live"] as const;
 
 type AdminTokenScope = (typeof ADMIN_TOKEN_SCOPES)[number];
 
