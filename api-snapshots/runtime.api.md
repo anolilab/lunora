@@ -3048,7 +3048,8 @@ public API and is gated as one. Listed once per package, sorted by name.
 ```ts
 const ADMIN_TOKEN_SCOPES: readonly [
     "migrations",
-    "remote-dev:write"
+    "remote-dev:write",
+    "studio:live"
 ];
 ```
 
