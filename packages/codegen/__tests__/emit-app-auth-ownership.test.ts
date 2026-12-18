@@ -19,8 +19,19 @@ import baseOptions from "./emit-app-options";
 
 interface Trace {
     calls: string[];
+
+    /** Held by a failing `ensureMigrated` call until the test opens it, so the failure lands after another request's init finished. */
+    failureGate?: Promise<void>;
+
+    /** Make the first `ensureMigrated` neither resolve nor reject: a cold-start request cancelled mid-migration. */
+    hangFirstMigration?: boolean;
+
+    /** The outcome of each `ensureMigrated` call, in order: it resolves at once, or fails once `failureGate` opens. */
+    migrationOutcomes?: ("fail-late" | "ok")[];
+
     /** Whether the stubbed `createSchemaOwnedAuth` builds an instance (the schema owns the tables) or answers `null`. */
     owned: boolean;
+
     /** Each scope the provisioning was asked for, and the binding the declaration's `d1` handed out. */
     scopes: unknown[];
 }
@@ -60,7 +71,12 @@ const FIXED_STUBS: Record<string, string> = {
     `,
     "@lunora/auth/migrate": `
         export const createMigrationAuth = (options) => { globalThis.lunoraAuthTrace.calls.push("migration-auth"); return { options }; };
-        export const ensureMigrated = async (auth, settings) => { globalThis.lunoraAuthTrace.calls.push("ensureMigrated:" + JSON.stringify(settings.backfills ?? null) + ":" + (settings.schema === undefined ? "no-schema" : "schema")); };
+        export const ensureMigrated = async (auth, settings) => {
+            const trace = globalThis.lunoraAuthTrace;
+            trace.calls.push("ensureMigrated:" + JSON.stringify(settings.backfills ?? null) + ":" + (settings.schema === undefined ? "no-schema" : "schema"));
+            if (trace.hangFirstMigration) { trace.hangFirstMigration = false; await new Promise(() => {}); }
+            if (trace.migrationOutcomes?.shift() === "fail-late") { await trace.failureGate; throw new Error("transient"); }
+        };
     `,
     "@lunora/d1": "",
     "@lunora/runtime": "",
@@ -296,7 +312,7 @@ describe("emitApp — which party owns the auth tables", () => {
             expect(trace.scopes[0]).toBe(binding);
         });
 
-        it("takes the schema path, and provisions once, when the `.global()` selector builds a new wrapper on every call", async () => {
+        it("takes the schema path, and provisions under one scope, when the `.global()` selector builds a new wrapper on every call", async () => {
             expect.assertions(4);
 
             const { defineApp, trace } = await load(source, true);
@@ -317,10 +333,63 @@ describe("emitApp — which party owns the auth tables", () => {
             await Promise.all([app.getAuth(env), app.scheduled({ cron: "* * * * *", scheduledTime: 0 }, env, context), app.getAuth(env)]);
 
             expect(trace.calls).not.toContain("binding-mismatch");
-            expect(trace.scopes).toHaveLength(1);
+            // Each concurrent reader runs its own init (none shares an in-flight one), and the provisioning helper dedupes per
+            // scope: what matters is that they all hand it the SAME scope object, not one per reader.
+            expect(new Set(trace.scopes).size).toBe(1);
             expect(trace.scopes[0]).toHaveProperty("wrapped", binding);
             // Resolved once for this env, however many readers there were.
             expect(built).toBe(1);
+        });
+
+        it("is not held by an earlier request whose init never settles", async () => {
+            // A request cancelled mid cold start leaves its init neither resolved nor rejected, and on Workers the
+            // later requests of the isolate must not wait on it.
+            expect.assertions(2);
+
+            const { defineApp, trace } = await load(source, false);
+            const env = {};
+            const app = defineApp()
+                .shard(() => namespace)
+                .global({ d1: () => binding })
+                .auth(declare())
+                .build();
+
+            trace.hangFirstMigration = true;
+            app.getAuth(env).catch(() => {});
+
+            await expect(app.getAuth(env)).resolves.toMatchObject({ instance: "migrator" });
+            expect(trace.calls.filter((call) => call.startsWith("ensureMigrated"))).toHaveLength(2);
+        });
+
+        it("does not fail a request whose init errored after another request's init finished", async () => {
+            expect.assertions(2);
+
+            const { defineApp, trace } = await load(source, false);
+            const env = {};
+            const app = defineApp()
+                .shard(() => namespace)
+                .global({ d1: () => binding })
+                .auth(declare())
+                .build();
+
+            let openGate = (): void => {};
+
+            trace.failureGate = new Promise<void>((resolve) => {
+                openGate = resolve;
+            });
+            trace.migrationOutcomes = ["ok", "fail-late"];
+
+            const first = app.getAuth(env);
+            const second = app.getAuth(env);
+
+            // The request whose init succeeds settles first; only then does the other one's init fail.
+            await Promise.race([first, second]);
+            openGate();
+
+            const results = await Promise.allSettled([first, second]);
+
+            expect(results.map(({ status }) => status)).toStrictEqual(["fulfilled", "fulfilled"]);
+            expect(trace.calls.filter((call) => call.startsWith("ensureMigrated"))).toHaveLength(2);
         });
 
         it("uses the new binding when `.global()` is redeclared and the app rebuilt for the same env", async () => {

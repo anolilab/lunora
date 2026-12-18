@@ -56,7 +56,7 @@ interface ComposedApp extends LunoraWorker {
     email?: (message: unknown, env: unknown, context: ExecutionContextLike) => Promise<void>;
     /** The generated shard Durable Object class — re-export it as a named export so wrangler can bind it. */
     ShardDO: ReturnType<typeof createShardDO>;
-    /** The D1-mode auth request instance, once the single-flighted init has finished; `null` in Durable Object mode (better-auth runs inside the object) and when `.auth()` was never called. Rejects when the init failed. */
+    /** The D1-mode auth request instance, once an init has finished; `null` in Durable Object mode (better-auth runs inside the object) and when `.auth()` was never called. Rejects when the init failed. */
     getAuth: (env: unknown) => Promise<LunoraAuth | null>;
 }
 
@@ -238,7 +238,7 @@ class AppBuilder<Env extends object> {
         let auth: LunoraAuth | null = null;
         // The options awaited by the init: every instance of the init and the worker options below read this one.
         let authOptions: LunoraAuthOptions | null = null;
-        let authInit: Promise<void> | null = null;
+        let authInitialised = false;
         // One memo per env for THIS assembled worker: every worker it builds reuses it, but a second
         // `assemble()` has its own auth closure and must not share.
         const identityMemos: IdentityMemoStore = new WeakMap();
@@ -257,7 +257,7 @@ class AppBuilder<Env extends object> {
             // object, which materialises its own schema (the Kysely migrator below is
             // dialect-bound and cannot target DO storage).
             if (this.authDeclaration.namespace) {
-                authOptions = resolvedOptions;
+                authOptions ??= resolvedOptions;
 
                 return;
             }
@@ -293,22 +293,36 @@ class AppBuilder<Env extends object> {
             const { createMigrationAuth, ensureMigrated } = await import("@lunora/auth/migrate");
             await ensureMigrated(createMigrationAuth({ ...resolvedOptions, database: authBinding as never }), { backfills: this.authDeclaration.backfills });
 
-            auth = requestAuth;
-            authOptions = resolvedOptions;
+            auth ??= requestAuth;
+            authOptions ??= resolvedOptions;
         };
 
-        // Single-flighted on the PROMISE, not on `auth`. Every `fetch` awaits this
-        // and the body above is async, so a per-isolate cold start runs it once
-        // rather than once per concurrent request — better-auth's migrator emits a
-        // bare `CREATE TABLE` (no IF NOT EXISTS), so a second concurrent run on a
-        // fresh database fails with `table user already exists` and, because this is
-        // awaited ahead of the router, 500s every route. Evicted on failure so a
-        // transient error retries instead of being replayed forever.
-        const ensureAuth = (env: Env): Promise<void> =>
-            (authInit ??= initAuth(env).catch((error: unknown) => {
-                authInit = null;
+        // NOT single-flighted on a promise. On Workers a promise can only settle inside the request
+        // that created it: a first request cancelled mid cold start (a client disconnecting) would
+        // leave a shared promise unsettled, and every later request in the isolate would then fail
+        // awaiting it ("This promise was created by a request that has since ended"). So each request
+        // that finds auth not yet initialised runs its own init, and only a finished one is
+        // remembered. Concurrent cold starts are safe: `ensureMigrated` recovers when another run wins
+        // the race to create a table or index, and the first instance to finish is the one every
+        // reader sees (`??=` above). A failure is not remembered, so the next call retries.
+        const ensureAuth = async (env: Env): Promise<void> => {
+            if (authInitialised) {
+                return;
+            }
+
+            try {
+                await initAuth(env);
+            } catch (error) {
+                // Another concurrent request's init finished: this one's failure (a transient database error) is moot.
+                if (authInitialised) {
+                    return;
+                }
+
                 throw error;
-            }));
+            }
+
+            authInitialised = true;
+        };
 
         // For host-owned events (cron, queue, mail), which must not go down with auth. The failure is
         // logged each time: auth retries on the next event, and an isolate that only ever sees these
