@@ -340,12 +340,10 @@ describe("signOut", () => {
     });
 
     describe("with a signOutUrl, for an app whose session Better Auth does not own", () => {
-        const PAGE_ORIGIN = "https://app.test";
-
         const stubLocation = (): ReturnType<typeof vi.fn> => {
             const assign = vi.fn();
 
-            vi.stubGlobal("location", { assign, origin: PAGE_ORIGIN });
+            vi.stubGlobal("location", { assign, origin: "https://app.test" });
 
             return assign;
         };
@@ -354,17 +352,15 @@ describe("signOut", () => {
             const client = stubClient();
             const onError = vi.fn();
             const nav = { navigate: vi.fn(), replace: vi.fn() };
-            const onSessionChange = vi.fn();
             const context = resolveContext({
                 authClient: client,
                 nav,
                 onError,
-                onSessionChange,
                 redirects: { afterSignOut },
                 signOutUrl: "/cdn-cgi/access/logout",
             });
 
-            return { client, context, nav, onError, onSessionChange };
+            return { client, context, nav, onError };
         };
 
         afterEach(() => {
