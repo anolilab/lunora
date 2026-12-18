@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.477](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.476...@lunora/codegen@1.0.0-alpha.477) (2026-12-18)
+
+- fix(auth): stop sharing in-flight migration promises across requests (#1948)
+
 ## @lunora/codegen [1.0.0-alpha.476](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.475...@lunora/codegen@1.0.0-alpha.476) (2026-12-18)
 
 - fix(shard-engine): replay remote-write updates as the rows the mirror stored (#1939)
