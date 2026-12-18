@@ -110,6 +110,7 @@ import { beginDispatchTrace, injectTraceContext } from "./otel-trace";
 import type PROCEDURE_META from "./procedure-meta-key";
 import type { FanOutSpec, QueryCoordinator } from "./query-coordinator";
 import { createDefaultShardRegistry, createQueryCoordinator, refreshedShardHeaders, refreshShardHeadersPerCall } from "./query-coordinator";
+import { isRefusal, logRefusal, reportShardRefusal } from "./refusal-log";
 import type { DurableObjectJurisdiction, ResolvedShard, ShardNamespaceLike } from "./resolve-shard";
 import { pinNamespace, resolveShard } from "./resolve-shard";
 import { createResourceAttributeResolver } from "./resource-detect";
@@ -5662,12 +5663,13 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // (no cookie), and `csrf.trustedOrigins` upgrades pass.
         // eslint-disable-next-line @typescript-eslint/no-use-before-define -- `resolvedSecurity` is a closure-captured `let` assigned at construction and re-resolved per request in `fetch()` before routing ever reaches this handler
         const blockedUpgrade = enforceWebSocketOrigin(request, resolvedSecurity);
+        const shardKey = url.searchParams.get("shard") ?? defaultShard;
 
         if (blockedUpgrade) {
+            logRefusal({ code: "FORBIDDEN_ORIGIN", shardKey, transport: "ws" });
+
             return blockedUpgrade;
         }
-
-        const shardKey = url.searchParams.get("shard") ?? defaultShard;
 
         // Resolve the calling identity once: it both gates the shard and is
         // forwarded to the DO so the socket carries a verified userId (the basis
@@ -5716,7 +5718,17 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
         const adminUpgrade = access.kind === "root" || access.kind === "named";
 
-        await assertShardAuthorized(identity, shardKey, adminUpgrade);
+        try {
+            await assertShardAuthorized(identity, shardKey, adminUpgrade);
+        } catch (error) {
+            if (isRefusal(error)) {
+                // An anonymous caller is the common, expected cause; name it apart
+                // from a resolved identity that simply doesn't own the shard.
+                logRefusal({ code: identity === null ? "WS_NO_IDENTITY" : error.code, hasIdentity: identity !== null, shardKey, transport: "ws" }, error);
+            }
+
+            throw error;
+        }
 
         // Clone the upgrade request, attaching only the resolved identity headers.
         // The original headers — crucially `Upgrade: websocket` — are preserved so
@@ -5782,7 +5794,9 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             }
         }
 
-        return selectLunoraProtocol(upgrade, await forwardToShard(shardDO, target, new Request(request, { headers: upgradeHeaders }), regionHint));
+        const response = await forwardToShard(shardDO, target, new Request(request, { headers: upgradeHeaders }), regionHint);
+
+        return selectLunoraProtocol(upgrade, reportShardRefusal(response, { hasIdentity: identity !== null, shardKey }));
     };
 
     /**
@@ -7441,6 +7455,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
             const blocked = enforceOrigin(request, resolvedSecurity);
 
             if (blocked) {
+                logRefusal({ code: "FORBIDDEN_ORIGIN", method: request.method, path: new URL(request.url).pathname, transport: "csrf" });
+
                 return decorateResponse(blocked, request, resolvedSecurity);
             }
 
@@ -7449,6 +7465,13 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
                 return decorateResponse(servedAssets.has(response) ? asStaticAsset(response) : response, request, resolvedSecurity);
             } catch (error: unknown) {
+                // Admin-bearer, scheduler-signature and every other `403` the runtime raises come from
+                // many handlers; the ones that have a shard or table to name are logged where they are
+                // thrown, the rest here, once, where the error becomes a response.
+                if (isRefusal(error)) {
+                    logRefusal({ code: error.code, method: request.method, path: new URL(request.url).pathname, transport: "http" }, error);
+                }
+
                 return decorateResponse(toErrorResponse(error), request, resolvedSecurity);
             } finally {
                 // Invocation boundary: ship whatever the (batching) sink buffered
