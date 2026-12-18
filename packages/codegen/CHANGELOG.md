@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.481](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.480...@lunora/codegen@1.0.0-alpha.481) (2026-12-18)
+
+- feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)
+
 ## @lunora/codegen [1.0.0-alpha.480](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.479...@lunora/codegen@1.0.0-alpha.480) (2026-12-18)
 
 - fix(codegen): follow assignments to a let that holds a sink key (#1954)

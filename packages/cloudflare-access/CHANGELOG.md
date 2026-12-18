@@ -1,3 +1,8 @@
+## @lunora/cloudflare-access [1.0.0-alpha.260](https://github.com/anolilab/lunora/compare/@lunora/cloudflare-access@1.0.0-alpha.259...@lunora/cloudflare-access@1.0.0-alpha.260) (2026-12-18)
+
+- feat(cloudflare-access): sign-out and server-loader identity for Access-only apps (#1955)
+- feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)
+
 ## @lunora/cloudflare-access [1.0.0-alpha.259](https://github.com/anolilab/lunora/compare/@lunora/cloudflare-access@1.0.0-alpha.258...@lunora/cloudflare-access@1.0.0-alpha.259) (2026-12-18)
 
 - feat(runtime): let a named token open the live connection (#1950)

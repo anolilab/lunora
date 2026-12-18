@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.320](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.319...@lunora/client@1.0.0-alpha.320) (2026-12-18)
+
+- feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)
+
 ## @lunora/client [1.0.0-alpha.319](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.318...@lunora/client@1.0.0-alpha.319) (2026-12-18)
 
 - feat(client): let a hidden tab give its sockets back with releaseHiddenAfterMs (#1943)

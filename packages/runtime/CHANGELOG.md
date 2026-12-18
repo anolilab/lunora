@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.321](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.320...@lunora/runtime@1.0.0-alpha.321) (2026-12-18)
+
+- feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)
+
 ## @lunora/runtime [1.0.0-alpha.320](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.319...@lunora/runtime@1.0.0-alpha.320) (2026-12-18)
 
 - fix(errors): warn on a custom code with no status (#1947)

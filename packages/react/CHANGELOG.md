@@ -1,3 +1,7 @@
+## @lunora/react [1.0.0-alpha.314](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.313...@lunora/react@1.0.0-alpha.314) (2026-12-18)
+
+- feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)
+
 ## @lunora/react [1.0.0-alpha.313](https://github.com/anolilab/lunora/compare/@lunora/react@1.0.0-alpha.312...@lunora/react@1.0.0-alpha.313) (2026-12-18)
 
 - fix(errors): warn on a custom code with no status (#1947)
