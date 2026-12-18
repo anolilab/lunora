@@ -3658,7 +3658,11 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
      * a named ticket whose token was revoked, expired or cannot be checked: unlike an unrecognised ticket it must not fall
      * through to an ordinary socket. `none`: no admin ticket at all.
      */
-    type WsAdminAccess = { kind: "named"; name: string; scopes: AdminTokenScope[]; until: number } | { kind: "none" } | { kind: "refused" } | { kind: "root" };
+    type WsAdminAccess =
+        | { kind: "named"; name: string; scopes: AdminTokenScope[]; until: number }
+        | { kind: "none" }
+        | { kind: "refused" }
+        | { kind: "root" };
 
     /**
      * Decide an upgrade's admin standing. A named ticket is stateless and signed, so it is only half the answer: the
@@ -7566,7 +7570,8 @@ interface FrameworkTriggers {
  * {@link withFrameworkWorker} drop them with the type checker's blessing.
  */
 type FrameworkHostHandler =
-    ((request: Request, env?: unknown, context?: ExecutionContextLike) => Promise<Response> | Response) | (HttpRouterLike & Partial<FrameworkTriggers>);
+    | ((request: Request, env?: unknown, context?: ExecutionContextLike) => Promise<Response> | Response)
+    | (HttpRouterLike & Partial<FrameworkTriggers>);
 
 /** Lunora worker options for {@link withFrameworkWorker} — everything except `httpRouter` (supplied from the framework host). */
 type FrameworkWorkerOptions = Omit<WorkerOptions, "httpRouter">;

@@ -85,7 +85,8 @@ interface AdminTokenVerifierOptions {
  * works again as soon as the store does.
  */
 type AdminTokenLookup =
-    { createdAt?: number; expiresAt?: number; live: true; scopes?: ReadonlyArray<AdminTokenScope> } | { live: false; nameKnown: boolean; transient?: boolean };
+    | { createdAt?: number; expiresAt?: number; live: true; scopes?: ReadonlyArray<AdminTokenScope> }
+    | { live: false; nameKnown: boolean; transient?: boolean };
 
 interface AdminTokenGrant {
     /** When this issuance of the name was created: with `name`, the identity a revocation is recorded under. */
