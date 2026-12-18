@@ -801,7 +801,7 @@ catalogs:
     react-native: 0.86.3
     react-native-safe-area-context: ~5.11.1
   mail:
-    "@visulima/email": 4.2.2
+    "@visulima/email": 4.2.3
     "@react-email/render": 2.3.1
     "postal-mime": 4.2.1
   notify:
