@@ -21,7 +21,7 @@ export type { ChangeEmailField } from "./change-email";
 export { createChangeEmailController } from "./change-email";
 export type { ChangePasswordField } from "./change-password";
 export { createChangePasswordController } from "./change-password";
-export type { AuthUIConfig, AvatarConfig, ControllerContext, NavAdapter, PluginFlags, RedirectConfig, ViewName, ViewPaths } from "./config";
+export type { AuthUIConfig, AvatarConfig, ControllerContext, ForwardedConfig, NavAdapter, PluginFlags, RedirectConfig, ViewName, ViewPaths } from "./config";
 export { DEFAULT_AVATAR_MAX_SIZE, DEFAULT_BASE_PATH, resolveContext, viewHref } from "./config";
 export type { FieldSpec, FormControllerOptions, FormSubmitResult } from "./create-form-controller";
 export { createFormController } from "./create-form-controller";

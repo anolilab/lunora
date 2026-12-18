@@ -104,6 +104,50 @@ export default {
 
 A verified person gets `{ user: { id, email, name } }`. Nobody signed in, a service token (no email) and an expired token all get `null`. `answerAnonymous` is what makes the `null` answer; leave it out when another handler answers the probe, so signed-out visitors fall through to it. An app that also runs `@lunora/auth` should use `answerSession` instead. It asks Better Auth first and falls back to Access. Mounting Better Auth's handler in front would hide Access visitors, because its `null` answer would win.
 
+### In a server loader
+
+`getServerSession` reads headers, and a Worker-scoped Access policy puts the identity on the request's execution context instead, so it cannot name the visitor in an app with no Better Auth. `getAccessSession` can: it takes the request, a resolver, `env` and the context, and answers with the same `{ user: { id, email, name } }` the browser's probe gets, or `null`.
+
+```ts
+import { createAccessResolver, getAccessSession } from "@lunora/cloudflare-access";
+
+import { api } from "../lunora/_generated/api";
+import app from "../lunora/server"; // the default export of your worker entry
+
+// The options `.access()` was given in that entry.
+const accessOptions = (env: Env) => ({ teamDomain: env.CF_ACCESS_TEAM_DOMAIN, aud: env.CF_ACCESS_AUD });
+
+export const load = async (request: Request, env: Env, context: ExecutionContext) => {
+    const session = await getAccessSession(request, createAccessResolver(accessOptions(env)), env, context);
+    // The same JSON body `/_lunora/rpc` returns: `{ result }`, or `{ error }` when the load is denied.
+    const response = await app.serverQuery(request, env, api.messages.list, { channelId }, { context });
+
+    return { session, response };
+};
+```
+
+Run the load itself with `serverQuery` on the built app and pass the same `context`. Without it the call is anonymous under a Worker-scoped policy while the visitor's own requests are authenticated. Do not use `createServerClient` for an Access visitor: it makes a fresh `fetch` that carries no execution context, so the load runs anonymous. Whether forwarding the Access cookie through its `fetch` works against a deployed policy has not been checked.
+
+The built app does not hand out the resolver `.access()` wires, so the helper needs one of its own, and it must be built from the same options. A Worker-scoped policy takes none, so `createAccessResolver()` is right there. A hostname-scoped application needs `teamDomain` and `aud`, and with `aud` missing the helper names nobody while the load is authenticated. If you pass `linkUserId`, give the helper the same one: it runs a second time, and a lookup that disagrees with itself names one account while the load runs as another.
+
+`session` is who Access verified, not whether the app accepts them. An app with a declared identity contract refuses a verified person who lacks a claim it requires, so `serverQuery` can run anonymous or answer `{ error }` while `session.user` is set. Treat the response as the authorization outcome and the session as the name to show.
+
+A loader that has no worker instance and `env`, as in some framework adapters, has no supported way to run its load as the visitor. A service token, an expired token and an anonymous request all return `null`, and a resolver that throws fails the call.
+
+### Signing out
+
+Better Auth's sign-out posts to `/api/auth/sign-out`, which an app with no Better Auth does not have. Set `signOutUrl` on the auth UI provider and the sign-out button sends the browser to Access's own logout address instead, with `redirects.afterSignOut` as `returnTo`:
+
+```tsx
+<AuthUIProvider authClient={authClient} nav={nav} redirects={{ afterSignOut: "/signed-out" }} signOutUrl="/cdn-cgi/access/logout">
+```
+
+The redirect must be a path on the app's own site, such as `/signed-out`; sign-out refuses an absolute URL, even one on the same origin, and reports it through `onError` and a toast. The toast shows only where `ErrorToaster` is mounted in your app shell, so mount it or pass `onError`, or a refused redirect leaves the visitor on the page with no message. Cloudflare separately validates `returnTo` against the account's own domains. Point it at a page that does not itself need a sign-in, or the visitor is sent straight back to the Access login.
+
+> Signing out here signs the visitor out of every Access application in the account. Cloudflare's session-management page says logout clears the authorization cookie and revokes the user's session across all applications, not only this one. Tell users before you put a sign-out button in an app that shares an account with others.
+
+> Still unverified: the HTTP method the logout address accepts, whether a Worker-scoped policy behaves the same as a hostname-scoped application, and what the `access.dev` simulation does on logout. Cloudflare's documentation does not say, and this has not been tried against a deployed policy. Check the sign-out against yours before relying on it.
+
 ## Composing with `@lunora/auth`
 
 When you also run `@lunora/auth`, both want the `resolveIdentity` hook, and a bare `extend` would clobber the better-auth resolver (extend merges _over_ the derived options). Compose them so Access wins when it authenticated the caller and everyone else falls through to the app session:
@@ -269,6 +313,7 @@ export default defineApp()
 - `linkUserId(email)` _(option on `createAccessResolver` and the builder's `.access()` selector)_: returns the local account's id for a verified email, or `undefined` to keep the Access id. Return only accounts whose email is verified. The lookup runs per resolution, so it is memoised per request.
 - `accessVisitors` _(schema extension, from `@lunora/cloudflare-access/visitors`)_: the `access_users` table, one row per visitor. Wire it with `.extend(accessVisitors.extension)`.
 - `accessSessionResponse(request, resolveIdentity, env?, context?, options?)`: answers the browser's `/api/auth/get-session` probe from the Access identity; `undefined` for a signed-out visitor, unless `answerAnonymous` is set, and for any other request.
+- `getAccessSession(request, resolveIdentity, env?, context?)`: the visitor for a server loader, as `{ user: { id, email, name } }` or `null`. It names the visitor only; run the load with `worker.serverQuery` and the same `context`.
 - `answerSession(request, resolveIdentity, env, context, previous)`: the probe for an app that also runs Better Auth. A better-auth session answers first, and the Access identity answers only when there is none. `previous` is better-auth's answer to the same request.
 - `verifyAccessJwt(token, options)`: low-level; verify a token, return its claims (throws on failure).
 - `accessIssuer(teamDomain)`: normalize a team domain to its canonical issuer URL.

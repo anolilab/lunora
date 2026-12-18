@@ -45,6 +45,16 @@ type AccessKeySet = CryptoKey | JWTVerifyGetKey | KeyObject;
 type AccessRoleMap = ((group: string) => string | string[] | undefined) | Record<string, string | string[]>;
 ```
 
+### `AccessSessionUser` (interface)
+
+```ts
+interface AccessSessionUser {
+    readonly email: string;
+    readonly id: string;
+    readonly name: string;
+}
+```
+
 ### `CreateAccessResolverOptions` (interface)
 
 ```ts
@@ -123,6 +133,14 @@ const composeResolvers: (...resolvers: ResolveIdentityFunction[]) => ResolveIden
 
 ```ts
 const createAccessResolver: (options?: CreateAccessResolverOptions) => ResolveIdentityFunction;
+```
+
+### `getAccessSession` (const)
+
+```ts
+const getAccessSession: (request: Request, resolveIdentity: ResolveIdentityFunction, env?: unknown, context?: ExecutionContextLike) => Promise<{
+    readonly user: AccessSessionUser;
+} | null>;
 ```
 
 ### `verifyAccessJwt` (const)

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { accessSessionResponse, answerSession } from "../src/session";
+import { createAccessResolver } from "../src/resolver";
+import { accessSessionResponse, answerSession, getAccessSession } from "../src/session";
 import type { ResolvedIdentityLike, ResolveIdentityFunction } from "../src/types";
 
 const PROBE = "https://app.test/api/auth/get-session";
@@ -172,5 +173,81 @@ describe("accessSessionResponse", () => {
         await expect(
             answerSession(new Request("https://app.test/api/auth/sign-in/email", { method: "POST" }), resolverReturning(null), undefined, undefined, previous),
         ).resolves.toBe(previous);
+    });
+});
+
+describe("getAccessSession", () => {
+    const request = new Request("https://app.test/dashboard");
+
+    it("names the verified visitor, with no session object since Access keeps none", async () => {
+        expect.assertions(1);
+
+        const session = await getAccessSession(
+            request,
+            resolverReturning({ access: { email: "dana@acme.test", name: "Dana Ruiz", sub: "u-1" }, email: "dana@acme.test", userId: "u-1" }),
+        );
+
+        expect(session).toStrictEqual({ user: { email: "dana@acme.test", id: "u-1", name: "Dana Ruiz" } });
+    });
+
+    it("reads a Worker-scoped identity off the execution context it is given", async () => {
+        expect.assertions(2);
+
+        const context = { access: { getIdentity: () => Promise.resolve({ email: "dana@acme.test", sub: "u-1" }) } };
+
+        await expect(getAccessSession(request, createAccessResolver(), undefined, context)).resolves.toMatchObject({ user: { id: "u-1" } });
+        // Without the context the same request is anonymous, which is why the helper takes it.
+        await expect(getAccessSession(request, createAccessResolver())).resolves.toBeNull();
+    });
+
+    it("hands the resolver the request, env and context it was given", async () => {
+        expect.assertions(1);
+
+        const seen: unknown[] = [];
+        const env = { TEAM: "acme" };
+        const context = {};
+
+        await getAccessSession(
+            request,
+            async (...arguments_) => {
+                seen.push(...arguments_);
+
+                return null;
+            },
+            env,
+            context,
+        );
+
+        expect(seen).toStrictEqual([request, env, context]);
+    });
+
+    it("is null when nobody is signed in", async () => {
+        expect.assertions(1);
+
+        await expect(getAccessSession(request, resolverReturning(null))).resolves.toBeNull();
+    });
+
+    it("is null for a service token, which has no email and so no user", async () => {
+        expect.assertions(1);
+
+        await expect(getAccessSession(request, resolverReturning({ access: { common_name: "ci" }, userId: "ci" }))).resolves.toBeNull();
+    });
+
+    it("is null for an identity whose token has expired", async () => {
+        expect.assertions(1);
+
+        const past = Math.floor(Date.now() / 1000) - 60;
+
+        await expect(getAccessSession(request, resolverReturning({ email: "dana@acme.test", exp: past, userId: "u-1" }))).resolves.toBeNull();
+    });
+
+    it("fails the request when the resolver throws, rather than reading it as signed out", async () => {
+        expect.assertions(1);
+
+        const resolve: ResolveIdentityFunction = async () => {
+            throw new Error("link lookup failed");
+        };
+
+        await expect(getAccessSession(request, resolve)).rejects.toThrow("link lookup failed");
     });
 });

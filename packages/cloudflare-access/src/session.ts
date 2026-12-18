@@ -29,7 +29,14 @@ const expiresAt = (identity: ResolvedIdentityLike): number | undefined => {
     return typeof identity.exp === "number" ? identity.exp * 1000 : undefined;
 };
 
-const toUser = (identity: ResolvedIdentityLike | null) => {
+/** The visitor as the browser's session probe and `getAccessSession` report them. */
+interface AccessSessionUser {
+    readonly email: string;
+    readonly id: string;
+    readonly name: string;
+}
+
+const toUser = (identity: ResolvedIdentityLike | null): AccessSessionUser | undefined => {
     if (identity === null) {
         return undefined;
     }
@@ -46,7 +53,7 @@ const toUser = (identity: ResolvedIdentityLike | null) => {
         // is what the person already knows themselves by.
         id: identity.userId,
         email,
-        name: stringField(identity.access, "name") ?? email.split("@")[0],
+        name: stringField(identity.access, "name") ?? email.split("@")[0] ?? email,
     };
 };
 
@@ -123,4 +130,33 @@ const answerSession = async (
     return access ?? previous;
 };
 
-export { accessSessionResponse, answerSession };
+/**
+ * Who is signed in, for a server loader of an app with no Better Auth. Where `getServerSession` reads
+ * headers, this takes the request's execution context too, because a Worker-scoped Access policy puts
+ * the identity there and not on any header.
+ *
+ * Returns `{ user: { id, email, name } }` for a verified person. A service token, an expired token and
+ * an anonymous request return `null`. There is no `session` beside `user`: Access keeps no session
+ * record to report. A resolver that throws, such as a failed `linkUserId` lookup, fails the call
+ * instead of reading as signed out.
+ *
+ * It only names the visitor, and not whether the app accepts them: a declared identity contract can
+ * refuse a verified person who lacks a required claim, so the load can run anonymous or be denied while
+ * `user` is set. To run the load itself as that visitor, call `worker.serverQuery` with the
+ * same `context`; `createServerClient` carries no execution context, so it runs anonymous under a
+ * Worker-scoped policy.
+ */
+const getAccessSession = async (
+    request: Request,
+    resolveIdentity: ResolveIdentityFunction,
+    env?: unknown,
+    context?: ExecutionContextLike,
+): Promise<{ readonly user: AccessSessionUser } | null> => {
+    const user = toUser(await resolveIdentity(request, env, context));
+
+    // eslint-disable-next-line unicorn/no-null -- mirrors getServerSession's "nobody is signed in" contract
+    return user === undefined ? null : { user };
+};
+
+export type { AccessSessionUser };
+export { accessSessionResponse, answerSession, getAccessSession };
