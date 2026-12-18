@@ -2,7 +2,7 @@ import type { SocketAttachment, SubscriptionEnvelope } from "@lunora/shard-engin
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ADMIN_SIGNAL_HEADER, mintAdminSignal } from "../../../shared/admin-token";
+import { ADMIN_SIGNAL_HEADER, mintAdminSignal, verifyAdminSignalGrant } from "../../../shared/admin-token";
 import { adminSocketBinding, mintNamedWsAdminToken, mintWsAdminToken } from "../../../shared/ws-admin-token";
 import type { ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
@@ -586,29 +586,61 @@ describe("shardDO named admin-token sockets", () => {
         });
     });
 
-    it("does not admit a socket on its ticket alone, or on a signal made with another key or already lapsed", async () => {
+    it("does not admit a socket on its ticket alone", async () => {
         expect.assertions(1);
 
         const ticket = await mintNamedWsAdminToken(ADMIN_TOKEN, { createdAt: 1, name: "console", scopes: ["studio:live"] });
-        const foreign = await mintAdminSignal("another-root", "console");
-        const lapsed = await mintAdminSignal(ADMIN_TOKEN, "console", Date.now() - 120_000);
-
         // No signal: the ticket in the URL admits nothing at the shard, so a revoked token's ticket opens at most an ordinary socket.
-        const viaTicket = await upgradeAndCapture({}, `https://shard.internal/?token=${encodeURIComponent(ticket.token)}`);
-        const viaForeign = await upgradeAndCapture({ [ADMIN_SIGNAL_HEADER]: foreign });
-        const viaLapsed = await upgradeAndCapture({ [ADMIN_SIGNAL_HEADER]: lapsed });
-
-        expect([viaTicket?.admin, viaForeign?.admin, viaLapsed?.admin]).toStrictEqual([false, false, false]);
-    });
-
-    it("does not admit a socket on a signal that lacks the `studio:live` scope", async () => {
-        expect.assertions(1);
-
-        const attachment = await upgradeAndCapture({
-            [ADMIN_SIGNAL_HEADER]: await mintAdminSignal(ADMIN_TOKEN, "console", Date.now(), Number.POSITIVE_INFINITY, ["migrations"]),
-        });
+        const attachment = await upgradeAndCapture({}, `https://shard.internal/?token=${encodeURIComponent(ticket.token)}`);
 
         expect(attachment?.admin).toBe(false);
+    });
+
+    it("refuses the upgrade of a signal it does not accept, rather than leaving an ordinary socket where the worker skipped the tenant gate", async () => {
+        expect.assertions(3);
+
+        const foreign = await mintAdminSignal("another-root", "console", Date.now(), Number.POSITIVE_INFINITY, ["studio:live"]);
+        const lapsed = await mintAdminSignal(ADMIN_TOKEN, "console", Date.now() - 120_000, Number.POSITIVE_INFINITY, ["studio:live"]);
+        const unscoped = await mintAdminSignal(ADMIN_TOKEN, "console", Date.now(), Number.POSITIVE_INFINITY, ["migrations"]);
+
+        // Nothing is stamped: the gate answers 403 before the pair is built.
+        await expect(upgradeAndCapture({ [ADMIN_SIGNAL_HEADER]: foreign })).resolves.toBeUndefined();
+        await expect(upgradeAndCapture({ [ADMIN_SIGNAL_HEADER]: lapsed })).resolves.toBeUndefined();
+        await expect(upgradeAndCapture({ [ADMIN_SIGNAL_HEADER]: unscoped })).resolves.toBeUndefined();
+    });
+
+    it("arms the alarm for the deadline, so an idle socket closes on time", async () => {
+        expect.assertions(1);
+
+        const armed: number[] = [];
+        const state = upgradeState();
+
+        (state.storage as { setAlarm?: (at: number | Date) => Promise<void> }).setAlarm = async (at) => {
+            armed.push(typeof at === "number" ? at : at.getTime());
+        };
+
+        const signal = await mintAdminSignal(ADMIN_TOKEN, "console", Date.now(), Number.POSITIVE_INFINITY, ["studio:live"], 90_000);
+        const grant = await verifyAdminSignalGrant(ADMIN_TOKEN, signal);
+        const globalWithPair = globalThis as { WebSocketPair?: unknown };
+        const original = globalWithPair.WebSocketPair;
+
+        globalWithPair.WebSocketPair = function WebSocketPair() {
+            return { 0: {}, 1: { serializeAttachment() {} } } as unknown;
+        };
+
+        try {
+            await new UpgradeShard(state, ENV).fetch(
+                new Request("https://shard.internal/", { headers: new Headers({ [ADMIN_SIGNAL_HEADER]: signal, Upgrade: "websocket" }) }),
+            );
+        } catch (error) {
+            if (!(error instanceof RangeError)) {
+                throw error;
+            }
+        } finally {
+            globalWithPair.WebSocketPair = original;
+        }
+
+        expect(armed).toContain(grant?.expiresAtMs);
     });
 
     it("leaves a root socket without a token name or deadline", async () => {
@@ -734,6 +766,19 @@ describe("shardDO named admin-token sockets", () => {
             } finally {
                 vi.useRealTimers();
             }
+        });
+
+        it("answers the connect handshake without running the app's connect hooks", async () => {
+            expect.assertions(2);
+
+            const shard = new AdminSubShard(state, ENV);
+            const ws = await namedSocket(shard, Date.now() + 60_000);
+
+            await shard.driveMessage(ws, { context: { room: "r1" }, id: "c1", type: "connect" });
+
+            expect(JSON.parse(ws.sent[0]!)).toMatchObject({ type: "identity" });
+            // `connected` is what makes close run `onDisconnect`, and `context` is what `onConnect` would have received.
+            expect([ws.attachment?.connected, ws.attachment?.context]).toStrictEqual([undefined, undefined]);
         });
 
         it("does not hold a root socket to any deadline", async () => {

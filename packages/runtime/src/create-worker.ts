@@ -4281,7 +4281,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
 
             const { kind } = await resolveWsAdminAccess(request);
 
-            return kind === "named" || kind === "root";
+            // A named ticket lifts the pause for the Studio's socket only, not for every upgrade a caller could aim it at.
+            return kind === "root" || (kind === "named" && new URL(request.url).pathname === WS_PATH);
         },
         instanceStub: (name) => (schedulerDO === undefined ? undefined : resolveShard(schedulerDO, name)),
         stub: cronRunStub,

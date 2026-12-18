@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ADMIN_SIGNAL_HEADER, mintAdminSignal, verifyAdminSignal, verifyAdminSignalGrant } from "../../../shared/admin-token";
-import { NAMED_WS_ADMIN_SOCKET_WINDOW_MS, verifyNamedWsAdminToken, verifyWsAdminToken } from "../../../shared/ws-admin-token";
+import { mintNamedWsAdminToken, NAMED_WS_ADMIN_SOCKET_WINDOW_MS, verifyNamedWsAdminToken, verifyWsAdminToken } from "../../../shared/ws-admin-token";
 import { createAuthAuditReader, createAuthAuditWriter } from "../../auth/src/audit";
 import type { SqlExecutor } from "../../auth/src/sql-store";
 import type { AdminTokenLookup } from "../src/admin-token-verifier";
@@ -2308,6 +2308,14 @@ describe("the live connection of a named token", () => {
         await expect(verifyNamedWsAdminToken(ROOT, ticket.token)).resolves.toMatchObject({ tokenExpiresAt: expiresAt });
     });
 
+    it("mints a verifiable ticket for a token whose expiry is fractional", async () => {
+        expect.assertions(1);
+
+        const minted = await mintNamedWsAdminToken(ROOT, { createdAt: 5, expiresAt: Date.now() + 120_000.5, name: "console", scopes: ["studio:live"] });
+
+        await expect(verifyNamedWsAdminToken(ROOT, minted.token)).resolves.toMatchObject({ createdAt: 5, name: "console" });
+    });
+
     it("admits the upgrade, handing the shard a signal for the token and withholding its secret and its ticket's authority", async () => {
         expect.assertions(6);
 
@@ -2471,6 +2479,39 @@ describe("the live connection of a named token", () => {
         await worker.fetch(new Request(WS, { headers: { [ADMIN_SIGNAL_HEADER]: forged, Upgrade: "websocket" } }), {}, fakeContext);
 
         expect(seen.find((request) => request.body === "")?.headers[ADMIN_SIGNAL_HEADER]).toBeUndefined();
+    });
+
+    it("lifts a deployment pause for a named ticket's Studio socket and for no other upgrade", async () => {
+        expect.assertions(3);
+
+        const { namespace } = fakeShards();
+        const scheduler: ShardNamespaceLike = {
+            get: () => {
+                return { fetch: async () => Response.json({ paused: true }) };
+            },
+            idFromName: (name) => {
+                return { __name: name };
+            },
+        };
+        const worker = createWorker({ adminToken: ROOT, functions: REGISTRY, schedulerDO: scheduler, shardDO: namespace });
+        const { token } = await createToken(worker, { name: "console", scopes: ["studio:live"] });
+        const minted = await mintTicket(worker, token);
+        const upgradeAt = async (path: string): Promise<number> => {
+            const response = await worker.fetch(
+                new Request(`${ORIGIN}${path}?token=${encodeURIComponent(minted.token)}`, { headers: { Upgrade: "websocket" } }),
+                {},
+                fakeContext,
+            );
+
+            return response.status;
+        };
+
+        await expect(upgradeAt("/_lunora/ws")).resolves.toBe(200);
+        // Another upgrade path stays paused: the ticket was minted for the console.
+        await expect(upgradeAt("/_lunora/rpc")).resolves.toBe(503);
+        await expect(
+            worker.fetch(new Request(`${ORIGIN}/_lunora/ws`, { headers: { Upgrade: "websocket" } }), {}, fakeContext).then((r) => r.status),
+        ).resolves.toBe(503);
     });
 
     it("leaves the root token's live connection as it was", async () => {

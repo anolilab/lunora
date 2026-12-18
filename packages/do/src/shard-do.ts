@@ -488,6 +488,9 @@ const namedAdminFrameAllowed = (envelope: SubscriptionEnvelope): boolean => {
     );
 };
 
+/** An upgrade carrying an admin signal that no credential here accepted. */
+const refusesUnacceptedSignal = (request: Request, admitted: boolean): boolean => !admitted && request.headers.has(ADMIN_SIGNAL_HEADER);
+
 /** The attachment fields that mark a socket as a named token's, and when its authority ends. A root socket carries neither. */
 const namedAdminStamp = (grant: undefined | { name?: string; until?: number }): Pick<SocketAttachment, "adminToken" | "adminUntil"> =>
     grant?.name === undefined || grant.until === undefined ? {} : { adminToken: grant.name, adminUntil: grant.until };
@@ -9789,6 +9792,11 @@ abstract class ShardDO {
         // (or duplicate) frame must not re-fire `onConnect`, or it would
         // out-number the single `onDisconnect` at close.
         if (attachment.connected === true) {
+            return;
+        }
+
+        // A named token's socket reads admin data only: it answers the handshake but runs no app `onConnect`/`onDisconnect` hook.
+        if (attachment.adminToken !== undefined) {
             return;
         }
 
@@ -19927,6 +19935,35 @@ abstract class ShardDO {
         return undefined;
     }
 
+    /**
+     * What an accepted upgrade owes once it is stamped: the alarm that closes a named token's socket at its deadline (not
+     * only on the next write or frame; it only ever moves the wake earlier), and a route socket's `onOpen`.
+     */
+    private async startAcceptedSocket(
+        accepted: ShardSocketLike,
+        route: undefined | { functionPath: string },
+        path: string,
+        adminUntil: number | undefined,
+    ): Promise<void> {
+        if (adminUntil !== undefined) {
+            await this.scheduleGlobalPoll(adminUntil);
+        }
+
+        // Fire the route's `onOpen` under the socket's verified identity, exactly as `onConnect` fires for the
+        // subscription socket. Not awaited: a slow or stuck handler must not hold the handshake, and the per-socket
+        // chain in `dispatchSocketEvent` still runs it before any frame the socket sends. A throwing handler is
+        // logged and swallowed there. Handed to the host's `waitUntil`, so an eviction cannot cut the handler's mutation off.
+        if (route !== undefined) {
+            // Created before the hand-off: `waitUntil?.(…)` would skip evaluating its argument on a host without one.
+            const opened = this.dispatchSocketEvent(accepted, { functionPath: route.functionPath, path }, "open").catch(() => undefined);
+
+            this.shardHost.waitUntil?.(opened);
+            // A route socket joins its reserved topic here and sends no `connect` frame, so on a relay this is where
+            // the relay announces itself. Without it the owner never forwards route broadcasts to this relay.
+            this.relay?.announce().catch(() => undefined);
+        }
+    }
+
     private async handleWebSocketUpgrade(request: Request): Promise<Response> {
         // A replica has no live pipeline: its rows advance only when a READ
         // happens to trigger a catch-up, so a subscription served from here
@@ -19984,6 +20021,13 @@ abstract class ShardDO {
         // attachment stamp, or an early frame could race an unstamped socket.
         const adminGrant = await this.adminSocketGrant(request);
         const admin = adminGrant !== undefined;
+
+        // Only the worker sets this header (it strips a client's), and it skips the tenant gate on the strength of it. A signal
+        // this shard does not accept (lapsed in transit, another key, no `studio:live`) must not leave an ordinary socket
+        // behind, on a shard the tenant gate would have refused.
+        if (refusesUnacceptedSignal(request, admin)) {
+            return new Response("Forbidden", { status: 403 });
+        }
 
         const acceptedAt = Date.now();
 
@@ -20043,19 +20087,7 @@ abstract class ShardDO {
 
         this.liveSocketsByConnection.set(connectionId, accepted);
 
-        // Fire the route's `onOpen` under the socket's verified identity, exactly as `onConnect` fires for the
-        // subscription socket. Not awaited: a slow or stuck handler must not hold the handshake, and the per-socket
-        // chain in `dispatchSocketEvent` still runs it before any frame the socket sends. A throwing handler is
-        // logged and swallowed there. Handed to the host's `waitUntil`, so an eviction cannot cut the handler's mutation off.
-        if (route !== undefined) {
-            // Created before the hand-off: `waitUntil?.(…)` would skip evaluating its argument on a host without one.
-            const opened = this.dispatchSocketEvent(accepted, { functionPath: route.functionPath, path: url.pathname }, "open").catch(() => undefined);
-
-            this.shardHost.waitUntil?.(opened);
-            // A route socket joins its reserved topic here and sends no `connect` frame, so on a relay this is where
-            // the relay announces itself. Without it the owner never forwards route broadcasts to this relay.
-            this.relay?.announce().catch(() => undefined);
-        }
+        await this.startAcceptedSocket(accepted, route, url.pathname, adminGrant?.until);
 
         return this.socketHost.upgradeResponse(client);
     }

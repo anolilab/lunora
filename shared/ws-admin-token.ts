@@ -155,7 +155,7 @@ const mintNamedWsAdminToken = async (
         Math.min((options.now ?? Date.now()) + (options.ttlMs ?? WS_ADMIN_TOKEN_TTL_MS), token.expiresAt ?? Number.POSITIVE_INFINITY),
     );
     const scopes = token.scopes.length === 0 ? "-" : [...new Set(token.scopes)].toSorted().join(",");
-    const canonical = `${NAMED_WS_ADMIN_TOKEN_VERSION}.${String(expiresAtMs)}.${token.name}.${String(token.createdAt)}.${String(token.expiresAt ?? 0)}.${scopes}`;
+    const canonical = `${NAMED_WS_ADMIN_TOKEN_VERSION}.${String(expiresAtMs)}.${token.name}.${String(token.createdAt)}.${String(Math.floor(token.expiresAt ?? 0))}.${scopes}`;
 
     return { expiresAtMs, token: `${canonical}.${await signCanonical(secret, canonical)}` };
 };
