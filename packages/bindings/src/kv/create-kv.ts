@@ -246,17 +246,20 @@ export const createKv = (options: LunoraKvOptions): Kv => {
         }
 
         // Resolve before the empty check so an invalid key is rejected the same way `get` rejects it.
-        const resolved = unique.map((key) => resolve(key));
+        const scoped = unique.map((key) => [key, resolve(key)] as const);
 
-        if (resolved.length === 0) {
+        if (scoped.length === 0) {
             return new Map();
         }
 
-        const found = await namespace.get(resolved, { cacheTtl: getOptions.cacheTtl, type: "json" });
+        const found = await namespace.get(
+            scoped.map(([, stored]) => stored),
+            { cacheTtl: getOptions.cacheTtl, type: "json" },
+        );
 
         // Keyed by what the caller passed, not the prefixed name KV stores, so a scoped instance round-trips like `get`.
         // eslint-disable-next-line unicorn/no-null -- mirrors the Cloudflare KV API contract: an absent key reads as `null`
-        return new Map(unique.map((key, index) => [key, (found.get(resolved[index] as string) as T | null | undefined) ?? null]));
+        return new Map(scoped.map(([key, stored]) => [key, (found.get(stored) as T | null | undefined) ?? null]));
     };
 
     const getWithMetadata = async <T = unknown, M = unknown>(key: string, getOptions: { cacheTtl?: number } = {}): Promise<KvValueWithMetadata<T, M>> => {
