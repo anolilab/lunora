@@ -112,6 +112,7 @@ import type {
     ReplicaReadiness,
     ResolvedShape,
     RlsPoliciesResult,
+    RowWriteDetail,
     RpcRequest,
     ScheduleOutbox,
     SchedulerLike,
@@ -130,6 +131,7 @@ import type {
     SocketAttachment,
     SqlExec,
     StorageRulesResult,
+    StoredUpdate,
     StudioFeaturesResult,
     SubscriptionEnvelope,
     SubscriptionIdentity,
@@ -261,6 +263,7 @@ import {
     siblingSecretOf,
     stableStringify,
     stableWireKey,
+    storedUpdateOf,
     subscriptionFrames,
     summarizeFanoutTopics,
     summarizeSubscriptions,
@@ -2195,8 +2198,6 @@ const assertRemoteWritable = (link: RemoteDataLink, system: boolean): void => {
 
 /** One mutation run's `--allow-remote-writes` capture: what its `ctx.db` wrote and the tables it read. */
 interface RemoteWriteCapture {
-    /** The patches `.dropStalePatches()` dropped during the run, which must not ship. */
-    dropped: { id: string; table: string }[];
     /** The function whose `ctx.db` made the first write, named in the deployed audit entry. */
     functionPath?: string;
     /** Every row an insert stored during the run, a trigger's included, as stored before its `after` triggers ran. */
@@ -2206,6 +2207,8 @@ interface RemoteWriteCapture {
     /** Why the set must not commit though the handler returned: a bulk write it caught had partly applied. */
     refused?: Error;
     tables: Set<string>;
+    /** Every update stored outside a trigger during the run, in order, as `storedUpdateOf` reads it. */
+    updated: StoredUpdate[];
     writes: RemoteWrite[];
 }
 
@@ -2228,6 +2231,15 @@ interface RemoteWriteRun<T> extends RemoteWriteCapture {
     position: { appliedSeq: number; epoch: string };
     result: T;
 }
+
+/** The replay key of a write set whose ops did not parse, when the rest of it does. */
+const replayKeyOf = (args: Record<string, unknown>): RemoteWriteSet["replay"] => {
+    try {
+        return parseRemoteWriteSet({ ...args, writes: [] }).replay;
+    } catch {
+        return undefined;
+    }
+};
 
 /** The local caller a remote write set replays as, or `undefined` for an anonymous one. */
 const remoteWriteCaller = (userId: string | undefined, identity: Record<string, unknown> | undefined): RemoteWriteSet["identity"] =>
@@ -4869,12 +4881,7 @@ abstract class ShardDO {
      * both worlds. This is the trace: table, row and the fields the caller tried
      * to write, on the request log the studio and `ctx.log` readers already show.
      */
-    protected recordStalePatchDropped(event: { fields: string[]; id: string; table: string; triggered?: true }): void {
-        // A trigger's drop is not the handler's: the handler's own patch of that row still changed it and must ship.
-        if (event.triggered !== true) {
-            this.remoteWriteCapture?.dropped.push({ id: event.id, table: event.table });
-        }
-
+    protected recordStalePatchDropped(event: { fields: string[]; id: string; table: string }): void {
         this.logs.push({
             level: "warn",
             message: `dropStalePatches: discarded a stale patch on "${event.table}" row ${event.id} (fields: ${event.fields.join(", ")}) — those fields changed after the caller's baseline`,
@@ -4884,10 +4891,10 @@ abstract class ShardDO {
 
     /**
      * Note a row write while a remote-write capture is open. The generated handler ctx calls it from the writer's
-     * `broadcast`, which reports an insert after the row is stored and before its `after` triggers run: that image is
+     * `broadcast`, which reports an insert or update after the row is stored and before its `after` triggers run:
      * what a trusted replay must store, since the deployed writer runs those triggers again.
      */
-    protected recordRemoteWriteDelta(delta: MutationDelta): void {
+    protected recordRemoteWriteDelta(delta: MutationDelta, write: RowWriteDetail): void {
         const capture = this.remoteWriteCapture;
 
         if (capture === undefined) {
@@ -4898,6 +4905,12 @@ abstract class ShardDO {
         // that emits no changelog entry, so the mirror would never see it.
         if (this.memoryTables().has(delta.table)) {
             capture.memoryWrite ??= delta.table;
+        }
+
+        const update = storedUpdateOf(delta, write);
+
+        if (update !== undefined) {
+            capture.updated.push(update);
         }
 
         if (delta.op !== "insert" || delta.row === undefined) {
@@ -11945,10 +11958,9 @@ abstract class ShardDO {
 
             const { run } = local;
 
+            const committedKey = this.remoteWriteReplayKey(run.functionPath, caller, options?.caller !== undefined);
             // eslint-disable-next-line no-await-in-loop -- see above
-            const answer = await link.commit(
-                remoteWriteSetOf(run, identity, this.remoteWriteReplayKey(run.functionPath, caller, options?.caller !== undefined)),
-            );
+            const answer = await link.commit(remoteWriteSetOf(run, identity, committedKey));
 
             if ("committed" in answer) {
                 // eslint-disable-next-line no-await-in-loop -- the reply waits for the mirror to hold the commit
@@ -11966,7 +11978,12 @@ abstract class ShardDO {
             }
 
             if ("error" in answer) {
-                throw answer.error;
+                // eslint-disable-next-line no-await-in-loop -- answers this attempt; no further attempt follows
+                const stored = await this.storedResultOfRefusal(link, answer, committedKey);
+
+                options?.onRetry?.();
+
+                return stored.result as T;
             }
 
             if (attempt > link.retries) {
@@ -12019,6 +12036,25 @@ abstract class ShardDO {
         options?.onRetry?.();
 
         return { answered: stored.result as T };
+    }
+
+    /**
+     * The result a refused set's key already committed, or the refusal. A shard on an older protocol refuses ops it
+     * cannot read before it looks the key up, and a set refused here (`unsent`: too large, or unencodable) never
+     * reached the key at all, so a retry of a set that committed there asks before taking the refusal.
+     */
+    private async storedResultOfRefusal(
+        link: RemoteDataLink,
+        { error, unsent }: { error: LunoraError; unsent?: true },
+        replay: TransactionCaller["replay"],
+    ): Promise<{ result: unknown }> {
+        const stored = unsent === true || error.code === "BAD_REQUEST" ? await this.storedRemoteResult(link, replay) : undefined;
+
+        if (stored === undefined) {
+            throw error;
+        }
+
+        return stored;
     }
 
     /** The caller of the request in flight, for a span opened without one of its own. */
@@ -12098,7 +12134,7 @@ abstract class ShardDO {
                     throw remoteDataUnavailableError(link);
                 }
 
-                const capture: RemoteWriteCapture = { dropped: [], inserted: new Map(), tables: new Set<string>(), writes: [] };
+                const capture: RemoteWriteCapture = { inserted: new Map(), tables: new Set<string>(), updated: [], writes: [] };
 
                 this.remoteWriteCapture = capture;
 
@@ -12365,10 +12401,22 @@ abstract class ShardDO {
         return functionPath === ADMIN_FUNCTIONS.commitRemoteWrites ? this.serveRemoteWrites(args) : undefined;
     }
 
-    private parseAuditedRemoteWriteSet(args: Record<string, unknown>): RemoteWriteSet {
+    /**
+     * The write set, or the answer a set with its replay key already committed here. A retry whose ops this shard
+     * cannot read (a mirror on another protocol version) still carries the key of a commit that stood, so the stored
+     * result is looked up before the ops refuse it: refused, the caller may take it as proof nothing committed.
+     */
+    private async parseRemoteWriteSetOrReplay(args: Record<string, unknown>): Promise<RemoteWriteSet | Response> {
         try {
             return parseRemoteWriteSet(args);
         } catch (error) {
+            const replay = replayKeyOf(args);
+            const previous = replay === undefined ? undefined : await this.storedRemoteWrite(replay);
+
+            if (replay !== undefined && previous !== undefined) {
+                return this.answerStoredRemoteWrite(args, replay, previous);
+            }
+
             // Refused before anything ran, and still an authorized caller's attempt: audited with what is safe to keep.
             this.recordAudit(args, "remoteDevWriteFailed", {
                 detail: {
@@ -12402,7 +12450,11 @@ abstract class ShardDO {
             );
         }
 
-        const set = this.parseAuditedRemoteWriteSet(args);
+        const set = await this.parseRemoteWriteSetOrReplay(args);
+
+        if (set instanceof Response) {
+            return set;
+        }
 
         if (set.writes.length === 0) {
             return this.serveRemoteWriteProbe(args, set);
@@ -12505,18 +12557,24 @@ abstract class ShardDO {
      * is audited, as the replay it stands for.
      */
     private async serveRemoteWriteProbe(args: Record<string, unknown>, set: RemoteWriteSet): Promise<Response> {
-        const sql = this.sql as SqlExec;
         const replay = set.replay as NonNullable<RemoteWriteSet["replay"]>;
-        const previous = await this.runInTransaction(() => {
+        const previous = await this.storedRemoteWrite(replay);
+
+        return previous === undefined ? adminResponse({ cursor: this.currentCdcCursor() ?? 0 }) : this.answerStoredRemoteWrite(args, replay, previous);
+    }
+
+    private async storedRemoteWrite(replay: { mutationId: string; namespace: string }): Promise<{ resultJson: string } | undefined> {
+        const sql = this.sql as SqlExec;
+
+        return this.runInTransaction(() => {
             migrateIdempotency(sql);
 
             return readIdempotent(sql, `remote-dev:${replay.namespace}`, replay.mutationId);
         });
-        const cursor = this.currentCdcCursor() ?? 0;
+    }
 
-        if (previous === undefined) {
-            return adminResponse({ cursor });
-        }
+    private answerStoredRemoteWrite(args: Record<string, unknown>, replay: { mutationId: string }, previous: { resultJson: string }): Response {
+        const cursor = this.currentCdcCursor() ?? 0;
 
         // Best-effort, as on a replayed set: a mirror told "failed" treats the probe as a miss and answers its re-run.
         try {

@@ -5618,6 +5618,12 @@ const createSqlCtxDb = (options: SqlCtxDbOptions): DatabaseWriterLike => {
         },
 
         async replace(table, id, document, replaceOptions) {
+            // A remote-write replay runs on the shard-local writer only; without the merge, this one would store the
+            // stored image as a whole row and clear every column it does not carry.
+            if (replaceOptions?.asStored !== undefined) {
+                throw new LunoraError("NOT_IMPLEMENTED", `ctx.db.replace("${table}"): asStored is not supported on a .global() table's writer`);
+            }
+
             assertNoExplicitUndefined("replace", document);
             const tableName = await resolveGlobalTable(table);
 

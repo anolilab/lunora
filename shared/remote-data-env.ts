@@ -19,4 +19,10 @@ const REMOTE_DATA_ENVIRONMENT_VAR = "LUNORA_REMOTE_DATA_ENV";
  */
 const REMOTE_DATA_WRITES_VAR = "LUNORA_REMOTE_DATA_WRITES";
 
-export { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR, REMOTE_DATA_WRITES_VAR };
+/**
+ * The largest request body, in bytes, that carries one mutation's write set to the proxy: the proxy reads no more,
+ * and the shard measures its encoded frame against the same number before it sends one.
+ */
+const REMOTE_DATA_MAX_WRITE_BYTES = 1024 * 1024;
+
+export { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_MAX_WRITE_BYTES, REMOTE_DATA_PROXY_VAR, REMOTE_DATA_WRITES_VAR };

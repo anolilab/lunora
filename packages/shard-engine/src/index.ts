@@ -407,6 +407,7 @@ export type {
     RemoteWriteHooks,
     RemoteWriteOwnerView,
     RemoteWriteSet,
+    StoredUpdate,
 } from "./remote-writes";
 export {
     applicationRowChanges,
@@ -418,6 +419,7 @@ export {
     remoteWriteConflictError,
     remoteWriteRefusals,
     replayRemoteWrites,
+    storedUpdateOf,
     triggerInsertedIdIn,
     validateRemoteWriteSet,
     VECTOR_WRITE_METHODS,
@@ -488,9 +490,11 @@ export type {
     RelatedStartReference,
     RelationDefinitionLike,
     RelationEdge,
+    ReplaceOptions,
     ResolveWithOptions,
     ResolveWithResult,
     RestrictableQueryOptions,
+    RowWriteDetail,
     SchedulableWorkflowReferenceLike,
     SchedulerLike,
     SchemaLike,
