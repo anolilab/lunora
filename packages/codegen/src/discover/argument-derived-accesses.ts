@@ -11,7 +11,7 @@ import {
 } from "../argument-taint";
 import type { CallSiteScope } from "../ir";
 import { collectCallRows } from "./ast";
-import { callSiteScopeOf, declarationOf } from "./attribution";
+import { assignedValuesOf, callSiteScopeOf, declarationOf, isReassignedBinding } from "./attribution";
 import { matchesContextReceiver } from "./context-root";
 
 /**
@@ -257,6 +257,25 @@ const keyEntries = (key: TsNode, hopsLeft = 1): TsNode[] => {
     return [...parts, ...added.flatMap((entry) => elementEntries(entry))];
 };
 
+/**
+ * The values a reassigned `let` / `var` may hold when read: its initializer and every plain assignment to it, or
+ * `undefined` when `node` is not such a binding or no value is visible. Which one is live at the read is a question
+ * of control flow, so each is a candidate and the key is reported when any of them is caller-chosen and unscoped.
+ */
+const valuesOfReassignedBinding = (node: TsNode): TsNode[] | undefined => {
+    const direct = unwrapTypeWrappers(node);
+    const declaration = Node.isIdentifier(direct) ? declarationOf(direct) : undefined;
+
+    if (!Node.isVariableDeclaration(declaration) || !Node.isIdentifier(declaration.getNameNode()) || !isReassignedBinding(declaration)) {
+        return undefined;
+    }
+
+    const initializer = declaration.getInitializer();
+    const values = [...(initializer === undefined ? [] : [initializer]), ...assignedValuesOf(declaration)];
+
+    return values.length === 0 ? undefined : values;
+};
+
 /** The IR row for a sink call where an entry of the `config.argIndex` argument is arg-derived and unscoped, or `undefined`. */
 const accessInCall = (call: CallExpression, relativePath: string, config: ArgumentDerivedAccessConfig): ArgumentDerivedAccessIR | undefined => {
     const method = sinkMethod(call.getExpression(), config);
@@ -290,7 +309,11 @@ const accessInCall = (call: CallExpression, relativePath: string, config: Argume
     }
 
     // A list-taking sink (`getMany`) is judged entry by entry; every other sink's argument is one key, judged whole.
-    const entries = config.listMethods?.has(method) === true ? keyEntries(key) : [key];
+    // Either way a key held in a reassigned binding stands for each value that binding may hold.
+    const splitsBatch = config.listMethods?.has(method) === true;
+    const entries = (splitsBatch ? keyEntries(key) : [key]).flatMap(
+        (entry) => valuesOfReassignedBinding(entry)?.flatMap((value) => (splitsBatch ? keyEntries(value, 0) : [value])) ?? [entry],
+    );
 
     if (!entries.some((entry) => isCallerChosen(entry))) {
         return undefined;

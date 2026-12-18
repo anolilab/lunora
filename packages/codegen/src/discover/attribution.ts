@@ -297,6 +297,9 @@ const isLibraryDeclarationFile = (sourceFile: SourceFile): boolean => {
     return sourceFile.isDeclarationFile() && (TYPESCRIPT_LIB_FILE.test(path) || path.includes("/@types/node/"));
 };
 
+/** A declaration that creates a named binding whose writes {@link isReassignedBinding} can look for. */
+type Binding = BindingElement | FunctionDeclaration | ParameterDeclaration | VariableDeclaration;
+
 /**
  * The `const` / `let` / `var` list `binding` belongs to through its own
  * destructuring pattern, or `undefined` for a parameter, a `catch` binding or a
@@ -304,7 +307,7 @@ const isLibraryDeclarationFile = (sourceFile: SourceFile): boolean => {
  * list is wrong for a parameter of a callback that a `const` initializer holds
  * (`const rows = q.filter(({ m }) => …)`).
  */
-const declarationListOf = (binding: BindingElement | FunctionDeclaration | ParameterDeclaration | VariableDeclaration): VariableDeclarationList | undefined => {
+const declarationListOf = (binding: Binding): VariableDeclarationList | undefined => {
     let declaration: TsNode = binding;
 
     while (Node.isBindingElement(declaration)) {
@@ -317,6 +320,12 @@ const declarationListOf = (binding: BindingElement | FunctionDeclaration | Param
     return Node.isVariableDeclarationList(list) ? list : undefined;
 };
 
+/** The function (or file) whose body can hold a write to `binding`: the whole of it, not only the part after the declaration. */
+const writeScopeOf = (binding: Binding): TsNode =>
+    Node.isFunctionDeclaration(binding)
+        ? binding.getSourceFile()
+        : (binding.getFirstAncestor((ancestor) => Node.isFunctionLikeDeclaration(ancestor) || Node.isArrowFunction(ancestor)) ?? binding.getSourceFile());
+
 /**
  * Whether the binding a declaration creates is assigned after it: a parameter,
  * a `let` / `var` (or an element of either) or a `function` declaration whose
@@ -328,7 +337,7 @@ const declarationListOf = (binding: BindingElement | FunctionDeclaration | Param
  * whole file, so scanning it walked every identifier of the ~40k-line
  * `lib.dom.d.ts` on each codegen run — ~1s per run, ~15s under v8 coverage.
  */
-const isReassignedBinding = (binding: BindingElement | FunctionDeclaration | ParameterDeclaration | VariableDeclaration): boolean => {
+const isReassignedBinding = (binding: Binding): boolean => {
     const nameNode = binding.getNameNode();
 
     if (
@@ -342,9 +351,7 @@ const isReassignedBinding = (binding: BindingElement | FunctionDeclaration | Par
     let reassigned = REASSIGNED_CACHE.get(binding.compilerNode);
 
     if (reassigned === undefined) {
-        const scope = Node.isFunctionDeclaration(binding)
-            ? binding.getSourceFile()
-            : (binding.getFirstAncestor((ancestor) => Node.isFunctionLikeDeclaration(ancestor) || Node.isArrowFunction(ancestor)) ?? binding.getSourceFile());
+        const scope = writeScopeOf(binding);
         const name = nameNode.getText();
 
         reassigned = scope
@@ -360,6 +367,60 @@ const isReassignedBinding = (binding: BindingElement | FunctionDeclaration | Par
     }
 
     return reassigned;
+};
+
+/** Per-binding {@link assignedValuesOf} results, keyed on the compiler node so a re-parse recomputes. */
+const ASSIGNED_VALUES_CACHE = new WeakMap<ts.Node, ReadonlyArray<TsNode>>();
+
+/** The assignment operators whose right side becomes (or, for `||=` / `??=` / `&&=`, may become) the binding's value. */
+const VALUE_ASSIGNMENT_OPERATORS: ReadonlySet<SyntaxKind> = new Set([
+    SyntaxKind.AmpersandAmpersandEqualsToken,
+    SyntaxKind.BarBarEqualsToken,
+    SyntaxKind.EqualsToken,
+    SyntaxKind.QuestionQuestionEqualsToken,
+]);
+
+/**
+ * The right-hand side of every plain assignment to the `let` / `var` `binding` creates, anywhere in its scope
+ * (`key = args.key`, `key ??= args.key`). The same symbol-resolved scan as {@link isReassignedBinding}, so loops and
+ * closures are covered regardless of where the write sits. Not followed: `+=` and the other compound operators
+ * (the value derives from the old one, so they cannot name a source on their own), destructuring assignment,
+ * `for…of` / `for…in` targets and `++` / `--`.
+ */
+const assignedValuesOf = (binding: VariableDeclaration): ReadonlyArray<TsNode> => {
+    const nameNode = binding.getNameNode();
+
+    if (!Node.isIdentifier(nameNode) || isLibraryDeclarationFile(binding.getSourceFile())) {
+        return [];
+    }
+
+    let values = ASSIGNED_VALUES_CACHE.get(binding.compilerNode);
+
+    if (values === undefined) {
+        const name = nameNode.getText();
+
+        values = writeScopeOf(binding)
+            .getDescendantsOfKind(SyntaxKind.Identifier)
+            .flatMap((identifier) => {
+                const assignment = identifier.getParent();
+
+                if (
+                    identifier === nameNode ||
+                    identifier.getText() !== name ||
+                    !Node.isBinaryExpression(assignment) ||
+                    assignment.getLeft() !== identifier ||
+                    !VALUE_ASSIGNMENT_OPERATORS.has(assignment.getOperatorToken().getKind()) ||
+                    declarationOf(identifier)?.compilerNode !== binding.compilerNode
+                ) {
+                    return [];
+                }
+
+                return [assignment.getRight()];
+            });
+        ASSIGNED_VALUES_CACHE.set(binding.compilerNode, values);
+    }
+
+    return values;
 };
 
 /** The symbols and spellings of the helpers' own names, for the one identifier pass. */
@@ -638,6 +699,7 @@ const byExportPreference = (left: string, right: string): number =>
 
 export {
     addressableExportNameOf,
+    assignedValuesOf,
     callSiteScopeOf,
     completeCallersOf,
     declarationOf,
