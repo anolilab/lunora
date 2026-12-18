@@ -689,6 +689,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "How an update reaches a subscriber",
             "When a re-run fails",
             "Reconnect",
+            "Hidden tabs",
             "When WebSockets are blocked",
             "Durable streams",
             "Whispers (ephemeral peer messages)",
