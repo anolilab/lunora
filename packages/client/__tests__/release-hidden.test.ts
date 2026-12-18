@@ -147,11 +147,49 @@ describe("releaseHiddenAfterMs", () => {
         // Nothing to release yet: the socket has not opened.
         expect(sockets[0]?.readyState).toBe(0);
 
+        // The tab has already been hidden for the whole delay, so it goes as soon as it opens.
         sockets[0]?.open();
-        vi.advanceTimersByTime(1000);
+        vi.advanceTimersByTime(0);
 
         expect(sockets[0]?.readyState).toBe(3);
         expect(sockets).toHaveLength(1);
+    });
+
+    it("releases a socket that opens part-way through the delay once the rest of it has passed", () => {
+        expect.assertions(3);
+
+        client = connect({ releaseHiddenAfterMs: 1000 }, { open: false });
+        setVisibility("hidden");
+        vi.advanceTimersByTime(400);
+        sockets[0]?.open();
+        vi.advanceTimersByTime(599);
+
+        expect(sockets[0]?.readyState).toBe(1);
+
+        vi.advanceTimersByTime(1);
+
+        expect(sockets[0]?.readyState).toBe(3);
+        expect(sockets).toHaveLength(1);
+    });
+
+    it("keeps a socket that carries the client's default connection context", () => {
+        expect.assertions(1);
+
+        client = connect({ connectionContext: { roomId: "r" }, releaseHiddenAfterMs: RELEASE_AFTER_MS });
+        setVisibility("hidden");
+        vi.advanceTimersByTime(RELEASE_AFTER_MS);
+
+        expect(sockets[0]?.readyState).toBe(1);
+    });
+
+    it.each([Number.POSITIVE_INFINITY, 2_147_483_648])("never releases for a delay a timer cannot hold (%s)", (releaseHiddenAfterMs) => {
+        expect.assertions(1);
+
+        client = connect({ releaseHiddenAfterMs });
+        setVisibility("hidden");
+        vi.advanceTimersByTime(60_000);
+
+        expect(sockets[0]?.readyState).toBe(1);
     });
 
     it("does nothing for a tab that comes back before the delay", () => {

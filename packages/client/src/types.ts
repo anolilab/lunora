@@ -626,6 +626,7 @@ export interface LunoraClientOptions {
      * a whisper topic, presence (`connectionContext`) or a queued write needs it, and always when
      * `crossTabSync` is on, since another tab may be reading through this one. A new subscription, stream
      * or queued write on a released socket reopens it at once. Browser tabs only; a no-op without a `document`.
+     * A value above 2_147_483_647 (the longest a timer holds) is read as off.
      */
     releaseHiddenAfterMs?: number;
 

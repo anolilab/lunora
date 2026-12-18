@@ -750,6 +750,9 @@ const refuseUnnamedToken = (token: unknown, subject: unknown): void => {
 };
 
 /** Whether the tab is hidden. `false` where there is no page (SSR, workers, React Native). */
+/** The longest delay `setTimeout` holds: a larger one overflows and fires at once, so such an option is read as off. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
 const isPageHidden = (): boolean => (globalThis as { document?: { visibilityState?: string } }).document?.visibilityState === "hidden";
 
 class LunoraClient {
@@ -976,6 +979,9 @@ class LunoraClient {
 
     /** Armed while the tab is hidden; fires `parkHiddenSockets`. See `releaseHiddenAfterMs`. */
     private hiddenReleaseTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /** When the tab became hidden, so a socket that opens late is released after what is left of the delay, not a fresh one. */
+    private hiddenSince: number | undefined;
 
     /** Removes the visibility listener on close (see `installHiddenRelease`). */
     private releaseHiddenListener: (() => void) | undefined;
@@ -1468,7 +1474,10 @@ class LunoraClient {
         };
         this.pollingFallbackIntervalMs = options.pollingFallback?.intervalMs ?? DEFAULT_POLLING_FALLBACK_INTERVAL_MS;
         this.authTokenOnUpgrade = options.authTokenOnUpgrade ?? false;
-        this.releaseHiddenAfterMs = options.releaseHiddenAfterMs !== undefined && options.releaseHiddenAfterMs > 0 ? options.releaseHiddenAfterMs : undefined;
+        this.releaseHiddenAfterMs =
+            options.releaseHiddenAfterMs !== undefined && options.releaseHiddenAfterMs > 0 && options.releaseHiddenAfterMs <= MAX_TIMER_DELAY_MS
+                ? options.releaseHiddenAfterMs
+                : undefined;
         this.pollingFallbackAfterFailedAttempts = options.pollingFallback?.afterFailedAttempts ?? DEFAULT_POLLING_FALLBACK_AFTER_FAILED_ATTEMPTS;
         this.defaultConnectionContext = options.connectionContext;
         // Auto-probe durable stores: an omitted option defaults to IndexedDB when
@@ -4485,8 +4494,7 @@ class LunoraClient {
         return (
             [...this.streams.values()].some((stream) => connectionKey(stream.shardKey) === key) ||
             this.whisperHandlers.has(key) ||
-            this.connectionContexts.has(key) ||
-            this.connectionContextHolders.has(key) ||
+            this.effectiveConnectionContext(key) !== undefined ||
             this.offlineFlushes.has(key) ||
             this.offlineQueue.hasPending((item) => connectionKey(item.shardKey) === key)
         );
@@ -4507,6 +4515,7 @@ class LunoraClient {
 
         const onVisibilityChange = (): void => {
             if (isPageHidden()) {
+                this.hiddenSince ??= Date.now();
                 this.scheduleHiddenRelease();
 
                 return;
@@ -4514,6 +4523,7 @@ class LunoraClient {
 
             clearTimeout(this.hiddenReleaseTimer);
             this.hiddenReleaseTimer = undefined;
+            this.hiddenSince = undefined;
             this.resumeParkedSockets();
         };
 
@@ -4524,19 +4534,36 @@ class LunoraClient {
             clearTimeout(this.hiddenReleaseTimer);
             this.hiddenReleaseTimer = undefined;
         };
+
+        if (isPageHidden()) {
+            this.hiddenSince = Date.now();
+        }
+
         this.scheduleHiddenRelease();
     }
 
-    /** Arm the release for a hidden tab; a no-op when the option is off, the tab is visible, or one is armed. */
-    private scheduleHiddenRelease(): void {
-        if (this.releaseHiddenAfterMs === undefined || this.hiddenReleaseTimer !== undefined || this.closed || !isPageHidden()) {
+    /**
+     * Arm the release for a hidden tab, after `delay` (a full `releaseHiddenAfterMs` by default); a no-op when the
+     * option is off, the tab is visible, or one is armed.
+     */
+    private scheduleHiddenRelease(delay: number | undefined = this.releaseHiddenAfterMs): void {
+        if (delay === undefined || this.hiddenReleaseTimer !== undefined || this.closed || !isPageHidden()) {
             return;
         }
 
         this.hiddenReleaseTimer = setTimeout(() => {
             this.hiddenReleaseTimer = undefined;
             this.parkHiddenSockets();
-        }, this.releaseHiddenAfterMs);
+        }, delay);
+    }
+
+    /** What is left of the delay for a tab that has been hidden since `hiddenSince`: none once it has passed. */
+    private hiddenReleaseRemainingMs(): number | undefined {
+        if (this.releaseHiddenAfterMs === undefined || this.hiddenSince === undefined) {
+            return this.releaseHiddenAfterMs;
+        }
+
+        return Math.max(0, this.hiddenSince + this.releaseHiddenAfterMs - Date.now());
     }
 
     /**
@@ -7498,8 +7525,9 @@ class LunoraClient {
                 /* eslint-disable no-param-reassign -- mutate the shared ShardConnection state machine in place */
                 conn.wsState = "open";
                 conn.wasEverConnected = true;
-                // A socket that was still connecting when the hidden timer fired was skipped, and nothing else would look at it again.
-                this.scheduleHiddenRelease();
+                // A socket that was still connecting when the hidden timer fired was skipped, and nothing else would look at it
+                // again. The tab has been hidden since before it opened, so only what is left of the delay applies.
+                this.scheduleHiddenRelease(this.hiddenReleaseRemainingMs());
                 // A new socket has confirmed no identity and rejoined no room yet.
                 conn.identityConfirmed = false;
                 conn.connectionId = undefined;
