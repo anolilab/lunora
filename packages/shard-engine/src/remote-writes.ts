@@ -33,7 +33,8 @@ type RemoteWrite =
     /** `set` and `unset`: the columns one update wrote on the mirror, as it stored them, and the ones it removed. */
     | { id: string; op: "update"; set: Record<string, unknown>; table: string; unset?: string[] }
     | { docs: Record<string, unknown>[]; limit?: number; op: "insertManyUnsafe"; table: string }
-    | { hard?: boolean; id: string; op: "delete"; skipOnDelete?: boolean; table: string }
+    /** `set`: a soft delete's marker and update-hook columns, as the mirror stored them. */
+    | { hard?: boolean; id: string; op: "delete"; set?: Record<string, unknown>; skipOnDelete?: boolean; table: string }
     | { hard?: boolean; op: "deleteAll"; table: string }
     | { limit?: number; op: "deleteWhere"; table: string; where: WhereInput };
 
@@ -153,11 +154,18 @@ const parseRemoteWrite = (raw: unknown): RemoteWrite => {
 
     switch (write["op"]) {
         case "delete": {
+            const hard = optionalFlag(write["hard"], "hard");
+
+            if (write["set"] !== undefined && hard["hard"] === true) {
+                throw new LunoraError("BAD_REQUEST", "remote write: a hard delete carries no `set`");
+            }
+
             return {
                 id: requireString(write["id"], "id"),
                 op: "delete",
                 table,
-                ...optionalFlag(write["hard"], "hard"),
+                ...hard,
+                ...(write["set"] === undefined ? {} : { set: requireRecord(write["set"], "set") }),
                 ...optionalFlag(write["skipOnDelete"], "skipOnDelete"),
             };
         }
@@ -256,8 +264,10 @@ type Replayers = { [Op in RemoteWrite["op"]]: (writer: DatabaseWriterLike, write
 
 /** How each op replays; the optional writer methods refuse when this shard's writer lacks them. */
 const REPLAYERS: Replayers = {
+    // A soft delete's marker and update-hook values as the mirror stored them; its triggers and cascades run again.
     delete: async (writer, write) =>
         writer.delete(write.table, write.id, {
+            ...(write.set === undefined ? {} : { asStored: { set: write.set } }),
             ...(write.hard === undefined ? {} : { hard: write.hard }),
             ...(write.skipOnDelete === undefined ? {} : { skipOnDelete: write.skipOnDelete }),
         }),
@@ -410,7 +420,7 @@ const PARTIAL_WRITE_METHODS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The writer methods that write: each is recorded by {@link RECORDERS} or {@link UPDATE_METHODS}, or refused. Everything
+ * The writer methods that write: each is recorded by {@link recordedWrites}, or refused. Everything
  * else passes through.
  */
 const WRITE_METHODS: ReadonlySet<string> = new Set([
@@ -461,6 +471,16 @@ const withoutDeployedStamps = (row: Record<string, unknown>): Record<string, unk
  */
 const UPDATE_METHODS: ReadonlySet<string> = new Set(["patch", "patchIf", "patchMany", "patchWhere", "replace", "restore"]);
 
+/**
+ * The writer methods that delete. On a `.softDelete()` table a delete is an update of the marker, which the writer
+ * reports like one, and each row it soft-deleted ships as a by-id `delete` carrying that update's columns: replayed as
+ * a call, the marker time and the `$onUpdateFn` values would be computed again deployed-side, and replayed as an
+ * update, the delete triggers, `onDelete` actions and companion removals would not run. A cascade's soft delete is
+ * derived, so it ships nothing and stamps its own row deployed-side. A hard delete, and a soft one that stored
+ * nothing (no row matched, or each was deleted already), ships as the call.
+ */
+const DELETE_METHODS: ReadonlySet<string> = new Set(["delete", "deleteAll", "deleteMany", "deleteWhere"]);
+
 /** How each completed call is recorded; `result` is what it returned (the ids an insert minted). */
 const RECORDERS: Readonly<Record<string, Recorder>> = {
     delete: (table, args) => {
@@ -492,6 +512,23 @@ const RECORDERS: Readonly<Record<string, Recorder>> = {
             ...optionalLimitOf(args[2]),
         },
     ],
+};
+
+/** What one completed call ships, given the updates the writer reported while it ran. */
+const recordedWrites = (method: string, table: string, args: unknown[], result: unknown, stored: StoredUpdate[]): RemoteWrite[] => {
+    if (UPDATE_METHODS.has(method)) {
+        return stored;
+    }
+
+    if (DELETE_METHODS.has(method) && stored.length > 0) {
+        const { skipOnDelete } = (method === "delete" ? (args[2] ?? {}) : {}) as { skipOnDelete?: boolean };
+
+        return stored.map(({ id, set, table: deleted }) => {
+            return { id, op: "delete", set, table: deleted, ...(skipOnDelete === undefined ? {} : { skipOnDelete }) };
+        });
+    }
+
+    return RECORDERS[method]?.(table, args, result) ?? [];
 };
 
 /**
@@ -731,7 +768,7 @@ const recordRemoteWrites = <T extends object>(database: T, hooks: RemoteWriteHoo
                     }
                     // The rows as stored, read past any RLS or mask wrapper: they are the mirror's own, just written.
                     const reader = ((Reflect.get(target, RLS_UNWRAP_SYMBOL) as object | undefined) ?? target) as Partial<Pick<DatabaseWriterLike, "get">>;
-                    const recorded = UPDATE_METHODS.has(property) ? capture.updated.slice(updatedBefore) : (RECORDERS[property]?.(table, args, result) ?? []);
+                    const recorded = recordedWrites(property, table, args, result, capture.updated.slice(updatedBefore));
                     const writes = await withStoredDocuments(recorded, async (name, id) => capture.inserted?.get(name)?.get(id) ?? reader.get?.(name, id));
 
                     // Copied now: the set ships after the handler returns, and a handler that reuses one document or patch

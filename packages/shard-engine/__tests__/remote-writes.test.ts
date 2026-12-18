@@ -405,6 +405,25 @@ const exclaimed = {
     },
 };
 
+/** A mirror shard's writer, with the inserts and updates its broadcast hook reported. */
+interface MirrorShard {
+    inserted: Map<string, Map<string, Record<string, unknown>>>;
+    updated: StoredUpdate[];
+    writer: DatabaseWriterLike;
+}
+
+/** The handler-facing writer of a mirror shard, recording into `writes`. */
+const recording = (mirror: MirrorShard, writes: RemoteWrite[]): DatabaseWriterLike =>
+    recordRemoteWrites(mirror.writer, {
+        capture: () => {
+            return { inserted: mirror.inserted, updated: mirror.updated, writes };
+        },
+        globalTables: new Set<string>(),
+        memoryTables: new Set<string>(),
+        refuse: (reason: string) => new Error(reason),
+        rowChanges: () => 0,
+    });
+
 describe("a mirror's update replayed through a deployed writer", () => {
     let stamped: number;
     const schema = {
@@ -543,20 +562,6 @@ describe("a mirror's update replayed through a deployed writer", () => {
 
         return { close: harness.close, inserted, updated, writer: writerFor(options.userId) };
     };
-
-    type Shard = Awaited<ReturnType<typeof shard>>;
-
-    /** The handler-facing writer of a mirror shard, recording into `writes`. */
-    const recording = (mirror: Shard, writes: RemoteWrite[]): DatabaseWriterLike =>
-        recordRemoteWrites(mirror.writer, {
-            capture: () => {
-                return { inserted: mirror.inserted, updated: mirror.updated, writes };
-            },
-            globalTables: new Set<string>(),
-            memoryTables: new Set<string>(),
-            refuse: (reason: string) => new Error(reason),
-            rowChanges: () => 0,
-        });
 
     it("stores the $onUpdateFn value the handler read back and returned, not one the deployed shard computes again", async () => {
         expect.assertions(3);
@@ -833,6 +838,206 @@ describe("a mirror's update replayed through a deployed writer", () => {
         await expect(deployed.writer.get("orders", "o1")).resolves.toStrictEqual(await mirror.writer.get("orders", "o1"));
 
         mirror.close();
+        deployed.close();
+    });
+});
+
+describe("a mirror's soft delete replayed through a deployed writer", () => {
+    /** The time both the marker and the update hook read; the mirror and the deployed shard run at different ones. */
+    let now: number;
+    const schema = {
+        tables: {
+            audits: { indexes: [], shape: { projectId: v.string() } },
+            projects: {
+                indexes: [],
+                shape: {
+                    deletedAt: v.optional(v.number()),
+                    name: v.string(),
+                    owner: v.string(),
+                    updatedAt: v.number().$onUpdateFn(() => now),
+                },
+                softDeleteMode: { field: "deletedAt" },
+                triggerMap: {
+                    audit: {
+                        handler: async (context: { db: DatabaseWriterLike }, event: { id: string }) => {
+                            await context.db.insert("audits", { projectId: event.id });
+                        },
+                        op: "delete",
+                        timing: "after",
+                    },
+                },
+            },
+            tasks: {
+                indexes: [{ fields: ["projectId"], name: "by_project" }],
+                relationMap: { project: { field: "projectId", kind: "one", onDelete: "cascade", references: "_id", table: "projects" } },
+                shape: { deletedAt: v.optional(v.number()), projectId: v.string(), updatedAt: v.number().$onUpdateFn(() => now) },
+                softDeleteMode: { field: "deletedAt" },
+            },
+        },
+    } as unknown as SchemaLike;
+
+    /** A shard writer over its own SQLite holding projects "p1" / "p2" of owner "a", "p3" of "b", and task "t1" of "p1". */
+    const shard = async () => {
+        const harness = createSqliteExec();
+        const inserted = new Map<string, Map<string, Record<string, unknown>>>();
+        const updated: StoredUpdate[] = [];
+
+        runShardMigrations(harness.sql, schema);
+
+        const writer = createShardContextDatabase({
+            auth: { identity: null, userId: "alice" },
+            broadcast: (delta, write) => {
+                const update = storedUpdateOf(delta, write);
+
+                if (update !== undefined) {
+                    updated.push(update);
+                }
+
+                if (delta.op === "insert" && delta.row !== undefined) {
+                    const rows = inserted.get(delta.table) ?? new Map<string, Record<string, unknown>>();
+
+                    rows.set(delta.key, structuredClone(delta.row));
+                    inserted.set(delta.table, rows);
+                }
+            },
+            clock: () => now,
+            schema,
+            sql: harness.sql,
+        });
+
+        for (const [id, projectOwner] of [
+            ["p1", "a"],
+            ["p2", "a"],
+            ["p3", "b"],
+        ]) {
+            // eslint-disable-next-line no-await-in-loop -- seeding in order
+            await writer.insert("projects", { _id: id, name: id, owner: projectOwner, updatedAt: 1 }, { allowExplicitId: true });
+        }
+
+        await writer.insert("tasks", { _id: "t1", projectId: "p1", updatedAt: 1 }, { allowExplicitId: true });
+
+        inserted.clear();
+        updated.length = 0;
+
+        return { close: harness.close, inserted, updated, writer };
+    };
+
+    const stamps = async (writer: DatabaseWriterLike, table: string, ids: string[]) =>
+        Promise.all(
+            ids.map(async (id) => {
+                const row = await writer.get(table, id);
+
+                return { deletedAt: row?.["deletedAt"], updatedAt: row?.["updatedAt"] };
+            }),
+        );
+
+    beforeEach(() => {
+        now = 1000;
+    });
+
+    it("stores the marker and $onUpdateFn value the mirror stored, not ones the deployed clock computes", async () => {
+        expect.assertions(3);
+
+        const mirror = await shard();
+        const deployed = await shard();
+        const writes: RemoteWrite[] = [];
+
+        await recording(mirror, writes).delete("projects", "p2");
+
+        // The deployed shard replays later, on a clock of its own.
+        now = 2000;
+        await replayRemoteWrites(deployed.writer, writes);
+
+        expect(writes).toStrictEqual([{ id: "p2", op: "delete", set: { deletedAt: 1000, updatedAt: 1000 }, table: "projects" }]);
+        await expect(stamps(mirror.writer, "projects", ["p2"])).resolves.toStrictEqual([{ deletedAt: 1000, updatedAt: 1000 }]);
+        await expect(stamps(deployed.writer, "projects", ["p2"])).resolves.toStrictEqual(await stamps(mirror.writer, "projects", ["p2"]));
+
+        mirror.close();
+        deployed.close();
+    });
+
+    it("ships a deleteWhere as one stored delete per row it soft-deleted", async () => {
+        expect.assertions(2);
+
+        const mirror = await shard();
+        const deployed = await shard();
+        const writes: RemoteWrite[] = [];
+
+        await recording(mirror, writes).deleteWhere?.("projects", { owner: "a" });
+        now = 2000;
+        await replayRemoteWrites(deployed.writer, writes);
+
+        expect(writes.map((write) => [write.op, (write as { id: string }).id])).toStrictEqual([
+            ["delete", "p1"],
+            ["delete", "p2"],
+        ]);
+        await expect(stamps(deployed.writer, "projects", ["p1", "p2", "p3"])).resolves.toStrictEqual(
+            await stamps(mirror.writer, "projects", ["p1", "p2", "p3"]),
+        );
+
+        mirror.close();
+        deployed.close();
+    });
+
+    it("runs the delete trigger and the onDelete cascade again deployed-side, the cascaded row stamping its own time", async () => {
+        expect.assertions(4);
+
+        const mirror = await shard();
+        const deployed = await shard();
+        const writes: RemoteWrite[] = [];
+
+        await recording(mirror, writes).delete("projects", "p1");
+        now = 2000;
+        await replayRemoteWrites(deployed.writer, writes);
+
+        const audits = async (writer: DatabaseWriterLike) => {
+            const { page } = await writer.findMany("audits", {});
+
+            return page.map((row) => row["projectId"]);
+        };
+
+        // The cascade is derived, so the set carries only the handler's own delete.
+        expect(writes.map((write) => [write.op, (write as { id: string }).id])).toStrictEqual([["delete", "p1"]]);
+        await expect(audits(deployed.writer)).resolves.toStrictEqual(["p1"]);
+        await expect(stamps(deployed.writer, "projects", ["p1"])).resolves.toStrictEqual([{ deletedAt: 1000, updatedAt: 1000 }]);
+        await expect(stamps(deployed.writer, "tasks", ["t1"])).resolves.toStrictEqual([{ deletedAt: 2000, updatedAt: 2000 }]);
+
+        mirror.close();
+        deployed.close();
+    });
+
+    it("ships a hard delete, and a soft delete of a row deleted already, as the call", async () => {
+        expect.assertions(1);
+
+        const mirror = await shard();
+        const writes: RemoteWrite[] = [];
+        const database = recording(mirror, writes);
+
+        await database.delete("projects", "p1", { hard: true });
+        await mirror.writer.delete("projects", "p2");
+        mirror.updated.length = 0;
+        await database.delete("projects", "p2");
+
+        expect(writes).toStrictEqual([
+            { hard: true, id: "p1", op: "delete", table: "projects" },
+            { id: "p2", op: "delete", table: "projects" },
+        ]);
+
+        mirror.close();
+    });
+
+    it("refuses a stored image on a hard delete, without its marker, or with a column a soft delete does not write", async () => {
+        expect.assertions(4);
+
+        const deployed = await shard();
+
+        expect(() =>
+            parseRemoteWriteSet({ baseSeq: 0, epoch: "e1", tables: [], writes: [{ hard: true, id: "p1", op: "delete", set: {}, table: "projects" }] }),
+        ).toThrow(/hard delete carries no `set`/u);
+        await expect(deployed.writer.delete("projects", "p1", { asStored: { set: { deletedAt: 5 } }, hard: true })).rejects.toThrow(/this delete is hard/u);
+        await expect(deployed.writer.delete("projects", "p1", { asStored: { set: { updatedAt: 5 } } })).rejects.toThrow(/no "deletedAt" marker/u);
+        await expect(deployed.writer.delete("projects", "p1", { asStored: { set: { deletedAt: 5, name: "x" } } })).rejects.toThrow(/holds "name"/u);
+
         deployed.close();
     });
 });

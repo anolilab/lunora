@@ -790,7 +790,11 @@ export interface IndexRangeBuilderLike {
 export interface RowWriteDetail {
     /** An update's row as it stood before the write. */
     previous?: Record<string, unknown>;
-    /** A trigger's write, rather than one the call that fired the trigger stored itself. */
+
+    /**
+     * A trigger's write, or an `onDelete` action's (a cascaded delete, a `set null` patch), rather than one the call
+     * stored itself: a write the writer derives from another, and so derives again wherever that write is replayed.
+     */
     triggered: boolean;
 
     /**
@@ -919,11 +923,16 @@ export interface DatabaseWriterLike {
      *
      * `verifyCascade` is taken the same way on each row an `onDelete: "cascade"` removes, named by its own table,
      * and is carried on to the cascades below it. `verify` judges only the row the call targets.
+     *
+     * `asStored` is a soft delete's columns as a remote-write mirror stored them: the marker and the `$onUpdateFn`
+     * values it stamped, written as given instead of computed again. Triggers, `onDelete` actions and companion
+     * removals run as on any soft delete; a cascaded delete stamps its own row. Refused on a hard delete.
      */
     delete: (
         table: string,
         id: string,
         options?: {
+            asStored?: { set: Readonly<Record<string, unknown>> };
             hard?: boolean;
             skipOnDelete?: boolean;
             verify?: DeleteVerifier;

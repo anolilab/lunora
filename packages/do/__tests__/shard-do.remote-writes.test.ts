@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import { resolveTraceAnchor } from "@lunora/observability";
-import type { CdcChange, ExportRow, RemoteWriteOwnerView, ServerDefaultContextLike } from "@lunora/shard-engine";
+import type { CdcChange, DatabaseWriterLike, ExportRow, RemoteWriteOwnerView, ServerDefaultContextLike } from "@lunora/shard-engine";
 import { ADMIN_FUNCTIONS } from "@lunora/shard-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -60,7 +60,11 @@ class DeployedShard extends ShardDO {
             this.replayed.push({ auth, call: ["replace", table, id, document, options] });
         };
 
-        return { insert, replace } as never;
+        const remove = async (table: string, id: string, options?: Record<string, unknown>): Promise<void> => {
+            this.replayed.push({ auth, call: ["delete", table, id, options] });
+        };
+
+        return { delete: remove, insert, replace } as never;
     }
 
     protected override currentCdcCursor(): number {
@@ -97,6 +101,20 @@ class DeployedShard extends ShardDO {
         return this.changes.at(-1)?.seq ?? 0;
     }
 }
+
+/** Mutations that make one write and answer a constant. */
+const ONE_WRITE_MUTATIONS: Readonly<Record<string, (database: Pick<DatabaseWriterLike, "delete" | "patch">) => Promise<string>>> = {
+    "messages:patchTriggered": async (database) => {
+        await database.patch("messages", "triggered", { text: "new" });
+
+        return "patched";
+    },
+    "messages:softDelete": async (database) => {
+        await database.delete("messages", "m1");
+
+        return "deleted";
+    },
+};
 
 class MirrorShard extends ShardDO {
     /** How many times the mutation handler ran: a conflict runs it again. */
@@ -135,6 +153,18 @@ class MirrorShard extends ShardDO {
             this.handlerDb(
                 this.instrumentDb(
                     {
+                        // A soft delete whose `onDelete` cascade soft-deleted a reply first, reported as the writer reports
+                        // both: the cascade's as derived, the row's own with the marker and the update hook it stamped.
+                        delete: async (table: string, id: string) => {
+                            this.recordRemoteWriteDelta(
+                                { key: "r1", op: "update", row: { _id: "r1", deletedAt: 5 }, table: "replies" },
+                                { previous: { _id: "r1" }, triggered: true, written: ["deletedAt"] },
+                            );
+                            this.recordRemoteWriteDelta(
+                                { key: id, op: "update", row: { _commitSeq: 3, _id: id, deletedAt: 5, text: "old", updatedAt: 5 }, table },
+                                { previous: { _commitSeq: 2, _id: id, text: "old", updatedAt: 1 }, triggered: false, written: ["deletedAt", "updatedAt"] },
+                            );
+                        },
                         get: async (_table: string, id: string) => this.stored.get(id) ?? null,
                         insert: async (table: string, document: Record<string, unknown>) => {
                             this.localWrites.push([table, document]);
@@ -312,12 +342,10 @@ class MirrorShard extends ShardDO {
             });
         }
 
-        if (functionPath === "messages:patchTriggered") {
-            return this.runInTransaction(async () => {
-                await database.patch("messages", "triggered", { text: "new" });
+        const oneWrite = ONE_WRITE_MUTATIONS[functionPath];
 
-                return "patched";
-            });
+        if (oneWrite !== undefined) {
+            return this.runInTransaction(async () => oneWrite(database));
         }
 
         // An action's `ctx.runMutation`: the span runs for the caller its ctx resolved, not the request fields.
@@ -398,6 +426,7 @@ class MirrorShard extends ShardDO {
             "messages:sendChild",
             "messages:sendIfMissing",
             "messages:sendOnce",
+            "messages:softDelete",
         ].includes(functionPath);
     }
 
@@ -952,6 +981,18 @@ describe("shardDO --remote-data --allow-remote-writes", () => {
         expect(response.status).toBe(200);
         // The deployed replay runs the trigger again; the mirror's `_commitSeq` is the deployed writer's to stamp.
         expect(deployed.replayed.map((entry) => entry.call)).toStrictEqual([["replace", "messages", "triggered", { text: "new" }, { asStored: {} }]]);
+    });
+
+    it("ships a soft delete as the marker and update-hook values it stored, and not the delete its cascade made", async () => {
+        expect.assertions(2);
+
+        const shard = mirror();
+        const response = await shard.fetch(rpc("messages:softDelete"));
+
+        expect(response.status).toBe(200);
+        expect(deployed.replayed.map((entry) => entry.call)).toStrictEqual([
+            ["delete", "messages", "m1", { asStored: { set: { deletedAt: 5, updatedAt: 5 } } }],
+        ]);
     });
 
     it("runs an action's composed mutation for the caller its ctx resolved, not the request fields", async () => {

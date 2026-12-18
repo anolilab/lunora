@@ -704,6 +704,9 @@ interface DatabaseWriterLike {
     } | undefined>;
     count: (tableName: string, where?: RestrictableQueryOptions | WhereInput) => Promise<number>;
     delete: (table: string, id: string, options?: {
+        asStored?: {
+            set: Readonly<Record<string, unknown>>;
+        };
         hard?: boolean;
         skipOnDelete?: boolean;
         verify?: DeleteVerifier;
@@ -2669,6 +2672,7 @@ type RemoteWrite = {
     hard?: boolean;
     id: string;
     op: "delete";
+    set?: Record<string, unknown>;
     skipOnDelete?: boolean;
     table: string;
 } | {
