@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.105](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.104...@lunora/errors@1.0.0-alpha.105) (2026-12-18)
+
+- fix(shard-engine)!: replay soft-delete stamps as the mirror stored them (#1941)
+
 ## @lunora/errors [1.0.0-alpha.104](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.103...@lunora/errors@1.0.0-alpha.104) (2026-12-18)
 
 - fix(shard-engine): replay remote-write updates as the rows the mirror stored (#1939)
