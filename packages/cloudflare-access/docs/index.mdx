@@ -130,6 +130,8 @@ Run the load itself with `serverQuery` on the built app and pass the same `conte
 
 The built app does not hand out the resolver `.access()` wires, so the helper needs one of its own, and it must be built from the same options. A Worker-scoped policy takes none, so `createAccessResolver()` is right there. A hostname-scoped application needs `teamDomain` and `aud`, and with `aud` missing the helper names nobody while the load is authenticated. If you pass `linkUserId`, give the helper the same one: it runs a second time, and a lookup that disagrees with itself names one account while the load runs as another.
 
+`session` is who Access verified, not whether the app accepts them. An app with a declared identity contract refuses a verified person who lacks a claim it requires, so `serverQuery` can run anonymous or answer `{ error }` while `session.user` is set. Treat the response as the authorization outcome and the session as the name to show.
+
 A loader that has no worker instance and `env`, as in some framework adapters, has no supported way to run its load as the visitor. A service token, an expired token and an anonymous request all return `null`, and a resolver that throws fails the call.
 
 ### Signing out

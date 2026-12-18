@@ -140,7 +140,9 @@ const answerSession = async (
  * record to report. A resolver that throws, such as a failed `linkUserId` lookup, fails the call
  * instead of reading as signed out.
  *
- * It only names the visitor. To run the load itself as that visitor, call `worker.serverQuery` with the
+ * It only names the visitor, and not whether the app accepts them: a declared identity contract can
+ * refuse a verified person who lacks a required claim, so the load can run anonymous or be denied while
+ * `user` is set. To run the load itself as that visitor, call `worker.serverQuery` with the
  * same `context`; `createServerClient` carries no execution context, so it runs anonymous under a
  * Worker-scoped policy.
  */
