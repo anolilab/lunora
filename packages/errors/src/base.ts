@@ -75,7 +75,10 @@ export interface LunoraErrorOptions {
     location?: ErrorLocation;
     /** Override the error `name` (e.g. a subclass like `"ConflictError"`). */
     name?: string;
-    /** Override the transport status. Defaults to the catalog entry's status, else 500. */
+    /**
+     * Override the transport status. Defaults to the catalog entry's status, else 500. A code that
+     * is not in the catalogue needs this, or it answers 500 (and warns once in development and test).
+     */
     status?: number;
     /** Override the short title. Defaults to the catalog entry's title. */
     title?: string;
@@ -88,6 +91,28 @@ export interface LunoraErrorOptions {
  * package-specific code not yet in the catalog.
  */
 export type LunoraErrorCodeInput = LunoraErrorCode | (string & {});
+
+/** Codes already warned about, so a code thrown from many sites is reported once. */
+const warnedUnknownCodes = new Set<string>();
+
+/**
+ * Warn, once per code and only under `NODE_ENV` `development` or `test`, that `code` is not in the
+ * catalogue and no `status` was given, so the error answers HTTP 500. Silent in production, and
+ * wherever `process` or `NODE_ENV` is absent (a browser, a Worker without `nodejs_compat`).
+ */
+const warnUnknownCode = (code: string): void => {
+    const environment = typeof process === "undefined" ? undefined : process.env.NODE_ENV;
+
+    if ((environment !== "development" && environment !== "test") || warnedUnknownCodes.has(code)) {
+        return;
+    }
+
+    warnedUnknownCodes.add(code);
+    // eslint-disable-next-line no-console
+    console.warn(
+        `[lunora] LunoraError code "${code}" is not in the error catalogue and no \`status\` was given, so it answers HTTP 500. Pass \`{ status }\` for a custom code.`,
+    );
+};
 
 export class LunoraError extends Error {
     /**
@@ -162,6 +187,10 @@ export class LunoraError extends Error {
         this.loc = options.location;
         this.code = code;
         this.status = options.status ?? entry?.status ?? 500;
+
+        if (entry === undefined && options.status === undefined) {
+            warnUnknownCode(code);
+        }
         this.docsUrl = options.docsUrl;
         this.data = options.data;
         this.why = options.why;

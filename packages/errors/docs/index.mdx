@@ -30,6 +30,24 @@ if (isLunoraError(error)) {
 `code` to `new LunoraError(code)` fills `status` and `title` in; explicit options
 override them.
 
+### Custom codes need a `status`
+
+`code` accepts any string, so your own codes compile. A code that is not in the
+catalog has no status to look up, and the error answers HTTP `500` unless you
+pass one:
+
+```ts
+// answers 500: "PLAN_LIMIT" is not in the catalog
+throw new LunoraError("PLAN_LIMIT", "the plan allows 1 site");
+
+// answers 402
+throw new LunoraError("PLAN_LIMIT", "the plan allows 1 site", { status: 402 });
+```
+
+In development and tests (`NODE_ENV` of `development` or `test`) the first
+`LunoraError` built with such a code and no `status` logs a one-time warning
+naming the code. Nothing is logged in production.
+
 The Markdown fix for each code lives apart, in `ERROR_HINTS`, so browser bundles
 (which construct errors but never render a fix) do not carry its text. A
 `LunoraError` holds only an explicit or wire-received `hint`; call
