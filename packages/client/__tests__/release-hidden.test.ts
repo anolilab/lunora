@@ -272,7 +272,7 @@ describe("releaseHiddenAfterMs", () => {
     });
 
     it("reopens at once for a new subscription, then releases it again after the delay", () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         client = connect({ releaseHiddenAfterMs: RELEASE_AFTER_MS });
         setVisibility("hidden");
@@ -282,7 +282,12 @@ describe("releaseHiddenAfterMs", () => {
         expect(sockets).toHaveLength(2);
 
         sockets[1]?.open();
-        vi.advanceTimersByTime(RELEASE_AFTER_MS);
+        // Asked for after the tab's deadline, so it gets a fresh delay of its own: the subscriber is answered first.
+        vi.advanceTimersByTime(RELEASE_AFTER_MS - 1);
+
+        expect(sockets[1]?.readyState).toBe(1);
+
+        vi.advanceTimersByTime(1);
 
         expect(sockets[1]?.readyState).toBe(3);
 
@@ -290,6 +295,24 @@ describe("releaseHiddenAfterMs", () => {
 
         expect(sockets).toHaveLength(2);
         expect(client.connectionStatus()).toBe("idle");
+    });
+
+    it("reopens a released shard for a connection context registered while it is released, and keeps it", () => {
+        expect.assertions(3);
+
+        client = connect({ releaseHiddenAfterMs: RELEASE_AFTER_MS });
+        setVisibility("hidden");
+        vi.advanceTimersByTime(RELEASE_AFTER_MS);
+
+        expect(sockets[0]?.readyState).toBe(3);
+
+        // The server's lifecycle hooks learn of the context only over a socket, so it needs one now.
+        client.acquireConnectionContext({ roomId: "r" });
+        sockets[1]?.open();
+        vi.advanceTimersByTime(10 * RELEASE_AFTER_MS);
+
+        expect(sockets).toHaveLength(2);
+        expect(sockets[1]?.readyState).toBe(1);
     });
 
     it("never releases when tabs share a leader's socket", async () => {

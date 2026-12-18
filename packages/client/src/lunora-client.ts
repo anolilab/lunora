@@ -983,9 +983,6 @@ class LunoraClient {
     /** When `hiddenReleaseTimer` fires, so an earlier deadline can replace it. */
     private hiddenReleaseDueAt: number | undefined;
 
-    /** When the tab became hidden, so a socket that opens late is released after what is left of the delay, not a fresh one. */
-    private hiddenSince: number | undefined;
-
     /** Removes the visibility listener on close (see `installHiddenRelease`). */
     private releaseHiddenListener: (() => void) | undefined;
 
@@ -4476,7 +4473,7 @@ class LunoraClient {
 
     /**
      * Whether anything still needs `key`'s socket: a live or shape
-     * subscription, or the work {@link shardHasLiveWork} names.
+     * subscription, a connection context held for it, or the work {@link shardHasLiveWork} names.
      */
     private shardInUse(key: string): boolean {
         const onShard = (shardKey: string | undefined): boolean => connectionKey(shardKey) === key;
@@ -4484,20 +4481,22 @@ class LunoraClient {
         return (
             this.subscriptions.all().some((state) => onShard(state.shardKey)) ||
             [...this.shapeSubscriptions.values()].some((state) => onShard(state.shardKey)) ||
+            this.connectionContexts.has(key) ||
+            this.connectionContextHolders.has(key) ||
             this.shardHasLiveWork(key)
         );
     }
 
     /**
      * Whether `key`'s socket carries something a closed-and-resumed socket would break: a stream, a whisper
-     * topic (rooms ride these), a connection context (presence rides its `connect` envelope), or a write
-     * queued for or flushing to it. A subscription is not listed: it resumes from its cursor.
+     * topic (rooms ride these), or a write queued for or flushing to it. A subscription is not listed: it
+     * resumes from its cursor. A connection context is not either, because who counts as holding one differs:
+     * an idle shard ignores the client-wide default, a hidden tab's release does not.
      */
     private shardHasLiveWork(key: string): boolean {
         return (
             [...this.streams.values()].some((stream) => connectionKey(stream.shardKey) === key) ||
             this.whisperHandlers.has(key) ||
-            this.effectiveConnectionContext(key) !== undefined ||
             this.offlineFlushes.has(key) ||
             this.offlineQueue.hasPending((item) => connectionKey(item.shardKey) === key)
         );
@@ -4518,7 +4517,6 @@ class LunoraClient {
 
         const onVisibilityChange = (): void => {
             if (isPageHidden()) {
-                this.hiddenSince ??= Date.now();
                 this.scheduleHiddenRelease();
 
                 return;
@@ -4526,7 +4524,11 @@ class LunoraClient {
 
             clearTimeout(this.hiddenReleaseTimer);
             this.hiddenReleaseTimer = undefined;
-            this.hiddenSince = undefined;
+
+            for (const conn of this.connections.values()) {
+                conn.releaseOnOpen = false;
+            }
+
             this.resumeParkedSockets();
         };
 
@@ -4537,10 +4539,6 @@ class LunoraClient {
             clearTimeout(this.hiddenReleaseTimer);
             this.hiddenReleaseTimer = undefined;
         };
-
-        if (isPageHidden()) {
-            this.hiddenSince = Date.now();
-        }
 
         this.scheduleHiddenRelease();
     }
@@ -4572,15 +4570,6 @@ class LunoraClient {
         }, delay);
     }
 
-    /** What is left of the delay for a tab that has been hidden since `hiddenSince`: none once it has passed. */
-    private hiddenReleaseRemainingMs(): number | undefined {
-        if (this.releaseHiddenAfterMs === undefined || this.hiddenSince === undefined) {
-            return this.releaseHiddenAfterMs;
-        }
-
-        return Math.max(0, this.hiddenSince + this.releaseHiddenAfterMs - Date.now());
-    }
-
     /**
      * Park every open shard socket nothing holds live work on. With cross-tab sync the leader's socket may be
      * the only one other tabs read through, and a hidden leader does not know that, so nothing is released.
@@ -4594,11 +4583,17 @@ class LunoraClient {
         let kept = false;
 
         for (const [key, conn] of this.connections) {
+            if (conn.wsState === "connecting") {
+                conn.releaseOnOpen = true;
+
+                continue;
+            }
+
             if (conn.wsState !== "open" || conn.parked === true) {
                 continue;
             }
 
-            if (this.shardHasLiveWork(key)) {
+            if (this.shardHasLiveWork(key) || this.effectiveConnectionContext(key) !== undefined) {
                 kept = true;
 
                 continue;
@@ -7232,12 +7227,17 @@ class LunoraClient {
         return this.connectionContexts.get(key) ?? this.defaultConnectionContext;
     }
 
-    /** Re-send the `connect` envelope for a shard whose effective context just changed (if its socket is open). */
+    /**
+     * Re-send the `connect` envelope for a shard whose effective context just changed (if its socket is open). A
+     * context on a shard released for a hidden tab needs its socket back: the server learns of it only over one.
+     */
     private refreshConnectionContext(key: string): void {
         const conn = this.connections.get(key);
 
         if (conn?.wsState === "open") {
             this.sendConnectEnvelope(conn);
+        } else if (conn?.parked === true && this.effectiveConnectionContext(key) !== undefined) {
+            this.ensureSocket(conn.shardKey);
         }
     }
 
@@ -7541,8 +7541,12 @@ class LunoraClient {
                 conn.wsState = "open";
                 conn.wasEverConnected = true;
                 // A socket that was still connecting when the hidden timer fired was skipped, and nothing else would look at it
-                // again. The tab has been hidden since before it opened, so only what is left of the delay applies.
-                this.scheduleHiddenRelease(this.hiddenReleaseRemainingMs());
+                // again; the tab has been hidden for the whole delay by now.
+                if (conn.releaseOnOpen === true) {
+                    conn.releaseOnOpen = false;
+                    this.scheduleHiddenRelease(0);
+                }
+
                 // A new socket has confirmed no identity and rejoined no room yet.
                 conn.identityConfirmed = false;
                 conn.connectionId = undefined;

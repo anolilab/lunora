@@ -116,6 +116,7 @@ interface ShardConnection {
 
     /** Unsubscribes that couldn't be sent while the socket was down, each tagged with its wire type so a shape sub is torn down as `shape_unsubscribe`, never the legacy `unsubscribe`. */
     pendingUnsubscribes: { id: string; type: "shape_unsubscribe" | "unsubscribe" }[];
+
     /** HTTP polling fallback for this shard's live queries (see `polling-fallback.ts`). */
     readonly polling: PollingFallback;
 
@@ -126,14 +127,21 @@ interface ShardConnection {
      * retry that replaced it.
      */
     providerAttempt?: symbol;
+
     /** Counts the socket's re-auth requests; only the latest one may act on its answer, so an older refusal cannot undo a newer success. */
     reauthAttempt?: number;
     /** A re-auth request is awaiting its answer: its answer re-arms the schedule, so a repeated identity frame must not. */
     reauthPending?: boolean;
-
     reconnect: ReconnectCalculator;
 
     reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /**
+     * Set when the hidden-tab release skipped this socket because it was still connecting. The tab has been
+     * hidden for the whole delay by then, so the socket is released as soon as it opens. A socket opened later
+     * on demand never carries it: it gets a delay of its own.
+     */
+    releaseOnOpen?: boolean;
 
     /** Subscriptions waiting their turn to be re-sent on this shard (see `RESUBSCRIBE_CONCURRENCY`). */
     resubscribeQueue: SubscriptionState[];
