@@ -3135,6 +3135,11 @@ class LunoraClient {
             return true;
         }
 
+        // Released for a hidden tab: no socket and no reconnect is coming, so nothing will be pushed until it reopens.
+        if (conn.parked === true) {
+            return false;
+        }
+
         return conn.polling.isPolling() || !conn.polling.hasFailedOpen();
     }
 
@@ -7699,6 +7704,8 @@ class LunoraClient {
         // Intentional mutation of the shared, long-lived connection record so
         // the open/close/error handlers all observe the same state machine.
         /* eslint-disable no-param-reassign -- mutate the shared ShardConnection state machine in place */
+        // The attempt a release was waiting on has ended: a socket opened for it later is a new demand with a delay of its own.
+        conn.releaseOnOpen = false;
         stopHeartbeat(conn);
 
         // The connect timer's deadline has been overtaken by this close, and the

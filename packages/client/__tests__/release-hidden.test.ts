@@ -222,6 +222,49 @@ describe("releaseHiddenAfterMs", () => {
         expect(sockets).toHaveLength(3);
     });
 
+    it("does not carry a late-open release over to a new socket after the connecting one failed", () => {
+        expect.assertions(1);
+
+        client = connect({ releaseHiddenAfterMs: 100_000 }, { open: false });
+        setVisibility("hidden");
+        vi.advanceTimersByTime(100_000);
+
+        // Still connecting at the deadline, so it was flagged to release when it opens; it fails instead.
+        const failed = sockets.length;
+
+        sockets.at(-1)?.triggerClose();
+        client.subscribe(fnRef("messages:unread"), {}, () => undefined);
+
+        for (let step = 0; step < 100 && sockets.length === failed; step += 1) {
+            vi.advanceTimersByTime(100);
+        }
+
+        const reopened = sockets.at(-1);
+
+        reopened?.open();
+        vi.advanceTimersByTime(0);
+
+        // Asked for after the deadline, so it has a delay of its own and the subscriber is answered first.
+        expect(reopened?.readyState).toBe(1);
+    });
+
+    it("expects no push from a shard released for a hidden tab", () => {
+        expect.assertions(3);
+
+        client = connect({ releaseHiddenAfterMs: RELEASE_AFTER_MS });
+
+        expect(client.expectsPush()).toBe(true);
+
+        setVisibility("hidden");
+        vi.advanceTimersByTime(RELEASE_AFTER_MS);
+
+        expect(client.expectsPush()).toBe(false);
+
+        setVisibility("visible");
+
+        expect(client.expectsPush()).toBe(true);
+    });
+
     it("keeps a socket that carries the client's default connection context", () => {
         expect.assertions(1);
 
