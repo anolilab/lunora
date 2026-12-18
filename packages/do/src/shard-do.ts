@@ -13158,32 +13158,36 @@ abstract class ShardDO {
         // crash; inferring one from a non-zero exit would file every idle stop
         // under Issues.
         const crashed = entry.level === "error";
-        let deferred = false;
 
-        if (crashed) {
-            const logEntry: AppendRequestLogEntry = {
-                durationMs: 0,
-                errorMessage: entry.message,
-                functionPath: entry.functionPath,
-                outcome: "error",
-                shardKey: this.runner.shardKey,
-                ts: entry.timestamp,
-            };
+        if (!crashed) {
+            // No row of its own, but the Containers panel reads the buffer entry
+            // pushed above through the live `getLogs` subscription, which re-runs
+            // only on a refresh.
+            this.refreshLogSubscriptions();
 
-            // Shared seam with `recordRequestLog` — persists the durable row AND
-            // streams the Logpush event, so a container crash reaches external
-            // sinks like every other error (best-effort throughout).
-            deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
+            return adminResponse({ recorded: true });
         }
+
+        const logEntry: AppendRequestLogEntry = {
+            durationMs: 0,
+            errorMessage: entry.message,
+            functionPath: entry.functionPath,
+            outcome: "error",
+            shardKey: this.runner.shardKey,
+            ts: entry.timestamp,
+        };
+
+        // Shared seam with `recordRequestLog` — persists the durable row AND
+        // streams the Logpush event, so a container crash reaches external
+        // sinks like every other error (best-effort throughout).
+        const deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
 
         // The row lands through raw SQL the change-tracker can't observe, and
         // a container push carries no other write — so without this the live
         // `getIssues`/`getLogs` subscriptions (admin-wildcard memos, re-run
-        // only when a flush finds a changed table) would show the event only
-        // once some unrelated write happened to flush. That covers a routine
-        // stop too: the Containers panel reads the buffer entry pushed above.
-        // A crash row the host refused and put back is marked by the retry
-        // that writes it instead.
+        // only when a flush finds a changed table) would show the crash only
+        // once some unrelated write happened to flush. A row the host refused
+        // and put back is marked by the retry that writes it instead.
         if (!deferred) {
             this.recordChangedTable(REQUEST_LOG_TABLE);
         }
@@ -14489,7 +14493,7 @@ abstract class ShardDO {
         // An error row the host refused earlier missed the mark its dispatch would
         // have made, so the write that finally lands it delivers that refresh.
         if (batch.slice(0, consumed).some((row) => row.isError && row.retried)) {
-            this.refreshForRetriedErrorRows();
+            this.refreshLogSubscriptions();
         }
 
         if (consumed < batch.length) {
@@ -14502,13 +14506,14 @@ abstract class ShardDO {
     }
 
     /**
-     * Re-run the live Logs/Issues subscriptions after a retried error row landed.
+     * Re-run the live Logs/Issues subscriptions after a retried error row landed, or
+     * for a container event that writes no row.
      * Merged straight into the refresh state, as the global poll tick does, rather
      * than through `recordChangedTable` + `flushChangedTables`: this can run from the
      * timer or inside another dispatch, and draining the shared changed-table set
      * there would take an in-flight dispatch's writes from it. Never throws.
      */
-    private refreshForRetriedErrorRows(): void {
+    private refreshLogSubscriptions(): void {
         this.mergeSubscriptionRefresh(new Set([REQUEST_LOG_TABLE]), undefined, undefined);
         this.startSubscriptionRefresh().catch((error: unknown) => {
             this.recordShapeError("reqlog:refresh", error);
@@ -14549,7 +14554,7 @@ abstract class ShardDO {
      * write runs outside any request, so it swallows everything rather than throw
      * into the event loop. Like every success write it does not mark the table
      * changed; only landing an error row the host refused earlier refreshes (see
-     * {@link ShardDO.refreshForRetriedErrorRows}). On Cloudflare a pending timer keeps the instance from hibernating
+     * {@link ShardDO.refreshLogSubscriptions}). On Cloudflare a pending timer keeps the instance from hibernating
      * until it fires, at most this one delay per burst.
      */
     private armRequestLogTimer(): void {

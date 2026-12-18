@@ -2080,12 +2080,15 @@ describe("shardDO admin introspection", () => {
     });
 
     it("does NOT fold an info-level SIGTERM `stop` (exit 143) into Issues, and logs it at info", async () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         const shard = new AdminShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
-        // Live `getLogs` subscribers (the Containers panel) re-run only on a flush,
-        // so a stop that files no Issues row must still trigger one.
-        const flush = vi.spyOn(shard as unknown as { flushChangedTables: () => Promise<void> }, "flushChangedTables");
+        // Live `getLogs` subscribers (the Containers panel) re-run only on a refresh,
+        // so a stop that files no Issues row must still trigger one. It must not
+        // flush: that drains the changed-table set of a dispatch that is mid-await.
+        const internals = shard as unknown as { flushChangedTables: () => Promise<void>; mergeSubscriptionRefresh: (changed: Set<string>) => void };
+        const flush = vi.spyOn(internals, "flushChangedTables");
+        const refresh = vi.spyOn(internals, "mergeSubscriptionRefresh");
 
         const idleStop = {
             container: "transcoder",
@@ -2101,7 +2104,8 @@ describe("shardDO admin introspection", () => {
         const recorded = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.recordContainerEvent, { event: idleStop }, ADMIN_TOKEN));
 
         expect(recorded.status).toBe(200);
-        expect(flush).toHaveBeenCalledTimes(1);
+        expect(refresh).toHaveBeenCalledTimes(1);
+        expect(flush).not.toHaveBeenCalled();
 
         const issues = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.getIssues, {}, ADMIN_TOKEN));
         const issuesBody = await issues.json<{ result: { issues: { culprit: string }[] } }>();
