@@ -2916,6 +2916,7 @@ interface RlsRoleMetadata {
 interface RowWriteDetail {
     previous?: Record<string, unknown>;
     triggered: boolean;
+    written?: ReadonlyArray<string>;
 }
 ```
 

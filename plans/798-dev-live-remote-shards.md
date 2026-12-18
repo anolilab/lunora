@@ -247,7 +247,9 @@ the mirror minted. The writer's own derived writes (triggers, cascades, companio
 reference and are not recorded; the deployed writer derives them again. An update call (`patch`, `patchIf`,
 `patchMany`, `patchWhere`, `replace`, `restore`) is recorded as one `update` per row it stored (`storedUpdateOf`,
 fed by `ShardDO.recordRemoteWriteDelta` from the writer's `broadcast` before the `after` triggers ran), carrying
-only the columns that write changed against the row it started from, an `$onUpdateFn` value included, and the
+only the columns that write set (`RowWriteDetail.written`: its patch's, an `$onUpdateFn` value included, even one
+equal to the stored value) or otherwise changed against the row it started from (a `before` trigger's in-place
+nested change, which the `asStored` replay keeps from running twice by handing that trigger a copy), and the
 columns it removed. A column only an earlier trigger set (an id it minted locally) does not ship: the deployed
 replay runs that trigger again. The broadcast's second argument marks a trigger's write, which is left out. A `patchIf` whose
 condition failed stores nothing and ships nothing (validation keeps its row unchanged until the replay). Each recorded write is a copy

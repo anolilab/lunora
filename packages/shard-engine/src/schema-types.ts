@@ -186,7 +186,8 @@ export type PatchVerifier = (previous: Record<string, unknown>, next: Record<str
  * hooks, validators and `v.id` checks. `allowExplicitId` is a trusted whole-row replay (CDC, an import), stored as
  * given with its `v.id` references unchecked. `asStored` is the columns one update stored on a remote-write mirror,
  * merged over the row this writer holds: they already hold what that update's hooks and server defaults produced, so
- * neither runs again, an optional field's `null` passes as on `patch`, and `v.id` references are checked.
+ * neither runs again, an optional field's `null` passes as on `patch`, and `v.id` references are checked. A `before`
+ * update trigger gets a copy of the row, so a nested value it changes in place is not changed a second time.
  */
 export type ReplaceOptions =
     | { allowExplicitId?: boolean; asStored?: never; verify?: PatchVerifier }
@@ -791,6 +792,12 @@ export interface RowWriteDetail {
     previous?: Record<string, unknown>;
     /** A trigger's write, rather than one the call that fired the trigger stored itself. */
     triggered: boolean;
+
+    /**
+     * An update's columns the write set itself, whatever their value: its patch's (a replace's whole row) and the ones
+     * an update hook stamped. A column the row held before keeps whatever an earlier write of it left.
+     */
+    written?: ReadonlyArray<string>;
 }
 
 /** Notifies hibernated subscribers that a row in `table` changed. */

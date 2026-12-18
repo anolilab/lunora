@@ -30,7 +30,7 @@ import type { WhereInput } from "./where-types";
 /** One logical write, as the deployed writer replays it. Every member is plain data (wire-encoded on the way). */
 type RemoteWrite =
     | { doc: Record<string, unknown>; id: string; op: "insert"; table: string }
-    /** `set` and `unset`: the columns one update changed on the mirror, as it stored them, and the ones it removed. */
+    /** `set` and `unset`: the columns one update wrote on the mirror, as it stored them, and the ones it removed. */
     | { id: string; op: "update"; set: Record<string, unknown>; table: string; unset?: string[] }
     | { docs: Record<string, unknown>[]; limit?: number; op: "insertManyUnsafe"; table: string }
     | { hard?: boolean; id: string; op: "delete"; skipOnDelete?: boolean; table: string }
@@ -286,7 +286,7 @@ const REPLAYERS: Replayers = {
         // The cap the local call raised, so a batch above the default one the mirror accepted replays too.
         return writer.insertManyUnsafe(write.table, write.docs, { allowExplicitId: true, ...(write.limit === undefined ? {} : { limit: write.limit }) });
     },
-    // The columns one update of the handler's changed, as the mirror stored them before its `after` triggers ran: an
+    // The columns one update of the handler's wrote, as the mirror stored them before its `after` triggers ran: an
     // update hook's value is the one the handler saw, a `v.from` column holds output, and a server default keeps the
     // value the update left it. A column only an earlier trigger changed keeps the deployed trigger's value.
     update: async (writer, write) => writer.replace(write.table, write.id, write.set, { asStored: write.unset === undefined ? {} : { unset: write.unset } }),
@@ -316,28 +316,34 @@ const SYSTEM_FIELDS: ReadonlySet<string> = new Set(["_commitSeq", "_creationTime
  * The update a remote-write capture keeps from one row write the writer broadcast, or `undefined` when it keeps none:
  * an insert, a delete, or a trigger's update, which the deployed replay derives again.
  *
- * Only the columns the write changed ship, an update hook's value included. The rest of the stored row may hold what
- * an earlier trigger of the same mutation wrote (a row id it minted locally, which the deployed shard mints afresh),
- * and the deployed shard reruns that trigger, so shipping it would overwrite the deployed value. The broadcast comes
- * before the `after` triggers, which receive the same row and may change it in place, so the values are copied.
+ * Only the columns the write set ship, an update hook's value included, even where the row already held that value: an
+ * earlier trigger may have stored it on the mirror, and the deployed run of that trigger can store another. So does a
+ * column whose value the write changed otherwise, as a `before` trigger changing a nested value in place does. The
+ * rest of the stored row may hold what an earlier trigger of the same mutation wrote (a row id it minted locally,
+ * which the deployed shard mints afresh), and the deployed shard reruns that trigger, so shipping it would overwrite
+ * the deployed value. The broadcast comes before the `after` triggers, which receive the same row and may change it
+ * in place, so the values are copied. Own keys only, so a `__proto__` column ships like any other.
  */
 const storedUpdateOf = (delta: MutationDelta, write: RowWriteDetail): StoredUpdate | undefined => {
-    const { previous } = write;
+    const { previous, written } = write;
     const { row } = delta;
 
-    if (delta.op !== "update" || row === undefined || previous === undefined || write.triggered) {
+    if (delta.op !== "update" || row === undefined || previous === undefined || written === undefined || write.triggered) {
         return undefined;
     }
 
-    const set: Record<string, unknown> = {};
-
-    for (const [field, value] of Object.entries(row)) {
-        if (!SYSTEM_FIELDS.has(field) && (!(field in previous) || stableWireKey(value) !== stableWireKey(previous[field]))) {
-            set[field] = structuredClone(value);
-        }
-    }
-
-    const unset = Object.keys(previous).filter((field) => !SYSTEM_FIELDS.has(field) && !(field in row));
+    const wrote = new Set(written);
+    // `fromEntries` defines each key, where an assignment to `__proto__` would set the prototype instead.
+    const set = Object.fromEntries(
+        Object.entries(row)
+            .filter(
+                ([field, value]) =>
+                    !SYSTEM_FIELDS.has(field) &&
+                    (wrote.has(field) || !Object.hasOwn(previous, field) || stableWireKey(value) !== stableWireKey(previous[field])),
+            )
+            .map(([field, value]) => [field, structuredClone(value)]),
+    );
+    const unset = Object.keys(previous).filter((field) => !SYSTEM_FIELDS.has(field) && !Object.hasOwn(row, field));
 
     return { id: delta.key, op: "update", set, table: delta.table, ...(unset.length === 0 ? {} : { unset }) };
 };

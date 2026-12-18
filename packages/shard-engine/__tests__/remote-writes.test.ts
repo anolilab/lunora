@@ -675,6 +675,90 @@ describe("a mirror's update replayed through a deployed writer", () => {
         deployed.close();
     });
 
+    it("ships an update hook's value equal to the one an earlier trigger stored, which the deployed trigger restamps", async () => {
+        expect.assertions(3);
+
+        let now = 100;
+        const invoiced = withInvoiceTrigger(schema);
+        const orders = invoiced.tables["orders"] as NonNullable<SchemaLike["tables"][string]>;
+        const stampedSchema = {
+            tables: {
+                ...invoiced.tables,
+                orders: {
+                    ...orders,
+                    shape: {
+                        ...orders.shape,
+                        touchedAt: v
+                            .number()
+                            .$defaultFn(() => now)
+                            .$onUpdateFn(() => now),
+                    },
+                },
+            },
+        } as unknown as SchemaLike;
+        const mirror = await shard({ schema: stampedSchema, userId: "bob" });
+        const deployed = await shard({ schema: stampedSchema, userId: "bob" });
+        const writes: RemoteWrite[] = [];
+        const database = recording(mirror, writes);
+
+        // The insert's trigger patches the order, and its hook stores the time the handler's own patch stamps again.
+        const id = await database.insert("orders", { customerId: "c1", note: "new", views: 0 });
+
+        await database.patch("orders", id, { note: "paid" });
+
+        expect(writes[1]).toMatchObject({ set: { note: "paid", touchedAt: 100 } });
+
+        // The deployed trigger runs later, so its hook stamps another time.
+        now = 200;
+        await replayRemoteWrites(deployed.writer, writes);
+
+        await expect(mirror.writer.get("orders", id)).resolves.toMatchObject({ touchedAt: 100 });
+        await expect(deployed.writer.get("orders", id)).resolves.toMatchObject({ touchedAt: 100 });
+
+        mirror.close();
+        deployed.close();
+    });
+
+    it("stores a nested value a before trigger changed in place once, as the mirror stored it", async () => {
+        expect.assertions(2);
+
+        const counted = {
+            tables: {
+                ...schema.tables,
+                orders: {
+                    ...schema.tables["orders"],
+                    shape: { ...schema.tables["orders"]?.shape, stats: v.optional(v.object({ count: v.number() })) },
+                    triggerMap: {
+                        count: {
+                            // Changes the row through a nested object the trigger's shallow copy shares with it.
+                            handler: async (_context: unknown, event: { doc: { stats?: { count: number } } }) => {
+                                const { stats } = event.doc;
+
+                                if (stats !== undefined) {
+                                    stats.count += 1;
+                                }
+                            },
+                            op: "update",
+                            timing: "before",
+                        },
+                    },
+                },
+            },
+        } as unknown as SchemaLike;
+        const mirror = await shard({ schema: counted, userId: "bob" });
+        const deployed = await shard({ schema: counted, userId: "bob" });
+        const writes: RemoteWrite[] = [];
+
+        await recording(mirror, writes).patch("orders", "o1", { stats: { count: 10 } });
+        await replayRemoteWrites(deployed.writer, writes);
+
+        await expect(mirror.writer.get("orders", "o1")).resolves.toMatchObject({ stats: { count: 11 } });
+        await expect(deployed.writer.get("orders", "o1")).resolves.toStrictEqual(await mirror.writer.get("orders", "o1"));
+
+        mirror.close();
+        deployed.close();
+    });
+
     it("removes a column a handler's replace left out, as the mirror's replace did", async () => {
         expect.assertions(2);
 
@@ -726,6 +810,26 @@ describe("a mirror's update replayed through a deployed writer", () => {
 
         mirror.close();
         deployed.close();
+    });
+});
+
+describe("storedUpdateOf", () => {
+    it("ships and removes an own __proto__ column like any other", () => {
+        expect.assertions(3);
+
+        const previous = JSON.parse('{"_id":"o1","__proto__":"old","note":"a"}') as Record<string, unknown>;
+        const changed = storedUpdateOf(
+            { key: "o1", op: "update", row: JSON.parse('{"_id":"o1","__proto__":"new","note":"a"}') as Record<string, unknown>, table: "orders" },
+            { previous, triggered: false, written: [] },
+        );
+        const removed = storedUpdateOf(
+            { key: "o1", op: "update", row: { _id: "o1", note: "b" }, table: "orders" },
+            { previous, triggered: false, written: ["note"] },
+        );
+
+        expect(Object.getOwnPropertyDescriptor(changed?.set ?? {}, "__proto__")?.value).toBe("new");
+        expect(Object.getPrototypeOf(changed?.set)).toBe(Object.prototype);
+        expect(removed?.unset).toStrictEqual(["__proto__"]);
     });
 });
 

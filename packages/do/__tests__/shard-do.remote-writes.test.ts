@@ -180,10 +180,13 @@ class MirrorShard extends ShardDO {
                             const previous = { _commitSeq: 2, _creationTime: 1, _id: id, text: "old", views: 0 };
                             const row = { ...previous, _commitSeq: 3, ...patch };
 
-                            this.recordRemoteWriteDelta({ key: id, op: "update", row, table }, { previous, triggered: false });
+                            this.recordRemoteWriteDelta({ key: id, op: "update", row, table }, { previous, triggered: false, written: Object.keys(patch) });
 
                             if (id === "triggered") {
-                                this.recordRemoteWriteDelta({ key: id, op: "update", row: { ...row, views: 1 }, table }, { previous: row, triggered: true });
+                                this.recordRemoteWriteDelta(
+                                    { key: id, op: "update", row: { ...row, views: 1 }, table },
+                                    { previous: row, triggered: true, written: ["views"] },
+                                );
                             }
                         },
                     },
