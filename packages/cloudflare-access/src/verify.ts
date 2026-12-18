@@ -91,9 +91,8 @@ const jwtOptions = (options: VerifyAccessJwtOptions): JwtVerifierOptionsOf<Acces
  * build time instead of degrading to silent-anonymous on every request.
  *
  * **Presence of the key is the signal, not its value.** `createAccessResolver()`
- * and `createAccessResolver({ mapClaims })` name neither key and mean "no JWT
- * fallback". `createAccessResolver({ teamDomain: env.CF_ACCESS_TEAM_DOMAIN, aud:
- * env.CF_ACCESS_AUD })` names both and means "verify JWTs" — so when those
+ * names neither key and means "no JWT fallback". `createAccessResolver({ teamDomain:
+ * env.CF_ACCESS_TEAM_DOMAIN, aud: env.CF_ACCESS_AUD })` names both and means "verify JWTs" — so when those
  * secrets are unset in some environment and both values arrive `undefined`, that
  * is a broken deployment and it throws, exactly as it did before a missing config
  * became a legal mode. Reading the *values* instead would turn that worker into

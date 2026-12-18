@@ -21,5 +21,8 @@
             "secret": true
         }
     ],
-    "files": [{ "from": "access.ts", "to": "lunora/access/index.ts", "merge": "create-or-skip" }]
+    "files": [
+        { "from": "access.ts", "to": "lunora/access/index.ts", "merge": "create-or-skip" },
+        { "from": "users.ts", "to": "lunora/access/users.ts", "merge": "create-or-skip" }
+    ]
 }

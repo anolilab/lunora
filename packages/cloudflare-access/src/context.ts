@@ -64,16 +64,16 @@ const facadeFor = (identity: Record<string, unknown>, userId: string | undefined
     // `createAccessResolver` nests the full verified claim set under `access`; its
     // presence is what marks this envelope as an *Access* identity. When it is
     // absent — a non-Access session resolved by another adapter under
-    // `composeResolvers` (e.g. better-auth), or a custom `mapClaims` that dropped
-    // `access` — there is no Access identity to surface, so `ctx.access` reads
-    // anonymous rather than misreporting a foreign identity as Access-authenticated.
+    // `composeResolvers` (e.g. better-auth) — there is no Access identity to surface,
+    // so `ctx.access` reads anonymous rather than misreporting a foreign identity as
+    // Access-authenticated.
     if (!isAccessIdentity(identity)) {
         return ANONYMOUS_FACADE;
     }
 
     const claims = identity["access"] as AccessClaims;
-    // Promoted fields may be overridden at the envelope top by a custom `mapClaims`;
-    // prefer those, falling back to the verified claim set. `readIdentityGroups`
+    // The resolver promotes `groups` to the envelope top; prefer that, falling back to the
+    // verified claim set. `readIdentityGroups`
     // (shared with the resolver's role mapping) applies the same promoted-then-nested fallback
     // and string filtering; `?? []` keeps the facade's non-nullable `groups`.
     const groups = readIdentityGroups(identity) ?? [];

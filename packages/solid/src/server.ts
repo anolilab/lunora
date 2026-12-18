@@ -9,4 +9,12 @@
  * `Preloaded` token to `hydratePreloaded` on the client.
  */
 export type { ArgsOf, AuthLike, FunctionReference, HeadersSource, Preloaded, ReturnOf, ServerClientOptions, ServerSession } from "@lunora/client/ssr";
-export { createServerClient, deserializePreloaded, getServerSession, preloadedQueryResult, preloadQuery, serializePreloaded } from "@lunora/client/ssr";
+export {
+    createServerClient,
+    deserializePreloaded,
+    getServerSession,
+    preloadedQueryResult,
+    preloadQuery,
+    requireServerSession,
+    serializePreloaded,
+} from "@lunora/client/ssr";

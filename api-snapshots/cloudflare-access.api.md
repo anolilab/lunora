@@ -49,7 +49,7 @@ type AccessRoleMap = ((group: string) => string | string[] | undefined) | Record
 
 ```ts
 interface CreateAccessResolverOptions extends AccessJwtFallbackOptions {
-    mapClaims?: (claims: AccessClaims) => Record<string, unknown>;
+    linkUserId?: (email: string) => Promise<string | undefined>;
     roles?: AccessRoleMap;
 }
 ```
@@ -97,6 +97,22 @@ interface VerifyAccessJwtOptions {
 
 ```ts
 const accessIssuer: (teamDomain: string) => string;
+```
+
+### `accessSessionResponse` (function)
+
+```ts
+function accessSessionResponse(request: Request, resolveIdentity: ResolveIdentityFunction, env?: unknown, context?: ExecutionContextLike, options?: {
+    readonly answerAnonymous?: boolean;
+}): Promise<Response | undefined>;
+```
+
+### `accessVisitors` (const)
+
+```ts
+const accessVisitors: {
+    extension: SchemaExtension;
+};
 ```
 
 ### `composeResolvers` (const)
@@ -215,6 +231,25 @@ interface AccessIdentityLike {
 }
 ```
 
+### `AggregateIndexDefinition` (interface)
+
+```ts
+interface AggregateIndexDefinition {
+    by?: ReadonlyArray<string>;
+    field?: string;
+    name: string;
+    on: string;
+    op: AggregateOp;
+    where?: Record<string, unknown>;
+}
+```
+
+### `AggregateOp` (type)
+
+```ts
+type AggregateOp = "avg" | "count" | "max" | "min" | "sum";
+```
+
 ### `ExecutionContextLike` (interface)
 
 ```ts
@@ -229,6 +264,99 @@ interface ExecutionContextLike {
     exports?: unknown;
     passThroughOnException?: () => void;
     waitUntil?: (promise: Promise<unknown>) => void;
+}
+```
+
+### `ExternalSourceCursor` (interface)
+
+```ts
+interface ExternalSourceCursor {
+    column: string;
+    query: string;
+}
+```
+
+### `ExternalSourceDefinition` (interface)
+
+```ts
+interface ExternalSourceDefinition {
+    binding: string;
+    columns?: ReadonlyArray<string>;
+    cursor?: ExternalSourceCursor;
+    idColumn?: string;
+    map?: (row: Record<string, unknown>) => Record<string, unknown>;
+    mode?: ExternalSourceMode;
+    query: string;
+    reconcileEveryMs?: number;
+    refresh?: ExternalSourceRefresh;
+    softDeleteColumn?: string;
+    tenantBy?: (shardKey: string) => ReadonlyArray<unknown>;
+}
+```
+
+### `ExternalSourceMode` (type)
+
+```ts
+type ExternalSourceMode = "full-pull" | "incremental";
+```
+
+### `ExternalSourceRefresh` (type)
+
+```ts
+type ExternalSourceRefresh = "manual" | {
+    everyMs: number;
+};
+```
+
+### `FunctionHandle` (interface)
+
+```ts
+interface FunctionHandle<Kind extends "action" | "mutation" | "query" | "stream", Args, Return> {
+    readonly __lunoraPhantom?: {
+        args: Args;
+        kind: Kind;
+        returns: Return;
+    };
+    readonly __lunoraRef: string;
+}
+```
+
+### `GeoIndexDefinition` (interface)
+
+```ts
+interface GeoIndexDefinition {
+    field: string;
+    name: string;
+    precision?: number;
+}
+```
+
+### `GlobalBackend` (type)
+
+```ts
+type GlobalBackend = "d1" | "hyperdrive";
+```
+
+### `IndexDefinition` (interface)
+
+```ts
+interface IndexDefinition {
+    fields: ReadonlyArray<string>;
+    name: string;
+    unique?: boolean;
+}
+```
+
+### `KeyedRelationDefinition` (interface)
+
+```ts
+interface KeyedRelationDefinition {
+    field: string;
+    kind: "many" | "one";
+    onDelete?: OnDeleteAction;
+    references: string;
+    table: string;
+    through?: never;
 }
 ```
 
@@ -252,6 +380,49 @@ interface MiddlewareNext<ContextIn> {
 }
 ```
 
+### `OnDeleteAction` (type)
+
+```ts
+type OnDeleteAction = "cascade" | "restrict" | "set null";
+```
+
+### `RankIndexDefinition` (interface)
+
+```ts
+interface RankIndexDefinition {
+    name: string;
+    on: string;
+    partitionBy?: ReadonlyArray<string>;
+    sortBy: ReadonlyArray<RankSortKey>;
+    where?: Record<string, unknown>;
+}
+```
+
+### `RankSortKey` (interface)
+
+```ts
+interface RankSortKey {
+    direction: "asc" | "desc";
+    field: string;
+}
+```
+
+### `RelationDefinition` (type)
+
+```ts
+type RelationDefinition = KeyedRelationDefinition | ThroughRelationDefinition;
+```
+
+### `RelationThrough` (interface)
+
+```ts
+interface RelationThrough {
+    from: string;
+    table: string;
+    to: string;
+}
+```
+
 ### `RequestVerifyOptions` (interface)
 
 ```ts
@@ -260,4 +431,451 @@ interface RequestVerifyOptions extends VerifyAccessJwtOptions {
     headerName?: string;
     onError?: (error: unknown, request: Request) => void;
 }
+```
+
+### `RetryPolicy` (interface)
+
+```ts
+interface RetryPolicy {
+    backoff?: "exponential" | "linear";
+    baseMs?: number;
+    forever?: boolean;
+    maxAttempts?: number;
+    maxMs?: number;
+}
+```
+
+### `SEARCH_LANGUAGES` (const)
+
+```ts
+const SEARCH_LANGUAGES: readonly [
+    "de",
+    "en",
+    "es",
+    "fr",
+    "it",
+    "nl",
+    "none",
+    "pt"
+];
+```
+
+### `SEARCH_STRATEGIES` (const)
+
+```ts
+const SEARCH_STRATEGIES: readonly [
+    "native",
+    "portable"
+];
+```
+
+### `SchedulableTarget` (type)
+
+```ts
+type SchedulableTarget = FunctionHandle<"action" | "mutation", unknown, unknown> | SchedulableWorkflowReference | string;
+```
+
+### `SchedulableWorkflowReference` (interface)
+
+```ts
+interface SchedulableWorkflowReference {
+    readonly className?: string;
+    readonly isLunoraWorkflow: true;
+    readonly name?: string;
+}
+```
+
+### `ScheduleRunOptions` (interface)
+
+```ts
+interface ScheduleRunOptions {
+    dedupKey?: string;
+    retry?: RetryPolicy;
+    sensitive?: boolean;
+    shardKey?: string;
+}
+```
+
+### `ScheduledJob` (interface)
+
+```ts
+interface ScheduledJob {
+    args: Record<string, unknown>;
+    attempts?: number;
+    enqueuedAt: number;
+    error?: string;
+    functionPath?: string;
+    id: string;
+    instanceName?: string;
+    pool?: string;
+    retry?: RetryPolicy;
+    scheduledFor: number;
+    shardKey?: string;
+    workflow?: string;
+}
+```
+
+### `ScheduledJobState` (type)
+
+```ts
+type ScheduledJobState = "canceled" | "failed" | "pending" | "running" | "succeeded";
+```
+
+### `ScheduledJobView` (interface)
+
+```ts
+interface ScheduledJobView extends ScheduledJob {
+    completedAt?: number;
+    state: ScheduledJobState;
+}
+```
+
+### `Scheduler` (interface)
+
+```ts
+interface Scheduler {
+    cancel: (id: string) => Promise<{
+        cancelled: boolean;
+    }>;
+    get: (id: string) => Promise<ScheduledJobView | null>;
+    list: () => Promise<ScheduledJob[]>;
+    runAfter: (delayMs: number, target: SchedulableTarget, args?: Record<string, unknown>, options?: ScheduleRunOptions) => Promise<string>;
+    runAt: (timestampMs: number, target: SchedulableTarget, args?: Record<string, unknown>, options?: ScheduleRunOptions) => Promise<string>;
+}
+```
+
+### `SchemaExtension` (interface)
+
+```ts
+interface SchemaExtension<T extends Record<string, TableDefinition> = Record<string, TableDefinition>, Key extends string = string> {
+    readonly key: Key;
+    readonly tables: T;
+    readonly vectorIndexes?: Record<string, VectorIndexDefinition>;
+}
+```
+
+### `SearchIndexDefinition` (interface)
+
+```ts
+interface SearchIndexDefinition {
+    field: string;
+    filterFields?: ReadonlyArray<string>;
+    language?: SearchLanguage;
+    name: string;
+    staged?: boolean;
+    strategy?: SearchStrategy;
+}
+```
+
+### `SearchLanguage` (type)
+
+```ts
+type SearchLanguage = (typeof SEARCH_LANGUAGES)[number];
+```
+
+### `SearchStrategy` (type)
+
+```ts
+type SearchStrategy = (typeof SEARCH_STRATEGIES)[number];
+```
+
+### `ShardMode` (type)
+
+```ts
+type ShardMode = {
+    backend?: GlobalBackend;
+    kind: "global";
+} | {
+    field: string;
+    kind: "shardBy";
+} | {
+    kind: "root";
+};
+```
+
+### `TableDefinition` (interface)
+
+```ts
+interface TableDefinition<Shape extends Record<string, Validator> = Record<string, Validator>> {
+    aggregateIndexes: ReadonlyArray<AggregateIndexDefinition>;
+    commitOrderedMode?: boolean;
+    dropStalePatchesMode?: boolean;
+    externalSource?: ExternalSourceDefinition;
+    geoIndexes: ReadonlyArray<GeoIndexDefinition>;
+    indexes: ReadonlyArray<IndexDefinition>;
+    isComponentInternal?: boolean;
+    isExternallyManaged?: boolean;
+    isPublic?: boolean;
+    memoryMode?: boolean;
+    ownerField?: string;
+    rankIndexes: ReadonlyArray<RankIndexDefinition>;
+    relationMap: Record<string, RelationDefinition>;
+    searchIndexes: ReadonlyArray<SearchIndexDefinition>;
+    shape: Shape;
+    shardMode: ShardMode;
+    softDeleteMode?: {
+        field: string;
+    };
+    triggerMap: Record<string, TriggerDefinition>;
+    ttlPolicy?: TtlDefinition;
+    vectorIndexes: ReadonlyArray<TableVectorIndex>;
+}
+```
+
+### `TableVectorIndex` (interface)
+
+```ts
+interface TableVectorIndex {
+    dimensions: number;
+    embed: VectorEmbedder;
+    field: string;
+    metadata?: ReadonlyArray<string>;
+    metric: VectorMetric;
+    model?: string;
+    name: string;
+}
+```
+
+### `ThroughRelationDefinition` (interface)
+
+```ts
+interface ThroughRelationDefinition {
+    kind: "many";
+    table: string;
+    through: RelationThrough;
+}
+```
+
+### `TriggerAggregateOptions` (interface)
+
+```ts
+interface TriggerAggregateOptions {
+    baseWhere?: Record<string, unknown>;
+    field?: string;
+    op: AggregateOp;
+    restrictsCounts?: boolean;
+    where?: Record<string, unknown>;
+}
+```
+
+### `TriggerCtx` (interface)
+
+```ts
+interface TriggerCtx {
+    readonly db: TriggerDatabase;
+    readonly scheduler: Scheduler;
+}
+```
+
+### `TriggerDatabase` (interface)
+
+```ts
+interface TriggerDatabase {
+    aggregate: (tableName: string, options: TriggerAggregateOptions) => Promise<null | number>;
+    count: (tableName: string, where?: Record<string, unknown>) => Promise<number>;
+    delete: (table: string, id: string) => Promise<void>;
+    findFirst: (tableName: string, args?: TriggerQueryArgs) => Promise<Record<string, unknown> | null>;
+    findMany: (tableName: string, args?: TriggerQueryArgs) => Promise<TriggerQueryPage>;
+    get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
+    groupBy: (tableName: string, options: TriggerGroupByOptions) => Promise<ReadonlyArray<TriggerGroupByEntry>>;
+    insert: (tableName: string, document: Record<string, unknown>) => Promise<string>;
+    patch: (table: string, id: string, patch: Record<string, unknown>) => Promise<void>;
+    rank: (tableName: string, indexName: string, options: TriggerRankOptions) => Promise<null | TriggerRankResult>;
+    rankPage: (tableName: string, indexName: string, options?: TriggerRankPageOptions) => Promise<TriggerQueryPage>;
+    replace: (table: string, id: string, document: Record<string, unknown>) => Promise<void>;
+}
+```
+
+### `TriggerDefinition` (interface)
+
+```ts
+interface TriggerDefinition {
+    readonly handler: TriggerHandler<TriggerEvent>;
+    readonly op: TriggerOp;
+    readonly timing: TriggerTiming;
+}
+```
+
+### `TriggerDeleteEvent` (interface)
+
+```ts
+interface TriggerDeleteEvent<Shape extends Record<string, Validator> = Record<string, Validator>> {
+    readonly id: string;
+    readonly op: "delete";
+    readonly previous: TriggerRow<Shape>;
+    readonly table: string;
+}
+```
+
+### `TriggerEvent` (type)
+
+```ts
+type TriggerEvent = TriggerDeleteEvent | TriggerInsertEvent | TriggerUpdateEvent;
+```
+
+### `TriggerGroupByEntry` (interface)
+
+```ts
+interface TriggerGroupByEntry {
+    key: Record<string, unknown>;
+    value: null | number;
+}
+```
+
+### `TriggerGroupByOptions` (interface)
+
+```ts
+interface TriggerGroupByOptions {
+    agg?: {
+        field?: string;
+        op: AggregateOp;
+    };
+    baseWhere?: Record<string, unknown>;
+    by: ReadonlyArray<string>;
+    restrictsCounts?: boolean;
+    where?: Record<string, unknown>;
+}
+```
+
+### `TriggerHandler` (type)
+
+```ts
+type TriggerHandler<Event> = (context: TriggerCtx, event: Event) => Promise<void> | void;
+```
+
+### `TriggerInsertEvent` (interface)
+
+```ts
+interface TriggerInsertEvent<Shape extends Record<string, Validator> = Record<string, Validator>> {
+    readonly doc: TriggerRow<Shape>;
+    readonly id: string;
+    readonly op: "insert";
+    readonly table: string;
+}
+```
+
+### `TriggerOp` (type)
+
+```ts
+type TriggerOp = "delete" | "insert" | "update";
+```
+
+### `TriggerQueryArgs` (interface)
+
+```ts
+interface TriggerQueryArgs {
+    cursor?: null | string;
+    limit?: number;
+    orderBy?: ReadonlyArray<unknown>;
+    where?: Record<string, unknown>;
+    with?: Record<string, unknown>;
+}
+```
+
+### `TriggerQueryPage` (interface)
+
+```ts
+interface TriggerQueryPage {
+    continueCursor: null | string;
+    isDone: boolean;
+    page: Record<string, unknown>[];
+}
+```
+
+### `TriggerRankOptions` (interface)
+
+```ts
+interface TriggerRankOptions {
+    baseWhere?: Record<string, unknown>;
+    restrictsCounts?: boolean;
+    row: Record<string, unknown> | string;
+    where?: Record<string, unknown>;
+}
+```
+
+### `TriggerRankPageOptions` (interface)
+
+```ts
+interface TriggerRankPageOptions {
+    baseWhere?: Record<string, unknown>;
+    cursor?: null | string;
+    take?: number;
+    where?: Record<string, unknown>;
+}
+```
+
+### `TriggerRankResult` (interface)
+
+```ts
+interface TriggerRankResult {
+    position: number;
+    total: number;
+}
+```
+
+### `TriggerRow` (type)
+
+```ts
+type TriggerRow<Shape extends Record<string, Validator>> = {
+    [K in keyof Shape as undefined extends Infer<Shape[K]> ? K : never]?: Infer<Shape[K]>;
+} & {
+    [K in keyof Shape as undefined extends Infer<Shape[K]> ? never : K]: Infer<Shape[K]>;
+} & {
+    readonly _creationTime: number;
+    readonly _id: string;
+};
+```
+
+### `TriggerTiming` (type)
+
+```ts
+type TriggerTiming = "after" | "before";
+```
+
+### `TriggerUpdateEvent` (interface)
+
+```ts
+interface TriggerUpdateEvent<Shape extends Record<string, Validator> = Record<string, Validator>> {
+    readonly doc: TriggerRow<Shape>;
+    readonly id: string;
+    readonly op: "update";
+    readonly previous: TriggerRow<Shape>;
+    readonly table: string;
+}
+```
+
+### `TtlDefinition` (interface)
+
+```ts
+interface TtlDefinition {
+    after?: number;
+    field: string;
+}
+```
+
+### `VectorEmbedder` (type)
+
+```ts
+type VectorEmbedder = (input: string) => Promise<ReadonlyArray<number>> | ReadonlyArray<number>;
+```
+
+### `VectorIndexDefinition` (interface)
+
+```ts
+interface VectorIndexDefinition {
+    readonly dimensions: number;
+    readonly embed: VectorEmbedder;
+    readonly kind: "vectorIndex";
+    readonly metadata?: (row: Record<string, unknown>) => Record<string, unknown>;
+    readonly metric: VectorMetric;
+    readonly model?: string;
+    readonly select: (row: Record<string, unknown>) => string;
+    readonly table: string;
+}
+```
+
+### `VectorMetric` (type)
+
+```ts
+type VectorMetric = "cosine" | "dot-product" | "euclidean";
 ```

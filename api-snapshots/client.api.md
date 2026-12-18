@@ -2649,6 +2649,14 @@ Re-exported from `@lunora/client` — signature tracked in that section.
 
 Re-exported from `@lunora/client` — signature tracked in that section.
 
+### `requireServerSession` (const)
+
+```ts
+const requireServerSession: <Result>(request: Request, auth: AuthLike<Result>, options: {
+    readonly redirectTo: string;
+}) => Promise<NonNullable<Result>>;
+```
+
 ### `serializePreloaded` (const)
 
 ```ts

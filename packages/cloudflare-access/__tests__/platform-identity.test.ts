@@ -160,13 +160,7 @@ describe("createAccessResolver — platform identity (Worker-scoped Access)", ()
         // says "this deployment intends to verify JWTs".
         expect(() => createAccessResolver({ aud: undefined, teamDomain: undefined })).toThrow(/must both be set/);
         // Naming neither is the legal platform-identity-only mode.
-        expect(() =>
-            createAccessResolver({
-                mapClaims: (claims) => {
-                    return { tenant: claims.email };
-                },
-            }),
-        ).not.toThrow();
+        expect(() => createAccessResolver()).not.toThrow();
     });
 });
 

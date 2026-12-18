@@ -60,6 +60,53 @@ export default createWorker({
 });
 ```
 
+### Signed-in visitors in the browser
+
+With the builder, `.access()` answers the browser's `get-session` probe, so `useAuth()` sees the visitor. A hand-wired `createWorker` needs the wrapper in the [package docs](../../packages/cloudflare-access/docs/index.mdx#the-browsers-signed-in-user).
+
+### Visitors table
+
+`accessVisitors` from `@lunora/cloudflare-access` defines an `access_users` table, one row per visitor. Wire it into your schema with `.extend`:
+
+```ts
+// lunora/schema.ts
+import { accessVisitors } from "@lunora/cloudflare-access";
+
+export default defineSchema({
+    // ...your tables
+}).extend(accessVisitors.extension);
+```
+
+`lunora/access/users.ts` adds `ensureUser`, a mutation that records the signed-in visitor. Call it from the page once the visitor is signed in. It takes no arguments and reads the caller from `ctx.auth`, so a client cannot record someone else. A visitor who never loads the page gets no row.
+
+### Linking to password and social accounts
+
+By default an Access visitor and a Better Auth account with the same email are two identities. To make them one, pass `linkUserId`. It receives the email Access verified and returns the account's id, or `undefined` to keep the Access id. Close over `env` from the builder's selector:
+
+```ts
+import { defineApp } from "./_generated/app";
+
+export default defineApp<Env>()
+    .shard((env) => env.SHARD)
+    .access((env) => ({
+        teamDomain: env.CF_ACCESS_TEAM_DOMAIN,
+        aud: env.CF_ACCESS_AUD,
+        linkUserId: async (email) => {
+            // Only accounts that proved the address. Adjust the table and column names to your auth store.
+            const row = await env.DB.prepare('select id from "user" where lower(email) = ? and "emailVerified" = 1')
+                .bind(email.toLowerCase())
+                .first<{ id: string }>();
+
+            return row?.id;
+        },
+    }))
+    .build();
+```
+
+The lookup runs on every resolution, so the builder memoises the resolver per request. Wrap it the same way if you call `createAccessResolver` directly.
+
+Linking never signs anyone in and never changes or deletes an account. It only decides which `ctx.auth.userId` the Access visitor gets. A password account whose email is unverified is not linked.
+
 ### The JWT verification flow
 
 This is what the **hostname-scoped** form does; the worker-policy form skips all of it and reads the identity off the execution context.

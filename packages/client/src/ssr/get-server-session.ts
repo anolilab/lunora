@@ -70,5 +70,31 @@ const getServerSession = async <Result>(request: HeadersSource, auth: AuthLike<R
     return result ?? null;
 };
 
+/**
+ * Resolves the session for a page that must have a signed-in visitor. It is {@link getServerSession}
+ * with the anonymous case turned into a redirect: a signed-out request throws a redirect `Response`
+ * to `redirectTo`, so the loader body only ever sees a session. Frameworks such as React Router and
+ * Remix treat a thrown `Response` as a redirect.
+ *
+ * The status is 302 for GET and HEAD and 303 otherwise, so a rejected form POST is not repeated on
+ * sign-in. `redirectTo` is a path your app controls, not something taken from the request.
+ */
+const requireServerSession = async <Result>(
+    request: Request,
+    auth: AuthLike<Result>,
+    options: { readonly redirectTo: string },
+): Promise<NonNullable<Result>> => {
+    const session = await getServerSession(request, auth);
+
+    if (session) {
+        return session;
+    }
+
+    const status = request.method === "GET" || request.method === "HEAD" ? 302 : 303;
+
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- the framework's loader contract: a thrown Response is the redirect
+    throw new Response(undefined, { headers: { location: options.redirectTo }, status });
+};
+
 export type { AuthLike, HeadersSource, ServerSession };
-export { getServerSession };
+export { getServerSession, requireServerSession };
