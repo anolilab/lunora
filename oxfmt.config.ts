@@ -31,7 +31,13 @@ export default {
     svelte: true,
     // Prettier never formatted TOML. oxfmt's Markdown output splits wrapped paragraphs into
     // blockquotes and indented list items, so Markdown stays out of oxfmt until that is fixed.
-    ignorePatterns: ["**/*.toml", "**/*.md", "**/*.mdx"],
+    ignorePatterns: [
+        "**/*.toml",
+        "**/*.md",
+        "**/*.mdx",
+        "examples/live-query-bench/bench/kyber-draw/index.html",
+        "examples/live-query-bench/bench/kyber-draw/src/**",
+    ],
     overrides: [
         { files: [".eslintrc", ".prettierrc", ".stylelintrc"], options: { parser: "json" } },
         // oxfmt caps printWidth at 320 (prettier allowed 1000); package.json lines never reach it.

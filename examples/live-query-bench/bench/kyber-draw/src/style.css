@@ -1,0 +1,81 @@
+/* The shared canvas fills the window, with its toolbar floating inside its top edge. */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  overflow: hidden;
+  color-scheme: light;
+  font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  background: #fff;
+  overscroll-behavior: none;
+}
+.app { position: relative; height: 100%; overflow: hidden; background: #fff; }
+/* Over the canvas: only the controls take the pointer, so a stroke can start in the gaps between them. */
+.bar { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 2; display: flex; flex-wrap: wrap; gap: 10px; pointer-events: none; }
+.bar > * { pointer-events: auto; }
+.bar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; pointer-events: none; }
+.bar-right > * { pointer-events: auto; }
+.group { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #fff; border: 1px solid #e4e4e2; border-radius: 999px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.05); }
+.swatch, .size { width: 24px; height: 24px; border-radius: 50%; border: 0; padding: 0; cursor: pointer; display: grid; place-items: center; background: transparent; }
+.swatch { background: var(--c); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08); }
+.swatch[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--c), inset 0 0 0 4px #fff; }
+.size[aria-pressed='true'] { background: #ececea; }
+.size i { display: block; border-radius: 50%; background: var(--pen); }
+.custom svg { width: 16px; height: 16px; fill: var(--pen); }
+/* Custom's slider and its readout, shown while Custom is picked. */
+.group input[type='range'] { width: 96px; height: 24px; margin: 0; background: transparent; cursor: pointer; -webkit-appearance: none; appearance: none; }
+.group input[type='range']::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: #e4e4e2; }
+.group input[type='range']::-moz-range-track { height: 4px; border-radius: 2px; background: #e4e4e2; }
+.group input[type='range']::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border: 0; border-radius: 50%; background: var(--pen); box-shadow: 0 0 0 2px #fff, 0 1px 3px rgb(0 0 0 / 0.25); }
+.group input[type='range']::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--pen); box-shadow: 0 0 0 2px #fff, 0 1px 3px rgb(0 0 0 / 0.25); }
+/* Two figures wide, so the slider stays put under the pointer as the number goes from 9 to 10. */
+.group output { min-width: 2ch; color: #52525b; font-size: 13px; font-variant-numeric: tabular-nums; }
+.group [hidden] { display: none; }
+/* The strokes already on the canvas fade in together once they have arrived, rather than painting in pieces. */
+canvas { display: block; width: 100%; height: 100%; cursor: progress; touch-action: none; opacity: 0; transition: opacity 280ms ease-out; }
+.app[data-loaded] canvas { opacity: 1; cursor: crosshair; }
+/* A ring, only if the strokes take longer than a blink to arrive, or the stream drops. */
+.loading {
+  position: absolute; top: 50%; left: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
+  border: 2px solid rgb(0 0 0 / 0.08); border-top-color: rgb(0 0 0 / 0.38); pointer-events: none;
+  opacity: 0; animation: spin 0.8s linear infinite; transition: opacity 200ms ease;
+}
+.app:not([data-loaded]) .loading, .app[data-offline] .loading { opacity: 1; transition-delay: 400ms; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.group[hidden] { display: none; }
+.viewers { gap: 6px; padding: 6px 12px 6px 10px; height: 38px; color: #52525b; font-size: 13px; font-variant-numeric: tabular-nums; }
+.viewers[hidden] { display: none; }
+.viewers svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; transform: translateY(0.45px); /* ink-align: the eye sat 0.44px high on the figures */ }
+/* Other visitors' cursors, in their pen's color, with a ring around the tip while they draw. */
+.peer { position: absolute; top: 0; left: 0; z-index: 1; pointer-events: none; will-change: transform; } /* positions are interpolated on every frame */
+/* The arrow's tip, at 2.2 by 1.8 in its 18px box, sits on the point. */
+.peer svg { position: absolute; top: -1.6px; left: -2px; width: 18px; height: 18px; overflow: visible; fill: var(--c); stroke: #fff; stroke-width: 1.6; stroke-linejoin: round; filter: drop-shadow(0 1.5px 3px rgb(0 0 0 / 0.28)); }
+.peer span {
+  position: absolute; top: 14px; left: 12px; padding: 2px 6px 1px; border-radius: 999px;
+  background: var(--c); color: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.22), 0 0 0 1px rgb(255 255 255 / 0.65);
+  font: 600 10px/12px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; /* ink-align: level at 2px over and 1px under */
+}
+.peer::before { content: ''; position: absolute; top: -7px; left: -7px; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--c); background: color-mix(in srgb, var(--c) 22%, transparent); opacity: 0; }
+.peer[data-drawing]::before { opacity: 1; }
+/* Subtle bottom-left shortcut cue; non-interactive so strokes pass straight through. */
+.hint {
+  position: absolute; bottom: 12px; left: 12px; z-index: 2;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 10px; border-radius: 999px;
+  background: rgb(255 255 255 / 0.88); backdrop-filter: blur(6px);
+  border: 1px solid #e4e4e2; box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  color: #71717a; font-size: 12px; line-height: 1;
+  pointer-events: none; user-select: none;
+}
+.hint kbd {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 19px; height: 19px; padding: 0 5px; border-radius: 5px;
+  border: 1px solid #d4d4d8; background: #fafaf9; box-shadow: 0 1px 0 #d4d4d8;
+  color: #3f3f46; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px; font-weight: 600; line-height: 1;
+  transition: transform 60ms ease, box-shadow 60ms ease, background-color 60ms ease, color 60ms ease, border-color 60ms ease;
+}
+.app[data-key-draw] .hint kbd {
+  transform: translateY(1px); box-shadow: none;
+  background: #18181b; border-color: #18181b; color: #fff;
+}
+@media (hover: none) and (pointer: coarse) { .hint { display: none; } }
