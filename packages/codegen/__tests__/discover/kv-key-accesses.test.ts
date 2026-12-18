@@ -42,6 +42,36 @@ describe("discoverKvKeyAccesses", () => {
         expect(found[0]).toMatchObject({ scope: { kind: "export", name: "read" }, file: "read", line: 1, method: "get" });
     });
 
+    it("flags a getMany handed the caller's key list", () => {
+        expect.assertions(2);
+
+        write("many.ts", `export const readMany = query(async ({ ctx, args }) => { return ctx.kv.getMany(args.keys); });`);
+
+        const found = discoverKvKeyAccesses(project, join(workdir, "lunora"));
+
+        expect(found).toHaveLength(1);
+        expect(found[0]).toMatchObject({ scope: { kind: "export", name: "readMany" }, method: "getMany" });
+    });
+
+    it("flags a getMany whose mapped keys carry no identity prefix", () => {
+        expect.assertions(1);
+
+        write("many-unscoped.ts", `export const readMany = query(async ({ ctx, args }) => { return ctx.kv.getMany(args.ids.map((id) => \`item:\${id}\`)); });`);
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
+    });
+
+    it("ignores a getMany whose every key is prefixed by the caller's identity", () => {
+        expect.assertions(1);
+
+        write(
+            "many-scoped.ts",
+            `export const readMany = query(async ({ ctx, args }) => { return ctx.kv.getMany(args.ids.map((id) => \`\${ctx.auth.userId}:\${id}\`)); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+    });
+
     it("flags a put with an args-derived key", () => {
         expect.assertions(2);
 

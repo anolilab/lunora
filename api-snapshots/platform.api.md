@@ -155,7 +155,8 @@ interface HttpCacheQueryOptions {
 ```ts
 interface KVNamespaceLike {
     delete: (key: string) => Promise<void>;
-    get: (key: string, options?: KvGetOptions | KvValueType) => Promise<unknown>;
+    get(key: string, options?: KvGetOptions | KvValueType): Promise<unknown>;
+    get(keys: string[], options?: KvGetOptions | KvValueType): Promise<Map<string, unknown>>;
     getWithMetadata: (key: string, options?: KvGetOptions | KvValueType) => Promise<{
         metadata: unknown;
         value: unknown;

@@ -2506,6 +2506,7 @@ const CAPABILITY_ROWS: readonly [
                 };
                 readonly unvouchableReads: readonly [
                     "get",
+                    "getMany",
                     "getRaw",
                     "getWithMetadata",
                     "list"
@@ -2516,6 +2517,7 @@ const CAPABILITY_ROWS: readonly [
             readonly stubMethods: readonly [
                 "delete",
                 "get",
+                "getMany",
                 "getRaw",
                 "getWithMetadata",
                 "list",

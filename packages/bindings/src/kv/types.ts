@@ -77,6 +77,14 @@ export interface Kv {
      */
     get: <T = unknown>(key: string, options?: { cacheTtl?: number }) => Promise<T | null>;
 
+    /**
+     * Read up to 100 keys in one KV operation and `JSON.parse` each value. Resolves to a `Map` with one
+     * entry per distinct key, `null` for an absent one, keyed by the keys as passed (any instance
+     * `keyPrefix` is not exposed). An empty list resolves to an empty `Map` without touching KV; more
+     * than 100 distinct keys throws, as KV would refuse the call.
+     */
+    getMany: <T = unknown>(keys: ReadonlyArray<string>, options?: { cacheTtl?: number }) => Promise<Map<string, T | null>>;
+
     /** Read a raw value with an explicit decode `type` (default `"text"`). Returns `null` when absent. */
     getRaw: <T = string>(key: string, options?: KvGetOptions) => Promise<T | null>;
 

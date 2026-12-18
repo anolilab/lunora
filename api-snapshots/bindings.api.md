@@ -1379,6 +1379,9 @@ interface Kv {
     get: <T = unknown>(key: string, options?: {
         cacheTtl?: number;
     }) => Promise<T | null>;
+    getMany: <T = unknown>(keys: ReadonlyArray<string>, options?: {
+        cacheTtl?: number;
+    }) => Promise<Map<string, T | null>>;
     getRaw: <T = string>(key: string, options?: KvGetOptions) => Promise<T | null>;
     getWithMetadata: <T = unknown, M = unknown>(key: string, options?: {
         cacheTtl?: number;

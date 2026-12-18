@@ -205,7 +205,16 @@ export interface KVNamespaceLike {
      * as the broad union so a structural double need only return the value (or
      * `null` when absent).
      */
-    get: (key: string, options?: KvGetOptions | KvValueType) => Promise<unknown>;
+    // eslint-disable-next-line @typescript-eslint/method-signature-style -- overload pair: an arrow property cannot carry two call signatures
+    get(key: string, options?: KvGetOptions | KvValueType): Promise<unknown>;
+
+    /**
+     * Read up to 100 keys in one call. Resolves to a `Map` with an entry per
+     * requested key, `null` for an absent one; the real binding counts the whole
+     * call as a single operation against a Worker's 1,000-operation budget.
+     */
+    // eslint-disable-next-line @typescript-eslint/method-signature-style -- overload pair: an arrow property cannot carry two call signatures
+    get(keys: string[], options?: KvGetOptions | KvValueType): Promise<Map<string, unknown>>;
 
     /**
      * Read a value together with its associated metadata. Returns
