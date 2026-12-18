@@ -5649,6 +5649,40 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         ),
     );
 
+    /**
+     * Refuse an upgrade whose admin ticket may not open this socket. A named ticket whose token is revoked or expired is
+     * refused outright: falling through would open an ordinary socket on the default shard with the ticket still in its
+     * URL, which says nothing to the console about why it is not live. A route socket (`defineWebSocket`) runs the app's
+     * own handlers, which an admin ticket would otherwise let past the session credential, and a named token's socket is
+     * for the console's reads only.
+     */
+    const assertAdminTicketMayUpgrade = (access: WsAdminAccess, url: URL): void => {
+        if (access.kind === "refused") {
+            throw new LunoraError("the admin ticket is no longer valid: its token was revoked or has expired, or cannot be checked", {
+                code: "ADMIN_FORBIDDEN",
+                status: 403,
+            });
+        }
+
+        if (access.kind === "named" && socketRoutePaths.has(url.pathname)) {
+            throw new LunoraError("a named admin token's ticket opens the Studio console's socket only, not an app WebSocket route", {
+                code: "ADMIN_FORBIDDEN",
+                status: 403,
+            });
+        }
+    };
+
+    /** The signal a named token's socket is admitted by, minted with the root token; refused when none is configured. */
+    const mintNamedSocketSignal = async (access: Extract<WsAdminAccess, { kind: "named" }>): Promise<string> => {
+        const root = effectiveAdminToken();
+
+        if (root === undefined) {
+            throw new LunoraError("the admin ticket is no longer valid: no admin token is configured", { code: "ADMIN_FORBIDDEN", status: 403 });
+        }
+
+        return mintAdminSignal(root, access.name, Date.now(), access.until, access.scopes, NAMED_WS_ADMIN_SOCKET_WINDOW_MS);
+    };
+
     const handleWebSocketUpgrade = async (request: Request, env: unknown, url: URL): Promise<Response> => {
         if (!isWebSocketUpgrade(request)) {
             throw new LunoraError("WebSocket upgrade header missing", { code: "BAD_REQUEST", status: 426 });
@@ -5698,23 +5732,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // admin-prefixed socket surface (`stream`) is refused outright there.
         const access = await resolveWsAdminAccess(request);
 
-        // A named ticket whose token is revoked or expired is refused outright. Falling through would open an ordinary socket
-        // on the default shard with the ticket still in its URL, which says nothing to the console about why it is not live.
-        if (access.kind === "refused") {
-            throw new LunoraError("the admin ticket is no longer valid: its token was revoked or has expired, or cannot be checked", {
-                code: "ADMIN_FORBIDDEN",
-                status: 403,
-            });
-        }
-
-        // A route socket (`defineWebSocket`) runs the app's own handlers, which an admin ticket would otherwise let past the
-        // session credential. A named token's socket is for the console's reads only.
-        if (access.kind === "named" && socketRoutePaths.has(url.pathname)) {
-            throw new LunoraError("a named admin token's ticket opens the Studio console's socket only, not an app WebSocket route", {
-                code: "ADMIN_FORBIDDEN",
-                status: 403,
-            });
-        }
+        assertAdminTicketMayUpgrade(access, url);
 
         const adminUpgrade = access.kind === "root" || access.kind === "named";
 
@@ -5747,16 +5765,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // (`buildUpgradeHeaders` stripped any the client sent). Its expiry is when the socket's authority ends, and the shard
         // drops the socket then; the ticket in the URL alone admits nothing there.
         if (access.kind === "named") {
-            const root = effectiveAdminToken();
-
-            if (root === undefined) {
-                throw new LunoraError("the admin ticket is no longer valid: no admin token is configured", { code: "ADMIN_FORBIDDEN", status: 403 });
-            }
-
-            upgradeHeaders.set(
-                ADMIN_SIGNAL_HEADER,
-                await mintAdminSignal(root, access.name, Date.now(), access.until, access.scopes, NAMED_WS_ADMIN_SOCKET_WINDOW_MS),
-            );
+            upgradeHeaders.set(ADMIN_SIGNAL_HEADER, await mintNamedSocketSignal(access));
         }
 
         // Relay tier (plan 075 Phase 2): when the shard is promoted, route this NEW
