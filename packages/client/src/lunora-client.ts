@@ -749,6 +749,9 @@ const refuseUnnamedToken = (token: unknown, subject: unknown): void => {
     }
 };
 
+/** Whether the tab is hidden. `false` where there is no page (SSR, workers, React Native). */
+const isPageHidden = (): boolean => (globalThis as { document?: { visibilityState?: string } }).document?.visibilityState === "hidden";
+
 class LunoraClient {
     /** Hard cap on concurrently-buffered pokes — a backstop that reclaims buffers abandoned by a mid-poke disconnect (no `pokeEnd`). Far above any real concurrent-in-flight count. */
     private static readonly MAX_POKE_BUFFERS = 256;
@@ -970,6 +973,15 @@ class LunoraClient {
 
     /** Removes the page-hide flush listeners on close (see `installPageHideFlush`). */
     private releasePageHideFlush: (() => void) | undefined;
+
+    /** Armed while the tab is hidden; fires `parkHiddenSockets`. See `releaseHiddenAfterMs`. */
+    private hiddenReleaseTimer: ReturnType<typeof setTimeout> | undefined;
+
+    /** Removes the visibility listener on close (see `installHiddenRelease`). */
+    private releaseHiddenListener: (() => void) | undefined;
+
+    /** `releaseHiddenAfterMs`: how long a tab stays hidden before its sockets are released; `undefined` = never. */
+    private readonly releaseHiddenAfterMs: number | undefined;
 
     /** Releases the multi-tab outbox-leader Web Lock on close (see `hydrateAsOutboxLeader`). */
     private outboxLeaderRelease: (() => void) | undefined;
@@ -1456,6 +1468,7 @@ class LunoraClient {
         };
         this.pollingFallbackIntervalMs = options.pollingFallback?.intervalMs ?? DEFAULT_POLLING_FALLBACK_INTERVAL_MS;
         this.authTokenOnUpgrade = options.authTokenOnUpgrade ?? false;
+        this.releaseHiddenAfterMs = options.releaseHiddenAfterMs !== undefined && options.releaseHiddenAfterMs > 0 ? options.releaseHiddenAfterMs : undefined;
         this.pollingFallbackAfterFailedAttempts = options.pollingFallback?.afterFailedAttempts ?? DEFAULT_POLLING_FALLBACK_AFTER_FAILED_ATTEMPTS;
         this.defaultConnectionContext = options.connectionContext;
         // Auto-probe durable stores: an omitted option defaults to IndexedDB when
@@ -1520,6 +1533,7 @@ class LunoraClient {
         }
 
         this.installPageHideFlush();
+        this.installHiddenRelease();
 
         if (this.queryCache) {
             // Load the durable read cache into `hydratedQueryCache` so the first
@@ -4152,6 +4166,9 @@ class LunoraClient {
         this.releasePageHideFlush?.();
         this.releasePageHideFlush = undefined;
 
+        this.releaseHiddenListener?.();
+        this.releaseHiddenListener = undefined;
+
         // Release multi-tab outbox leadership so another tab can take over.
         this.outboxLeaderRelease?.();
         this.outboxLeaderRelease = undefined;
@@ -4447,8 +4464,7 @@ class LunoraClient {
 
     /**
      * Whether anything still needs `key`'s socket: a live or shape
-     * subscription, a stream, a whisper topic, a connection context (presence
-     * rides its `connect` envelope), or a write queued for or flushing to it.
+     * subscription, or the work {@link shardHasLiveWork} names.
      */
     private shardInUse(key: string): boolean {
         const onShard = (shardKey: string | undefined): boolean => connectionKey(shardKey) === key;
@@ -4456,13 +4472,136 @@ class LunoraClient {
         return (
             this.subscriptions.all().some((state) => onShard(state.shardKey)) ||
             [...this.shapeSubscriptions.values()].some((state) => onShard(state.shardKey)) ||
-            [...this.streams.values()].some((stream) => onShard(stream.shardKey)) ||
+            this.shardHasLiveWork(key)
+        );
+    }
+
+    /**
+     * Whether `key`'s socket carries something a closed-and-resumed socket would break: a stream, a whisper
+     * topic (rooms ride these), a connection context (presence rides its `connect` envelope), or a write
+     * queued for or flushing to it. A subscription is not listed: it resumes from its cursor.
+     */
+    private shardHasLiveWork(key: string): boolean {
+        return (
+            [...this.streams.values()].some((stream) => connectionKey(stream.shardKey) === key) ||
             this.whisperHandlers.has(key) ||
             this.connectionContexts.has(key) ||
             this.connectionContextHolders.has(key) ||
             this.offlineFlushes.has(key) ||
-            this.offlineQueue.hasPending((item) => onShard(item.shardKey))
+            this.offlineQueue.hasPending((item) => connectionKey(item.shardKey) === key)
         );
+    }
+
+    /**
+     * Release the shard sockets once the tab has been hidden `releaseHiddenAfterMs`, and reopen them when it is
+     * visible again. Browser lifecycle events only: a runtime without a `document` installs nothing. Separate
+     * from {@link installPageHideFlush}, which installs only when something is persisted.
+     */
+    private installHiddenRelease(): void {
+        const target = globalThis as { document?: EventTarget & { visibilityState?: string } };
+        const page = target.document;
+
+        if (this.releaseHiddenAfterMs === undefined || page === undefined || typeof page.addEventListener !== "function") {
+            return;
+        }
+
+        const onVisibilityChange = (): void => {
+            if (isPageHidden()) {
+                this.scheduleHiddenRelease();
+
+                return;
+            }
+
+            clearTimeout(this.hiddenReleaseTimer);
+            this.hiddenReleaseTimer = undefined;
+            this.resumeParkedSockets();
+        };
+
+        page.addEventListener("visibilitychange", onVisibilityChange);
+
+        this.releaseHiddenListener = (): void => {
+            page.removeEventListener("visibilitychange", onVisibilityChange);
+            clearTimeout(this.hiddenReleaseTimer);
+            this.hiddenReleaseTimer = undefined;
+        };
+        this.scheduleHiddenRelease();
+    }
+
+    /** Arm the release for a hidden tab; a no-op when the option is off, the tab is visible, or one is armed. */
+    private scheduleHiddenRelease(): void {
+        if (this.releaseHiddenAfterMs === undefined || this.hiddenReleaseTimer !== undefined || this.closed || !isPageHidden()) {
+            return;
+        }
+
+        this.hiddenReleaseTimer = setTimeout(() => {
+            this.hiddenReleaseTimer = undefined;
+            this.parkHiddenSockets();
+        }, this.releaseHiddenAfterMs);
+    }
+
+    /**
+     * Park every open shard socket nothing holds live work on. With cross-tab sync the leader's socket may be
+     * the only one other tabs read through, and a hidden leader does not know that, so nothing is released.
+     * A socket kept for live work is looked at again after another delay, since that work may have ended.
+     */
+    private parkHiddenSockets(): void {
+        if (this.closed || this.tabCoordinator !== undefined || !isPageHidden()) {
+            return;
+        }
+
+        let kept = false;
+
+        for (const [key, conn] of this.connections) {
+            if (conn.wsState !== "open" || conn.parked === true) {
+                continue;
+            }
+
+            if (this.shardHasLiveWork(key)) {
+                kept = true;
+
+                continue;
+            }
+
+            this.parkShard(conn);
+        }
+
+        if (kept) {
+            this.scheduleHiddenRelease();
+        }
+    }
+
+    /**
+     * Close `conn`'s socket on purpose and leave the rest of the connection as a dropped one is: the
+     * subscriptions keep their resume cursors and are marked unanswered, so the reopen resubscribes. No
+     * reconnect is armed (see {@link handleDisconnect}).
+     */
+    private parkShard(conn: ShardConnection): void {
+        /* eslint-disable no-param-reassign -- mutate the shared ShardConnection state machine in place, as `teardownConnection` does */
+        conn.parked = true;
+
+        const { socket } = conn;
+
+        // Released BEFORE closing, so a `close` event dispatched synchronously trips the identity guard
+        // instead of running a second disconnect.
+        conn.socket = undefined;
+        /* eslint-enable no-param-reassign */
+
+        try {
+            socket?.close();
+        } catch {
+            /* ignore */
+        }
+
+        this.handleDisconnect(conn);
+    }
+
+    /** Reopen every parked socket: the tab is visible again. */
+    private resumeParkedSockets(): void {
+        for (const conn of this.connections.values()) {
+            if (conn.parked === true) {
+                this.ensureSocket(conn.shardKey);
+            }
+        }
     }
 
     /**
@@ -5783,9 +5922,20 @@ class LunoraClient {
             return "idle";
         }
 
+        const live = AGGREGATE_STATUS_ORDER.find((status) => statuses.has(status));
+
+        if (live !== undefined) {
+            return live;
+        }
+
+        // Only released sockets are left: closed on purpose while the tab is hidden, not down.
+        if (statuses.size === 1 && statuses.has("idle")) {
+            return "idle";
+        }
+
         // Sockets exist but none is open, polling or actively connecting — i.e. all are
         // down between reconnect attempts.
-        return AGGREGATE_STATUS_ORDER.find((status) => statuses.has(status)) ?? "offline";
+        return "offline";
     }
 
     /** One shard's status: what {@link computeStatus} would report were this shard the client's only connection. */
@@ -6230,7 +6380,8 @@ class LunoraClient {
         }
 
         const conn = this.getConnection(shardKey);
-        const idleClosed = conn === undefined && this.idleClosedShards.has(connectionKey(shardKey));
+        // A parked socket is as deliberately closed as an idle shard's: a write is not "offline", it goes over HTTP.
+        const idleClosed = (conn === undefined && this.idleClosedShards.has(connectionKey(shardKey))) || conn?.parked === true;
 
         return {
             hasSocket: conn?.socket !== undefined,
@@ -7127,6 +7278,15 @@ class LunoraClient {
 
         const conn = this.getOrCreateConnection(shardKey);
 
+        // Something needs this socket now (a subscription, a stream, a queued write), so a release made for a
+        // hidden tab no longer holds; the timer parks it again once it is idle.
+        if (conn.parked === true) {
+            conn.parked = false;
+            conn.reconnect.reset();
+        }
+
+        this.scheduleHiddenRelease();
+
         if (conn.wsState === "open" || conn.wsState === "connecting") {
             return;
         }
@@ -7560,7 +7720,7 @@ class LunoraClient {
             this.forgetStream(id);
         }
 
-        if (this.WebSocketImpl === undefined) {
+        if (this.WebSocketImpl === undefined || conn.parked === true) {
             return;
         }
 

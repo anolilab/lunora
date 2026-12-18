@@ -759,6 +759,7 @@ interface LunoraClientOptions {
     };
     queryCache?: QueryCacheAdapter | false;
     reconnect?: ReconnectOptions;
+    releaseHiddenAfterMs?: number;
     rpcTimeoutMs?: number;
     url: string;
     WebSocket?: typeof WebSocket;

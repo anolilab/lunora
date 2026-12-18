@@ -110,6 +110,30 @@ The client (`@lunora/client`) uses exponential backoff with jitter and
 **resumes by bookmark**: it sends the last delta sequence it acknowledged so
 the server can replay anything that was missed during the disconnect.
 
+## Hidden tabs
+
+A hidden tab stays connected by default, because unread counts and notifications
+depend on it. For a view nobody watches in the background (a dashboard, an admin
+console), `releaseHiddenAfterMs` gives the socket back instead:
+
+```ts
+const client = new LunoraClient({ url, releaseHiddenAfterMs: 60_000 });
+```
+
+Once the tab has been hidden that long the client closes its shard sockets, and
+it reopens them the moment the tab is visible again. Subscriptions keep their
+place, so the return resumes from the last cursor the server can replay and
+re-seeds the rest. Writes go over HTTP while the socket is released.
+
+- `connectionStatus()` reads `"idle"` while released, not `"offline"`. An
+  indicator that shows anything other than `"connected"` as an outage needs to
+  treat `"idle"` as quiet.
+- A socket stays open while a stream, a room, a whisper topic, presence
+  (`connectionContext`) or a queued write needs it, and always when
+  `crossTabSync` is on, because another tab may be reading through it.
+- A new subscription, stream or queued write on a released socket reopens it
+  straight away, and it is released again once it is idle.
+
 ## When WebSockets are blocked
 
 One-shot calls (`query`, `mutation`, `action`) ride HTTP POST, not the socket. So

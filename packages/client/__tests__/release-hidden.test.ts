@@ -1,0 +1,237 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { LunoraClient } from "../src/lunora-client";
+import type { LunoraClientOptions } from "../src/types";
+import type { HarnessSocket } from "./lib/harness";
+import { createSocketHarness, fnRef, jsonResponse, settle } from "./lib/harness";
+
+/**
+ * `releaseHiddenAfterMs`: a tab that stays hidden gives its sockets back, and takes them again when it is
+ * visible. The visibility of the tab is a fake `document` and time is the fake clock.
+ */
+
+const RELEASE_AFTER_MS = 30_000;
+
+const documentStub = Object.assign(new EventTarget(), { visibilityState: "visible" });
+
+const setVisibility = (state: "hidden" | "visible"): void => {
+    documentStub.visibilityState = state;
+    documentStub.dispatchEvent(new Event("visibilitychange"));
+};
+
+const list = fnRef("messages:list");
+
+describe("releaseHiddenAfterMs", () => {
+    let sockets: HarnessSocket[];
+    let client: LunoraClient;
+    let fetchImpl: ReturnType<typeof vi.fn<typeof fetch>>;
+
+    /** A client on the harness socket; its first socket is opened once a subscription asks for it. */
+    const connect = (options: Partial<LunoraClientOptions> = {}): LunoraClient => {
+        const harness = createSocketHarness();
+
+        ({ sockets } = harness);
+        fetchImpl = vi.fn<typeof fetch>(async () => jsonResponse({ result: { ok: true } }));
+
+        // No heartbeat: the harness never answers a ping, so its watchdog would close a quiet socket on its own
+        // within the minutes these tests advance, which is a reconnect this suite is not about.
+        const created = new LunoraClient({ fetch: fetchImpl, heartbeatIntervalMs: 0, url: "https://app.example", WebSocket: harness.WebSocket, ...options });
+
+        created.subscribe(list, {}, () => undefined);
+        sockets[0]?.open();
+
+        return created;
+    };
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.stubGlobal("document", documentStub);
+        documentStub.visibilityState = "visible";
+    });
+
+    afterEach(() => {
+        client.close();
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+    });
+
+    it("leaves a hidden tab connected when the option is unset", () => {
+        expect.assertions(3);
+
+        client = connect();
+        setVisibility("hidden");
+        vi.advanceTimersByTime(60 * 60_000);
+
+        expect(sockets).toHaveLength(1);
+        expect(sockets[0]?.readyState).toBe(1);
+        expect(client.connectionStatus()).toBe("connected");
+    });
+
+    it("closes the socket once the tab has been hidden for the delay, and does not reconnect it", () => {
+        expect.assertions(5);
+
+        client = connect({ releaseHiddenAfterMs: RELEASE_AFTER_MS });
+        setVisibility("hidden");
+        vi.advanceTimersByTime(RELEASE_AFTER_MS - 1);
+
+        expect(sockets[0]?.readyState).toBe(1);
+
+        vi.advanceTimersByTime(1);
+
+        expect(sockets[0]?.readyState).toBe(3);
+
+        // The browser's own `close` event arrives after the release; it must not read as a dropped link.
+        sockets[0]?.triggerClose({ code: 1005 });
+        vi.advanceTimersByTime(10 * 60_000);
+
+        expect(sockets).toHaveLength(1);
+        // Closed on purpose, so an app's connectivity banner stays down.
+        expect(client.connectionStatus()).toBe("idle");
+        expect(client.shardConnectionStatus()).toBe("idle");
+    });
+
+    it("reopens on return and resubscribes what was subscribed", () => {
+        expect.assertions(4);
+
+        client = connect({ releaseHiddenAfterMs: RELEASE_AFTER_MS });
+        setVisibility("hidden");
+        vi.advanceTimersByTime(RELEASE_AFTER_MS);
+        setVisibility("visible");
+
+        expect(sockets).toHaveLength(2);
+
+        sockets[1]?.open();
+
+        const subscribedOn = (socket: HarnessSocket | undefined): Set<string | undefined> =>
+            new Set(
+                socket
+                    ?.frames()
+                    .filter((frame) => frame.type === "subscribe")
+                    .map((frame) => frame.id),
+            );
+
+        // The same subscription, not a new one: it kept its id across the release.
+        expect(subscribedOn(sockets[1]).size).toBeGreaterThan(0);
+        expect(subscribedOn(sockets[1])).toStrictEqual(subscribedOn(sockets[0]));
+        expect(client.connectionStatus()).toBe("connected");
+    });
+
+    it("does nothing for a tab that comes back before the delay", () => {
+        expect.assertions(2);
+
+        client = connect({ releaseHiddenAfterMs: RELEASE_AFTER_MS });
+        setVisibility("hidden");
+        vi.advanceTimersByTime(RELEASE_AFTER_MS - 1);
+        setVisibility("visible");
+        vi.advanceTimersByTime(10 * RELEASE_AFTER_MS);
+
+        expect(sockets).toHaveLength(1);
+        expect(sockets[0]?.readyState).toBe(1);
+    });
+
+    it("keeps a socket a whisper topic needs, and releases it once the topic is left", () => {
+        expect.assertions(3);
+
+        client = connect({ releaseHiddenAfterMs: RELEASE_AFTER_MS });
+
+        const leave = client.whisperSubscribe("typing", () => undefined);
+
+        setVisibility("hidden");
+        vi.advanceTimersByTime(RELEASE_AFTER_MS);
+
+        expect(sockets[0]?.readyState).toBe(1);
+
+        leave();
+        vi.advanceTimersByTime(RELEASE_AFTER_MS);
+
+        expect(sockets[0]?.readyState).toBe(3);
+        expect(sockets).toHaveLength(1);
+    });
+
+    it("keeps a socket presence rides on", () => {
+        expect.assertions(1);
+
+        client = connect({ releaseHiddenAfterMs: RELEASE_AFTER_MS });
+        client.acquireConnectionContext({ roomId: "r" });
+        setVisibility("hidden");
+        vi.advanceTimersByTime(RELEASE_AFTER_MS);
+
+        expect(sockets[0]?.readyState).toBe(1);
+    });
+
+    it("sends a write over HTTP while released instead of queueing it", async () => {
+        expect.assertions(3);
+
+        client = connect({ releaseHiddenAfterMs: RELEASE_AFTER_MS });
+        setVisibility("hidden");
+        vi.advanceTimersByTime(RELEASE_AFTER_MS);
+
+        const written = client.mutation(fnRef("messages:send"), { text: "hi" });
+
+        await settle();
+
+        await expect(written).resolves.toStrictEqual({ ok: true });
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+        expect(client.pendingCount()).toBe(0);
+    });
+
+    it("reopens at once for a new subscription, then releases it again after the delay", () => {
+        expect.assertions(4);
+
+        client = connect({ releaseHiddenAfterMs: RELEASE_AFTER_MS });
+        setVisibility("hidden");
+        vi.advanceTimersByTime(RELEASE_AFTER_MS);
+        client.subscribe(fnRef("messages:unread"), {}, () => undefined);
+
+        expect(sockets).toHaveLength(2);
+
+        sockets[1]?.open();
+        vi.advanceTimersByTime(RELEASE_AFTER_MS);
+
+        expect(sockets[1]?.readyState).toBe(3);
+
+        vi.advanceTimersByTime(10 * 60_000);
+
+        expect(sockets).toHaveLength(2);
+        expect(client.connectionStatus()).toBe("idle");
+    });
+
+    it("never releases when tabs share a leader's socket", async () => {
+        expect.assertions(3);
+
+        client = connect({ crossTabSync: true, releaseHiddenAfterMs: RELEASE_AFTER_MS });
+
+        // Leadership is claimed on a timer, and this tab's socket opens once it holds it.
+        for (let step = 0; step < 100 && sockets.length === 0; step += 1) {
+            // eslint-disable-next-line no-await-in-loop -- each step is one tick of the leadership claim
+            await vi.advanceTimersByTimeAsync(100);
+        }
+
+        sockets[0]?.open();
+
+        // The precondition: this tab did become the leader, so a release was possible.
+        expect(sockets).toHaveLength(1);
+
+        setVisibility("hidden");
+        await vi.advanceTimersByTimeAsync(10 * RELEASE_AFTER_MS);
+
+        expect(sockets[0]?.readyState).toBe(1);
+        expect(sockets).toHaveLength(1);
+    });
+
+    it("stops listening once the client is closed", () => {
+        expect.assertions(2);
+
+        const remove = vi.spyOn(documentStub, "removeEventListener");
+
+        client = connect({ releaseHiddenAfterMs: RELEASE_AFTER_MS });
+        client.close();
+
+        expect(remove).toHaveBeenCalledWith("visibilitychange", expect.any(Function));
+
+        setVisibility("hidden");
+        vi.advanceTimersByTime(RELEASE_AFTER_MS);
+
+        expect(vi.getTimerCount()).toBe(0);
+    });
+});

@@ -103,6 +103,14 @@ interface ShardConnection {
      */
     lastFrameAt: number;
 
+    /**
+     * Set while this tab is hidden and the client released the socket on purpose (see
+     * `releaseHiddenAfterMs`). The connection record, its subscriptions and their resume cursors stay; no
+     * reconnect is armed, and writes go over HTTP as they do for an idle-closed shard. Cleared when the tab
+     * is visible again or anything needs the socket.
+     */
+    parked?: boolean;
+
     /** Stream-start frames buffered while the socket was (re)connecting. Flushed on `open`. */
     pendingStreams?: ClientMessage[];
 
@@ -286,7 +294,8 @@ const flushPendingStreams = (conn: ShardConnection): void => {
 
 /**
  * Aggregate live-socket health across every shard connection, for a UI status
- * indicator. `idle` = no socket opened yet; `connecting` = at least one socket
+ * indicator. `idle` = no socket opened yet, or every socket was released while the
+ * tab is hidden (`releaseHiddenAfterMs`); `connecting` = at least one socket
  * is (re)connecting and none is open; `connected` = at least one socket is open;
  * `polling` = no socket would open, so live queries are being refreshed over HTTP
  * instead (see `polling-fallback.ts` — live but slower, and shapes
@@ -305,6 +314,11 @@ type ConnectionStatus = "connected" | "connecting" | "idle" | "offline" | "polli
 
 /** One connection's {@link ConnectionStatus}, in the precedence the aggregate uses. */
 const connectionStatusOf = (conn: ShardConnection): ConnectionStatus => {
+    // A parked socket is closed on purpose, not down: `offline` would raise an app's connectivity banner.
+    if (conn.parked === true) {
+        return "idle";
+    }
+
     if (conn.wsState === "open") {
         return "connected";
     }
