@@ -74,16 +74,18 @@ const keyEntries = (key: TsNode, hopsLeft = 1): TsNode[] => {
     }
 
     // `own.concat(args.keys)` is the batch `[...own, ...args.keys]`: `concat` flattens an array argument and appends
-    // anything else as one entry, which is how `keyEntries` reads an argument. Only when the receiver is itself a batch:
-    // a string's `concat` builds one key, and that is judged whole like a template literal.
+    // anything else as one entry, which is how `keyEntries` reads an argument. Only when the receiver or an argument is
+    // itself a batch: a string's `concat` builds one key, and that is judged whole like a template literal. The caller's
+    // list can be either side (`args.keys.concat([own])`, `own.concat(args.keys)`).
     if (Node.isCallExpression(direct)) {
         const callee = direct.getExpression();
 
         if (Node.isPropertyAccessExpression(callee) && callee.getName() === "concat") {
-            const receiver = keyEntries(callee.getExpression(), hopsLeft);
+            const parts = [callee.getExpression(), ...direct.getArguments()];
+            const groups = parts.map((part) => keyEntries(part, hopsLeft));
 
-            if (receiver.length !== 1 || receiver[0] !== callee.getExpression()) {
-                return [...receiver, ...direct.getArguments().flatMap((argument) => keyEntries(argument, hopsLeft))];
+            if (groups.some((entries, index) => entries.length !== 1 || entries[0] !== parts[index])) {
+                return groups.flat();
             }
         }
     }

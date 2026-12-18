@@ -161,6 +161,17 @@ describe("discoverKvKeyAccesses", () => {
         expect(found.map((access) => access.file).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["many-concat", "many-concat-const"]);
     });
 
+    it("flags a caller's list used as the receiver of a concat of identity-prefixed keys", () => {
+        expect.assertions(1);
+
+        write(
+            "many-concat-receiver.ts",
+            `export const readConcat = query(async ({ ctx, args }) => { return ctx.kv.getMany(args.keys.concat([\`\${ctx.auth.userId}:own\`])); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
+    });
+
     it("ignores a concatenation whose every entry is identity-prefixed", () => {
         expect.assertions(1);
 
