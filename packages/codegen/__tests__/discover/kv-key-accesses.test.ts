@@ -332,6 +332,12 @@ describe("discoverKvKeyAccesses", () => {
             ["a batch reassigned to the caller's list", `let keys = [\`\${ctx.auth.userId}:own\`]; keys = args.keys; return ctx.kv.getMany(keys);`],
             ["a key filled in by a logical assignment", 'let key = ""; key ||= args.key; return ctx.kv.get(key);'],
             ["a parenthesised write of the caller's key", 'let key = "default"; (key) = args.key; return ctx.kv.get(key);'],
+            ["a shared prefix extended by a self-concatenation of the caller's input", 'let key = "shared:"; key = key + args.name; return ctx.kv.get(key);'],
+            ["a shared prefix extended by a compound assignment of the caller's input", 'let key = "shared:"; key += args.name; return ctx.kv.get(key);'],
+            [
+                "an identity prefix that one branch replaces with a shared one before the caller's input is appended",
+                `let key = \`\${ctx.auth.userId}:\`; if (args.shared) { key = "shared:"; } key += args.name; return ctx.kv.get(key);`,
+            ],
             [
                 "a destructuring write beside an initializer that holds the caller's value",
                 `let key = \`\${ctx.auth.userId}:\${args.name}\`; ({ key } = args); return ctx.kv.get(key);`,

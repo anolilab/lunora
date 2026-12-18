@@ -373,6 +373,8 @@ const isReassignedBinding = (binding: Binding): boolean => {
 interface AssignedValues {
     /** `false` when a write was not modelled (a destructuring target, a `for…of` target), so `values` may be partial. */
     complete: boolean;
+    /** What a write appends to the value the binding already held (`key + x`, `key += x`): the appended expression. */
+    extensions: ReadonlyArray<TsNode>;
     values: ReadonlyArray<TsNode>;
 }
 
@@ -408,7 +410,7 @@ const extendsOwnValue = (value: TsNode, isBinding: (node: TsNode | undefined) =>
 };
 
 /** How one write to a binding counts: a value it takes, one derived from its old value, or one the scan does not model. */
-type WriteKind = { kind: "derived" } | { kind: "unmodelled" } | { kind: "value"; value: TsNode };
+type WriteKind = { kind: "derived" } | { kind: "extension"; value: TsNode } | { kind: "unmodelled" } | { kind: "value"; value: TsNode };
 
 /** Classify the write `reference` (an identifier that is a write target) makes. */
 const classifyWrite = (reference: TsNode, isBinding: (node: TsNode | undefined) => boolean): WriteKind => {
@@ -417,10 +419,13 @@ const classifyWrite = (reference: TsNode, isBinding: (node: TsNode | undefined) 
 
     if (Node.isBinaryExpression(parent) && parent.getLeft() === target) {
         const right = parent.getRight();
+        const operator = parent.getOperatorToken().getKind();
 
-        return VALUE_ASSIGNMENT_OPERATORS.has(parent.getOperatorToken().getKind()) && !extendsOwnValue(right, isBinding)
-            ? { kind: "value", value: right }
-            : { kind: "derived" };
+        if (operator === SyntaxKind.PlusEqualsToken || (VALUE_ASSIGNMENT_OPERATORS.has(operator) && extendsOwnValue(right, isBinding))) {
+            return { kind: "extension", value: right };
+        }
+
+        return VALUE_ASSIGNMENT_OPERATORS.has(operator) ? { kind: "value", value: right } : { kind: "derived" };
     }
 
     return Node.isPrefixUnaryExpression(parent) || Node.isPostfixUnaryExpression(parent) ? { kind: "derived" } : { kind: "unmodelled" };
@@ -431,16 +436,17 @@ const classifyWrite = (reference: TsNode, isBinding: (node: TsNode | undefined) 
  * (`key = args.key`, `(key) = args.key`, `key ??= args.key`). The same symbol-resolved scan and target normalization
  * as {@link isReassignedBinding}, so loops and closures are covered wherever the write sits.
  *
- * A write derived from the old value is no new source and is not collected: `+=` and the other compound operators,
- * `++` / `--`, and an assignment that extends the binding's own value ({@link extendsOwnValue}). A write that is not
- * modelled at all (destructuring assignment, a `for…of` / `for…in` target) makes the result `complete: false`, so
+ * A write that appends to the old value (`+=`, an assignment that extends the binding's own value, see
+ * {@link extendsOwnValue}) is collected as an `extension` instead: it keeps the prefix the binding held, so it is only
+ * as scoped as that prefix. The other compound operators and `++` / `--` derive from the old value and are not
+ * collected. A write that is not modelled at all (destructuring assignment, a `for…of` / `for…in` target) makes the result `complete: false`, so
  * a caller keeps the check it had before rather than treat `values` as everything the binding may hold.
  */
 const assignedValuesOf = (binding: VariableDeclaration): AssignedValues => {
     const nameNode = binding.getNameNode();
 
     if (!Node.isIdentifier(nameNode) || isLibraryDeclarationFile(binding.getSourceFile())) {
-        return { complete: true, values: [] };
+        return { complete: true, extensions: [], values: [] };
     }
 
     let found = ASSIGNED_VALUES_CACHE.get(binding.compilerNode);
@@ -449,6 +455,7 @@ const assignedValuesOf = (binding: VariableDeclaration): AssignedValues => {
         const name = nameNode.getText();
         const isBinding = (node: TsNode | undefined): boolean =>
             Node.isIdentifier(node) && node.getText() === name && declarationOf(node)?.compilerNode === binding.compilerNode;
+        const extensions: TsNode[] = [];
         const values: TsNode[] = [];
         let complete = true;
 
@@ -459,14 +466,33 @@ const assignedValuesOf = (binding: VariableDeclaration): AssignedValues => {
 
             const write = classifyWrite(reference, isBinding);
 
-            if (write.kind === "value") {
-                values.push(write.value);
-            } else if (write.kind === "unmodelled") {
-                complete = false;
+            switch (write.kind) {
+                case "extension": {
+                    extensions.push(write.value);
+
+                    break;
+                }
+
+                case "unmodelled": {
+                    complete = false;
+
+                    break;
+                }
+
+                case "value": {
+                    values.push(write.value);
+
+                    break;
+                }
+
+                default: {
+                    // "derived": a write from the old value, no new source.
+                    break;
+                }
             }
         }
 
-        found = { complete, values };
+        found = { complete, extensions, values };
         ASSIGNED_VALUES_CACHE.set(binding.compilerNode, found);
     }
 

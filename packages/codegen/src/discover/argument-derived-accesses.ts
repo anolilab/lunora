@@ -257,12 +257,19 @@ const keyEntries = (key: TsNode, hopsLeft = 1): TsNode[] => {
     return [...parts, ...added.flatMap((entry) => elementEntries(entry))];
 };
 
+/** What a reassigned binding may hold: the values written to it, and what is appended to whichever of them is live. */
+interface ReassignedValues {
+    extensions: ReadonlyArray<TsNode>;
+    values: ReadonlyArray<TsNode>;
+}
+
 /**
- * The values a reassigned `let` / `var` may hold when read: its initializer and every plain assignment to it, or
- * `undefined` when `node` is not such a binding or no value is visible. Which one is live at the read is a question
- * of control flow, so each is a candidate and the key is reported when any of them is caller-chosen and unscoped.
+ * The values a reassigned `let` / `var` may hold when read: its initializer and every plain assignment to it, with
+ * what is appended to it (`key += x`). `undefined` when `node` is not such a binding, a write is not modelled, or no
+ * value is visible. Which write is live at the read is a question of control flow, so each is a candidate and the
+ * key is reported when any of them is caller-chosen and unscoped.
  */
-const valuesOfReassignedBinding = (node: TsNode): TsNode[] | undefined => {
+const reassignedValuesOf = (node: TsNode): ReassignedValues | undefined => {
     const direct = unwrapTypeWrappers(node);
     const declaration = Node.isIdentifier(direct) ? declarationOf(direct) : undefined;
 
@@ -280,7 +287,7 @@ const valuesOfReassignedBinding = (node: TsNode): TsNode[] | undefined => {
     const initializer = declaration.getInitializer();
     const values = [...(initializer === undefined ? [] : [initializer]), ...assigned.values];
 
-    return values.length === 0 ? undefined : values;
+    return values.length === 0 && assigned.extensions.length === 0 ? undefined : { extensions: assigned.extensions, values };
 };
 
 /** The IR row for a sink call where an entry of the `config.argIndex` argument is arg-derived and unscoped, or `undefined`. */
@@ -318,9 +325,20 @@ const accessInCall = (call: CallExpression, relativePath: string, config: Argume
     // A list-taking sink (`getMany`) is judged entry by entry; every other sink's argument is one key, judged whole.
     // Either way a key held in a reassigned binding stands for each value that binding may hold.
     const splitsBatch = config.listMethods?.has(method) === true;
-    const entries = (splitsBatch ? keyEntries(key) : [key]).flatMap(
-        (entry) => valuesOfReassignedBinding(entry)?.flatMap((value) => (splitsBatch ? keyEntries(value, 0) : [value])) ?? [entry],
-    );
+    // What is appended keeps the prefix of the value it extends, so it is only as scoped as that prefix: it is a
+    // candidate of its own when some value it may extend is not scoped.
+    const candidatesOf = (entry: TsNode): TsNode[] => {
+        const held = reassignedValuesOf(entry);
+
+        if (held === undefined) {
+            return [entry];
+        }
+
+        const prefixScoped = held.values.length > 0 && held.values.every((value) => isScoped(value));
+
+        return [...held.values, ...(prefixScoped ? [] : held.extensions)].flatMap((value) => (splitsBatch ? keyEntries(value, 0) : [value]));
+    };
+    const entries = (splitsBatch ? keyEntries(key) : [key]).flatMap((entry) => candidatesOf(entry));
 
     if (!entries.some((entry) => isCallerChosen(entry))) {
         return undefined;
