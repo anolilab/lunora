@@ -5649,6 +5649,34 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         ),
     );
 
+    const assertAdminTicketUsable = (access: WsAdminAccess, pathname: string): void => {
+        // A named ticket whose token is revoked or expired is refused outright. Falling through would open an ordinary socket
+        // on the default shard with the ticket still in its URL, which says nothing to the console about why it is not live.
+        if (access.kind === "refused") {
+            throw new LunoraError("the admin ticket is no longer valid: its token was revoked or has expired, or cannot be checked", {
+                code: "ADMIN_FORBIDDEN",
+                status: 403,
+            });
+        }
+
+        // A route socket (`defineWebSocket`) runs the app's own handlers, which an admin ticket would otherwise let past the
+        // session credential. A named token's socket is for the console's reads only.
+        if (access.kind === "named" && socketRoutePaths.has(pathname)) {
+            throw new LunoraError("a named admin token's ticket opens the Studio console's socket only, not an app WebSocket route", {
+                code: "ADMIN_FORBIDDEN",
+                status: 403,
+            });
+        }
+    };
+
+    const logUpgradeRefusal = (error: unknown, hasIdentity: boolean, shardKey: string): void => {
+        if (isRefusal(error)) {
+            // An anonymous caller is the common, expected cause; name it apart
+            // from a resolved identity that simply doesn't own the shard.
+            logRefusal({ code: hasIdentity ? error.code : "WS_NO_IDENTITY", hasIdentity, shardKey, transport: "ws" }, error);
+        }
+    };
+
     const handleWebSocketUpgrade = async (request: Request, env: unknown, url: URL): Promise<Response> => {
         if (!isWebSocketUpgrade(request)) {
             throw new LunoraError("WebSocket upgrade header missing", { code: "BAD_REQUEST", status: 426 });
@@ -5698,34 +5726,14 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         // admin-prefixed socket surface (`stream`) is refused outright there.
         const access = await resolveWsAdminAccess(request);
 
-        // A named ticket whose token is revoked or expired is refused outright. Falling through would open an ordinary socket
-        // on the default shard with the ticket still in its URL, which says nothing to the console about why it is not live.
-        if (access.kind === "refused") {
-            throw new LunoraError("the admin ticket is no longer valid: its token was revoked or has expired, or cannot be checked", {
-                code: "ADMIN_FORBIDDEN",
-                status: 403,
-            });
-        }
-
-        // A route socket (`defineWebSocket`) runs the app's own handlers, which an admin ticket would otherwise let past the
-        // session credential. A named token's socket is for the console's reads only.
-        if (access.kind === "named" && socketRoutePaths.has(url.pathname)) {
-            throw new LunoraError("a named admin token's ticket opens the Studio console's socket only, not an app WebSocket route", {
-                code: "ADMIN_FORBIDDEN",
-                status: 403,
-            });
-        }
+        assertAdminTicketUsable(access, url.pathname);
 
         const adminUpgrade = access.kind === "root" || access.kind === "named";
 
         try {
             await assertShardAuthorized(identity, shardKey, adminUpgrade);
         } catch (error) {
-            if (isRefusal(error)) {
-                // An anonymous caller is the common, expected cause; name it apart
-                // from a resolved identity that simply doesn't own the shard.
-                logRefusal({ code: identity === null ? "WS_NO_IDENTITY" : error.code, hasIdentity: identity !== null, shardKey, transport: "ws" }, error);
-            }
+            logUpgradeRefusal(error, identity !== null, shardKey);
 
             throw error;
         }
