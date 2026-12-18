@@ -1,5 +1,5 @@
 import type { LunoraErrorCode } from "@lunora/errors";
-import { LunoraError } from "@lunora/errors";
+import { getCatalogEntry, LunoraError } from "@lunora/errors";
 import { decodeWire } from "@lunora/wire";
 
 import { getRetryAfterMs, TransportError } from "./errors";
@@ -152,10 +152,15 @@ const buildStreamError = (message: ServerErrorMessage): Error => {
     const { code, messageText } = parseServerError(message, "stream error");
     const frame = message.error as { docsUrl?: unknown; hint?: unknown; why?: unknown } | undefined;
     const why = frame?.why;
+    // The wire carries no status; passing one keeps this rebuild from warning about the code.
     const error: Error & { why?: string } =
         code === undefined
             ? new Error(messageText)
-            : new LunoraError(code, messageText, { ...frameHintOption(frame?.hint), ...frameDocumentationUrlOption(frame?.docsUrl) });
+            : new LunoraError(code, messageText, {
+                  ...frameHintOption(frame?.hint),
+                  ...frameDocumentationUrlOption(frame?.docsUrl),
+                  status: getCatalogEntry(code)?.status ?? 500,
+              });
 
     if (typeof why === "string") {
         error.why = why;

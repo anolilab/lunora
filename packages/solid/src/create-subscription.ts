@@ -1,6 +1,6 @@
 import type { ArgsOf, FunctionReference, ReturnOf, SubscriptionErrorCallback } from "@lunora/client";
 import { createQuerySubscription } from "@lunora/client/query";
-import { LunoraError } from "@lunora/errors";
+import { getCatalogEntry, LunoraError } from "@lunora/errors";
 import type { Accessor } from "solid-js";
 import { createSignal } from "solid-js";
 
@@ -59,8 +59,13 @@ const createSubscription = <F extends FunctionReference>(
                     // present, surface a `LunoraError` (its `.code` is typed);
                     // otherwise fall back to a bare `Error`.
                     // The server's `why` explanation rides along the same way, as on the other adapters.
+                    // The wire carries no status; passing one keeps this rebuild from warning about the code.
                     const normalized = Object.assign(
-                        subscriptionError.code ? new LunoraError(subscriptionError.code, subscriptionError.message) : new Error(subscriptionError.message),
+                        subscriptionError.code
+                            ? new LunoraError(subscriptionError.code, subscriptionError.message, {
+                                  status: getCatalogEntry(subscriptionError.code)?.status ?? 500,
+                              })
+                            : new Error(subscriptionError.message),
                         subscriptionError.why === undefined ? {} : { why: subscriptionError.why },
                     );
 
