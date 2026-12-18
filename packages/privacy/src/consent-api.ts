@@ -134,7 +134,7 @@ const holdsProof = async (request: Request, subjectId: string, storedDigest: str
 };
 
 /** The field when the pack's proof config keeps it, and the request carries it. */
-const kept = (value: null | string, keep: boolean): string | undefined => (keep && value !== null ? value : undefined);
+const kept = (value: null | string | undefined, keep: boolean): string | undefined => (keep ? (value ?? undefined) : undefined);
 
 const postSubject = async (request: Request, deps: RouteDeps): Promise<Response> => {
     const { policies, store } = deps;
@@ -212,7 +212,7 @@ const postSubject = async (request: Request, deps: RouteDeps): Promise<Response>
             country: orUndefined(input.country),
             fingerprint: orUndefined(input.fingerprint),
             gpc: orUndefined(input.gpc),
-            language: kept(input.language ?? null, proof.storeLanguage),
+            language: kept(input.language, proof.storeLanguage),
             metadata: orUndefined(input.metadata),
             region: orUndefined(input.region),
             uiSource: orUndefined(input.uiSource),
