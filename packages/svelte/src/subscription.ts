@@ -1,6 +1,6 @@
 import type { ArgsOf, FunctionReference, LunoraClient, ReturnOf, SubscriptionErrorCallback, Unsubscribe } from "@lunora/client";
 import { createQuerySubscription } from "@lunora/client/query";
-import { LunoraError } from "@lunora/errors";
+import { getCatalogEntry, LunoraError } from "@lunora/errors";
 import type { Readable } from "svelte/store";
 import { readable, writable } from "svelte/store";
 
@@ -95,10 +95,13 @@ function subscription<F extends FunctionReference>(
                     onError: (subscriptionError) => {
                         // Preserve the server-supplied `code` (matching Vue/Solid's
                         // subscription primitives) so consumers can branch on it.
+                        // The wire carries no status: a custom code keeps the 500 it always had, explicitly, so rebuilding it does not read as an authoring mistake.
                         const error = Object.assign(
                             subscriptionError.code === undefined
                                 ? new Error(subscriptionError.message)
-                                : new LunoraError(subscriptionError.code, subscriptionError.message),
+                                : new LunoraError(subscriptionError.code, subscriptionError.message, {
+                                      status: getCatalogEntry(subscriptionError.code)?.status ?? 500,
+                                  }),
                             subscriptionError.why === undefined ? {} : { why: subscriptionError.why },
                         );
 

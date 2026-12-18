@@ -187,8 +187,8 @@ const referencePath = (reference: unknown): string => {
  * machine-readable `code` and any wire-encoded `data`, so a server-side caller can
  * branch on the verdict exactly like a browser caller.
  */
-const reconstructShardError = (error: { code: string; data?: unknown; message: string; why?: unknown }): LunoraError => {
-    const rebuilt = new LunoraError(error.code, error.message);
+const reconstructShardError = (error: { code: string; data?: unknown; message: string; why?: unknown }, status: number): LunoraError => {
+    const rebuilt = new LunoraError(error.code, error.message, { status });
 
     if (error.data !== undefined) {
         (rebuilt as LunoraError & { data?: unknown }).data = decodeWire(error.data);
@@ -308,7 +308,7 @@ const buildShardClient = (options: ShardClientOptions, resolveNamespace: () => S
             }
 
             if ("error" in body) {
-                throw reconstructShardError(body.error);
+                throw reconstructShardError(body.error, response.status);
             }
 
             // A non-2xx whose body parsed as JSON but carried no `error` envelope

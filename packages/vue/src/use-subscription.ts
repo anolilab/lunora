@@ -1,6 +1,6 @@
 import type { ArgsOf, FunctionReference, ReturnOf } from "@lunora/client";
 import { createQuerySubscription } from "@lunora/client/query";
-import { LunoraError } from "@lunora/errors";
+import { getCatalogEntry, LunoraError } from "@lunora/errors";
 import { stableWireKey } from "@lunora/wire";
 import type { MaybeRefOrGetter, Ref } from "vue";
 import { onScopeDispose, ref, shallowRef, toValue, watch } from "vue";
@@ -73,10 +73,13 @@ const useSubscription = <F extends FunctionReference>(
                         // Preserve the server-supplied `code` so consumers of the
                         // `error` ref can branch on the error kind (UNAUTHORIZED
                         // vs NOT_FOUND, …) instead of only seeing a flat message.
+                        // The wire carries no status: a custom code keeps the 500 it always had, explicitly, so rebuilding it does not read as an authoring mistake.
                         error.value = Object.assign(
                             subscriptionError.code === undefined
                                 ? new Error(subscriptionError.message)
-                                : new LunoraError(subscriptionError.code, subscriptionError.message),
+                                : new LunoraError(subscriptionError.code, subscriptionError.message, {
+                                      status: getCatalogEntry(subscriptionError.code)?.status ?? 500,
+                                  }),
                             subscriptionError.why === undefined ? {} : { why: subscriptionError.why },
                         );
                         data.value = undefined;
