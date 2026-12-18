@@ -1,3 +1,7 @@
+## @lunora/config [1.0.0-alpha.499](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.498...@lunora/config@1.0.0-alpha.499) (2026-12-18)
+
+- fix(container): log a hard-timeout signal as stopping, not stopped (#1962)
+
 ## @lunora/config [1.0.0-alpha.498](https://github.com/anolilab/lunora/compare/@lunora/config@1.0.0-alpha.497...@lunora/config@1.0.0-alpha.498) (2026-12-18)
 
 - fix(vite): read codegen inputs from the named config, skip it under celld (#1913)
