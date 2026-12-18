@@ -4575,19 +4575,25 @@ class LunoraClient {
      * wake would ask for, and a parked one is reopened by {@link resumeParkedSockets}.
      */
     private wakeConnections(): void {
-        if (this.closed || (this.tabCoordinator !== undefined && !this.tabCoordinator.isLeader())) {
+        if (this.closed) {
             return;
         }
 
-        for (const conn of this.connections.values()) {
-            if (conn.reconnectTimer === undefined || conn.parked === true) {
-                continue;
-            }
+        // A cross-tab follower owns no shard socket, but it can own a route or scheduled-jobs socket, so only the shard
+        // loop is leader-only.
+        if (this.tabCoordinator === undefined || this.tabCoordinator.isLeader()) {
+            for (const conn of this.connections.values()) {
+                // `ensureSocket` leaves an earlier timer armed, so a socket a subscribe has since started is `connecting`
+                // with a timer still set: resetting its backoff would shorten the next retry for nothing.
+                if (conn.wsState !== "idle" || conn.reconnectTimer === undefined || conn.parked === true) {
+                    continue;
+                }
 
-            clearTimeout(conn.reconnectTimer);
-            conn.reconnectTimer = undefined;
-            conn.reconnect.reset();
-            this.ensureSocket(conn.shardKey);
+                clearTimeout(conn.reconnectTimer);
+                conn.reconnectTimer = undefined;
+                conn.reconnect.reset();
+                this.ensureSocket(conn.shardKey);
+            }
         }
 
         for (const wake of this.supplementaryWakes) {

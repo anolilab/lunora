@@ -131,6 +131,70 @@ describe("reconnect wake", () => {
         expect(sockets).toHaveLength(1);
     });
 
+    it("keeps the grown backoff of a shard socket that a subscribe has since started connecting", () => {
+        expect.assertions(3);
+
+        const harness = createSocketHarness();
+
+        ({ sockets } = harness);
+        client = new LunoraClient({
+            fetch: vi.fn<typeof fetch>(async () => jsonResponse({ result: { ok: true } })),
+            heartbeatIntervalMs: 0,
+            reconnect: { initialDelayMs: 1000, jitter: false, maxDelayMs: BACKOFF_MS },
+            url: "https://app.example",
+            WebSocket: harness.WebSocket,
+        });
+        client.subscribe(list, {}, () => undefined);
+        sockets[0]?.open();
+        // Arms a 1 s retry and leaves the next one at 2 s.
+        sockets[0]?.triggerClose();
+        // A second subscription starts a socket at once; the 1 s timer stays armed behind it.
+        client.subscribe(fnRef("messages:other"), {}, () => undefined);
+
+        expect(sockets).toHaveLength(2);
+
+        windowStub.dispatchEvent(new Event("online"));
+        sockets[1]?.triggerClose();
+        vi.advanceTimersByTime(1000);
+
+        // A reset by the wake would have retried at 1 s.
+        expect(sockets).toHaveLength(2);
+
+        vi.advanceTimersByTime(1000);
+
+        expect(sockets).toHaveLength(3);
+    });
+
+    it("reconnects a route socket on a follower tab, which owns no shard socket", () => {
+        expect.assertions(2);
+
+        const harness = createSocketHarness();
+
+        ({ sockets } = harness);
+        client = new LunoraClient({
+            heartbeatIntervalMs: 0,
+            reconnect: { initialDelayMs: BACKOFF_MS, jitter: false, maxDelayMs: BACKOFF_MS },
+            url: "https://app.example",
+            WebSocket: harness.WebSocket,
+        });
+        client.connectWebSocket("/chat", { onMessage: () => undefined });
+        sockets[0]?.open();
+        sockets[0]?.triggerClose();
+
+        const holder = client as unknown as { tabCoordinator: { isLeader: () => boolean } | undefined };
+
+        holder.tabCoordinator = { isLeader: () => false };
+        windowStub.dispatchEvent(new Event("online"));
+        // Back to no coordinator, so the client's own `close()` has nothing of the stand-in to tear down.
+        holder.tabCoordinator = undefined;
+
+        expect(sockets).toHaveLength(2);
+
+        vi.advanceTimersByTime(BACKOFF_MS);
+
+        expect(sockets).toHaveLength(2);
+    });
+
     it("reconnects a dropped route socket at once, and only one", () => {
         expect.assertions(4);
 
