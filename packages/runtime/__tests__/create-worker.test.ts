@@ -4273,6 +4273,130 @@ describe("createWorker — live streams and socket paths", () => {
         expect(body).toMatchObject({ stream: "posts", topic: "post:1" });
     });
 
+    it("forwards a live revoke to the internal revoke endpoint with the stream, topic, user and reason, and resolves the shard's count", async () => {
+        expect.assertions(4);
+
+        shard.response = Response.json({ revoked: 3 });
+
+        let ended: number | undefined;
+        const worker = createWorker({
+            httpRouter: honoApp((app) =>
+                app.post("/remove", async (c) => {
+                    ended = await c.var.lunora.live?.revoke({ __lunoraLive: "posts", topic: "post:1" }, { reason: "removed", userId: "u1" });
+
+                    return new Response("revoked");
+                }),
+            ),
+            shardDO: shard.namespace,
+        });
+
+        const res = await worker.fetch(new Request("https://app.example/remove", { method: "POST" }), {}, fakeContext);
+        const forwarded = shard.calls[0]?.request;
+
+        expect(res.status).toBe(200);
+        expect(new URL(forwarded?.url ?? "").pathname).toBe("/_lunora/live/revoke");
+        await expect(forwarded?.json()).resolves.toStrictEqual({ reason: "removed", stream: "posts", topic: "post:1", userId: "u1" });
+        expect(ended).toBe(3);
+    });
+
+    it("throws the shard's refusal from live.revoke, so a revoke a relay did not confirm is not taken for a done one", async () => {
+        expect.assertions(1);
+
+        shard.response = Response.json({ error: { code: "LIVE_REVOKE_INCOMPLETE", message: "relay 1 did not confirm the live revoke" } }, { status: 502 });
+
+        let thrown: unknown;
+        const worker = createWorker({
+            httpRouter: honoApp((app) =>
+                app.post("/remove", async (c) => {
+                    try {
+                        await c.var.lunora.live?.revoke({ __lunoraLive: "posts", topic: "post:1" }, { userId: "u1" });
+                    } catch (error) {
+                        thrown = error;
+                    }
+
+                    return new Response("done");
+                }),
+            ),
+            shardDO: shard.namespace,
+        });
+
+        await worker.fetch(new Request("https://app.example/remove", { method: "POST" }), {}, fakeContext);
+
+        expect(thrown).toMatchObject({ code: "LIVE_REVOKE_INCOMPLETE", status: 502 });
+    });
+
+    it("refuses ctx.live.revoke when the worker is built with liveStreams: false, before any forward", async () => {
+        expect.assertions(2);
+
+        let thrown: unknown;
+        const worker = createWorker({
+            httpRouter: honoApp((app) =>
+                app.post("/remove", async (c) => {
+                    try {
+                        await c.var.lunora.live?.revoke({ __lunoraLive: "posts", topic: "post:1" }, { userId: "u1" });
+                    } catch (error) {
+                        thrown = error;
+                    }
+
+                    return new Response("done");
+                }),
+            ),
+            liveStreams: false,
+            shardDO: shard.namespace,
+        });
+
+        await worker.fetch(new Request("https://app.example/remove", { method: "POST" }), {}, fakeContext);
+
+        expect(thrown).toMatchObject({ code: "LIVE_STREAMS_UNSUPPORTED", status: 501 });
+        expect(shard.calls).toHaveLength(0);
+    });
+
+    it("refuses an HTTP action revoke on a non-default shard the caller may not address, before any forward", async () => {
+        expect.assertions(2);
+
+        let thrown: unknown;
+        const worker = createWorker({
+            authorizeShard: () => false,
+            httpRouter: honoApp((app) =>
+                app.post("/remove", async (c) => {
+                    try {
+                        await c.var.lunora.live?.revoke({ __lunoraLive: "posts", topic: "post:1" }, { shardKey: "victim-shard", userId: "u1" });
+                    } catch (error) {
+                        thrown = error;
+                    }
+
+                    return new Response("done");
+                }),
+            ),
+            shardDO: shard.namespace,
+        });
+
+        await worker.fetch(new Request("https://app.example/remove", { method: "POST" }), {}, fakeContext);
+
+        expect(thrown).toMatchObject({ code: "FORBIDDEN_SHARD", status: 403 });
+        expect(shard.calls).toHaveLength(0);
+    });
+
+    it("hands a queue consumer a live revoke that forwards to the shard it names", async () => {
+        expect.assertions(3);
+
+        shard.response = Response.json({ revoked: 1 });
+
+        let ended: number | undefined;
+        const worker = createWorker({
+            queue: async (_batch, _env, _context, _trigger, live) => {
+                ended = await live.revoke({ __lunoraLive: "posts", topic: "post:1" }, { shardKey: "tenant-42", userId: "u1" });
+            },
+            shardDO: shard.namespace,
+        });
+
+        await worker.queue?.({ messages: [], queue: "removals" }, {}, fakeContext);
+
+        expect(new URL(shard.calls[0]?.request.url ?? "").pathname).toBe("/_lunora/live/revoke");
+        expect(shard.calls[0]?.shardKey).toBe("tenant-42");
+        expect(ended).toBe(1);
+    });
+
     it("refuses ctx.live.publish from the HTTP context when the worker is built with liveStreams: false", async () => {
         expect.assertions(3);
 

@@ -55,9 +55,34 @@ interface RelayDouble {
     /** The status this relay answers a forwarded live control call with; `404` when it holds no socket for it. Defaults to `204`. */
     liveStatus?: number;
     posts: Record<string, unknown>[];
+    /** How many grants this relay reports ending for a forwarded live revoke. Defaults to `0`. */
+    revoked?: number;
+    /** The status this relay answers a forwarded live revoke with. Defaults to `200`. */
+    revokeStatus?: number;
     /** `true` to accept a forwarded request and never answer it. */
     stalled?: boolean;
 }
+
+/** A relay's answer to a forwarded live revoke: its count, or (with a tracked `body`) a stream the owner may cancel, once its `gate` opens. */
+const revokeAnswer = async (relay: RelayDouble): Promise<Response> => {
+    await (relay.gate ?? Promise.resolve());
+
+    const status = relay.revokeStatus ?? 200;
+    const tracked = relay.body;
+
+    if (tracked === undefined) {
+        return Response.json({ revoked: relay.revoked ?? 0 }, { status });
+    }
+
+    return new Response(
+        new ReadableStream({
+            cancel: () => {
+                tracked.cancel();
+            },
+        }),
+        { status },
+    );
+};
 
 const ownerFor = (
     sql: SqlExec,
@@ -95,6 +120,10 @@ const ownerFor = (
                     return new Promise<Response>(() => {
                         // Never settles: the relay is stalled.
                     });
+                }
+
+                if (message["type"] === "relay_live_revoke") {
+                    return revokeAnswer(relay);
                 }
 
                 const isFrame = message["type"] === "relay_frame" || message["type"] === "relay_live_frame" || message["type"] === "relay_shape_poke";
@@ -1619,6 +1648,170 @@ describe("relay hub", () => {
             expect(liveFramesIn(relayAt(relays, 0))).toHaveLength(0);
         });
 
+        describe("live revoke", () => {
+            const revokeCall = { key: "k1", reason: "removed", stream: "s", topic: "feed", userId: "u1" };
+            const revokesIn = (relay: RelayDouble): Record<string, unknown>[] => relay.posts.filter((post) => post["type"] === "relay_live_revoke");
+
+            it("asks every relay that holds a grant and adds up their counts, so one user's sockets on two relays both end", async () => {
+                expect.assertions(3);
+
+                const relays = new Map<number, RelayDouble>([
+                    [0, { down: false, posts: [], revoked: 2 }],
+                    [1, { down: false, posts: [], revoked: 1 }],
+                ]);
+                const owner = ownerOf(relays);
+
+                await attach(owner, 0);
+                await attach(owner, 1);
+                await grant(owner);
+
+                await expect(owner.forwardLiveRevoke(revokeCall)).resolves.toBe(3);
+
+                expect(revokesIn(relayAt(relays, 0))).toStrictEqual([{ ...revokeCall, type: "relay_live_revoke" }]);
+                expect(revokesIn(relayAt(relays, 1))).toHaveLength(1);
+            });
+
+            it("skips a relay that never held a grant", async () => {
+                expect.assertions(2);
+
+                const relays = new Map<number, RelayDouble>([
+                    [0, { down: false, posts: [], revoked: 1 }],
+                    // Answers 404 to the grant, as a relay does for a connection it does not hold.
+                    [1, { down: false, liveStatus: 404, posts: [] }],
+                ]);
+                const owner = ownerOf(relays);
+
+                await attach(owner, 0);
+                await attach(owner, 1);
+                await grant(owner);
+
+                await expect(owner.forwardLiveRevoke(revokeCall)).resolves.toBe(1);
+
+                expect(revokesIn(relayAt(relays, 1))).toStrictEqual([]);
+            });
+
+            it("answers 0 without a relay call when no relay holds a grant", async () => {
+                expect.assertions(2);
+
+                const relays = new Map<number, RelayDouble>([[0, { down: false, posts: [] }]]);
+                const owner = ownerOf(relays);
+
+                await attach(owner, 0);
+
+                await expect(owner.forwardLiveRevoke(revokeCall)).resolves.toBe(0);
+
+                expect(relayAt(relays, 0).posts).toStrictEqual([]);
+            });
+
+            it("rejects when a relay that holds a grant is unreachable, rather than report a count that missed it", async () => {
+                expect.assertions(2);
+
+                const relays = new Map<number, RelayDouble>([
+                    [0, { down: false, posts: [], revoked: 1 }],
+                    [1, { down: false, posts: [] }],
+                ]);
+                const owner = ownerOf(relays);
+
+                await attach(owner, 0);
+                await attach(owner, 1);
+                await grant(owner);
+                relayAt(relays, 1).down = true;
+
+                await expect(owner.forwardLiveRevoke(revokeCall)).rejects.toThrow("did not confirm");
+
+                // The reachable relay was still asked: one down relay does not leave the others standing.
+                expect(revokesIn(relayAt(relays, 0))).toHaveLength(1);
+            });
+
+            it("rejects when a relay answers with an error status", async () => {
+                expect.assertions(1);
+
+                const relays = new Map<number, RelayDouble>([[0, { down: false, posts: [] }]]);
+                const owner = ownerOf(relays);
+
+                await attach(owner, 0);
+                await grant(owner);
+                relayAt(relays, 0).revokeStatus = 500;
+
+                await expect(owner.forwardLiveRevoke(revokeCall)).rejects.toThrow("did not confirm");
+            });
+
+            it("rejects, rather than wait for ever, when a relay holding a grant never answers", async () => {
+                expect.assertions(1);
+
+                const relays = new Map<number, RelayDouble>([[0, { down: false, posts: [] }]]);
+                const owner = ownerOf(relays);
+
+                await attach(owner, 0);
+                await grant(owner);
+                relayAt(relays, 0).stalled = true;
+
+                vi.useFakeTimers();
+
+                try {
+                    await Promise.all([expect(owner.forwardLiveRevoke(revokeCall)).rejects.toThrow("did not confirm"), vi.advanceTimersByTimeAsync(2000)]);
+                } finally {
+                    vi.useRealTimers();
+                }
+            });
+
+            it("releases the body of an answer that lands after the deadline", async () => {
+                expect.assertions(2);
+
+                const body = trackedBody();
+                const relays = new Map<number, RelayDouble>([[0, { down: false, posts: [] }]]);
+                const owner = ownerOf(relays);
+
+                await attach(owner, 0);
+                await grant(owner);
+
+                let releaseAnswer: () => void = () => undefined;
+                const late = relayAt(relays, 0);
+
+                late.body = body;
+                late.gate = new Promise<void>((resolve) => {
+                    releaseAnswer = resolve;
+                });
+
+                vi.useFakeTimers();
+
+                try {
+                    await Promise.all([expect(owner.forwardLiveRevoke(revokeCall)).rejects.toThrow("did not confirm"), vi.advanceTimersByTimeAsync(2000)]);
+                } finally {
+                    vi.useRealTimers();
+                }
+
+                // The relay answers only now, past the deadline: nobody reads it, so the owner must cancel it.
+                releaseAnswer();
+                await body.settled;
+
+                expect(body.cancelled).toBe(true);
+            });
+
+            it("reaches a relay whose first grant is still in flight, since it may store the grant after the revoke", async () => {
+                expect.assertions(1);
+
+                const relays = new Map<number, RelayDouble>([[0, { down: false, posts: [], revoked: 1 }]]);
+                const owner = ownerOf(relays);
+
+                await attach(owner, 0);
+
+                let releaseAnswer: () => void = () => undefined;
+
+                relayAt(relays, 0).gate = new Promise<void>((resolve) => {
+                    releaseAnswer = resolve;
+                });
+
+                const subscribing = owner.forwardLiveControl({ action: "subscribe", callerId: "u1", connectionId: "c-alice", key: "k1", subscriptionId: "s1" });
+                const revoking = owner.forwardLiveRevoke(revokeCall);
+
+                releaseAnswer();
+                await subscribing;
+
+                await expect(revoking).resolves.toBe(1);
+            });
+        });
+
         it("refuses a subscribe that the owner sent before an unsubscribe the relay already applied", async () => {
             expect.assertions(2);
 
@@ -1685,6 +1878,47 @@ describe("relay hub", () => {
 
             expect(lateSubscribe.status).toBe(409);
             expect(liveControl).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe("a relay applying a forwarded live revoke", () => {
+        const relayHost = (liveRevoke: RelayHost["liveRevoke"]): RelayHost =>
+            ({
+                doName: () => `${OWNER_KEY}::relay::0`,
+                env: () => {
+                    return {};
+                },
+                getWebSockets: () => [],
+                liveRevoke,
+                readAttachment: () => {
+                    return {};
+                },
+                shardBinding: () => "SHARD",
+                shardJurisdiction: () => undefined,
+                sql: () => database.sql,
+            }) as unknown as RelayHost;
+        const frame = (overrides: Record<string, unknown> = {}): string =>
+            JSON.stringify({ key: "k1", reason: "removed", stream: "s", topic: "feed", type: "relay_live_revoke", userId: "u1", ...overrides });
+
+        it("ends the grants on its own sockets and answers how many ended", async () => {
+            expect.assertions(3);
+
+            const liveRevoke = vi.fn<RelayHost["liveRevoke"]>(() => 2);
+            const response = await deliver(memberOf(relayHost(liveRevoke)), frame());
+
+            expect(response.status).toBe(200);
+            await expect(response.json()).resolves.toStrictEqual({ revoked: 2 });
+            expect(liveRevoke).toHaveBeenCalledWith({ key: "k1", reason: "removed", stream: "s", topic: "feed", userId: "u1" });
+        });
+
+        it("refuses a revoke that names no user, rather than end every anonymous socket's grant", async () => {
+            expect.assertions(2);
+
+            const liveRevoke = vi.fn<RelayHost["liveRevoke"]>(() => 9);
+            const response = await deliver(memberOf(relayHost(liveRevoke)), frame({ userId: "" }));
+
+            expect(response.status).toBe(400);
+            expect(liveRevoke).not.toHaveBeenCalled();
         });
     });
 

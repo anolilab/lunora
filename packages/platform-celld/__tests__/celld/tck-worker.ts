@@ -83,6 +83,19 @@ const buildLiveApp = () => {
             return Response.json({ published: true });
         }),
     );
+    app.post(
+        "/tck-live/revoke",
+        httpAction(async (ctx, request) => {
+            const body: { reason?: string; topic: string; userId: string } = await request.json();
+
+            return Response.json({
+                revoked: await ctx.live.revoke(
+                    { __lunoraLive: feed.id, topic: body.topic },
+                    { ...(body.reason === undefined ? {} : { reason: body.reason }), userId: body.userId },
+                ),
+            });
+        }),
+    );
 
     return app;
 };
@@ -438,8 +451,17 @@ export default {
         // The live stream and its publish action go through `createWorker`, so
         // `ctx.live.publish` and the stream routes reach `TckShard` the way a
         // Lunora app's worker reaches its shard.
-        if (url.pathname.startsWith("/live/tck-feed/") || url.pathname === "/tck-live/publish") {
-            return createWorker({ httpRouter: buildLiveApp(), shardDO: env.LIVE_SHARD }).fetch(request, env, ctx);
+        if (url.pathname.startsWith("/live/tck-feed/") || url.pathname === "/tck-live/publish" || url.pathname === "/tck-live/revoke") {
+            return createWorker({
+                httpRouter: buildLiveApp(),
+                // The leg names its caller in a header, since the fleet has no sign-in: a revoke needs a subscriber that has a user id.
+                resolveIdentity: (incoming) => {
+                    const userId = incoming.headers.get("x-tck-user");
+
+                    return userId === null ? null : { userId };
+                },
+                shardDO: env.LIVE_SHARD,
+            }).fetch(request, env, ctx);
         }
 
         if (url.pathname === "/transport") {

@@ -6205,6 +6205,84 @@ describe("lunoraClient", () => {
                 client.close();
             });
 
+            it("ends a grant the server revoked: one 403 REVOKED error, no more events, the join left, and no grant on the next socket", async () => {
+                expect.assertions(4);
+
+                const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ ok: true })));
+                const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
+                const received: unknown[] = [];
+                const errors: unknown[] = [];
+
+                client.subscribeLiveTopic({
+                    onError: (error) => errors.push(error),
+                    onEvent: (payload) => received.push(payload),
+                    stream: "posts",
+                    topic: "post:1",
+                });
+
+                const socket = latestSocket();
+
+                socket.open();
+                socket.receive({ connectionId: "ws-1", subject: null, type: "identity", whisperAck: true });
+                ackJoin(socket, "post:1");
+
+                await vi.waitFor(() => {
+                    if (liveControlBodies(fetchMock).length === 0) {
+                        throw new Error("grant not sent after the join ack");
+                    }
+                });
+
+                socket.receive({ reason: "removed from the project", stream: "posts", subscriptionIds: ["ws-live-1"], topic: "post:1", type: "live_revoked" });
+                // A duplicate frame and a publish that was already in flight when the revoke landed.
+                socket.receive({ reason: "removed from the project", stream: "posts", subscriptionIds: ["ws-live-1"], topic: "post:1", type: "live_revoked" });
+                socket.receive({ data: { title: "late" }, stream: "posts", topic: "post:1", type: "live" });
+
+                expect(errors).toStrictEqual([{ code: "REVOKED", message: "removed from the project", status: 403, topic: "post:1" }]);
+                expect(received).toStrictEqual([]);
+                // The grant is final, so its membership goes with it.
+                expect(wireFrames(socket)).toContainEqual({ topic: "post:1", type: "whisper_unsubscribe" });
+
+                // A new socket gets no grant for it: the control route is not asked again.
+                socket.receive({ connectionId: "ws-2", subject: null, type: "identity", whisperAck: true });
+                ackJoin(socket, "post:1");
+                await flushMicrotasks();
+
+                expect(liveControlBodies(fetchMock).map((body) => body["action"])).toStrictEqual(["subscribe"]);
+
+                client.close();
+            });
+
+            it("ignores a revocation naming another stream, another topic, or an id it does not hold", async () => {
+                expect.assertions(2);
+
+                const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ ok: true })));
+                const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
+                const received: unknown[] = [];
+                const errors: unknown[] = [];
+
+                client.subscribeLiveTopic({
+                    onError: (error) => errors.push(error),
+                    onEvent: (payload) => received.push(payload),
+                    stream: "posts",
+                    topic: "post:1",
+                });
+
+                const socket = latestSocket();
+
+                socket.open();
+
+                socket.receive({ stream: "other", subscriptionIds: ["ws-live-1"], topic: "post:1", type: "live_revoked" });
+                socket.receive({ stream: "posts", subscriptionIds: ["ws-live-1"], topic: "post:2", type: "live_revoked" });
+                socket.receive({ stream: "posts", subscriptionIds: ["ws-live-9"], topic: "post:1", type: "live_revoked" });
+                socket.receive({ stream: "posts", subscriptionIds: "ws-live-1", topic: "post:1", type: "live_revoked" });
+                socket.receive({ data: { title: "kept" }, stream: "posts", topic: "post:1", type: "live" });
+
+                expect(errors).toStrictEqual([]);
+                expect(received).toStrictEqual([{ title: "kept" }]);
+
+                client.close();
+            });
+
             it("ignores a plain peer whisper on the subscribed topic", async () => {
                 expect.assertions(1);
 

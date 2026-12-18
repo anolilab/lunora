@@ -1397,6 +1397,8 @@ export const createShardDO = (config: ShardDOConfig = {}): new (state: ShardDOSt
                     publish: async (ref: { __lunoraLive: string; topic: string }, payload: unknown, publishOptions?: { shardKey?: string }): Promise<void> => {
                         await this.publishLiveFromAction(ref.topic, payload, { ...publishOptions, stream: ref.__lunoraLive });
                     },
+                    revoke: (ref: { __lunoraLive: string; topic: string }, revokeOptions: { reason?: string; shardKey?: string; userId: string }): Promise<number> =>
+                        this.revokeLiveFromAction(ref.topic, { ...revokeOptions, stream: ref.__lunoraLive }),
                 };
                 ctx.live = live;
             }

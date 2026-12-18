@@ -1,4 +1,5 @@
 import { LunoraError } from "@lunora/errors";
+import { OwnerRelay } from "@lunora/shard-engine";
 import { encodeWire } from "@lunora/wire";
 import { describe, expect, it, vi } from "vitest";
 
@@ -94,6 +95,11 @@ class LiveShard extends ShardDO {
     /** What a scheduled job's or queue consumer's `ctx.live.publish` calls on the shard it runs in. */
     public publishFromAction(topic: string, payload: unknown, options: { shardKey?: string; stream: string }): Promise<number> {
         return this.publishLiveFromAction(topic, payload, options);
+    }
+
+    /** What a scheduled job's or queue consumer's `ctx.live.revoke` calls on the shard it runs in. */
+    public revokeFromAction(topic: string, options: { reason?: string; shardKey?: string; stream: string; userId: string }): Promise<number> {
+        return this.revokeLiveFromAction(topic, options);
     }
 }
 
@@ -204,6 +210,26 @@ const control = async (shard: LiveShard, body: Record<string, unknown>): Promise
 
 const publish = async (shard: LiveShard, body: Record<string, unknown>): Promise<Response> =>
     shard.fetch(new Request("https://x/_lunora/live/publish", { body: JSON.stringify(body), method: "POST" }));
+
+const revoke = async (shard: LiveShard, body: Record<string, unknown>): Promise<Response> =>
+    shard.fetch(new Request("https://x/_lunora/live/revoke", { body: JSON.stringify(body), method: "POST" }));
+
+/** An SSE connection opened by `userId`, the caller the worker stamps on the connect request. */
+const connectUser = async (shard: LiveShard, userId: string): Promise<{ connectionId: string; reader: SseReader }> => {
+    const response = await shard.fetch(new Request("https://x/_lunora/live/connect", { headers: { "x-lunora-userid": userId }, method: "GET" }));
+    const connectionId = response.headers.get("x-lunora-live-connection");
+
+    if (connectionId === null) {
+        throw new Error("no connection id header");
+    }
+
+    const reader = new SseReader(response);
+
+    // The opening comment flushes the connection id header; consume it so a test reads only the frames it caused.
+    await reader.next();
+
+    return { connectionId, reader };
+};
 
 /** A control call as `userId`, the caller the worker stamps on it. */
 const controlAs = async (shard: LiveShard, userId: string, body: Record<string, unknown>): Promise<Response> =>
@@ -800,6 +826,31 @@ describe("shardDO live streams", () => {
         expect(response.status).toBe(400);
     });
 
+    it("refuses revoke as a control action; revoke has its own endpoint", async () => {
+        expect.assertions(2);
+
+        const shard = makeShard([]);
+        const alice = await connectUser(shard, "alice");
+
+        await controlAs(shard, "alice", { action: "subscribe", connectionId: alice.connectionId, stream: "s", subscriptionId: "a1", topic: "feed" });
+
+        const response = await controlAs(shard, "alice", {
+            action: "revoke",
+            connectionId: alice.connectionId,
+            stream: "s",
+            subscriptionId: "a1",
+            topic: "feed",
+            userId: "alice",
+        });
+
+        expect(response.status).toBe(400);
+
+        // The subscription is still there: nothing was ended through the control route.
+        await publish(shard, { data: "x", stream: "s", topic: "feed" });
+
+        await expect(alice.reader.next()).resolves.toEqual({ data: { data: "x", topic: "feed" }, event: "live" });
+    });
+
     it("ignores a topics query string on connect: no subscription is granted before a subscribe", async () => {
         expect.assertions(1);
 
@@ -1234,5 +1285,242 @@ describe("shardDO live wire contract", () => {
         const freed = await subscribe(64);
 
         expect(freed.status).toBe(200);
+    });
+});
+
+describe("shardDO live revoke", () => {
+    const subscribeSse = async (shard: LiveShard, userId: string, connectionId: string, subscriptionId: string, topic: string, stream = "s"): Promise<void> => {
+        const response = await controlAs(shard, userId, { action: "subscribe", connectionId, stream, subscriptionId, topic });
+
+        if (response.status !== 200) {
+            throw new Error(`subscribe ${subscriptionId} was refused with ${String(response.status)}`);
+        }
+    };
+
+    it("ends only the named user's subscriptions to the topic, telling the connection which ids ended and keeping it open", async () => {
+        expect.assertions(6);
+
+        const shard = makeShard([]);
+        const alice = await connectUser(shard, "alice");
+        const bob = await connectUser(shard, "bob");
+
+        // Alice follows `feed` twice (two ids) and `other` once; Bob follows `feed`.
+        await subscribeSse(shard, "alice", alice.connectionId, "a1", "feed");
+        await subscribeSse(shard, "alice", alice.connectionId, "a2", "feed");
+        await subscribeSse(shard, "alice", alice.connectionId, "a3", "other");
+        await subscribeSse(shard, "bob", bob.connectionId, "b1", "feed");
+
+        const response = await revoke(shard, { reason: "removed from the project", stream: "s", topic: "feed", userId: "alice" });
+
+        await expect(response.json()).resolves.toEqual({ revoked: 2 });
+        await expect(alice.reader.next()).resolves.toEqual({
+            data: { reason: "removed from the project", subscriptionIds: ["a1", "a2"], topic: "feed" },
+            event: "revoked",
+        });
+
+        // The revoked topic reaches Alice no more; her other topic and Bob's subscription still do. Alice's next frame
+        // being the `other` event proves the `feed` publish before it never reached her, with no clock involved.
+        await publish(shard, { data: "after", stream: "s", topic: "feed" });
+        await publish(shard, { data: "still-open", stream: "s", topic: "other" });
+
+        await expect(alice.reader.next()).resolves.toEqual({ data: { data: "still-open", topic: "other" }, event: "live" });
+        await expect(bob.reader.next()).resolves.toEqual({ data: { data: "after", topic: "feed" }, event: "live" });
+
+        // Unsubscribing an id the revoke already ended is the harmless no-op a client's late unsubscribe is.
+        const late = await controlAs(shard, "alice", {
+            action: "unsubscribe",
+            connectionId: alice.connectionId,
+            stream: "s",
+            subscriptionId: "a1",
+            topic: "feed",
+        });
+
+        expect(late.status).toBe(200);
+
+        const again = await revoke(shard, { stream: "s", topic: "feed", userId: "alice" });
+
+        await expect(again.json()).resolves.toEqual({ revoked: 0 });
+    });
+
+    it("leaves a same-named topic on another stream alone", async () => {
+        expect.assertions(2);
+
+        const shard = makeShard([]);
+        const alice = await connectUser(shard, "alice");
+
+        await subscribeSse(shard, "alice", alice.connectionId, "a1", "feed", "other-stream");
+
+        const response = await revoke(shard, { stream: "s", topic: "feed", userId: "alice" });
+
+        await expect(response.json()).resolves.toEqual({ revoked: 0 });
+
+        await publish(shard, { data: "x", stream: "other-stream", topic: "feed" });
+
+        await expect(alice.reader.next()).resolves.toEqual({ data: { data: "x", topic: "feed" }, event: "live" });
+    });
+
+    it("answers 0, and sends no frame, for a user with no subscription to the topic", async () => {
+        expect.assertions(2);
+
+        const shard = makeShard([]);
+        const bob = await connectUser(shard, "bob");
+
+        await subscribeSse(shard, "bob", bob.connectionId, "b1", "feed");
+
+        const response = await revoke(shard, { stream: "s", topic: "feed", userId: "carol" });
+
+        await expect(response.json()).resolves.toEqual({ revoked: 0 });
+
+        // Bob's next frame is the publish: nothing was queued for him by Carol's revoke.
+        await publish(shard, { data: "x", stream: "s", topic: "feed" });
+
+        await expect(bob.reader.next()).resolves.toMatchObject({ event: "live" });
+    });
+
+    it("refuses an empty user id rather than end every anonymous subscription", async () => {
+        expect.assertions(3);
+
+        const shard = makeShard([]);
+        const anonymous = await connectUser(shard, "");
+
+        await subscribeSse(shard, "", anonymous.connectionId, "s1", "feed");
+
+        const response = await revoke(shard, { stream: "s", topic: "feed", userId: "" });
+
+        expect(response.status).toBe(400);
+
+        await publish(shard, { data: "x", stream: "s", topic: "feed" });
+
+        await expect(anonymous.reader.next()).resolves.toEqual({ data: { data: "x", topic: "feed" }, event: "live" });
+        await expect(revoke(shard, { stream: "s", topic: "feed" }).then((missing) => missing.status)).resolves.toBe(400);
+    });
+
+    it("refuses a missing stream, or a topic or reason over the length bound", async () => {
+        expect.assertions(1);
+
+        const shard = makeShard([]);
+
+        const noStream = await revoke(shard, { topic: "feed", userId: "alice" });
+        const longTopic = await revoke(shard, { stream: "s", topic: "t".repeat(257), userId: "alice" });
+        const longReason = await revoke(shard, { reason: "r".repeat(257), stream: "s", topic: "feed", userId: "alice" });
+
+        expect([noStream.status, longTopic.status, longReason.status]).toEqual([400, 400, 400]);
+    });
+
+    it("ends a WebSocket grant, tells the socket, and persists the strip so a hibernation does not bring it back", async () => {
+        expect.assertions(6);
+
+        const alice = new FakeSocket({ connectionId: "ws-a", subs: {}, userId: "alice" });
+        const bob = new FakeSocket({ connectionId: "ws-b", subs: {}, userId: "bob" });
+        const shard = makeShard([alice, bob]);
+
+        await Promise.all([alice, bob].flatMap((socket) => ["feed", "other"].map(async (topic) => joinWhisper(shard, socket, topic))));
+
+        await controlAs(shard, "alice", { action: "subscribe", connectionId: "ws-a", stream: "s", subscriptionId: "w1", topic: "feed" });
+        await controlAs(shard, "alice", { action: "subscribe", connectionId: "ws-a", stream: "s", subscriptionId: "w2", topic: "other" });
+        await controlAs(shard, "bob", { action: "subscribe", connectionId: "ws-b", stream: "s", subscriptionId: "w1", topic: "feed" });
+
+        const response = await revoke(shard, { reason: "removed", stream: "s", topic: "feed", userId: "alice" });
+
+        await expect(response.json()).resolves.toEqual({ revoked: 1 });
+        expect(withoutAck(alice)).toEqual([{ reason: "removed", stream: "s", subscriptionIds: ["w1"], topic: "feed", type: "live_revoked" }]);
+        // The attachment is what survives a hibernation: only the other topic's grant is left on it.
+        expect((alice.deserializeAttachment() as { liveGrants?: Record<string, string> }).liveGrants).toEqual({ w2: JSON.stringify(["s", "other"]) });
+
+        await publish(shard, { data: "x", stream: "s", topic: "feed" });
+        await publish(shard, { data: "y", stream: "s", topic: "other" });
+
+        expect(withoutAck(alice).filter((frame) => frame.type === "live")).toEqual([{ data: "y", stream: "s", topic: "other", type: "live" }]);
+        // Bob holds the same grant and is untouched.
+        expect(withoutAck(bob)).toEqual([{ data: "x", stream: "s", topic: "feed", type: "live" }]);
+        expect((bob.deserializeAttachment() as { liveGrants?: Record<string, string> }).liveGrants).toEqual({ w1: JSON.stringify(["s", "feed"]) });
+    });
+
+    it("finds the grants of a woken DO from the sockets' attachments, with no control call since the wake", async () => {
+        expect.assertions(2);
+
+        // A fresh instance over sockets that already hold grants is what a hibernation wake is: its in-memory index is empty.
+        const alice = new FakeSocket({ connectionId: "ws-a", liveGrants: { w1: JSON.stringify(["s", "feed"]) }, subs: {}, userId: "alice" });
+        const shard = makeShard([alice]);
+
+        const response = await revoke(shard, { stream: "s", topic: "feed", userId: "alice" });
+
+        await expect(response.json()).resolves.toEqual({ revoked: 1 });
+        expect((alice.deserializeAttachment() as { liveGrants?: unknown }).liveGrants).toBeUndefined();
+    });
+
+    it("closes a socket whose grants it cannot strip, so its reconnect asks onSubscribe again", async () => {
+        expect.assertions(2);
+
+        const alice = new AttachmentFullSocket({ connectionId: "ws-a", liveGrants: { w1: JSON.stringify(["s", "feed"]) }, subs: {}, userId: "alice" });
+        const shard = makeShard([alice]);
+
+        alice.refuseWrites = true;
+
+        const response = await revoke(shard, { stream: "s", topic: "feed", userId: "alice" });
+
+        await expect(response.json()).resolves.toEqual({ revoked: 1 });
+        expect(alice.closed).toEqual({ code: 4005, reason: "live_revoked" });
+    });
+
+    it("ends an in-shard action's revoke on the same path as the HTTP route, and refuses another shard", async () => {
+        expect.assertions(3);
+
+        const shard = makeShard([]);
+        const alice = await connectUser(shard, "alice");
+
+        await subscribeSse(shard, "alice", alice.connectionId, "a1", "feed");
+
+        await expect(shard.revokeFromAction("feed", { stream: "s", userId: "alice" })).resolves.toBe(1);
+        await expect(alice.reader.next()).resolves.toMatchObject({ data: { subscriptionIds: ["a1"], topic: "feed" }, event: "revoked" });
+        await expect(shard.revokeFromAction("feed", { shardKey: "some-other-shard", stream: "s", userId: "alice" })).rejects.toMatchObject({ status: 400 });
+    });
+
+    describe("on a shard that owns relays", () => {
+        const withRelay = (shard: LiveShard, forwardLiveRevoke: OwnerRelay["forwardLiveRevoke"]): void => {
+            const relay = Object.create(OwnerRelay.prototype) as OwnerRelay;
+            const holder = shard as unknown as { relay: unknown };
+
+            relay.forwardLiveRevoke = forwardLiveRevoke;
+            holder.relay = relay;
+        };
+
+        it("ends its own subscriptions first, then adds the relays' count, so an action's revoke cannot skip the relays", async () => {
+            expect.assertions(3);
+
+            const shard = makeShard([]);
+            const alice = await connectUser(shard, "alice");
+            const calls: unknown[] = [];
+
+            await subscribeSse(shard, "alice", alice.connectionId, "a1", "feed");
+            withRelay(shard, (call) => {
+                calls.push(call);
+
+                return Promise.resolve(2);
+            });
+
+            await expect(shard.revokeFromAction("feed", { reason: "removed", stream: "s", userId: "alice" })).resolves.toBe(3);
+            expect(calls).toEqual([{ key: JSON.stringify(["s", "feed"]), reason: "removed", stream: "s", topic: "feed", userId: "alice" }]);
+
+            const viaRoute = await revoke(shard, { stream: "s", topic: "feed", userId: "alice" });
+
+            await expect(viaRoute.json()).resolves.toEqual({ revoked: 2 });
+        });
+
+        it("answers 502 LIVE_REVOKE_INCOMPLETE when a relay did not confirm, after its own subscriptions already ended", async () => {
+            expect.assertions(3);
+
+            const shard = makeShard([]);
+            const alice = await connectUser(shard, "alice");
+
+            await subscribeSse(shard, "alice", alice.connectionId, "a1", "feed");
+            withRelay(shard, () => Promise.reject(new Error("relay 1 did not confirm the live revoke")));
+
+            const response = await revoke(shard, { stream: "s", topic: "feed", userId: "alice" });
+
+            expect(response.status).toBe(502);
+            await expect(response.json()).resolves.toMatchObject({ error: { code: "LIVE_REVOKE_INCOMPLETE" } });
+            await expect(alice.reader.next()).resolves.toMatchObject({ event: "revoked" });
+        });
     });
 });

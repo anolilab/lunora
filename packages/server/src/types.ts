@@ -2853,6 +2853,15 @@ interface ActionCtx {
      */
     readonly live?: {
         publish: <Payload>(topic: LiveTopicRef<Payload>, payload: NoInfer<Payload>, options?: { shardKey?: string }) => Promise<void>;
+
+        /**
+         * `ctx.live.revoke(ref, { userId, reason?, shardKey? })` — end `userId`'s open subscriptions to the topic
+         * on this shard, on every transport, and resolve with how many ended. Call it after the change that
+         * removes the user's access has committed: `onSubscribe` runs only at subscribe, and a subscribe that
+         * races the revoke is denied only on its next reconnect. The subscriber's `onError` hears a `REVOKED`
+         * error and does not resubscribe. Same shard rule as `publish`. See `LivePublisher.revoke`.
+         */
+        revoke: (topic: LiveTopicRef, options: { reason?: string; shardKey?: string; userId: string }) => Promise<number>;
     };
 
     /** Structured, function-attributed logger; see {@link LunoraLogger}. */

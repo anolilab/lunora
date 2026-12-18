@@ -489,6 +489,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `LiveRevokeOptions` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `LiveRouterApp` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -2066,6 +2070,10 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 ### `KvValueResult` (interface)
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
+
+### `LiveSocketSubscribeError` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `LiveStream` (interface)
 
@@ -6372,6 +6380,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `LivePublisher` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LiveRevokeOptions` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

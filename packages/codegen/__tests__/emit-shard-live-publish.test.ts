@@ -91,12 +91,23 @@ describe("emitShard — ctx.live.publish on the action ctx", () => {
         expect(emitted).toContain("ctx.live = live;");
     });
 
-    it("emits nothing for live streams when the app declares none or the target rejected them", () => {
+    it("wires revoke to the shard's in-process revoke, on the same facade as publish", () => {
         expect.assertions(2);
+
+        const emitted = shard(true);
+
+        expect(emitted).toContain("this.revokeLiveFromAction(ref.topic, { ...revokeOptions, stream: ref.__lunoraLive })");
+        // One `live` object carries both, so the strip from a composed query's view covers revoke too.
+        expect(emitted.match(/const live = \{/gu)).toHaveLength(1);
+    });
+
+    it("emits nothing for live streams when the app declares none or the target rejected them", () => {
+        expect.assertions(3);
 
         const emitted = shard(false);
 
         expect(emitted).not.toContain("publishLiveFromAction(ref.topic");
+        expect(emitted).not.toContain("revokeLiveFromAction(ref.topic");
         expect(emitted).not.toContain("ctx.live = live;");
     });
 

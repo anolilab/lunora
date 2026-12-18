@@ -265,7 +265,8 @@ const badPayload = (topic: string, error: unknown): LunoraError =>
  * at subscribe, and is not re-checked while the connection stays open: a
  * credential with an expiry ends the stream at that expiry, and a cookie session
  * with no expiry keeps receiving until the client closes the connection or
- * reconnects. Second, live streams are unavailable when delivery authorization is
+ * reconnects. `ctx.live.revoke` ends a user's open subscriptions to a topic when
+ * their access is removed; call it after that change commits. Second, live streams are unavailable when delivery authorization is
  * enabled. Codegen refuses an app that declares a live stream and also calls
  * `.deliveryAuthorization(...)`, because the shard answers every `/_lunora/live/*`
  * route with 501 in that mode.

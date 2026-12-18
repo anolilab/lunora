@@ -31,7 +31,10 @@ class LiveTestShardDO extends ShardDO {
 /** The slice of the injected HTTP context these routes use. */
 interface LiveHttpContext {
     fetchShard: (shardKey: string | undefined, path: string, init?: { body?: string; method?: string }) => Promise<Response>;
-    live: { publish: (topic: { __lunoraLive: string; topic: string }, payload: unknown) => Promise<void> };
+    live: {
+        publish: (topic: { __lunoraLive: string; topic: string }, payload: unknown) => Promise<void>;
+        revoke: (topic: { __lunoraLive: string; topic: string }, options: { reason?: string; userId: string }) => Promise<number>;
+    };
 }
 
 const ctx = { passThroughOnException: () => undefined, waitUntil: () => undefined };
@@ -79,8 +82,25 @@ const startApp = async () => {
                     return Response.json({ published: true });
                 }
 
+                if (pathname === "/news/revoke" && request.method === "POST") {
+                    const body: { reason?: string; topic: string; userId: string } = await request.json();
+
+                    return Response.json({
+                        revoked: await lunora.live.revoke(
+                            { __lunoraLive: "feed", topic: body.topic },
+                            { ...(body.reason === undefined ? {} : { reason: body.reason }), userId: body.userId },
+                        ),
+                    });
+                }
+
                 return new Response("not found", { status: 404 });
             },
+        },
+        // The test names its caller in a header, since the app has no sign-in: a revoke needs a subscriber that has a user id.
+        resolveIdentity: (request) => {
+            const userId = request.headers.get("x-test-user");
+
+            return userId === null ? null : { userId };
         },
         shardDO: createNodeShardNamespace(registry.directory),
     });
@@ -147,6 +167,56 @@ describe("live topic streams on the node host", () => {
         }
 
         expect(received).toContain('event: live\ndata: {"topic":"news","data":{"headline":"hi"}}');
+
+        await reader.cancel();
+    });
+
+    it("ends a user's subscription on a revoke, tells the stream, and leaves it open for the user's other topics", async () => {
+        expect.assertions(4);
+
+        app = await startApp();
+
+        const caller = { "x-test-user": "u1" };
+        const connect = await fetch(`${app.origin}/live/feed/connect`, { headers: caller });
+        const connectionId = connect.headers.get("x-lunora-live-connection");
+        const reader = connect.body!.getReader();
+        const decoder = new TextDecoder();
+        let received = "";
+
+        const post = async (path: string, body: Record<string, unknown>): Promise<Response> =>
+            fetch(`${app!.origin}${path}`, { body: JSON.stringify(body), headers: { ...caller, "content-type": "application/json" }, method: "POST" });
+
+        const readUntil = async (marker: string): Promise<void> => {
+            while (!received.includes(marker)) {
+                // eslint-disable-next-line no-await-in-loop -- each frame is read before the next is awaited
+                const { done, value } = await reader.read();
+
+                if (done) {
+                    break;
+                }
+
+                received += decoder.decode(value, { stream: true });
+            }
+        };
+
+        await post("/live/feed/control", { action: "subscribe", connectionId, subscriptionId: "s1", topic: "news" });
+        await post("/live/feed/control", { action: "subscribe", connectionId, subscriptionId: "s2", topic: "sport" });
+
+        const revoked = await post("/news/revoke", { reason: "removed", topic: "news", userId: "u1" });
+
+        await expect(revoked.json()).resolves.toStrictEqual({ revoked: 1 });
+
+        await readUntil('event: revoked\ndata: {"reason":"removed","subscriptionIds":["s1"],"topic":"news"}');
+
+        expect(received).toContain('event: revoked\ndata: {"reason":"removed","subscriptionIds":["s1"],"topic":"news"}');
+
+        // The sentinel on `sport` arrives after the publish to `news`, so its frame proves the revoked topic was dispatched and is absent.
+        await post("/news/publish", { data: { headline: "late" }, topic: "news" });
+        await post("/news/publish", { data: { headline: "kept" }, topic: "sport" });
+        await readUntil("kept");
+
+        expect(received).not.toContain("late");
+        expect(received).toContain('event: live\ndata: {"topic":"sport","data":{"headline":"kept"}}');
 
         await reader.cancel();
     });

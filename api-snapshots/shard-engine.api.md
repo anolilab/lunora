@@ -1492,6 +1492,12 @@ interface LifecycleEvent {
 }
 ```
 
+### `LiveRevokeCall` (type)
+
+```ts
+type LiveRevokeCall = Omit<RelayLiveRevoke, "type">;
+```
+
 ### `LiveSocketControlCall` (interface)
 
 ```ts
@@ -1749,6 +1755,7 @@ class OwnerRelay extends RelayLink {
     forwardWhisper(topic: string, frame: string, exceptConnectionId?: string): Promise<void>;
     forwardLiveControl(call: LiveSocketControlCall): Promise<Response | undefined>;
     forwardLiveFrame(topic: string, key: string, frame: string): Promise<void>;
+    forwardLiveRevoke(call: LiveRevokeCall): Promise<number>;
     onFlush(changed: Set<string>, frameCursor: number): Promise<void>;
     seedRelayShape(): Promise<"ok" | undefined | {
         code: string;
@@ -1776,7 +1783,7 @@ class OwnerRelay extends RelayLink {
 ### `OwnerRelayFrame` (type)
 
 ```ts
-type OwnerRelayFrame = RelayAttach | RelayDetach | RelayFrame | RelayLiveControl | RelayLiveFrame | RelayRoomEvent | RelayShapePoke | RelayShapeSubscribe | RelayShapeUnsubscribe;
+type OwnerRelayFrame = RelayAttach | RelayDetach | RelayFrame | RelayLiveControl | RelayLiveFrame | RelayLiveRevoke | RelayRoomEvent | RelayShapePoke | RelayShapeSubscribe | RelayShapeUnsubscribe;
 ```
 
 ### `PaginationOptions` (interface)
@@ -2491,6 +2498,7 @@ interface RelayHost {
     env: () => unknown;
     getWebSockets: () => ShardSocketLike[];
     liveControl: (control: LiveSocketControlCall) => Promise<Response>;
+    liveRevoke: (call: LiveRevokeCall) => number;
     maskMetadata: () => MaskPoliciesResult;
     nextPokeId: () => string;
     readAttachment: (ws: ShardSocketLike) => SocketAttachment;
@@ -6713,6 +6721,19 @@ interface RelayLiveFrame {
     key: string;
     topic: string;
     type: "relay_live_frame";
+}
+```
+
+### `RelayLiveRevoke` (interface)
+
+```ts
+interface RelayLiveRevoke {
+    key: string;
+    reason?: string;
+    stream: string;
+    topic: string;
+    type: "relay_live_revoke";
+    userId: string;
 }
 ```
 

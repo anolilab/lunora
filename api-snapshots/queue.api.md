@@ -174,6 +174,11 @@ interface QueueLivePublisher {
     publish: <Payload>(topic: QueueLiveTopicRef<Payload>, payload: NoInfer<Payload>, options?: {
         shardKey?: string;
     }) => Promise<void>;
+    revoke: (topic: QueueLiveTopicRef, options: {
+        reason?: string;
+        shardKey?: string;
+        userId: string;
+    }) => Promise<number>;
 }
 ```
 

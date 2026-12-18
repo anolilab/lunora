@@ -156,6 +156,36 @@ interface LivePublisher {
      * `LIVE_STREAMS_UNSUPPORTED`.
      */
     publish: <Payload>(topic: LiveTopicRef<Payload>, payload: NoInfer<Payload>, options?: LivePublishOptions) => Promise<void>;
+
+    /**
+     * End `options.userId`'s open subscriptions to the topic `ref` names, on every transport (SSE,
+     * WebSocket, and a WebSocket held by a relay). The subscriber hears a `REVOKED` error on its
+     * `onError` and is not resubscribed; the connection stays open for its other topics.
+     * `onSubscribe` runs only at subscribe, so call this once the change that removes the user's
+     * access has committed (from an action or an HTTP route: `ctx.live` is absent for a mutation).
+     *
+     * A subscribe racing the revoke can land after it. Its next reconnect asks `onSubscribe` again,
+     * which must deny: revoke ends the subscriptions open now, it does not block new ones.
+     *
+     * Per shard: the call ends the subscriptions held on the shard `options.shardKey` names (the
+     * default shard when omitted), so a topic followed on several shards needs one call per shard.
+     * Idempotent. Rejects when the shard refuses (400 for a missing user or an over-long topic or
+     * reason) or when a relay holding one of the user's sockets did not confirm (502
+     * `LIVE_REVOKE_INCOMPLETE`: run it again), and with `LIVE_STREAMS_UNSUPPORTED` on a target that
+     * does not serve live streams.
+     * @returns the number of subscriptions ended; `0` when the user had none
+     */
+    revoke: (topic: LiveTopicRef, options: LiveRevokeOptions) => Promise<number>;
+}
+
+/** Whose subscriptions a {@link LivePublisher.revoke} ends, and where. */
+interface LiveRevokeOptions {
+    /** Why the access ended; the subscriber's `onError` receives it as `message`. At most 256 characters. */
+    reason?: string;
+    /** The shard to revoke on. Defaults to the ctx's default shard. */
+    shardKey?: string;
+    /** The user whose subscriptions end: the id `onSubscribe` saw as `ctx.auth.userId`. Must not be empty. */
+    userId: string;
 }
 
 /**
@@ -1168,6 +1198,7 @@ export type {
     HttpStreamHandlerOptions,
     LivePublisher,
     LivePublishOptions,
+    LiveRevokeOptions,
     LunoraHttpApp,
     LunoraHttpEnv,
     LunoraRouteHandler,

@@ -40,11 +40,13 @@ import { envPositiveInt } from "./env-int";
 import type { MaskPoliciesResult, RlsPoliciesResult } from "./introspect";
 import { stableWireKey } from "./reactive-cache";
 import type {
+    LiveRevokeCall,
     LiveSocketControlCall,
     OwnerRelayFrame,
     PromotionState,
     RelayFrame,
     RelayLiveFrame,
+    RelayLiveRevoke,
     RelayRoomEvent,
     RelayRoomVerdict,
     RelayShapePoke,
@@ -191,6 +193,8 @@ interface RelayHost {
 
     /** Apply a forwarded live grant to the socket this DO holds for `connectionId`, or answer 404 when it holds none. */
     liveControl: (control: LiveSocketControlCall) => Promise<Response>;
+    /** End the live grants `call.userId` holds for `call.key` on the sockets this DO holds, and tell those sockets; returns how many grants ended. Local only: never forwards. */
+    liveRevoke: (call: LiveRevokeCall) => number;
     /** This DO's live hibernatable sockets. */
 
     /** The schema's masked columns (codegen-emitted), for the gate's mask check. */
@@ -312,6 +316,18 @@ const parseControlFrame = (raw: string, maxRelays: number): OwnerRelayFrame | un
     return message;
 };
 
+/** End the live grants a forwarded revoke names on this DO's own sockets, and answer how many ended. */
+const applyLiveRevoke = (host: RelayHost, message: RelayLiveRevoke): Response => {
+    const { key, reason, stream, topic, userId } = message;
+
+    // The body is signed, but a revoke that names no user must not become "every anonymous socket".
+    if (typeof key !== "string" || typeof stream !== "string" || typeof topic !== "string" || typeof userId !== "string" || userId === "") {
+        return new Response("bad request", { status: 400 });
+    }
+
+    return jsonRelayResponse({ revoked: host.liveRevoke({ key, ...(typeof reason === "string" ? { reason } : {}), stream, topic, userId }) });
+};
+
 // eslint-disable-next-line unicorn/no-null -- 204 No Content has no body; null is the standard "no body" value
 const noContent = (): Response => new Response(null, { status: 204 });
 
@@ -416,6 +432,9 @@ abstract class RelayLink {
                 this.host.deliverLiveLocal(message.topic, message.key, message.frame);
 
                 return noContent();
+            }
+            case "relay_live_revoke": {
+                return applyLiveRevoke(this.host, message);
             }
             case "relay_room_event": {
                 return jsonRelayResponse(await this.host.relayRoomEvent(message));
@@ -785,6 +804,58 @@ class OwnerRelay extends RelayLink {
         }
 
         await Promise.all([...targets].map((index) => this.forwardToRelay(index, { frame, key, topic, type: "relay_live_frame" })));
+    }
+
+    /**
+     * End `call.userId`'s live grants on every relay that may hold one, and add up how many ended. Unlike a published frame this is not
+     * best-effort: one user can hold sockets on several relays, so it asks every candidate (not the first to answer) and rejects when any
+     * does not answer, because a relay left out is a socket that keeps receiving. The revoke is idempotent, so the caller retries it.
+     *
+     * The candidates are the relays that answered a grant plus those with a subscribe still in flight: that subscribe may store its
+     * grant after this call, and a revoke that skipped the relay would leave it standing.
+     * @throws Error when a candidate relay is unreachable, answers an error, or misses {@link RELAY_LIVE_CONTROL_TIMEOUT_MS}
+     * @returns the number of grants the relays ended
+     */
+    public async forwardLiveRevoke(call: LiveRevokeCall): Promise<number> {
+        if (!this.canAddressSiblings()) {
+            return 0;
+        }
+
+        const targets = new Set([...this.liveGrantRelaySet(), ...this.pendingSubscribeRelays.keys()]);
+        const counts = await Promise.all(
+            [...targets].map(async (index) => {
+                let timer: ReturnType<typeof setTimeout> | undefined;
+                const deadline = new Promise<undefined>((resolve) => {
+                    timer = setTimeout(() => {
+                        resolve(undefined);
+                    }, RELAY_LIVE_CONTROL_TIMEOUT_MS);
+                });
+
+                try {
+                    const answer = this.requestRelayMessage(relayName(this.roleId.ownerKey, index), { ...call, type: "relay_live_revoke" });
+                    const response = await Promise.race([answer, deadline]);
+
+                    // Past the deadline the answer is dropped unread; release its body whenever it lands.
+                    if (response === undefined) {
+                        releaseUnread(answer, undefined);
+                    }
+
+                    if (response?.ok !== true) {
+                        await response?.body?.cancel().catch(() => undefined);
+
+                        throw new Error(`relay ${String(index)} did not confirm the live revoke`);
+                    }
+
+                    const body = (await response.json()) as { revoked?: unknown };
+
+                    return typeof body.revoked === "number" ? body.revoked : 0;
+                } finally {
+                    clearTimeout(timer);
+                }
+            }),
+        );
+
+        return counts.reduce((sum, count) => sum + count, 0);
     }
 
     public override async onFlush(changed: Set<string>, frameCursor: number): Promise<void> {

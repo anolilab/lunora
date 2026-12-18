@@ -88,6 +88,7 @@ import type {
     KeyRange,
     LifecycleDispatchInfo,
     LifecycleEvent,
+    LiveRevokeCall,
     LiveSocketControlCall,
     MaskPoliciesResult,
     MigrationRunResult,
@@ -309,12 +310,16 @@ import { evictOldestEntry } from "../../../shared/evict-oldest";
 import { decodeIdentityExpiryHeader, decodeUserIdHeader, dropExpiredCredentialSocket, isIdentityExpired } from "../../../shared/identity-header";
 import { jsonResponse } from "../../../shared/json-response";
 import { recordRuntimeEnvironment } from "../../../shared/jurisdiction-pin";
+import type { LiveRevocation } from "../../../shared/live-stream";
 import {
     encodeLiveFrame,
+    encodeLiveRevokedFrame,
     LIVE_CONNECT_PATH,
     LIVE_CONNECTION_HEADER,
     LIVE_CONTROL_PATH,
     LIVE_PUBLISH_PATH,
+    LIVE_REVOKE_PATH,
+    LIVE_REVOKED_FRAME_TYPE,
     LIVE_SSE_HEADERS,
     liveSubscriptionKey,
     MAX_LIVE_CONTROL_KEY_LENGTH,
@@ -3809,6 +3814,7 @@ abstract class ShardDO {
             deliverLiveLocal: (topic, key, frame) => this.deliverLiveLocal(topic, key, frame),
             dropIfLapsed: (ws) => this.dropIfLapsed(ws),
             liveControl: (control) => this.handleLiveSocketControl(control),
+            liveRevoke: (call) => this.revokeLiveLocal(call),
             getWebSockets: () => this.runner.sockets(),
             maskMetadata: () => this.maskMetadata(),
             nextPokeId: () => {
@@ -7281,6 +7287,28 @@ abstract class ShardDO {
         } catch (error) {
             return Promise.reject(error instanceof Error ? error : new LunoraError("INTERNAL", String(error), { status: 500 }));
         }
+    }
+
+    /**
+     * `ctx.live.revoke` from an action that runs on THIS shard. A local call with the same
+     * shard rule as an action's publish: an absent `shardKey` means this
+     * shard, and one naming another is refused rather than ending nothing silently.
+     * @returns the number of subscriptions ended
+     */
+    protected revokeLiveFromAction(topic: string, options: { reason?: string; shardKey?: string; stream: string; userId: string }): Promise<number> {
+        if (options.shardKey !== undefined && options.shardKey !== this.currentShardKey()) {
+            return Promise.reject(
+                new LunoraError(
+                    "BAD_REQUEST",
+                    `ctx.live.revoke from an action runs on shard "${this.currentShardKey()}"; "${options.shardKey}" is another shard. Revoke from a route or an action on that shard`,
+                    {
+                        status: 400,
+                    },
+                ),
+            );
+        }
+
+        return this.revokeLive(options.stream, topic, options.userId, options.reason);
     }
 
     /**
@@ -19738,6 +19766,10 @@ abstract class ShardDO {
             return this.handleLivePublish(request);
         }
 
+        if (url.pathname === LIVE_REVOKE_PATH && request.method === "POST") {
+            return this.handleLiveRevoke(request);
+        }
+
         if (url.pathname === SOCKET_REAUTH_PATH && request.method === "POST") {
             return this.handleSocketReauth(request);
         }
@@ -21788,6 +21820,147 @@ abstract class ShardDO {
 
             throw error;
         }
+    }
+
+    /**
+     * Server-side revoke: the worker's `ctx.live.revoke` lands here, on an endpoint no browser can
+     * reach through `defineLiveStream`'s control route.
+     */
+    private async handleLiveRevoke(request: Request): Promise<Response> {
+        let body: { reason?: unknown; stream?: unknown; topic?: unknown; userId?: unknown };
+
+        try {
+            body = await request.json();
+        } catch {
+            return jsonResponse({ error: { code: "BAD_REQUEST", message: "invalid JSON body" } }, 400);
+        }
+
+        try {
+            return jsonResponse({
+                revoked: await this.revokeLive(
+                    typeof body.stream === "string" ? body.stream : "",
+                    typeof body.topic === "string" ? body.topic : "",
+                    typeof body.userId === "string" ? body.userId : "",
+                    typeof body.reason === "string" ? body.reason : undefined,
+                ),
+            });
+        } catch (error) {
+            if (isLunoraError(error)) {
+                return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
+            }
+
+            throw error;
+        }
+    }
+
+    /**
+     * End `userId`'s subscriptions to `topic` on `stream`, on this DO and on the relays that hold its
+     * sockets: the one entry both revokers (the HTTP route and an in-shard action) go through, so
+     * neither can skip the relays.
+     *
+     * An empty `userId` is refused: anonymous connections are held under `""`, and a revoke that named
+     * no one would end every anonymous subscription to the topic.
+     * @throws LunoraError `BAD_REQUEST` (400) for a missing stream, topic or user, or an over-long topic or reason;
+     * `LIVE_REVOKE_INCOMPLETE` (502) when a relay holding a grant did not confirm, after this DO's own were ended
+     * @returns the number of subscriptions ended
+     */
+    private async revokeLive(stream: string, topic: string, userId: string, reason: string | undefined): Promise<number> {
+        if (stream === "" || topic === "" || userId === "") {
+            throw new LunoraError("BAD_REQUEST", "stream, topic and userId are required", { status: 400 });
+        }
+
+        if (topic.length > MAX_LIVE_CONTROL_KEY_LENGTH || (reason?.length ?? 0) > MAX_LIVE_CONTROL_KEY_LENGTH) {
+            throw new LunoraError("BAD_REQUEST", `topic and reason may be at most ${String(MAX_LIVE_CONTROL_KEY_LENGTH)} characters`, { status: 400 });
+        }
+
+        const call: LiveRevokeCall = { key: liveSubscriptionKey(stream, topic), ...(reason === undefined ? {} : { reason }), stream, topic, userId };
+        // This DO first, before any await: a publish that runs while the relays answer must already miss the local grants.
+        const local = this.revokeLiveLocal(call);
+
+        if (!(this.relay instanceof OwnerRelay)) {
+            return local;
+        }
+
+        try {
+            return local + (await this.relay.forwardLiveRevoke(call));
+        } catch (error) {
+            // The revoke is idempotent, so the caller can run it again; say so rather than report a count that undercounts.
+            throw new LunoraError("LIVE_REVOKE_INCOMPLETE", error instanceof Error ? error.message : String(error), { status: 502 });
+        }
+    }
+
+    /**
+     * End `userId`'s subscriptions to `call.key` on THIS DO and tell each connection which of its
+     * subscriptions ended; the connection itself stays open for its other topics.
+     *
+     * Each entry is removed before its frame is queued, so no publish can run between the two and
+     * still reach a subscription the caller has already been told ended.
+     * @returns the number of subscriptions ended
+     */
+    private revokeLiveLocal(call: LiveRevokeCall): number {
+        const { key, reason, stream, topic, userId } = call;
+        const revocation = (subscriptionIds: string[]): LiveRevocation => {
+            return { ...(reason === undefined ? {} : { reason }), subscriptionIds, topic };
+        };
+        let revoked = 0;
+
+        for (const subscriber of this.liveSubscribers.values()) {
+            if (subscriber.userId !== userId) {
+                continue;
+            }
+
+            const ended = [...subscriber.subscriptions].filter(([, subscribedKey]) => subscribedKey === key).map(([id]) => id);
+
+            if (ended.length === 0) {
+                continue;
+            }
+
+            for (const id of ended) {
+                subscriber.subscriptions.delete(id);
+            }
+
+            subscriber.enqueue(new TextEncoder().encode(encodeLiveRevokedFrame(revocation(ended))));
+            revoked += ended.length;
+        }
+
+        // A woken DO has an empty grant index until it is rebuilt from the sockets' attachments.
+        this.ensureLiveSocketIndex();
+
+        // Persisting a socket's last grant removal deletes it from this set mid-walk, which a Set iteration tolerates.
+        for (const ws of this.liveGrantSockets) {
+            const attachment = this.readAttachment(ws);
+
+            if ((attachment.userId ?? "") !== userId) {
+                continue;
+            }
+
+            const grants = attachment.liveGrants ?? {};
+            const ended = Object.entries(grants)
+                .filter(([, grantedKey]) => grantedKey === key)
+                .map(([id]) => id);
+
+            if (ended.length === 0) {
+                continue;
+            }
+
+            const persisted = this.persistSocketGrants(
+                ws,
+                attachment,
+                Object.fromEntries(Object.entries(grants).filter(([, grantedKey]) => grantedKey !== key)),
+            );
+
+            if (persisted.ok) {
+                trySendFrame(ws, JSON.stringify({ stream, type: LIVE_REVOKED_FRAME_TYPE, ...revocation(ended) }));
+            } else {
+                // A grant that could not be taken off the attachment would survive a hibernation: close the socket instead,
+                // so its reconnect asks `onSubscribe` again.
+                this.dropLapsedSocket(ws, IDENTITY_STALE_CLOSE_CODE, "live_revoked");
+            }
+
+            revoked += ended.length;
+        }
+
+        return revoked;
     }
 
     /**
