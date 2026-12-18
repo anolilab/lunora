@@ -229,9 +229,9 @@ interface AuthUIConfig {
      * Auth, which is right for every app that runs it.
      *
      * Sign-out then leaves the page by a full document navigation, because a router transition never
-     * reaches the edge, and passes `redirects.afterSignOut` as `returnTo`. That redirect must be on the
-     * page's own origin; any other is refused through `onError`. Relative values resolve against the
-     * page's origin.
+     * reaches the edge, and passes `redirects.afterSignOut` as `returnTo`. That redirect must be a path
+     * on this site; an absolute URL is refused, even one on this origin, and reported through `onError`.
+     * A relative `signOutUrl` resolves against the page's origin.
      */
     signOutUrl?: string;
 

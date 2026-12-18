@@ -381,17 +381,22 @@ describe("signOut", () => {
             expect(nav.replace).not.toHaveBeenCalled();
         });
 
-        it("refuses a returnTo on another origin, so a configured redirect cannot make the logout an open redirect", async () => {
+        it.each([
+            ["on another origin", "https://evil.test/landing"],
+            ["protocol-relative", "//evil.test/landing"],
+            ["absolute, even on this origin", "https://app.test/bye"],
+            ["carrying a control character the URL parser would strip", "/by\te"],
+        ])("refuses a returnTo %s, so a configured redirect cannot make the logout an open redirect", async (_name, afterSignOut) => {
             expect.assertions(3);
 
             const assign = stubLocation();
-            const { context, onError } = accessContext("https://evil.test/landing");
+            const { context, onError } = accessContext(afterSignOut);
 
             await signOut(context);
 
             expect(assign).not.toHaveBeenCalled();
             expect(onError).toHaveBeenCalledTimes(1);
-            expect((onError.mock.calls[0]?.[0] as Error).message).toContain("same origin");
+            expect((onError.mock.calls[0]?.[0] as Error).message).toContain("path on this site");
         });
 
         it("keeps the Better Auth path when no signOutUrl is set", async () => {

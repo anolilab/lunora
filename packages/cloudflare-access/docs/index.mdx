@@ -112,7 +112,7 @@ Better Auth's sign-out posts to `/api/auth/sign-out`, which an app with no Bette
 <AuthUIProvider authClient={authClient} nav={nav} redirects={{ afterSignOut: "/signed-out" }} signOutUrl="/cdn-cgi/access/logout">
 ```
 
-The redirect must be a page on the app's own origin; sign-out refuses any other and reports it through `onError`. Cloudflare separately validates `returnTo` against the account's own domains. Point it at a page that does not itself need a sign-in, or the visitor is sent straight back to the Access login.
+The redirect must be a path on the app's own site, such as `/signed-out`; sign-out refuses an absolute URL, even one on the same origin, and reports it through `onError`. Cloudflare separately validates `returnTo` against the account's own domains. Point it at a page that does not itself need a sign-in, or the visitor is sent straight back to the Access login.
 
 > Cloudflare documents the logout address and the `returnTo` parameter, and nothing more. The HTTP method it accepts, the cookies it clears, and whether a Worker-scoped policy behaves the same as a hostname-scoped application are not documented, and nothing says what the `access.dev` simulation does on logout. Check the sign-out against your deployed Access policy before relying on it.
 
