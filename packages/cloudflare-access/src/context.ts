@@ -73,9 +73,9 @@ const facadeFor = (identity: Record<string, unknown>, userId: string | undefined
 
     const claims = identity["access"] as AccessClaims;
     // The resolver promotes `groups` to the envelope top; prefer that, falling back to the
-    // verified claim set. `readIdentityGroups`
-    // (shared with the resolver's role mapping) applies the same promoted-then-nested fallback
-    // and string filtering; `?? []` keeps the facade's non-nullable `groups`.
+    // verified claim set. `readIdentityGroups` (shared with the resolver's role mapping) applies
+    // the same promoted-then-nested fallback and string filtering; `?? []` keeps the facade's
+    // non-nullable `groups`.
     const groups = readIdentityGroups(identity) ?? [];
 
     return {

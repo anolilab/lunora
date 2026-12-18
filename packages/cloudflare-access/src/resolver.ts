@@ -76,8 +76,7 @@ const withLinkedUser =
             return identity;
         }
 
-        // A failed lookup fails the request. Running as the unlinked Access id would write under the wrong
-        // account. The `.then` makes a throw before the promise exists a rejection like any other.
+        // The `.then` turns a throw before the promise exists into a rejection, so both fail the request.
         const { email } = identity;
         const linked = await Promise.resolve().then(() => linkUserId(email));
 
