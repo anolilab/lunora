@@ -64,6 +64,7 @@ const AuthUIProvider = ({
     password,
     plugins,
     redirects,
+    signOutUrl,
     social,
     theme,
     viewPaths,
@@ -147,6 +148,7 @@ const AuthUIProvider = ({
         password,
         plugins,
         redirects,
+        signOutUrl,
         social,
         viewPaths,
     });
@@ -190,6 +192,7 @@ const AuthUIProvider = ({
                     password,
                     plugins,
                     redirects,
+                    signOutUrl,
                     social,
                     theme,
                     viewPaths,

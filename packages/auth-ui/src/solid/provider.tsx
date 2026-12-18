@@ -130,6 +130,7 @@ const AuthUIProvider = (props: AuthUIProviderProps): JSX.Element => {
                 password: props.password,
                 plugins: props.plugins,
                 redirects: props.redirects,
+                signOutUrl: props.signOutUrl,
                 social: props.social,
                 theme: props.theme,
                 viewPaths: props.viewPaths,

@@ -4852,6 +4852,7 @@ interface AuthUIConfig {
     password?: PasswordPolicy;
     plugins?: PluginFlags;
     redirects?: RedirectConfig;
+    signOutUrl?: string;
     social?: ReadonlyArray<string>;
     theme?: (defaults: ThemeTokens) => ThemeTokens;
     viewPaths?: ViewPaths;
@@ -5055,6 +5056,7 @@ interface ControllerContext {
     password: PasswordPolicy;
     plugins: Required<PluginFlags>;
     redirects: Required<RedirectConfig>;
+    signOutUrl?: string;
     signUp: boolean;
     social: ReadonlyArray<string>;
     themeVariables: Readonly<Record<string, string>>;
@@ -7085,7 +7087,7 @@ Re-exported from `@lunora/auth-ui/core` — signature tracked in that section.
 ### `AuthUIProvider` (const)
 
 ```ts
-const AuthUIProvider: ({ authClient, avatar, basePath, children, discover, forgotPassword, Link, locale, localization, localizations, nav, onError, onSessionChange, organization, password, plugins, redirects, social, theme, viewPaths, }: AuthUIProviderProps) => ReactElement;
+const AuthUIProvider: ({ authClient, avatar, basePath, children, discover, forgotPassword, Link, locale, localization, localizations, nav, onError, onSessionChange, organization, password, plugins, redirects, signOutUrl, social, theme, viewPaths, }: AuthUIProviderProps) => ReactElement;
 ```
 
 ### `AuthUIProviderProps` (interface)
@@ -13524,6 +13526,7 @@ interface AuthUIProviderProps {
     password?: PasswordPolicy;
     plugins?: PluginFlags;
     redirects?: RedirectConfig;
+    signOutUrl?: string;
     social?: ReadonlyArray<string>;
     theme?: AuthUIConfig["theme"];
     viewPaths?: ViewPaths;

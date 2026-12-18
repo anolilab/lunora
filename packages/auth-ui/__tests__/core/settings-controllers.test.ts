@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { onSessionChanged } from "../../../../shared/session-change";
 import type { AuthClient, AuthResponse, AuthSession, ControllerContext } from "../../src/core";
@@ -337,6 +337,79 @@ describe("signOut", () => {
 
         release();
         vi.useRealTimers();
+    });
+
+    describe("with a signOutUrl, for an app whose session Better Auth does not own", () => {
+        const PAGE_ORIGIN = "https://app.test";
+
+        const stubLocation = (): ReturnType<typeof vi.fn> => {
+            const assign = vi.fn();
+
+            vi.stubGlobal("location", { assign, origin: PAGE_ORIGIN });
+
+            return assign;
+        };
+
+        const accessContext = (afterSignOut = "/bye") => {
+            const client = stubClient();
+            const onError = vi.fn();
+            const nav = { navigate: vi.fn(), replace: vi.fn() };
+            const onSessionChange = vi.fn();
+            const context = resolveContext({
+                authClient: client,
+                nav,
+                onError,
+                onSessionChange,
+                redirects: { afterSignOut },
+                signOutUrl: "/cdn-cgi/access/logout",
+            });
+
+            return { client, context, nav, onError, onSessionChange };
+        };
+
+        afterEach(() => {
+            vi.unstubAllGlobals();
+        });
+
+        it("leaves the page for the logout address with a same-origin returnTo, and never calls Better Auth", async () => {
+            expect.assertions(3);
+
+            const assign = stubLocation();
+            const { client, context, nav } = accessContext();
+
+            await signOut(context);
+
+            expect(assign).toHaveBeenCalledWith("https://app.test/cdn-cgi/access/logout?returnTo=https%3A%2F%2Fapp.test%2Fbye");
+            expect(client.signOut as ReturnType<typeof vi.fn>).not.toHaveBeenCalled();
+            // A router transition never reaches the edge, so the document itself must navigate.
+            expect(nav.replace).not.toHaveBeenCalled();
+        });
+
+        it("refuses a returnTo on another origin, so a configured redirect cannot make the logout an open redirect", async () => {
+            expect.assertions(3);
+
+            const assign = stubLocation();
+            const { context, onError } = accessContext("https://evil.test/landing");
+
+            await signOut(context);
+
+            expect(assign).not.toHaveBeenCalled();
+            expect(onError).toHaveBeenCalledTimes(1);
+            expect((onError.mock.calls[0]?.[0] as Error).message).toContain("same origin");
+        });
+
+        it("keeps the Better Auth path when no signOutUrl is set", async () => {
+            expect.assertions(2);
+
+            const assign = stubLocation();
+            const client = stubClient();
+            const nav = { navigate: vi.fn(), replace: vi.fn() };
+
+            await signOut(resolveContext({ authClient: client, nav, redirects: { afterSignOut: "/bye" } }));
+
+            expect(client.signOut as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+            expect(assign).not.toHaveBeenCalled();
+        });
     });
 
     it("tells the Lunora clients even when the app registers no handler", async () => {

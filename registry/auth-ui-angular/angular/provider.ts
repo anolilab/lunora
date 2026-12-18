@@ -107,6 +107,7 @@ const provideAuthUI = (config: AuthUIAngularConfig): EnvironmentProviders =>
                     password: config.password,
                     plugins: config.plugins,
                     redirects: config.redirects,
+                    signOutUrl: config.signOutUrl,
                     social: config.social,
                     theme: config.theme,
                     viewPaths: config.viewPaths,

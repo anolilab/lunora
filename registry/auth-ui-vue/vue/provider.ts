@@ -67,6 +67,8 @@ interface AuthUIProviderProps {
     password?: PasswordPolicy;
     plugins?: PluginFlags;
     redirects?: RedirectConfig;
+    /** Where sign-out sends the browser when Better Auth does not own the session; see `core/config.ts`. */
+    signOutUrl?: string;
     /** OAuth providers to render social buttons for (server-side config required). */
     social?: ReadonlyArray<string>;
     /** Retint the cards from config; see `core/theme.ts`. */
@@ -138,6 +140,7 @@ const buildContext = (config: AuthUIProviderProps): { context: AuthUIVueContext;
                 password: config.password,
                 plugins: config.plugins,
                 redirects: config.redirects,
+                signOutUrl: config.signOutUrl,
                 social: config.social,
                 theme: config.theme,
                 viewPaths: config.viewPaths,
