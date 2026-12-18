@@ -44,6 +44,10 @@
             "types": "./dist/context.d.ts",
             "import": "./dist/context.mjs"
         },
+        "./visitors": {
+            "types": "./dist/visitors.d.ts",
+            "import": "./dist/visitors.mjs"
+        },
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -63,6 +67,7 @@
     },
     "dependencies": {
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
+        "@lunora/server": ">=1.0.0-alpha.24 <2.0.0-0",
         "jose": "catalog:auth"
     },
     "devDependencies": {
@@ -75,14 +80,6 @@
         "fallow": "catalog:lint",
         "typescript": "catalog:tsc",
         "vitest": "catalog:test"
-    },
-    "peerDependencies": {
-        "@lunora/server": ">=1.0.0-alpha.24 <2.0.0-0"
-    },
-    "peerDependenciesMeta": {
-        "@lunora/server": {
-            "optional": true
-        }
     },
     "engines": {
         "node": "^22.15.0 || >=24.11.0"

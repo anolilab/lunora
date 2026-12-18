@@ -73,9 +73,8 @@ describe("accessContext", () => {
         expect.assertions(3);
 
         // A non-Access identity (e.g. a better-auth session resolved under
-        // composeResolvers, or a custom mapClaims that dropped `access`) carries no
-        // verified Access claim envelope. `ctx.access` surfaces ONLY Access
-        // identities, so it must not misreport a foreign identity as authenticated.
+        // composeResolvers) carries no verified Access claim envelope. `ctx.access` surfaces
+        // ONLY Access identities, so it must not misreport a foreign identity as authenticated.
         const access = await run({ email: "betterauth@acme.test", groups: ["x"] });
 
         expect(access.authenticated).toBe(false);

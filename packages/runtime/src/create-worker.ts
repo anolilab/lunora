@@ -1286,7 +1286,7 @@ interface WorkerOptions {
      * Omit it and the host keeps calling `handleAuthRequest` itself; the SLO
      * signal is then absent but auth behaves identically.
      */
-    authHandler?: (request: Request) => Promise<Response | undefined>;
+    authHandler?: (request: Request, context: ExecutionContextLike) => Promise<Response | undefined>;
 
     /**
      * Copies DO-backed auth from its un-pinned object into the jurisdiction-pinned
@@ -7015,7 +7015,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         let authResponse: Response | undefined;
 
         try {
-            authResponse = await options.authHandler(capped?.request ?? request);
+            authResponse = await options.authHandler(capped?.request ?? request, context);
         } catch (error) {
             if (capped?.overflowed()) {
                 throw new LunoraError("Body too large", { code: "PAYLOAD_TOO_LARGE", status: 413 });

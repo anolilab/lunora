@@ -3537,6 +3537,18 @@ describe("createWorker auth-metrics instrumentation (PLAN3 §2.3)", () => {
         expect(body.args.outcome).toBe("ok");
     });
 
+    it("hands the authHandler the execution context, so a Worker-scoped Access identity is readable from it", async () => {
+        expect.assertions(1);
+
+        const authHandler = vi.fn<(request: Request, context: unknown) => Promise<Response>>(async () => new Response("ok", { status: 200 }));
+
+        const worker = createWorker({ adminToken: "s3cret", authHandler, shardDO: shard.namespace });
+
+        await worker.fetch(new Request("https://app.example/api/auth/get-session"), {}, collectingContext);
+
+        expect(authHandler.mock.calls.at(0)?.[1]).toBe(collectingContext);
+    });
+
     it("applies the shared 1 MiB body cap to `/api/auth/*`, so the docs cannot claim a bypass", async () => {
         expect.assertions(2);
 

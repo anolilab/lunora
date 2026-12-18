@@ -50,7 +50,7 @@ export default defineApp<Env>()
 
 Either way the resolver is **fail-closed → anonymous**: no identity, or a token that fails verification, resolves to `null`, the request proceeds unauthenticated, and RLS denies. The one exception is a correctly signed JWT whose only fault is a past `exp`: it resolves to its identity with that `exp`, and the runtime refuses the request with `401 TOKEN_EXPIRED` (a socket closes with `4001`), so a client refreshes and re-sends instead of running anonymous.
 
-> **Socket expiry differs between the two.** An Access JWT always carries `exp`, which is forwarded so a live WebSocket subscription is dropped when the credential lapses. The platform-supplied identity may not, and a socket opened without one stays authenticated for as long as it stays connected, past the Access session expiring and past the user leaving the policy. `mapClaims` cannot add a bound: the resolver drops `exp` and `expiresAtMs` from its output, so only a verified token's own `exp` sets one. For long-lived subscriptions that must end with the Access session, move from a Worker-scoped policy to a hostname-scoped application and pass `teamDomain` and `aud`. Adding those options while a Worker-scoped policy is attached does not help: the platform identity is preferred (`resolver.ts:120-128`) and carries no `exp`.
+> **Socket expiry differs between the two.** An Access JWT always carries `exp`, which is forwarded so a live WebSocket subscription is dropped when the credential lapses. The platform-supplied identity may not, and a socket opened without one stays authenticated for as long as it stays connected, past the Access session expiring and past the user leaving the policy. The resolver sets `exp` only from a verified token. For long-lived subscriptions that must end with the Access session, move from a Worker-scoped policy to a hostname-scoped application and pass `teamDomain` and `aud`. Adding those options while a Worker-scoped policy is attached does not help: the platform identity is preferred (`resolver.ts:120-128`) and carries no `exp`.
 
 Both paths produce the same claim shape, so nothing downstream — `ctx.auth`, `ctx.access`, the mapped RLS roles, your RLS policies — branches on how the caller was authenticated. The one wire difference is group membership, which the platform may emit as `{ id, name }` objects; those are normalized to their names to match the JWT's `string[]`.
 
@@ -86,6 +86,24 @@ export default defineApp<Env>()
     .build();
 ```
 
+## The browser's signed-in user
+
+`resolveIdentity` authenticates RPCs, but the client learns who is signed in from `GET /api/auth/get-session`. With no Better Auth in the app that route does not exist, so `useAuth()` would report signed out. The generated builder's `.access()` answers the probe for you. Without the builder, `accessSessionResponse` answers it from the same resolver, in front of the app's `fetch`:
+
+```ts
+import { accessSessionResponse } from "@lunora/cloudflare-access";
+
+const resolveIdentity = createAccessResolver();
+const worker = createWorker({ resolveIdentity /* ... */ });
+
+export default {
+    fetch: async (request, env, context) =>
+        (await accessSessionResponse(request, resolveIdentity, env, context, { answerAnonymous: true })) ?? worker.fetch(request, env, context),
+};
+```
+
+A verified person gets `{ user: { id, email, name } }`. Nobody signed in, a service token (no email) and an expired token all get `null`. `answerAnonymous` is what makes the `null` answer; leave it out when another handler answers the probe, so signed-out visitors fall through to it. An app that also runs `@lunora/auth` should use `answerSession` instead. It asks Better Auth first and falls back to Access. Mounting Better Auth's handler in front would hide Access visitors, because its `null` answer would win.
+
 ## Composing with `@lunora/auth`
 
 When you also run `@lunora/auth`, both want the `resolveIdentity` hook, and a bare `extend` would clobber the better-auth resolver (extend merges _over_ the derived options). Compose them so Access wins when it authenticated the caller and everyone else falls through to the app session:
@@ -107,6 +125,41 @@ export default defineApp<Env>()
 > Composition is for the **hostname-scoped** shape, which is why the example configures the JWT fallback. An Access policy attached to the Worker authenticates _every_ request that reaches your code — there is no "everyone else" left to fall through to the app session, so the second resolver would be unreachable. Use one or the other, not a Worker-scoped policy in front of an app that also signs users in itself.
 
 > `.access()` composes Access ahead of `.auth(...)` for you when both are configured, so you rarely write this by hand.
+
+## One identity system per host
+
+Access and Better Auth can share one Worker, but most apps don't need that. Give each host one identity system instead:
+
+- **Public host** (for example `app.example.com`): `.auth()` only.
+- **Staff host** (for example `admin.example.com`): `.access()` only, behind a hostname-scoped Access application that covers every path on the host.
+
+```ts
+// Public host
+export default defineApp<Env>()
+    .shard((env) => env.SHARD)
+    .auth({ d1: (env) => env.DB, options: authOptions })
+    .build();
+```
+
+```ts
+// Staff host
+export default defineApp<Env>()
+    .shard((env) => env.SHARD)
+    .access((env) => ({
+        teamDomain: env.CF_ACCESS_TEAM_DOMAIN,
+        aud: env.CF_ACCESS_AUD,
+    }))
+    .build();
+```
+
+Deploy each as its own Worker, bound to its hostname. Each then has one identity system, and the precedence and linking rules for mixed apps never apply.
+
+Plan for two consequences:
+
+- **Accounts on the two hosts are separate.** Nothing links a staff member's Access identity to a Better Auth account on the public host unless you configure `linkUserId`, which a split does not need.
+- **Paths outside the Access application are anonymous.** A request that the staff application does not cover carries no Access identity, so it resolves as anonymous on that host.
+
+Use the mixed setup, `.auth()` and `.access()` in one Worker, only when one host must serve both populations.
 
 ## Claims on `ctx.auth`
 
@@ -213,6 +266,10 @@ export default defineApp()
 
 - `createAccessResolver(options?)`: a `resolveIdentity` adapter — reads the platform-supplied identity when the Access policy is attached to the Worker, otherwise verifies the header/cookie JWT (`teamDomain` + `aud`, required together).
 - `composeResolvers(...resolvers)`: first non-null identity wins.
+- `linkUserId(email)` _(option on `createAccessResolver` and the builder's `.access()` selector)_: returns the local account's id for a verified email, or `undefined` to keep the Access id. Return only accounts whose email is verified. The lookup runs per resolution, so it is memoised per request.
+- `accessVisitors` _(schema extension, from `@lunora/cloudflare-access/visitors`)_: the `access_users` table, one row per visitor. Wire it with `.extend(accessVisitors.extension)`.
+- `accessSessionResponse(request, resolveIdentity, env?, context?, options?)`: answers the browser's `/api/auth/get-session` probe from the Access identity; `undefined` for a signed-out visitor, unless `answerAnonymous` is set, and for any other request.
+- `answerSession(request, resolveIdentity, env, context, previous)`: the probe for an app that also runs Better Auth. A better-auth session answers first, and the Access identity answers only when there is none. `previous` is better-auth's answer to the same request.
 - `verifyAccessJwt(token, options)`: low-level; verify a token, return its claims (throws on failure).
 - `accessIssuer(teamDomain)`: normalize a team domain to its canonical issuer URL.
 - `ctx.access` _(codegen-wired)_: read it in a handler and codegen attaches a typed, synchronous facade over the verified identity to every ctx.
@@ -220,7 +277,7 @@ export default defineApp()
 - `accessFacade(identity, userId)` _(`@lunora/cloudflare-access/context`)_: the pure factory both forms build on; returns the anonymous facade when no identity is present.
 - `lazyAccessFacade(readIdentity, readUserId)` _(`@lunora/cloudflare-access/context`)_: the same facade, with the identity and user id read on first access; codegen uses it for the global `ctx.access`.
 - `AccessClaims` _(type)_: the verified claim set, exposed as `ctx.access.claims` and under `access` on the identity.
-- `CreateAccessResolverOptions` _(type)_: the options for `createAccessResolver`, including `mapClaims` and `roles`.
+- `CreateAccessResolverOptions` _(type)_: the options for `createAccessResolver`, including `roles`.
 - `onError(error, request)` _(option on `createAccessResolver` and `accessAdminGate`)_: called for a token that is present but fails verification. It never fires when no token is sent.
 - `headerName` _(option)_: the request header read for the JWT. Defaults to `cf-access-jwt-assertion`.
 - `cookieName` _(option)_: the cookie read when the header is absent. Defaults to `CF_Authorization`.

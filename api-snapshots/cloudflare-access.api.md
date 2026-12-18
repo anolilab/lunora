@@ -49,7 +49,7 @@ type AccessRoleMap = ((group: string) => string | string[] | undefined) | Record
 
 ```ts
 interface CreateAccessResolverOptions extends AccessJwtFallbackOptions {
-    mapClaims?: (claims: AccessClaims) => Record<string, unknown>;
+    linkUserId?: (email: string) => Promise<string | undefined>;
     roles?: AccessRoleMap;
 }
 ```
@@ -97,6 +97,20 @@ interface VerifyAccessJwtOptions {
 
 ```ts
 const accessIssuer: (teamDomain: string) => string;
+```
+
+### `accessSessionResponse` (const)
+
+```ts
+const accessSessionResponse: (request: Request, resolveIdentity: ResolveIdentityFunction, env?: unknown, context?: ExecutionContextLike, options?: {
+    readonly answerAnonymous?: boolean;
+}) => Promise<Response | undefined>;
+```
+
+### `answerSession` (const)
+
+```ts
+const answerSession: (request: Request, resolveIdentity: ResolveIdentityFunction, env: unknown, context: ExecutionContextLike | undefined, previous: Response | undefined) => Promise<Response | undefined>;
 ```
 
 ### `composeResolvers` (const)
@@ -186,6 +200,18 @@ const accessFacade: (identity: Record<string, unknown> | null | undefined, userI
 const lazyAccessFacade: (readIdentity: () => Record<string, unknown> | null | undefined, readUserId: () => string | null | undefined) => AccessFacade;
 ```
 
+## `@lunora/cloudflare-access/visitors`
+
+### `default` (const)
+
+```ts
+const accessVisitors: {
+    extension: SchemaExtension<{
+        users: TableDefinition;
+    }, "access">;
+};
+```
+
 ## Referenced internal declarations
 
 Not exported, and reachable only through a signature above. Their members
@@ -229,26 +255,6 @@ interface ExecutionContextLike {
     exports?: unknown;
     passThroughOnException?: () => void;
     waitUntil?: (promise: Promise<unknown>) => void;
-}
-```
-
-### `Middleware` (type)
-
-```ts
-type Middleware<ContextIn, ContextOut> = (options: {
-    ctx: ContextIn;
-    next: MiddlewareNext<ContextIn>;
-}) => ContextOut | Promise<ContextOut>;
-```
-
-### `MiddlewareNext` (interface)
-
-```ts
-interface MiddlewareNext<ContextIn> {
-    (): Promise<ContextIn>;
-    <Extension extends Record<string, unknown>>(options: {
-        ctx: Extension;
-    }): Promise<ContextIn & Extension>;
 }
 ```
 

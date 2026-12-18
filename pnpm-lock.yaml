@@ -3873,6 +3873,9 @@ importers:
       '@lunora/errors':
         specifier: workspace:*
         version: link:../errors
+      '@lunora/server':
+        specifier: workspace:*
+        version: link:../server
       jose:
         specifier: 6.2.18
         version: 6.2.18
@@ -3880,9 +3883,6 @@ importers:
       '@cloudflare/workers-types':
         specifier: catalog:cloudflare
         version: 5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd)
-      '@lunora/server':
-        specifier: workspace:*
-        version: link:../server
       '@types/node':
         specifier: catalog:types
         version: 26.6.11

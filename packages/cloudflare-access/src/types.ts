@@ -173,18 +173,17 @@ export interface AccessJwtFallbackOptions extends Omit<RequestVerifyOptions, "au
 /** Options for `createAccessResolver`; extends {@link AccessJwtFallbackOptions}. */
 export interface CreateAccessResolverOptions extends AccessJwtFallbackOptions {
     /**
-     * Remap verified claims into the resolved identity. Return an object to
-     * shallow-merge over the defaults; return a `userId` to override the derived
-     * caller id. Runs only after signature/issuer/audience are verified; an
-     * expired token's claims still pass through it, so the identity keeps its
-     * `userId` and the runtime can answer `TOKEN_EXPIRED` for it.
+     * Re-key a verified Access visitor to the local account that proved the same email, so both sign-in
+     * methods resolve to one `ctx.auth.userId`. Return the account's id, or `undefined` to keep the Access
+     * id. Return only accounts whose email is verified: Access verifies the address at the identity
+     * provider, but a password account can claim an address nobody has confirmed. A lookup that throws
+     * or rejects fails the request: running as the unlinked Access id would write under the wrong account.
      *
-     * It is merged OVER the `roles` claim {@link CreateAccessResolverOptions.roles}
-     * mints, so returning `roles` here replaces the mapped set outright. `exp`
-     * and `expiresAtMs` are ignored: only the verified token's `exp` sets the
-     * identity's expiry.
+     * Runs on every resolution, which the runtime repeats per RPC and per fan-out leg. The builder's
+     * `.access()` memoises the resolver per request; wrap it yourself when you call `createAccessResolver`
+     * directly.
      */
-    mapClaims?: (claims: AccessClaims) => Record<string, unknown>;
+    linkUserId?: (email: string) => Promise<string | undefined>;
 
     /**
      * Map the verified Access `groups` claim onto RLS role names, minted as the

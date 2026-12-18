@@ -1,5 +1,5 @@
 import type { ExecutionContextLike } from "../../../shared/execution-context";
-import { nonEmpty, withoutExpiryClaims } from "../../../shared/jwt-verify";
+import { nonEmpty } from "../../../shared/jwt-verify";
 import { readIdentityGroups, rolesForGroups } from "./identity-groups";
 import readPlatformIdentity from "./platform-identity";
 import type { AccessClaims, CreateAccessResolverOptions, ResolvedAccessIdentity, ResolvedIdentityLike, ResolveIdentityFunction } from "./types";
@@ -41,11 +41,10 @@ const deriveUserId = (claims: AccessClaims): string | undefined => nonEmpty(clai
  * middleware fires and a middleware-derived role set is simply absent there. RLS
  * reads the identity's `roles` claim on both paths, so minting it at the resolver
  * is what makes a role-gated policy resolve the same way for a query and for the
- * subscription mirroring it. `mapClaims` merges over it and can replace it.
+ * subscription mirroring it.
  */
 const toIdentity = (claims: AccessClaims, options?: CreateAccessResolverOptions): ResolvedAccessIdentity | null => {
-    const overrides = options?.mapClaims?.(claims) ?? {};
-    const userId = nonEmpty(overrides.userId) ?? deriveUserId(claims);
+    const userId = deriveUserId(claims);
 
     if (userId === undefined) {
         return ANONYMOUS;
@@ -60,10 +59,29 @@ const toIdentity = (claims: AccessClaims, options?: CreateAccessResolverOptions)
         ...(claims.exp === undefined ? {} : { exp: claims.exp }),
         ...(claims.groups === undefined ? {} : { groups: claims.groups }),
         ...(roles === undefined ? {} : { roles }),
-        ...withoutExpiryClaims(overrides),
         userId,
     };
 };
+
+/** Re-keys a verified identity to the account `linkUserId` returns for its email; see `CreateAccessResolverOptions.linkUserId`. */
+const withLinkedUser =
+    (
+        resolve: (request: Request, env?: unknown, context?: ExecutionContextLike) => Promise<ResolvedAccessIdentity | null>,
+        linkUserId: (email: string) => Promise<string | undefined>,
+    ) =>
+    async (request: Request, env?: unknown, context?: ExecutionContextLike): Promise<ResolvedAccessIdentity | null> => {
+        const identity = await resolve(request, env, context);
+
+        if (identity?.email === undefined) {
+            return identity;
+        }
+
+        // The `.then` turns a throw before the promise exists into a rejection, so both fail the request.
+        const { email } = identity;
+        const linked = await Promise.resolve().then(() => linkUserId(email));
+
+        return linked === undefined ? identity : { ...identity, userId: linked };
+    };
 
 /**
  * Create a `resolveIdentity` adapter for Cloudflare Access, so a verified Access
@@ -116,7 +134,7 @@ export const createAccessResolver = (options?: CreateAccessResolverOptions): Res
     // Expired-but-genuine tokens are accepted: see the fallback below.
     const verifyRequest = jwtOptions === undefined ? undefined : requestVerifier(jwtOptions, true);
 
-    return async (request: Request, _env?: unknown, context?: ExecutionContextLike): Promise<ResolvedAccessIdentity | null> => {
+    const resolveVerified = async (request: Request, _env?: unknown, context?: ExecutionContextLike): Promise<ResolvedAccessIdentity | null> => {
         // Platform identity wins when present: it is the stronger of the two
         // (authenticated by the edge, unforgeable, nothing to re-verify), and on a
         // Worker-scoped Access deployment it is the only one that exists.
@@ -143,6 +161,8 @@ export const createAccessResolver = (options?: CreateAccessResolverOptions): Res
 
         return claims === undefined ? ANONYMOUS : toIdentity(claims, options);
     };
+
+    return options?.linkUserId === undefined ? resolveVerified : withLinkedUser(resolveVerified, options.linkUserId);
 };
 
 /**
