@@ -1327,9 +1327,9 @@ listed here.
 - **Image limits are stricter than the docs say.** A first image layer above
   roughly 504 MiB uncompressed fails with a generic `ImagePullError` whatever the
   instance disk size (cloudflare/containers#265), and large images (reported at
-  about 1.2 GiB expanded) can fail remote preparation with only `runtime image
-  build failed` (cloudflare/containers#272). Keep the base layer small and spread
-  large content across later layers.
+  about 1.2 GiB expanded) can fail remote preparation with only the message
+  `runtime image build failed` (cloudflare/containers#272). Keep the base layer
+  small and spread large content across later layers.
 - **POSIX shared memory is missing for non-root images.** `/dev/shm` is reported
   to be mounted and then shadowed by a later mount on `/dev`, so `sem_open()` and
   Python's `multiprocessing` fail with `FileNotFoundError` when the image runs as
