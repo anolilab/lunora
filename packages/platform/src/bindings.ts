@@ -212,10 +212,11 @@ export interface KVNamespaceLike {
      * Read up to 100 keys in one call. Resolves to a `Map` with an entry per
      * requested key, `null` for an absent one; the real binding counts the whole
      * call as a single operation against a Worker's 1,000-operation budget and fails
-     * the whole call when the combined values exceed 25 MB.
+     * the whole call when the combined values exceed 25 MB. KV documents bulk reads
+     * for the `"text"` and `"json"` decode modes only.
      */
     // eslint-disable-next-line @typescript-eslint/method-signature-style -- overload pair: an arrow property cannot carry two call signatures
-    get(keys: string[], options?: KvGetOptions | KvValueType): Promise<Map<string, unknown>>;
+    get(keys: string[], options?: (KvGetOptions & { type?: "json" | "text" }) | "json" | "text"): Promise<Map<string, unknown>>;
 
     /**
      * Read a value together with its associated metadata. Returns

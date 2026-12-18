@@ -72,6 +72,70 @@ describe("discoverKvKeyAccesses", () => {
         expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
     });
 
+    it("flags a getMany that mixes an identity-prefixed key with a caller's key", () => {
+        expect.assertions(2);
+
+        write(
+            "many-mixed.ts",
+            `export const readMany = query(async ({ ctx, args }) => { return ctx.kv.getMany([\`\${ctx.auth.userId}:settings\`, args.key]); });`,
+        );
+
+        const found = discoverKvKeyAccesses(project, join(workdir, "lunora"));
+
+        expect(found).toHaveLength(1);
+        expect(found[0]).toMatchObject({ scope: { kind: "export", name: "readMany" }, method: "getMany" });
+    });
+
+    it("flags a mixed batch built in a local const", () => {
+        expect.assertions(1);
+
+        write(
+            "many-mixed-const.ts",
+            `export const readMany = query(async ({ ctx, args }) => { const keys = [\`\${ctx.auth.userId}:settings\`, args.key]; return ctx.kv.getMany(keys); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
+    });
+
+    it("flags a spread of the caller's list next to an identity-prefixed key", () => {
+        expect.assertions(1);
+
+        write(
+            "many-spread.ts",
+            `export const readMany = query(async ({ ctx, args }) => { return ctx.kv.getMany([\`\${ctx.auth.userId}:settings\`, ...args.keys]); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
+    });
+
+    it("flags a mixed batch wrapped in `as const` or parentheses", () => {
+        expect.assertions(1);
+
+        write(
+            "many-asconst.ts",
+            `export const readMany = query(async ({ ctx, args }) => { return ctx.kv.getMany([\`\${ctx.auth.userId}:settings\`, args.key] as const); });`,
+        );
+        write(
+            "many-parens.ts",
+            `export const readParens = query(async ({ ctx, args }) => { const keys = ([\`\${ctx.auth.userId}:settings\`, args.key]); return ctx.kv.getMany(keys); });`,
+        );
+
+        const found = discoverKvKeyAccesses(project, join(workdir, "lunora"));
+
+        expect(found.map((access) => access.file).toSorted((a, b) => a.localeCompare(b))).toStrictEqual(["many-asconst", "many-parens"]);
+    });
+
+    it("ignores a batch whose every entry is identity-prefixed, listed or spread", () => {
+        expect.assertions(1);
+
+        write(
+            "many-all-scoped.ts",
+            `export const readMany = query(async ({ ctx, args }) => { const keys = [\`\${ctx.auth.userId}:settings\`, \`\${ctx.auth.userId}:\${args.name}\`, ...args.ids.map((id) => \`\${ctx.auth.userId}:\${id}\`)]; return ctx.kv.getMany(keys); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+    });
+
     it("flags a put with an args-derived key", () => {
         expect.assertions(2);
 

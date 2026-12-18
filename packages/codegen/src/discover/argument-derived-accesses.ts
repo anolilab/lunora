@@ -1,7 +1,14 @@
 import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
-import { isArgumentDerived, isGuardedByIdentityCheck, isScopedByContext, isScopedByIdentity, isUnmodifiedArgumentPassthrough } from "../argument-taint";
+import {
+    isArgumentDerived,
+    isGuardedByIdentityCheck,
+    isScopedByContext,
+    isScopedByIdentity,
+    isUnmodifiedArgumentPassthrough,
+    singleHopInitializer,
+} from "../argument-taint";
 import type { CallSiteScope } from "../ir";
 import { collectCallRows } from "./ast";
 import { callSiteScopeOf } from "./attribution";
@@ -29,7 +36,41 @@ const sinkMethod = (node: TsNode, config: ArgumentDerivedAccessConfig): string |
     return matchesContextReceiver(node.getExpression(), config.matchReceiver) ? method : undefined;
 };
 
-/** The IR row for a sink call whose `config.argIndex` argument is arg-derived and unscoped, or `undefined`. */
+/** `node` without the parentheses, `as` / `satisfies` casts and `!` that change its type but not its value. */
+const unwrapTypeWrappers = (node: TsNode): TsNode => {
+    let current = node;
+
+    while (
+        Node.isParenthesizedExpression(current) ||
+        Node.isAsExpression(current) ||
+        Node.isSatisfiesExpression(current) ||
+        Node.isNonNullExpression(current)
+    ) {
+        current = current.getExpression();
+    }
+
+    return current;
+};
+
+/**
+ * The key expressions a sink argument stands for. A batch (`getMany([a, b])`, literal or
+ * through one local `const`) is judged entry by entry: the scoping predicates ask whether the
+ * expression contains a scoped reference anywhere, so judged as a whole one identity-prefixed
+ * entry would vouch for a caller's key beside it. Any other argument is its own single entry.
+ */
+const keyEntries = (key: TsNode): TsNode[] => {
+    const direct = unwrapTypeWrappers(key);
+    const hopped = Node.isArrayLiteralExpression(direct) ? undefined : singleHopInitializer(direct);
+    const list = Node.isArrayLiteralExpression(direct) ? direct : hopped && unwrapTypeWrappers(hopped);
+
+    if (list === undefined || !Node.isArrayLiteralExpression(list)) {
+        return [key];
+    }
+
+    return list.getElements().map((element) => (Node.isSpreadElement(element) ? element.getExpression() : element));
+};
+
+/** The IR row for a sink call where an entry of the `config.argIndex` argument is arg-derived and unscoped, or `undefined`. */
 const accessInCall = (call: CallExpression, relativePath: string, config: ArgumentDerivedAccessConfig): ArgumentDerivedAccessIR | undefined => {
     const method = sinkMethod(call.getExpression(), config);
 
@@ -46,17 +87,16 @@ const accessInCall = (call: CallExpression, relativePath: string, config: Argume
     const isScoped = (node: TsNode): boolean =>
         config.scope === "identity" ? isScopedByIdentity(node) || isGuardedByIdentityCheck(call, node) : isScopedByContext(node);
 
-    if (!key || !isArgumentDerived(key) || isScoped(key)) {
-        return undefined;
-    }
-
     // Some sinks (storage keys) only care about caller-controlled input reaching
     // the sink UNMODIFIED — a value rebuilt by an intervening call (a
     // content-addressed hash, an encoder) is no longer the bytes the caller chose,
     // even though it textually references `args`.
     // eslint-disable-next-line no-secrets/no-secrets -- the referenced helper name below, not a credential
     // See `isUnmodifiedArgumentPassthrough`.
-    if (config.requireUnmodifiedReach === true && !isUnmodifiedArgumentPassthrough(key)) {
+    const isCallerChosen = (entry: TsNode): boolean =>
+        isArgumentDerived(entry) && !isScoped(entry) && (config.requireUnmodifiedReach !== true || isUnmodifiedArgumentPassthrough(entry));
+
+    if (!key || !keyEntries(key).some((entry) => isCallerChosen(entry))) {
         return undefined;
     }
 
