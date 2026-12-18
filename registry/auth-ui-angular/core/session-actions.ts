@@ -3,10 +3,11 @@
  *
  * Resolves rather than re-throwing. Every port calls this from a click handler
  * with `void`, so a throw here became an unhandled rejection that the user never
- * saw — `onError` is the channel for it.
+ * saw — `notifyError` reports it through `onError` and a toast, so a click that fails is not silent.
  */
 import type { ControllerContext } from "./config";
 import { assertOk } from "./map-error";
+import { notifyError } from "./notify-error";
 import { isSafeRedirect } from "./redirect-to";
 
 /**
@@ -40,7 +41,7 @@ const signOut = async (context: ControllerContext): Promise<void> => {
         context.onSessionChange?.();
         context.nav.replace(context.redirects.afterSignOut);
     } catch (error) {
-        context.onError?.(error);
+        notifyError(context, error, context.localization.genericError);
     }
 };
 

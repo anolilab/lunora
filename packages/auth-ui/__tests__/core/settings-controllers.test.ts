@@ -8,6 +8,8 @@ import {
     createDeleteAccountController,
     createProfileController,
     createSessionsController,
+    getToasts,
+    resetToasts,
     resolveContext,
     signOut,
 } from "../../src/core";
@@ -365,6 +367,7 @@ describe("signOut", () => {
 
         afterEach(() => {
             vi.unstubAllGlobals();
+            resetToasts();
         });
 
         it("leaves the page for the logout address with a same-origin returnTo, and never calls Better Auth", async () => {
@@ -397,6 +400,25 @@ describe("signOut", () => {
             expect(assign).not.toHaveBeenCalled();
             expect(onError).toHaveBeenCalledTimes(1);
             expect((onError.mock.calls[0]?.[0] as Error).message).toContain("path on this site");
+        });
+
+        it("tells the visitor when the returnTo is refused, even though the app registered no onError", async () => {
+            expect.assertions(2);
+
+            const assign = stubLocation();
+            const nav = { navigate: vi.fn(), replace: vi.fn() };
+
+            await signOut(
+                resolveContext({
+                    authClient: stubClient(),
+                    nav,
+                    redirects: { afterSignOut: "https://evil.test/landing" },
+                    signOutUrl: "/cdn-cgi/access/logout",
+                }),
+            );
+
+            expect(assign).not.toHaveBeenCalled();
+            expect(getToasts()).toHaveLength(1);
         });
 
         it("keeps the Better Auth path when no signOutUrl is set", async () => {
