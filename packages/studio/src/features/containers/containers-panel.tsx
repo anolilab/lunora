@@ -20,6 +20,7 @@ const STATE_VARIANT: Record<ContainerLifecycleState, StateVariant> = {
     running: "success",
     sleeping: "info",
     stopped: "outline",
+    stopping: "info",
     unknown: "secondary",
 };
 
@@ -56,7 +57,7 @@ const ContainersPanel = (): ReactElement => {
     // Container lifecycle events are pushed to the ROOT shard's buffer
     // (`reportContainerLifecycle` addresses `__root__`), so this reads the root
     // shard (empty key) deployment-wide — no shard selector needed. Live so a
-    // start/stop/sleep/error updates the state without a manual refresh.
+    // start/stopping/stop/sleep/error updates the state without a manual refresh.
     const { data, error, liveError } = useAdminQuery<{ entries?: unknown }>(ADMIN_FUNCTIONS.getLogs, {}, { live: true, shardKey: "" });
 
     const loaded = data !== undefined;

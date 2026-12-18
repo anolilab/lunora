@@ -844,8 +844,9 @@ is routine and logs at `info`, naming why it stopped where Lunora knows
 example after the Durable Object was evicted. Any other exit code logs at `error`,
 carries the runtime's reason, and is filed under Studio's **Issues**: an
 out-of-memory kill (137), a non-zero exit of your app, or a `stop("SIGKILL")` or
-`destroy()` you called yourself. A `hardTimeout` also logs a `stop` row when the
-signal is sent, before the container exits.
+`destroy()` you called yourself. A `hardTimeout` also logs a `stopping` row when the
+signal is sent. Studio shows the instance as stopping until the exit is reported,
+because an app that ignores SIGTERM keeps running.
 
 The same events also appear in the Studio **Logs** panel: each lifecycle
 transition is best-effort pushed into the root shard's log buffer under the

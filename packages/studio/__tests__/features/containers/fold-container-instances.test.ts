@@ -23,7 +23,7 @@ describe("parseContainerMessage", () => {
     it("splits `<event>: <detail>` into the event token and trimmed detail", () => {
         expect.assertions(2);
 
-        expect(parseContainerMessage("stop: hard timeout reached")).toStrictEqual({ detail: "hard timeout reached", event: "stop" });
+        expect(parseContainerMessage("stopping: hard timeout reached")).toStrictEqual({ detail: "hard timeout reached", event: "stopping" });
         expect(parseContainerMessage("error: boom")).toStrictEqual({ detail: "boom", event: "error" });
     });
 
@@ -123,6 +123,25 @@ describe("foldContainerInstances", () => {
         expect(rows).toHaveLength(1);
         expect(rows[0]?.state).toBe("stopped");
         expect(rows[0]?.exitCode).toBe(143);
+    });
+
+    it("shows a hard-timeout signal as stopping, not stopped, until the exit is reported", () => {
+        expect.assertions(3);
+
+        const signalled = foldContainerInstances([
+            { functionPath: "container:transcoder", instance: "do-a", level: "info", message: "stopping: hard timeout reached", timestamp: 200 },
+            { functionPath: "container:transcoder", instance: "do-a", level: "info", message: "start", timestamp: 100 },
+        ]);
+
+        expect(signalled[0]?.state).toBe("stopping");
+
+        const exited = foldContainerInstances([
+            { exitCode: 143, functionPath: "container:transcoder", instance: "do-a", level: "info", message: "stop: hard timeout (exit 143)", timestamp: 300 },
+            { functionPath: "container:transcoder", instance: "do-a", level: "info", message: "stopping: hard timeout reached", timestamp: 200 },
+        ]);
+
+        expect(exited[0]?.state).toBe("stopped");
+        expect(exited[0]?.exitCode).toBe(143);
     });
 
     it("shows a stop the container classified as a crash as an error", () => {
