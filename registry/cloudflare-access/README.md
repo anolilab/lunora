@@ -77,7 +77,7 @@ export default defineSchema({
 }).extend(accessVisitors.extension);
 ```
 
-`lunora/access/users.ts` adds `ensureUser`, a mutation that records the signed-in visitor. Call it from the page once the visitor is signed in. It takes no arguments and reads the caller from `ctx.auth`, so a client cannot record someone else. A visitor who never loads the page gets no row.
+`lunora/access/users.ts` adds `ensureUser`, a mutation that records the signed-in visitor. Call it from the page once the visitor is signed in. It takes no arguments and reads the caller from `ctx.auth`, so a client cannot record someone else. `ensureUser` attaches row-level policies from `lunora/access/policies.ts`, so a visitor only writes their own row on a `.rls("required")` schema. A visitor who never loads the page gets no row.
 
 ### Linking to password and social accounts
 

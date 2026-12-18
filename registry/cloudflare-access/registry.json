@@ -23,6 +23,7 @@
     ],
     "files": [
         { "from": "access.ts", "to": "lunora/access/index.ts", "merge": "create-or-skip" },
+        { "from": "policies.ts", "to": "lunora/access/policies.ts", "merge": "create-or-skip" },
         { "from": "users.ts", "to": "lunora/access/users.ts", "merge": "create-or-skip" }
     ]
 }

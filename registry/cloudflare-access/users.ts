@@ -1,10 +1,14 @@
+import { rls } from "@lunora/server";
+
 import { mutation } from "#lunora/_generated/server.js";
+
+import { accessPolicies } from "./policies";
 
 /**
  * Record the signed-in Access visitor in `access_users`. Call it from the page once the visitor is signed
  * in. It takes no arguments and reads the caller from `ctx.auth`, so a client cannot record someone else.
  */
-export const ensureUser = mutation.mutation(async ({ ctx }) => {
+export const ensureUser = mutation.use(rls(accessPolicies)).mutation(async ({ ctx }) => {
     const userId = ctx.auth.userId;
     const email = (await ctx.auth.getIdentity())?.email;
 
