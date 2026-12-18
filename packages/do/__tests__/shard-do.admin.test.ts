@@ -2080,9 +2080,12 @@ describe("shardDO admin introspection", () => {
     });
 
     it("does NOT fold an info-level SIGTERM `stop` (exit 143) into Issues, and logs it at info", async () => {
-        expect.assertions(4);
+        expect.assertions(5);
 
         const shard = new AdminShard(state, { LUNORA_ADMIN_TOKEN: ADMIN_TOKEN });
+        // Live `getLogs` subscribers (the Containers panel) re-run only on a flush,
+        // so a stop that files no Issues row must still trigger one.
+        const flush = vi.spyOn(shard as unknown as { flushChangedTables: () => Promise<void> }, "flushChangedTables");
 
         const idleStop = {
             container: "transcoder",
@@ -2098,6 +2101,7 @@ describe("shardDO admin introspection", () => {
         const recorded = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.recordContainerEvent, { event: idleStop }, ADMIN_TOKEN));
 
         expect(recorded.status).toBe(200);
+        expect(flush).toHaveBeenCalledTimes(1);
 
         const issues = await shard.fetch(tokenAdminRequest(ADMIN_FUNCTIONS.getIssues, {}, ADMIN_TOKEN));
         const issuesBody = await issues.json<{ result: { issues: { culprit: string }[] } }>();

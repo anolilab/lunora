@@ -982,7 +982,7 @@ describe("lunoraContainer lifecycle logging", () => {
         expect(logSpy.mock.calls.every(([line]) => !(line as string).includes('"level":"error"'))).toBe(true);
     });
 
-    it("keeps an idle-timeout stop that was killed (exit 137) an error", async () => {
+    it("keeps an idle-timeout stop that was killed (exit 137) an error and does not name the idle cause", async () => {
         expect.assertions(1);
 
         const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -993,7 +993,7 @@ describe("lunoraContainer lifecycle logging", () => {
         await instance.onActivityExpired();
         await instance.onStop({ exitCode: 137, reason: "exit" });
 
-        expect(JSON.parse((errorSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ level: "error", message: "idle timeout (exit 137)" });
+        expect(JSON.parse((errorSpy.mock.calls.at(-1)![0] as string) ?? "{}")).toMatchObject({ level: "error", message: "exit (exit 137)" });
     });
 
     it("does not blame a later crash on an earlier idle stop", async () => {

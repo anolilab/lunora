@@ -499,12 +499,14 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
     }
 
     public override async onStop(parameters: StopParams): Promise<void> {
-        // The exit code decides the severity, the recorded cause only the wording:
-        // an idle or requested stop that still ends in 137 was killed, not stopped.
-        // The `(exit <n>)` suffix is parsed back out by the shard for Studio's
-        // exit-code column, so it stays in the text.
+        // The exit code decides the severity. The recorded cause names only a
+        // routine exit: an app that traps SIGTERM keeps running, so a later crash
+        // must not read as the stop that was asked for earlier. The `(exit <n>)`
+        // suffix is parsed back out by the shard for Studio's exit-code column,
+        // so it stays in the text.
         const routine = parameters.exitCode === 0 || parameters.exitCode === SIGTERM_EXIT_CODE;
-        const cause = this.lunoraStopCause ?? (parameters.exitCode === SIGTERM_EXIT_CODE ? "SIGTERM" : parameters.reason);
+        const routineCause = this.lunoraStopCause ?? (parameters.exitCode === SIGTERM_EXIT_CODE ? "SIGTERM" : parameters.reason);
+        const cause = routine ? routineCause : parameters.reason;
         const envelope = emitContainerLifecycle(
             this.lunoraName,
             this.instanceId(),

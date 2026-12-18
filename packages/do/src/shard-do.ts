@@ -13158,6 +13158,7 @@ abstract class ShardDO {
         // crash; inferring one from a non-zero exit would file every idle stop
         // under Issues.
         const crashed = entry.level === "error";
+        let deferred = false;
 
         if (crashed) {
             const logEntry: AppendRequestLogEntry = {
@@ -13172,19 +13173,21 @@ abstract class ShardDO {
             // Shared seam with `recordRequestLog` — persists the durable row AND
             // streams the Logpush event, so a container crash reaches external
             // sinks like every other error (best-effort throughout).
-            const deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
-
-            // The row lands through raw SQL the change-tracker can't observe, and
-            // a container push carries no other write — so without this the live
-            // `getIssues`/`getLogs` subscriptions (admin-wildcard memos, re-run
-            // only when a flush finds a changed table) would show the crash only
-            // once some unrelated write happened to flush. A row the host refused
-            // and put back is marked by the retry that writes it instead.
-            if (!deferred) {
-                this.recordChangedTable(REQUEST_LOG_TABLE);
-            }
-            await this.flushChangedTables();
+            deferred = this.persistRequestLog(logEntry, this.requestLogConfig());
         }
+
+        // The row lands through raw SQL the change-tracker can't observe, and
+        // a container push carries no other write — so without this the live
+        // `getIssues`/`getLogs` subscriptions (admin-wildcard memos, re-run
+        // only when a flush finds a changed table) would show the event only
+        // once some unrelated write happened to flush. That covers a routine
+        // stop too: the Containers panel reads the buffer entry pushed above.
+        // A crash row the host refused and put back is marked by the retry
+        // that writes it instead.
+        if (!deferred) {
+            this.recordChangedTable(REQUEST_LOG_TABLE);
+        }
+        await this.flushChangedTables();
 
         return adminResponse({ recorded: true });
     }
