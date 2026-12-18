@@ -84,21 +84,22 @@ configured server-side.
 
 ### Provider options
 
-| Prop              | What it does                                                                                                                                                        |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `authClient`      | Your better-auth client, from `lunora/auth-ui/client.ts`. Required.                                                                                                 |
-| `nav` / `Link`    | Router bridge for redirects and internal links.                                                                                                                     |
-| `redirects`       | `afterSignIn`, `afterSignOut`, `signIn`, and `twoFactor` — where a user with a second factor is sent after a correct password. The last two default to `viewPaths`. |
-| `social`          | OAuth providers to render buttons for, e.g. `["github", "google"]`.                                                                                                 |
-| `basePath`        | Where better-auth is mounted. Defaults to `/api/auth`.                                                                                                              |
-| `locale`          | Active locale. `"de"` ships built in; `"de-AT"` falls back to `"de"`; anything unknown falls back to English.                                                       |
-| `localizations`   | Your own tables by locale (`{ fr: { signIn: "Connexion" } }`), layered over the built-in one; a missing or empty key keeps the built-in string, then English.       |
-| `localization`    | Partial overrides for every string the cards render; an empty string keeps the default.                                                                             |
-| `onSessionChange` | Fires after any successful auth mutation; refresh your app's session state here.                                                                                    |
-| `onError`         | Observes failures; the card still shows the error itself.                                                                                                           |
-| `plugins`         | Force an optional flow on or off; detected from your client by default.                                                                                             |
-| `viewPaths`       | Where the auth screens live: `base` (the route they hang off) plus the segment for each.                                                                            |
-| `theme`           | Retint the cards from config; see [Making them yours](#making-them-yours).                                                                                          |
+| Prop              | What it does                                                                                                                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `authClient`      | Your better-auth client, from `lunora/auth-ui/client.ts`. Required.                                                                                                                                  |
+| `nav` / `Link`    | Router bridge for redirects and internal links.                                                                                                                                                      |
+| `redirects`       | `afterSignIn`, `afterSignOut`, `signIn`, and `twoFactor` — where a user with a second factor is sent after a correct password. The last two default to `viewPaths`.                                  |
+| `signOutUrl`      | For an app whose session Better Auth does not own, such as one behind Cloudflare Access (`"/cdn-cgi/access/logout"`): sign-out navigates the page here, with `redirects.afterSignOut` as `returnTo`. |
+| `social`          | OAuth providers to render buttons for, e.g. `["github", "google"]`.                                                                                                                                  |
+| `basePath`        | Where better-auth is mounted. Defaults to `/api/auth`.                                                                                                                                               |
+| `locale`          | Active locale. `"de"` ships built in; `"de-AT"` falls back to `"de"`; anything unknown falls back to English.                                                                                        |
+| `localizations`   | Your own tables by locale (`{ fr: { signIn: "Connexion" } }`), layered over the built-in one; a missing or empty key keeps the built-in string, then English.                                        |
+| `localization`    | Partial overrides for every string the cards render; an empty string keeps the default.                                                                                                              |
+| `onSessionChange` | Fires after any successful auth mutation; refresh your app's session state here.                                                                                                                     |
+| `onError`         | Observes failures; the card still shows the error itself.                                                                                                                                            |
+| `plugins`         | Force an optional flow on or off; detected from your client by default.                                                                                                                              |
+| `viewPaths`       | Where the auth screens live: `base` (the route they hang off) plus the segment for each.                                                                                                             |
+| `theme`           | Retint the cards from config; see [Making them yours](#making-them-yours).                                                                                                                           |
 
 Changing `locale` at runtime takes effect in the React, Solid, Vue (`<AuthUIProvider>`)
 and Svelte providers; Angular reads `locale` once, when `provideAuthUI(...)` bootstraps. A switch
