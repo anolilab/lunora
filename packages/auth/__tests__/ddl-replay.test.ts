@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { isAlreadyExists, isExecHandle, makeIdempotent, replayIdempotently, STATEMENT_SEPARATOR } from "../src/ddl-replay";
+import { isAlreadyExists, isExecHandle, makeIdempotent, replayIdempotently, splitStatements, STATEMENT_SEPARATOR } from "../src/ddl-replay";
 
 describe("isAlreadyExists", () => {
     it.each(["table user already exists", "D1_ERROR: index x already exists: SQLITE_ERROR", "duplicate column name: image"])("matches %s", (message) => {
@@ -27,12 +27,34 @@ describe("makeIdempotent", () => {
         );
     });
 
+    it("leaves text inside a default value alone", () => {
+        expect.assertions(1);
+        expect(makeIdempotent(`create table "t" ("note" text default 'create table "x"')`)).toBe(
+            `create table if not exists "t" ("note" text default 'create table "x"')`,
+        );
+    });
+
     it("leaves backtick-quoted, already-idempotent and ALTER statements alone", () => {
         expect.assertions(1);
 
         const sql = 'create index `a` on `b` (`c`);\n\ncreate table if not exists "k" ("id" text);\n\nalter table "u" add column "x" text;';
 
         expect(makeIdempotent(sql)).toBe(sql);
+    });
+});
+
+describe("splitStatements", () => {
+    it("splits at the separator", () => {
+        expect.assertions(1);
+        expect(splitStatements(`a${STATEMENT_SEPARATOR}b${STATEMENT_SEPARATOR}c;`)).toStrictEqual(["a", "b", "c;"]);
+    });
+
+    it("keeps a separator inside a quoted default in one statement", () => {
+        expect.assertions(1);
+
+        const table = `create table "t" ("note" text default 'one;\n\ntwo', "tag" text default 'it''s')`;
+
+        expect(splitStatements(`${table}${STATEMENT_SEPARATOR}create index "i" on "t" ("tag");`)).toStrictEqual([table, 'create index "i" on "t" ("tag");']);
     });
 });
 

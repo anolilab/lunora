@@ -279,6 +279,7 @@ export const ensureMigrated = async (auth: LunoraAuth | { options: LunoraAuthOpt
  * before the first user request. `CREATE TABLE` and `CREATE INDEX` carry `IF NOT EXISTS` (SQLite
  * and Postgres), so applying it again, or while a running worker migrates, is harmless. It does not
  * add columns to tables that exist: compile against the live database for the `ALTER TABLE` statements.
+ * An object that already exists under the same name satisfies its statement as it is; its definition is not compared.
  *
  * Compiles from the SAME resolved options `createAuth` runs with (via
  * `resolveAuthOptions`), not the raw caller options — so the schema includes the

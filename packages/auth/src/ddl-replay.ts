@@ -18,6 +18,9 @@ const STATEMENT_SEPARATOR = ";\n\n";
 
 const ALREADY_EXISTS = /already exists|duplicate column name/i;
 
+/** The start of a statement `makeStatementIdempotent` rewrites. */
+const CREATE_STATEMENT = /^(create (?:unique )?(?:table|index)) (?=")/i;
+
 /** True when the error (or any `cause` in its chain) reports a table, index or column that already exists. */
 const isAlreadyExists = (error: unknown): boolean => {
     let current = error;
@@ -34,14 +37,55 @@ const isAlreadyExists = (error: unknown): boolean => {
 };
 
 /**
- * Make `CREATE TABLE` / `CREATE [UNIQUE] INDEX` statements idempotent.
+ * Split a compiled plan into its statements. Separators inside quoted text are not boundaries: a
+ * static string default may contain one, and cutting it would leave two invalid fragments. A doubled
+ * quote (`''`) closes and reopens the quote, so it needs no special case.
+ */
+const splitStatements = (sql: string): string[] => {
+    const statements: string[] = [];
+    let start = 0;
+    let quote: string | undefined;
+
+    for (let index = 0; index < sql.length; index += 1) {
+        const character = sql.charAt(index);
+
+        if (quote !== undefined) {
+            if (character === quote) {
+                quote = undefined;
+            }
+        } else if (character === "'" || character === '"' || character === "`") {
+            quote = character;
+        } else if (sql.startsWith(STATEMENT_SEPARATOR, index)) {
+            statements.push(sql.slice(start, index));
+            index += STATEMENT_SEPARATOR.length - 1;
+            start = index + 1;
+        }
+    }
+
+    statements.push(sql.slice(start));
+
+    return statements;
+};
+
+/**
+ * Make a `CREATE TABLE` / `CREATE [UNIQUE] INDEX` statement idempotent. Only the start of the
+ * statement is rewritten, so text inside a default value is never touched.
  *
  * Only double-quoted identifiers are rewritten (SQLite/D1 and Postgres style): MySQL has no
  * `CREATE INDEX IF NOT EXISTS`, so its backtick-quoted output is left alone. Kysely's SQL Server
  * compiler also double-quotes, and SQL Server has no `IF NOT EXISTS` form, so compile for it
  * with `compileMigrations()` directly; Lunora does not target it.
+ *
+ * An existing object with the same name satisfies the statement as it is: its definition is not
+ * compared with the one the plan describes.
  */
-const makeIdempotent = (sql: string): string => sql.replaceAll(/\b(create (?:unique )?(?:table|index)) (?=")/gi, "$1 if not exists ");
+const makeStatementIdempotent = (statement: string): string => statement.replace(CREATE_STATEMENT, "$1 if not exists ");
+
+/** Make every statement of a compiled plan idempotent. */
+const makeIdempotent = (sql: string): string =>
+    splitStatements(sql)
+        .map((statement) => makeStatementIdempotent(statement))
+        .join(STATEMENT_SEPARATOR);
 
 /** A SQLite handle that runs raw SQL: `node:sqlite`, `better-sqlite3`, or a D1 binding. */
 interface ExecHandle {
@@ -57,7 +101,7 @@ const isExecHandle = (value: unknown): value is ExecHandle =>
  * there first. Any other failure is rethrown.
  */
 const replayIdempotently = async (run: (statement: string) => Promise<void>, compiled: string): Promise<void> => {
-    for (const statement of makeIdempotent(compiled).split(STATEMENT_SEPARATOR)) {
+    for (const statement of splitStatements(compiled).map((part) => makeStatementIdempotent(part))) {
         try {
             // eslint-disable-next-line no-await-in-loop -- DDL order matters (tables before their indexes)
             await run(statement);
@@ -69,5 +113,5 @@ const replayIdempotently = async (run: (statement: string) => Promise<void>, com
     }
 };
 
-export { isAlreadyExists, isExecHandle, makeIdempotent, replayIdempotently, STATEMENT_SEPARATOR };
+export { isAlreadyExists, isExecHandle, makeIdempotent, replayIdempotently, splitStatements, STATEMENT_SEPARATOR };
 export type { ExecHandle };

@@ -858,7 +858,9 @@ The compiled `CREATE TABLE` / `CREATE INDEX` statements carry `IF NOT EXISTS`
 migrates, is harmless. It does not add columns to tables that already exist:
 after enabling a plugin that extends `user` or `session`, compile against the
 live database so the output contains the missing `ALTER TABLE ... ADD COLUMN`
-statements, which are applied once.
+statements, which are applied once. An index or table that already exists
+under the same name counts as applied: its definition is not compared with the
+one in the file.
 
 The migration runner discovers every loaded plugin's tables, so adding
 `organization()` / `admin()` / Polar / etc. picks them up for free.
