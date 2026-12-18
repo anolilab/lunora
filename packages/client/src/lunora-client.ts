@@ -4557,7 +4557,10 @@ class LunoraClient {
         }, this.releaseHiddenAfterMs);
     }
 
-    /** Whether a hidden tab may give sockets back now. With cross-tab sync the leader's socket may be the only one other tabs read through, and a hidden leader does not know that, so nothing is released. */
+    /**
+     * Whether a hidden tab may give sockets back now. With cross-tab sync the leader's socket may be the only one
+     * other tabs read through, and a hidden leader does not know that, so nothing is released.
+     */
     private canReleaseHidden(): boolean {
         return !this.closed && this.tabCoordinator === undefined && isPageHidden();
     }
