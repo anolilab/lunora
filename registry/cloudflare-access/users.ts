@@ -14,8 +14,9 @@ export const ensureUser = mutation.use(rls(accessPolicies)).mutation(async ({ ct
     const identity = await ctx.auth.getIdentity();
     const email = identity?.email;
 
-    // Only a verified Access identity records a visit. A Better Auth fallback caller has no `access` claim set.
-    if (userId === null || identity?.access === undefined || typeof email !== "string") {
+    // Only a verified Access identity records a visit. The resolver puts the claims object on `access`; a Better
+    // Auth fallback caller has none, or can carry a declared boolean claim of that name.
+    if (userId === null || typeof identity?.access !== "object" || identity.access === null || typeof email !== "string") {
         return;
     }
 
