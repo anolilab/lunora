@@ -106,6 +106,115 @@ const addedEntriesOf = (declaration: VariableDeclaration): TsNode[] => {
     });
 };
 
+/** Array methods whose result holds a subset or reordering of the receiver's own entries. */
+const ENTRY_KEEPING_METHODS = new Set(["filter", "reverse", "slice", "sort", "toReversed", "toSorted"]);
+
+/** Whether {@link keyEntries} broke `original` into something other than itself. */
+const wasSplit = (entries: ReadonlyArray<TsNode>, original: TsNode): boolean => entries.length !== 1 || entries[0] !== original;
+
+/** The expressions a `flatMap` callback returns: its expression body, or every `return` of its block that is not in a nested function. */
+const returnedExpressionsOf = (callback: TsNode): TsNode[] => {
+    if (!Node.isArrowFunction(callback) && !Node.isFunctionExpression(callback)) {
+        return [];
+    }
+
+    const body = callback.getBody();
+
+    if (!Node.isBlock(body)) {
+        return [body];
+    }
+
+    return body
+        .getDescendantsOfKind(SyntaxKind.ReturnStatement)
+        .filter(
+            (statement) =>
+                statement.getFirstAncestor(
+                    (ancestor) =>
+                        Node.isArrowFunction(ancestor) ||
+                        Node.isFunctionExpression(ancestor) ||
+                        Node.isFunctionDeclaration(ancestor) ||
+                        Node.isMethodDeclaration(ancestor),
+                ) === callback,
+        )
+        .flatMap((statement) => {
+            const returned = statement.getExpression();
+
+            return returned === undefined ? [] : [returned];
+        });
+};
+
+/**
+ * The entries of a batch built by an array method, or `undefined` when `call` is not one. The batch is judged by the
+ * expressions it is built from:
+ * - `concat` appends its arguments to the receiver (`args.keys.concat([own])`, `own.concat(args.keys)`);
+ * - `filter`, `slice`, `sort` and the like keep the receiver's entries, when the receiver is itself a batch: a
+ * predicate over a caller's list is not read, so it is judged whole;
+ * - `flat` lifts the entries of nested arrays;
+ * - `flatMap` is whatever its callback returns.
+ * `entriesOf` is the caller's own recursion ({@link keyEntries}) with the hop budget applied, passed in so the two read
+ * in definition order.
+ */
+const entriesOfBatchCall = (call: CallExpression, entriesOf: (node: TsNode) => TsNode[]): TsNode[] | undefined => {
+    const callee = call.getExpression();
+
+    if (!Node.isPropertyAccessExpression(callee)) {
+        return undefined;
+    }
+
+    const receiver = callee.getExpression();
+    const method = callee.getName();
+
+    if (method === "concat") {
+        return [receiver, ...call.getArguments()].flatMap((part) => entriesOf(part));
+    }
+
+    if (method === "flatMap") {
+        const callback = call.getArguments()[0];
+        const returned = callback === undefined ? [] : returnedExpressionsOf(unwrapTypeWrappers(callback));
+
+        return returned.length === 0 ? undefined : returned.flatMap((expression) => entriesOf(expression));
+    }
+
+    if (ENTRY_KEEPING_METHODS.has(method) || method === "flat") {
+        const entries = entriesOf(receiver);
+
+        if (!wasSplit(entries, receiver)) {
+            return undefined;
+        }
+
+        return method === "flat" ? entries.flatMap((entry) => entriesOf(entry)) : entries;
+    }
+
+    return undefined;
+};
+
+/**
+ * Whether `entry`, returned by a `flatMap` callback over an argument-derived list, reads one of the callback's
+ * parameters. The parameter stands for an element of that list, so it is as caller-chosen as the list itself;
+ * judging the returned expression on its own would lose that, since a parameter does not mention `args`.
+ */
+const readsMappedParameter = (entry: TsNode): boolean => {
+    const callback = entry.getFirstAncestor((ancestor) => Node.isArrowFunction(ancestor) || Node.isFunctionExpression(ancestor));
+    const call = callback?.getParent();
+    const callee = Node.isCallExpression(call) ? call.getExpression() : undefined;
+
+    if (callback === undefined || !Node.isCallExpression(call) || !Node.isPropertyAccessExpression(callee) || callee.getName() !== "flatMap") {
+        return false;
+    }
+
+    if (call.getArguments()[0] !== callback || !isArgumentDerived(callee.getExpression())) {
+        return false;
+    }
+
+    const identifiers = Node.isIdentifier(entry) ? [entry] : entry.getDescendantsOfKind(SyntaxKind.Identifier);
+
+    return identifiers.some((identifier) => {
+        const declaration = declarationOf(identifier);
+
+        return (Node.isParameterDeclaration(declaration) || Node.isBindingElement(declaration)) && declaration.getAncestors().includes(callback);
+    });
+};
+
 /**
  * The key expressions a batch stands for, for a sink whose argument is an array of keys (`getMany`). The scoping
  * predicates ask whether an expression contains a scoped reference anywhere, so judged as a whole one identity-prefixed
@@ -130,13 +239,12 @@ const keyEntries = (key: TsNode, hopsLeft = 1): TsNode[] => {
     const elementEntries = (element: TsNode): TsNode[] => (Node.isSpreadElement(element) ? keyEntries(element.getExpression(), remaining) : [element]);
     // A `concat` part is itself a batch or a single key, spread or not.
     const partEntries = (part: TsNode): TsNode[] => keyEntries(Node.isSpreadElement(part) ? part.getExpression() : part, remaining);
-    const callee = Node.isCallExpression(source) ? source.getExpression() : undefined;
     let parts: TsNode[] | undefined;
 
     if (Node.isArrayLiteralExpression(source)) {
         parts = source.getElements().flatMap((element) => elementEntries(element));
-    } else if (Node.isCallExpression(source) && Node.isPropertyAccessExpression(callee) && callee.getName() === "concat") {
-        parts = [callee.getExpression(), ...source.getArguments()].flatMap((part) => partEntries(part));
+    } else if (Node.isCallExpression(source)) {
+        parts = entriesOfBatchCall(source, partEntries);
     }
 
     if (parts === undefined) {
@@ -173,7 +281,9 @@ const accessInCall = (call: CallExpression, relativePath: string, config: Argume
     // eslint-disable-next-line no-secrets/no-secrets -- the referenced helper name below, not a credential
     // See `isUnmodifiedArgumentPassthrough`.
     const isCallerChosen = (entry: TsNode): boolean =>
-        isArgumentDerived(entry) && !isScoped(entry) && (config.requireUnmodifiedReach !== true || isUnmodifiedArgumentPassthrough(entry));
+        (isArgumentDerived(entry) || readsMappedParameter(entry)) &&
+        !isScoped(entry) &&
+        (config.requireUnmodifiedReach !== true || isUnmodifiedArgumentPassthrough(entry));
 
     if (key === undefined) {
         return undefined;

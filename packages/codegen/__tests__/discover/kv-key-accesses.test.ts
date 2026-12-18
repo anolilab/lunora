@@ -217,6 +217,70 @@ describe("discoverKvKeyAccesses", () => {
         });
     });
 
+    it("flags a caller key left in a batch by filter, slice or sort", () => {
+        expect.assertions(1);
+
+        write(
+            "many-filter.ts",
+            `export const readFilter = query(async ({ ctx, args }) => { return ctx.kv.getMany([\`\${ctx.auth.userId}:own\`, args.key].filter(Boolean)); });`,
+        );
+        write(
+            "many-slice.ts",
+            `export const readSlice = query(async ({ ctx, args }) => { const keys = [\`\${ctx.auth.userId}:own\`, args.key]; return ctx.kv.getMany(keys.slice(0, 10)); });`,
+        );
+        write(
+            "many-sort.ts",
+            `export const readSort = query(async ({ ctx, args }) => { return ctx.kv.getMany([\`\${ctx.auth.userId}:own\`, args.key].toSorted()); });`,
+        );
+
+        expect(
+            discoverKvKeyAccesses(project, join(workdir, "lunora"))
+                .map((access) => access.file)
+                .toSorted((a, b) => a.localeCompare(b)),
+        ).toStrictEqual(["many-filter", "many-slice", "many-sort"]);
+    });
+
+    it("flags a caller key in an array flattened into the batch", () => {
+        expect.assertions(1);
+
+        write(
+            "many-flat.ts",
+            `export const readFlat = query(async ({ ctx, args }) => { return ctx.kv.getMany([[\`\${ctx.auth.userId}:own\`, args.key], [\`\${ctx.auth.userId}:more\`]].flat()); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(1);
+    });
+
+    it("flags a flatMap that returns the caller's entry beside an identity-prefixed one", () => {
+        expect.assertions(1);
+
+        write(
+            "many-flatmap.ts",
+            `export const readArrow = query(async ({ ctx, args }) => { return ctx.kv.getMany(args.ids.flatMap((id) => [\`\${ctx.auth.userId}:\${id}\`, id])); });`,
+        );
+        write(
+            "many-flatmap-block.ts",
+            `export const readBlock = query(async ({ ctx, args }) => { return ctx.kv.getMany(args.ids.flatMap((id) => { return [\`\${ctx.auth.userId}:\${id}\`, \`raw:\${id}\`]; })); });`,
+        );
+
+        expect(
+            discoverKvKeyAccesses(project, join(workdir, "lunora"))
+                .map((access) => access.file)
+                .toSorted((a, b) => a.localeCompare(b)),
+        ).toStrictEqual(["many-flatmap", "many-flatmap-block"]);
+    });
+
+    it("ignores filtered, flattened and flatMapped batches whose every entry is identity-prefixed", () => {
+        expect.assertions(1);
+
+        write(
+            "many-kept-scoped.ts",
+            `export const readKept = query(async ({ ctx, args }) => { const own = [\`\${ctx.auth.userId}:a\`, \`\${ctx.auth.userId}:\${args.name}\`]; return ctx.kv.getMany([own.filter(Boolean), [\`\${ctx.auth.userId}:b\`]].flat().concat(args.ids.flatMap((id) => [\`\${ctx.auth.userId}:\${id}\`, \`\${ctx.auth.userId}:x:\${id}\`]))); });`,
+        );
+
+        expect(discoverKvKeyAccesses(project, join(workdir, "lunora"))).toHaveLength(0);
+    });
+
     it("ignores a concatenation whose every entry is identity-prefixed", () => {
         expect.assertions(1);
 
