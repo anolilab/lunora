@@ -4214,6 +4214,28 @@ export const worker = defineContainer({ image: { build: "./services/worker" } })
                 expect(calls).toStrictEqual([]);
             });
 
+            it("still prints the .dev.vars drift reminder when a required secret is missing", async () => {
+                expect.assertions(2);
+
+                writeFileSync(join(workdir, "wrangler.jsonc"), VALID_WRANGLER, "utf8");
+                writeFileSync(join(workdir, ".dev.vars"), 'APP_NAME="demo"\n', "utf8");
+
+                const { spawner } = createRecordingSpawner();
+                const { logger, warns } = silentLogger();
+
+                const result = await runDeployCommand({
+                    cwd: workdir,
+                    interactive: false,
+                    logger,
+                    secretLister: () => Promise.resolve({ names: REGISTRY_SECRET_DEPLOYED, ok: true }),
+                    spawner,
+                });
+
+                expect(result.code).toBe(EXIT_CODE.USAGE);
+                // An edited `.dev.vars` is the likeliest reason a secret is missing, so the reminder belongs ahead of the abort.
+                expect(warns.some((line) => line.includes("does not push secrets"))).toBe(true);
+            });
+
             // Every secret the app needs apart from its FCM keys, which each case decides.
             const DEPLOYED_WITHOUT_FCM_KEYS = ["LUNORA_ADMIN_TOKEN", "LUNORA_RELAY_SECRET", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"];
 

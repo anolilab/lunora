@@ -1597,6 +1597,24 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
         return abortResult(preflightError);
     }
 
+    // Non-blocking secret-drift reminder: `wrangler deploy` never pushes
+    // `.dev.vars` values, so an edited `.dev.vars` would otherwise leave the
+    // deployed worker with stale/missing secrets silently (Supabase #45242).
+    warnDevVariablesNotPushed(cwd, options.logger, driver);
+
+    // Non-blocking too: nothing this deploy runs reads a `cloudflare.config.ts`
+    // (the target's own toolchain — wrangler, or celld — deploys from the
+    // reconciled wrangler config), so it is correct as it stands. The risk is a
+    // separate `cf deploy` shipping from a config Lunora never updates (#964).
+    warnCloudflareCliConfigOnce(cwd, (message) => {
+        options.logger.warn(message);
+    });
+
+    // Non-blocking as well: an account at its Durable Object class cap makes
+    // wrangler reject a deploy that adds a class, and its error does not say
+    // which limit (plan 462). Online only with credentials; silent otherwise.
+    await warnDurableObjectBudget(validation.wranglerPath, pipeline.target, options.env, options.logger);
+
     // A missing required secret aborts rather than shipping a worker that will
     // crash; a terminal deploy first offers to generate + push the mintable ones.
     // Runs on `--dry-run` too, read-only, for the reason the Artifacts lookup does.
@@ -1626,24 +1644,6 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
         // Secrets minted above are already recorded; the caller's error path must not drop that file.
         return abortResult(buildError, { mintedSecretsFile });
     }
-
-    // Non-blocking secret-drift reminder: `wrangler deploy` never pushes
-    // `.dev.vars` values, so an edited `.dev.vars` would otherwise leave the
-    // deployed worker with stale/missing secrets silently (Supabase #45242).
-    warnDevVariablesNotPushed(cwd, options.logger, driver);
-
-    // Non-blocking too: nothing this deploy runs reads a `cloudflare.config.ts`
-    // (the target's own toolchain — wrangler, or celld — deploys from the
-    // reconciled wrangler config), so it is correct as it stands. The risk is a
-    // separate `cf deploy` shipping from a config Lunora never updates (#964).
-    warnCloudflareCliConfigOnce(cwd, (message) => {
-        options.logger.warn(message);
-    });
-
-    // Non-blocking as well: an account at its Durable Object class cap makes
-    // wrangler reject a deploy that adds a class, and its error does not say
-    // which limit (plan 462). Online only with credentials; silent otherwise.
-    await warnDurableObjectBudget(validation.wranglerPath, pipeline.target, options.env, options.logger);
 
     const spawner = options.spawner ?? defaultSpawner;
     const beforeSpawnError = await runBeforeSpawnSteps(cwd, options, driver, spawner, pipeline.target, validation.wranglerPath);
