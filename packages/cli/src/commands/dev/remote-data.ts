@@ -18,16 +18,19 @@ import { createServer } from "node:http";
 import { isProcessAlive } from "@lunora/config";
 import { join } from "@visulima/path";
 
-import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR, REMOTE_DATA_WRITES_VAR } from "../../../../../shared/remote-data-env";
+import {
+    REMOTE_DATA_ENVIRONMENT_VAR,
+    REMOTE_DATA_KEY_VAR,
+    REMOTE_DATA_MAX_WRITE_BYTES,
+    REMOTE_DATA_PROXY_VAR,
+    REMOTE_DATA_WRITES_VAR,
+} from "../../../../../shared/remote-data-env";
 import type { DeployedSource } from "../../util/deployed-source";
 import { resolveDeployedSource } from "../../util/deployed-source";
 import type { Logger } from "../../util/logger";
 
 /** Largest follow frame a shard sends: a type, a cursor and a shard key. */
 const MAX_FRAME_BYTES = 16 * 1024;
-
-/** Largest write set a writes session forwards: one mutation's documents, well under the worker's own body cap. */
-const MAX_WRITE_BYTES = 1024 * 1024;
 
 const REPLICA_FRAME_OP = "__lunora_admin__:replicaFrame";
 
@@ -235,7 +238,7 @@ const acceptFrame = async (
         return { message: FOREIGN_CALLER, status: 403 };
     }
 
-    const text = await readBody(request, writes ? MAX_WRITE_BYTES : MAX_FRAME_BYTES);
+    const text = await readBody(request, writes ? REMOTE_DATA_MAX_WRITE_BYTES : MAX_FRAME_BYTES);
     let parsed: { frame?: unknown; shardKey?: unknown } | undefined;
 
     try {

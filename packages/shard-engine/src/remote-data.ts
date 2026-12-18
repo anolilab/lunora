@@ -12,7 +12,13 @@ import { LunoraError } from "@lunora/errors";
 import { decodeWire, encodeWire } from "@lunora/wire";
 
 import { parseRelayName } from "../../../shared/relay-name";
-import { REMOTE_DATA_ENVIRONMENT_VAR, REMOTE_DATA_KEY_VAR, REMOTE_DATA_PROXY_VAR, REMOTE_DATA_WRITES_VAR } from "../../../shared/remote-data-env";
+import {
+    REMOTE_DATA_ENVIRONMENT_VAR,
+    REMOTE_DATA_KEY_VAR,
+    REMOTE_DATA_MAX_WRITE_BYTES,
+    REMOTE_DATA_PROXY_VAR,
+    REMOTE_DATA_WRITES_VAR,
+} from "../../../shared/remote-data-env";
 import { parseReplicaName } from "../../../shared/replica-name";
 import { envPositiveInt } from "./env-int";
 import { ADMIN_FUNCTIONS } from "./introspect";
@@ -180,12 +186,25 @@ const createRemoteDataTransport = (config: RemoteDataConfig, shardKey: string, f
     };
 
     const commit = async (set: RemoteWriteSet): Promise<RemoteCommitAnswer> => {
+        // Wire-encoded: a written document can hold a bigint or bytes, which plain JSON would break.
+        const frame = JSON.stringify({ frame: { set: encodeWire(set), type: "remote_write" }, shardKey });
+        const bytes = new TextEncoder().encode(frame).byteLength;
+
+        // The proxy reads no more than this, so a larger set would only come back as a malformed frame.
+        if (bytes > REMOTE_DATA_MAX_WRITE_BYTES) {
+            return {
+                error: new LunoraError(
+                    "REMOTE_DATA_READ_ONLY",
+                    `a write set of ${String(set.writes.length)} row(s) encodes to ${String(bytes)} bytes, above the ${String(REMOTE_DATA_MAX_WRITE_BYTES)}-byte limit this dev session replays to ${config.environment} in one commit, so nothing was written; split the mutation into smaller ones`,
+                ),
+            };
+        }
+
         const deadline = frameDeadline();
 
         try {
             const response = await fetchImpl(config.proxyUrl, {
-                // Wire-encoded: a written document can hold a bigint or bytes, which plain JSON would break.
-                body: JSON.stringify({ frame: { set: encodeWire(set), type: "remote_write" }, shardKey }),
+                body: frame,
                 headers: { authorization: `Bearer ${config.key}`, "content-type": "application/json" },
                 method: "POST",
                 signal: deadline.signal,

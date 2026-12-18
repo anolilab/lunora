@@ -516,6 +516,28 @@ describe("remote-data write commits", () => {
         expect(decodeWire(posted?.frame.set)).toStrictEqual(set);
     });
 
+    it("refuses a write set over the proxy's byte limit before sending it", async () => {
+        expect.assertions(2);
+
+        const fetchImpl = vi.fn<typeof fetch>(async () => Response.json(encodeWire({ cursor: 9 })));
+        const transport = createRemoteDataTransport(config, "tenant-7", fetchImpl);
+        const shared = "x".repeat(64 * 1024);
+        const bulk = {
+            ...set,
+            writes: Array.from({ length: 20 }, (_, index) => {
+                return { id: `p${String(index)}`, op: "update" as const, set: { body: shared }, table: "posts" };
+            }),
+        };
+
+        await expect(transport.commit(bulk)).resolves.toStrictEqual({
+            error: expect.objectContaining({
+                code: "REMOTE_DATA_READ_ONLY",
+                message: expect.stringMatching(/^a write set of 20 row\(s\) encodes to \d+ bytes, above the 1048576-byte limit .*split the mutation/u),
+            }),
+        });
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
     it("answers a replayed commit with the first run's result", async () => {
         expect.assertions(1);
 

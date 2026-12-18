@@ -61,6 +61,8 @@ const ERROR_HINTS: Readonly<Partial<Record<LunoraErrorCode, ErrorHint>>> = {
         "Restart `lunora dev` without `--remote-data` to write local data. To write a copy of the deployed rows, restart it without `--remote-data` first, then copy them in with `lunora pull --from <env>`: this session refuses the import too.",
         "",
         "To write the deployed environment from local mutation code, restart with `--allow-remote-writes` and an admin token minted with `--scope remote-dev:write`. Even then, a write made outside a mutation (an action's direct `ctx.db` write), a scheduled or lifecycle-hook mutation, a `.global()` table write, two `ctx.db` writes running at once (await each before the next) and `ctx.scheduler` inside a mutation stay refused.",
+        "",
+        "A mutation whose write set encodes to more than 1 MiB (every row it updates is sent whole, so one bulk update of many rows can reach it) is refused before it is sent, and nothing is written: split it into smaller mutations.",
     ],
     REMOTE_DATA_SIDE_EFFECT: [
         "This `lunora dev` session runs your local code against a deployed environment's shard rows (`--remote-data <env>`), and the call named in the message reaches past the local copy:",
