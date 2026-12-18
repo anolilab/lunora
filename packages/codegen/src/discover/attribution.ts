@@ -25,7 +25,7 @@ import { Node, SyntaxKind, ts, VariableDeclarationKind } from "ts-morph";
 
 import type { CallSiteScope, FunctionIR } from "../ir";
 import { isBindingName } from "../reserved-words";
-import { descendantsOfKind, isWriteTarget, unwrapExpression } from "./ast";
+import { descendantsOfKind, isWriteTarget, outermostValueWrapper, unwrapExpression } from "./ast";
 
 type TopLevelDeclaration = FunctionDeclaration | VariableDeclaration;
 
@@ -369,8 +369,15 @@ const isReassignedBinding = (binding: Binding): boolean => {
     return reassigned;
 };
 
+/** What {@link assignedValuesOf} found: the values written, and whether every write to the binding was understood. */
+interface AssignedValues {
+    /** `false` when a write was not modelled (a destructuring target, a `for…of` target), so `values` may be partial. */
+    complete: boolean;
+    values: ReadonlyArray<TsNode>;
+}
+
 /** Per-binding {@link assignedValuesOf} results, keyed on the compiler node so a re-parse recomputes. */
-const ASSIGNED_VALUES_CACHE = new WeakMap<ts.Node, ReadonlyArray<TsNode>>();
+const ASSIGNED_VALUES_CACHE = new WeakMap<ts.Node, AssignedValues>();
 
 /** The assignment operators whose right side becomes (or, for `||=` / `??=` / `&&=`, may become) the binding's value. */
 const VALUE_ASSIGNMENT_OPERATORS: ReadonlySet<SyntaxKind> = new Set([
@@ -381,46 +388,89 @@ const VALUE_ASSIGNMENT_OPERATORS: ReadonlySet<SyntaxKind> = new Set([
 ]);
 
 /**
- * The right-hand side of every plain assignment to the `let` / `var` `binding` creates, anywhere in its scope
- * (`key = args.key`, `key ??= args.key`). The same symbol-resolved scan as {@link isReassignedBinding}, so loops and
- * closures are covered regardless of where the write sits. Not followed: `+=` and the other compound operators
- * (the value derives from the old one, so they cannot name a source on their own), destructuring assignment,
- * `for…of` / `for…in` targets and `++` / `--`.
+ * Whether `value` is the binding's own value with something appended (`key + x`, `` `${key}x` ``): it keeps whatever
+ * prefix the binding held, so it is no new source, like a `+=`.
  */
-const assignedValuesOf = (binding: VariableDeclaration): ReadonlyArray<TsNode> => {
+const extendsOwnValue = (value: TsNode, isBinding: (node: TsNode | undefined) => boolean): boolean => {
+    const unwrapped = unwrapExpression(value);
+
+    if (Node.isBinaryExpression(unwrapped)) {
+        return unwrapped.getOperatorToken().getKind() === SyntaxKind.PlusToken && isBinding(unwrapExpression(unwrapped.getLeft()));
+    }
+
+    if (Node.isTemplateExpression(unwrapped)) {
+        const [first] = unwrapped.getTemplateSpans();
+
+        return unwrapped.getHead().getLiteralText() === "" && first !== undefined && isBinding(unwrapExpression(first.getExpression()));
+    }
+
+    return false;
+};
+
+/** How one write to a binding counts: a value it takes, one derived from its old value, or one the scan does not model. */
+type WriteKind = { kind: "derived" } | { kind: "unmodelled" } | { kind: "value"; value: TsNode };
+
+/** Classify the write `reference` (an identifier that is a write target) makes. */
+const classifyWrite = (reference: TsNode, isBinding: (node: TsNode | undefined) => boolean): WriteKind => {
+    const target = outermostValueWrapper(reference);
+    const parent = target.getParent();
+
+    if (Node.isBinaryExpression(parent) && parent.getLeft() === target) {
+        const right = parent.getRight();
+
+        return VALUE_ASSIGNMENT_OPERATORS.has(parent.getOperatorToken().getKind()) && !extendsOwnValue(right, isBinding)
+            ? { kind: "value", value: right }
+            : { kind: "derived" };
+    }
+
+    return Node.isPrefixUnaryExpression(parent) || Node.isPostfixUnaryExpression(parent) ? { kind: "derived" } : { kind: "unmodelled" };
+};
+
+/**
+ * The right-hand side of every plain assignment to the `let` / `var` `binding` creates, anywhere in its scope
+ * (`key = args.key`, `(key) = args.key`, `key ??= args.key`). The same symbol-resolved scan and target normalization
+ * as {@link isReassignedBinding}, so loops and closures are covered wherever the write sits.
+ *
+ * A write derived from the old value is no new source and is not collected: `+=` and the other compound operators,
+ * `++` / `--`, and an assignment that extends the binding's own value ({@link extendsOwnValue}). A write that is not
+ * modelled at all (destructuring assignment, a `for…of` / `for…in` target) makes the result `complete: false`, so
+ * a caller keeps the check it had before rather than treat `values` as everything the binding may hold.
+ */
+const assignedValuesOf = (binding: VariableDeclaration): AssignedValues => {
     const nameNode = binding.getNameNode();
 
     if (!Node.isIdentifier(nameNode) || isLibraryDeclarationFile(binding.getSourceFile())) {
-        return [];
+        return { complete: true, values: [] };
     }
 
-    let values = ASSIGNED_VALUES_CACHE.get(binding.compilerNode);
+    let found = ASSIGNED_VALUES_CACHE.get(binding.compilerNode);
 
-    if (values === undefined) {
+    if (found === undefined) {
         const name = nameNode.getText();
+        const isBinding = (node: TsNode | undefined): boolean =>
+            Node.isIdentifier(node) && node.getText() === name && declarationOf(node)?.compilerNode === binding.compilerNode;
+        const values: TsNode[] = [];
+        let complete = true;
 
-        values = writeScopeOf(binding)
-            .getDescendantsOfKind(SyntaxKind.Identifier)
-            .flatMap((identifier) => {
-                const assignment = identifier.getParent();
+        for (const reference of writeScopeOf(binding).getDescendantsOfKind(SyntaxKind.Identifier)) {
+            if (reference === nameNode || !isBinding(reference) || !isWriteTarget(reference)) {
+                continue;
+            }
 
-                if (
-                    identifier === nameNode ||
-                    identifier.getText() !== name ||
-                    !Node.isBinaryExpression(assignment) ||
-                    assignment.getLeft() !== identifier ||
-                    !VALUE_ASSIGNMENT_OPERATORS.has(assignment.getOperatorToken().getKind()) ||
-                    declarationOf(identifier)?.compilerNode !== binding.compilerNode
-                ) {
-                    return [];
-                }
+            const write = classifyWrite(reference, isBinding);
 
-                return [assignment.getRight()];
-            });
-        ASSIGNED_VALUES_CACHE.set(binding.compilerNode, values);
+            if (write.kind === "value") {
+                values.push(write.value);
+            } else if (write.kind === "unmodelled") {
+                complete = false;
+            }
+        }
+
+        found = { complete, values };
+        ASSIGNED_VALUES_CACHE.set(binding.compilerNode, found);
     }
 
-    return values;
+    return found;
 };
 
 /** The symbols and spellings of the helpers' own names, for the one identifier pass. */

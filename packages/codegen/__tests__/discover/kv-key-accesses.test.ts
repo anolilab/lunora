@@ -331,6 +331,15 @@ describe("discoverKvKeyAccesses", () => {
             ["a let whose default is replaced by the caller's key on one path", 'let key = "default"; if (args.n) { key = args.key; } return ctx.kv.get(key);'],
             ["a batch reassigned to the caller's list", `let keys = [\`\${ctx.auth.userId}:own\`]; keys = args.keys; return ctx.kv.getMany(keys);`],
             ["a key filled in by a logical assignment", 'let key = ""; key ||= args.key; return ctx.kv.get(key);'],
+            ["a parenthesised write of the caller's key", 'let key = "default"; (key) = args.key; return ctx.kv.get(key);'],
+            [
+                "a destructuring write beside an initializer that holds the caller's value",
+                `let key = \`\${ctx.auth.userId}:\${args.name}\`; ({ key } = args); return ctx.kv.get(key);`,
+            ],
+            [
+                "a for-of write beside an initializer that holds the caller's value",
+                `let key = \`\${ctx.auth.userId}:\${args.name}\`; for (key of ["a"]) { await ctx.kv.get("x"); } return ctx.kv.get(key);`,
+            ],
             [
                 "a batch assigned a filtered mix of an identity-prefixed key and the caller's",
                 `let keys; keys = [\`\${ctx.auth.userId}:own\`, args.key].filter(Boolean); return ctx.kv.getMany(keys);`,
@@ -347,6 +356,14 @@ describe("discoverKvKeyAccesses", () => {
                 `let key = "default"; if (args.n) { key = \`\${ctx.auth.userId}:\${args.n}\`; } return ctx.kv.get(key);`,
             ],
             ["a let reassigned only to other literals", 'let key = "a"; key = "b"; return ctx.kv.get(key);'],
+            [
+                "a let whose identity prefix is extended by a self-concatenation",
+                `let key = \`\${ctx.auth.userId}:\`; key = key + args.name; return ctx.kv.get(key);`,
+            ],
+            [
+                "a let whose identity prefix is extended by a self-referencing template",
+                `let key = \`\${ctx.auth.userId}:\`; key = \`\${key}\${args.name}\`; return ctx.kv.get(key);`,
+            ],
             [
                 "a batch assigned only filtered identity-prefixed keys",
                 `let keys; keys = [\`\${ctx.auth.userId}:a\`, \`\${ctx.auth.userId}:\${args.name}\`].filter(Boolean); return ctx.kv.getMany(keys);`,

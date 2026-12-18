@@ -270,8 +270,15 @@ const valuesOfReassignedBinding = (node: TsNode): TsNode[] | undefined => {
         return undefined;
     }
 
+    const assigned = assignedValuesOf(declaration);
+
+    // A write that is not modelled leaves the candidates partial: judge the key as before instead of as incomplete.
+    if (!assigned.complete) {
+        return undefined;
+    }
+
     const initializer = declaration.getInitializer();
-    const values = [...(initializer === undefined ? [] : [initializer]), ...assignedValuesOf(declaration)];
+    const values = [...(initializer === undefined ? [] : [initializer]), ...assigned.values];
 
     return values.length === 0 ? undefined : values;
 };
