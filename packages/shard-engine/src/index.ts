@@ -448,6 +448,7 @@ export type {
     CrossShardCountArgs,
     CrossShardReadArgs,
     DatabaseWriterLike,
+    DeleteOptions,
     DeleteVerifier,
     FanOutBudget,
     GeoFilterBuilderLike,

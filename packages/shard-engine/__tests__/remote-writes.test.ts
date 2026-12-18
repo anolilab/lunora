@@ -1026,7 +1026,7 @@ describe("a mirror's soft delete replayed through a deployed writer", () => {
         mirror.close();
     });
 
-    it("refuses a stored image on a hard delete, without its marker, or with a column a soft delete does not write", async () => {
+    it("refuses a stored image on a hard delete, on a table without soft delete, without its marker, or with a column a soft delete does not write", async () => {
         expect.assertions(4);
 
         const deployed = await shard();
@@ -1034,9 +1034,30 @@ describe("a mirror's soft delete replayed through a deployed writer", () => {
         expect(() =>
             parseRemoteWriteSet({ baseSeq: 0, epoch: "e1", tables: [], writes: [{ hard: true, id: "p1", op: "delete", set: {}, table: "projects" }] }),
         ).toThrow(/hard delete carries no `set`/u);
-        await expect(deployed.writer.delete("projects", "p1", { asStored: { set: { deletedAt: 5 } }, hard: true })).rejects.toThrow(/this delete is hard/u);
+
+        await deployed.writer.insert("audits", { _id: "a1", projectId: "p1" }, { allowExplicitId: true });
+
+        await expect(deployed.writer.delete("audits", "a1", { asStored: { set: { deletedAt: 5 } } })).rejects.toThrow(/is not a soft delete/u);
         await expect(deployed.writer.delete("projects", "p1", { asStored: { set: { updatedAt: 5 } } })).rejects.toThrow(/no "deletedAt" marker/u);
         await expect(deployed.writer.delete("projects", "p1", { asStored: { set: { deletedAt: 5, name: "x" } } })).rejects.toThrow(/holds "name"/u);
+
+        deployed.close();
+    });
+
+    it("refuses a stored marker or update-hook value its column's validator rejects, and stores nothing", async () => {
+        expect.assertions(4);
+
+        const deployed = await shard();
+
+        await expect(deployed.writer.delete("projects", "p1", { asStored: { set: { deletedAt: "yesterday" } } })).rejects.toMatchObject({
+            code: "VALIDATION_ERROR",
+        });
+        await expect(deployed.writer.delete("projects", "p1", { asStored: { set: { deletedAt: 5, updatedAt: "now" } } })).rejects.toMatchObject({
+            code: "VALIDATION_ERROR",
+        });
+        // Refused before the delete trigger and the cascade ran.
+        await expect(stamps(deployed.writer, "tasks", ["t1"])).resolves.toStrictEqual([{ deletedAt: undefined, updatedAt: 1 }]);
+        await expect(deployed.writer.findMany("audits", {})).resolves.toMatchObject({ page: [] });
 
         deployed.close();
     });
@@ -1049,11 +1070,11 @@ describe("storedUpdateOf", () => {
         const previous = JSON.parse('{"_id":"o1","__proto__":"old","note":"a"}') as Record<string, unknown>;
         const changed = storedUpdateOf(
             { key: "o1", op: "update", row: JSON.parse('{"_id":"o1","__proto__":"new","note":"a"}') as Record<string, unknown>, table: "orders" },
-            { previous, triggered: false, written: [] },
+            { previous, derived: false, written: [] },
         );
         const removed = storedUpdateOf(
             { key: "o1", op: "update", row: { _id: "o1", note: "b" }, table: "orders" },
-            { previous, triggered: false, written: ["note"] },
+            { previous, derived: false, written: ["note"] },
         );
 
         expect(Object.getOwnPropertyDescriptor(changed?.set ?? {}, "__proto__")?.value).toBe("new");

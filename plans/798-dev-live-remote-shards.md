@@ -252,7 +252,7 @@ equal to the stored value) or otherwise changed against the row it started from 
 nested change, which the `asStored` replay keeps from running twice by handing that trigger a copy), and the
 columns it removed. A column only an earlier trigger set (an id it minted locally) does not ship: the deployed
 replay runs that trigger again. The broadcast's second argument marks a trigger's or an `onDelete` action's write
-(`RowWriteDetail.triggered`), which is left out. A `patchIf` whose
+(`RowWriteDetail.derived`), which is left out. A `patchIf` whose
 condition failed stores nothing and ships nothing (validation keeps its row unchanged until the replay). Each recorded write is a copy
 taken when the call returns, so a handler that reuses one document object across writes ships each write's own
 state. Only a `ctx.db` built for a mutation records (`ShardDO.handlerDb`, given the function kind by the
@@ -274,8 +274,10 @@ ones the handler saw. An `update` replays as `replace` with `asStored`, which me
 an `$onUpdateFn` value is the one the handler may have returned or copied, a `v.from` column is not parsed again, a
 server default keeps the value the update left it, and an optional field's stored `null` passes as on `patch`.
 Validators, the foreign-key check, triggers and unique indexes still run deployed-side. A soft delete's `delete`
-replays with `asStored: { set }`, which writes the marker and update-hook values given instead of computing them
-and refuses a hard delete, a missing marker or any other column; its delete triggers, `onDelete` actions and
+replays with `asStored: { set }`, which writes the marker and update-hook values given instead of computing them,
+checks them against their columns' validators as a stored `replace` does, and refuses a table without
+`.softDelete()`, a missing marker or any other column (`DeleteOptions` cannot express it on a hard delete, and the
+wire parser refuses a hard delete carrying `set`); its delete triggers, `onDelete` actions and
 companion removals run as on any soft delete. The `.global()` writer (`sql-store`) refuses `asStored` on
 `replace` and `delete` alike. Hard deletes still ship as calls. A foreign-key check is
 reported as a read of the parent's table. Then `flushChangedTables()` re-runs deployed live queries.

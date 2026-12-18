@@ -158,11 +158,11 @@ class MirrorShard extends ShardDO {
                         delete: async (table: string, id: string) => {
                             this.recordRemoteWriteDelta(
                                 { key: "r1", op: "update", row: { _id: "r1", deletedAt: 5 }, table: "replies" },
-                                { previous: { _id: "r1" }, triggered: true, written: ["deletedAt"] },
+                                { previous: { _id: "r1" }, derived: true, written: ["deletedAt"] },
                             );
                             this.recordRemoteWriteDelta(
                                 { key: id, op: "update", row: { _commitSeq: 3, _id: id, deletedAt: 5, text: "old", updatedAt: 5 }, table },
-                                { previous: { _commitSeq: 2, _id: id, text: "old", updatedAt: 1 }, triggered: false, written: ["deletedAt", "updatedAt"] },
+                                { previous: { _commitSeq: 2, _id: id, text: "old", updatedAt: 1 }, derived: false, written: ["deletedAt", "updatedAt"] },
                             );
                         },
                         get: async (_table: string, id: string) => this.stored.get(id) ?? null,
@@ -180,14 +180,14 @@ class MirrorShard extends ShardDO {
                             if (this.afterTriggerTouchesPresence) {
                                 this.recordRemoteWriteDelta(
                                     { key: "u1", op: "update", row: { _id: "u1" }, table: "presence" },
-                                    { previous: { _id: "u1" }, triggered: true },
+                                    { previous: { _id: "u1" }, derived: true },
                                 );
                             }
 
                             if (this.afterTrigger) {
                                 const row = { _creationTime: 1, _id: id, ...document };
 
-                                this.recordRemoteWriteDelta({ key: id, op: "insert", row, table }, { triggered: false });
+                                this.recordRemoteWriteDelta({ key: id, op: "insert", row, table }, { derived: false });
                                 this.stored.set(id, { ...row, views: 1 });
                             }
 
@@ -213,12 +213,12 @@ class MirrorShard extends ShardDO {
                             const previous = { _commitSeq: 2, _creationTime: 1, _id: id, text: "old", views: 0 };
                             const row = { ...previous, _commitSeq: 3, ...patch };
 
-                            this.recordRemoteWriteDelta({ key: id, op: "update", row, table }, { previous, triggered: false, written: Object.keys(patch) });
+                            this.recordRemoteWriteDelta({ key: id, op: "update", row, table }, { previous, derived: false, written: Object.keys(patch) });
 
                             if (id === "triggered") {
                                 this.recordRemoteWriteDelta(
                                     { key: id, op: "update", row: { ...row, views: 1 }, table },
-                                    { previous: row, triggered: true, written: ["views"] },
+                                    { previous: row, derived: true, written: ["views"] },
                                 );
                             }
                         },
@@ -305,7 +305,7 @@ class MirrorShard extends ShardDO {
             return this.runInTransaction(async () => {
                 const id = await database.insert("messages", { text: "hi" });
 
-                this.recordRemoteWriteDelta({ key: "t1", op: "insert", row: { _id: "t1" }, table: "audit" }, { triggered: true });
+                this.recordRemoteWriteDelta({ key: "t1", op: "insert", row: { _id: "t1" }, table: "audit" }, { derived: true });
 
                 return { auditId: "t1", id };
             });
