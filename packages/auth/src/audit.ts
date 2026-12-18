@@ -419,7 +419,7 @@ const ensureAuthAuditTableUncached = async (executor: SqlExecutor): Promise<void
  * same long-lived executor — the Workers isolate-reuse case, where the audit
  * hook's `config.executor` lives for the isolate. Distinct executor objects
  * targeting the same DB do NOT share an entry, so a fresh executor still
- * self-provisions. Mirrors `migrate.ts`'s `migrating` WeakMap.
+ * self-provisions.
  */
 const ensured = new WeakMap<SqlExecutor, Promise<void>>();
 

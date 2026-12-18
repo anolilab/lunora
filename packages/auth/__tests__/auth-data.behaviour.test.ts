@@ -395,3 +395,55 @@ describe("prepareAuthData — the data steps without better-auth's migrator", ()
         );
     });
 });
+
+describe("prepareAuthData — a first call that never settles", () => {
+    beforeEach(() => {
+        database = new DatabaseSync(":memory:");
+        d1 = fakeD1(database);
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        database.close();
+    });
+
+    // A request cancelled on Workers leaves the promise it started neither resolved nor rejected.
+    // Whichever statement of the data steps it stopped on, a later call with the same options
+    // and binding must run to the end instead of waiting for it.
+    it.each([1, 2, 3])("lets a later call finish when the first stops at statement %i", async (hangAt) => {
+        expect.hasAssertions();
+
+        await provisionSchema(d1Executor(d1));
+
+        const base = d1Executor(d1);
+        let armed = true;
+        let statements = 0;
+        let reached: () => void = () => {};
+        const stopped = new Promise<void>((resolve) => {
+            reached = resolve;
+        });
+        const executor: SqlExecutor = {
+            ...base,
+            all: async (sql, parameters) => {
+                statements += 1;
+
+                if (armed && statements === hangAt) {
+                    reached();
+
+                    return new Promise<never>(() => {});
+                }
+
+                return base.all(sql, parameters);
+            },
+        };
+        const runOptions = { ...options };
+
+        prepareAuthData(executor, runOptions).catch(() => {});
+
+        // Proves the first call stopped on the statement under test, then lets the later one start: it is never held.
+        await stopped;
+        armed = false;
+
+        await expect(prepareAuthData(executor, runOptions)).resolves.toBeUndefined();
+    });
+});
