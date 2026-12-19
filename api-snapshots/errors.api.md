@@ -952,6 +952,10 @@ const ERROR_CATALOG: {
         readonly status: 404;
         readonly title: "Live connection not found";
     };
+    readonly LIVE_REVOKE_INCOMPLETE: {
+        readonly status: 502;
+        readonly title: "Live revoke did not reach every relay";
+    };
     readonly LIVE_STREAMS_UNSUPPORTED: {
         readonly status: 501;
         readonly title: "Live streams are not served by this worker";
@@ -964,6 +968,10 @@ const ERROR_CATALOG: {
     readonly OUT_OF_ORDER: {
         readonly status: 409;
         readonly title: "Out-of-order mutation";
+    };
+    readonly REVOKED: {
+        readonly status: 403;
+        readonly title: "Live subscription revoked";
     };
     readonly SHAPE_GLOBAL_TOO_LARGE: {
         readonly status: 413;
