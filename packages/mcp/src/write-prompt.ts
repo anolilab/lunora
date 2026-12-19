@@ -31,13 +31,14 @@ const MAX_ARGS_SHOWN = 12;
  * What is escaped as `\uXXXX`: control, format (bidi overrides, zero-width), separator
  * (other than a plain space), private-use and unassigned characters, which can hide or
  * reorder text; the default-ignorable code points (the grapheme joiner, the variation
- * selectors and the Hangul fillers draw nothing or blank); and the characters Markdown or HTML renderers act on, which could turn a value into a tag,
- * emphasis, code or (the parentheses) the target of a link or image. Other combining marks
- * stay literal because they are real text in many scripts, and a value is cut to
- * {@link MAX_VALUE_CHARS} anyway. Brackets stay literal: JSON arrays are everywhere in an
- * argument list, and `[text]` without a `(target)` renders as plain text. So do `_` and
- * bare URLs: escaping `_` would garble every snake_case tool and argument name, and a link
- * the client autolinks still needs a click from the person.
+ * selectors and the Hangul fillers draw nothing or blank); and the characters Markdown or
+ * HTML renderers act on, which could turn a value into a tag, emphasis, code or (the
+ * parentheses) the target of a link or image. Other combining marks stay literal because
+ * they are real text in many scripts, and a value is cut to {@link MAX_VALUE_CHARS}
+ * anyway. Brackets stay literal: JSON arrays are everywhere in an argument list, and
+ * `[text]` without a `(target)` renders as plain text. So do `_` and bare URLs: escaping
+ * `_` would garble every snake_case tool and argument name, and a link the client
+ * autolinks still needs a click from the person.
  */
 const ESCAPED = /[\p{C}\p{Default_Ignorable_Code_Point}\p{Z}<>&`*~()]/gu;
 
