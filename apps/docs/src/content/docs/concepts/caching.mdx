@@ -125,7 +125,7 @@ path if it needs edge hits for those visitors.
 
 ## Programmatic cache purging
 
-`ctx.cache` is built by the Worker, so it reaches **HTTP action handlers only** — the ones mounted on `httpRouter()`. The following handler purges every cached response tagged `products`:
+`ctx.cache` is built by the Worker, so it reaches **HTTP action handlers only** — the ones mounted on `httpRouter()`. The following handler purges every cached response tagged `products` for a signed-in caller. Replace the sign-in check with your own admin rule: a route you mount is reachable by anyone unless you gate it, and the cache call is not scoped to the caller.
 
 ```ts title="lunora/http.ts"
 import { httpAction, httpRouter } from "lunorash/server";
@@ -135,13 +135,17 @@ const app = httpRouter();
 app.post(
     "/admin/refresh-products",
     httpAction(async (ctx) => {
+        if (ctx.auth.userId === null) {
+            return new Response("Sign in to refresh the cache", { status: 401 });
+        }
+
         if (!ctx.cache) {
             return new Response("Workers Cache is not enabled in wrangler.jsonc", { status: 501 });
         }
 
-        await ctx.cache.purge({ tags: ["products"] });
+        const result = await ctx.cache.purge({ tags: ["products"] });
 
-        return Response.json({ ok: true });
+        return Response.json({ ok: result.success }, { status: result.success ? 200 : 502 });
     }),
 );
 
@@ -162,6 +166,10 @@ Both calls resolve with `{ success, errors }`. When Cloudflare rejects a call, f
 app.post(
     "/admin/refresh-blog",
     httpAction(async (ctx) => {
+        if (ctx.auth.userId === null) {
+            return new Response("Sign in to refresh the cache", { status: 401 });
+        }
+
         if (!ctx.cache) {
             return new Response("Workers Cache is not enabled in wrangler.jsonc", { status: 501 });
         }

@@ -128,7 +128,7 @@ export const getProduct = httpRoute
     });
 ```
 
-**Purge cache by tag** from an HTTP action handler:
+**Purge cache by tag** from an HTTP action handler. Gate the route with your own admin rule: the sign-in check below is the minimum.
 
 ```ts
 import { httpAction, httpRouter } from "@lunora/server";
@@ -138,13 +138,17 @@ export const app = httpRouter();
 app.post(
     "/admin/refresh-products",
     httpAction(async (ctx) => {
+        if (ctx.auth.userId === null) {
+            return new Response("Sign in to refresh the cache", { status: 401 });
+        }
+
         if (!ctx.cache) {
             return new Response("Workers Cache is not enabled in wrangler.jsonc", { status: 501 });
         }
 
-        await ctx.cache.purge({ tags: ["products"] });
+        const result = await ctx.cache.purge({ tags: ["products"] });
 
-        return Response.json({ ok: true });
+        return Response.json({ ok: result.success }, { status: result.success ? 200 : 502 });
     }),
 );
 ```
