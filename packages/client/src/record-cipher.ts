@@ -52,8 +52,8 @@ const assertEncryptionSupported = (encryption: PersistenceEncryption): void => {
 
 /**
  * Ask the app's provider for the key. A provider that throws synchronously, rejects, or returns
- * something that is not an AES-GCM encrypt+decrypt key all end the same way: a rejection the caller turns into a dropped
- * record, never into a plaintext write.
+ * something that is not an AES-GCM encrypt+decrypt key all end the same way: a rejection the caller
+ * turns into a dropped record, never into a plaintext write.
  */
 const resolveEncryptionKey = async (encryption: PersistenceEncryption): Promise<CryptoKey> => {
     const key = await encryption.getKey();

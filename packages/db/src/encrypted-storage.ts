@@ -98,8 +98,8 @@ const probeStorage = async (onStorageFailure: EncryptedStorageHooks["onStorageFa
  * A row that does not open (wrong or rotated key, tampering, a plaintext row from before encryption was
  * on) is deleted and reported through `onUnreadable` when the executor reads it from the boot listing,
  * then looks absent to the executor. The same failure on a later read of a row the executor is still
- * holding in memory throws and leaves the row alone. A write that
- * cannot be sealed is refused: the executor's persist step throws, and nothing is stored.
+ * holding in memory throws and leaves the row alone. A write that cannot be sealed is refused: the
+ * executor's persist step throws, and nothing is stored.
  *
  * `undefined` when the runtime has no durable store at all; see the guard below. A browser that has
  * `indexedDB` but refuses to open it, and has no `localStorage` either, still reaches the in-memory
