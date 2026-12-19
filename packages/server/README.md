@@ -149,7 +149,7 @@ app.post(
 );
 ```
 
-The `ctx.cache.purge` API accepts `{ tags?: string[]; purgeEverything?: boolean }`. Only **HTTP action** handlers expose `ctx.cache`: the Worker holds the cache binding and builds `HttpActionCtx`. Queries, mutations, and actions reached over RPC all run inside the Durable Object, where `ctx.cache` is `undefined`.
+`ctx.cache.purge` deletes cached responses and `ctx.cache.invalidate` marks them stale so the next request revalidates. Both accept `{ tags?: string[]; pathPrefixes?: string[]; purgeEverything?: boolean }` (`purgeEverything` alone) and resolve with `{ success, errors }`. Only **HTTP action** handlers expose `ctx.cache`: the Worker holds the cache binding and builds `HttpActionCtx`. Queries, mutations, and actions reached over RPC all run inside the Durable Object, where `ctx.cache` is `undefined`.
 
 ## Related
 

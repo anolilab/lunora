@@ -209,23 +209,16 @@ interface AuthState {
 type AuthorizeCheck<Context> = (context: Context) => boolean | Promise<boolean>;
 ```
 
-### `CachePurge` (interface)
+### `CachePurge` (type)
 
 ```ts
-interface CachePurge {
-    invalidate: (options: CachePurgeOptions) => Promise<unknown>;
-    purge: (options: CachePurgeOptions) => Promise<unknown>;
-}
+type CachePurge = WorkersCacheLike;
 ```
 
-### `CachePurgeOptions` (interface)
+### `CachePurgeOptions` (type)
 
 ```ts
-interface CachePurgeOptions {
-    pathPrefixes?: string[];
-    purgeEverything?: boolean;
-    tags?: string[];
-}
+type CachePurgeOptions = WorkersCacheSelector;
 ```
 
 ### `ColumnValidator` (interface)
@@ -6219,11 +6212,11 @@ Re-exported from `@lunora/server` — signature tracked in that section.
 
 Re-exported from `@lunora/server` — signature tracked in that section.
 
-### `CachePurge` (interface)
+### `CachePurge` (type)
 
 Re-exported from `@lunora/server` — signature tracked in that section.
 
-### `CachePurgeOptions` (interface)
+### `CachePurgeOptions` (type)
 
 Re-exported from `@lunora/server` — signature tracked in that section.
 
@@ -8373,6 +8366,37 @@ type UpsertTarget = ReadonlyArray<string> | string;
 
 ```ts
 type WithoutEmptyBag<M> = M extends object ? (Record<string, never> extends M ? NonEmpty<M> : M) : M;
+```
+
+### `WorkersCacheLike` (interface)
+
+```ts
+interface WorkersCacheLike {
+    invalidate: (selector: WorkersCacheSelector) => Promise<WorkersCacheResult>;
+    purge: (selector: WorkersCacheSelector) => Promise<WorkersCacheResult>;
+}
+```
+
+### `WorkersCacheResult` (interface)
+
+```ts
+interface WorkersCacheResult {
+    errors: {
+        code: number;
+        message: string;
+    }[];
+    success: boolean;
+}
+```
+
+### `WorkersCacheSelector` (interface)
+
+```ts
+interface WorkersCacheSelector {
+    pathPrefixes?: string[];
+    purgeEverything?: boolean;
+    tags?: string[];
+}
 ```
 
 ### `WorkflowCreateBatchError` (interface)

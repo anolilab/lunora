@@ -5,6 +5,7 @@
 import type { SearchLanguage, SearchStrategy } from "@lunora/search-core";
 import type { Id, Infer, InferValidatorMap, InferValidatorMapInput, Validator, ValidatorMap } from "@lunora/values";
 
+import type { WorkersCacheLike, WorkersCacheSelector } from "../../../shared/execution-context";
 import type { LiveTopicRef } from "../../../shared/live-stream";
 import type { RestCachePolicy } from "../../../shared/rest-surface";
 import type { MutationStorage, ReadOnlyStorage, Storage, StorageMetadata } from "./storage/context";
@@ -1888,35 +1889,19 @@ interface Workflows {
 
 // --- Workers Cache (action-only) --------------------------------------------
 
-/** What a purge or an invalidation selects. Any of the three, alone or together; a response matches if it matches one. */
-interface CachePurgeOptions {
-    /** Path prefixes without scheme, host, query or fragment: `/blog/` selects every cached page under it. */
-    pathPrefixes?: string[];
-    purgeEverything?: boolean;
-
-    /** Values of the `Cache-Tag` response header. */
-    tags?: string[];
-}
+/** What a purge or an invalidation selects; see {@link WorkersCacheSelector}. */
+type CachePurgeOptions = WorkersCacheSelector;
 
 /**
  * Programmatic cache surface exposed on {@link ActionCtx}. HTTP actions run in
  * the Worker (not the DO), so they can reach the Worker's `ctx.cache`.
  * Queries and mutations do not expose this — they run inside the Durable Object.
+ *
+ * `purge` deletes the selected responses; `invalidate` marks them stale so the next
+ * request revalidates. Both resolve with a result whose `success` is `false` when
+ * Cloudflare rejects the call (a rate limit, for one), so check it.
  */
-interface CachePurge {
-    /**
-     * Mark the matching responses stale instead of deleting them: the next
-     * request revalidates against the Worker, which can answer `304` when
-     * nothing changed (stale-while-revalidate).
-     */
-    invalidate: (options: CachePurgeOptions) => Promise<unknown>;
-
-    /**
-     * Delete the matching responses, so the next request runs the Worker.
-     * Only available in HTTP action handlers.
-     */
-    purge: (options: CachePurgeOptions) => Promise<unknown>;
-}
+type CachePurge = WorkersCacheLike;
 
 // --- Secrets Store (core built-in) -------------------------------------------
 

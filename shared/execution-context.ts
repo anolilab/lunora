@@ -20,24 +20,6 @@
  * at all. Callers therefore invoke them defensively (`ctx.waitUntil?.(…)`) or
  * fall back to {@link NOOP_EXECUTION_CONTEXT}.
  */
-/** What a purge or an invalidation selects. Any of the three, alone or together; a response matches if it matches one. */
-export interface WorkersCacheSelector {
-    /** Path prefixes without scheme, host, query or fragment: `/blog/` selects every cached page under it. */
-    pathPrefixes?: string[];
-    purgeEverything?: boolean;
-    /** Values of the `Cache-Tag` response header. */
-    tags?: string[];
-}
-
-/**
- * The Worker's own cache handle, `ExecutionContext.cache`. `purge` deletes the matching entries, so the next request runs the
- * Worker; `invalidate` marks them stale, so the next request revalidates against the Worker, which can answer `304`.
- */
-export interface WorkersCacheLike {
-    invalidate: (selector: WorkersCacheSelector) => Promise<unknown>;
-    purge: (selector: WorkersCacheSelector) => Promise<unknown>;
-}
-
 export interface ExecutionContextLike {
     /**
      * Present only when Cloudflare Access authenticated the request against a
@@ -55,6 +37,33 @@ export interface ExecutionContextLike {
     exports?: unknown;
     passThroughOnException?: () => void;
     waitUntil?: (promise: Promise<unknown>) => void;
+}
+
+/**
+ * What a purge or an invalidation selects: `purgeEverything: true` on its own, or either or both of `tags` and `pathPrefixes`.
+ * Cloudflare treats `purgeEverything` as exclusive, so do not pair it with the other two.
+ */
+export interface WorkersCacheSelector {
+    /** Path prefixes without scheme, host, query or fragment: `/blog/` selects every cached page under it. */
+    pathPrefixes?: string[];
+    purgeEverything?: boolean;
+    /** Values of the `Cache-Tag` response header. */
+    tags?: string[];
+}
+
+/** What a purge or an invalidation resolves with. A rejected call (a rate limit, for one) resolves with `success: false` instead of throwing. */
+export interface WorkersCacheResult {
+    errors: { code: number; message: string }[];
+    success: boolean;
+}
+
+/**
+ * The Worker's own cache handle, `ExecutionContext.cache`. `purge` deletes the matching entries, so the next request runs the
+ * Worker; `invalidate` marks them stale, so the next request revalidates against the Worker, which can answer `304`.
+ */
+export interface WorkersCacheLike {
+    invalidate: (selector: WorkersCacheSelector) => Promise<WorkersCacheResult>;
+    purge: (selector: WorkersCacheSelector) => Promise<WorkersCacheResult>;
 }
 
 /**

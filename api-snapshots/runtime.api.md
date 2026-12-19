@@ -3808,8 +3808,20 @@ interface TraceSamplingDecision {
 
 ```ts
 interface WorkersCacheLike {
-    invalidate: (selector: WorkersCacheSelector) => Promise<unknown>;
-    purge: (selector: WorkersCacheSelector) => Promise<unknown>;
+    invalidate: (selector: WorkersCacheSelector) => Promise<WorkersCacheResult>;
+    purge: (selector: WorkersCacheSelector) => Promise<WorkersCacheResult>;
+}
+```
+
+### `WorkersCacheResult` (interface)
+
+```ts
+interface WorkersCacheResult {
+    errors: {
+        code: number;
+        message: string;
+    }[];
+    success: boolean;
 }
 ```
 
