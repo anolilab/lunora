@@ -6289,6 +6289,41 @@ describe("lunoraClient", () => {
                 client.close();
             });
 
+            it("stops the rest of a revoke frame once an onError closed the client", async () => {
+                expect.assertions(1);
+
+                const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ ok: true })));
+                const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
+                const errors: string[] = [];
+
+                client.subscribeLiveTopic({
+                    onError: () => {
+                        errors.push("first");
+                        client.close();
+                    },
+                    onEvent: () => undefined,
+                    stream: "posts",
+                    topic: "post:1",
+                });
+                client.subscribeLiveTopic({ onError: () => errors.push("second"), onEvent: () => undefined, stream: "posts", topic: "post:1" });
+
+                const socket = latestSocket();
+
+                socket.open();
+                socket.receive({ connectionId: "ws-1", subject: null, type: "identity", whisperAck: true });
+                ackJoin(socket, "post:1");
+
+                await vi.waitFor(() => {
+                    if (liveControlBodies(fetchMock).length < 2) {
+                        throw new Error("grants not sent after the join ack");
+                    }
+                });
+
+                socket.receive({ stream: "posts", subscriptionIds: ["ws-live-1", "ws-live-2"], topic: "post:1", type: "live_revoked" });
+
+                expect(errors).toStrictEqual(["first"]);
+            });
+
             it("ignores a revocation naming another stream, another topic, or an id it does not hold", async () => {
                 expect.assertions(2);
 

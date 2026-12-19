@@ -9426,6 +9426,11 @@ class LunoraClient {
         }
 
         for (const subscriptionId of message.subscriptionIds) {
+            // An `onError` that closed the client has already ended every grant: the rest of this frame's callbacks stay silent.
+            if (this.closed) {
+                return;
+            }
+
             const grant = grants.get(subscriptionId);
 
             if (grant?.stream !== message.stream || grant.topic !== message.topic) {

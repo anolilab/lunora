@@ -1803,7 +1803,12 @@ class OwnerRelay extends RelayLink {
                 // Only a subscribe stores a grant: an OK unsubscribe is no proof the relay holds one. No answer at all is an
                 // unknown outcome, not a refusal: the relay may have stored the grant and lost only its reply, so it stays a
                 // holder candidate, or a revoke would report success without ever asking the relay that still serves the user.
-                if (subscribing && (response === undefined || response.ok)) {
+                // A connection id names the relay that holds its socket, and a relay that detached meanwhile holds none: neither
+                // can have stored this grant, so recording it would only make later revokes wait on a relay with nothing to end.
+                const namedHolder = connectionIdRelay(control.connectionId);
+                const mayHold = (namedHolder === undefined || namedHolder === index) && this.ownerRelaySet().has(index);
+
+                if (subscribing && (response?.ok === true || (response === undefined && mayHold))) {
                     this.recordLiveGrantRelay(index);
                 }
 

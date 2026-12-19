@@ -1827,6 +1827,27 @@ describe("relay hub", () => {
                 await expect(owner.forwardLiveRevoke(revokeCall)).resolves.toBe(1);
                 expect(revokesIn(relayAt(relays, 0))).toHaveLength(1);
             });
+
+            it("does not wait on an unreachable relay that the connection id rules out as the holder", async () => {
+                expect.assertions(2);
+
+                const relays = new Map<number, RelayDouble>([
+                    [0, { down: false, posts: [], revoked: 1 }],
+                    [1, { down: false, posts: [] }],
+                ]);
+                const owner = ownerOf(relays);
+
+                await attach(owner, 0);
+                await attach(owner, 1);
+
+                // The socket lives on relay 0, so relay 1 failing the fan-out says nothing about a grant it cannot hold.
+                relayAt(relays, 1).down = true;
+                await grant(owner, "r0.c-alice");
+                relayAt(relays, 1).down = false;
+
+                await expect(owner.forwardLiveRevoke(revokeCall)).resolves.toBe(1);
+                expect(revokesIn(relayAt(relays, 1))).toHaveLength(0);
+            });
         });
 
         it("refuses a subscribe that the owner sent before an unsubscribe the relay already applied", async () => {
