@@ -1,3 +1,11 @@
+## @lunora/container [1.0.0-alpha.117](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.116...@lunora/container@1.0.0-alpha.117) (2026-12-18)
+
+- fix(container): carry the open upstream container-proxy fixes in the bundled base (#1963)
+
+## @lunora/container [1.0.0-alpha.116](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.115...@lunora/container@1.0.0-alpha.116) (2026-12-18)
+
+- fix(container): log a hard-timeout signal as stopping, not stopped (#1962)
+
 ## @lunora/container [1.0.0-alpha.115](https://github.com/anolilab/lunora/compare/@lunora/container@1.0.0-alpha.114...@lunora/container@1.0.0-alpha.115) (2026-12-18)
 
 - fix(container): log routine container stops at info, keep crashes at error (#1961)

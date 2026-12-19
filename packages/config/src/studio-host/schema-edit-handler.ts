@@ -49,6 +49,8 @@ interface SchemaEditRequest {
     readonly projectRoot: string;
     /** Override the lunora subdirectory name. Defaults to `"lunora"`. */
     readonly schemaDirectory?: string;
+    /** The wrangler config (absolute) the dev worker runs, whose queues and assets a studio edit regenerates from. */
+    readonly workerConfigPath?: string;
 }
 
 /** A response the host transport serialises back as JSON with `status`. */

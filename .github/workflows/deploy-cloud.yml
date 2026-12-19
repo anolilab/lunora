@@ -162,6 +162,11 @@
               # JSX runtime into the deployed Worker. Same rule as the npm release.
               "run": "pnpm run build:packages:prod"
 
+            # The app's `lunora/_generated` tree is gitignored, so a fresh checkout has none of it. `verify`
+            # type-checks against it and `vite build` imports it, so write it before either runs.
+            - "name": "Generate the control plane's code"
+              "run": "pnpm --filter @lunora/cloud run codegen"
+
             # The gates `lunora deploy` would have run, run here instead — see the
             # note on the deploy step below for why that command is not the one
             # publishing this app. `verify` writes nothing: wrangler-config

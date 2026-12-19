@@ -24,6 +24,7 @@ import { decodeWire } from "@lunora/wire";
 
 import { LIVE_CONNECTION_HEADER, LIVE_EVENT_NAME } from "../../../shared/live-stream";
 import { RESUBSCRIBE_CONCURRENCY, SOCKET_STABLE_MS } from "./client-tuning";
+import onNetworkWake from "./network-wake";
 import { createReconnect } from "./reconnect";
 import readOrIdle from "./stream-idle";
 
@@ -179,6 +180,8 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     let stableTimer: ReturnType<typeof setTimeout> | undefined;
     let closed = false;
     let idCounter = 0;
+    /** Set only while the loop sleeps between attempts, so a wake during a live connection or a connect does nothing. */
+    let wakeBackoff: (() => void) | undefined;
 
     /** A generated id that no active subscription holds, so a caller's own `live-N` id is never overwritten. */
     const nextGeneratedId = (): string => {
@@ -557,17 +560,35 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             const delay = reconnect.next();
 
             // eslint-disable-next-line no-await-in-loop -- deliberate backoff between reconnect attempts
-            await new Promise((resolve) => {
-                setTimeout(resolve, delay);
+            await new Promise<void>((resolve) => {
+                const timer = setTimeout(() => {
+                    wakeBackoff = undefined;
+                    resolve();
+                }, delay);
+
+                // The network is back, or the tab is visible again: a wait armed before that says nothing about now.
+                wakeBackoff = (): void => {
+                    clearTimeout(timer);
+                    wakeBackoff = undefined;
+                    reconnect.reset();
+                    resolve();
+                };
             });
         }
     };
 
-    run().catch(() => undefined);
+    const releaseWake = onNetworkWake(() => {
+        wakeBackoff?.();
+    });
+
+    run()
+        .finally(releaseWake)
+        .catch(() => undefined);
 
     return {
         close: () => {
             closed = true;
+            releaseWake();
             aborter?.abort();
 
             for (const abort of controlAborters) {

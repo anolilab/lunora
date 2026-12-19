@@ -4,6 +4,7 @@
  * app's imports. Shared with the wrangler validator's exported-class check.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 
 import { parse as lexModule } from "es-module-lexer";
 
@@ -266,11 +267,12 @@ const collapseMergedDurableObjects = (classes: ReadonlyArray<DurableObjectClass>
  */
 const COMPOSED_WORKER_ENTRY = "src/worker.ts";
 
-/** Read the worker entry from `wrangler.main`, or probe known fallbacks. */
-const resolveWorkerEntry = (projectRoot: string): WorkerEntry => {
-    for (const candidate of WRANGLER_FILES) {
-        const wranglerPath = join(projectRoot, candidate);
-
+/**
+ * Read the worker entry from `wrangler.main`, or probe known fallbacks. `configPath` (absolute) names the worker's only
+ * config when it is not the project's own (`cloudflare({ configPath })`); its `main` is relative to it, as wrangler reads it.
+ */
+const resolveWorkerEntry = (projectRoot: string, configPath?: string): WorkerEntry => {
+    for (const wranglerPath of configPath === undefined ? WRANGLER_FILES.map((candidate) => join(projectRoot, candidate)) : [configPath]) {
         if (!existsSync(wranglerPath)) {
             continue;
         }
@@ -298,8 +300,8 @@ const resolveWorkerEntry = (projectRoot: string): WorkerEntry => {
         // handler. Every class then read as unexported and reconcile provisioned
         // NOTHING — not even SHARD — which is a green deploy that fails at runtime
         // on a missing binding, exactly what `COMPOSED_WORKER_ENTRY` documents.
-        if (typeof main === "string" && !isGeneratedOutput(main) && existsSync(join(projectRoot, main))) {
-            return { composed: false, path: join(projectRoot, main) };
+        if (typeof main === "string" && !isGeneratedOutput(main) && existsSync(join(dirname(wranglerPath), main))) {
+            return { composed: false, path: join(dirname(wranglerPath), main) };
         }
 
         break;

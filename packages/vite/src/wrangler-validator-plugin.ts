@@ -73,8 +73,10 @@ const warnWhenDockerMissing = (wranglerPath: string, environment: string | undef
  *
  * Skipped under `vite preview`, which resolves with `command: "serve"` and so
  * runs `apply: "serve"` plugins: previewing a built app must not probe Docker.
+ *
+ * `runsOnCelld` answers whether `vite dev` serves the worker on celld, which runs the project's own config.
  */
-const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache): Plugin => {
+const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery?: DiscoveryCache, runsOnCelld?: () => boolean): Plugin => {
     let isPreview = false;
     let isBuild = false;
 
@@ -83,16 +85,20 @@ const wranglerValidatorPlugin = (options: ResolvedLunoraPluginOptions, discovery
         // closing remedy differs.
         // `cloudflare({ configPath })` (or a BYO plugin's, named by `wranglerConfigPath`) is the config the
         // worker boots and builds from, so its bindings are the ones checked, with `.dev.vars` / `.env*` beside it.
-        const configPath = cloudflareConfigPath(options, config.root);
+        // A celld dev session boots the project's own config at its top level (`planCelldConfig`) and the Cloudflare
+        // plugin is out of the dev server, so its `configPath` and `CLOUDFLARE_ENV` name nothing that runs.
+        const onCelld = !isBuild && runsOnCelld?.() === true;
+        const configPath = onCelld ? undefined : cloudflareConfigPath(options, config.root);
         const wranglerPath = configPath ?? findWranglerFile(options.projectRoot);
         // `loadEnv` reads `process.env` too, so this is the Cloudflare plugin's `CLOUDFLARE_ENV` either way.
         const modeEnvironment = loadEnv(config.mode, config.root, "CLOUDFLARE_")["CLOUDFLARE_ENV"];
-        const environment = modeEnvironment === "" ? undefined : modeEnvironment;
+        const environment = onCelld || modeEnvironment === "" ? undefined : modeEnvironment;
 
         assertWranglerSatisfiesSchema(
             {
                 ...options,
                 cache: discovery,
+                celldDev: onCelld,
                 configPath,
                 includeLocalEnv: !isBuild,
                 // `vite dev --mode <m>` can select the wrangler environment from `.env.<m>`, which the

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Draw together on Kyber</title>
+    <meta name="description" content="Everyone draws on the same canvas. Strokes fade after a minute." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://draw.kybersql.com/" />
+    <meta property="og:title" content="Draw together on Kyber" />
+    <meta property="og:description" content="Everyone draws on the same canvas. Strokes fade after a minute." />
+    <meta property="og:image" content="https://draw.kybersql.com/draw.png" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="960" />
+    <meta property="og:image:alt" content="A cat watches a blue paper plane loop across the shared canvas." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:site" content="@colinhacks" />
+    <meta name="twitter:title" content="Draw together on Kyber" />
+    <meta name="twitter:description" content="Everyone draws on the same canvas. Strokes fade after a minute." />
+    <meta name="twitter:image" content="https://draw.kybersql.com/draw.png" />
+    <meta name="twitter:image:alt" content="A cat watches a blue paper plane loop across the shared canvas." />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main class="app">
+      <div class="bar">
+        <div class="group" id="colors"></div>
+        <div class="group" id="widths"></div>
+        <div class="bar-right">
+          <div class="group viewers" id="viewers" hidden>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5C4.6 3.5 2.1 6 1.2 8c.9 2 3.4 4.5 6.8 4.5s5.9-2.5 6.8-4.5c-.9-2-3.4-4.5-6.8-4.5Z" /><circle cx="8" cy="8" r="2.2" /></svg>
+            <span id="viewer-count"></span>
+          </div>
+        </div>
+      </div>
+      <canvas id="canvas"></canvas>
+      <div class="hint" aria-hidden="true">Hold <kbd>D</kbd> to draw</div>
+      <div class="loading" aria-hidden="true"></div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

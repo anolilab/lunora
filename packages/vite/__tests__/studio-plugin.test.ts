@@ -214,8 +214,9 @@ describe("studioPlugin", () => {
         configuredHost: unknown,
         base = "/",
         options: ResolvedLunoraPluginOptions = makeOptions(),
+        runsOnCelld?: () => boolean,
     ): ((request: { url?: string }, response: ServerResponse, next: () => void) => void) => {
-        const plugin = studioPlugin(options);
+        const plugin = studioPlugin(options, runsOnCelld);
         let middleware: ((request: { url?: string }, response: ServerResponse, next: () => void) => void) | undefined;
 
         const server = {
@@ -341,6 +342,30 @@ describe("studioPlugin", () => {
 
         expect((end.mock.calls[0] as [string])[0]).toContain(WORKER_TOKEN);
         expect((end.mock.calls[0] as [string])[0]).not.toContain(PROJECT_ROOT_TOKEN);
+    });
+
+    it("reads the admin token from the project's .dev.vars on celld, which runs the project's own config", async () => {
+        expect.assertions(2);
+
+        const root = mkdtempSync(join(tmpdir(), "lunora-studio-celld-"));
+
+        mkdirSync(join(root, "worker"), { recursive: true });
+        writeFileSync(join(root, ".dev.vars"), `LUNORA_ADMIN_TOKEN=${JSON.stringify(PROJECT_ROOT_TOKEN)}\n`, "utf8");
+        writeFileSync(join(root, "worker", ".dev.vars"), `LUNORA_ADMIN_TOKEN=${JSON.stringify(WORKER_TOKEN)}\n`, "utf8");
+
+        const middleware = installMiddleware(
+            "localhost",
+            "/",
+            makeOptions({ cloudflare: { configPath: "worker/wrangler.jsonc" }, projectRoot: root }),
+            () => true,
+        );
+        const { end, ended, response } = makeResponse();
+
+        middleware({ url: STUDIO_PATH }, response, vi.fn<() => void>());
+        await ended;
+
+        expect((end.mock.calls[0] as [string])[0]).toContain(PROJECT_ROOT_TOKEN);
+        expect((end.mock.calls[0] as [string])[0]).not.toContain(WORKER_TOKEN);
     });
 
     it("tells the studio about a lunora dev --remote-data session, and nothing without one", async () => {

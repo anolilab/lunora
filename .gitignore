@@ -119,6 +119,13 @@ dist/
 .lunora/
 .lunora-cache
 
+# `lunora codegen` output of the workspace apps and examples. It is rebuilt by `vis run codegen`
+# (the `lint`, `test` and `lint:types` targets depend on it) and by every dev start, so a committed
+# copy only goes stale and conflicts between branches. Anchored to those two roots on purpose: the
+# emitter's golden fixtures under packages/codegen/__tests__ are expected output and stay committed.
+/apps/*/lunora/_generated/
+/examples/*/lunora/_generated/
+
 # Local dev secrets (Cloudflare Workers) — never commit; keep the example.
 .dev.vars
 .dev.vars.*

@@ -1,3 +1,7 @@
+## @lunora/cli [1.0.0-alpha.545](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.544...@lunora/cli@1.0.0-alpha.545) (2026-12-19)
+
+- fix(cli): check required secrets before building container images (#1964)
+
 ## @lunora/cli [1.0.0-alpha.544](https://github.com/anolilab/lunora/compare/@lunora/cli@1.0.0-alpha.543...@lunora/cli@1.0.0-alpha.544) (2026-12-18)
 
 - feat(runtime): let a named token open the live connection (#1950)

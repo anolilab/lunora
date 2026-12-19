@@ -1,3 +1,7 @@
+## @lunora/studio [1.0.0-alpha.404](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.403...@lunora/studio@1.0.0-alpha.404) (2026-12-18)
+
+- fix(container): log a hard-timeout signal as stopping, not stopped (#1962)
+
 ## @lunora/studio [1.0.0-alpha.403](https://github.com/anolilab/lunora/compare/@lunora/studio@1.0.0-alpha.402...@lunora/studio@1.0.0-alpha.403) (2026-12-18)
 
 - fix(container): log routine container stops at info, keep crashes at error (#1961)

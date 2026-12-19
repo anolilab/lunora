@@ -59,7 +59,7 @@ const stripCodegenOwnedCrons = (parsed: Record<string, unknown>): Record<string,
 
 /**
  * A stable fingerprint of the binding-relevant slice of the project's config
- * files (`wrangler.jsonc` + `lunora.config.*`), used by the dev config-drift
+ * files (`wrangler.jsonc` + `lunora.config.*` + a named worker config), used by the dev config-drift
  * watcher to tell a real, restart-worthy edit apart from codegen's own
  * idempotent writes.
  *
@@ -79,9 +79,11 @@ const stripCodegenOwnedCrons = (parsed: Record<string, unknown>): Record<string,
  * raw byte: a literal NUL makes this source file read as binary to
  * grep/gitleaks. Keep the escape.
  */
-const computeConfigFingerprint = (projectRoot: string): string => {
+const computeConfigFingerprint = (projectRoot: string, workerConfigPath?: string): string => {
     const wranglerFile = findWranglerFile(projectRoot);
     const wranglerPart = wranglerFile === undefined ? "absent" : fingerprintJsonc(wranglerFile, stripCodegenOwnedCrons);
+    // A named worker config (`cloudflare({ configPath })`) is a codegen input too; a missing one reads "unreadable".
+    const workerPart = workerConfigPath === undefined ? "absent" : fingerprintJsonc(workerConfigPath, stripCodegenOwnedCrons);
 
     // Hashed by CONTENT, not parsed: `lunora.config.*` is TypeScript, and the
     // composed class-A entry embeds whichever builder calls its `app` hook makes,
@@ -98,7 +100,7 @@ const computeConfigFingerprint = (projectRoot: string): string => {
         // Left "absent".
     }
 
-    return `${wranglerPart}\u0000${lunoraPart}`;
+    return `${wranglerPart}\u0000${lunoraPart}\u0000${workerPart}`;
 };
 
 export { computeConfigFingerprint, fingerprintJsonc, stripCodegenOwnedCrons };

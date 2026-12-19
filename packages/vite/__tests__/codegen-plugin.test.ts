@@ -150,7 +150,7 @@ describe("codegen-plugin", () => {
             writeFixture(workdir);
 
             const plugin = codegenPlugin({ ...makeOptions(workdir), lazyFunctions: true });
-            (plugin.configResolved as (this: unknown) => void).call(undefined);
+            (plugin.configResolved as (this: unknown, config: { root: string }) => void).call(undefined, { root: workdir });
 
             const generatedDirectory = join(workdir, "lunora", "_generated");
             const functions = readFileSync(join(generatedDirectory, "functions.ts"), "utf8");
@@ -202,7 +202,7 @@ describe("codegen-plugin", () => {
             const plugin = codegenPlugin(makeOptions(workdir));
 
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "serve" });
-            (plugin.configResolved as (this: unknown) => void).call(undefined);
+            (plugin.configResolved as (this: unknown, config: { root: string }) => void).call(undefined, { root: workdir });
 
             // Vite runs every `configureServer` — the Cloudflare plugin's included —
             // before the first `buildStart`, and that plugin reads the worker entry
@@ -212,6 +212,76 @@ describe("codegen-plugin", () => {
             // cold). Nothing else in the plugin container may observe a cold
             // `_generated/`.
             expect(existsSync(join(workdir, "lunora", "_generated", "api.ts"))).toBe(true);
+        });
+
+        it("reads a named worker config's queues and assets, not the project's own", () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                `{ "name": "app", "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs" }] } }`,
+                "utf8",
+            );
+            mkdirSync(join(workdir, "worker"));
+            writeFileSync(
+                join(workdir, "worker", "wrangler.byo.jsonc"),
+                `{
+                    "name": "app",
+                    "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs-renamed" }] },
+                    "assets": { "binding": "SPA", "directory": "../dist", "not_found_handling": "single-page-application" }
+                }`,
+                "utf8",
+            );
+
+            const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: false, wranglerConfigPath: "worker/wrangler.byo.jsonc" });
+
+            vi.mocked(runCodegen).mockClear();
+            (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "serve" });
+            (plugin.configResolved as (this: unknown, config: { root: string }) => void).call(undefined, { root: workdir });
+
+            expect(runCodegen).toHaveBeenCalledWith(
+                expect.objectContaining({ spaAssetsBindings: ["SPA"], wranglerQueueProducers: [{ binding: "QUEUE_JOBS", queue: "jobs-renamed" }] }),
+            );
+        });
+
+        it("reads the project's own config in a celld dev session, the named one in a build or preview", async () => {
+            expect.assertions(3);
+
+            writeFixture(workdir);
+            writeFileSync(
+                join(workdir, "wrangler.jsonc"),
+                `{ "name": "app", "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs" }] } }`,
+                "utf8",
+            );
+            writeFileSync(
+                join(workdir, "wrangler.cloudflare.jsonc"),
+                `{ "name": "app", "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs-renamed" }] } }`,
+                "utf8",
+            );
+
+            const options = { ...makeOptions(workdir), cloudflare: { configPath: "wrangler.cloudflare.jsonc" } };
+            const run = async (command: "build" | "serve", isPreview = false): Promise<void> => {
+                const plugin = codegenPlugin(options, undefined, () => true);
+
+                vi.mocked(runCodegen).mockClear();
+                (plugin.config as (userConfig: unknown, env: { command: "build" | "serve"; isPreview: boolean }) => void)(undefined, { command, isPreview });
+                await (plugin.configResolved as (this: unknown, config: { root: string }) => Promise<void> | undefined).call(undefined, { root: workdir });
+            };
+
+            // celld boots wrangler.jsonc in dev; the Cloudflare plugin, and the file it names, only build.
+            await run("serve");
+
+            expect(runCodegen).toHaveBeenCalledWith(expect.objectContaining({ wranglerQueueProducers: [{ binding: "QUEUE_JOBS", queue: "jobs" }] }));
+
+            await run("build");
+
+            expect(runCodegen).toHaveBeenCalledWith(expect.objectContaining({ wranglerQueueProducers: [{ binding: "QUEUE_JOBS", queue: "jobs-renamed" }] }));
+
+            // `vite preview` serves the build under the Cloudflare plugin, not celld.
+            await run("serve", true);
+
+            expect(runCodegen).toHaveBeenCalledWith(expect.objectContaining({ wranglerQueueProducers: [{ binding: "QUEUE_JOBS", queue: "jobs-renamed" }] }));
         });
 
         it("serve: LUNORA_CODEGEN=0 writes nothing and registers no codegen watcher", () => {
@@ -225,7 +295,7 @@ describe("codegen-plugin", () => {
             const plugin = codegenPlugin(makeOptions(workdir));
 
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "serve" });
-            (plugin.configResolved as (this: unknown) => void).call(undefined);
+            (plugin.configResolved as (this: unknown, config: { root: string }) => void).call(undefined, { root: workdir });
             (plugin.buildStart as (this: unknown) => void).call(undefined);
 
             // Both hooks generate now, so both have to honour the dev switch.
@@ -1236,6 +1306,37 @@ export const schema = defineSchema({
             expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("not in the running worker yet"));
         });
 
+        it("gives the drift hint on a celld dev session, which runs the project's own config over a named one", async () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+
+            const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "wrangler.custom.jsonc" } }, undefined, () => true);
+            const { server } = makeStubServer();
+
+            Object.assign(server.config, { root: workdir });
+            const warn = vi.fn<(message: string) => void>();
+
+            server.config.logger.warn = warn;
+            vi.mocked(pendingBindingChanges).mockResolvedValue(["DB (D1 database)"]);
+
+            (plugin.config as (userConfig: unknown, env: { command: "build" | "serve"; isPreview: boolean }) => void)(undefined, {
+                command: "serve",
+                isPreview: false,
+            });
+            wireServer(plugin, server);
+
+            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (file: string) => void][]) {
+                if (event === "change") {
+                    listener(join(workdir, "src", "worker.ts"));
+                }
+            }
+
+            await vi.runAllTimersAsync();
+
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
+        });
+
         it("says nothing about binding drift for a cloudflare: false worker that runs a custom wranglerConfigPath", async () => {
             expect.assertions(1);
 
@@ -1405,7 +1506,9 @@ export const schema = defineSchema({
             wireServer(plugin, server);
             await settleConfigBaseline(plugin);
             // Startup reconciliation wrote to wrangler.jsonc; the worker's file matches it, so removing it changes no fingerprint.
+            // The worker's file is fingerprinted too, so the baseline is taken again over the matching copy.
             writeFileSync(join(workdir, "wrangler.json"), readFileSync(join(workdir, "wrangler.jsonc"), "utf8"), "utf8");
+            await settleConfigBaseline(plugin);
 
             const dispatch = async (kind: string, file: string): Promise<void> => {
                 for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (path: string) => void][]) {
@@ -1429,6 +1532,37 @@ export const schema = defineSchema({
             await dispatch("change", join(workdir, "src", "worker.ts"));
 
             expect(warn).toHaveBeenCalledWith(expect.stringContaining("DB (D1 database) — not in the running worker yet"));
+        });
+
+        it("restarts when the named worker config's queues change", async () => {
+            expect.assertions(1);
+
+            writeFixture(workdir);
+            writeFileSync(join(workdir, "wrangler.jsonc"), '{ "name": "app" }\n', "utf8");
+
+            const named = join(workdir, "wrangler.cloudflare.jsonc");
+
+            writeFileSync(named, '{ "name": "app", "queues": { "producers": [{ "binding": "Q", "queue": "jobs" }] } }\n', "utf8");
+
+            const plugin = codegenPlugin({ ...makeOptions(workdir), cloudflare: { configPath: "wrangler.cloudflare.jsonc" } });
+            const { restart, server } = makeStubServer();
+
+            Object.assign(server.config, { root: workdir });
+            (plugin.configResolved as (this: unknown, config: { root: string }) => void).call(undefined, { root: workdir });
+            wireServer(plugin, server);
+            await settleConfigBaseline(plugin);
+
+            writeFileSync(named, '{ "name": "app", "queues": { "producers": [{ "binding": "Q", "queue": "jobs-renamed" }] } }\n', "utf8");
+
+            for (const [event, listener] of (server.watcher.on as ReturnType<typeof vi.fn>).mock.calls as [string, (path: string) => void][]) {
+                if (event === "change") {
+                    listener(named);
+                }
+            }
+
+            await vi.runAllTimersAsync();
+
+            expect(restart).toHaveBeenCalledTimes(1);
         });
 
         it("checks a save the restart window suppressed once the restart ends", async () => {
@@ -2039,7 +2173,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             const before = createCalls.mock.calls.length;
 
             (plugin.config as (this: unknown, config: object, env: object) => void).call(undefined, {}, { command: "serve", mode: "development" });
-            (plugin.configResolved as (this: unknown) => void).call(undefined);
+            (plugin.configResolved as (this: unknown, config: { root: string }) => void).call(undefined, { root: workdir });
 
             expect(createCalls).toHaveBeenCalledTimes(before + 1);
 
@@ -2321,7 +2455,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             };
 
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "build" });
-            await (plugin.configResolved as (this: unknown) => Promise<void>).call(undefined);
+            await (plugin.configResolved as (this: unknown, config: { root: string }) => Promise<void>).call(undefined, { root: workdir });
 
             const starts = [buildStart.call(contextFor("client")), buildStart.call(contextFor("worker"))].map(async (start) => {
                 await start;
@@ -2372,7 +2506,7 @@ export const schema = defineSchema({ users: defineTable({ email: v.string() }) }
             const plugin = codegenPlugin(makeOptions(workdir), discovery);
 
             (plugin.config as (userConfig: unknown, env: { command: "build" | "serve" }) => void)(undefined, { command: "build" });
-            await (plugin.configResolved as (this: unknown) => Promise<void>).call(undefined);
+            await (plugin.configResolved as (this: unknown, config: { root: string }) => Promise<void>).call(undefined, { root: workdir });
             await (plugin.buildStart as (this: object) => Promise<void>).call({
                 environment: { name: "client" },
                 error: (message: string): never => {

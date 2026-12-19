@@ -101,9 +101,10 @@ How the setting travels:
 - **Passing `lazyFunctions` to `lunora()` throws.** The Vite plugin refuses the
   removed option and names the config key to use instead.
 
-Keep dev, build and deploy on the same setting. `_generated/` is committed and
-deterministic, so any eager run (a teammate's `lunora codegen`, a CI job without
-the variable) rewrites `functions.ts` back to eager and shows up as a diff.
+Keep dev, build and deploy on the same setting. `_generated/` is gitignored and
+rebuilt by every `lunora codegen`, so the setting is not stored anywhere: any
+eager run (a teammate's machine, a CI job without the variable) emits an eager
+`functions.ts`, and the Worker you deploy then differs from the one you tested.
 Developing eagerly also means you never exercise the first-call loading you ship.
 `lunora deploy --prebuilt` deploys whatever an earlier build wrote, without
 regenerating.

@@ -53,7 +53,7 @@ interface LunoraEvent {
     container?: unknown;
     durationMs?: unknown;
     error?: unknown;
-    /** `type: "container"` — the lifecycle transition (`start`/`stop`/`error`). */
+    /** `type: "container"` — the lifecycle transition (`start`/`stopping`/`stop`/`sleep`/`error`). */
     event?: unknown;
     /** `type: "log"` — structured fields from `ctx.log.<level>(msg, fields)` / `ctx.log.with(fields)`. */
     fields?: unknown;

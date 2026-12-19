@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Draw together on Lunora</title>
+        <style>
+            :root {
+                color-scheme: light;
+            }
+            body {
+                margin: 0;
+                font-family: ui-sans-serif, system-ui, sans-serif;
+                background: #eef0ee;
+                color: #1d1d1b;
+            }
+            .bar {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 10px;
+                padding: 10px 14px;
+                background: #fff;
+                border-bottom: 1px solid #d9dbd8;
+                font-size: 14px;
+            }
+            .brand {
+                font-weight: 600;
+                margin-right: 6px;
+            }
+            .swatch {
+                width: 22px;
+                height: 22px;
+                border-radius: 50%;
+                border: 2px solid transparent;
+                cursor: pointer;
+                padding: 0;
+            }
+            .swatch[aria-pressed="true"] {
+                border-color: #1d1d1b;
+            }
+            .width {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
+                border: 1px solid #d9dbd8;
+                border-radius: 6px;
+                background: #fff;
+                padding: 2px;
+            }
+            .width button {
+                border: 0;
+                background: transparent;
+                border-radius: 4px;
+                cursor: pointer;
+                padding: 4px 6px;
+            }
+            .width button[aria-pressed="true"] {
+                background: #e4e7e3;
+            }
+            .dot {
+                display: inline-block;
+                border-radius: 50%;
+                background: #1d1d1b;
+            }
+            #status {
+                margin-left: auto;
+                color: #6b6b66;
+            }
+            .stage {
+                padding: 14px;
+            }
+            canvas {
+                display: block;
+                width: 100%;
+                max-width: 1000px;
+                height: auto;
+                aspect-ratio: 800 / 500;
+                margin: 0 auto;
+                background: #fff;
+                border: 1px solid #d9dbd8;
+                border-radius: 10px;
+                touch-action: none;
+                cursor: crosshair;
+            }
+            .terminal {
+                max-width: 1000px;
+                margin: 0 auto 14px;
+                background: #2b2e3b;
+                color: #e8e8ec;
+                border-radius: 10px;
+                padding: 12px 14px;
+                font-family: ui-monospace, Menlo, monospace;
+                font-size: 12px;
+                overflow-x: auto;
+            }
+            .terminal .cmd {
+                color: #9ad7a4;
+            }
+            .terminal .query {
+                color: #9aa0b3;
+            }
+            table {
+                border-collapse: collapse;
+                margin-top: 8px;
+            }
+            th,
+            td {
+                padding: 3px 12px 3px 0;
+                text-align: left;
+                white-space: nowrap;
+            }
+            th {
+                color: #9aa0b3;
+                font-weight: 500;
+            }
+            .pen-down {
+                color: #9ad7a4;
+            }
+            .pen-up,
+            .null {
+                color: #6e7285;
+            }
+        </style>
+    </head>
+    <body>
+        <div class="bar">
+            <span class="brand">Draw</span>
+            <span id="palette"></span>
+            <span class="width" id="widths"></span>
+            <span id="status">connecting…</span>
+        </div>
+        <div class="stage">
+            <canvas id="board" width="800" height="500" aria-label="Shared drawing canvas"></canvas>
+        </div>
+        <div class="terminal">
+            <div><span class="cmd">draw $ node watch.ts</span></div>
+            <div class="query" id="query"></div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>client</th>
+                        <th>color</th>
+                        <th>width</th>
+                        <th>x</th>
+                        <th>y</th>
+                        <th>pen</th>
+                        <th>points</th>
+                    </tr>
+                </thead>
+                <tbody id="rows"></tbody>
+            </table>
+        </div>
+        <script type="module" src="./main.mjs"></script>
+    </body>
+</html>
