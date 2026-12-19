@@ -423,6 +423,114 @@ describe("lunora deploy — a service's client build", () => {
         }
     });
 
+    const overDynamicLimit = Array.from({ length: 101 }, (_, index) => `/old${String(index)}/* /new${String(index)}/:splat 301`).join("\n");
+
+    it.each([
+        ["the app", "_headers", "", Array.from({ length: 101 }, (_, index) => `/p${String(index)}\n  X-A: 1`).join("\n"), "_headers has 101 rules"],
+        ["the app", "_headers", "", `/*\n  X-A: ${"v".repeat(2000)}`, "_headers line 2 is"],
+        ["the app", "_redirects", "", overDynamicLimit, "_redirects has 101 dynamic rules"],
+        ["a service", "_redirects", "services/parser", overDynamicLimit, "_redirects has 101 dynamic rules"],
+    ])("stops before any upload when the build of %s leaves a %s over a Cloudflare limit", async (_label, file, directory, content, message) => {
+        expect.assertions(3);
+
+        const built = join(workdir, directory);
+
+        vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+        vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+        vi.stubGlobal(
+            "fetch",
+            vi.fn<typeof globalThis.fetch>(async () => Response.json({ result: { subdomain: "acme" }, success: true })),
+        );
+        mkdirSync(join(built, "public"), { recursive: true });
+        writeFileSync(join(built, "public", file), content, "utf8");
+        writeFileSync(join(built, "generated.jsonc"), wranglerWith({ assets: { directory: "public" }, main: "index.js" }), "utf8");
+
+        const { calls, spawner } = createRecordingSpawner();
+
+        try {
+            const result = await runDeployCommand({
+                cwd: workdir,
+                logger: silentLogger(),
+                secretLister: noSecretList,
+                spawner: withGeneratedConfig(built, spawner),
+            });
+
+            expect(result.error).toContain(message);
+            expect(calls.some((call) => isClientBuild(call.descriptor) && call.descriptor.cwd === built)).toBe(true);
+            expect(calls.filter((call) => call.descriptor.args.includes("deploy"))).toHaveLength(0);
+        } finally {
+            vi.unstubAllEnvs();
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it.each([
+        ["a prebuilt deploy reads the source config", false, `/p\n  X-A: ${"v".repeat(2001)}`, true],
+        ["a file within the limits deploys", undefined, `/*\n  X-A: ${"v".repeat(1990)}`, false],
+        ["a file past the upload cap but within Cloudflare's limits deploys", undefined, `# ${"c".repeat(3 * 1024 * 1024)}\n/*\n  X-A: 1`, false],
+    ])("%s", async (_label, frameworkBuild, content, refused) => {
+        expect.assertions(1);
+
+        vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+        vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+        vi.stubGlobal(
+            "fetch",
+            vi.fn<typeof globalThis.fetch>(async () => Response.json({ result: { subdomain: "acme" }, success: true })),
+        );
+        mkdirSync(join(workdir, "public"), { recursive: true });
+        writeFileSync(join(workdir, "public", "_headers"), content, "utf8");
+        writeFileSync(join(workdir, "wrangler.jsonc"), wranglerWith({ assets: { directory: "public" }, main: "index.js" }), "utf8");
+
+        const { spawner } = createRecordingSpawner();
+
+        try {
+            const result = await runDeployCommand({ cwd: workdir, dryRun: true, frameworkBuild, logger: silentLogger(), secretLister: noSecretList, spawner });
+
+            expect(result.error?.includes("_headers line") === true).toBe(refused);
+        } finally {
+            vi.unstubAllEnvs();
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it("stops before an upload when the postcodegen hook leaves a _headers over the limit", async () => {
+        expect.assertions(2);
+
+        vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "acc");
+        vi.stubEnv("CLOUDFLARE_API_TOKEN", "token");
+        vi.stubGlobal(
+            "fetch",
+            vi.fn<typeof globalThis.fetch>(async () => Response.json({ result: { subdomain: "acme" }, success: true })),
+        );
+        mkdirSync(join(workdir, "public"), { recursive: true });
+        writeFileSync(join(workdir, "public", "_headers"), "/*\n  X-A: 1", "utf8");
+        writeFileSync(join(workdir, "wrangler.jsonc"), wranglerWith({ assets: { directory: "public" }, main: "index.js" }), "utf8");
+        writeFileSync(
+            join(workdir, "package.json"),
+            JSON.stringify({ dependencies: { "@lunora/d1": "1.0.0", "@lunora/storage": "1.0.0" }, name: "app", scripts: { postcodegen: "node ./patch.mjs" } }),
+            "utf8",
+        );
+
+        const { calls, spawner } = createRecordingSpawner();
+        const overLimit = async (descriptor: Parameters<typeof spawner>[0]) => {
+            if (descriptor.args.includes("postcodegen")) {
+                writeFileSync(join(workdir, "public", "_headers"), `/*\n  X-A: ${"v".repeat(2001)}`, "utf8");
+            }
+
+            return spawner(descriptor);
+        };
+
+        try {
+            const result = await runDeployCommand({ cwd: workdir, logger: silentLogger(), secretLister: noSecretList, spawner: overLimit });
+
+            expect(result.error).toContain("_headers line");
+            expect(calls.filter((call) => call.descriptor.args.includes("deploy"))).toHaveLength(0);
+        } finally {
+            vi.unstubAllEnvs();
+            vi.unstubAllGlobals();
+        }
+    });
+
     it("keeps the redirect a previous deploy left when the service's build is refused", async () => {
         expect.assertions(2);
 

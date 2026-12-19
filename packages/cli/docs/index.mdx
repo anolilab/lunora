@@ -980,6 +980,15 @@ domain's DNS and certificate, and the email sending domain when the app's config
 service's uses them. See
 [First deploy to a new account](/docs/deployment#first-deploy-to-a-new-account).
 
+After the client build and the codegen hooks, and before the app's Worker is uploaded, it reads the `_headers` and
+`_redirects` files at the root of each `assets.directory` and stops when one is over
+Cloudflare's limits: 100 `_headers` rules, 2,000 static and 100 dynamic `_redirects`
+rules, and 2,000 / 1,000 characters a line. Cloudflare skips the rules past a limit, so
+without this check the deploy goes green with part of them missing (Wrangler only logs a
+warning for a line past the length limit). Wrangler uploads both files itself; nothing else
+is needed to use them. The check runs for the Cloudflare target, in a dry run too, and for
+each service deployed with the app.
+
 A `lunora.config` that declares services deploys them first, then the app; pass
 `--skip-services` to deploy only the app. `--root <dir>` deploys a project other
 than the working directory (`lunora build` takes it too); a Vite or Rspack plugin

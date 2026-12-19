@@ -351,10 +351,6 @@ const ruleLines = (content: string): { line: string; number: number }[] =>
  * asset layer's to judge, not ours.
  */
 const checkRulesFile = (name: "_headers" | "_redirects", content: string): void => {
-    if (Buffer.byteLength(content) > MAX_RULES_FILE_BYTES) {
-        throw new Error(`${name} is ${String(Buffer.byteLength(content))} bytes; the upload caps it at 2 MiB`);
-    }
-
     const maxLength = name === "_headers" ? MAX_HEADERS_LINE_LENGTH : MAX_REDIRECTS_LINE_LENGTH;
     const lines = ruleLines(content);
     const long = lines.find(({ line }) => line.length > maxLength);
@@ -400,8 +396,11 @@ const checkRulesFile = (name: "_headers" | "_redirects", content: string): void 
     }
 };
 
-/** The root `_headers` / `_redirects` files, read and checked, as asset-config fields. */
-const readRulesFiles = (directory: string): Pick<NonNullable<AssetsUpload["config"]>, "_headers" | "_redirects"> => {
+/**
+ * The root `_headers` / `_redirects` files, read and checked, as asset-config fields. `capBytes` is the control plane's cap on a
+ * file's raw size: it applies to a managed upload, not to a wrangler deploy, whose only limits are Cloudflare's.
+ */
+const readRulesFiles = (directory: string, capBytes = true): Pick<NonNullable<AssetsUpload["config"]>, "_headers" | "_redirects"> => {
     const rules: Pick<NonNullable<AssetsUpload["config"]>, "_headers" | "_redirects"> = {};
 
     for (const name of ["_headers", "_redirects"] as const) {
@@ -409,6 +408,10 @@ const readRulesFiles = (directory: string): Pick<NonNullable<AssetsUpload["confi
 
         if (existsSync(file) && statSync(file).isFile()) {
             const content = readFileSync(file, "utf8");
+
+            if (capBytes && Buffer.byteLength(content) > MAX_RULES_FILE_BYTES) {
+                throw new Error(`${name} is ${String(Buffer.byteLength(content))} bytes; the upload caps it at 2 MiB`);
+            }
 
             checkRulesFile(name, content);
             rules[name] = content;
@@ -596,7 +599,7 @@ const resolveDeployConfigPath = (cwd: string): string | undefined => {
     return existsSync(path) ? path : undefined;
 };
 
-export { collectAssets, deployRequestBody, deployToCloud, fetchEjectPackage, resolveDeployConfigPath, rollbackDeployment };
+export { collectAssets, deployRequestBody, deployToCloud, fetchEjectPackage, readRulesFiles, resolveDeployConfigPath, rollbackDeployment };
 export type {
     AssetFile,
     AssetsUpload,

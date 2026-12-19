@@ -67,7 +67,8 @@ import snapshotWranglerConfig from "../../util/wrangler-snapshot";
 import { validateWrangler } from "../../util/wrangler-validator";
 import { clientBuildRefusal, clientBuildRuns, pluginBuildRuns, runClientBuild } from "../build/framework-build";
 import type { ExportTarget } from "../data-transfer/export-rows";
-import { accountPreflightError, builtAccountError } from "./account-preflight";
+import { accountPreflightError, appConfig, builtAccountError } from "./account-preflight";
+import assetsRulesError from "./assets-rules";
 import type { PreDeployCommand } from "./checks";
 import { checkD1Placeholder, resolveComposedWorkerEntry, runOpenShardGate, runPreDeployChecks, validateMigrateDeployPreflight } from "./checks";
 import applySuppliedD1Ids from "./d1-ids";
@@ -460,6 +461,20 @@ const abortResult = (error: string, extra?: Partial<DeployCommandResult>): Deplo
         validation: NO_VALIDATION,
         ...extra,
     };
+};
+
+/**
+ * The `_headers` / `_redirects` limit error of the app's assets, logged. It runs once the client build and the codegen hooks have
+ * written their rules, which include Lunora's own block, and before a container image is pushed.
+ */
+const appRulesError = (options: DeployCommandOptions, cwd: string, target: string): string | undefined => {
+    const error = target === "cloudflare" ? assetsRulesError(appConfig(options, cwd)) : undefined;
+
+    if (error !== undefined) {
+        options.logger.error(error);
+    }
+
+    return error;
 };
 
 /**
@@ -1125,17 +1140,30 @@ const checkServiceTargets = async (
         }
     }
 
+    const deployed = targets.map(({ config, resolved }) => {
+        return { environment: resolved ? undefined : options.env, path: config };
+    });
     const accountError = await builtAccountError(
         options,
         cwd,
         driver.id,
         targets.map(({ service }) => service.wranglerPath),
-        targets.map(({ config, resolved }) => {
-            return { environment: resolved ? undefined : options.env, path: config };
-        }),
+        deployed,
     );
 
-    return accountError === undefined ? undefined : { code: EXIT_CODE.FAILURE, error: accountError };
+    if (accountError !== undefined) {
+        return { code: EXIT_CODE.FAILURE, error: accountError };
+    }
+
+    const rulesError = driver.id === "cloudflare" ? assetsRulesError(deployed) : undefined;
+
+    if (rulesError !== undefined) {
+        options.logger.error(rulesError);
+
+        return { code: EXIT_CODE.USAGE, error: rulesError };
+    }
+
+    return undefined;
 };
 
 /**
@@ -1581,6 +1609,7 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
     // wrangler runs; a temporary one never creates it, as its Worker goes to an account that would
     // never see it.
     const preflightError =
+        appRulesError(options, cwd, pipeline.target) ??
         validateMigrateDeployPreflight(options) ??
         (await checkArtifactsNamespaces(
             cwd,

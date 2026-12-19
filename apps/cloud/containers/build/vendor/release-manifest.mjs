@@ -1528,9 +1528,6 @@ var ruleLines = (content) => content.split(LINE_BREAK).map((line, index) => {
   return { line, number: index + 1 };
 }).filter(({ line }) => line.trim() !== "" && !line.trim().startsWith("#"));
 var checkRulesFile = (name, content) => {
-  if (Buffer.byteLength(content) > MAX_RULES_FILE_BYTES) {
-    throw new Error(`${name} is ${String(Buffer.byteLength(content))} bytes; the upload caps it at 2 MiB`);
-  }
   const maxLength = name === "_headers" ? MAX_HEADERS_LINE_LENGTH : MAX_REDIRECTS_LINE_LENGTH;
   const lines = ruleLines(content);
   const long = lines.find(({ line }) => line.length > maxLength);
@@ -1563,12 +1560,15 @@ var checkRulesFile = (name, content) => {
     );
   }
 };
-var readRulesFiles = (directory) => {
+var readRulesFiles = (directory, capBytes = true) => {
   const rules = {};
   for (const name of ["_headers", "_redirects"]) {
     const file = en(directory, name);
     if (existsSync(file) && statSync(file).isFile()) {
       const content = readFileSync(file, "utf8");
+      if (capBytes && Buffer.byteLength(content) > MAX_RULES_FILE_BYTES) {
+        throw new Error(`${name} is ${String(Buffer.byteLength(content))} bytes; the upload caps it at 2 MiB`);
+      }
       checkRulesFile(name, content);
       rules[name] = content;
     }
