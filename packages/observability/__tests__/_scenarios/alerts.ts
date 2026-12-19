@@ -363,6 +363,28 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
+        it("notifies a regression whose first error predates the rule but whose latest error came after it", () => {
+            expect.assertions(2);
+
+            const { close, sql } = createHarness();
+
+            try {
+                logError(sql, T0 - 5 * MINUTE, "flaky upstream");
+
+                const [issue] = readErrorIssues(sql);
+
+                upsertIssueState(sql, issue!.hash, { status: "resolved" }, T0 - 4 * MINUTE);
+                registerAlertRules(sql, [issues], T0);
+                // Resolved before the rule existed, errored again after it: news, though the Issue's first error is older than the rule.
+                logError(sql, T0 + MINUTE, "flaky upstream");
+
+                expect(fired(evaluateAlerts(sql, [issues], T0 + 2 * MINUTE))).toStrictEqual(["issues:regressed"]);
+                expect(readAlertStates(sql)).toHaveLength(1);
+            } finally {
+                close();
+            }
+        });
+
         it("fires again when a resolved issue errors, and never for an ignored one", () => {
             expect.assertions(7);
 
@@ -399,12 +421,20 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             }
         });
 
-        it("refuses to change an incident the rule never saw", () => {
-            expect.assertions(2);
+        it("refuses to change an incident the rule never notified, including a silent baseline", () => {
+            expect.assertions(4);
 
             const { close, sql } = createHarness();
 
             try {
+                logError(sql, T0, "old failure one");
+                evaluateAlerts(sql, [issues], T0 + MINUTE);
+
+                const [baselined] = readErrorIssues(sql);
+
+                // The backlog issue has a bookkeeping row, but nothing was ever notified about it.
+                expect(setAlertStatus(sql, issues, baselined!.hash, "resolved", T0 + 2 * MINUTE, "alice")).toBe(false);
+                expect(readIssueStates(sql, [baselined!.hash]).size).toBe(0);
                 expect(setAlertStatus(sql, issues, "not-a-hash", "resolved", T0, "alice")).toBe(false);
                 expect(readIssueStates(sql, ["not-a-hash"]).size).toBe(0);
             } finally {

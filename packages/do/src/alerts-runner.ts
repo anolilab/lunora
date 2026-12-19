@@ -129,11 +129,14 @@ class AlertsRunner {
 
         this.dirty = true;
 
-        if (this.ticking || this.armedAt !== undefined) {
+        const now = this.host.now();
+
+        // A wake a full interval overdue was lost (the host swallows a failed arm and answers as if it had armed), so it no longer counts as armed.
+        if (this.ticking || (this.armedAt !== undefined && this.armedAt + ALERTS_TICK_INTERVAL_MS > now)) {
             return;
         }
 
-        const target = this.host.now() + ALERTS_TICK_INTERVAL_MS;
+        const target = now + ALERTS_TICK_INTERVAL_MS;
 
         this.armedAt = target;
         this.host.armAt(target).catch(() => {
@@ -152,6 +155,12 @@ class AlertsRunner {
         const rules = this.rules();
 
         if (rules.length === 0) {
+            return undefined;
+        }
+
+        // A wake that lands while a tick still awaits its sends would select the same outbox rows and send them twice.
+        // The tick in flight re-arms the alarm from its own answer when it ends.
+        if (this.ticking) {
             return undefined;
         }
 

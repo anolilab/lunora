@@ -84,7 +84,7 @@ interface FunctionMetricsHost {
     /** The worker `env`, read per flush decision so the flush-cadence variable is seen as bound. */
     env: () => unknown;
     /** Called once a delta was written, so a background tier can learn the shard saw activity. Must not throw. */
-    onFlush?: () => void;
+    onFlush: () => void;
     sql: () => ShardHost["sql"];
 }
 
@@ -532,7 +532,7 @@ class FunctionMetrics {
         }
 
         if (functions.size > 0) {
-            this.host.onFlush?.();
+            this.host.onFlush();
         }
     }
 }

@@ -385,6 +385,15 @@ const registerAlertRules = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: 
     }
 };
 
+/** Drop incident rows of Issues that left the request log long ago. One delete each, not a `NOT IN (...)`: a Durable Object binds at most 100 parameters per statement. */
+const forgetStaleIssueStates = (sql: SqlExec, ruleName: string, states: ReadonlyMap<string, AlertState>, visible: ReadonlySet<string>, now: number): void => {
+    for (const state of states.values()) {
+        if (!visible.has(state.subject) && now - state.updatedAt > ALERT_ISSUE_STATE_RETENTION_MS) {
+            runSql(sql, `DELETE FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND subject = ?`, ruleName, state.subject);
+        }
+    }
+};
+
 const evaluateIssueRule = (sql: SqlExec, rule: IssueAlertRule, now: number, firings: AlertFiring[]): void => {
     const [registered] = runSql<{ baselined_at: number }>(sql, `SELECT baselined_at FROM "${ALERT_RULES_TABLE}" WHERE rule_name = ?`, rule.name).toArray();
     const baselinedAt = registered?.baselined_at ?? now;
@@ -434,14 +443,7 @@ const evaluateIssueRule = (sql: SqlExec, rule: IssueAlertRule, now: number, firi
         }
     }
 
-    // In JS, not one `NOT IN (...)` delete: a Durable Object binds at most 100 parameters per statement.
-    const visible = new Set(issues.map((issue) => issue.hash));
-
-    for (const state of states.values()) {
-        if (!visible.has(state.subject) && now - state.updatedAt > ALERT_ISSUE_STATE_RETENTION_MS) {
-            runSql(sql, `DELETE FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND subject = ?`, rule.name, state.subject);
-        }
-    }
+    forgetStaleIssueStates(sql, rule.name, states, new Set(issues.map((issue) => issue.hash)), now);
 };
 
 interface MetricObservation {
@@ -600,8 +602,11 @@ const evaluateAlerts = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: numb
 const setAlertStatus = (sql: SqlExec, rule: AlertRule, subject: string, status: Exclude<AlertStatus, "cleared">, now: number, updatedBy?: string): boolean => {
     ensureAlertTables(sql);
 
-    // An incident the rule never saw is unknown: no state row means no write, not a phantom triage row for a mistyped subject.
-    if (readState(sql, rule.name, subject) === undefined) {
+    // An incident the rule never notified is unknown: no state row means no write, not a phantom triage row for a mistyped
+    // subject, and a baseline row (`fired_count = 0`) is the evaluator's bookkeeping, not an incident.
+    const existing = readState(sql, rule.name, subject);
+
+    if (existing === undefined || existing.firedCount === 0) {
         return false;
     }
 

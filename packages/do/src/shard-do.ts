@@ -13138,16 +13138,15 @@ abstract class ShardDO {
         }
 
         const sql = this.shardHost.sql as unknown as SqlExec;
-        const known = (): boolean => readAlertStates(sql).some((state) => state.ruleName === ruleName && state.subject === subject);
 
-        if (!known()) {
+        if (!setAlertStatus(sql, rule, subject, status, Date.now(), updatedBy)) {
             throw new LunoraError("NOT_FOUND", `setAlertState: rule "${ruleName}" has no notified incident for "${subject}"`);
         }
 
-        setAlertStatus(sql, rule, subject, status, Date.now(), updatedBy);
         this.recordChangedTable(ALERT_STATE_TABLE);
 
-        if (rule.kind === "issue") {
+        // Only a resolve or a reopen writes the Issue's triage state; an acknowledge leaves it alone.
+        if (rule.kind === "issue" && status !== "acked") {
             this.recordChangedTable(ISSUE_STATE_TABLE);
         }
 

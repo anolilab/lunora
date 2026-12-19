@@ -96,7 +96,7 @@ describe("alerts alarm tier", () => {
         await runner.poll();
 
         // One change for the firing and one for its delivery attempt.
-        expect(changes).toBeGreaterThan(0);
+        expect(changes).toBe(2);
 
         const settled = changes;
 
@@ -104,6 +104,58 @@ describe("alerts alarm tier", () => {
         await runner.poll();
 
         expect(changes).toBe(settled);
+    });
+
+    it("does not send a firing twice when the shared alarm wakes the tier while a send is in flight", async () => {
+        expect.assertions(3);
+
+        let release: () => void = () => {};
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        const chat = vi.fn<AlertNotifyLike["chat"]>(async () => {
+            await gate;
+
+            return ok;
+        });
+        const runner = makeRunner(definition([errorRate]), { chat, webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => ok) });
+
+        failedCalls();
+        clock = T0 + MINUTE;
+
+        const first = runner.poll();
+
+        // Another tier's wake lands while the first tick awaits the channel.
+        await expect(runner.poll()).resolves.toBeUndefined();
+
+        release();
+        await first;
+
+        expect(chat).toHaveBeenCalledTimes(1);
+        expect(readAlertDeliveries(harness.sql)[0]?.deliveredAt).toBe(clock);
+    });
+
+    it("arms again when the evaluation it armed never came", async () => {
+        expect.assertions(2);
+
+        const armed: number[] = [];
+        const { notify } = notifyFake();
+        const runner = makeRunner(definition([errorRate]), notify, armed);
+
+        await runner.poll();
+        failedCalls();
+        runner.markActive();
+
+        // Inside the interval the armed wake is trusted, a full interval late it is presumed lost.
+        clock = T0 + ALERTS_TICK_INTERVAL_MS + ALERTS_TICK_INTERVAL_MS / 2;
+        runner.markActive();
+
+        expect(armed).toStrictEqual([T0 + ALERTS_TICK_INTERVAL_MS]);
+
+        clock = T0 + 2 * ALERTS_TICK_INTERVAL_MS;
+        runner.markActive();
+
+        expect(armed).toStrictEqual([T0 + ALERTS_TICK_INTERVAL_MS, clock + ALERTS_TICK_INTERVAL_MS]);
     });
 
     it("arms one evaluation a bucket after activity and delivers the firing through the channel", async () => {
