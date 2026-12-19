@@ -444,6 +444,9 @@ abstract class ShardDO {
     protected static readonly MAX_LIVE_QUEUED_BYTES: number;
     protected static readonly WHISPER_RATE_BURST = 50;
     protected static readonly WHISPER_RATE_PER_SEC = 25;
+    protected static readonly FRAME_RATE_BURST = 100;
+    protected static readonly FRAME_RATE_PER_SEC = 50;
+    protected static readonly FRAME_RATE_RETRY_AFTER_MS = 1e3;
     static resetRootSizeWarning(): void;
     protected state: ShardDOState;
     protected env: unknown;

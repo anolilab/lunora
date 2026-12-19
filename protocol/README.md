@@ -536,6 +536,14 @@ defaults to 1 MiB and closes with `1009`, on every reconnect) must raise it.
 | `whisper_subscribe` / `whisper_unsubscribe` | `{ type, topic }`                                                                          |
 | `whisper`                                   | `{ type, topic, data? }`                                                                   |
 
+An authenticated socket may send `connect`, `subscribe`, `shape_subscribe` and `stream` frames at a
+sustained 50 per second, after a burst of 100 (one bucket per socket, held in memory, so a hibernation
+refills it). A frame past that is not processed: the server answers it with an `error` frame carrying
+the frame's `id`, `code: "TOO_MANY_REQUESTS"` and `error.retryAfterMs` of 1000. A client that honours the
+hint re-subscribes that id once, as for a failed re-run (§5.2). `unsubscribe` and `shape_unsubscribe` are
+never refused. A socket holds at most 32 subscriptions and 8 streams, so a full re-subscribe stays within
+the burst.
+
 `subscribe.query.args` is `encodeWire(args)`. `functionPath` selects the query
 the server re-executes; `table` addresses the legacy raw-delta fan-out
 (`ShardDO.broadcastDelta`), which compares it to `delta.table` verbatim. A subscription
