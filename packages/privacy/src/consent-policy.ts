@@ -57,12 +57,32 @@ const locationOf = (headers: Headers): { country: null | string; region: null | 
     return { country: headers.get("cf-ipcountry"), region: headers.get("cf-region-code") };
 };
 
+/** The pack a request's location gets: what a decision made under it is checked against. */
+interface ResolvedPolicy {
+    /** The pack's own fingerprint. A client that saw an older text of the pack carries another one. */
+    readonly fingerprint: string;
+    readonly policyId: string;
+    /** The optional categories the pack offers. `necessary` is always allowed and not listed. */
+    readonly scope: ReadonlyArray<string>;
+    /** `strict` refuses a grant outside `scope`; `permissive` only drops it. */
+    readonly scopeMode: "permissive" | "strict";
+}
+
 /** The pack the request's location gets, or `undefined` when no pack applies. */
-const policyIdFor = async (policies: ConsentPolicies, headers: Headers): Promise<string | undefined> => {
+const resolvePolicy = async (policies: ConsentPolicies, headers: Headers): Promise<ResolvedPolicy | undefined> => {
     const { country, region } = locationOf(headers);
     const resolution = resolvePolicyResolutionFromManifest(await policies.manifest, { countryCode: country, regionCode: region });
 
-    return resolution.status === "matched" ? resolution.policy.id : undefined;
+    if (resolution.status !== "matched") {
+        return undefined;
+    }
+
+    return {
+        fingerprint: resolution.fingerprints.policy,
+        policyId: resolution.policy.id,
+        scope: resolution.policy.scope,
+        scopeMode: resolution.policy.scopeMode === "strict" ? "strict" : "permissive",
+    };
 };
 
 /** The `GET /init` body: the location, the pack that applies, and the strings in the visitor's language. */
@@ -74,5 +94,5 @@ const initBody = async (policies: ConsentPolicies, headers: Headers): Promise<In
     return resolveInitFromManifest(await policies.manifest, { country, language: acceptLanguage || "en", region }, { baseTranslations });
 };
 
-export type { ConsentPolicies, PolicyRules };
-export { createConsentPolicies, initBody, policyIdFor };
+export type { ConsentPolicies, PolicyRules, ResolvedPolicy };
+export { createConsentPolicies, initBody, resolvePolicy };

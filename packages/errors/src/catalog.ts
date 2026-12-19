@@ -203,6 +203,14 @@ const ERROR_CATALOG = {
     PRIVACY_SESSION_NOT_FRESH: { status: 403, title: "Recent sign-in required" },
     /** `@lunora/privacy`: a consent API request body failed validation. The code is part of the c15t wire contract (`cause.code`), so its name is fixed. */
     INPUT_VALIDATION_FAILED: { status: 400, title: "Input validation failed" },
+    /** `@lunora/privacy`, c15t wire contract: a consent receipt grants a category outside the policy pack's scope. */
+    CHOICE_OUT_OF_SCOPE: { status: 400, title: "Choice outside the policy scope" },
+    /** `@lunora/privacy`, c15t wire contract: a consent receipt disagrees with the preference for its category. */
+    CHOICE_PREFERENCE_MISMATCH: { status: 400, title: "Choice disagrees with the preferences" },
+    /** `@lunora/privacy`, c15t wire contract: a strict policy pack refuses a grant outside its scope. */
+    PURPOSE_NOT_ALLOWED: { status: 400, title: "Purpose not allowed by the policy" },
+    /** `@lunora/privacy`, c15t wire contract: the policy the client names is not the one its location gets now. The client drops the save and reloads `/init`. */
+    STALE_POLICY: { status: 422, title: "Stale policy" },
 
     /**
      * Signup rejected by `@lunora/auth`'s email-domain gate — a disposable/throwaway

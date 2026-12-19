@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { ConsentRecord } from "../src/consent";
 import { createConsentApi } from "../src/consent";
 import memoryConsentStore from "./consent-store";
-import { bannerExchanges, captured, expectContract, readWire, required } from "./consent-wire";
+import { bannerExchanges, captured, expectContract, fingerprintFor, readWire, required, without } from "./consent-wire";
 
 const iabExchange = captured.exchanges.find((exchange) => exchange.body.model === "iab");
 
@@ -44,6 +44,16 @@ const postJson = (body: unknown, path = "/c15t/subjects"): Request =>
     new Request(`https://docs.example${path}`, { body: JSON.stringify(body), headers: { "content-type": "application/json" }, method: "POST" });
 
 const get = (path: string, headers: Record<string, string> = {}): Request => new Request(`https://docs.example${path}`, { headers });
+
+/** A decision under the California opt-out pack, as a client holding that pack's `/init` body sends it. It has no receipts: an opt-out visitor sees no banner. */
+const usOptOutBody = async (): Promise<Record<string, unknown>> => {
+    return {
+        ...without(required(bannerExchanges[0]).body, "choice"),
+        fingerprint: await fingerprintFor("US", "CA"),
+        model: "opt-out",
+        policyId: "us_privacy_states_opt_out",
+    };
+};
 
 describe("post /c15t/subjects against the captured client requests", () => {
     it.each(bannerExchanges.map((exchange) => [`${String(exchange.index)} ${exchange.scenario}`, exchange] as const))(
@@ -252,14 +262,14 @@ describe("post /c15t/subjects validation", () => {
 
         const response = await api(postJson({ ...required(bannerExchanges[0]).body, policyId: "us_privacy_states_opt_out" }));
 
-        expect(response.status).toBe(400);
-        await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "POLICY_MISMATCH" } });
+        expect(response.status).toBe(422);
+        await expect(readWire(response)).resolves.toMatchObject({ cause: { code: "STALE_POLICY", reason: "decision-mismatch" } });
         expect(records.size).toBe(0);
     });
 
     it("records a US opt-out decision under the opt-out pack its location gets", async () => {
         const { api, records } = setup();
-        const body = { ...required(bannerExchanges[0]).body, model: "opt-out", policyId: "us_privacy_states_opt_out" };
+        const body = await usOptOutBody();
 
         const response = await api(
             new Request("https://docs.example/c15t/subjects", {
@@ -275,13 +285,7 @@ describe("post /c15t/subjects validation", () => {
 
     it("stores the categories a California pack denies under GPC as refused, whatever the client sent", async () => {
         const { api, records } = setup();
-        const body = {
-            ...required(bannerExchanges[0]).body,
-            gpc: true,
-            model: "opt-out",
-            policyId: "us_privacy_states_opt_out",
-            preferences: { marketing: true, measurement: true, necessary: true },
-        };
+        const body = { ...(await usOptOutBody()), gpc: true, preferences: { marketing: true, measurement: true, necessary: true } };
 
         const response = await api(
             new Request("https://docs.example/c15t/subjects", {
