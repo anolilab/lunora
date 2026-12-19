@@ -54,6 +54,22 @@ describe("codegen — .renamedFrom() discovery", () => {
         expect(ir.tables[0]?.renamedFrom).toBe("memos");
     });
 
+    it("prefixes an extension table's previous name with the extension key, as it does the table's own", () => {
+        expect.assertions(2);
+
+        const ir = discover(
+            `import { defineSchema, defineSchemaExtension, defineTable } from "@lunora/server";
+import { v } from "@lunora/values";
+export default defineSchema({ todos: defineTable({ title: v.string() }) }).extend(
+    defineSchemaExtension("audit", { tables: { entries: defineTable({ text: v.string() }).renamedFrom("log") } }),
+);`,
+        );
+        const entries = ir.tables.find((table) => table.name === "audit_entries");
+
+        expect(entries).toBeDefined();
+        expect(entries?.renamedFrom).toBe("audit_log");
+    });
+
     it("refuses a name codegen cannot read, rather than guess which column or table to rename", () => {
         expect.assertions(2);
 

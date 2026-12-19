@@ -190,7 +190,10 @@ const rewriteTableReferences = (table: TableDefinition, key: string, bareNames: 
         Object.entries(table.shape).map(([field, validator]) => [field, retargetId(validator, (name) => rewriteReference(name, key, bareNames))]),
     );
 
-    return { ...table, aggregateIndexes, rankIndexes, relationMap, shape };
+    // The hint names the table's old bare name, and the old table was stored under the prefixed one too.
+    const renamedFromTable = table.renamedFromTable === undefined ? {} : { renamedFromTable: prefixTableName(key, table.renamedFromTable) };
+
+    return { ...table, ...renamedFromTable, aggregateIndexes, rankIndexes, relationMap, shape };
 };
 
 /**
