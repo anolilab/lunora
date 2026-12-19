@@ -2,29 +2,29 @@
     "allowanceBytes": 1024,
     "apps": {
         "angular": {
-            "brotliBytes": 42474,
-            "gzipBytes": 49652,
-            "rawBytes": 171176
+            "brotliBytes": 44209,
+            "gzipBytes": 51027,
+            "rawBytes": 178438
         },
         "react": {
-            "brotliBytes": 53712,
-            "gzipBytes": 62399,
-            "rawBytes": 214219
+            "brotliBytes": 55380,
+            "gzipBytes": 63735,
+            "rawBytes": 221516
         },
         "solid": {
-            "brotliBytes": 42699,
-            "gzipBytes": 49913,
-            "rawBytes": 171759
+            "brotliBytes": 44433,
+            "gzipBytes": 51304,
+            "rawBytes": 179054
         },
         "svelte": {
-            "brotliBytes": 42477,
-            "gzipBytes": 49641,
-            "rawBytes": 171064
+            "brotliBytes": 44225,
+            "gzipBytes": 51035,
+            "rawBytes": 178359
         },
         "vue": {
-            "brotliBytes": 42344,
-            "gzipBytes": 49440,
-            "rawBytes": 170681
+            "brotliBytes": 44035,
+            "gzipBytes": 50840,
+            "rawBytes": 177976
         }
     }
 }
