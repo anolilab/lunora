@@ -680,7 +680,7 @@ const defineCollections = <D extends Record<string, AnyDef>>(client: LunoraClien
     // With a key provider every persisted row is sealed. Without one `storage` stays unset, so the
     // executor keeps choosing and probing its own store exactly as before.
     const encryption = client.persistenceEncryption();
-    const encryptedStorage = encryption
+    const encryptedOutbox = encryption
         ? createEncryptedOutboxStorage({
               encryption,
               onStorageFailure: options.onStorageFailure,
@@ -698,7 +698,7 @@ const defineCollections = <D extends Record<string, AnyDef>>(client: LunoraClien
         collections: { ...collections, [OUTBOX_MUTATION_FN_NAME]: outboxCarrier },
         mutationFns,
         onlineDetector: createOptimisticOnlineDetector(),
-        ...(encryptedStorage ? { storage: encryptedStorage } : {}),
+        ...encryptedOutbox,
         ...(options.onLeadershipChange ? { onLeadershipChange: options.onLeadershipChange } : {}),
         ...(options.onStorageFailure ? { onStorageFailure: options.onStorageFailure } : {}),
         // A persisted write whose target collection was removed/renamed in a deploy

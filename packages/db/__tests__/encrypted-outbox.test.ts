@@ -204,7 +204,7 @@ describe("encrypted durable outbox", () => {
 
     it("seals a rewrite of the same row under a fresh IV", async () => {
         const key = await generateKey();
-        const adapter = createEncryptedOutboxStorage({ encryption: { getKey: async () => key }, onUnreadable: () => undefined })!;
+        const adapter = createEncryptedOutboxStorage({ encryption: { getKey: async () => key }, onUnreadable: () => undefined }).storage;
         const value = JSON.stringify({ metadata: {}, retryCount: 0 });
 
         await adapter.set("tx:1", value);
@@ -219,10 +219,10 @@ describe("encrypted durable outbox", () => {
     });
 
     it("leaves a row it cannot open alone when read mid-session, and drops it only when read from the boot listing", async () => {
-        const written = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable: () => undefined })!;
+        const written = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable: () => undefined }).storage;
         const onUnreadable = vi.fn<(storageKey: string) => void>();
         // A different key, as after a rotation: the executor's retry reads the row while it still holds the write in memory.
-        const reader = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable })!;
+        const reader = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable }).storage;
 
         await written.set("tx:1", JSON.stringify({ metadata: {} }));
 
@@ -353,7 +353,7 @@ describe("encrypted durable outbox", () => {
         // promise of its own rejected with nothing awaiting it, which is true of a storage quota failure
         // today and says nothing about this wrapper.
         const rows = new Map<string, string>();
-        const storageAdapter = createEncryptedOutboxStorage({
+        const { storage: storageAdapter } = createEncryptedOutboxStorage({
             encryption: {
                 getKey: async () => {
                     throw new Error("keystore locked");
@@ -364,8 +364,7 @@ describe("encrypted durable outbox", () => {
 
         vi.stubGlobal("localStorage", { ...storage, setItem: (name: string, value: string) => rows.set(name, value) });
 
-        await expect(storageAdapter?.set("tx:1", JSON.stringify({ metadata: {}, secret: "the secret note" }))).rejects.toThrow("keystore locked");
-        expect(storageAdapter).toBeDefined();
+        await expect(storageAdapter.set("tx:1", JSON.stringify({ metadata: {}, secret: "the secret note" }))).rejects.toThrow("keystore locked");
         expect(rows.size).toBe(0);
         expect(storedRows()).toStrictEqual([]);
     });
@@ -395,5 +394,33 @@ describe("encrypted durable outbox", () => {
         // accepting it into a memory store that app kill would lose.
         await expect(createExecutorOutboxSink(database.executor).enqueue(write())).rejects.toBeInstanceOf(OutboxDeclinedError);
         expect(onStorageFailure).toHaveBeenCalledTimes(1);
+    });
+
+    it("never lets the executor's own probe pick plaintext localStorage after the wrapper found none", async () => {
+        // localStorage refuses the wrapper's availability probe and then recovers before the executor
+        // would run its own: with a key configured nothing may reach it in the clear.
+        let refuse = true;
+
+        vi.stubGlobal("localStorage", {
+            ...storage,
+            setItem: (name: string, value: string) => {
+                if (refuse && name.startsWith("__offline-tx-probe__")) {
+                    refuse = false;
+
+                    throw new DOMException("blocked", "SecurityError");
+                }
+
+                storage.store.set(name, value);
+            },
+        });
+
+        const { client } = makeClient({ encryption: { getKey: async () => generateKey() }, mutation: never });
+        const database = defineCollections(client, { users: { list: usersList } });
+
+        executors.push(database.executor);
+        await database.executor.waitForInit();
+
+        await expect(createExecutorOutboxSink(database.executor).enqueue(write())).rejects.toBeInstanceOf(OutboxDeclinedError);
+        expect(storedRows()).toStrictEqual([]);
     });
 });

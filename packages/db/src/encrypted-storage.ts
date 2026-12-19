@@ -1,6 +1,6 @@
 import type { PersistenceEncryption } from "@lunora/client";
 import { isSealedEnvelope, openText, resolveEncryptionKey, sealText } from "@lunora/client";
-import type { StorageAdapter, StorageDiagnostic } from "@tanstack/offline-transactions";
+import type { LeaderElection, StorageAdapter, StorageDiagnostic } from "@tanstack/offline-transactions";
 import { IndexedDBAdapter, LocalStorageAdapter } from "@tanstack/offline-transactions";
 
 interface EncryptedStorageHooks {
@@ -38,6 +38,19 @@ const memoryStorage = (): StorageAdapter => {
             return Promise.resolve();
         },
     };
+};
+
+/** What the executor is handed: the store, and an election only when this runtime has no store to lead over. */
+interface EncryptedOutbox {
+    leaderElection?: LeaderElection;
+    storage: StorageAdapter;
+}
+
+const neverLeads: LeaderElection = {
+    isLeader: () => false,
+    onLeadershipChange: () => () => undefined,
+    releaseLeadership: () => undefined,
+    requestLeadership: () => Promise.resolve(false),
 };
 
 /** `metadata.version` of a serialized transaction: the stamp `defineCollections` puts on every write. */
@@ -101,17 +114,30 @@ const probeStorage = async (onStorageFailure: EncryptedStorageHooks["onStorageFa
  * holding in memory throws and leaves the row alone. A write that cannot be sealed is refused: the
  * executor's persist step throws, and nothing is stored.
  *
- * `undefined` when the runtime has no durable store at all; see the guard below. A browser that has
- * `indexedDB` but refuses to open it, and has no `localStorage` either, still reaches the in-memory
- * fallback in `probeStorage`.
+ * A runtime with no durable store at all also gets a `leaderElection` that never leads; see the guard
+ * below. A browser that has `indexedDB` but refuses to open it, and has no `localStorage` either, still
+ * reaches the in-memory fallback in `probeStorage`.
  */
-const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): StorageAdapter | undefined => {
-    // Neither store can exist here, so the executor's own probe would end online-only: it refuses to
-    // persist, and `createExecutorOutboxSink` then declines the write to the client's own queue, which
-    // is sealed and durable on its own. Passing a memory store instead would make the sink accept the
-    // write into memory and lose it on app kill, so leave `storage` unset and let the executor say so.
-    if (typeof indexedDB === "undefined" && !LocalStorageAdapter.probe().available) {
-        return undefined;
+const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): EncryptedOutbox => {
+    const local = LocalStorageAdapter.probe();
+
+    // Neither store can exist here. The executor must still not probe for itself: with a key configured
+    // a store that answers its later probe would be written in the clear. A tab that never leads makes
+    // `createExecutorOutboxSink` decline the write to the client's own queue, which is sealed and durable
+    // on its own, and the executor never touches the store it was handed. Passing a store without that
+    // would make the sink accept the write into memory and lose it on app kill.
+    if (typeof indexedDB === "undefined" && !local.available) {
+        // Deferred: the app's callback usually closes over the `defineCollections` result, not yet assigned.
+        queueMicrotask(() => {
+            hooks.onStorageFailure?.({
+                code: diagnosticCode(local.error),
+                error: local.error,
+                message: "No durable storage is available for the encrypted outbox; the client's own queue holds offline writes.",
+                mode: "online-only",
+            });
+        });
+
+        return { leaderElection: neverLeads, storage: memoryStorage() };
     }
 
     let inner: Promise<StorageAdapter> | undefined;
@@ -142,7 +168,7 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): StorageAdap
         return openText(await listingKey, row, "outbox", key, typeof row.version === "string" ? row.version : undefined);
     };
 
-    return {
+    const storage: StorageAdapter = {
         clear: async () => {
             const target = await store();
 
@@ -198,6 +224,8 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): StorageAdap
             await target.set(key, JSON.stringify(version === undefined ? sealed : { ...sealed, version }));
         },
     };
+
+    return { storage };
 };
 
 export default createEncryptedOutboxStorage;
