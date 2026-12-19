@@ -203,6 +203,7 @@ class LocalMirror {
      * re-render after a clear; `version` changes on both operations.
      */
     #version = 0;
+    #resetOnOpen = false;
 
     /**
      * Convenience factory that creates a {@link LocalMirror} backed by a
@@ -241,6 +242,14 @@ class LocalMirror {
 
         ensureMetaTable(this.#db);
         this.#reconcileSchemaVersion(options.stamp);
+    }
+
+    /**
+     * Whether opening dropped the mirrored tables: the database was new, or it held another
+     * schema version or another stamp. A persisted copy of it is out of date until rewritten.
+     */
+    public get resetOnOpen(): boolean {
+        return this.#resetOnOpen;
     }
 
     /**
@@ -430,6 +439,9 @@ class LocalMirror {
      * a brand-new adapter (nothing stored yet) and a stale one (an older
      * version stored) both take the drop path once; a mirror already on the
      * current version returns immediately without touching any table.
+     *
+     * A caller-supplied `stamp` (a persisted file's owner and app version) takes
+     * the same path when it differs from the stored one.
      */
     #reconcileSchemaVersion(stamp: string | undefined): void {
         const rows = this.#db.query<{ key: string; value: string }>(`SELECT key, value FROM ${MIRROR_META_TABLE}`);
@@ -442,6 +454,8 @@ class LocalMirror {
         }
 
         const tables = this.#nonReservedTables();
+
+        this.#resetOnOpen = true;
 
         this.#db.transaction(() => {
             for (const { name } of tables) {

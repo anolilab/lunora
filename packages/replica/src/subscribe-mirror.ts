@@ -114,6 +114,10 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
         // this hands to `known`.
         const records = new Map<string, Record<string, unknown>>();
         const changes: RowChange[] = [];
+        // Un-keyed inserts land AFTER the deletes below: a derived `row-<hash>` id can be among the seeded keys
+        // (the previous frame, or a persisted file, held the same row), and a delete queued after its re-insert
+        // would remove the row this frame just wrote.
+        const unkeyed: RowChange[] = [];
 
         for (const row of asRowArray(data)) {
             const record = row as Record<string, unknown>;
@@ -136,7 +140,7 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
                 // permanently emptied the mirror table. Content-derived means
                 // the re-emission upserts onto the same row; see the docblock
                 // for what it still cannot reconcile.
-                changes.push({ type: "insert", data: record });
+                unkeyed.push({ type: "insert", data: record });
 
                 continue;
             }
@@ -166,14 +170,18 @@ const createMirrorFrameSink = (mirror: LocalMirror, functionRef: { __lunoraRef: 
         }
 
         // Delete rows present last frame but gone now.
+        const deletes: RowChange[] = [];
+
         for (const id of known.keys()) {
             if (!next.has(id)) {
-                changes.push({ type: "delete", id });
+                deletes.push({ type: "delete", id });
             }
         }
 
-        if (changes.length > 0) {
-            mirror.applyDiff({ table: tableName, changes, timestamp: Date.now() });
+        const ordered = [...changes, ...deletes, ...unkeyed];
+
+        if (ordered.length > 0) {
+            mirror.applyDiff({ table: tableName, changes: ordered, timestamp: Date.now() });
         }
 
         // Reached only after a successful apply (or a no-op frame). A throw

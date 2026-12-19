@@ -5,15 +5,6 @@ import type { ByteStore, ReplicaOpenOptions, ReplicaSession, ReplicaStorage, Sna
 /** File name of an identity's partition. `encodeURIComponent` keeps it valid on a file system and in OPFS. */
 const partitionName = (identity: string | null): string => `lunora-replica-${identity === null ? "anon" : `u-${encodeURIComponent(identity)}`}.sqlite`;
 
-/** The stamp a persisted database was written under, or `undefined` when it has none (a fresh or foreign file). */
-const storedStamp = (database: SnapshotDatabase): string | undefined => {
-    try {
-        return database.adapter.query<{ value: string }>("SELECT value FROM __lunora_mirror_meta WHERE key = 'stamp'")[0]?.value;
-    } catch {
-        return undefined;
-    }
-};
-
 /**
  * Open the engine on what the store holds, or on nothing when there is no file or
  * it is not a database any more (truncated by a crashed write, or foreign bytes).
@@ -61,15 +52,14 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
             const name = partitionName(identity);
             const { database, fresh } = await openDatabase(engine, await store.read(name));
             const stamp = JSON.stringify({ identity, version: openOptions.version });
-            // A file under another stamp is emptied by the mirror below; the emptied file is then written back, so the old
-            // rows do not stay on disk until some later change happens to rewrite it.
-            const stale = fresh || storedStamp(database) !== stamp;
             // The stamp ties the file to its owner and to the app build: a file for another identity, or one written by
-            // another `version`, is dropped by the mirror on open instead of being read.
+            // another `version` or schema version, is dropped by the mirror on open instead of being read.
             const mirror = new LocalMirror({ db: database.adapter, stamp, tables: openOptions.tables });
 
             let writer = openOptions.writer ?? true;
-            let dirty = stale;
+            // A dropped file is written back emptied, so the old rows do not stay on disk until some later change
+            // happens to rewrite it.
+            let dirty = fresh || mirror.resetOnOpen;
             let failure: Error | undefined;
             let ended = false;
             let writing: Promise<void> | undefined;
@@ -83,6 +73,9 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
                     try {
                         // eslint-disable-next-line no-await-in-loop -- sequential by design: each lap exports the state after the previous write
                         await store.write(name, database.export());
+
+                        // A retry that lands supersedes an earlier failure: `flush` and `close` report the last attempt.
+                        failure = undefined;
                     } catch (error) {
                         // Kept for `flush` to report; the next change retries, a persistent failure does not spin.
                         dirty = true;
@@ -112,6 +105,11 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
             };
 
             const flush = async (): Promise<void> => {
+                // A failure from before this call is retried, not replayed: only the outcome of the last attempt is reported.
+                if (writer && !ended) {
+                    failure = undefined;
+                }
+
                 schedule();
 
                 // Re-read `writing` each lap: the `finally` above may start the next one.

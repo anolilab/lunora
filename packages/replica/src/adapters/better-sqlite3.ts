@@ -75,7 +75,8 @@ export const createBetterSqlite3Engine = (
             const database = new Database(bytes === undefined ? ":memory:" : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
 
             return {
-                adapter: createBetterSqlite3Adapter(database), // A plain `Uint8Array`: a Node `Buffer` is a view whose `slice` shares memory and whose `.buffer` may be a pooled block.
+                adapter: createBetterSqlite3Adapter(database),
+                // A plain `Uint8Array`: a Node `Buffer` is a view whose `slice` shares memory and whose `.buffer` may be a pooled block.
                 export: () => new Uint8Array(database.serialize()),
             };
         },

@@ -250,7 +250,7 @@ describe.each(combos)("replica storage contract (%s)", (_name, makeEngine, makeS
     it("removes the stale rows from storage as well, not only from the open database", async () => {
         expect.assertions(1);
 
-        const { storage } = await fresh();
+        const { storage, store } = await fresh();
         const old = await storage.open("subj:a", { version: "1" });
 
         old.mirror.applyDiff(todos("1"));
@@ -261,11 +261,37 @@ describe.each(combos)("replica storage contract (%s)", (_name, makeEngine, makeS
 
         await bumped.close();
 
-        const again = await storage.open("subj:a", { version: "2" });
+        // The bytes on disk, read without the mirror's own drop-on-open: only the write-back can have emptied them.
+        const bytes = (await store.read(`lunora-replica-u-${encodeURIComponent("subj:a")}.sqlite`)) as Uint8Array;
+        const onDisk = new SQL.Database(bytes);
 
-        expect(again.mirror.query("SELECT name FROM sqlite_master WHERE name = 'todos'")).toStrictEqual([]);
+        expect(onDisk.exec("SELECT name FROM sqlite_master WHERE name = 'todos'")).toStrictEqual([]);
 
-        await again.close();
+        onDisk.close();
+    });
+
+    it("keeps a row without a primary key when the first frame after a reopen carries it", async () => {
+        expect.assertions(2);
+
+        const { storage } = await fresh();
+        const ref = { __lunoraRef: "stats/summary" };
+        const frame = [{ count: 3 }, { id: "a", n: 1 }];
+        const first = await storage.open("subj:a");
+        const sink = first.frameSink(ref);
+
+        sink.apply(frame);
+        sink.dispose();
+        await first.close();
+
+        // The persisted file holds the content-derived id of the un-keyed row, so the reopened sink seeds it.
+        const second = await storage.open("subj:a");
+
+        second.frameSink(ref).apply(frame);
+
+        expect(second.mirror.query("SELECT id FROM fn_stats_summary")).toHaveLength(2);
+        expect(second.mirror.query("SELECT id FROM fn_stats_summary WHERE id = 'a'")).toHaveLength(1);
+
+        await second.close();
     });
 
     it("does not write from a session that is not the writer, and writes once it becomes one", async () => {
@@ -389,6 +415,27 @@ describe("snapshot storage writes", () => {
         await session.close();
     });
 
+    it("does not report an earlier failed write once a retry has landed", async () => {
+        expect.assertions(2);
+
+        const inner = memoryByteStore();
+        const write = vi.spyOn(inner, "write");
+        const session = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: inner }).open("subj:a");
+
+        await session.flush();
+
+        write.mockRejectedValueOnce(new Error("transient"));
+        session.mirror.applyDiff(todos("1"));
+
+        // One turn lets the scheduled write start; awaiting its (rejected) result runs after the writer's own handler.
+        await Promise.resolve();
+        await (write.mock.results.at(-1)?.value as Promise<void>).catch(() => undefined);
+
+        // No change follows, so only `flush` retries, and the retry lands.
+        await expect(session.flush()).resolves.toBeUndefined();
+        await expect(inner.read("lunora-replica-u-subj%3Aa.sqlite")).resolves.toBeInstanceOf(Uint8Array);
+    });
+
     it("lists no leftover temporary files after a file-store write", async () => {
         expect.assertions(1);
 
@@ -453,6 +500,39 @@ describe("snapshot storage edges", () => {
         await session.close();
     });
 });
+
+// The request succeeds, then the commit fails (as a quota error does): only the transaction's outcome says whether it landed.
+const failCommit = (transaction: IDBTransaction): void => {
+    const objects = transaction.objectStore("snapshots");
+
+    Object.assign(transaction, {
+        objectStore: () => ({
+            put: (...arguments_: Parameters<IDBObjectStore["put"]>) => {
+                const request = objects.put(...arguments_);
+
+                request.addEventListener("success", () => {
+                    transaction.abort();
+                });
+
+                return request;
+            },
+        }),
+    });
+};
+
+const failCommits = (database: IDBDatabase): void => {
+    const original = database.transaction.bind(database);
+
+    Object.assign(database, {
+        transaction: (...arguments_: Parameters<IDBDatabase["transaction"]>) => {
+            const transaction = original(...arguments_);
+
+            failCommit(transaction);
+
+            return transaction;
+        },
+    });
+};
 
 describe("byte stores", () => {
     afterEach(() => {
@@ -532,6 +612,25 @@ describe("byte stores", () => {
         await store.write("x", new Uint8Array([9]));
 
         expect([...((await store.read("x")) ?? [])]).toStrictEqual([9]);
+    });
+
+    it("indexedDbByteStore rejects a write whose transaction aborts", async () => {
+        expect.assertions(1);
+
+        const real = new IDBFactory();
+        const factory = {
+            open: (name: string, version?: number) => {
+                const request = real.open(name, version);
+
+                request.addEventListener("success", () => {
+                    failCommits(request.result);
+                });
+
+                return request;
+            },
+        } as unknown as IDBFactory;
+
+        await expect(indexedDbByteStore({ factory }).write("x", new Uint8Array([1]))).rejects.toBeInstanceOf(Error);
     });
 
     it("indexedDbByteStore.remove of a missing record is not an error", async () => {

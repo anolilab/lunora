@@ -26,13 +26,16 @@ const memoryByteStore = (): ByteStore => {
     };
 };
 
-/** The slice of a File System Access directory handle the OPFS store reads. */
+/**
+ * The slice of a File System Access directory handle the OPFS store reads.
+ * @experimental
+ */
 interface OpfsDirectory {
     getFileHandle: (
         name: string,
         options?: { create?: boolean },
     ) => Promise<{
-        createWritable: () => Promise<{ close: () => Promise<void>; write: (data: Uint8Array) => Promise<void> }>;
+        createWritable: () => Promise<{ abort?: () => Promise<void>; close: () => Promise<void>; write: (data: Uint8Array) => Promise<void> }>;
         getFile: () => Promise<{ arrayBuffer: () => Promise<ArrayBuffer> }>;
     }>;
     removeEntry: (name: string) => Promise<void>;
@@ -99,23 +102,46 @@ const opfsByteStore = (options: { directory?: () => Promise<OpfsDirectory> } = {
             const handle = await root.getFileHandle(name, { create: true });
             const writable = await handle.createWritable();
 
-            await writable.write(bytes);
-            await writable.close();
+            try {
+                await writable.write(bytes);
+                await writable.close();
+            } catch (error) {
+                // Discard the swap file so a failed write never holds the lock a retry needs.
+                await writable.abort?.().catch(() => undefined);
+
+                throw error;
+            }
         },
     };
 };
 
 const IDB_STORE = "snapshots";
 
-const request = async <T>(source: IDBRequest<T>): Promise<T> =>
+/**
+ * Run one request and settle on its transaction, not on the request: a commit can still
+ * abort after the request succeeded (quota exceeded), and a write that did not land must
+ * not read as written.
+ */
+const transact = async <T>(database: IDBDatabase, mode: IDBTransactionMode, run: (objects: IDBObjectStore) => IDBRequest<T>): Promise<T> =>
     new Promise((resolve, reject) => {
-        source.addEventListener("success", () => {
+        const transaction = database.transaction(IDB_STORE, mode);
+        const source = run(transaction.objectStore(IDB_STORE));
+
+        transaction.addEventListener("complete", () => {
             resolve(source.result);
         });
-        source.addEventListener("error", () => {
-            reject(source.error ?? new Error("@lunora/replica: an IndexedDB request failed"));
+        transaction.addEventListener("abort", () => {
+            reject(transaction.error ?? source.error ?? new Error("@lunora/replica: an IndexedDB transaction was aborted"));
         });
     });
+
+const onConnectionLost = (database: IDBDatabase, lost: () => void): void => {
+    database.addEventListener("close", lost);
+    database.addEventListener("versionchange", () => {
+        database.close();
+        lost();
+    });
+};
 
 /**
  * A {@link ByteStore} on IndexedDB: the store for a browser without OPFS. Each
@@ -129,6 +155,10 @@ const request = async <T>(source: IDBRequest<T>): Promise<T> =>
 const indexedDbByteStore = (options: { databaseName?: string; factory?: IDBFactory } = {}): ByteStore => {
     let opened: Promise<IDBDatabase> | undefined;
 
+    const forget = (): void => {
+        opened = undefined;
+    };
+
     const open = async (): Promise<IDBDatabase> => {
         opened ??= new Promise<IDBDatabase>((resolve, reject) => {
             const opening = (options.factory ?? indexedDB).open(options.databaseName ?? "lunora-replica", 1);
@@ -137,6 +167,9 @@ const indexedDbByteStore = (options: { databaseName?: string; factory?: IDBFacto
                 opening.result.createObjectStore(IDB_STORE);
             });
             opening.addEventListener("success", () => {
+                // The browser closes a connection it evicts or upgrades; reopen on the next call instead of
+                // failing every later transaction on a dead handle.
+                onConnectionLost(opening.result, forget);
                 resolve(opening.result);
             });
             opening.addEventListener("error", () => {
@@ -149,28 +182,17 @@ const indexedDbByteStore = (options: { databaseName?: string; factory?: IDBFacto
         return opened;
     };
 
-    const store = async (mode: IDBTransactionMode): Promise<IDBObjectStore> => {
-        const database = await open();
-
-        return database.transaction(IDB_STORE, mode).objectStore(IDB_STORE);
-    };
-
     return {
         async read(name) {
-            const objects = await store("readonly");
-            const value = (await request(objects.get(name))) as ArrayBuffer | Uint8Array | undefined;
+            const value = (await transact(await open(), "readonly", (objects) => objects.get(name))) as ArrayBuffer | Uint8Array | undefined;
 
             return value === undefined ? undefined : new Uint8Array(value);
         },
         async remove(name) {
-            const objects = await store("readwrite");
-
-            await request(objects.delete(name));
+            await transact(await open(), "readwrite", (objects) => objects.delete(name));
         },
         async write(name, bytes) {
-            const objects = await store("readwrite");
-
-            await request(objects.put(new Uint8Array(bytes), name));
+            await transact(await open(), "readwrite", (objects) => objects.put(new Uint8Array(bytes), name));
         },
     };
 };

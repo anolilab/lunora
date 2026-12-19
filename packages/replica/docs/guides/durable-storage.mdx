@@ -38,6 +38,10 @@ await session.destroy(); // sign-out: delete the file and close
 A file that is not a database (a crashed write, foreign bytes) opens as an empty one; it costs a
 refetch, never the session.
 
+`destroy()` stops this session's own writes only. Another session of the same identity (a second tab,
+or a second `open` of the same name) that is still the writer can write its rows back, so sign-out
+should reach every open session of that identity.
+
 ## Why a snapshot and not an OPFS database
 
 The SQLite builds that talk to OPFS directly (the OPFS VFS of `@sqlite.org/sqlite-wasm`) run only in a

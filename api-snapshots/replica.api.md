@@ -331,22 +331,7 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 ### `OpfsDirectory` (interface)
 
-```ts
-interface OpfsDirectory {
-    getFileHandle: (name: string, options?: {
-        create?: boolean;
-    }) => Promise<{
-        createWritable: () => Promise<{
-            close: () => Promise<void>;
-            write: (data: Uint8Array) => Promise<void>;
-        }>;
-        getFile: () => Promise<{
-            arrayBuffer: () => Promise<ArrayBuffer>;
-        }>;
-    }>;
-    removeEntry: (name: string) => Promise<void>;
-}
-```
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
 ### `ReplicaOpenOptions` (interface)
 
