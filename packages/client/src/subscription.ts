@@ -139,7 +139,8 @@ export interface SubscriptionState {
      * Whether a server frame has answered this subscription: a committed `data` frame (a polled
      * or leader-relayed one included) or a `resume`. `ack` is no evidence, a bare `ack` and a
      * mirrored `settled` set it without delivering anything. Not cleared by a plain reconnect,
-     * which only re-arms the subscribe; cleared when the value itself is dropped.
+     * which only re-arms the subscribe. Read only while a value is held (`serverBase` says whether
+     * one is), so a blank need not clear it; a cache seed and a cold reconnect reset it.
      */
     confirmed?: boolean;
     /** Notified when the server rejects this subscription (e.g. admin auth). */

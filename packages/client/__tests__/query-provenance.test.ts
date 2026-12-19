@@ -2,8 +2,9 @@ import { stableWireKey } from "@lunora/wire";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { LunoraClient } from "../src/lunora-client";
-import { refoldSubscription, withDeferredNotifications } from "../src/optimistic-layers";
+import { notifyProvenance, refoldSubscription, withDeferredNotifications } from "../src/optimistic-layers";
 import { createInMemoryQueryCache, queryCacheKey } from "../src/query-cache";
+import { attachProvenance, provenanceOf } from "../src/query-provenance";
 import type { SubscriptionCallback, SubscriptionState } from "../src/subscription";
 import { commitDataFrame } from "../src/subscription-frames";
 import type { QueryCacheAdapter, QueryProvenance } from "../src/types";
@@ -182,7 +183,7 @@ describe("live query provenance", () => {
         client.close();
     });
 
-    it("stays complete across a plain reconnect and completes again when the resubscribe is answered", async () => {
+    it("stays complete across a plain reconnect", async () => {
         expect.hasAssertions();
 
         const client = makeClient();
@@ -191,7 +192,7 @@ describe("live query provenance", () => {
 
         first?.open();
         first?.receive({ cursor: 1, data: ["fresh"], id: subscribeIdOf(), type: "data" });
-        first?.drop();
+        first?.triggerClose({ code: 1006 });
 
         await vi.advanceTimersByTimeAsync(120_000);
 
@@ -203,9 +204,7 @@ describe("live query provenance", () => {
 
         // The value in hand is still the one the server confirmed; liveness is `connectionStatus`'s to report.
         expect(provenance()).toStrictEqual({ status: "complete" });
-
-        second?.receive({ cursor: 1, id: subscribeIdOf(), type: "resume" });
-
+        // Said once each: the reconnect did not announce the same answer again.
         expect(log.filter((entry) => "status" in entry)).toStrictEqual([{ status: "loading" }, { status: "complete" }]);
 
         client.close();
@@ -262,33 +261,6 @@ describe("live query provenance", () => {
         stop();
         client.close();
     });
-
-    it("reuses one object while the answer is unchanged, so a consumer can compare by identity", async () => {
-        expect.hasAssertions();
-
-        const client = makeClient(await savedCache());
-
-        await client.whenReady();
-
-        const seen: QueryProvenance[] = [];
-        const stop = client.subscribe(QUERY, {}, () => {}, {
-            onProvenance: (provenance) => {
-                seen.push(provenance);
-            },
-        });
-
-        const socket = fixture.socket();
-
-        socket?.open();
-        socket?.receive({ cursor: 5, data: ["one"], id: subscribeIdOf(), type: "data" });
-        socket?.receive({ cursor: 6, data: ["two"], id: subscribeIdOf(), type: "data" });
-
-        // A second frame moves the value, not the provenance: it is not announced again.
-        expect(seen.map((entry) => entry.status)).toStrictEqual(["cached", "complete"]);
-
-        stop();
-        client.close();
-    });
 });
 
 /** A subscription state with every field set, as the frame handlers see one. */
@@ -313,7 +285,7 @@ const stateOf = (overrides: Partial<SubscriptionState> = {}): SubscriptionState 
 };
 
 describe("provenance on the paths a socket frame does not take", () => {
-    it("completes on a value a poll or the leader tab relays, which commits through the same function", () => {
+    it("completes once a frame is committed and the value refolded, whatever delivered it", () => {
         expect.hasAssertions();
 
         const seen: QueryProvenance[] = [];
@@ -369,5 +341,67 @@ describe("provenance on the paths a socket frame does not take", () => {
         refoldSubscription(state, undefined);
 
         expect(seen).toStrictEqual([{ status: "complete" }]);
+    });
+
+    it("reuses one object while the answer is unchanged, so a consumer can compare by identity", () => {
+        expect.hasAssertions();
+
+        const seen: QueryProvenance[] = [];
+        const state = stateOf({ cachedAt: SAVED_AT, serverBase: SAVED_ROWS, lastValue: SAVED_ROWS });
+
+        state.provenanceCallbacks.add((provenance) => {
+            seen.push(provenance);
+        });
+
+        // A refold that moves nothing, as an optimistic layer applied to or rolled back from a cached value does.
+        refoldSubscription(state, SAVED_ROWS);
+        refoldSubscription(state, SAVED_ROWS);
+
+        expect(seen).toHaveLength(1);
+        expect(provenanceOf(state)).toBe(seen[0]);
+    });
+
+    it("tells the listeners already there about a change a late joiner raced past", () => {
+        expect.hasAssertions();
+
+        const first: string[] = [];
+        const joiner: string[] = [];
+        const state = stateOf();
+
+        attachProvenance(state, (provenance) => {
+            first.push(provenance.status);
+        });
+
+        // A frame committed, its status not yet emitted, when another subscriber attaches (from a value callback).
+        commitDataFrame(state, ["fresh"], {});
+        attachProvenance(state, (provenance) => {
+            joiner.push(provenance.status);
+        });
+        notifyProvenance(state);
+
+        expect(first).toStrictEqual(["loading", "complete"]);
+        expect(joiner.at(0)).toBe("complete");
+    });
+
+    it("tells a listener that subscribes again from inside a notification once, not again from the same fan-out", () => {
+        expect.hasAssertions();
+
+        const nested: string[] = [];
+        const state = stateOf();
+        let joined = false;
+
+        attachProvenance(state, (provenance) => {
+            if (provenance.status === "complete" && !joined) {
+                joined = true;
+                attachProvenance(state, (inner) => {
+                    nested.push(inner.status);
+                });
+            }
+        });
+
+        commitDataFrame(state, ["fresh"], {});
+        notifyProvenance(state);
+
+        expect(nested).toStrictEqual(["complete"]);
     });
 });

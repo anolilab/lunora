@@ -523,6 +523,10 @@ interface PresenceOptions<H extends HeartbeatReference, L extends ListPresentRef
 }
 ```
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `QueryProvenanceOptions` (interface)
 
 ```ts

@@ -60,7 +60,7 @@ const useQueryProvenance = <F extends FunctionReference>(function_: F, args: Arg
 
         const { args: currentArgs, fn: currentFunction, shardKey } = subscribeRef.current;
 
-        return createQuerySubscription(
+        const unsubscribe = createQuerySubscription(
             client,
             currentFunction,
             currentArgs,
@@ -74,6 +74,13 @@ const useQueryProvenance = <F extends FunctionReference>(function_: F, args: Arg
             },
             { shardKey },
         );
+
+        return () => {
+            unsubscribe();
+            // A retired subscription's answer must not come back: after a skip the same key would match it
+            // again and show `complete` for a value the client may since have dropped (a sign-out).
+            setState(undefined);
+        };
     }, [client, key, skipped]);
 
     if (skipped) {
@@ -84,7 +91,8 @@ const useQueryProvenance = <F extends FunctionReference>(function_: F, args: Arg
         return state.value;
     }
 
-    return client.peekQueryProvenance(function_.__lunoraRef, args as Record<string, unknown>, options.shardKey);
+    // `?? {}` as `subscribe` has it: a function with no args reaches here as `undefined`, and the registry keys that apart from `{}`.
+    return client.peekQueryProvenance(function_.__lunoraRef, args ?? {}, options.shardKey);
 };
 
 export default useQueryProvenance;

@@ -27,7 +27,7 @@ const Pair = (): ReactElement => {
     return <div />;
 };
 
-const Probe = ({ args, name }: { args: Record<string, unknown>; name: string }): ReactElement => {
+const Probe = ({ args, name }: { args: Record<string, unknown> | "skip"; name: string }): ReactElement => {
     const provenance = useQueryProvenance(QUERY, args);
 
     seen[name] = [...(seen[name] ?? []), provenance];
@@ -97,6 +97,39 @@ describe("useQueryProvenance", () => {
         client.close();
     });
 
+    it("does not bring a retired answer back when args return from a skip", async () => {
+        expect.hasAssertions();
+
+        const fixture = createProvenanceFixture();
+        const client = fixture.makeClient();
+        const tree = (args: Record<string, unknown> | "skip"): ReactElement => (
+            <LunoraProvider client={client as unknown as LunoraClient}>
+                <Probe args={args} name="only" />
+            </LunoraProvider>
+        );
+        const { rerender } = render(tree(NO_ARGS));
+
+        fixture.open();
+
+        await act(async () => {
+            fixture.answer(["rows"]);
+        });
+
+        expect(seen.only?.at(-1)).toStrictEqual({ status: "complete" });
+
+        rerender(tree("skip"));
+
+        expect(seen.only?.at(-1)).toStrictEqual({ status: "loading" });
+
+        seen.only = [];
+        rerender(tree(NO_ARGS));
+
+        // The subscription the skip retired took its answer with it; the render that returns reads the client's, not the old one.
+        expect(seen.only[0]).toStrictEqual({ status: "loading" });
+
+        client.close();
+    });
+
     it("tells two consumers of one query the same answer, from the one shared subscription", async () => {
         expect.hasAssertions();
 
@@ -119,7 +152,12 @@ describe("useQueryProvenance", () => {
         expect(seen.first?.at(-1)).toStrictEqual({ status: "complete" });
         expect(seen.second?.at(-1)).toStrictEqual({ status: "complete" });
         // One subscribe frame: the two hooks joined one registration.
-        expect(fixture.socket()?.sent.filter((message) => message.type === "subscribe")).toHaveLength(1);
+        expect(
+            fixture
+                .socket()
+                ?.frames()
+                .filter((frame) => frame.type === "subscribe"),
+        ).toHaveLength(1);
 
         client.close();
     });

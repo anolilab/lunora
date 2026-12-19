@@ -646,6 +646,10 @@ type PaginatedArgs<F extends FunctionReference> = Omit<ArgsOf<F>, "paginationOpt
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `ReturnOf` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.

@@ -92,10 +92,18 @@ const emitProvenance = (state: SubscriptionState): void => {
     // eslint-disable-next-line no-param-reassign -- in-place update of the shared subscription state
     state.provenance = next;
 
-    for (const callback of state.provenanceCallbacks) {
+    // A copy: a listener that subscribes again joins the set and is told on joining, not a second time here.
+    const listeners = [...state.provenanceCallbacks];
+
+    for (const callback of listeners) {
         // A listener that moved it on has already told every listener, this one included.
         if (state.provenance !== next) {
             return;
+        }
+
+        // One that unsubscribed a sibling mid-fan-out is not called.
+        if (!state.provenanceCallbacks.has(callback)) {
+            continue;
         }
 
         try {

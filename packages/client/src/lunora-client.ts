@@ -3265,18 +3265,7 @@ class LunoraClient {
      * `stableWireKey`-encoded args string, so the args are not canonicalised again.
      */
     public peekHydratedQueryByKey(functionPath: string, argsKey: string, shardKey?: string): unknown {
-        if (!this.readyResolved) {
-            return undefined;
-        }
-
-        const key = queryCacheKey(functionPath, argsKey, shardKey);
-        const entry = this.hydratedQueryCache.get(key);
-
-        if (entry === undefined) {
-            return undefined;
-        }
-
-        return this.cachedQueryMatchesIdentity(entry) ? entry.value : undefined;
+        return this.peekHydratedEntry(functionPath, argsKey, shardKey)?.value;
     }
 
     /**
@@ -3328,9 +3317,9 @@ class LunoraClient {
             return provenanceOf(state);
         }
 
-        const entry = this.readyResolved ? this.hydratedQueryCache.get(queryCacheKey(functionPath, argsKey, shardKey)) : undefined;
+        const entry = this.peekHydratedEntry(functionPath, argsKey, shardKey);
 
-        return entry !== undefined && this.cachedQueryMatchesIdentity(entry) ? cachedProvenance(entry.ts) : LOADING;
+        return entry === undefined ? LOADING : cachedProvenance(entry.ts);
     }
 
     // --- RPC ---------------------------------------------------------------
@@ -5746,6 +5735,17 @@ class LunoraClient {
         } catch {
             /* durable store unavailable — boot without restored reads */
         }
+    }
+
+    /** The hydrated read-cache entry for a query, if the cache has loaded and it was written under the current identity. */
+    private peekHydratedEntry(functionPath: string, argsKey: string, shardKey?: string): CachedQuery | undefined {
+        if (!this.readyResolved) {
+            return undefined;
+        }
+
+        const entry = this.hydratedQueryCache.get(queryCacheKey(functionPath, argsKey, shardKey));
+
+        return entry !== undefined && this.cachedQueryMatchesIdentity(entry) ? entry : undefined;
     }
 
     /**

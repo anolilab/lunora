@@ -1,3 +1,4 @@
+import type { SubscriptionState } from "./subscription";
 import type { QueryProvenance } from "./types";
 
 /** Nothing held: never answered, or blanked by a cold reconnect, an identity change or a revoked cache seed. */
@@ -6,18 +7,8 @@ export const LOADING: QueryProvenance = Object.freeze({ status: "loading" });
 /** Answered by a server frame this session. */
 export const COMPLETE: QueryProvenance = Object.freeze({ status: "complete" });
 
-/**
- * The slice of a subscription's state its provenance is derived from. Narrower than
- * `SubscriptionState` so the derivation needs no import of it, which would be a cycle.
- */
-export interface ProvenanceSource {
-    cachedAt?: number;
-    confirmed?: boolean;
-    provenance?: QueryProvenance;
-    readonly provenanceCallbacks: Set<(provenance: QueryProvenance) => void>;
-    serverBase: unknown;
-    serverBaseCommitted?: boolean;
-}
+/** The slice of a subscription's state its provenance is derived from. */
+export type ProvenanceSource = Pick<SubscriptionState, "cachedAt" | "confirmed" | "provenance" | "provenanceCallbacks" | "serverBase" | "serverBaseCommitted">;
 
 /** A `cached` provenance for an entry with this timestamp, for a peek that has no subscription state to derive from. */
 export const cachedProvenance = (cachedAt: number | undefined): QueryProvenance =>
@@ -56,9 +47,14 @@ export const attachProvenance = (state: ProvenanceSource, callback: ((provenance
 
     const current = provenanceOf(state);
 
+    // The baseline is what the listeners already here last heard. A joiner moves it only when it is the
+    // first: otherwise a change not yet emitted would find the baseline already at its value and never reach them.
+    if (state.provenanceCallbacks.size === 0) {
+        // eslint-disable-next-line no-param-reassign -- in-place update of the shared subscription state
+        state.provenance = current;
+    }
+
     state.provenanceCallbacks.add(callback);
-    // eslint-disable-next-line no-param-reassign -- in-place update of the shared subscription state
-    state.provenance = current;
 
     try {
         callback(current);

@@ -79,4 +79,4 @@ export { subscription } from "./subscription";
 export type { VoiceAgentHandle, VoiceAgentOptions, VoiceAudioFormat, VoiceReference, VoiceStatus } from "./voice-agent";
 export { voiceAgent } from "./voice-agent";
 // Re-export the core types adapters lean on, so consumers import them from one place.
-export type { ArgsOf, ConnectionStatus, FunctionReference, LunoraClient, MutationCallOptions, Preloaded, ReturnOf } from "@lunora/client";
+export type { ArgsOf, ConnectionStatus, FunctionReference, LunoraClient, MutationCallOptions, Preloaded, QueryProvenance, ReturnOf } from "@lunora/client";

@@ -38,6 +38,7 @@ export type {
     PaginationResult,
     PaginationStatus,
     Preloaded,
+    QueryProvenance,
     ReturnOf,
     SubscriptionError,
     SubscriptionErrorCallback,

@@ -387,7 +387,7 @@ const provenanceStaysCompleteAcrossAReconnect = async (driver: AdapterDriver): P
             fixture.answer(["server"]);
         });
 
-        fixture.socket()?.drop();
+        fixture.socket()?.triggerClose({ code: 1006 });
 
         await vi.advanceTimersByTimeAsync(120_000);
 

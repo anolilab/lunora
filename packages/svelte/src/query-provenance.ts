@@ -60,10 +60,9 @@ export function queryProvenance<F extends FunctionReference>(
             return () => {};
         }
 
-        const open = (resolved: ArgsOf<F> | "skip"): Unsubscribe => {
-            set(LOADING);
-
-            return createQuerySubscription<F>(
+        const open = (resolved: ArgsOf<F> | "skip"): Unsubscribe =>
+            // No reset to `loading` first: attaching replays the client's answer for the new args.
+            createQuerySubscription<F>(
                 client,
                 functionRef,
                 resolved,
@@ -78,7 +77,6 @@ export function queryProvenance<F extends FunctionReference>(
                 },
                 { shardKey: options.shardKey },
             );
-        };
 
         return subscribeReactiveArgs<ArgsOf<F> | "skip">(args, open);
     });

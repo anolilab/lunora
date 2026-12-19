@@ -385,6 +385,10 @@ interface PendingApproval {
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `RestrictionError` (class)
 
 Re-exported from `@visulima/storage-client` — signature tracked at its source.

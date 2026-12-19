@@ -41,25 +41,18 @@ export const createQueryProvenance = <F extends FunctionReference>(
     const resolveArgs = (): ArgsOf<F> | "skip" => (typeof args === "function" ? (args as Accessor<ArgsOf<F> | "skip">)() : args);
 
     // The `() => …` setter forms keep Solid from mistaking a function-valued answer for an updater.
-    trackedArgsEffect(resolveArgs, (current) => {
-        setProvenance(() => LOADING);
+    const sinks = {
+        onData: ignore,
+        onProvenance: (value: QueryProvenance): void => {
+            setProvenance(() => value);
+        },
+        onReset: (): void => {
+            setProvenance(() => LOADING);
+        },
+    };
 
-        return createQuerySubscription<F>(
-            client,
-            function_,
-            current,
-            {
-                onData: ignore,
-                onProvenance: (value) => {
-                    setProvenance(() => value);
-                },
-                onReset: () => {
-                    setProvenance(() => LOADING);
-                },
-            },
-            { shardKey: options.shardKey },
-        );
-    });
+    // No reset to `loading` before attaching: it replays the client's answer for the new args.
+    trackedArgsEffect(resolveArgs, (current) => createQuerySubscription<F>(client, function_, current, sinks, { shardKey: options.shardKey }));
 
     return provenance;
 };

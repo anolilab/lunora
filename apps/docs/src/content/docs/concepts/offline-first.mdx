@@ -237,7 +237,7 @@ function Messages({ channelId }: { channelId: string }) {
 | Svelte              | `queryProvenance`       | a readable store      |
 | Angular             | `liveQueryProvenance`   | a `Signal`            |
 
-Without an adapter, pass `onProvenance` to `client.subscribe`. It receives the current answer when it attaches and every change after. `client.peekQueryProvenance(fn, args)` reads the answer without subscribing.
+Without an adapter, pass `onProvenance` to `client.subscribe`. It receives the current answer when it attaches and every change after. `client.peekQueryProvenance(functionPath, args, shardKey?)` reads the answer without subscribing; it takes the function's path string (`fn.__lunoraRef`), not the reference.
 
 How the status moves:
 

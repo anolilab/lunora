@@ -27,6 +27,7 @@ export {
     type OptimisticLocalStore,
     type OptimisticUpdate,
     type Preloaded,
+    type QueryProvenance,
     type ReturnOf,
     type SubscriptionError,
     type SubscriptionErrorCallback,

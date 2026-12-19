@@ -76,6 +76,7 @@ export type {
     LunoraClientOptions,
     MutationCallOptions,
     Preloaded,
+    QueryProvenance,
     ReturnOf,
     SubscriptionError,
     Unsubscribe,

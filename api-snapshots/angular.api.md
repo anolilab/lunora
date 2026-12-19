@@ -242,6 +242,10 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `RateLimitOptions` (interface)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._

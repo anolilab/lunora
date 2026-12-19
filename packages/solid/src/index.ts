@@ -94,6 +94,7 @@ export type {
     FunctionReference,
     OptimisticUpdate,
     Preloaded,
+    QueryProvenance,
     ReturnOf,
     SubscriptionError,
     SubscriptionErrorCallback,
