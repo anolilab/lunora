@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.323](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.322...@lunora/runtime@1.0.0-alpha.323) (2026-12-19)
+
+- feat(server)!: invalidate cached responses and select them by path prefix (#1974)
+
 ## @lunora/runtime [1.0.0-alpha.322](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.321...@lunora/runtime@1.0.0-alpha.322) (2026-12-19)
 
 - feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)

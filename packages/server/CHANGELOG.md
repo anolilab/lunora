@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.305](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.304...@lunora/server@1.0.0-alpha.305) (2026-12-19)
+
+- feat(server)!: invalidate cached responses and select them by path prefix (#1974)
+
 ## @lunora/server [1.0.0-alpha.304](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.303...@lunora/server@1.0.0-alpha.304) (2026-12-19)
 
 - feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)
