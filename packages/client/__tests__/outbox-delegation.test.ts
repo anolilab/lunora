@@ -222,7 +222,7 @@ describe("lunoraClient outbox delegation", () => {
         await client.mutation(fnRef("messages:send"), { text: "x" });
 
         expect(enqueued[0]?.version).toBe("v2");
-        expect(client.persistedVersion()).toBe("v2");
+        expect(client.writeVersionStamp()).toBe("v2");
         expect(client.isPersistedVersionStale("v2")).toBe(false);
         // A different stamp, and no stamp at all, both read as stale once the client gates.
         expect([client.isPersistedVersionStale("v1"), client.isPersistedVersionStale(undefined)]).toStrictEqual([true, true]);

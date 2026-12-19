@@ -554,6 +554,8 @@ const defineCollections = <D extends Record<string, AnyDef>>(client: LunoraClien
                                 sendAndAwaitOutboxWrite(mutationId, async () => client.mutation(insert.mutation, insert.toArgs(row), { mutationId, shardKey })),
                             );
                         } else {
+                            assertVersionCurrent(client, meta);
+
                             // Re-checked per mutation, not once per transaction: a batched
                             // transaction awaits between its writes, which is exactly where a
                             // `setAuthToken` can slip in. Inside the try so the drop reaches
@@ -572,8 +574,6 @@ const defineCollections = <D extends Record<string, AnyDef>>(client: LunoraClien
                                     replayCredential,
                                     shardKey,
                                 });
-
-                            assertVersionCurrent(client, meta);
 
                             // eslint-disable-next-line no-await-in-loop -- sequential keeps the outbox's FIFO ordering
                             await replayHoldingCredential(mutationId, meta, send);
@@ -734,7 +734,7 @@ const defineCollections = <D extends Record<string, AnyDef>>(client: LunoraClien
             // restored with it, so a replay after a reload still knows them.
             // Captured HERE, with identity and shard, because this is the composing
             // moment — see `WriteProvenance.baselineSeq`.
-            const version = client.persistedVersion();
+            const version = client.writeVersionStamp();
             const metadata: WriteProvenance = {
                 baselineSeq: client.currentBaseline(shardKey),
                 identity: client.writeIdentityStamp(),

@@ -577,7 +577,7 @@ class LunoraClient {
     constructor(options: LunoraClientOptions);
     setAuthToken(token: string | null, subject: string | null): void;
     getAuthToken(): string | null;
-    persistedVersion(): string | undefined;
+    writeVersionStamp(): string | undefined;
     isPersistedVersionStale(stamped: string | undefined): boolean;
     currentIdentity(): string | null;
     writeIdentityStamp(): string | null;

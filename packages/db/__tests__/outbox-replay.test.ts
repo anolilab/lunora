@@ -131,7 +131,6 @@ const makeClient = (options?: { baseline?: number; identity?: string | null; mut
         // Mirrors `LunoraClient.isPersistedVersionStale`: nothing is stale until the client gates by version.
         isPersistedVersionStale: (stamped: string | undefined) => options?.version !== undefined && stamped !== options.version,
         mutation,
-        persistedVersion: () => options?.version,
         // Mirrors `LunoraClient.replayIdentityVerdict`: nobody signed in yet is
         // "unknown" (hold the write), a different user is "mismatch" (drop it). A
         // match carries the credential it was judged under, which the replay must
@@ -145,6 +144,7 @@ const makeClient = (options?: { baseline?: number; identity?: string | null; mut
         },
         subscribe: vi.fn<() => () => void>(() => () => undefined),
         writeIdentityStamp: () => identity,
+        writeVersionStamp: () => options?.version,
     };
 
     const setBaseline = (next: number | undefined): void => {
@@ -462,6 +462,30 @@ describe("durable outbox lifecycle (unified outbox)", () => {
 
         expect(onWriteRejected.mock.calls[0]![0].code).toBe("OFFLINE_VERSION_STALE");
         expect(mutation).not.toHaveBeenCalled();
+    });
+
+    it("drops a stale raw outbox write before the identity verdict, even when nobody is signed in yet", async () => {
+        // Judged by identity first, this write would be held as "unknown" and sit in the queue forever.
+        const { client, mutation } = makeClient({ identity: null, version: "v2" });
+        const onWriteRejected = vi.fn<(event: { code?: string; collection: string; error: Error }) => void>();
+        const database = buildDatabase(client, { onWriteRejected });
+
+        await database.executor.waitForInit();
+
+        const sink = createExecutorOutboxSink(database.executor);
+
+        await sink.enqueue(outboxWrite({ version: "v1" }));
+
+        await vi.waitFor(() => {
+            expect(onWriteRejected).toHaveBeenCalledTimes(1);
+        });
+
+        expect(onWriteRejected.mock.calls[0]![0].code).toBe("OFFLINE_VERSION_STALE");
+        expect(mutation).not.toHaveBeenCalled();
+
+        await vi.waitFor(() => {
+            expect(database.pendingCount()).toBe(0);
+        });
     });
 
     it("replays a raw outbox write whose stamp matches the client's persistenceVersion", async () => {

@@ -1767,7 +1767,7 @@ class LunoraClient {
      * The `persistenceVersion` this client was built with, for a durable store that keeps its own
      * records (the `@lunora/db` outbox) to stamp each write with. `undefined` = gating is off.
      */
-    public persistedVersion(): string | undefined {
+    public writeVersionStamp(): string | undefined {
         return this.persistenceVersion;
     }
 

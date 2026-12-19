@@ -101,7 +101,7 @@ type EvictHandler = (entry: QueuedMutation, error: Error & { code?: string }) =>
 
 /** Injected dependencies for {@link OfflineQueue} (kept off the user-facing {@link OfflineQueueOptions}). */
 interface OfflineQueueDeps {
-    /** Invoked when an entry is discarded on capacity overflow (carries `OFFLINE_QUEUE_OVERFLOW`). */
+    /** Invoked when the queue discards an entry itself: capacity overflow, or a stale-version purge on hydrate. See {@link EvictHandler}. */
     onEvict?: EvictHandler;
     /** Invoked when a write that was out for replay settles, which `onSizeChange` does not cover: the queue was already shorter. */
     onReplayingChange?: () => void;
