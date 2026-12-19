@@ -421,11 +421,20 @@ const matchesWebhookFilter = (change: ExportChange, filter: WebhookExportFilter)
     return change.op === "upsert" ? filter.actions.includes("insert") || filter.actions.includes("update") : filter.actions.includes(change.op);
 };
 
+/** Canonical, order-independent text for a filter, so the same subscription always yields the same identity. */
+const webhookFilterId = (filter: WebhookExportFilter): string => {
+    const list = (values: ReadonlyArray<string> | undefined): string => (values ? values.toSorted((a, b) => a.localeCompare(b)).join(",") : "");
+
+    return `tables=${list(filter.tables)};actions=${list(filter.actions)}`;
+};
+
 /**
  * Built-in webhook sink: POST the shard's changes as an NDJSON body to `url`. A
  * non-2xx response rejects, so the tap retries + applies backpressure. Idempotency
  * headers (`x-lunora-sink`, `x-lunora-shard`, `x-lunora-cursor`) let the receiver
- * dedupe an at-least-once replay.
+ * dedupe an at-least-once replay. With `filter`, `x-lunora-filter` names the
+ * subscription and belongs in that dedupe key: the same cursor under a different
+ * filter carries different rows.
  *
  * With `secret`, each attempt also carries `x-lunora-timestamp`,
  * `x-lunora-signature` (`v1=<hex HMAC-SHA256 of "<timestamp>.<body>">`) and a
@@ -448,6 +457,11 @@ const webhookExportSink = (config: WebhookExportSinkConfig): ExportSink => {
         assertWebhookFilter(filter);
     }
 
+    // A batch's (sink, shard, cursor) names a page of the op-log, not the rows a filtered sink sent from it, so the
+    // filter is part of the identity: a receiver that dedupes on the triple alone would acknowledge a retry under a
+    // changed filter without importing the rows the earlier send left out.
+    const filterId = filter ? webhookFilterId(filter) : undefined;
+
     return defineExportSink({
         deliver: async (batch) => {
             const changes = filter ? batch.changes.filter((change) => matchesWebhookFilter(change, filter)) : batch.changes;
@@ -462,7 +476,8 @@ const webhookExportSink = (config: WebhookExportSinkConfig): ExportSink => {
             if (secret !== undefined) {
                 const timestamp = String(Math.floor(now() / 1000));
 
-                signingHeaders["x-lunora-delivery-id"] = `${batch.sink}:${batch.shardKey}:${String(batch.cursor)}`;
+                signingHeaders["x-lunora-delivery-id"] =
+                    `${batch.sink}:${batch.shardKey}:${String(batch.cursor)}${filterId === undefined ? "" : `:${filterId}`}`;
                 signingHeaders["x-lunora-signature"] = `${SIGNATURE_VERSION_PREFIX}${await signPayload(secret, timestamp, body)}`;
                 signingHeaders["x-lunora-timestamp"] = timestamp;
             }
@@ -474,6 +489,7 @@ const webhookExportSink = (config: WebhookExportSinkConfig): ExportSink => {
                     "x-lunora-cursor": String(batch.cursor),
                     "x-lunora-shard": batch.shardKey,
                     "x-lunora-sink": batch.sink,
+                    ...(filterId === undefined ? {} : { "x-lunora-filter": filterId }),
                     ...lowercaseKeys(config.headers),
                     ...signingHeaders,
                 },

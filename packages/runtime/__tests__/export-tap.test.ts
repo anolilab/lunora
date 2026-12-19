@@ -548,6 +548,31 @@ describe("webhookExportSink — signing, replay rejection and filters", () => {
         expect(sent[1]?.body).toContain('"id":"e"');
     });
 
+    it("names the filter in the batch identity so a changed filter is not mistaken for a replay", async () => {
+        expect.assertions(6);
+
+        const sent: Sent[] = [];
+        const fetchImpl = recordingFetch(sent);
+        const url = "https://r.example/in";
+        const batch = batchOf({ id: "a", op: "insert", seq: 1, table: "orders", ts: 1 });
+
+        await webhookExportSink({ fetchImpl, filter: { actions: ["insert", "delete"], tables: ["orders"] }, name: "hook", secret, url }).deliver(batch);
+        await webhookExportSink({ fetchImpl, filter: { actions: ["delete", "insert"], tables: ["orders"] }, name: "hook", secret, url }).deliver(batch);
+        await webhookExportSink({ fetchImpl, filter: { tables: ["orders"] }, name: "hook", secret, url }).deliver(batch);
+        await webhookExportSink({ fetchImpl, name: "hook", secret, url }).deliver(batch);
+
+        const [first, reordered, narrower, unfiltered] = sent as [Sent, Sent, Sent, Sent];
+
+        expect(first.headers["x-lunora-filter"]).toBe("tables=orders;actions=delete,insert");
+        // The same subscription written in another order is the same identity.
+        expect(reordered.headers["x-lunora-delivery-id"]).toBe(first.headers["x-lunora-delivery-id"]);
+        expect(narrower.headers["x-lunora-delivery-id"]).not.toBe(first.headers["x-lunora-delivery-id"]);
+        expect(narrower.headers["x-lunora-filter"]).toBe("tables=orders;actions=");
+        // An unfiltered sink keeps the plain identity and sends no filter header.
+        expect(unfiltered.headers["x-lunora-filter"]).toBeUndefined();
+        expect(unfiltered.headers["x-lunora-delivery-id"]).toBe("hook:s1:9");
+    });
+
     it("rejects filters that would deliver nothing or name an unknown action", () => {
         expect.assertions(3);
 

@@ -1026,13 +1026,17 @@ let the receiver deduplicate a replayed batch.
 
 With `secret`, each attempt also sends `x-lunora-timestamp` (unix seconds, fresh
 per attempt), `x-lunora-signature` (`v1=` plus the hex HMAC-SHA256 of
-`<timestamp>.<body>`) and `x-lunora-delivery-id` (`<sink>:<shard>:<cursor>`,
-stable across retries). Without it the headers are unchanged. An empty `secret`
+`<timestamp>.<body>`) and `x-lunora-delivery-id` (`<sink>:<shard>:<cursor>`, plus
+`:<filter>` when a filter is set; stable across retries). Without it the headers are unchanged. An empty `secret`
 throws, but an `undefined` one (an unset environment variable) sends unsigned
 deliveries without any error, so check the binding exists. The shard, cursor and delivery-id headers are not part of the signed
 payload, so deduplicate on authenticated content.
 
 With `filter`, a change is delivered only when it matches every list you give.
+The same cursor under a different filter carries different rows, so the sink adds
+an `x-lunora-filter` header (for example `tables=orders;actions=delete,insert`) and
+a receiver must deduplicate on sink, shard, cursor and filter together. Changing a
+filter, or removing it, therefore reads as a new delivery for the cursor it resends.
 A batch where nothing matches sends no request and counts as acknowledged, so the
 cursor still moves past the filtered-out changes (they still count in the tap's
 `delivered` total). An empty list throws. A change
