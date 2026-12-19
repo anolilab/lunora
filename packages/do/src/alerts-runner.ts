@@ -140,7 +140,7 @@ class AlertsRunner {
 
         this.armedAt = target;
         this.host.armAt(target).catch(() => {
-            // The next flush retries the arm.
+            // A host that reports a failed arm by rejecting. ShardDO's contains it, which the overdue rule above covers.
             this.armedAt = undefined;
         });
     }

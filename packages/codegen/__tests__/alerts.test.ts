@@ -104,6 +104,29 @@ describe("alerts gating", () => {
         expect(runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] }).generated.api).toContain("alerts");
     }, 300_000);
 
+    it.each([
+        ["a named default export", 'const alerts = defineAlerts({ channels: { ops: { kind: "chat" } }, rules: [] });\n\nexport { alerts as default };\n'],
+        ["a const default-exported later", 'const alerts = defineAlerts({ channels: { ops: { kind: "chat" } }, rules: [] });\n\nexport default alerts;\n'],
+        ["an aliased import", 'export default defineAlertsAlias({ channels: { ops: { kind: "chat" } }, rules: [] });\n'],
+    ])(
+        "wires a defineAlerts default export written as %s",
+        (label, body) => {
+            expect.assertions(1);
+
+            const imports =
+                label === "an aliased import"
+                    ? 'import { defineAlerts as defineAlertsAlias } from "@lunora/observability";\n\n'
+                    : 'import { defineAlerts } from "@lunora/observability";\n\n';
+
+            writeFileSync(join(workdir, "lunora", "alerts.ts"), `${imports}${body}`, "utf8");
+
+            expect(runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] }).generated.shard).toContain(
+                'import alertsConfig from "../alerts.js";',
+            );
+        },
+        300_000,
+    );
+
     it("does not wire an alerts.ts that codegen.exclude names", () => {
         expect.assertions(2);
 

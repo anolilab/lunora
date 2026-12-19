@@ -4,7 +4,8 @@ import type { AdvisorAlerts } from "@lunora/advisor";
 import type { CallExpression, Node as TsNode, Project } from "ts-morph";
 import { Node } from "ts-morph";
 
-import { declaresRootModule, defaultExportExpression, propertyInitializer, unwrapExpression, unwrapToCallExpression } from "./ast";
+import { declaresRootModule, defaultExportDeclaration, propertyInitializer, unwrapExpression } from "./ast";
+import { catalogCallOf } from "./functions/internal/event-catalog";
 import { staticPropertyName } from "./property-name";
 
 /** The only file an app declares its alert rules in. */
@@ -32,7 +33,8 @@ const isDefineAlertsCall = (call: CallExpression): boolean => {
 /** The `defineAlerts(...)` call a module's default export is, if it is one. */
 const defineAlertsCallOf = (project: Project, alertsPath: string): CallExpression | undefined => {
     const source = project.getSourceFile(alertsPath) ?? project.addSourceFileAtPath(alertsPath);
-    const call = unwrapToCallExpression(defaultExportExpression(source));
+    // However the default export is written: `export default`, `export { x as default }`, through a `const` or an import.
+    const call = catalogCallOf(defaultExportDeclaration(source));
 
     return call !== undefined && isDefineAlertsCall(call) ? call : undefined;
 };
