@@ -173,6 +173,8 @@ app.post(
 );
 ```
 
+Both act on Workers Cache. The colo entry that a [REST endpoint with a `cache` policy](/docs/concepts/rest-api#caching) writes itself with the Cache API is a separate store, and Cloudflare's purge documentation does not say it covers those entries, so do not rely on `purge` or `invalidate` to refresh a REST response before its `maxAge` runs out.
+
 Both reach every data centre. A purge is scoped to the Worker that owns the cache, so it cannot clear another Worker's responses, and a tag shared by two entrypoints has to be purged from each.
 
 ## Why only HTTP actions?
