@@ -54,6 +54,7 @@ import type { OptimisticUpdate } from "./local-store";
 import { createLocalStore } from "./local-store";
 import type { ManagedSocketOptions } from "./managed-socket";
 import { openManagedSocket, stopHeartbeat } from "./managed-socket";
+import onNetworkWake from "./network-wake";
 import type { QueuedMutation } from "./offline-queue";
 import { nextId, OfflineQueue } from "./offline-queue";
 import type { OptimisticLayerHandle } from "./optimistic-layers";
@@ -983,6 +984,9 @@ class LunoraClient {
     /** Removes the visibility listener on close (see `installHiddenRelease`). */
     private releaseHiddenListener: (() => void) | undefined;
 
+    /** Removes the `online` / visible listeners on close (see `installWakeListeners`). */
+    private releaseWakeListeners: (() => void) | undefined;
+
     /** `releaseHiddenAfterMs`: how long a tab stays hidden before its sockets are released; `undefined` = never. */
     private readonly releaseHiddenAfterMs: number | undefined;
 
@@ -1373,6 +1377,9 @@ class LunoraClient {
      */
     private readonly supplementaryBounces = new Set<() => void>();
 
+    /** Cuts short the pending reconnect of each supplementary socket; see `wakeConnections`. */
+    private readonly supplementaryWakes = new Set<() => void>();
+
     /**
      * The in-flight offline-queue replay per shard (`connectionKey`), while one
      * is running. Two jobs:
@@ -1540,6 +1547,7 @@ class LunoraClient {
 
         this.installPageHideFlush();
         this.installHiddenRelease();
+        this.installWakeListeners();
 
         if (this.queryCache) {
             // Load the durable read cache into `hydratedQueryCache` so the first
@@ -4180,6 +4188,9 @@ class LunoraClient {
         this.releaseHiddenListener?.();
         this.releaseHiddenListener = undefined;
 
+        this.releaseWakeListeners?.();
+        this.releaseWakeListeners = undefined;
+
         // Release multi-tab outbox leadership so another tab can take over.
         this.outboxLeaderRelease?.();
         this.outboxLeaderRelease = undefined;
@@ -4205,6 +4216,7 @@ class LunoraClient {
 
         this.adminSocketTeardowns.clear();
         this.supplementaryBounces.clear();
+        this.supplementaryWakes.clear();
 
         // Rate-limit retry flushes are the one timer that outlives the socket
         // teardown above (they fire against an open connection, not a reconnect).
@@ -4543,6 +4555,50 @@ class LunoraClient {
         };
 
         this.scheduleHiddenRelease();
+    }
+
+    /**
+     * Retry a shard socket that is waiting out its reconnect backoff as soon as the network returns (`online`) or the
+     * tab becomes visible. The backoff grows to 30 s, and a laptop that was asleep or a phone that was offline comes
+     * back to a timer armed against a connection that no longer says anything about the network now. Browser
+     * lifecycle events only: a runtime without a `document` installs nothing.
+     */
+    private installWakeListeners(): void {
+        this.releaseWakeListeners = onNetworkWake(() => {
+            this.wakeConnections();
+        });
+    }
+
+    /**
+     * Cut short the backoff of every shard and supplementary socket that is waiting to reconnect, and start over from
+     * the shortest delay. Only a connection with a timer armed is touched: an open or connecting socket is already doing what a
+     * wake would ask for, and a parked one is reopened by {@link resumeParkedSockets}.
+     */
+    private wakeConnections(): void {
+        if (this.closed) {
+            return;
+        }
+
+        // A cross-tab follower owns no shard socket, but it can own a route or scheduled-jobs socket, so only the shard
+        // loop is leader-only.
+        if (this.tabCoordinator === undefined || this.tabCoordinator.isLeader()) {
+            for (const conn of this.connections.values()) {
+                // `ensureSocket` leaves an earlier timer armed, so a socket a subscribe has since started is `connecting`
+                // with a timer still set: resetting its backoff would shorten the next retry for nothing.
+                if (conn.wsState !== "idle" || conn.reconnectTimer === undefined || conn.parked === true) {
+                    continue;
+                }
+
+                clearTimeout(conn.reconnectTimer);
+                conn.reconnectTimer = undefined;
+                conn.reconnect.reset();
+                this.ensureSocket(conn.shardKey);
+            }
+        }
+
+        for (const wake of this.supplementaryWakes) {
+            wake();
+        }
     }
 
     /** Arm the release for a hidden tab; a no-op when the option is off, the tab is visible, or one is armed. */
@@ -6521,8 +6577,11 @@ class LunoraClient {
                 return;
             }
 
-            // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: the reconnect re-enters `connect`, declared just below with `openWith` in scope
-            timer = setTimeout(connect, reconnect.next());
+            timer = setTimeout(() => {
+                timer = undefined;
+                // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: the reconnect re-enters `connect`, declared just below with `openWith` in scope
+                connect();
+            }, reconnect.next());
         };
 
         const openWith = (token: string | undefined): void => {
@@ -6687,13 +6746,27 @@ class LunoraClient {
             scheduleReconnect();
         };
 
+        // `timer` is set only while a reconnect waits, so an open or connecting channel is left alone.
+        const wake = (): void => {
+            if (closed || this.closed || timer === undefined) {
+                return;
+            }
+
+            clearTimeout(timer);
+            timer = undefined;
+            reconnect.reset();
+            connect();
+        };
+
         this.supplementaryBounces.add(bounce);
+        this.supplementaryWakes.add(wake);
 
         return {
             close: () => {
                 teardown();
                 this.adminSocketTeardowns.delete(teardown);
                 this.supplementaryBounces.delete(bounce);
+                this.supplementaryWakes.delete(wake);
             },
             resetBackoff: () => {
                 reconnect.reset();
