@@ -1,3 +1,7 @@
+## @lunora/client [1.0.0-alpha.321](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.320...@lunora/client@1.0.0-alpha.321) (2026-12-19)
+
+- fix(client): retry waiting sockets and live streams on online and tab-visible (#1966)
+
 ## @lunora/client [1.0.0-alpha.320](https://github.com/anolilab/lunora/compare/@lunora/client@1.0.0-alpha.319...@lunora/client@1.0.0-alpha.320) (2026-12-18)
 
 - feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)
