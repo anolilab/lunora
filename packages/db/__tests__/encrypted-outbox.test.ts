@@ -183,7 +183,7 @@ describe("encrypted durable outbox", () => {
         });
     });
 
-    it("seals every update of a row under a fresh IV", async () => {
+    it("seals each row under its own IV", async () => {
         const key = await generateKey();
         const { database, mutation } = await boot({ encryption: { getKey: async () => key }, mutation: never });
         const sink = createExecutorOutboxSink(database.executor);
@@ -200,6 +200,41 @@ describe("encrypted durable outbox", () => {
         const ivs = storedRows().map(([, raw]) => (JSON.parse(raw) as { iv: string }).iv);
 
         expect(new Set(ivs).size).toBe(2);
+    });
+
+    it("seals a rewrite of the same row under a fresh IV", async () => {
+        const key = await generateKey();
+        const adapter = createEncryptedOutboxStorage({ encryption: { getKey: async () => key }, onUnreadable: () => undefined })!;
+        const value = JSON.stringify({ metadata: {}, retryCount: 0 });
+
+        await adapter.set("tx:1", value);
+
+        const [[, first]] = storedRows() as [[string, string]];
+
+        await adapter.set("tx:1", value);
+
+        const [[, second]] = storedRows() as [[string, string]];
+
+        expect((JSON.parse(second) as { iv: string }).iv).not.toBe((JSON.parse(first) as { iv: string }).iv);
+    });
+
+    it("leaves a row it cannot open alone when read mid-session, and drops it only when read from the boot listing", async () => {
+        const written = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable: () => undefined })!;
+        const onUnreadable = vi.fn<(storageKey: string) => void>();
+        // A different key, as after a rotation: the executor's retry reads the row while it still holds the write in memory.
+        const reader = createEncryptedOutboxStorage({ encryption: { getKey: async () => generateKey() }, onUnreadable })!;
+
+        await written.set("tx:1", JSON.stringify({ metadata: {} }));
+
+        await expect(reader.get("tx:1")).rejects.toBeInstanceOf(Error);
+        expect(onUnreadable).not.toHaveBeenCalled();
+        expect(storedRows()).toHaveLength(1);
+
+        await reader.keys();
+
+        await expect(reader.get("tx:1")).resolves.toBeNull();
+        expect(onUnreadable).toHaveBeenCalledWith("tx:1");
+        expect(storedRows()).toStrictEqual([]);
     });
 
     it.each([
@@ -276,6 +311,7 @@ describe("encrypted durable outbox", () => {
             expect(locked.onWriteRejected).toHaveBeenCalledTimes(1);
         });
 
+        expect(locked.onWriteRejected.mock.calls[0]![0].code).toBe("OFFLINE_DECRYPT_FAILED");
         expect(locked.mutation).not.toHaveBeenCalled();
         expect(storedRows()).toStrictEqual([]);
     });

@@ -127,6 +127,66 @@ describe("offline queue encryption", () => {
         expect(atob(ivs[0] ?? "")).toHaveLength(12);
     });
 
+    it("persists writes in enqueue order even when an earlier one takes longer to seal", async () => {
+        expect.assertions(2);
+
+        const key = await generateKey();
+        let release!: () => void;
+        const slow = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        let calls = 0;
+        const store = createInMemoryPersistence();
+        const { adapter, landed } = tracked(store);
+        // The first write's key arrives late, the second's at once: unchained, the second would land first.
+        const encryption: PersistenceEncryption = {
+            getKey: async () => {
+                calls += 1;
+
+                if (calls === 1) {
+                    await slow;
+                }
+
+                return key;
+            },
+        };
+        const queue = new OfflineQueue({}, { encryption, persistence: adapter });
+
+        queue.enqueue({ ...mutation({ id: "first" }), reject: () => undefined, resolve: () => undefined });
+        queue.enqueue({ ...mutation({ id: "second" }), reject: () => undefined, resolve: () => undefined });
+
+        // Unchained, the second seal starts inside its own `enqueue` and can finish before the first, which
+        // then lands behind it. Chained, it does not ask for a key until the first record has landed.
+        expect(calls).toBeLessThan(2);
+
+        release();
+        await landed(2);
+
+        const stored = await store.load();
+
+        expect(stored.map((record) => record.id)).toStrictEqual(["first", "second"]);
+    });
+
+    it("refuses a key that cannot decrypt instead of sealing records it could never open", async () => {
+        expect.assertions(2);
+
+        const encryptOnly = await crypto.subtle.generateKey({ length: 256, name: "AES-GCM" }, false, ["encrypt"]);
+        const store = createInMemoryPersistence();
+        const reported = vi.fn<(context: { operation: string }) => void>();
+        const failed = new Promise<void>((resolve) => {
+            reported.mockImplementation(() => {
+                resolve();
+            });
+        });
+        const queue = new OfflineQueue({ onPersistenceError: reported }, { encryption: encryptionWith(encryptOnly), persistence: store });
+
+        queue.enqueue({ ...mutation(), reject: () => undefined, resolve: () => undefined });
+        await failed;
+
+        expect(reported.mock.calls[0]![0].operation).toBe("append");
+        await expect(store.load()).resolves.toStrictEqual([]);
+    });
+
     it("re-seals a write whose identity stamp is rewritten", async () => {
         expect.assertions(3);
 
@@ -632,7 +692,6 @@ describe("client wiring", () => {
 
         expect(events[0]).toMatchObject({ code: "OFFLINE_DECRYPT_FAILED", hadAwaiter: false, id: "old", status: "rejected" });
         expect(fetchMock).not.toHaveBeenCalled();
-        expect(client.persistenceEncryption()).toBeDefined();
 
         client.close();
     });

@@ -137,13 +137,6 @@ export interface OfflineQueueOptions {
 }
 
 /**
- * Serializable shape of an offline mutation, durably stored by a
- * {@link PersistenceAdapter} so queued writes survive a reload/crash. The live
- * `resolve`/`reject` callbacks of an in-flight `QueuedMutation` are *not*
- * persisted — a restored mutation is replayed with no original awaiter.
- */
-
-/**
  * Encryption for persisted records ({@link LunoraClientOptions.encryption}). The app owns the key:
  * where it comes from (a passkey-wrapped key, a platform keystore, a key derived from a user secret)
  * is its decision, and so is rotating or discarding it.
@@ -172,6 +165,12 @@ export interface SealedEnvelope {
     iv: string;
 }
 
+/**
+ * Serializable shape of an offline mutation, durably stored by a
+ * {@link PersistenceAdapter} so queued writes survive a reload/crash. The live
+ * `resolve`/`reject` callbacks of an in-flight `QueuedMutation` are *not*
+ * persisted — a restored mutation is replayed with no original awaiter.
+ */
 export interface PersistedMutation {
     args: Record<string, unknown>;
 

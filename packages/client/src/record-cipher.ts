@@ -52,13 +52,15 @@ const assertEncryptionSupported = (encryption: PersistenceEncryption): void => {
 
 /**
  * Ask the app's provider for the key. A provider that throws synchronously, rejects, or returns
- * something that is not an AES-GCM key all end the same way: a rejection the caller turns into a dropped
+ * something that is not an AES-GCM encrypt+decrypt key all end the same way: a rejection the caller turns into a dropped
  * record, never into a plaintext write.
  */
 const resolveEncryptionKey = async (encryption: PersistenceEncryption): Promise<CryptoKey> => {
-    const key = await Promise.resolve().then(async () => encryption.getKey());
+    const key = await encryption.getKey();
+    const candidate = key as Partial<CryptoKey> | undefined;
 
-    if ((key as Partial<CryptoKey> | undefined)?.algorithm?.name !== "AES-GCM") {
+    // A key that can only encrypt would seal every write and then fail to open all of them on the next boot.
+    if (candidate?.algorithm?.name !== "AES-GCM" || !candidate.usages?.includes("encrypt") || !candidate.usages.includes("decrypt")) {
         throw new LunoraError("INTERNAL", "encryption: `getKey` must resolve to an AES-GCM CryptoKey (usages `encrypt` and `decrypt`)");
     }
 

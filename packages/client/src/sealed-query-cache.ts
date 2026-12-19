@@ -37,7 +37,7 @@ const sealQueryCache = (adapter: QueryCacheAdapter, encryption: PersistenceEncry
 
                         return parseWire(await openText(await key, row.sealed, "query", row.key, row.version)) as StoredQuery;
                     } catch {
-                        adapter.remove(row.key).catch(() => undefined);
+                        await adapter.remove(row.key).catch(() => undefined);
 
                         return undefined;
                     }

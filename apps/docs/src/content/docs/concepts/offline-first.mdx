@@ -212,6 +212,8 @@ the socket. A write the key cannot seal is not persisted at all: the client neve
 plaintext, and the write stays in the in-memory queue and is reported through `onPersistenceError`.
 Because a provider that is locked at boot drops every queued write, return a key only once it is
 available, or hold the client back until then.
+A `@lunora/db` write that the executor is still retrying keeps its stored row when the key stops opening
+it mid-session (a rotated key, a provider that rejects once); it is judged again on the next boot.
 
 Turning `encryption` on is a clean slate for what is already stored. Records written before it carry
 no envelope and are dropped on the first boot, reported as `OFFLINE_DECRYPT_FAILED`. Turning it off

@@ -96,7 +96,9 @@ const probeStorage = async (onStorageFailure: EncryptedStorageHooks["onStorageFa
  * stay readable: the executor lists rows by key, and the stamp is bound into the authenticated data.
  *
  * A row that does not open (wrong or rotated key, tampering, a plaintext row from before encryption was
- * on) is deleted and reported through `onUnreadable`, then looks absent to the executor. A write that
+ * on) is deleted and reported through `onUnreadable` when the executor reads it from the boot listing,
+ * then looks absent to the executor. The same failure on a later read of a row the executor is still
+ * holding in memory throws and leaves the row alone. A write that
  * cannot be sealed is refused: the executor's persist step throws, and nothing is stored.
  *
  * `undefined` when the runtime has no durable store at all; see the guard below. A browser that has
@@ -113,6 +115,11 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): StorageAdap
     }
 
     let inner: Promise<StorageAdapter> | undefined;
+    // The rows the last listing returned and nothing has read yet. Only these are dropped when they do not
+    // open: the executor reads them once at boot, before it holds the write in memory. A read of any other
+    // row happens while the executor still owns the write (a retry), so deleting it would lose a write that
+    // is about to be sent again, and that write's key may be only momentarily wrong or unavailable.
+    let unread = new Set<string>();
     // One key per listing: `getAll` lists the keys, then reads each row, and a provider backed by a
     // keystore should not be asked once per row.
     let listingKey: Promise<EncryptionKey> | undefined;
@@ -155,9 +162,15 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): StorageAdap
                 return null;
             }
 
+            const listed = unread.delete(key);
+
             try {
                 return await open(key, raw);
-            } catch {
+            } catch (error: unknown) {
+                if (!listed) {
+                    throw error;
+                }
+
                 await target.delete(key).catch(() => undefined);
                 hooks.onUnreadable(key);
 
@@ -169,8 +182,11 @@ const createEncryptedOutboxStorage = (hooks: EncryptedStorageHooks): StorageAdap
             listingKey = undefined;
 
             const target = await store();
+            const keys = await target.keys();
 
-            return target.keys();
+            unread = new Set(keys);
+
+            return keys;
         },
         set: async (key, value) => {
             listingKey = undefined;
