@@ -18,7 +18,7 @@ const ok = <T>(data: T = null as T): Promise<AuthResponse<T>> => Promise.resolve
 
 const stubClient = (): AuthClient =>
     ({
-        forgetPassword: vi.fn(() => ok({ status: true })),
+        requestPasswordReset: vi.fn(() => ok({ status: true })),
         signIn: { email: vi.fn(() => ok({ twoFactorRedirect: true })) },
     }) as unknown as AuthClient;
 
@@ -93,6 +93,6 @@ describe("viewPaths.base", () => {
         controller.actions.setField("email", "a@b.co");
         await controller.actions.submit();
 
-        expect(client.forgetPassword as ReturnType<typeof vi.fn>).toHaveBeenCalledWith({ email: "a@b.co", redirectTo: "/auth/reset-password" });
+        expect(client.requestPasswordReset as ReturnType<typeof vi.fn>).toHaveBeenCalledWith({ email: "a@b.co", redirectTo: "/auth/reset-password" });
     });
 });

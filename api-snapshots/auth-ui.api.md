@@ -4393,12 +4393,6 @@ interface AuthClient {
             success?: boolean;
         }>>;
     };
-    forgetPassword: (input: {
-        email: string;
-        redirectTo?: string;
-    }) => Promise<AuthResponse<{
-        status?: boolean;
-    }>>;
     getSession: () => Promise<AuthResponse<SessionData>>;
     isUsernameAvailable: (input: {
         username: string;
@@ -4580,6 +4574,12 @@ interface AuthClient {
             updatePhoneNumber?: boolean;
         }) => Promise<AuthResponse<SessionData>>;
     };
+    requestPasswordReset: (input: {
+        email: string;
+        redirectTo?: string;
+    }) => Promise<AuthResponse<{
+        status?: boolean;
+    }>>;
     resetPassword: (input: {
         newPassword: string;
         token?: string;

@@ -24,7 +24,7 @@ const renderCard = (client: AuthClient): { nav: { navigate: ReturnType<typeof vi
 const stubClient = (): AuthClient =>
     ({
         emailOtp: { sendVerificationOtp: vi.fn(() => ok()) },
-        forgetPassword: vi.fn(() => ok()),
+        requestPasswordReset: vi.fn(() => ok()),
         resetPassword: vi.fn(() => ok()),
         signIn: {
             email: vi.fn(() => ok({ user: { email: "a@b.co" } })),
