@@ -292,6 +292,22 @@ const ERROR_CATALOG: {
         readonly status: 400;
         readonly title: "Input validation failed";
     };
+    readonly CHOICE_OUT_OF_SCOPE: {
+        readonly status: 400;
+        readonly title: "Choice outside the policy scope";
+    };
+    readonly CHOICE_PREFERENCE_MISMATCH: {
+        readonly status: 400;
+        readonly title: "Choice disagrees with the preferences";
+    };
+    readonly PURPOSE_NOT_ALLOWED: {
+        readonly status: 400;
+        readonly title: "Purpose not allowed by the policy";
+    };
+    readonly STALE_POLICY: {
+        readonly status: 422;
+        readonly title: "Stale policy";
+    };
     readonly EMAIL_DOMAIN_BLOCKED: {
         readonly status: 400;
         readonly title: "Email domain not allowed";

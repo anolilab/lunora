@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { createConsentApi } from "../src/consent";
 import memoryConsentStore from "./consent-store";
-import { bannerExchanges, capturedInits, expectContract, readWire, required } from "./consent-wire";
+import { bannerExchanges, capturedInits, expectContract, readWire, required, without } from "./consent-wire";
 
 // After every captured decision, so the refusal of a clock ahead of the client's does not reject them.
 const NOW = 1_796_040_000_000;
@@ -18,8 +18,9 @@ const postJson = (body: unknown, headers: Record<string, string> = {}): Request 
         method: "POST",
     });
 
-// The first banner decision with its policy removed, so the server has to choose the pack.
-const withoutPolicy = Object.fromEntries(Object.entries(required(bannerExchanges[0]).body).filter(([key]) => key !== "policyId"));
+// The first banner decision with its policy and receipts removed, so the server has to choose the pack. A client that
+// names no policy has not shown a banner, so it has no receipts either.
+const withoutPolicy = without(required(bannerExchanges[0]).body, "choice", "fingerprint", "policyId");
 
 describe("get /c15t/init against the captured docs-client bodies", () => {
     it.each(capturedInits.map((init) => [init.scenario, init] as const))("serves the captured body for %s", async (_name, init) => {

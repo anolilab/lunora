@@ -7,10 +7,12 @@ import { patchSubjectInputSchema, subjectCookieBannerInputSchema, subjectIdSchem
 import type { BaseIssue } from "valibot";
 import { minLength, object, pipe, safeParse } from "valibot";
 
+import type { Refusal } from "./consent-decision";
+import { checkDecision, checkTimestamp, isRefusal } from "./consent-decision";
 import type { IdentityVerifier } from "./consent-identity";
 import { bearerMatches, createIdentityVerifier } from "./consent-identity";
 import type { ConsentPolicies, PolicyRules } from "./consent-policy";
-import { createConsentPolicies, initBody, policyIdFor } from "./consent-policy";
+import { createConsentPolicies, initBody, resolvePolicy } from "./consent-policy";
 import type { ConsentRecord, ConsentStore, ConsentSubject, RecordConsentResult } from "./consent-record";
 import { digestHex, recordConsent } from "./consent-record";
 
@@ -34,15 +36,15 @@ type Handler = (request: Request) => Promise<Response>;
 /** The c15t wire version this handler implements. */
 const API_VERSION = "3.3.0";
 
-/** The c15t backend's tolerance for a client clock running ahead of the server (`DECISION_CLOCK_TOLERANCE_SECONDS`). */
-const CLOCK_TOLERANCE_MS = 600_000;
-
 const SUBJECT_ROUTE = /^\/subjects\/(?<id>[^/]+)$/u;
 
 /** `sub_` and 17 base58 characters: the 96 random bits the client's generator puts in an ID. A shorter one is guessable. */
 const SUBJECT_ID_FLOOR = object({ subjectId: pipe(subjectIdSchema, minLength(21, "The subject ID is too short")) });
 
-const failure = (status: number, message: string, code: string): Response => Response.json({ cause: { code }, message }, { status });
+const failure = (status: number, message: string, code: string, reason?: string): Response =>
+    Response.json({ cause: reason === undefined ? { code } : { code, reason }, message }, { status });
+
+const refuse = (refusal: Refusal): Response => failure(refusal.status, refusal.message, refusal.code, refusal.reason);
 
 const alreadyLinked = (): Response => failure(409, "The subject is already linked to another user", "SUBJECT_ALREADY_LINKED");
 
@@ -167,29 +169,33 @@ const postSubject = async (request: Request, deps: RouteDeps): Promise<Response>
 
     // A receipt is recorded as the client sent it. A clock more than ten minutes ahead of the server is refused, so
     // a retry of the same decision keeps the same consent id.
-    if (input.givenAt > now + CLOCK_TOLERANCE_MS) {
-        return failure(
-            400,
-            "givenAt is more than 10 minutes later than the server clock; receipts are recorded as sent, never adjusted",
-            "INPUT_VALIDATION_FAILED",
-        );
+    const clock = checkTimestamp(input.givenAt, "givenAt", now);
+
+    if (clock !== undefined) {
+        return refuse(clock);
     }
 
-    // The pack is the one the request's location gets, as `GET /init` serves it. A client that names another pack is
-    // refused, so a new record cannot claim a pack that does not apply to the visitor.
-    const policyId = await policyIdFor(policies, request.headers);
+    // The pack is the one the request's location gets, as `GET /init` serves it. A client that names another pack or
+    // another version of it is refused as stale, so a new record cannot claim a pack that does not apply to the visitor.
+    const policy = await resolvePolicy(policies, request.headers);
 
-    if (policyId === undefined) {
+    if (policy === undefined) {
         return failure(400, "No policy pack applies to this request", "POLICY_UNRESOLVED");
     }
 
-    if (input.policyId !== undefined && input.policyId !== policyId) {
-        return failure(400, "The policy does not apply to this request's location", "POLICY_MISMATCH");
+    const { policyId } = policy;
+
+    // The pack's version, scope and receipts are checked before the Global Privacy Control override below rewrites the
+    // preferences: an honest receipt of a grant must not be refused because the server then withholds it.
+    const scoped = checkDecision(input, policy, now);
+
+    if (isRefusal(scoped)) {
+        return refuse(scoped);
     }
 
     // Under the Global Privacy Control signal the pack's listed categories are refused, whatever the client sent.
     const refused = input.gpc === true ? (policies.gpcDenied.get(policyId) ?? []) : [];
-    const preferences = Object.fromEntries(Object.entries(input.preferences).map(([category, granted]) => [category, granted && !refused.includes(category)]));
+    const preferences = Object.fromEntries(Object.entries(scoped).map(([category, granted]) => [category, granted && !refused.includes(category)]));
     const proof = policies.proof.get(policyId) ?? NO_PROOF;
 
     // A new subject takes a secret. Its digest is stored, and the secret goes back to the browser in a cookie.
