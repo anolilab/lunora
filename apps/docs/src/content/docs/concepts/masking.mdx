@@ -176,6 +176,10 @@ the arguments as the subscription sent them.
   warns when a **public** procedure reads a table whose columns are masked
   elsewhere but the procedure has no `.use(mask(...))`, the opt-in gap that
   would return PII in the clear.
+- **Advisor**: the [`mask_index_fields_undeclared`](/docs/concepts/advisors) lint
+  warns at codegen time when a `mask()` call covers a table that has indexes but
+  its `indexFields` is missing or omits some of them, so the `MASK_UNSUPPORTED`
+  on the first indexed read shows up before the app runs. Static analysis only.
 
 ## See also
 

@@ -562,6 +562,7 @@ interface LintSchemaOptions {
     inserts?: ReadonlyArray<InsertWriteIR>;
     kvKeyAccesses?: ReadonlyArray<KvKeyAccessIR>;
     mailRecipientAccesses?: ReadonlyArray<MailRecipientAccessIR>;
+    maskIndexFields?: ReadonlyArray<MaskIndexFieldsIR>;
     maskProcedures?: ReadonlyArray<MaskProcedureIR>;
     maskStrategies?: ReadonlyArray<MaskStrategyIR>;
     modules?: ReadonlyArray<ModuleIR>;
@@ -3085,6 +3086,23 @@ interface MaskColumnMetadataIR {
     column: string;
     strategy: "custom" | "hash" | "redact";
     table: string;
+}
+```
+
+### `MaskIndexFieldsIR` (interface)
+
+```ts
+interface MaskIndexFieldsIR {
+    declared: {
+        kind: "geo" | "index" | "rank";
+        name: string;
+        table: string;
+    }[];
+    exportName: string;
+    file: string;
+    line: number;
+    source: "absent" | "literal" | "schema" | "unknown";
+    tables: string[];
 }
 ```
 
