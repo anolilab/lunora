@@ -22,7 +22,7 @@ import { readIssueStates, upsertIssueState } from "./issue-state";
 import { ensureRequestLogTable, readErrorIssues, REQUEST_LOG_TABLE } from "./request-log";
 import { runSql, SQL_NULL } from "./run-sql";
 
-/** First evaluation time of each rule; issues present then are recorded silently. */
+/** When each `issue` rule came to exist on this shard; Issues that already existed then are its silent backlog. */
 const ALERT_RULES_TABLE = "__lunora_alert_rules__";
 
 /** One row per `(rule, subject)` incident: what was last notified and whether a person has dealt with it. */
@@ -67,6 +67,8 @@ const LATENCY_PERCENTILE = 0.95;
 
 /** Fields every rule carries. */
 interface AlertRuleBase {
+    /** Names of the channels (declared with `defineAlerts`) that carry this rule's firings. Absent means every channel. */
+    channels?: string[];
     /** Longest gap between reminders while a metric breach lasts and nobody acknowledged it. Ignored by `issue` rules. */
     cooldownMs?: number;
     /** Unique name; the stable key of the rule's state. */
@@ -326,9 +328,9 @@ const recordFiring = (sql: SqlExec, firing: AlertFiring): void => {
 };
 
 /**
- * Record an Issue seen at a rule's first evaluation without notifying. The row is `acked` with
- * `fired_count = 0`: it makes the Issue "already announced" for the evaluator, and `readAlertStates`
- * hides it because nothing was ever notified.
+ * Record an Issue that predates its rule without notifying. The row is `acked` with `fired_count = 0`:
+ * it makes the Issue "already announced" for the evaluator, and `readAlertStates` hides it because
+ * nothing was ever notified.
  */
 const recordBaselineIssue = (sql: SqlExec, ruleName: string, hash: string, now: number): void => {
     runSql(
@@ -355,11 +357,33 @@ const issueFiringReason = (existing: AlertState | undefined, resolvedBefore: boo
     return resolvedBefore && stateUpdatedAt !== undefined && stateUpdatedAt > existing.lastNotifiedAt ? "regressed" : undefined;
 };
 
-const evaluateIssueRule = (sql: SqlExec, rule: IssueAlertRule, now: number, firings: AlertFiring[]): void => {
-    const [baseline] = runSql<{ baselined_at: number }>(sql, `SELECT baselined_at FROM "${ALERT_RULES_TABLE}" WHERE rule_name = ?`, rule.name).toArray();
-    const isBaseline = baseline === undefined;
+/**
+ * Record when each `issue` rule first existed on this shard, so the Issues that were already there are
+ * the backlog and everything newer is news. A shard calls this once when it starts (before it serves
+ * a request): without it the baseline would be taken at the first evaluation, by which time a fresh
+ * shard's very first error is already logged and would be swallowed as backlog. Idempotent, and writes
+ * nothing for a rule already recorded.
+ */
+const registerAlertRules = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number): void => {
+    if (rules.length === 0) {
+        return;
+    }
 
-    if (isBaseline) {
+    ensureAlertTables(sql);
+
+    for (const rule of rules) {
+        if (rule.kind === "issue") {
+            runSql(sql, `INSERT OR IGNORE INTO "${ALERT_RULES_TABLE}" (rule_name, baselined_at) VALUES (?, ?)`, rule.name, now);
+        }
+    }
+};
+
+const evaluateIssueRule = (sql: SqlExec, rule: IssueAlertRule, now: number, firings: AlertFiring[]): void => {
+    const [registered] = runSql<{ baselined_at: number }>(sql, `SELECT baselined_at FROM "${ALERT_RULES_TABLE}" WHERE rule_name = ?`, rule.name).toArray();
+    const baselinedAt = registered?.baselined_at ?? now;
+
+    // A rule nobody registered at shard start is first seen now: what is already logged is its backlog.
+    if (registered === undefined) {
         runSql(sql, `INSERT INTO "${ALERT_RULES_TABLE}" (rule_name, baselined_at) VALUES (?, ?)`, rule.name, now);
     }
 
@@ -376,7 +400,9 @@ const evaluateIssueRule = (sql: SqlExec, rule: IssueAlertRule, now: number, firi
         const existing = states.get(issue.hash);
         const resolvedBefore = persisted.get(issue.hash)?.status === "resolved";
 
-        if (existing === undefined && isBaseline) {
+        // Backlog: an Issue that was already there when the rule came to exist. One a person resolved is
+        // backlog only while its latest error also predates the rule; an error after it is a regression.
+        if (existing === undefined && (resolvedBefore ? issue.lastSeen : issue.firstSeen) < baselinedAt) {
             recordBaselineIssue(sql, rule.name, issue.hash, now);
 
             continue;
@@ -535,8 +561,8 @@ const evaluateMetricRule = (sql: SqlExec, rule: ErrorRateAlertRule | LatencyAler
  *
  * An `issue` rule fires once per new Issue and once per regression; a metric rule
  * fires when a breach starts and again only after its cooldown while the breach
- * lasts and is neither acknowledged nor resolved. The first evaluation of an
- * `issue` rule records the Issues that already exist without notifying.
+ * lasts and is neither acknowledged nor resolved. An `issue` rule records the Issues
+ * that predate it (see {@link registerAlertRules}) without notifying.
  */
 const evaluateAlerts = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number): AlertFiring[] => {
     if (rules.length === 0) {
@@ -686,6 +712,21 @@ const deliverPendingAlerts = async (sql: SqlExec, send: (firing: AlertFiring) =>
     return report;
 };
 
+/**
+ * When the earliest outbox row that is waiting (not delivered, not parked) is next due, or
+ * `undefined` when nothing is. A shard asks this to decide whether it still needs a wake.
+ */
+const nextAlertDeliveryAt = (sql: SqlExec): number | undefined => {
+    ensureAlertTables(sql);
+
+    const { next } = runSql<{ next: null | number }>(
+        sql,
+        `SELECT MIN(next_attempt_at) AS next FROM "${ALERT_DELIVERIES_TABLE}" WHERE delivered_at IS NULL AND parked = 0`,
+    ).one();
+
+    return next ?? undefined;
+};
+
 /** Put every parked firing back in the queue with a fresh attempt budget. Returns how many. */
 const requeueParkedAlertDeliveries = (sql: SqlExec, now: number): number => {
     ensureAlertTables(sql);
@@ -701,8 +742,10 @@ export {
     ALERT_STATUSES,
     deliverPendingAlerts,
     evaluateAlerts,
+    nextAlertDeliveryAt,
     readAlertDeliveries,
     readAlertStates,
+    registerAlertRules,
     requeueParkedAlertDeliveries,
     setAlertStatus,
     validateAlertRules,

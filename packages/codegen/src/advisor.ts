@@ -1,4 +1,5 @@
 import type {
+    AdvisorAlerts,
     AdvisorExportSink,
     AdvisorGeoIndexUsage,
     AdvisorIndex,
@@ -228,6 +229,7 @@ interface LintSchemaOptions {
     adminRoutes?: ReadonlyArray<AdminRouteIR>;
     aiRawRuns?: ReadonlyArray<AiRawRunIR>;
     aiToolSideEffects?: ReadonlyArray<AiToolSideEffectIR>;
+    alerts?: AdvisorAlerts;
     argumentDerivedFetches?: ReadonlyArray<ArgumentDerivedFetchIR>;
     argumentValidators?: ReadonlyArray<ArgumentValidatorIR>;
     authApiCalls?: ReadonlyArray<AuthApiCallIR>;

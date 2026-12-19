@@ -981,6 +981,64 @@ subscription and user ids, trace-correlated to the enclosing action and durably
 archived by the log sink. Successful sends and prunes stay off the log; they live
 on the metric.
 
+## Alerts
+
+The Studio shows a failing function, but nobody is watching it at 3 a.m. An alert rule tells the team:
+a new or returning error, an error rate over a window, or a function that got slow. Declare them in
+`lunora/alerts.ts`; codegen finds the file the way it finds `lunora/flags.ts`, and every shard evaluates
+the rules on its own data.
+
+```ts
+// lunora/alerts.ts
+import { defineAlerts } from "@lunora/observability";
+
+export default defineAlerts({
+    channels: {
+        ops: { kind: "chat" },
+        pager: { kind: "webhook", url: "https://example.com/hooks/lunora" },
+    },
+    rules: [
+        { kind: "issue", name: "new-errors", severity: "high" },
+        { kind: "errorRate", name: "error-spike", severity: "critical", threshold: 0.1, windowMs: 300_000, channels: ["ops", "pager"] },
+        { kind: "latencyP95", name: "slow-list", severity: "medium", path: "posts:list", thresholdMs: 800, windowMs: 300_000 },
+    ],
+});
+```
+
+Apps that depend on the `lunorash` umbrella import `defineAlerts` from `lunorash/observability`. Each channel
+sends through the `ctx.notify` setup in [`lunora/notify.ts`](/docs/concepts/notifications), so the chat
+service, the destination guard and the webhook defaults are the ones you already configured. `defineNotify`
+still requires a push channel (`webPush` or `fcm`) today, so an app that only wants chat alerts configures one
+there too. A rule
+with no `channels` list uses every channel. `defineAlerts` rejects a duplicate rule name, a window under one
+minute, or a channel a rule names but the file does not declare, when the app loads. The
+`alert_rule_unknown_reference` advisor lint reports the same mistakes, plus a rule scoped to a function path
+that does not exist, at codegen time.
+
+**When rules run.** Nothing is added to a request. A metric flush marks the shard as active and arms the
+shared background alarm one minute out; that tick writes the buffered metrics and request log, evaluates the
+rules and sends what is due. A shard with no activity and nothing waiting to be delivered arms nothing and
+runs no SQL. Starting a shard that has rules creates the alert tables once and records when each `issue` rule
+began; a shard without rules does neither. A container crash or an error that arrives with no metric flush
+does not wake an idle shard, so it is picked up by the next tick that activity arms. A rule that is still breached when traffic stops stays `firing` until the next tick that
+activity arms; that tick is also the one that notices the breach ended.
+
+**One incident, one notification.** An `issue` rule fires once for a new error issue and once more if it
+comes back after someone resolved it. Issues that already exist when a shard first learns about the rule are
+the backlog and notify nobody. An `errorRate` or `latencyP95` rule fires when the breach starts and repeats
+only after `cooldownMs` (default one hour) while the breach lasts and nobody acknowledged it.
+
+**Delivery.** A firing is written to a durable outbox first. A send that fails (a refused or timed-out
+channel, not only a thrown error) is retried after 30 seconds, doubling up to 30 minutes, and parked after 8
+attempts. Delivery is at-least-once: when one of several channels refuses, the retry sends to all of them
+again. The webhook channel carries an `idempotency-key` header (shard, rule, subject, time and channel) so a
+receiver can drop the repeat.
+
+<Callout type="info">
+    Each shard evaluates its own data, so one incident that spans N shards notifies N times. An app with one Durable Object, the default, sends one
+    notification.
+</Callout>
+
 ## Container telemetry
 
 Code running **inside** a [container](/docs/packages/container) can't use a worker

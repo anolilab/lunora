@@ -86,6 +86,8 @@
         "@lunora/bindings": "^1.0.0-alpha.156",
         "@lunora/client": "^1.0.0-alpha.322",
         "@lunora/do": "^1.0.0-alpha.327",
+        "@lunora/notify": "^1.0.0-alpha.118",
+        "@lunora/observability": "^1.0.0-alpha.209",
         "@lunora/payment": "^1.0.0-alpha.288",
         "@lunora/server": "^1.0.0-alpha.304",
         "@lunora/shard-engine": "^1.0.0-alpha.233",

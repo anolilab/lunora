@@ -1,0 +1,183 @@
+import type { AlertRule, AlertsDefinition } from "@lunora/observability";
+import { appendRequestLogRows, buildRequestLogRow, defineAlerts } from "@lunora/observability";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { AlertNotifyLike } from "../src/alerts-runner";
+import { ALERTS_TICK_INTERVAL_MS } from "../src/alerts-runner";
+import type { ShardDOState } from "../src/shard-do";
+import { ShardDO } from "../src/shard-do";
+import createSqliteExec from "./_helpers/node-sqlite";
+
+/**
+ * The alert tier as `ShardDO` wires it: a metric flush arms the wake, the tick flushes buffered rows before
+ * evaluating, and a shard registers its rules before it serves anything. The runner is covered on its own in
+ * `alerts-runner.test.ts`; these pin the three lines that connect it to the shard.
+ */
+
+const T0 = 1_700_000_000_000;
+const PATH = "posts:list";
+
+const errorRate: AlertRule = { kind: "errorRate", minCalls: 10, name: "error-spike", severity: "high", threshold: 0.5, windowMs: 5 * 60_000 };
+const issues: AlertRule = { kind: "issue", name: "new-errors", severity: "critical" };
+const slow: AlertRule = { kind: "latencyP95", minCalls: 10, name: "slow", path: PATH, severity: "medium", thresholdMs: 500, windowMs: 5 * 60_000 };
+
+/** The slice of the shard's private metrics collaborator a dispatch drives. */
+interface MetricsLike {
+    maybeFlushMetrics: () => void;
+    recordFunctionCall: (path: string, durationMs: number, errorMessage?: string) => void;
+}
+
+describe("alerts tier wiring on ShardDO", () => {
+    let harness: ReturnType<typeof createSqliteExec>;
+    let armed: number[];
+    let chat: ReturnType<typeof vi.fn<AlertNotifyLike["chat"]>>;
+
+    /** A `ShardDO` the way the generated subclass wires it: a `defineAlerts` definition and a notify facade. */
+    class WiredShard extends ShardDO {
+        private readonly declared: AlertsDefinition;
+
+        private readonly facade: AlertNotifyLike;
+
+        public constructor(state: ShardDOState, declared: AlertsDefinition, facade: AlertNotifyLike) {
+            super(state, {});
+            this.declared = declared;
+            this.facade = facade;
+        }
+
+        // eslint-disable-next-line class-methods-use-this -- override stub; RPCs never dispatch in this test
+        public override handleRpc(): Promise<unknown> {
+            return Promise.reject(new Error("handleRpc must not run"));
+        }
+
+        public start(): Promise<void> {
+            return this.ensureShardInit();
+        }
+
+        /** What the dispatch path does after a handler returns. */
+        public dispatched(errorMessage?: string): void {
+            const metrics = (this as unknown as { functionMetrics: MetricsLike }).functionMetrics;
+
+            metrics.recordFunctionCall(PATH, 5, errorMessage);
+            metrics.maybeFlushMetrics();
+        }
+
+        /** Successful rows the dispatch path buffers and has not yet written to the request log. */
+        public bufferRequestLog(durations: number[]): void {
+            const buffer = (this as unknown as { pendingRequestLog: { isError: boolean; values: ReturnType<typeof buildRequestLogRow> }[] }).pendingRequestLog;
+
+            for (const durationMs of durations) {
+                buffer.push({ isError: false, values: buildRequestLogRow({ durationMs, functionPath: PATH, outcome: "ok", ts: Date.now() }) });
+            }
+        }
+
+        protected override alertsDefinition(): AlertsDefinition | undefined {
+            return this.declared;
+        }
+
+        protected override alertNotify(): AlertNotifyLike | undefined {
+            return this.facade;
+        }
+    }
+
+    const makeShard = (rule: AlertRule): WiredShard => {
+        chat = vi.fn<AlertNotifyLike["chat"]>(async () => {
+            return { successful: true };
+        });
+
+        return new WiredShard(
+            {
+                acceptWebSocket() {},
+                getWebSockets() {
+                    return [];
+                },
+                storage: {
+                    setAlarm(at: Date | number) {
+                        armed.push(typeof at === "number" ? at : at.getTime());
+
+                        return Promise.resolve();
+                    },
+                    sql: harness.sql as unknown as ShardDOState["storage"]["sql"],
+                },
+            },
+            defineAlerts({ channels: { ops: { kind: "chat" } }, rules: [rule] }),
+            {
+                chat,
+                webhook: vi.fn<AlertNotifyLike["webhook"]>(async () => {
+                    return { successful: true };
+                }),
+            },
+        );
+    };
+
+    beforeEach(() => {
+        harness = createSqliteExec();
+        armed = [];
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(T0);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        harness.close();
+    });
+
+    it("arms one wake a bucket after a metric flush, and writes buffered metrics before the tick evaluates", async () => {
+        expect.assertions(3);
+
+        const shard = makeShard(errorRate);
+
+        await shard.start();
+        await shard.alarm();
+
+        // Nine failures, each written at once (an errored dispatch forces its flush), then one success that stays buffered.
+        for (let call = 0; call < 9; call += 1) {
+            shard.dispatched("boom");
+        }
+
+        shard.dispatched();
+
+        expect(armed).toStrictEqual([T0 + ALERTS_TICK_INTERVAL_MS]);
+
+        vi.setSystemTime(T0 + ALERTS_TICK_INTERVAL_MS);
+        await shard.alarm();
+
+        // Written rows alone hold 9 calls, under the 10-call floor; the buffered success makes the window count.
+        expect(chat).toHaveBeenCalledTimes(1);
+        expect(chat.mock.calls[0]?.[0].text).toContain("error-spike");
+    });
+
+    it("registers the rules at start, so the first error of a fresh shard notifies", async () => {
+        expect.assertions(2);
+
+        const shard = makeShard(issues);
+
+        await shard.start();
+
+        // Logged after the shard started, evaluated only on the first tick a minute later.
+        appendRequestLogRows(harness.sql, [
+            buildRequestLogRow({ durationMs: 1, errorMessage: "first failure", functionPath: PATH, outcome: "error", ts: T0 + 30_000 }),
+        ]);
+        vi.setSystemTime(T0 + ALERTS_TICK_INTERVAL_MS);
+        await shard.alarm();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+        expect(chat.mock.calls[0]?.[0].text).toContain("first failure");
+    });
+
+    it("writes the buffered request log before the tick reads the latency sample", async () => {
+        expect.assertions(2);
+
+        const shard = makeShard(slow);
+
+        await shard.start();
+        await shard.alarm();
+        shard.bufferRequestLog(Array.from<number>({ length: 10 }).fill(900));
+        // One failed dispatch writes a metric delta, which is what arms the wake.
+        shard.dispatched("boom");
+        vi.setSystemTime(T0 + ALERTS_TICK_INTERVAL_MS);
+        await shard.alarm();
+
+        expect(chat).toHaveBeenCalledTimes(1);
+        expect(chat.mock.calls[0]?.[0].text).toContain("Latency alert: slow");
+    });
+});

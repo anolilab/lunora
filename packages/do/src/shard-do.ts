@@ -1,6 +1,7 @@
 import type { ErrorBody } from "@lunora/errors";
 import { isLunoraError, LunoraError, resolveDocumentationUrl, toErrorBody } from "@lunora/errors";
 import type {
+    AlertsDefinition,
     AppendRequestLogEntry,
     ContextFetch,
     ContextLogLevel,
@@ -431,6 +432,8 @@ import {
     recoveryWakeAt,
     writeRearmWindow,
 } from "./alarm-rearm-breaker";
+import type { AlertNotifyLike } from "./alerts-runner";
+import { AlertsRunner } from "./alerts-runner";
 import { buildBatchEntryRequest } from "./batch";
 import CdcMeta from "./cdc-meta";
 import { CdcRetentionRunner } from "./cdc-retention";
@@ -2630,13 +2633,14 @@ abstract class ShardDO {
         nextSourceDueAt: number | undefined,
         nextTtlDueAt: number | undefined,
         nextOutboxDueAt: number | undefined,
+        nextAlertsDueAt: number | undefined,
         nowMs: number,
     ): number | undefined {
         const globalTarget = globalShapesRemaining > 0 ? nowMs + ShardDO.GLOBAL_SHAPE_POLL_INTERVAL_MS : undefined;
 
         // The earliest of the tiers that report a pending time; a tier that's
         // already due (past timestamp) is floored to `nowMs` so it arms promptly.
-        const candidates = [globalTarget, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt]
+        const candidates = [globalTarget, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, nextAlertsDueAt]
             .filter((value): value is number => value !== undefined)
             .map((value) => Math.max(value, nowMs));
 
@@ -3643,7 +3647,29 @@ abstract class ShardDO {
      */
     private readonly functionMetrics = new FunctionMetrics({
         env: () => this.env,
+        onFlush: () => {
+            this.alertsRunner.markActive();
+        },
         sql: () => this.shardHost.sql,
+    });
+
+    /**
+     * The alert-rules alarm tier. Built from thunks like {@link ShardDO.scheduleOutboxRunner}; it stays
+     * dormant (no SQL, no alarm) until the generated subclass supplies rules through
+     * {@link ShardDO.alertsDefinition}.
+     */
+    private readonly alertsRunner = new AlertsRunner({
+        active: () => this.replica === undefined && this.remoteData === undefined,
+        armAt: async (atMs) => this.scheduleBootstrapPoll(atMs),
+        definition: () => this.alertsDefinition(),
+        flush: () => {
+            this.functionMetrics.flushUnwrittenMetrics();
+            this.flushRequestLog();
+        },
+        now: () => Date.now(),
+        notify: () => this.alertNotify(),
+        shardKey: () => this.currentShardKey(),
+        sql: () => this.sql as SqlExec,
     });
 
     /**
@@ -7073,6 +7099,29 @@ abstract class ShardDO {
     }
 
     /**
+     * The app's `defineAlerts` declaration (rules and channels). The base has none, so the alert tier
+     * stays dormant; the codegen subclass overrides it when `lunora/alerts.ts` exists.
+     */
+    // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass returns the declared alerts
+    protected alertsDefinition(): AlertsDefinition | undefined {
+        return undefined;
+    }
+
+    /**
+     * The `ctx.notify` facade the alert tier delivers through, built from the worker `env` outside a
+     * request. `undefined` in the base (no notify config), where a firing is retried and then parked.
+     */
+    // eslint-disable-next-line class-methods-use-this -- base-class override hook: the codegen subclass builds it from `lunora/notify.ts`
+    protected alertNotify(): AlertNotifyLike | undefined {
+        return undefined;
+    }
+
+    /** Evaluate the alert rules and deliver what is due; see {@link AlertsRunner.poll}. Reports the next wake, like the other tiers. */
+    protected async pollAlerts(): Promise<number | undefined> {
+        return this.alertsRunner.poll();
+    }
+
+    /**
      * Sweep every `.ttl()` table once: page the rows past their expiry and remove
      * each THROUGH the schema-aware writer (`runShardWrite`) so companions
      * / CDC / live subscriptions stay correct and a `.softDelete()` table soft-deletes
@@ -7390,6 +7439,14 @@ abstract class ShardDO {
             // After init, not instead of it: the probe is a read, and a shard whose
             // init failed is exactly one that may be holding custody.
             this.scheduleOutboxRunner.armScheduleOutboxRetry();
+
+            // Before the first dispatch is served: an `issue` rule's baseline is the shard's start, so a
+            // first error logged later is news. Contained, like init: an alert table fault must not fail a request.
+            try {
+                this.alertsRunner.register();
+            } catch (error: unknown) {
+                this.recordShapeError("alerts:register", error);
+            }
         })();
 
         await this.shardInitOnce;
@@ -9662,7 +9719,14 @@ abstract class ShardDO {
         // when nothing was queued (non-sourced DOs, or a steady-state tick).
         await this.flushChangedTables();
 
-        const nextAlarmAt = ShardDO.nextPollAlarmTarget(globalShapesRemaining, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, Date.now());
+        // Alert rules share the alarm too. Armed by a metric flush and idle (`undefined`, no SQL) otherwise. They
+        // run after the flush above because delivery awaits the network: a slow sink must not hold back the pokes
+        // for the tables the tiers above just wrote. What the tier changed is flushed on its own.
+        const nextAlertsDueAt = await pollTier("alerts:poll", async () => this.pollAlerts());
+
+        await this.flushChangedTables();
+
+        const nextAlarmAt = ShardDO.nextPollAlarmTarget(globalShapesRemaining, nextSourceDueAt, nextTtlDueAt, nextOutboxDueAt, nextAlertsDueAt, Date.now());
 
         // The runaway breaker (see alarm-rearm-breaker.ts). A pending outbox entry is
         // exempt: it is a user job the scheduler has not accepted, and refusing its

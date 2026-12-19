@@ -536,6 +536,7 @@ interface LintSchemaOptions {
     adminRoutes?: ReadonlyArray<AdminRouteIR>;
     aiRawRuns?: ReadonlyArray<AiRawRunIR>;
     aiToolSideEffects?: ReadonlyArray<AiToolSideEffectIR>;
+    alerts?: AdvisorAlerts;
     argumentDerivedFetches?: ReadonlyArray<ArgumentDerivedFetchIR>;
     argumentValidators?: ReadonlyArray<ArgumentValidatorIR>;
     authApiCalls?: ReadonlyArray<AuthApiCallIR>;
@@ -1615,7 +1616,7 @@ const emitServer: ({ agents, authClaims, capabilities, containers, env, hasVecto
 ### `emitShard` (const)
 
 ```ts
-const emitShard: ({ advisories, agents, capabilities, containers, env, flagKeys, eventListeners, hasFlags, hasNotify, hasRooms, hasSecretValues, hasSensitiveArgs, hasSockets, lazyFunctions, hasVectors, liveStreamDeclarations, liveStreams, maskMetadata, mutators, queues, rlsMetadata, schema, schemaSnapshot, shapes, storageRules, studioFeatures, hasIpReaders, services, topics, useUmbrella, workflowEvents, workflows }: EmitShardOptions) => string;
+const emitShard: ({ advisories, agents, capabilities, containers, env, flagKeys, eventListeners, hasAlerts, hasFlags, hasNotify, hasRooms, hasSecretValues, hasSensitiveArgs, hasSockets, lazyFunctions, hasVectors, liveStreamDeclarations, liveStreams, maskMetadata, mutators, queues, rlsMetadata, schema, schemaSnapshot, shapes, storageRules, studioFeatures, hasIpReaders, services, topics, useUmbrella, workflowEvents, workflows }: EmitShardOptions) => string;
 ```
 
 ### `emitVectors` (const)
@@ -2837,6 +2838,7 @@ interface EmitShardOptions {
         key: string;
         type: "boolean" | "number" | "object" | "string";
     }>;
+    hasAlerts?: boolean;
     hasFlags?: boolean;
     hasIpReaders?: boolean;
     hasNotify?: boolean;

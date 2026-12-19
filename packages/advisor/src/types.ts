@@ -1,6 +1,7 @@
 import type { AdvisorAdminRoute } from "./admin-routes";
 import type { AdvisorAiRawRun } from "./ai-raw-runs";
 import type { AdvisorAiToolSideEffect } from "./ai-tool-side-effects";
+import type { AdvisorAlerts } from "./alerts";
 import type { AdvisorArgumentDerivedFetch } from "./argument-derived-fetches";
 import type { AdvisorArgumentValidator } from "./argument-validators";
 import type { AdvisorAuthConfig } from "./auth-config";
@@ -188,6 +189,13 @@ export interface LintContext {
      * runtime callers, where the lint finds nothing.
      */
     aiToolSideEffects?: ReadonlyArray<AdvisorAiToolSideEffect>;
+
+    /**
+     * The app's `defineAlerts` declaration with the function paths it can reference — the
+     * `alert_rule_unknown_reference` input. Supplied by the codegen feeder; absent for runtime callers,
+     * where the lint finds nothing.
+     */
+    alerts?: AdvisorAlerts;
 
     /**
      * `ctx.fetch(url, …)` calls inside actions whose URL argument is derived from

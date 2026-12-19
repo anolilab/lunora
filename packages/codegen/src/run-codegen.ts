@@ -454,6 +454,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         workerEntryCrons,
         env,
         featureUsage,
+        hasAlerts,
         hasEvents,
         hasFlags,
         hasNotify,
@@ -763,6 +764,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
         // `platform_unsupported_feature` diagnostic naming the cause.
         eventListeners: hasEvents ? eventListeners : undefined,
         flagKeys,
+        hasAlerts,
         hasFlags,
         hasNotify,
         hasIpReaders: functions.some((definition) => definition.readsIp === true) || shapes.some((shape) => shape.readsIp === true),

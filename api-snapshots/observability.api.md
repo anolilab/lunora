@@ -65,6 +65,28 @@ interface AiRunBinding {
 }
 ```
 
+### `AlertChannel` (type)
+
+```ts
+type AlertChannel = AlertChatChannel | AlertWebhookChannel;
+```
+
+### `AlertChatChannel` (interface)
+
+```ts
+interface AlertChatChannel {
+    kind: "chat";
+    provider?: AlertChatProvider;
+    to?: string;
+}
+```
+
+### `AlertChatProvider` (type)
+
+```ts
+type AlertChatProvider = "discord" | "googlechat" | "msteams" | "slack" | "telegram";
+```
+
 ### `AlertDelivery` (interface)
 
 ```ts
@@ -135,6 +157,32 @@ interface AlertState {
 
 ```ts
 type AlertStatus = "acked" | "cleared" | "firing" | "resolved";
+```
+
+### `AlertWebhookChannel` (interface)
+
+```ts
+interface AlertWebhookChannel {
+    kind: "webhook";
+    url?: string;
+}
+```
+
+### `AlertsConfig` (interface)
+
+```ts
+interface AlertsConfig {
+    channels?: Record<string, AlertChannel>;
+    rules: ReadonlyArray<AlertRule>;
+}
+```
+
+### `AlertsDefinition` (interface)
+
+```ts
+interface AlertsDefinition extends AlertsConfig {
+    isLunoraAlerts: true;
+}
 ```
 
 ### `AppendRequestLogEntry` (interface)
@@ -1219,6 +1267,12 @@ const createTracedFetch: (deps: TracedFetchDeps, base: ContextFetch) => ContextF
 const createTracer: (deps: TracerDeps) => ContextTracer;
 ```
 
+### `defineAlerts` (const)
+
+```ts
+const defineAlerts: (config: AlertsConfig) => AlertsDefinition;
+```
+
 ### `deliverPendingAlerts` (const)
 
 ```ts
@@ -1318,6 +1372,12 @@ const instrumentDatabase: <T extends object>(database: T, deps: DatabaseTelemetr
 const instrumentSqlClient: <T extends SqlClientLike>(client: T, deps: DatabaseTelemetryDeps) => T;
 ```
 
+### `isAlertsDefinition` (const)
+
+```ts
+const isAlertsDefinition: (value: unknown) => value is AlertsDefinition;
+```
+
 ### `latencyBucketIndex` (const)
 
 ```ts
@@ -1334,6 +1394,12 @@ const maskSensitiveArgs: (args: Record<string, unknown>, sensitive: ReadonlySet<
 
 ```ts
 const mergeScanAttribution: (into: FunctionScanAttribution[], scanned: ReadonlyArray<string>) => FunctionScanAttribution[];
+```
+
+### `nextAlertDeliveryAt` (const)
+
+```ts
+const nextAlertDeliveryAt: (sql: SqlExec) => number | undefined;
 ```
 
 ### `parseExplainIssueArgs` (const)
@@ -1472,6 +1538,12 @@ const redactArgs: (value: unknown, captureRaw?: boolean) => unknown;
 const redactCredentials: (value: unknown, captureRaw?: boolean) => unknown;
 ```
 
+### `registerAlertRules` (const)
+
+```ts
+const registerAlertRules: (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number) => void;
+```
+
 ### `requeueParkedAlertDeliveries` (const)
 
 ```ts
@@ -1532,6 +1604,7 @@ public API and is gated as one. Listed once per package, sorted by name.
 
 ```ts
 interface AlertRuleBase {
+    channels?: string[];
     cooldownMs?: number;
     name: string;
     severity: IssueSeverity;

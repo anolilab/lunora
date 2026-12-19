@@ -42,7 +42,7 @@
  * `objectColumnPaths`, `objectStorageBackups`, `objectStorageCdcArchive`, `pointInTimeRecovery`, `queryExplain`,
  * `serverReactors`,
  * `shardAlarms`, `shardedState`, `shardPlacement`, `shardReadReplicas`,
- * `websocketHibernation`, `alarmRearmBreaker`, `scheduleRateBreaker`, `deploymentPause` — is
+ * `websocketHibernation`, `alarmRearmBreaker`, `alertRules`, `scheduleRateBreaker`, `deploymentPause` — is
  * **advisory**: rating one `unsupported` omits no surface and warns nobody. It
  * still records parity honestly, which is its job; it is not a gate.
  *
@@ -203,6 +203,15 @@ export interface PlatformCapabilities {
          * is `ShardHost.alarms`, so a host rates it by its SQL and alarm contracts.
          */
         alarmRearmBreaker?: Capability;
+
+        /**
+         * Alert rules (`defineAlerts` in `@lunora/observability`): a shard evaluates its own error issues,
+         * minute buckets and request log on the shared poll alarm, armed by activity so an idle shard
+         * runs nothing, and sends each firing through `ctx.notify`. Engine-internal and advisory: the
+         * rules are an app declaration, but no target needs codegen to withhold them, since the only
+         * host contracts they use are `ShardHost.sql` and `ShardHost.alarms` plus `fetch`.
+         */
+        alertRules?: Capability;
 
         /** Analytics / observability sinks. */
         analytics?: Capability;

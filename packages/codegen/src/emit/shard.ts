@@ -29,6 +29,7 @@ import renderLazyJsonData from "../lazy-json-data";
 import splitAdvisoryRules from "./advisory-rules";
 import adminWriteMethods from "./shard-admin";
 import {
+    emitAlertsFragments,
     emitCapabilityShardWiring,
     emitEnvFragments,
     emitFlagsFragments,
@@ -77,6 +78,8 @@ interface EmitShardOptions {
     eventListeners?: Readonly<Record<string, ReadonlyArray<string>>>;
     /** Statically-discovered `ctx.flags.<type>("key")` reads — the studio Flags page + reactive evaluation iterate these. */
     flagKeys?: ReadonlyArray<{ key: string; type: "boolean" | "number" | "object" | "string" }>;
+    /** The project declares `lunora/alerts.ts` — the shard evaluates its `defineAlerts` rules on the alarm. */
+    hasAlerts?: boolean;
     /** The project declares `lunora/flags.ts` — wires `ctx.flags` (OpenFeature) onto every ctx. */
     hasFlags?: boolean;
     /** Whether some query may read `ctx.ip` (see `LUNORA_IP_READER_PATHS`), so the shard seeds its address-keyed set from it. */
@@ -173,6 +176,7 @@ const emitShard = ({
     env,
     flagKeys = [],
     eventListeners,
+    hasAlerts = false,
     hasFlags = false,
     hasNotify = false,
     hasRooms = false,
@@ -239,6 +243,7 @@ const LUNORA_EVENT_LISTENERS: Readonly<Record<string, readonly string[]>> = ${re
     const flagsFragments = emitFlagsFragments(hasFlags, base.flags);
     const flagsOverrides = emitFlagsOverrides(flagKeys, hasFlags, base.flags);
     const notifyFragments = emitNotifyFragments(hasNotify);
+    const alertsFragments = emitAlertsFragments(hasAlerts, hasNotify);
     const envFragments = emitEnvFragments(env);
     const { build: queuesBuild, contextField: queuesContextField, importLines: queueImportLines, specs: queueSpecs } = emitQueueFragments(plainQueues(queues));
     const { build: topicsBuild, contextField: topicsContextField, importLines: topicImportLines, specs: topicSpecs } = emitTopicFragments(topics, queues);
@@ -492,6 +497,7 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
         ...flagsFragments.importLines,
         ...(eventListeners === undefined ? [] : [`import { createEvents } from "${base.server}";`, `import eventCatalog from "../events.js";`]),
         ...notifyFragments.importLines,
+        ...alertsFragments.importLines,
         ...envFragments.importLines,
         ...containerImportLines,
         ...workflowImportLines,
@@ -1258,7 +1264,7 @@ ${lazyFunctions ? '            const requestScope = this.captureRequestScope();\
         protected override studioFeatures(): StudioFeaturesResult {
             return LUNORA_STUDIO_FEATURES();
         }
-${flagsOverrides.evaluateOverride}${flagsOverrides.subscriptionOverride}${workflowsMetadataOverride}${workflowEventOverride}${queuesMetadataOverride}
+${alertsFragments.overrides}${flagsOverrides.evaluateOverride}${flagsOverrides.subscriptionOverride}${workflowsMetadataOverride}${workflowEventOverride}${queuesMetadataOverride}
         protected override advisories(): AdvisoryFinding[] {
             return LUNORA_ADVISORIES();
         }

@@ -18,6 +18,7 @@ import aiRawRunEscapeHatch from "./lints/static/ai-raw-run-escape-hatch";
 import aiRunWithoutLogging from "./lints/static/ai-run-without-logging";
 import aiToolSideEffectPromptInjection from "./lints/static/ai-tool-side-effect-prompt-injection";
 import aiUnboundedGenerationPublic from "./lints/static/ai-unbounded-generation-public";
+import alertRuleUnknownReference from "./lints/static/alert-rule-unknown-reference";
 import allowUnauthenticatedShardAccessEnabled from "./lints/static/allow-unauthenticated-shard-access-enabled";
 import authApiCallWithoutHeaders from "./lints/static/auth-api-call-without-headers";
 import authCsrfCheckDisabled from "./lints/static/auth-csrf-check-disabled";
@@ -140,6 +141,7 @@ export type { AdvisorAdminRoute } from "./admin-routes";
 export type { AnalyticsMetricsOptions, AnalyticsMetricsSource, AnalyticsRuntimeMetrics } from "./ae-metrics";
 export type { AdvisorAiRawRun } from "./ai-raw-runs";
 export type { AdvisorAiToolSideEffect } from "./ai-tool-side-effects";
+export type { AdvisorAlertChannel, AdvisorAlertRule, AdvisorAlerts } from "./alerts";
 export type { AdvisorArgumentDerivedFetch } from "./argument-derived-fetches";
 export type { AdvisorArgumentValidator } from "./argument-validators";
 export type { AdvisorAuthConfig } from "./auth-config";
@@ -178,6 +180,7 @@ export { default as aiRawRunEscapeHatch } from "./lints/static/ai-raw-run-escape
 export { default as aiRunWithoutLogging } from "./lints/static/ai-run-without-logging";
 export { default as aiToolSideEffectPromptInjection } from "./lints/static/ai-tool-side-effect-prompt-injection";
 export { default as aiUnboundedGenerationPublic } from "./lints/static/ai-unbounded-generation-public";
+export { default as alertRuleUnknownReference } from "./lints/static/alert-rule-unknown-reference";
 export { default as allowUnauthenticatedShardAccessEnabled } from "./lints/static/allow-unauthenticated-shard-access-enabled";
 export { default as authApiCallWithoutHeaders } from "./lints/static/auth-api-call-without-headers";
 export { default as authCsrfCheckDisabled } from "./lints/static/auth-csrf-check-disabled";
@@ -367,6 +370,7 @@ export const STATIC_LINTS: ReadonlyArray<Lint> = [
     workflowUnused,
     queueDispatchCycle,
     queueWithoutDlq,
+    alertRuleUnknownReference,
     cronEveryMinute,
     topicTooManySubscriptions,
     filterOnPrimaryKey,

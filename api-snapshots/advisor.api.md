@@ -51,6 +51,38 @@ interface AdvisorAiToolSideEffect {
 }
 ```
 
+### `AdvisorAlertChannel` (interface)
+
+```ts
+interface AdvisorAlertChannel {
+    kind: "chat" | "webhook";
+    name: string;
+}
+```
+
+### `AdvisorAlertRule` (interface)
+
+```ts
+interface AdvisorAlertRule {
+    channels?: string[];
+    line: number;
+    name: string;
+    path?: string;
+}
+```
+
+### `AdvisorAlerts` (interface)
+
+```ts
+interface AdvisorAlerts {
+    channels: AdvisorAlertChannel[];
+    file: string;
+    functionPaths: string[];
+    hasNotify: boolean;
+    rules: AdvisorAlertRule[];
+}
+```
+
 ### `AdvisorArgumentDerivedFetch` (interface)
 
 ```ts
@@ -1156,6 +1188,7 @@ interface LintContext {
     adminRoutes?: ReadonlyArray<AdvisorAdminRoute>;
     aiRawRuns?: ReadonlyArray<AdvisorAiRawRun>;
     aiToolSideEffects?: ReadonlyArray<AdvisorAiToolSideEffect>;
+    alerts?: AdvisorAlerts;
     argumentDerivedFetches?: ReadonlyArray<AdvisorArgumentDerivedFetch>;
     argValidators?: ReadonlyArray<AdvisorArgumentValidator>;
     authApiCalls?: ReadonlyArray<AdvisorAuthApiCall>;
@@ -1374,6 +1407,12 @@ const aiToolSideEffectPromptInjection: Lint;
 
 ```ts
 const aiUnboundedGenerationPublic: Lint;
+```
+
+### `alertRuleUnknownReference` (const)
+
+```ts
+const alertRuleUnknownReference: Lint;
 ```
 
 ### `allowUnauthenticatedShardAccessEnabled` (const)
