@@ -2083,8 +2083,8 @@ const takeToken = (ws: ShardSocketLike, buckets: WeakMap<ShardSocketLike, { last
 /** What the shard needs of a declared live stream: the publish check `defineLiveStream` exposes. */
 interface LiveStreamDeclaration {
     /**
-     * The retention the wire topic declares, or `undefined` when it keeps nothing. Optional so a shard built
-     * around a declaration that predates retention keeps every topic fire-and-forget.
+     * The retention the wire topic declares, or `undefined` when it keeps nothing. Optional because the emitted lazy
+     * override types the declarations it loads by `validatePublish` alone; a real `defineLiveStream` always has it.
      */
     retention?: (topic: string) => ResolvedLiveRetention | undefined;
     validatePublish: (topic: string, payload: unknown) => unknown;
@@ -21823,18 +21823,29 @@ abstract class ShardDO {
     }
 
     /**
+     * The `(stream, topic)` a subscribe names, with the stream's declaration loaded: a shard that woke for this call (a relayed
+     * one included) does not hold it yet, and the retention check needs it. `undefined` for any other action.
+     */
+    private async loadSubscribeTarget(action: unknown, key: string): Promise<{ stream: string; topic: string } | undefined> {
+        const target = action === "subscribe" ? parseLiveSubscriptionKey(key) : undefined;
+        const loading = target === undefined ? undefined : this.loadLiveStream(target.stream);
+
+        if (loading !== undefined) {
+            await loading;
+        }
+
+        return target;
+    }
+
+    /**
      * The refusal a WebSocket grant gets for a topic that keeps its recent messages, or `undefined` for one that does not.
      * Replay is written to an SSE connection; a socket, which may be held by a relay, has neither the replay nor a cursor.
-     * Loads the stream first, since a shard that woke for this call (a relay included) does not hold its declaration yet.
+     * The caller has loaded the stream's declaration.
      */
-    private async refuseRetainedGrant(action: unknown, key: string): Promise<Response | undefined> {
-        const target = action === "subscribe" ? parseLiveSubscriptionKey(key) : undefined;
-
+    private refuseRetainedGrant(target: { stream: string; topic: string } | undefined): Response | undefined {
         if (target === undefined) {
             return undefined;
         }
-
-        await this.loadLiveStream(target.stream);
 
         return this.liveRetention(target.stream, target.topic) === undefined
             ? undefined
@@ -21864,6 +21875,8 @@ abstract class ShardDO {
      */
     private async handleLiveSocketControl(call: LiveSocketControlCall): Promise<Response> {
         const { action, callerId, connectionId, identityExpiry, key, subscriptionId } = call;
+        // Loaded before the socket is looked up, so nothing is awaited between the ownership check and the grant it protects.
+        const retainedTarget = await this.loadSubscribeTarget(action, key);
         const ws = this.findLiveSocket(connectionId);
 
         if (ws === undefined && this.relay instanceof OwnerRelay) {
@@ -21896,7 +21909,7 @@ abstract class ShardDO {
 
         // Only now that the socket is found: a call for a connection this DO does not hold must still answer 404, which the
         // client reads as "reconnect", not as a refusal it would treat as final.
-        const retained = await this.refuseRetainedGrant(action, key);
+        const retained = this.refuseRetainedGrant(retainedTarget);
 
         if (retained !== undefined) {
             return retained;

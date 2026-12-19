@@ -287,10 +287,10 @@ const assertDeclaration = (id: string, topics: LiveTopics): void => {
             throw new TypeError(`defineLiveStream("${id}"): topic name "${name}" would encode into a reserved topic prefix`);
         }
 
-        const retention = topic.retain === undefined ? undefined : liveRetentionProblem(topic.retain);
+        const problem = topic.retain === undefined ? undefined : liveRetentionProblem(topic.retain);
 
-        if (retention !== undefined) {
-            throw new TypeError(`defineLiveStream("${id}"): topic "${name}": ${retention}`);
+        if (problem !== undefined) {
+            throw new TypeError(`defineLiveStream("${id}"): topic "${name}": ${problem}`);
         }
 
         assertKey(id, name, topic.key ?? {});

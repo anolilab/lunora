@@ -8,15 +8,22 @@ import { isBrowser } from "../../../shared/is-browser";
 import { useLunora } from "./lunora-provider";
 import onScopeDisposeOrWarn from "./scope-dispose";
 
-/** The connection-level fields: every {@link LiveTopicOptions} field except the two callbacks. */
-type ConnectionFields = Omit<LiveTopicOptions, "onError" | "onEvent" | "onGap">;
+/** The callbacks, which are plain functions: a getter would be called by `toValue`, so they are never wrapped. */
+const CALLBACK_FIELDS = ["onError", "onEvent", "onGap"] as const;
+
+type CallbackField = (typeof CALLBACK_FIELDS)[number];
+
+const CALLBACK_FIELD_NAMES = new Set<string>(CALLBACK_FIELDS);
+
+/** The connection-level fields: every {@link LiveTopicOptions} field except the callbacks. */
+type ConnectionFields = Omit<LiveTopicOptions, CallbackField>;
 
 /**
  * Options for {@link useLiveTopic}. Each connection field may be a plain value, a
  * `ref`, or a getter, so a reactive `shardKey` or `headers` re-subscribes. The callbacks
  * are plain functions: a getter would be called by `toValue`, so they are never wrapped.
  */
-type UseLiveTopicOptions<Payload = unknown> = Pick<LiveTopicOptions<Payload>, "onError" | "onEvent" | "onGap"> & {
+type UseLiveTopicOptions<Payload = unknown> = Pick<LiveTopicOptions<Payload>, CallbackField> & {
     [K in keyof ConnectionFields]: MaybeRefOrGetter<ConnectionFields[K]>;
 };
 
@@ -32,7 +39,7 @@ const resolveConnection = (options: UseLiveTopicOptions<never>): ConnectionField
     const connection: Record<string, unknown> = {};
 
     for (const [field, value] of Object.entries(options)) {
-        if (field !== "onError" && field !== "onEvent" && field !== "onGap") {
+        if (!CALLBACK_FIELD_NAMES.has(field)) {
             connection[field] = toValue(value as MaybeRefOrGetter<unknown>);
         }
     }

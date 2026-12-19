@@ -1624,6 +1624,33 @@ describe("connectLiveStream retained topics", () => {
         live.close();
     });
 
+    it("does not take a cursor from a frame that lands after the last handle released the topic", async () => {
+        expect.assertions(2);
+
+        const { controls, fetchImpl, streams } = setup();
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+
+        await live.ready;
+
+        const off = live.subscribe({ id: "s1", topic: "feed" });
+
+        await flush();
+        off();
+        // Still in flight when the unsubscribe was sent: a live message, and the end of the replay of the subscribe just undone.
+        streams[0]?.send(retainedFrame("feed", 5, { text: "late" }));
+        streams[0]?.send(positionFrame("synced", "feed", 5));
+        await flush();
+        live.subscribe({ id: "s2", topic: "feed" });
+        await flush();
+
+        const subscribes = controls.filter((call) => call.action === "subscribe");
+
+        expect(subscribes).toHaveLength(2);
+        expect(subscribes[1]).toEqual({ action: "subscribe", connectionId: "c1", subscriptionId: "s2", topic: "feed" });
+
+        live.close();
+    });
+
     it("keeps the cursor while another subscription still follows the topic", async () => {
         expect.assertions(1);
 

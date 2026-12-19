@@ -607,11 +607,6 @@ const reauthPath = (shardKey: string | undefined, ticket: string | undefined): s
 const resolveWsCredential = async (credential: WsCredentialSource): Promise<string | undefined> =>
     typeof credential === "function" ? await credential() : credential;
 
-/**
- * One control POST (a live grant, a socket re-auth), bounded by {@link LIVE_CONTROL_TIMEOUT_MS}.
- * The clock starts when the POST is sent, not when it was queued, and covers the body read too: a
- * stalled response must not hold the chain behind it, nor keep a re-auth from falling back.
- */
 /** The `code` and `message` a control refusal's JSON body carries, or nothing when it is not one the shard writes. */
 const controlRefusalOf = (text: string): { code?: string; message?: string } => {
     try {
@@ -626,6 +621,11 @@ const controlRefusalOf = (text: string): { code?: string; message?: string } => 
     }
 };
 
+/**
+ * One control POST (a live grant, a socket re-auth), bounded by {@link LIVE_CONTROL_TIMEOUT_MS}.
+ * The clock starts when the POST is sent, not when it was queued, and covers the body read too: a
+ * stalled response must not hold the chain behind it, nor keep a re-auth from falling back.
+ */
 const sendControl = async (fetchImpl: typeof fetch, url: string, body: string, headers: Record<string, string>): Promise<{ status: number; text: string }> => {
     const controller = new AbortController();
     const timer = setTimeout(() => {

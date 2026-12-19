@@ -10,7 +10,7 @@
  * and, because it follows the clock, a topic that went idle long enough to lose its head row never hands
  * out a number it used before. Each row also records `prev`, the position of the message before it. A
  * cursor is complete exactly when the oldest row after it names that cursor (or something older) as its
- * `prev`: nothing in between was ever dropped. That test needs no stored floor, so a message that merely
+ * `prev` and every later row names the one before it: nothing in between was ever dropped. That test needs no stored floor, so a message that merely
  * aged out and is still on disk cannot make a stale cursor look current. A topic's first message names
  * itself as its `prev`, so a cursor from before the topic's head was swept is a gap, not a skip.
  *
@@ -81,14 +81,11 @@ const migrateLiveTopicLog = (sql: SqlExec): void => {
 const readHead = (sql: SqlExec, key: string): number =>
     runDrizzle<{ head: number }>(sql, dsql`SELECT head FROM ${dsql.identifier(HEADS_TABLE)} WHERE k = ${key} LIMIT 1`).toArray()[0]?.head ?? 0;
 
-/** The newest `limit` unexpired messages after `since`, oldest first, with the `prev` of the oldest. */
-const readMessages = (
-    sql: SqlExec,
-    key: string,
-    since: number,
-    now: number,
-    limit: number,
-): { messages: LiveTopicMessage[]; oldestPrev: number | undefined } => {
+/**
+ * The newest `limit` unexpired messages after `since`, oldest first, and whether they follow `since` without a hole:
+ * the oldest names `since` (or less) as its predecessor and each later one names the message before it.
+ */
+const readMessages = (sql: SqlExec, key: string, since: number, now: number, limit: number): { complete: boolean; messages: LiveTopicMessage[] } => {
     const rows = runDrizzle<{ data_json: string; prev: number; seq: number }>(
         sql,
         dsql`SELECT seq, prev, data_json FROM ${dsql.identifier(LOG_TABLE)}
@@ -98,10 +95,12 @@ const readMessages = (
         .toReversed();
 
     return {
+        // Every row, not just the oldest: a row's expiry is fixed when it is written, so a declaration whose `maxAgeMs` was lowered
+        // since can have a newer row expire before an older one, which leaves a hole in the middle of the chain.
+        complete: rows.length > 0 && rows.every((row, index) => row.prev <= (rows[index - 1]?.seq ?? since)),
         messages: rows.map((row) => {
             return { dataJson: row.data_json, seq: row.seq };
         }),
-        oldestPrev: rows[0]?.prev,
     };
 };
 
@@ -196,11 +195,11 @@ class LiveTopicLog {
             return { latest, messages: [], outcome: "ok" };
         }
 
-        const { messages, oldestPrev } = readMessages(sql, key, since, now, retention.maxMessages);
+        const { complete, messages } = readMessages(sql, key, since, now, retention.maxMessages);
 
-        // Something after the cursor is gone: it expired, or the window moved past it. The oldest message still held
-        // has to follow the cursor directly for the replay to be complete.
-        if (oldestPrev === undefined || oldestPrev > since) {
+        // Something after the cursor is gone: it expired, or the window moved past it. What is still held has to follow the
+        // cursor, and itself, without a hole for the replay to be complete.
+        if (!complete) {
             return { latest, outcome: "gap" };
         }
 

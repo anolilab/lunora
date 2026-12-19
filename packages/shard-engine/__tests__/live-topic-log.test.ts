@@ -138,7 +138,7 @@ describe("liveTopicLog", () => {
     });
 
     it("stops replaying a message once it is older than maxAgeMs, without any publish to prune it", () => {
-        expect.assertions(2);
+        expect.assertions(1);
 
         const retention = keep(10, 10 * MINUTE);
 
@@ -149,22 +149,44 @@ describe("liveTopicLog", () => {
 
         // Twelve minutes in: `old` is past its age, `new` is not. No append has run since.
         expect(texts(log.read(KEY, undefined, retention))).toStrictEqual(["new"]);
-        expect(log.read(KEY, T0 - 1, retention)).toMatchObject({ outcome: "gap" });
     });
 
     it("tells a cursor from before an expiry a gap, even while the expired row is still on disk", () => {
         expect.assertions(1);
 
         const retention = keep(10, 10 * MINUTE);
-        const first = publish("a", retention);
+        const held = publish("z", retention);
 
-        clock += 6 * MINUTE;
+        clock += MINUTE;
+        publish("a", retention);
+        clock += 7 * MINUTE;
         publish("b", retention);
-        clock += 6 * MINUTE;
+        clock += 4 * MINUTE;
 
-        // `a` expired; `b` has not. The cursor sits before `a`, so it missed nothing it could still be given... but `a`
-        // itself was never delivered to it, and `a` is gone: a gap.
-        expect(log.read(KEY, first - 1, retention)).toMatchObject({ outcome: "gap" });
+        // `z` and `a` are past their age, `b` is not, and no append has pruned them. The cursor holds `z`, so `a` was never
+        // delivered to it: replaying `b` alone would skip `a`. Reading expired rows back in would make this `ok`.
+        expect(log.read(KEY, held, retention)).toMatchObject({ outcome: "gap" });
+    });
+
+    it("tells a gap when a message in the middle of the window expired before an older one", () => {
+        expect.assertions(2);
+
+        const hour = keep(10, 60 * MINUTE);
+        const minute = keep(10, MINUTE);
+        const held = publish("m0", hour);
+
+        clock += 1;
+        publish("m1", hour);
+        // The declaration's age was lowered by a deploy: from here a message outlives its predecessors for less time.
+        clock += 1;
+        publish("m2", minute);
+        clock += 30_000;
+        publish("m3", minute);
+        clock += 31_000;
+
+        // `m2` is past its minute; `m1` (an hour) and `m3` are not. A cursor at `m0` is owed `m2`, which is gone.
+        expect(log.read(KEY, held, hour)).toMatchObject({ outcome: "gap" });
+        expect(texts(log.read(KEY, undefined, hour))).toStrictEqual(["m0", "m1", "m3"]);
     });
 
     it("reports a gap, not a current subscriber, once everything has expired", () => {

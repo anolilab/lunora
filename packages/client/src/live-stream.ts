@@ -354,11 +354,18 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     };
 
     /**
+     * Whether a cursor for `topic` may be kept. A frame already in flight when the last handle released the topic (the replay of a
+     * subscribe that was just undone, a publish landing before the shard sees the unsubscribe) must not write the cursor back: the
+     * next subscriber would send it as `since` and be told it is current, with none of the retained history.
+     */
+    const isFollowed = (topic: string): boolean => [...subscriptions.values()].some((entry) => entry.topic === topic);
+
+    /**
      * Forget a topic's cursor once nothing follows it. A cursor kept past that would grow with every keyed topic a long-lived
      * connection visits, and would make a later subscribe ask for a delta of messages its follower never had a use for.
      */
     const forgetCursorIfUnfollowed = (topic: string): void => {
-        if (![...subscriptions.values()].some((entry) => entry.topic === topic)) {
+        if (!isFollowed(topic)) {
             cursors.delete(topic);
         }
     };
@@ -385,6 +392,10 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         }
 
         const { latest, topic } = position;
+
+        if (!isFollowed(topic)) {
+            return;
+        }
 
         if (gap) {
             // Continue from where the topic is now, not from where this stream last was.
@@ -481,7 +492,9 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
                     return;
                 }
 
-                cursors.set(frame.topic, frame.seq);
+                if (isFollowed(frame.topic)) {
+                    cursors.set(frame.topic, frame.seq);
+                }
             }
 
             dispatch(frame.topic, decodeWire(frame.data));

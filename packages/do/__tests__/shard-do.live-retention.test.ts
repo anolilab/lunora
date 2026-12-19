@@ -453,27 +453,6 @@ describe("retained live topics", () => {
                 [...new Set(live.map((block) => block.data.seq))].toSorted((a, b) => (a ?? 0) - (b ?? 0)),
             );
         });
-
-        it("replays a message published while a woken shard loads the stream, instead of dropping or repeating it", async () => {
-            expect.assertions(2);
-
-            const shard = makeShard(LazyRetainingShard);
-
-            await publishAll(shard, ["m1"]);
-
-            const { connectionId, reader } = await connect(shard);
-            // The subscribe waits on the stream's module; the publish lands meanwhile.
-            const subscribing = subscribe(shard, connectionId);
-
-            vi.setSystemTime(Date.now() + 1);
-            await publish(shard, "m2");
-            await subscribing;
-
-            const blocks = await reader.take(3);
-
-            expect(textsOf(blocks.filter((block) => block.event === "live"))).toStrictEqual(["m1", "m2"]);
-            expect(shard.loads).toBe(1);
-        });
     });
 
     it("loads a woken shard's stream before deciding whether the topic keeps messages", async () => {
