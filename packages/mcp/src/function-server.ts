@@ -5,6 +5,7 @@ import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
 import pkg from "../package.json";
+import { humanApprovalFor } from "./elicitation";
 import { coerceArgs } from "./function-args";
 import type { FunctionKind, FunctionRoute, FunctionTools } from "./function-tools";
 import { functionToolsFromOpenRpc, isWrite } from "./function-tools";
@@ -12,6 +13,7 @@ import loadMcpSdk from "./sdk";
 import { errorFromThrown, errorResult, jsonResultReplacer, ok, okStructured } from "./tool-result";
 import type { ToolResult } from "./tool-types";
 import { readArgumentsBag } from "./tools";
+import type { HumanApproval } from "./write-confirmation";
 import { readConfirmation, screenWriteConfirmation } from "./write-confirmation";
 
 /**
@@ -37,6 +39,14 @@ interface FunctionMcpServerOptions {
      * is not listed and is refused at dispatch.
      */
     allowWrites?: boolean;
+
+    /**
+     * Confirm a write by asking the person through the client (MCP elicitation) when the
+     * client declared that capability, instead of the digest handshake. On for
+     * `connectFunctionStdio`, which owns a session; off by default here, and never on a
+     * stateless transport. It changes how an allowed write is confirmed, not what is allowed.
+     */
+    elicitWrites?: boolean;
     fetch?: typeof fetch;
     /** The MCP server name clients show. Defaults to `lunora`. */
     name?: string;
@@ -105,8 +115,9 @@ const resultOf = (route: FunctionRoute, value: unknown): ToolResult => {
 };
 
 /**
- * The write half: the confirmation handshake, then the call. A proposal is
- * returned in place of the call until its digest is confirmed.
+ * The write half: the confirmation, then the call. With `approve` the person is asked
+ * and the call runs on their accept. Without it a proposal is returned in place of the
+ * call until its digest is confirmed.
  *
  * The proposal carries the arguments as sent. A decoded bigint or ArrayBuffer
  * cannot be canonicalised into the digest, so decoding waits for the gate. The
@@ -121,6 +132,7 @@ const runWrite = async (
     rawArgs: Record<string, unknown>,
     shardKey: string | undefined,
     signal: AbortSignal | undefined,
+    approve: HumanApproval | undefined,
 ): Promise<ToolResult> => {
     const kind: Extract<FunctionKind, "action" | "mutation"> = route.kind === "action" ? "action" : "mutation";
 
@@ -134,6 +146,7 @@ const runWrite = async (
         route.sensitiveArgs,
         // The function is named by the tool, so the second call resends only what the input carries.
         ["args", "shardKey", "idempotencyKey"],
+        approve,
     );
 
     if (gate !== undefined) {
@@ -161,6 +174,8 @@ const runWrite = async (
  * `progressToken`, and it is sent once per chunk with that chunk's index and its JSON text.
  */
 interface StreamCallContext {
+    /** Asks the person to approve a write. Present only when the server elicits and the client can be asked. */
+    approve?: HumanApproval;
     progress?: (chunkIndex: number, chunkJson: string) => Promise<void>;
     signal?: AbortSignal;
 }
@@ -317,7 +332,7 @@ const callFunctionTool = async (
             return await runStream(client, route, coerceArgs(route.argsSchema, rawArgs), shardKey, context);
         }
 
-        return await runWrite(client, route, name, input, rawArgs, shardKey, context.signal);
+        return await runWrite(client, route, name, input, rawArgs, shardKey, context.signal, context.approve);
     } catch (error: unknown) {
         if (context.signal?.aborted === true) {
             return errorResult("CANCELLED", `the call to "${name}" was cancelled before it completed. A write already sent is not undone.`);
@@ -506,8 +521,10 @@ const createFunctionMcpServer = async (options: FunctionMcpServerOptions): Promi
         }
 
         const { progressToken } = extra._meta ?? {};
+        const approve = humanApprovalFor(server, extra, options.elicitWrites === true);
         const context: StreamCallContext = {
             signal: extra.signal,
+            ...(approve === undefined ? {} : { approve }),
             ...(progressToken === undefined
                 ? {}
                 : {

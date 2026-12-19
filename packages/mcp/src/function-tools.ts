@@ -72,7 +72,8 @@ const SHARD_KEY_PROPERTY = {
     type: "string",
 };
 
-const HANDSHAKE = "The first call only proposes the write. Confirm it with confirmed: true and the actionDigest the proposal returns.";
+const HANDSHAKE =
+    "When the client can prompt the person, the server asks them directly and runs the write only if they accept (confirmed and actionDigest are ignored). Otherwise the first call only proposes the write: confirm it with confirmed: true and the actionDigest the proposal returns.";
 
 /** The sentence used when the export has no doc comment. */
 const GENERATED_DESCRIPTION_BY_KIND: Record<FunctionKind, (path: string) => string> = {

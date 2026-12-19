@@ -23,7 +23,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 // extension, and this package's tsconfig drops `outDir`/`rootDir` for it (see
 // packages/mcp/tsconfig.json).
 import { evictOldestEntry } from "../../../shared/evict-oldest";
-import type { McpResourceProvider, McpResourceSummary, McpTool } from "./compose";
+import type { McpResourceProvider, McpResourceSummary, McpTool, McpToolContext } from "./compose";
 import { createToolServer } from "./compose";
 import { createRemoteDocsIndex } from "./docs/remote-index";
 import { docsResources } from "./docs/resources";
@@ -70,6 +70,14 @@ interface LocalMcpServerOptions {
 
     /** Docs site origin backing the documentation tools; `false` omits them. */
     docs?: false | { baseUrl?: string };
+
+    /**
+     * Confirm a write by asking the person through the client (MCP elicitation) when
+     * the client declared that capability, instead of the digest handshake. On for
+     * {@link connectLocalStdio}, which owns a session; off by default here. See
+     * `LunoraMcpServerOptions.elicitWrites`.
+     */
+    elicitWrites?: boolean;
 
     /** Extra tools to compose in, e.g. the CLI's local dev-server tools. */
     extraTools?: ReadonlyArray<McpTool>;
@@ -193,14 +201,14 @@ const lazyDeploymentTools = (
         .map((definition) => {
             return {
                 definition,
-                handle: async (input: Record<string, unknown>): Promise<ToolResult> => {
+                handle: async (input: Record<string, unknown>, context?: McpToolContext): Promise<ToolResult> => {
                     const deployment = resolve();
 
                     if (deployment === undefined) {
                         return errorResult("NO_DEPLOYMENT", NO_DEPLOYMENT_MESSAGE);
                     }
 
-                    return callTool(clientFor(deployment), definition.name, input, allowWrites, hasAdminToken(deployment));
+                    return callTool(clientFor(deployment), definition.name, input, allowWrites, hasAdminToken(deployment), false, context?.approve);
                 },
             };
         });
@@ -407,6 +415,7 @@ const createLocalMcpServer = async (options: LocalMcpServerOptions = {}): Promis
         { name: LOCAL_SERVER_NAME, version: options.version ?? "0.0.0" },
         localTools(options, clientFor),
         resourceProviders.length === 0 ? undefined : combineResourceProviders(resourceProviders),
+        { elicitWrites: options.elicitWrites === true },
     );
 };
 
@@ -417,7 +426,7 @@ const createLocalMcpServer = async (options: LocalMcpServerOptions = {}): Promis
  */
 // eslint-disable-next-line sonarjs/deprecation -- the SDK deprecates the low-level `Server` but sanctions it for advanced use; it serves our plain-JSON-Schema tools without McpServer's per-tool zod dependency
 const connectLocalStdio = async (options: LocalMcpServerOptions = {}): Promise<Server> => {
-    const server = await createLocalMcpServer(options);
+    const server = await createLocalMcpServer({ elicitWrites: true, ...options });
 
     await server.connect(new StdioServerTransport());
 

@@ -20,18 +20,33 @@
  * call that was proposed — same tool, kind, function path, arguments, shard key
  * and idempotency key — on THIS deployment, and was proposed within the last
  * {@link CONFIRMATION_TTL_MS}. It does not prove a human ever saw it, and it
- * cannot: an MCP server has no channel to a person. `./serve-stateless` answers
- * one HTTP request at a time with no session, no end-user identity and no UI,
- * and MCP puts the human-in-the-loop at the HOST — the client is what renders a
- * tool call for approval. A client that asks nobody can take the digest it was
- * just handed, send it straight back with `confirmed: true`, and the write
- * runs. That is why the write surface is off by default and refused at dispatch
- * ({@link file://./tools.ts}'s `allowWrites`): enabling writes is the operator
- * asserting that the client on the other end does the asking. What the digest
- * adds PAST that gate is bounded but real — an approved proposal cannot be
- * executed with edited arguments, cannot be replayed as the other kind of tool,
- * cannot be replayed against another deployment, and cannot be replayed once its
- * window has passed.
+ * cannot: the digest travels through the calling model, and on
+ * `./serve-stateless` (one HTTP request at a time, no session) the server has no
+ * channel to a person at all. MCP puts the human-in-the-loop at the HOST — the
+ * client is what renders a tool call for approval. A client that asks nobody can
+ * take the digest it was just handed, send it straight back with `confirmed:
+ * true`, and the write runs. That is why the write surface is off by default and
+ * refused at dispatch ({@link file://./tools.ts}'s `allowWrites`): enabling
+ * writes is the operator asserting that the client on the other end does the
+ * asking. What the digest adds PAST that gate is bounded but real — an approved
+ * proposal cannot be executed with edited arguments, cannot be replayed as the
+ * other kind of tool, cannot be replayed against another deployment, and cannot
+ * be replayed once its window has passed.
+ *
+ * **Asking the person directly.** A session transport (stdio, or a session
+ * bearing HTTP transport the caller wires up) has a channel the stateless one
+ * lacks: when the client declared the MCP `elicitation` capability at
+ * `initialize`, the server can ask the client to prompt the person and wait for
+ * accept, decline or cancel. That replaces the digest handshake for the call: a
+ * {@link HumanApproval} is passed in, the person is shown the write
+ * ({@link file://./write-prompt.ts}), and only an explicit accept lets it run. The
+ * accepted prompt and the executed call are the same in-memory proposal inside
+ * one tool call, so nothing leaves the server that a model could carry to a
+ * different operation or replay later, and `confirmed` / `actionDigest` are
+ * ignored: a digest the model holds can never stand in for the person's answer.
+ * An error, timeout or abort of the prompt refuses the write; it never falls back
+ * to the digest. A client without the capability, and every stateless server,
+ * keep the digest handshake below unchanged.
  *
  * Binding a confirmation to a PERSON rather than to a call would need an
  * end-user identity this package does not have. The digest key is the
@@ -75,8 +90,10 @@ import { LunoraError } from "@lunora/errors";
 import { stableStringify } from "@lunora/wire";
 
 import { fromBase64Url, signCanonical, verifyCanonical } from "../../../shared/hmac-url";
+import REVIEW_WINDOW_MS from "./review-window";
 import { errorResult, ok } from "./tool-result";
 import type { ToolResult } from "./tool-types";
+import { renderWritePrompt } from "./write-prompt";
 
 /** The write a caller proposed — everything a confirmation is bound to. */
 interface ProposedWrite {
@@ -93,6 +110,13 @@ interface ProposedWrite {
     /** MCP tool name, so a mutation digest can never confirm an action. */
     tool: string;
 }
+
+/**
+ * Asks the connected person to approve a write and reports their answer. Built per
+ * tool call by `./elicitation`, only for a session whose client can elicit. A
+ * rejection (client error, timeout, abort) means "not approved".
+ */
+type HumanApproval = (message: string) => Promise<"accept" | "cancel" | "decline">;
 
 /** The confirmation fields a caller may send back on the second call. */
 interface WriteConfirmation {
@@ -123,7 +147,7 @@ const DIGEST_DOMAIN = "lunora-mcp-write-confirmation-v1";
  * whole mitigation. Expiring is cheap to recover from: the refusal says to call
  * again without `confirmed` and a fresh proposal comes back.
  */
-const CONFIRMATION_TTL_MS = 10 * 60 * 1000;
+const CONFIRMATION_TTL_MS: number = REVIEW_WINDOW_MS;
 
 /** Separates the public deadline from the signature over it. Not present in base64url, so a split is unambiguous. */
 const DIGEST_SEPARATOR = ".";
@@ -249,12 +273,12 @@ const IDEMPOTENCY_KEY_DESCRIPTION =
 const WRITE_CONFIRMATION_PROPERTIES: Record<string, unknown> = {
     actionDigest: {
         description:
-            "The digest returned by the preceding action_required result. Required together with confirmed, and only valid until the expiresAt that result reported — past that, propose again.",
+            "The digest returned by the preceding action_required result. Required together with confirmed, and only valid until the expiresAt that result reported — past that, propose again. Ignored when the server asks the person directly.",
         type: "string",
     },
     confirmed: {
         description:
-            "Set to true ONLY on the second call, after a human has reviewed the proposed action, and only together with the actionDigest that proposal returned. Omit it on the first call. The server cannot tell whether a human actually reviewed it — that is this client's responsibility, and the operator enabled writes on the understanding that this client asks.",
+            "Set to true ONLY on the second call, after a human has reviewed the proposed action, and only together with the actionDigest that proposal returned. Omit it on the first call. The server cannot tell whether a human actually reviewed it — that is this client's responsibility, and the operator enabled writes on the understanding that this client asks. Ignored when the server asks the person directly.",
         type: "boolean",
     },
     idempotencyKey: { description: IDEMPOTENCY_KEY_DESCRIPTION, type: "string" },
@@ -319,6 +343,38 @@ const actionRequired = (
     });
 
 /**
+ * Ask the person to approve `proposal` and map their answer: `undefined` (run it)
+ * only for an explicit accept. Decline, cancel, and any failure to ask all refuse
+ * with nothing written — a prompt that errored or timed out is not a yes, and it
+ * must not fall back to a digest the model could supply itself.
+ *
+ * The person sees {@link displayedProposal}, so a `v.sensitive` value is masked
+ * here as it is in the digest proposal. What runs afterwards is `proposal`
+ * itself, held in this call: there is no token to edit or replay.
+ */
+const askPerson = async (proposal: ProposedWrite, sensitiveArgs: ReadonlyArray<string>, approve: HumanApproval): Promise<ToolResult | undefined> => {
+    let answer: Awaited<ReturnType<HumanApproval>>;
+
+    try {
+        answer = await approve(renderWritePrompt(displayedProposal(proposal, sensitiveArgs)));
+    } catch {
+        return errorResult(
+            "CONFIRMATION_UNAVAILABLE",
+            `the client could not ask the person to approve this write (it errored, timed out or was cancelled). Nothing was written. Do not retry unless the person asks for it.`,
+        );
+    }
+
+    if (answer === "accept") {
+        return undefined;
+    }
+
+    return errorResult(
+        answer === "decline" ? "WRITE_DECLINED" : "WRITE_CANCELLED",
+        `the person ${answer === "decline" ? "declined" : "dismissed the prompt for"} this write. Nothing was written. Do not retry it unless the person asks for it again.`,
+    );
+};
+
+/**
  * Screen a proposed write.
  *
  * Returns the result to hand back — the `action_required` proposal on an
@@ -338,6 +394,9 @@ const actionRequired = (
  * on a call that said `confirmed: true`, which reads to a model like the
  * confirmation was accepted. The refusal names the window instead, so the client
  * goes back through its own review.
+ *
+ * With `approve` the person is asked instead and the digest is not consulted
+ * ({@link askPerson}).
  */
 const screenWriteConfirmation = async (
     client: LunoraClient,
@@ -345,7 +404,12 @@ const screenWriteConfirmation = async (
     confirmation: WriteConfirmation,
     sensitiveArgs: ReadonlyArray<string> = [],
     resend: ReadonlyArray<string> = GENERIC_RESEND_FIELDS,
+    approve?: HumanApproval,
 ): Promise<ToolResult | undefined> => {
+    if (approve !== undefined) {
+        return askPerson(proposal, sensitiveArgs, approve);
+    }
+
     if (!confirmation.confirmed || confirmation.actionDigest === undefined) {
         return actionRequired(proposal, await computeActionDigest(client, proposal), sensitiveArgs, resend);
     }
@@ -369,4 +433,5 @@ const screenWriteConfirmation = async (
     );
 };
 
+export type { HumanApproval };
 export { CONFIRMATION_TTL_MS, readConfirmation, screenWriteConfirmation, WRITE_CONFIRMATION_PROPERTIES };

@@ -53,7 +53,10 @@ export const createMcpFetchHandler = (options: McpFetchHandlerOptions): McpFetch
     return async (request: Request): Promise<Response> => {
         const { createLunoraMcpServer } = await import("./server");
 
-        return await serveStateless(await createLunoraMcpServer({ ...options, client }), request, { maxRequestBytes: options.maxRequestBytes });
+        // Forced off: a stateless request carries no session, so there is no client to ask, whatever `options` says.
+        return await serveStateless(await createLunoraMcpServer({ ...options, client, elicitWrites: false }), request, {
+            maxRequestBytes: options.maxRequestBytes,
+        });
     };
 };
 

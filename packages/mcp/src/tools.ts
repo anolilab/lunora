@@ -9,6 +9,7 @@ import { callObservabilityTool, OBSERVABILITY_TOOL_DEFINITIONS, OBSERVABILITY_TO
 import { callRowReadTool, ROW_READ_TOOL_DEFINITIONS, ROW_READ_TOOL_NAMES } from "./row-read-tools";
 import { errorFromThrown, errorResult, ok } from "./tool-result";
 import type { ToolDefinition, ToolInputSchema, ToolResult } from "./tool-types";
+import type { HumanApproval } from "./write-confirmation";
 import { readConfirmation, screenWriteConfirmation, WRITE_CONFIRMATION_PROPERTIES } from "./write-confirmation";
 
 /**
@@ -123,9 +124,9 @@ const WRITE_RUN_INPUT_SCHEMA: ToolInputSchema = {
     type: "object",
 };
 
-/** The two-step handshake, restated in every write tool's description because that is what the model actually reads. */
+/** How a write is confirmed, restated in every write tool's description because that is what the model actually reads. */
 const HANDSHAKE_DESCRIPTION =
-    'TWO-STEP: the first call does NOT execute. It returns status "action_required" with the proposed action, an actionDigest and the expiresAt it is good until; show that to a human, then call again before expiresAt with the IDENTICAL functionPath/args/shardKey plus confirmed: true and that actionDigest. Any change to the target or the arguments produces a different digest and needs a fresh review, and an expired digest is refused rather than re-proposed.';
+    'CONFIRMATION: when the client can prompt the person, the server asks them directly and the call returns once they answer: it runs only if they accept, and confirmed/actionDigest are ignored. Otherwise TWO-STEP: the first call does NOT execute. It returns status "action_required" with the proposed action, an actionDigest and the expiresAt it is good until; show that to a human, then call again before expiresAt with the IDENTICAL functionPath/args/shardKey plus confirmed: true and that actionDigest. Any change to the target or the arguments produces a different digest and needs a fresh review, and an expired digest is refused rather than re-proposed.';
 
 /** The write tool surface (mutations + actions). Exposed ONLY when writes are enabled. */
 const WRITE_TOOL_DEFINITIONS: ReadonlyArray<ToolDefinition> = [
@@ -311,10 +312,18 @@ const screenWrite = async (
     run: { args: Record<string, unknown>; functionPath: string; shardKey: string | undefined },
     input: Record<string, unknown>,
     sensitiveArgs: ReadonlyArray<string>,
+    approve: HumanApproval | undefined,
 ): Promise<ToolResult | undefined> => {
     const confirmation = readConfirmation(input);
 
-    return screenWriteConfirmation(client, { ...run, idempotencyKey: confirmation.idempotencyKey, kind, tool }, confirmation, sensitiveArgs);
+    return screenWriteConfirmation(
+        client,
+        { ...run, idempotencyKey: confirmation.idempotencyKey, kind, tool },
+        confirmation,
+        sensitiveArgs,
+        undefined,
+        approve,
+    );
 };
 
 /**
@@ -381,7 +390,7 @@ const callReadOnlyTool = async (client: LunoraAdminClient, name: string, input: 
  * two-step confirmation here, so "this server may write" and "this write was
  * reviewed" stay separate questions.
  */
-const callWriteTool = async (client: LunoraAdminClient, name: string, input: Record<string, unknown>): Promise<ToolResult> => {
+const callWriteTool = async (client: LunoraAdminClient, name: string, input: Record<string, unknown>, approve?: HumanApproval): Promise<ToolResult> => {
     if (name !== "lunora_run_action" && name !== "lunora_run_mutation") {
         throw new LunoraError("INTERNAL", `unknown write tool: ${name}`);
     }
@@ -397,7 +406,7 @@ const callWriteTool = async (client: LunoraAdminClient, name: string, input: Rec
     const descriptor = await assertRunnable(client, functionPath, kind);
     const sensitiveArgs = sensitiveArgumentNamesOf(descriptor);
 
-    const gate = await screenWrite(client, name, kind, { args, functionPath, shardKey }, input, sensitiveArgs);
+    const gate = await screenWrite(client, name, kind, { args, functionPath, shardKey }, input, sensitiveArgs, approve);
 
     if (gate !== undefined) {
         return gate;
@@ -456,8 +465,11 @@ interface ToolGateSpec {
  * that lived in only one of the two places would satisfy exactly half of it.
  */
 interface ToolFamily {
-    /** Dispatch a call this family owns. May throw; {@link callTool} turns that into an error result. */
-    call: (client: LunoraAdminClient, name: string, input: Record<string, unknown>) => Promise<ToolResult> | ToolResult;
+    /**
+     * Dispatch a call this family owns. May throw; {@link callTool} turns that into an error result.
+     * `approve` asks the person to approve a write, and only the write family reads it.
+     */
+    call: (client: LunoraAdminClient, name: string, input: Record<string, unknown>, approve?: HumanApproval) => Promise<ToolResult> | ToolResult;
     definitions: ReadonlyArray<ToolDefinition>;
     /** Absent for the always-exposed tiers. */
     gate?: ToolGateSpec;
@@ -545,6 +557,7 @@ const callTool = async (
     allowWrites = false,
     allowObservability = false,
     allowDataReads = false,
+    approve?: HumanApproval,
 ): Promise<ToolResult> => {
     const family = TOOL_FAMILIES.find((candidate) => candidate.names.has(name));
 
@@ -559,7 +572,7 @@ const callTool = async (
     }
 
     try {
-        return await family.call(client, name, input);
+        return await family.call(client, name, input, approve);
     } catch (error: unknown) {
         return errorFromThrown(error);
     }
