@@ -21,7 +21,7 @@
  * own writes) proceed unaffected.
  */
 import { constantTimeEqual } from "../../../shared/constant-time-equal";
-import { importHmacKey } from "../../../shared/hmac-key";
+import { signSiblingBody } from "../../../shared/relay-signature";
 import { shardCdcPageSize } from "./connector-cdc";
 import { toPortableDocument } from "./portable-json";
 import type { QueryCoordinator } from "./query-coordinator";
@@ -328,15 +328,8 @@ interface WebhookExportSinkConfig {
     url: string;
 }
 
-const textEncoder = new TextEncoder();
-
 /** Lowercase hex HMAC-SHA256 of `${timestamp}.${body}`; the signed payload shared by signing and verification. */
-const signPayload = async (secret: string, timestamp: string, body: string): Promise<string> => {
-    const key = await importHmacKey(secret);
-    const mac = await crypto.subtle.sign("HMAC", key, textEncoder.encode(`${timestamp}.${body}`));
-
-    return [...new Uint8Array(mac)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-};
+const signPayload = async (secret: string, timestamp: string, body: string): Promise<string> => signSiblingBody(secret, `${timestamp}.${body}`);
 
 const SIGNATURE_VERSION_PREFIX = "v1=";
 const DEFAULT_TOLERANCE_SECONDS = 300;
@@ -380,10 +373,16 @@ const verifyWebhookSignature = async (options: VerifyWebhookSignatureOptions): P
         return false;
     }
 
-    const provided = signature.startsWith(SIGNATURE_VERSION_PREFIX) ? signature.slice(SIGNATURE_VERSION_PREFIX.length) : signature;
+    if (!signature.startsWith(SIGNATURE_VERSION_PREFIX)) {
+        return false;
+    }
 
-    return constantTimeEqual(await signPayload(secret, timestamp, body), provided.toLowerCase());
+    return constantTimeEqual(await signPayload(secret, timestamp, body), signature.slice(SIGNATURE_VERSION_PREFIX.length).toLowerCase());
 };
+
+/** Header names are case-insensitive: lowercased, so a custom `X-Lunora-Signature` cannot sit next to the signing header and be merged into it by `fetch`. */
+const lowercaseKeys = (headers: Record<string, string> | undefined): Record<string, string> =>
+    Object.fromEntries(Object.entries(headers ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
 
 const WEBHOOK_ACTIONS: ReadonlySet<string> = new Set<WebhookExportAction>(["delete", "insert", "update"]);
 
@@ -475,7 +474,7 @@ const webhookExportSink = (config: WebhookExportSinkConfig): ExportSink => {
                     "x-lunora-cursor": String(batch.cursor),
                     "x-lunora-shard": batch.shardKey,
                     "x-lunora-sink": batch.sink,
-                    ...config.headers,
+                    ...lowercaseKeys(config.headers),
                     ...signingHeaders,
                 },
                 method: "POST",
