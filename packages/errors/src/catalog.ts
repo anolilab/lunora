@@ -201,6 +201,8 @@ const ERROR_CATALOG = {
     PRIVACY_REQUEST_OPEN: { status: 409, title: "A privacy request is already open" },
     /** `@lunora/privacy`: an erasure needs a recent sign-in, the same window account deletion uses. */
     PRIVACY_SESSION_NOT_FRESH: { status: 403, title: "Recent sign-in required" },
+    /** `@lunora/privacy`: a consent API request body failed validation. The code is part of the c15t wire contract (`cause.code`), so its name is fixed. */
+    INPUT_VALIDATION_FAILED: { status: 400, title: "Input validation failed" },
 
     /**
      * Signup rejected by `@lunora/auth`'s email-domain gate — a disposable/throwaway
