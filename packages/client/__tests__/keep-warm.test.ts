@@ -455,6 +455,24 @@ describe("keeping a live query warm", () => {
             client.close();
         });
 
+        it("leaves a query that already had a consumer alone when its preload is cancelled", () => {
+            expect.hasAssertions();
+
+            const client = makeClient();
+            const consumer = attach(client, {}, { keepWarmMs: WINDOW_MS });
+
+            fixture.open();
+
+            const cancel = client.preload(QUERY, {}, { keepWarmMs: WINDOW_MS * 2 });
+
+            consumer.stop();
+            cancel();
+
+            expect(framesOf("unsubscribe")).toHaveLength(0);
+
+            client.close();
+        });
+
         it("leaves the longer window a consumer set after the preload", () => {
             expect.hasAssertions();
 

@@ -1062,6 +1062,9 @@ class LunoraClient {
      */
     private readonly warmQueries = new WarmQueries();
 
+    /** Subscriptions a `preload` opened and no consumer has taken since: the only ones its cancel may retire. */
+    private readonly preloadOwned = new WeakSet<SubscriptionState>();
+
     /** Default window (ms) a query stays warm after its last consumer; `0` unsubscribes at once. */
     private readonly keepWarmMs: number;
 
@@ -3861,7 +3864,8 @@ class LunoraClient {
      * The window is `options.keepWarmMs`, else the client's {@link LunoraClientOptions.keepWarmMs}
      * when that is set, else 30 seconds. On a query that already has consumers it only lengthens the
      * window they leave behind; on one already warm it restarts it. The returned function drops a
-     * query that is still waiting with no consumer, and does nothing once one has attached.
+     * query this call opened that is still waiting with no consumer; it does nothing once a consumer has attached,
+     * and on a query that already existed.
      *
      * It is a live subscription, unlike the one-shot `preloadQuery` an SSR render embeds, and it
      * is subject to the same warm bound ({@link LunoraClientOptions.maxWarmQueries}).
@@ -3882,6 +3886,10 @@ class LunoraClient {
             // Attach and let go at once: the same path a consumer leaving takes, so it parks warm.
             this.subscribe(function_, args, () => undefined, { keepWarmMs: ms, shardKey: options.shardKey })();
             state = this.subscriptions.get(key);
+
+            if (state !== undefined) {
+                this.preloadOwned.add(state);
+            }
         } else {
             this.extendWarmWindow(state, ms);
 
@@ -3891,11 +3899,9 @@ class LunoraClient {
         }
 
         const preloaded = state;
-        // A consumer that came and went with a longer window has raised it past this one; its retention is not ours to cancel.
-        const heldFor = preloaded?.keepWarmMs;
 
         return () => {
-            if (preloaded !== undefined && this.warmQueries.has(preloaded) && preloaded.keepWarmMs === heldFor) {
+            if (preloaded !== undefined && this.preloadOwned.has(preloaded) && this.warmQueries.has(preloaded)) {
                 this.unwarm(preloaded);
             }
         };
@@ -6631,6 +6637,7 @@ class LunoraClient {
         }
 
         this.warmQueries.take(state);
+        this.preloadOwned.delete(state);
         this.emitSyncStatus();
 
         return state;
