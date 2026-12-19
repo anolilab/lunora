@@ -536,8 +536,6 @@ const planPendingFile = async (
         const { statementText } = scan;
         const isDestructive = firstDestructive(scan) !== undefined;
 
-        noteStatement(statementText, observed, tableWide);
-
         if (isDestructive) {
             destructive.push(statementText);
         }
@@ -549,7 +547,15 @@ const planPendingFile = async (
         // `ADD COLUMN` has no `IF NOT EXISTS`, and the worker adds a `.global()` column itself the first time it
         // touches the table. Running the statement anyway would fail on the duplicate and roll the whole file back.
         // eslint-disable-next-line no-await-in-loop -- statements are checked in file order, one catalog read each
-        if (await isAlreadyPresent(client, statementText, changed, prior)) {
+        const alreadyDone = await isAlreadyPresent(client, statementText, changed, prior);
+
+        // A rename that is already done changed nothing, so it leaves the catalog the next statement reads current; a skipped
+        // ADD COLUMN still records its column as present.
+        if (!alreadyDone || addedColumn(statementText) !== undefined) {
+            noteStatement(statementText, observed, tableWide);
+        }
+
+        if (alreadyDone) {
             skipped.push(statementText);
             continue;
         }
