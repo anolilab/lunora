@@ -308,11 +308,6 @@ interface ActionCallOptions {
     signal?: AbortSignal;
 }
 
-/**
- * True when `function_` is a reference to a function with a `v.sensitive`
- * argument: the generated `api` types it `& { readonly sensitive: true }` and emits
- * the same flag at runtime.
- */
 /** Whether a subscription rides the same shard socket as `shardKey`. */
 const onSameSocket = (shardKey: string | undefined): ((state: { shardKey?: string }) => boolean) => {
     const key = connectionKey(shardKey);
@@ -320,6 +315,11 @@ const onSameSocket = (shardKey: string | undefined): ((state: { shardKey?: strin
     return (state) => connectionKey(state.shardKey) === key;
 };
 
+/**
+ * True when `function_` is a reference to a function with a `v.sensitive`
+ * argument: the generated `api` types it `& { readonly sensitive: true }` and emits
+ * the same flag at runtime.
+ */
 const isSensitiveReference = (function_: FunctionReference): boolean => (function_ as { sensitive?: unknown }).sensitive === true;
 
 /**
@@ -1502,7 +1502,7 @@ class LunoraClient {
         this.connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
         this.rpcTimeoutMs = options.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
         this.keepWarmMs = warmWindow(options.keepWarmMs);
-        this.maxWarmQueries = Math.max(1, Math.floor(options.maxWarmQueries ?? DEFAULT_MAX_WARM_QUERIES));
+        this.maxWarmQueries = Number.isFinite(options.maxWarmQueries) ? Math.max(1, Math.floor(options.maxWarmQueries as number)) : DEFAULT_MAX_WARM_QUERIES;
         this.managedSocketOptions = {
             connectTimeoutMs: this.connectTimeoutMs,
             heartbeatIntervalMs: this.heartbeatIntervalMs,
@@ -3891,9 +3891,11 @@ class LunoraClient {
         }
 
         const preloaded = state;
+        // A consumer that came and went with a longer window has raised it past this one; its retention is not ours to cancel.
+        const heldFor = preloaded?.keepWarmMs;
 
         return () => {
-            if (preloaded !== undefined && this.warmQueries.has(preloaded)) {
+            if (preloaded !== undefined && this.warmQueries.has(preloaded) && preloaded.keepWarmMs === heldFor) {
                 this.unwarm(preloaded);
             }
         };

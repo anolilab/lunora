@@ -26,8 +26,8 @@ const Reader = ({ keepWarmMs }: { keepWarmMs?: number }): ReactElement => {
     return <div />;
 };
 
-const unsubscribes = (): number => fixture.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.type === "unsubscribe").length;
-const subscribes = (): number => fixture.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.type === "subscribe").length;
+const unsubscribes = (): number => fixture.sockets.flatMap((socket) => socket.frames()).filter((frame) => frame.type === "unsubscribe").length;
+const subscribes = (): number => fixture.sockets.flatMap((socket) => socket.frames()).filter((frame) => frame.type === "subscribe").length;
 
 const tree = (client: LunoraClient, first: number, second?: number): ReactElement => (
     <LunoraProvider client={client}>

@@ -11,13 +11,13 @@ import { createProvenanceFixture, QUERY } from "./lib/provenance-fixture";
  * Every window below is run on fake timers, never a real wait.
  */
 
-const WINDOW_MS = 5000;
+const WINDOW_MS = 4321;
 
 let fixture: ProvenanceFixture;
 
 const makeClient = (client: Partial<LunoraClientOptions> = {}): LunoraClient => fixture.makeClient(undefined, { client });
 
-const framesOf = (type: string): Record<string, unknown>[] => (fixture.socket()?.sent ?? []).filter((message) => message.type === type);
+const framesOf = (type: string): Record<string, unknown>[] => (fixture.socket()?.frames() ?? []).filter((message) => message.type === type);
 
 /** The id the newest `subscribe` frame for `args` carries, so a test answers one query among several. */
 const argsOfFrame = (frame: Record<string, unknown>): string => JSON.stringify((frame.query as { args?: unknown } | undefined)?.args);
@@ -147,8 +147,8 @@ describe("keeping a live query warm", () => {
         expect.hasAssertions();
 
         const client = makeClient();
-        const short = attach(client, {}, { keepWarmMs: 100 });
         const long = attach(client, {}, { keepWarmMs: WINDOW_MS });
+        const short = attach(client, {}, { keepWarmMs: 100 });
 
         fixture.open();
         short.stop();
@@ -160,6 +160,38 @@ describe("keeping a live query warm", () => {
         vi.advanceTimersByTime(1);
 
         expect(framesOf("unsubscribe")).toHaveLength(1);
+
+        client.close();
+    });
+
+    it("holds a window longer than a timer can, not none", () => {
+        expect.hasAssertions();
+
+        const client = makeClient({ keepWarmMs: 3_000_000_000 });
+
+        attach(client, {}).stop();
+        fixture.open();
+        vi.advanceTimersByTime(WINDOW_MS);
+
+        expect(framesOf("unsubscribe")).toHaveLength(0);
+
+        client.close();
+    });
+
+    it("bounds the warm queries even when maxWarmQueries is not a number", () => {
+        expect.hasAssertions();
+
+        const client = makeClient({ keepWarmMs: WINDOW_MS, maxWarmQueries: Number.NaN });
+
+        const handles = Array.from({ length: 12 }, (_, index) => attach(client, { n: index }));
+
+        fixture.open();
+
+        for (const handle of handles) {
+            handle.stop();
+        }
+
+        expect(framesOf("unsubscribe")).toHaveLength(4);
 
         client.close();
     });
@@ -212,7 +244,7 @@ describe("keeping a live query warm", () => {
 
         attach(client, { mounted: 24 });
 
-        const frames = fixture.socket()?.sent ?? [];
+        const frames = fixture.socket()?.frames() ?? [];
         const evicted = frames.findIndex((frame) => frame.type === "unsubscribe");
         const created = frames.findIndex((frame) => frame.type === "subscribe" && argsOfFrame(frame) === JSON.stringify({ mounted: 24 }));
 
@@ -281,7 +313,7 @@ describe("keeping a live query warm", () => {
 
             expect(second.values).toStrictEqual([]);
             expect(second.provenance()).toStrictEqual({ status: "loading" });
-            expect(fixture.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.type === "subscribe")).toHaveLength(2);
+            expect(fixture.sockets.flatMap((socket) => socket.frames()).filter((frame) => frame.type === "subscribe")).toHaveLength(2);
 
             client.close();
         });
@@ -419,6 +451,25 @@ describe("keeping a live query warm", () => {
 
             expect(framesOf("unsubscribe")).toHaveLength(1);
             expect(consumer.provenance()).toStrictEqual({ status: "loading" });
+
+            client.close();
+        });
+
+        it("leaves the longer window a consumer set after the preload", () => {
+            expect.hasAssertions();
+
+            const client = makeClient();
+            const cancel = client.preload(QUERY, {}, { keepWarmMs: WINDOW_MS });
+
+            fixture.open();
+            attach(client, {}, { keepWarmMs: WINDOW_MS * 4 }).stop();
+            cancel();
+
+            expect(framesOf("unsubscribe")).toHaveLength(0);
+
+            vi.advanceTimersByTime(WINDOW_MS * 4);
+
+            expect(framesOf("unsubscribe")).toHaveLength(1);
 
             client.close();
         });
