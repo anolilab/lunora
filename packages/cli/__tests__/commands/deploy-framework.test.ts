@@ -505,7 +505,11 @@ describe("lunora deploy — a service's client build", () => {
         mkdirSync(join(workdir, "public"), { recursive: true });
         writeFileSync(join(workdir, "public", "_headers"), "/*\n  X-A: 1", "utf8");
         writeFileSync(join(workdir, "wrangler.jsonc"), wranglerWith({ assets: { directory: "public" }, main: "index.js" }), "utf8");
-        writeFileSync(join(workdir, "package.json"), JSON.stringify({ dependencies: { "@lunora/d1": "1.0.0", "@lunora/storage": "1.0.0" }, name: "app", scripts: { postcodegen: "node ./patch.mjs" } }), "utf8");
+        writeFileSync(
+            join(workdir, "package.json"),
+            JSON.stringify({ dependencies: { "@lunora/d1": "1.0.0", "@lunora/storage": "1.0.0" }, name: "app", scripts: { postcodegen: "node ./patch.mjs" } }),
+            "utf8",
+        );
 
         const { calls, spawner } = createRecordingSpawner();
         const overLimit = async (descriptor: Parameters<typeof spawner>[0]) => {
