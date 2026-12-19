@@ -63,7 +63,8 @@ import type { Validator } from "@lunora/values";
 
 import composeMiddleware from "./builder/compose-middleware";
 import type { Middleware } from "./builder/types";
-import { validateGlobalVectors, validateIndexFields, validateRenames, validateTableModes } from "./schema";
+import { validateGlobalVectors, validateIndexFields, validateTableModes } from "./schema";
+import validateRenames from "./schema-renames";
 import validateThroughRelations from "./schema-through";
 import type {
     AggregateIndexDefinition,
