@@ -114,6 +114,10 @@ mask({
   Tables with no mask policy are unaffected.
 
     ```ts
+    import { indexFieldsFromSchema, mask } from "lunorash/server";
+
+    import schema from "./schema";
+
     mask({ users: { ssn: "redact" } }, { indexFields: indexFieldsFromSchema(schema) });
     ```
 

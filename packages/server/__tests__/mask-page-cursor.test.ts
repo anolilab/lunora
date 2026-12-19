@@ -234,6 +234,38 @@ describe("mask — a masked column's raw value cannot leave through a cursor or 
             ).rejects.toMatchObject(refused);
         });
 
+        it("names the stale map, not a missing option, when a supplied map lacks the index", async () => {
+            expect.assertions(1);
+
+            await expect(
+                asQuery({ indexFields: { users: { index: { by_name: ["name"] } } } }, async (db) =>
+                    db.query("users").withIndex("by_ssn").paginate({ numItems: 2 }),
+                ),
+            ).rejects.toThrow("indexFields map has no entry");
+        });
+
+        it("reads a table whose policy entry masks no column", async () => {
+            expect.assertions(1);
+
+            const page = await lunora.query
+                .use(maskForTest({ users: {} }))
+                .query(async ({ ctx }) => (ctx.db as unknown as Db).query("users").withIndex("by_ssn").paginate({ numItems: 2 }))
+                .handler(
+                    {
+                        auth: {
+                            getIdentity: async () => {
+                                return { roles: [], userId: "u1" };
+                            },
+                            userId: "u1",
+                        },
+                        db: raw,
+                    } satisfies TestContext,
+                    {},
+                );
+
+            expect(page.page.map((row) => row["ssn"])).toStrictEqual(SSNS.slice(0, 2));
+        });
+
         it("refuses a table the supplied map does not list at all", async () => {
             expect.assertions(1);
 

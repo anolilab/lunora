@@ -1294,7 +1294,7 @@ const validateIndexFields = (tables: Record<string, TableDefinition>): void => {
  * unambiguously denote a different index per kind. A flat map would let one
  * kind's fields silently shadow another's for a colliding name, producing a
  * wrong-namespace answer from the mask guard (checking the wrong index's
- * fields) instead of the documented fail-open (missing lookup) — see plan 258.
+ * fields) instead of refusing the read.
  */
 type IndexFieldsByTable = Readonly<
     Record<

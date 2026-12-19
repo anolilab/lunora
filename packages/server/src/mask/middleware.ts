@@ -564,8 +564,8 @@ const wrapDatabase = <Context>(
      * index NAME can legally denote a different index per kind. Looking up only
      * `[tableName][indexName]` on a flat map would let one kind's fields shadow
      * another's for a colliding name — checking the wrong index's fields instead
-     * of the documented fail-open — which is exactly the bug this kind parameter
-     * closes (plan 258). Fails CLOSED whenever the map has no entry for the
+     * of refusing the read — which is exactly the bug this kind parameter
+     * closes. Fails CLOSED whenever the map has no entry for the
      * table/kind/index being read — `indexFields` omitted, partial, or built from an
      * older schema — because an index it cannot see the fields of is one it cannot
      * clear (an index name that does not exist errors downstream anyway, so refusing
@@ -575,22 +575,20 @@ const wrapDatabase = <Context>(
     const assertIndexDeclarationAllowed = (tableName: string, indexName: string, method: string, kind: "geo" | "index" | "rank"): void => {
         const columns = perTable.get(tableName);
 
-        if (!columns) {
+        // A policy entry with no columns masks nothing, so no index over the table can carry a hidden value.
+        if (!columns || Object.keys(columns).length === 0) {
             return;
         }
 
         const declaredFields = indexFields?.[tableName]?.[kind]?.[indexName];
 
-        // Fail CLOSED on an index the map does not declare — whether the map is absent, partial, or built from a
-        // schema that predates the index. An index read orders rows, and a keyset cursor (`continueCursor` /
-        // `splitCursor`, a rank key) is the base64 of the sort-key values, so an index over a masked column hands
-        // the raw value back next to a nulled cell. A caller can also forge a cursor from a guess and seek by the
-        // hidden value, which no output rewrite can close. An index this middleware cannot see the fields of is an
-        // index it cannot clear, so it refuses rather than guess.
+        // Refusing here, not passing, is what keeps the cursor leak closed: see the module docblock.
         if (!declaredFields) {
             throw new LunoraError(
                 "MASK_UNSUPPORTED",
-                `${method}() reading masked table "${tableName}" via index "${indexName}" cannot be checked because mask() has no declaration for it: pass indexFields — mask(policies, { indexFields: indexFieldsFromSchema(schema) })`,
+                indexFields
+                    ? `${method}() reading masked table "${tableName}" via ${kind} index "${indexName}" cannot be checked because the indexFields map has no entry for it: rebuild it from the current schema with indexFieldsFromSchema(schema)`
+                    : `${method}() reading masked table "${tableName}" via index "${indexName}" cannot be checked because mask() has no declaration for it: pass indexFields — mask(policies, { indexFields: indexFieldsFromSchema(schema) })`,
             );
         }
 
