@@ -178,8 +178,9 @@ the arguments as the subscription sent them.
   would return PII in the clear.
 - **Advisor**: the [`mask_index_fields_undeclared`](/docs/concepts/advisors) lint
   warns at codegen time when a `mask()` call covers a table that has indexes but
-  its `indexFields` is missing or omits some of them, so the `MASK_UNSUPPORTED`
-  on the first indexed read shows up before the app runs. Static analysis only.
+  its `indexFields` is missing or omits some of them, so the read `mask()` would
+  refuse is flagged before the app runs. It checks declarations, not columns: an
+  index over a masked column stays refused even when declared. Static analysis only.
 
 ## See also
 

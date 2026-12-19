@@ -48,7 +48,7 @@ describe("mask_index_fields_undeclared", () => {
 
         expect(findings).toHaveLength(1);
         expect(findings[0]).toMatchObject({
-            cacheKey: "mask_index_fields_undeclared:users:7:users",
+            cacheKey: "mask_index_fields_undeclared:users:listUsers:users",
             level: "WARN",
             metadata: { exportName: "listUsers", file: "users", line: 7, table: "users", undeclaredIndexes: ["by_dept", "by_ssn", "by_ssn_rank"] },
             name: "mask_index_fields_undeclared",
@@ -129,6 +129,20 @@ describe("mask_index_fields_undeclared", () => {
         expect(run([call({ tables: ["posts"] })])).toHaveLength(0);
         expect(run([call({ tables: ["unknown_table"] })])).toHaveLength(0);
         expect(run([call({ tables: [] })])).toHaveLength(0);
+    });
+
+    it("keys procedures that share one mask() call apart", () => {
+        expect.assertions(1);
+
+        const keys = run([call({ exportName: "listUsers" }), call({ exportName: "countUsers" })]).map((finding) => finding.cacheKey);
+
+        expect(new Set(keys).size).toBe(2);
+    });
+
+    it("tells the developer a declared index over a masked column is still refused", () => {
+        expect.assertions(1);
+
+        expect(run([call()])[0]?.detail).toContain("stays refused even when declared");
     });
 
     it("reports one finding per masked table", () => {

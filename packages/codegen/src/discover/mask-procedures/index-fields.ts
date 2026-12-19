@@ -2,23 +2,14 @@ import type { Node as TsNode, ObjectLiteralExpression, Project } from "ts-morph"
 import { Node } from "ts-morph";
 
 import type { MaskIndexFieldsIR } from "../../ir";
-import { listLunoraSourceFiles, lunoraRelativePath } from "../ast";
+import { findObjectProperty, listLunoraSourceFiles, lunoraRelativePath } from "../ast";
 import { resolvesToImportedName } from "../callee";
 import exportedProcedureChains from "../functions/exported-procedure-chains";
-import { maskCallsInChain, memberName } from "./internal/mask-call";
+import { hasComputedName, maskCallsInChain, memberName } from "./internal/mask-call";
 
 type Declared = MaskIndexFieldsIR["declared"];
 
 const isKind = (value: string): value is Declared[number]["kind"] => value === "geo" || value === "index" || value === "rank";
-
-/**
- * `memberName` resolves a computed key to its bracketed source text, which would
- * read as a real table or index name and report an index as undeclared. A
- * computed key makes the whole map unreadable instead.
- */
-const isComputed = (member: TsNode): boolean =>
-    (Node.isPropertyAssignment(member) || Node.isMethodDeclaration(member) || Node.isGetAccessorDeclaration(member)) &&
-    Node.isComputedPropertyName(member.getNameNode());
 
 /** The nested object literal behind a plain `name: { … }` property, or `undefined` for anything else. */
 const objectValue = (member: TsNode): ObjectLiteralExpression | undefined => {
@@ -40,7 +31,7 @@ const readDeclared = (map: ObjectLiteralExpression): Declared | undefined => {
         const table = memberName(tableMember);
         const kinds = objectValue(tableMember);
 
-        if (table === undefined || kinds === undefined || isComputed(tableMember)) {
+        if (table === undefined || kinds === undefined || hasComputedName(tableMember)) {
             return undefined;
         }
 
@@ -48,14 +39,14 @@ const readDeclared = (map: ObjectLiteralExpression): Declared | undefined => {
             const kind = memberName(kindMember);
             const names = objectValue(kindMember);
 
-            if (kind === undefined || !isKind(kind) || names === undefined || isComputed(kindMember)) {
+            if (kind === undefined || !isKind(kind) || names === undefined || hasComputedName(kindMember)) {
                 return undefined;
             }
 
             for (const nameMember of names.getProperties()) {
                 const name = memberName(nameMember);
 
-                if (name === undefined || !Node.isPropertyAssignment(nameMember) || isComputed(nameMember)) {
+                if (name === undefined || !Node.isPropertyAssignment(nameMember) || hasComputedName(nameMember)) {
                     return undefined;
                 }
 
@@ -78,11 +69,11 @@ const classifyOptions = (options: TsNode | undefined): Pick<MaskIndexFieldsIR, "
     }
 
     // A spread or a computed key may carry `indexFields`, so a literal without the key is "absent" only when it has neither.
-    if (options.getProperties().some((property) => Node.isSpreadAssignment(property) || isComputed(property))) {
+    if (options.getProperties().some((property) => Node.isSpreadAssignment(property) || hasComputedName(property))) {
         return { declared: [], source: "unknown" };
     }
 
-    const property = options.getProperties().find((member) => memberName(member) === "indexFields");
+    const property = findObjectProperty(options, "indexFields");
 
     if (property === undefined) {
         return { declared: [], source: "absent" };
@@ -103,13 +94,26 @@ const classifyOptions = (options: TsNode | undefined): Pick<MaskIndexFieldsIR, "
     return { declared: [], source: "unknown" };
 };
 
-/** The table keys of a `mask(policies)` object literal; a non-literal policy yields none. */
+/**
+ * The tables a `mask(policies)` object literal masks; a non-literal policy yields none. A computed key is not a
+ * table name, and an entry with no columns masks nothing, which the runtime guard exempts from `indexFields`.
+ */
 const policyTables = (policies: TsNode | undefined): string[] => {
     if (!policies || !Node.isObjectLiteralExpression(policies)) {
         return [];
     }
 
-    return policies.getProperties().flatMap((member) => memberName(member) ?? []);
+    return policies.getProperties().flatMap((member) => {
+        const name = memberName(member);
+
+        if (name === undefined || hasComputedName(member)) {
+            return [];
+        }
+
+        const columns = objectValue(member);
+
+        return columns?.getProperties().length === 0 ? [] : [name];
+    });
 };
 
 /**

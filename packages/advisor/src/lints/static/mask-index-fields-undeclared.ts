@@ -20,8 +20,8 @@ const toFinding = (lint: Lint, call: AdvisorMaskIndexFields, tableName: string, 
     const list = undeclared.map((name) => `\`${name}\``).join(", ");
 
     return emit(lint, {
-        cacheKey: `mask_index_fields_undeclared:${call.file}:${call.line.toString()}:${tableName}`,
-        detail: `\`${call.exportName}\` in ${call.file} masks table \`${tableName}\` but ${call.source === "absent" ? "passes no `indexFields`" : "its `indexFields` omits"} ${undeclared.length === 1 ? "index" : "indexes"} ${list}. Reading \`${tableName}\` through ${undeclared.length === 1 ? "it" : "one of them"} throws \`MASK_UNSUPPORTED\`; pass \`indexFields: indexFieldsFromSchema(schema)\`.`,
+        cacheKey: `mask_index_fields_undeclared:${call.file}:${call.exportName}:${tableName}`,
+        detail: `\`${call.exportName}\` in ${call.file} masks table \`${tableName}\` but ${call.source === "absent" ? "passes no `indexFields`" : "its `indexFields` omits"} ${undeclared.length === 1 ? "index" : "indexes"} ${list}. \`mask()\` refuses a read of \`${tableName}\` through an index it has no declaration for (\`MASK_UNSUPPORTED\`): declare ${undeclared.length === 1 ? "it" : "them"} with \`indexFields: indexFieldsFromSchema(schema)\`. An index over a masked column stays refused even when declared.`,
         metadata: { exportName: call.exportName, ...declarationSiteFields(call), table: tableName, undeclaredIndexes: undeclared },
     });
 };

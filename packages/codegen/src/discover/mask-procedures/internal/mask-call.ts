@@ -38,7 +38,7 @@ const isMaskCall = (node: TsNode): boolean => {
  *
  * A string-literal key is read through `propertyKeyName`, the one helper every
  * discover pass uses for this. A COMPUTED key over a non-literal expression
- * still resolves to its bracketed source text rather than `undefined` — deliberate, and `hasComputedName` in `has-non-literal-policy`
+ * still resolves to its bracketed source text rather than `undefined` — deliberate, and `hasComputedName` below
  * rejects those independently rather than relying on this returning `undefined`.
  */
 const memberName = (member: TsNode): string | undefined => {
@@ -85,4 +85,23 @@ const strategyOf = (columnProperty: TsNode): MaskColumnMetadataIR["strategy"] =>
     return "custom";
 };
 
-export { isMaskCall, maskCallsInChain, memberName, strategyOf };
+/**
+ * True when `member` has a name `memberName` would resolve, but the name
+ * is COMPUTED (`[expr]: …`) rather than a plain identifier/string/numeric
+ * literal — e.g. `mask({ [tableName]: { email: "redact" } })`. Whether
+ * ts-morph's `getName()` renders the bracketed source text or throws for such
+ * a member, neither is a table/column name codegen can trust enumerating
+ * against, so this is checked independently of `memberName` rather than
+ * relying on it returning `undefined`. Covers every member kind `memberName`
+ * accepts except `ShorthandPropertyAssignment`, which can't have a computed
+ * name by grammar.
+ */
+const hasComputedName = (member: TsNode): boolean => {
+    if (Node.isPropertyAssignment(member) || Node.isMethodDeclaration(member) || Node.isGetAccessorDeclaration(member)) {
+        return Node.isComputedPropertyName(member.getNameNode());
+    }
+
+    return false;
+};
+
+export { hasComputedName, isMaskCall, maskCallsInChain, memberName, strategyOf };

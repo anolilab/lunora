@@ -61,6 +61,12 @@ const SOURCE = `${PREAMBLE}
 
     export const quotedKey = c.query.use(mask({ users: { ssn: "redact" } }, { "indexFields": indexFieldsFromSchema(schema) })).query(() => null);
 
+    export const emptyEntry = c.query.use(mask({ users: {} })).query(() => null);
+
+    export const emptyBesideMasked = c.query.use(mask({ users: { ssn: "redact" }, orders: {} })).query(() => null);
+
+    export const computedPolicyKey = c.query.use(mask({ [shared.table as string]: { ssn: "redact" }, users: { ssn: "redact" } })).query(() => null);
+
     export const hoistedPolicy = c.query.use(mask(shared as MaskPolicies)).query(() => null);
 
     export const unmasked = c.query.query(() => null);
@@ -86,7 +92,7 @@ describe("discoverMaskIndexFields", () => {
     it("records one row per mask() call and none for an unmasked procedure", () => {
         expect.assertions(2);
 
-        expect(rows).toHaveLength(13);
+        expect(rows).toHaveLength(16);
         expect(rowFor("unmasked")).toBeUndefined();
     });
 
@@ -94,7 +100,8 @@ describe("discoverMaskIndexFields", () => {
         expect.assertions(2);
 
         expect(rowFor("fromSchema")).toMatchObject({ exportName: "fromSchema", file: "users", tables: ["users", "orders"] });
-        expect(rowFor("noOptions")?.line).toBeGreaterThan(0);
+        // The `.use(mask(...))` line, one below `export const fromSchema`, not the declaration line.
+        expect(rowFor("fromSchema")?.line).toBe(SOURCE.split("\n").findIndex((line) => line.includes('mask({ users: { ssn: "redact" }, orders')) + 1);
     });
 
     it("classifies a missing options argument and an options literal without the key as absent", () => {
@@ -136,6 +143,19 @@ describe("discoverMaskIndexFields", () => {
         expect(rowFor("computedTable")?.source).toBe("unknown");
         expect(rowFor("computedKey")?.source).toBe("unknown");
         expect(rowFor("quotedKey")?.source).toBe("schema");
+    });
+
+    it("leaves out a policy entry that masks no column, which the runtime guard exempts", () => {
+        expect.assertions(2);
+
+        expect(rowFor("emptyEntry")?.tables).toStrictEqual([]);
+        expect(rowFor("emptyBesideMasked")?.tables).toStrictEqual(["users"]);
+    });
+
+    it("does not take a computed policy key for a table name", () => {
+        expect.assertions(1);
+
+        expect(rowFor("computedPolicyKey")?.tables).toStrictEqual(["users"]);
     });
 
     it("records no tables for a policy that is not an object literal", () => {
