@@ -161,7 +161,10 @@ triage state, so a later error regresses it and fires again.
 `send` that throws is contained: the row is retried after 30 seconds, doubling up
 to 30 minutes, and parked after 8 attempts (`requeueParkedAlertDeliveries` puts
 parked rows back). It never throws for a sender failure, so it cannot fail a
-request or the tick that calls it. `readAlertStates` and `readAlertDeliveries`
+request or the tick that calls it. The outbox keeps the newest 500 rows that are
+delivered or parked and never trims one still waiting to be sent; the error text of
+a failing sender is cut to 300 characters. An issue incident whose issue left the request log
+more than 30 days ago is forgotten. `readAlertStates` and `readAlertDeliveries`
 list the incidents and the recent firings.
 
 Each shard evaluates its own data, so one incident that spans several shards

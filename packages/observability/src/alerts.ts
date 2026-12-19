@@ -2,8 +2,9 @@
  * Alert rules over data the shard already records: error Issues, the minute
  * buckets behind function metrics, and the request log.
  *
- * Evaluation is a pure read of those tables plus a write of its own two small
- * ones, called with an injected `now` from a periodic background tick. Nothing
+ * Evaluation is a pure read of those tables plus writes to its own three small
+ * ones (rule baselines, incident state, the delivery outbox), called with an
+ * injected `now` from a periodic background tick. Nothing
  * here runs on a request or on the metric flush, so a shard with no rules (or
  * rules that never match) pays nothing per request. A firing is written to a
  * durable outbox; {@link deliverPendingAlerts} sends it through a caller-supplied
@@ -19,7 +20,7 @@ import { ensureFunctionMetricsTables, FUNCTION_METRICS_BUCKET_MS, FUNCTION_METRI
 import type { IssueSeverity } from "./issue-state";
 import { readIssueStates, upsertIssueState } from "./issue-state";
 import { ensureRequestLogTable, readErrorIssues, REQUEST_LOG_TABLE } from "./request-log";
-import { runSql } from "./run-sql";
+import { runSql, SQL_NULL } from "./run-sql";
 
 /** First evaluation time of each rule; issues present then are recorded silently. */
 const ALERT_RULES_TABLE = "__lunora_alert_rules__";
@@ -45,8 +46,19 @@ const ALERT_DELIVERY_BASE_DELAY_MS = 30_000;
 /** Ceiling on the retry delay. */
 const ALERT_DELIVERY_MAX_DELAY_MS = 1_800_000;
 
-/** Most recent outbox rows kept; older ones are trimmed on each firing. */
+/**
+ * Most recent outbox rows kept; older delivered or parked ones are trimmed on each firing. A row still
+ * awaiting delivery is never trimmed: its incident is already recorded as notified, so dropping it
+ * would lose the notification for good. Pending rows stay bounded because a failing one parks after
+ * {@link ALERT_DELIVERY_MAX_ATTEMPTS} attempts.
+ */
 const ALERT_DELIVERIES_RETENTION = 500;
+
+/** An issue incident whose Issue has left the request log this long ago is forgotten, so the state table does not grow with every hash ever seen. */
+const ALERT_ISSUE_STATE_RETENTION_MS = 30 * 86_400_000;
+
+/** Longest sender error text kept in the outbox; a sender may echo a response body. */
+const ALERT_DELIVERY_ERROR_MAX_LENGTH = 300;
 
 /** Rows one {@link deliverPendingAlerts} pass attempts, so a backlog drains across ticks. */
 const ALERT_DELIVERY_BATCH = 20;
@@ -152,10 +164,6 @@ interface AlertDeliveryReport {
 }
 
 const ALERT_STATUSES: ReadonlyArray<AlertStatus> = ["acked", "cleared", "firing", "resolved"];
-
-// SQL NULL is the correct bind for an absent column; the codebase otherwise avoids `null`.
-// eslint-disable-next-line unicorn/no-null -- see above
-const SQL_NULL = null;
 
 /** Finite and above zero; `NaN` and `Infinity` are refused too, which a `<= 0` check would let through. */
 const isPositive = (value: number): boolean => Number.isFinite(value) && value > 0;
@@ -288,26 +296,40 @@ const readRuleStates = (sql: SqlExec, ruleName: string): Map<string, AlertState>
             .map((row) => [row.subject, hydrateState(row)]),
     );
 
-/** Record that `firing` was notified: open or refresh its incident row and queue the delivery. */
-const recordFiring = (sql: SqlExec, firing: AlertFiring, existing: AlertState | undefined): void => {
+/**
+ * Record that `firing` was notified: open or refresh its incident row and queue the delivery. Anything
+ * but a reminder starts a new incident, so its first-fired time starts over; `fired_count` stays a
+ * running total of notifications.
+ */
+const recordFiring = (sql: SqlExec, firing: AlertFiring): void => {
     runSql(
         sql,
         `INSERT INTO "${ALERT_STATE_TABLE}" (${STATE_COLUMNS}) VALUES (?, ?, 'firing', ?, ?, 1, ?, ?)
          ON CONFLICT(rule_name, subject) DO UPDATE SET
-            status = 'firing', last_notified_at = excluded.last_notified_at, fired_count = fired_count + 1, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+            status = 'firing', first_fired_at = CASE WHEN ? THEN excluded.first_fired_at ELSE first_fired_at END,
+            last_notified_at = excluded.last_notified_at, fired_count = fired_count + 1, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
         firing.ruleName,
         firing.subject,
-        existing?.firstFiredAt ?? firing.firedAt,
+        firing.firedAt,
         firing.firedAt,
         firing.firedAt,
         SQL_NULL,
+        firing.reason === "reminder" ? 0 : 1,
     );
 
     runSql(sql, `INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at) VALUES (?, ?)`, JSON.stringify(firing), firing.firedAt);
-    runSql(sql, `DELETE FROM "${ALERT_DELIVERIES_TABLE}" WHERE seq <= (SELECT MAX(seq) - ? FROM "${ALERT_DELIVERIES_TABLE}")`, ALERT_DELIVERIES_RETENTION);
+    runSql(
+        sql,
+        `DELETE FROM "${ALERT_DELIVERIES_TABLE}" WHERE seq <= (SELECT MAX(seq) - ? FROM "${ALERT_DELIVERIES_TABLE}") AND (delivered_at IS NOT NULL OR parked = 1)`,
+        ALERT_DELIVERIES_RETENTION,
+    );
 };
 
-/** Record an Issue seen at a rule's first evaluation without notifying. */
+/**
+ * Record an Issue seen at a rule's first evaluation without notifying. The row is `acked` with
+ * `fired_count = 0`: it makes the Issue "already announced" for the evaluator, and `readAlertStates`
+ * hides it because nothing was ever notified.
+ */
 const recordBaselineIssue = (sql: SqlExec, ruleName: string, hash: string, now: number): void => {
     runSql(
         sql,
@@ -374,8 +396,17 @@ const evaluateIssueRule = (sql: SqlExec, rule: IssueAlertRule, now: number, firi
                 title: reason === "regressed" ? `Regressed: ${issue.title}` : `New error: ${issue.title}`,
             };
 
-            recordFiring(sql, firing, existing);
+            recordFiring(sql, firing);
             firings.push(firing);
+        }
+    }
+
+    // In JS, not one `NOT IN (...)` delete: a Durable Object binds at most 100 parameters per statement.
+    const visible = new Set(issues.map((issue) => issue.hash));
+
+    for (const state of states.values()) {
+        if (!visible.has(state.subject) && now - state.updatedAt > ALERT_ISSUE_STATE_RETENTION_MS) {
+            runSql(sql, `DELETE FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND subject = ?`, rule.name, state.subject);
         }
     }
 };
@@ -493,8 +524,7 @@ const evaluateMetricRule = (sql: SqlExec, rule: ErrorRateAlertRule | LatencyAler
         title: `${rule.kind === "errorRate" ? "Error rate" : "Latency"} alert: ${rule.name}`,
     };
 
-    // A breach that follows a clear is a new incident: its first-fired time starts over.
-    recordFiring(sql, firing, existing?.status === "cleared" ? undefined : existing);
+    recordFiring(sql, firing);
     firings.push(firing);
 };
 
@@ -531,33 +561,32 @@ const evaluateAlerts = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: numb
 /**
  * Acknowledge, resolve or reopen one incident. Resolving or reopening an `issue`
  * rule's incident also moves the Issue's triage state, so the Issues panel and
- * the alert agree and a later error regresses it. Returns whether the incident
- * (or, for an Issue, its triage state) was known.
+ * the alert agree and a later error regresses it. Returns whether the rule had an
+ * incident for `subject`; an unknown one writes nothing.
  */
 const setAlertStatus = (sql: SqlExec, rule: AlertRule, subject: string, status: Exclude<AlertStatus, "cleared">, now: number, updatedBy?: string): boolean => {
     ensureAlertTables(sql);
 
-    const existing = readState(sql, rule.name, subject);
-
-    if (existing !== undefined) {
-        runSql(
-            sql,
-            `UPDATE "${ALERT_STATE_TABLE}" SET status = ?, updated_at = ?, updated_by = ? WHERE rule_name = ? AND subject = ?`,
-            status,
-            now,
-            updatedBy ?? SQL_NULL,
-            rule.name,
-            subject,
-        );
+    // An incident the rule never saw is unknown: no state row means no write, not a phantom triage row for a mistyped subject.
+    if (readState(sql, rule.name, subject) === undefined) {
+        return false;
     }
+
+    runSql(
+        sql,
+        `UPDATE "${ALERT_STATE_TABLE}" SET status = ?, updated_at = ?, updated_by = ? WHERE rule_name = ? AND subject = ?`,
+        status,
+        now,
+        updatedBy ?? SQL_NULL,
+        rule.name,
+        subject,
+    );
 
     if (rule.kind === "issue" && status !== "acked") {
         upsertIssueState(sql, subject, { status: status === "resolved" ? "resolved" : "open" }, now, updatedBy);
-
-        return true;
     }
 
-    return existing !== undefined;
+    return true;
 };
 
 /** Every incident the rules have notified, whatever its status; the issues recorded silently at a baseline are left out. */
@@ -645,7 +674,7 @@ const deliverPendingAlerts = async (sql: SqlExec, send: (firing: AlertFiring) =>
                 `UPDATE "${ALERT_DELIVERIES_TABLE}" SET attempts = ?, next_attempt_at = ?, last_error = ?, parked = ? WHERE seq = ?`,
                 attempts,
                 now + delay,
-                error instanceof Error ? error.message : String(error),
+                (error instanceof Error ? error.message : String(error)).slice(0, ALERT_DELIVERY_ERROR_MAX_LENGTH),
                 exhausted ? 1 : 0,
                 row.seq,
             );
@@ -661,11 +690,8 @@ const deliverPendingAlerts = async (sql: SqlExec, send: (firing: AlertFiring) =>
 const requeueParkedAlertDeliveries = (sql: SqlExec, now: number): number => {
     ensureAlertTables(sql);
 
-    const [{ n }] = runSql<{ n: number }>(sql, `SELECT COUNT(*) AS n FROM "${ALERT_DELIVERIES_TABLE}" WHERE parked = 1`).toArray() as [{ n: number }];
-
-    runSql(sql, `UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = 0, attempts = 0, next_attempt_at = ? WHERE parked = 1`, now);
-
-    return n;
+    return runSql(sql, `UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = 0, attempts = 0, next_attempt_at = ? WHERE parked = 1 RETURNING seq`, now).toArray()
+        .length;
 };
 
 export {

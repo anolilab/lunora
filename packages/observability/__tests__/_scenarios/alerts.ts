@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AlertFiring, AlertRule, ErrorRateAlertRule, IssueAlertRule, LatencyAlertRule } from "../../src/alerts";
 import {
+    ALERT_DELIVERIES_TABLE,
     ALERT_STATE_TABLE,
     deliverPendingAlerts,
     evaluateAlerts,
@@ -14,11 +15,12 @@ import {
 } from "../../src/alerts";
 import { recordFunctionMetric } from "../../src/function-metrics";
 import { readIssueStates, upsertIssueState } from "../../src/issue-state";
-import { appendRequestLogRows, buildRequestLogRow } from "../../src/request-log";
+import { appendRequestLogRows, buildRequestLogRow, REQUEST_LOG_TABLE } from "../../src/request-log";
 import type { SqlHarness } from "../_helpers/sql-harness";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 const T0 = 1_000_000 * HOUR;
 
 const errorRate: ErrorRateAlertRule = { kind: "errorRate", minCalls: 10, name: "errors", severity: "high", threshold: 0.5, windowMs: 5 * MINUTE };
@@ -70,6 +72,10 @@ const spy = (): SqlHarness & { statements: string[] } => {
         statements,
     };
 };
+
+const countRows = (sql: SqlExec, table: string): number => sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM "${table}"`).one().n;
+
+const stateRows = (sql: SqlExec): number => countRows(sql, ALERT_STATE_TABLE);
 
 const fired = (firings: AlertFiring[]): string[] => firings.map((firing) => `${firing.ruleName}:${firing.reason}`);
 
@@ -151,12 +157,12 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
 
                 expect(evaluateAlerts(sql, [errorRate], T0 + HOUR + MINUTE)).toHaveLength(0);
 
-                // Healthy traffic fills the window: the incident closes and its row goes.
+                // Healthy traffic fills the window: the acknowledged incident closes, kept as `cleared`.
                 record(sql, T0 + 2 * HOUR, 100, 0);
 
                 expect(evaluateAlerts(sql, [errorRate], T0 + 2 * HOUR + MINUTE)).toHaveLength(0);
 
-                // Resolve-then-regress for a metric: a new breach is a new incident, notified at once.
+                // A breach past the cooldown since the last notification is news again.
                 record(sql, T0 + 2 * HOUR + 10 * MINUTE, 40, 40);
 
                 expect(fired(evaluateAlerts(sql, [errorRate], T0 + 2 * HOUR + 11 * MINUTE))).toStrictEqual(["errors:breach"]);
@@ -166,7 +172,7 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
         });
 
         it("does not notify again when a breach flaps inside the cooldown", () => {
-            expect.assertions(4);
+            expect.assertions(6);
 
             const { close, sql } = createHarness();
 
@@ -174,6 +180,7 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                 record(sql, T0, 20, 20);
 
                 expect(fired(evaluateAlerts(sql, [errorRate], T0 + MINUTE))).toStrictEqual(["errors:breach"]);
+                expect(readAlertStates(sql)[0]).toMatchObject({ firedCount: 1, firstFiredAt: T0 + MINUTE });
                 // The window empties and the breach ends...
                 expect(evaluateAlerts(sql, [errorRate], T0 + 10 * MINUTE)).toHaveLength(0);
 
@@ -186,6 +193,8 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                 record(sql, T0 + HOUR + 5 * MINUTE, 20, 20);
 
                 expect(fired(evaluateAlerts(sql, [errorRate], T0 + HOUR + 6 * MINUTE))).toStrictEqual(["errors:breach"]);
+                // A new incident starts its own clock; the notification count keeps running.
+                expect(readAlertStates(sql)[0]).toMatchObject({ firedCount: 2, firstFiredAt: T0 + HOUR + 6 * MINUTE });
             } finally {
                 close();
             }
@@ -305,7 +314,7 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
         });
 
         it("fires again when a resolved issue errors, and never for an ignored one", () => {
-            expect.assertions(6);
+            expect.assertions(7);
 
             const { close, sql } = createHarness();
 
@@ -326,11 +335,53 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
 
                 expect(fired(evaluateAlerts(sql, [issues], T0 + 6 * MINUTE))).toStrictEqual(["issues:regressed"]);
 
-                // Ignored stays muted however often it errors.
-                upsertIssueState(sql, first!.subject, { status: "ignored" }, T0 + 7 * MINUTE);
-                logError(sql, T0 + 8 * MINUTE, "payment provider timed out");
+                // The Issue is open again but its persisted state is still `resolved`: the regression was
+                // announced once, so the next tick must stay quiet.
+                expect(evaluateAlerts(sql, [issues], T0 + 7 * MINUTE)).toHaveLength(0);
 
-                expect(evaluateAlerts(sql, [issues], T0 + 9 * MINUTE)).toHaveLength(0);
+                // Ignored stays muted however often it errors.
+                upsertIssueState(sql, first!.subject, { status: "ignored" }, T0 + 8 * MINUTE);
+                logError(sql, T0 + 9 * MINUTE, "payment provider timed out");
+
+                expect(evaluateAlerts(sql, [issues], T0 + 10 * MINUTE)).toHaveLength(0);
+            } finally {
+                close();
+            }
+        });
+
+        it("refuses to change an incident the rule never saw", () => {
+            expect.assertions(2);
+
+            const { close, sql } = createHarness();
+
+            try {
+                expect(setAlertStatus(sql, issues, "not-a-hash", "resolved", T0, "alice")).toBe(false);
+                expect(readIssueStates(sql, ["not-a-hash"]).size).toBe(0);
+            } finally {
+                close();
+            }
+        });
+
+        it("forgets the state of an issue that left the log long ago", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                logError(sql, T0, "old failure one");
+                evaluateAlerts(sql, [issues], T0 + MINUTE);
+
+                expect(stateRows(sql)).toBe(1);
+
+                // The request log rolled over; inside the retention the row stays so a return is the same incident.
+                sql.exec(`DELETE FROM "${REQUEST_LOG_TABLE}"`);
+                evaluateAlerts(sql, [issues], T0 + 29 * DAY);
+
+                expect(stateRows(sql)).toBe(1);
+
+                evaluateAlerts(sql, [issues], T0 + 31 * DAY);
+
+                expect(stateRows(sql)).toBe(0);
             } finally {
                 close();
             }
@@ -382,7 +433,7 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
         });
 
         it("parks a firing after repeated failures and requeues it on request", async () => {
-            expect.assertions(4);
+            expect.assertions(6);
 
             const { close, sql } = createHarness();
 
@@ -408,6 +459,57 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
                 await expect(deliverPendingAlerts(sql, failing, now + HOUR)).resolves.toStrictEqual({ delivered: 0, failed: 0, parked: 0 });
 
                 expect(requeueParkedAlertDeliveries(sql, now + HOUR)).toBe(1);
+                // A requeued row has a fresh attempt budget and is due again.
+                await expect(deliverPendingAlerts(sql, failing, now + HOUR)).resolves.toStrictEqual({ delivered: 0, failed: 1, parked: 0 });
+                expect(requeueParkedAlertDeliveries(sql, now + HOUR)).toBe(0);
+            } finally {
+                close();
+            }
+        });
+
+        it("keeps a bounded sender error", async () => {
+            expect.assertions(1);
+
+            const { close, sql } = createHarness();
+
+            try {
+                record(sql, T0, 20, 20);
+                evaluateAlerts(sql, [errorRate], T0 + MINUTE);
+                await deliverPendingAlerts(
+                    sql,
+                    () => {
+                        throw new Error("x".repeat(5000));
+                    },
+                    T0 + MINUTE,
+                );
+
+                expect(readAlertDeliveries(sql)[0]?.lastError).toHaveLength(300);
+            } finally {
+                close();
+            }
+        });
+
+        it("trims only delivered or parked rows, never one still awaiting delivery", () => {
+            expect.assertions(3);
+
+            const { close, sql } = createHarness();
+
+            try {
+                record(sql, T0, 20, 20);
+
+                // 501 distinct incidents in one tick, none delivered yet: all stay queued.
+                const rules = Array.from({ length: 501 }, (_, index): ErrorRateAlertRule => {
+                    return { ...errorRate, name: `rule-${String(index)}` };
+                });
+
+                expect(evaluateAlerts(sql, rules, T0 + MINUTE)).toHaveLength(501);
+                expect(countRows(sql, ALERT_DELIVERIES_TABLE)).toBe(501);
+
+                // Once they are delivered the next firing trims the table back to its retention.
+                sql.exec(`UPDATE "${ALERT_DELIVERIES_TABLE}" SET delivered_at = ?`, T0);
+                evaluateAlerts(sql, [...rules, { ...errorRate, name: "one-more", path: "posts:list" }], T0 + 2 * MINUTE);
+
+                expect(countRows(sql, ALERT_DELIVERIES_TABLE)).toBe(500);
             } finally {
                 close();
             }
@@ -436,6 +538,7 @@ const runAlertsScenarios = (factory: () => SqlHarness): void => {
             try {
                 record(sql, T0, 100, 0);
                 logDurations(sql, T0, Array.from<number>({ length: 30 }).fill(20));
+                logError(sql, T0, "boom", "posts:create");
                 // The first tick baselines the issue rule; the second is the steady state.
                 evaluateAlerts(sql, [issues, errorRate, latency], T0 + MINUTE);
                 statements.length = 0;
