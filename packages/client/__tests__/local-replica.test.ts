@@ -172,7 +172,7 @@ describe("localReplica port", () => {
         expect(hostOf(fake).fingerprint()).toBe("subj:user-a");
     });
 
-    it("retires the replica of the previous identity when the client retires it, whichever route led there", () => {
+    it("retires the replica of the previous identity when the client retires it", () => {
         expect.assertions(2);
 
         const { port, storage } = fakeStorage();

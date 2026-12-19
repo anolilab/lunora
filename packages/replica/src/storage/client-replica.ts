@@ -27,6 +27,7 @@ interface Registration {
  * answer unless the open session belongs to the identity the client holds right now. A frame that arrives
  * before the session is open is held (the latest per query) and applied after it, so the persisted rows are
  * in place first and the first frame can delete the ones the server dropped while the client was away.
+ * @experimental
  */
 class ClientReplica {
     readonly #host: ClientReplicaHost;
@@ -125,7 +126,7 @@ class ClientReplica {
         if (registration.sink !== undefined && this.#readable()) {
             // The write role is the cross-tab leader's, which moves between tabs: asked again on every frame.
             this.#session?.session.setWriter(this.#host.isWriter());
-            registration.sink.apply(value);
+            ClientReplica.#apply(registration.sink, value);
 
             return;
         }
@@ -198,6 +199,10 @@ class ClientReplica {
 
     /** Resolves once a replica is open for the current identity; rejects when storage failed to open. */
     public async whenReady(): Promise<void> {
+        if (this.#closed) {
+            throw new LocalReplicaNotReadyError("@lunora/replica: closed");
+        }
+
         if (this.#failure !== undefined) {
             throw this.#failure;
         }
@@ -297,6 +302,18 @@ class ClientReplica {
         return generation === this.#generation && !this.#closed;
     }
 
+    /**
+     * Feed one frame to its sink. The caller is the client committing that same frame, which a replica failure must not
+     * abort: a frame the mirror cannot take is dropped, and the next full frame of the query replaces it.
+     */
+    static #apply(sink: { apply: (data: unknown) => void }, value: unknown): void {
+        try {
+            sink.apply(value);
+        } catch {
+            // The sink leaves its frame memory on the last applied frame, so the next frame is diffed against what the mirror holds.
+        }
+    }
+
     /** Erase a session's file (`erase`) or keep it, never rejecting: a failed teardown must not block the next open. */
     static async #retire(session: ReplicaSession, erase: boolean): Promise<void> {
         try {
@@ -333,7 +350,11 @@ class ClientReplica {
 
         // Held while the file was opening: applied now, after the persisted rows are in place.
         for (const [key, value] of this.#pending) {
-            this.#registrations.get(key)?.sink?.apply(value);
+            const sink = this.#registrations.get(key)?.sink;
+
+            if (sink !== undefined) {
+                ClientReplica.#apply(sink, value);
+            }
         }
 
         this.#pending.clear();

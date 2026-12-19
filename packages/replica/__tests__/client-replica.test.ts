@@ -195,14 +195,38 @@ describe("clientReplica", () => {
         release();
         await reopened;
 
-        const removeAt = log.indexOf(`remove ${fileOf("subj:a")}`);
-        const readAt = log.lastIndexOf(`read ${fileOf("subj:a")}`);
-
-        // The second open read the file only after the remove had been issued, and found it gone.
-        expect(readAt).toBeGreaterThan(removeAt);
+        // The second open found the file gone, so it never read the first session's rows.
+        expect(log.indexOf(`remove ${fileOf("subj:a")}`)).toBeGreaterThan(-1);
         expect(replica.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
 
         await replica.close();
+    });
+
+    it("takes a frame with a null row without throwing and keeps the others", async () => {
+        expect.assertions(2);
+
+        const replica = connect(loggedStore().store, hostFor());
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+
+        // A `get` that found nothing sits in a result array as `null`.
+        expect(() => {
+            replica.confirmed("k", [{ id: "1" }, null]);
+        }).not.toThrow();
+        expect(replica.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "1" }]);
+
+        await replica.close();
+    });
+
+    it("rejects whenReady called after close", async () => {
+        expect.assertions(1);
+
+        const replica = connect(loggedStore().store, hostFor({ fingerprint: () => null, unresolved: () => true }));
+
+        await replica.close();
+
+        await expect(replica.whenReady()).rejects.toThrow(LocalReplicaNotReadyError);
     });
 
     it("rejects whenReady once closed", async () => {

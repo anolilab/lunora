@@ -12,7 +12,8 @@ const deriveTableName = (functionRef: string): string => `fn_${functionRef.repla
 /** Normalise the server response into an array of row-like objects. */
 const asRowArray = (data: unknown): unknown[] => {
     if (Array.isArray(data)) {
-        return data;
+        // A result array can hold `null` (a `get` that found nothing) or a scalar; neither is a row.
+        return data.filter((row) => row !== null && typeof row === "object");
     }
     if (data !== null && typeof data === "object") {
         return [data];
