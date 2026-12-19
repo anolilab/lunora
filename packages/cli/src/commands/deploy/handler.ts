@@ -464,6 +464,20 @@ const abortResult = (error: string, extra?: Partial<DeployCommandResult>): Deplo
 };
 
 /**
+ * The `_headers` / `_redirects` limit error of the app's assets, logged. It runs once the client build and the codegen hooks have
+ * written their rules, which include Lunora's own block, and before a container image is pushed.
+ */
+const appRulesError = (options: DeployCommandOptions, cwd: string, target: string): string | undefined => {
+    const error = target === "cloudflare" ? assetsRulesError(appConfig(options, cwd)) : undefined;
+
+    if (error !== undefined) {
+        options.logger.error(error);
+    }
+
+    return error;
+};
+
+/**
  * Log wrangler.jsonc validation problems (if any) and report whether the deploy
  * must abort.
  *
@@ -1595,6 +1609,7 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
     // wrangler runs; a temporary one never creates it, as its Worker goes to an account that would
     // never see it.
     const preflightError =
+        appRulesError(options, cwd, pipeline.target) ??
         validateMigrateDeployPreflight(options) ??
         (await checkArtifactsNamespaces(
             cwd,
@@ -1750,20 +1765,7 @@ const runDeployClientBuild = async (
 
     const accountError = await builtAccountError(options, projectRoot, target, servicePaths);
 
-    if (accountError !== undefined) {
-        return { code: EXIT_CODE.FAILURE, descriptor: undefined, error: accountError, validation: NO_VALIDATION };
-    }
-
-    // After the build: it writes Lunora's own block into the assets' `_headers`, which counts against the same limits.
-    const rulesError = target === "cloudflare" ? assetsRulesError(appConfig(options, projectRoot)) : undefined;
-
-    if (rulesError !== undefined) {
-        logger.error(rulesError);
-
-        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: rulesError, validation: NO_VALIDATION };
-    }
-
-    return undefined;
+    return accountError === undefined ? undefined : { code: EXIT_CODE.FAILURE, descriptor: undefined, error: accountError, validation: NO_VALIDATION };
 };
 
 /** The `--env` a client build for this deploy runs with as `CLOUDFLARE_ENV`, or `undefined` when no client build runs for it. */

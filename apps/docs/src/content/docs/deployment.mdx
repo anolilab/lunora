@@ -901,7 +901,7 @@ and 1,000 in `_redirects`.
 
 Cloudflare skips whatever is past a limit instead of failing, and Wrangler only logs a
 warning for a line that is too long. So `lunora deploy` (a dry run too) reads both files
-after the client build and stops before the upload when one is over, naming the file and
+after the client build and the codegen hooks and stops before the Worker upload when one is over, naming the file and
 the limit. The block Lunora writes is part of the count. The check covers the Cloudflare
 target, and each service deployed with the app.
 

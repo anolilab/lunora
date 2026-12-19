@@ -980,7 +980,7 @@ domain's DNS and certificate, and the email sending domain when the app's config
 service's uses them. See
 [First deploy to a new account](/docs/deployment#first-deploy-to-a-new-account).
 
-After the client build, and before anything is uploaded, it reads the `_headers` and
+After the client build and the codegen hooks, and before the app's Worker is uploaded, it reads the `_headers` and
 `_redirects` files at the root of each `assets.directory` and stops when one is over
 Cloudflare's limits: 100 `_headers` rules, 2,000 static and 100 dynamic `_redirects`
 rules, and 2,000 / 1,000 characters a line. Cloudflare skips the rules past a limit, so
