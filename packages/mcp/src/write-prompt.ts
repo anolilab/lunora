@@ -30,16 +30,16 @@ const MAX_ARGS_SHOWN = 12;
 /**
  * What is escaped as `\uXXXX`: control, format (bidi overrides, zero-width), separator
  * (other than a plain space), private-use and unassigned characters, which can hide or
- * reorder text; combining marks, which include variation selectors and the grapheme
- * joiner and can be stacked to overdraw neighbouring text; the Hangul fillers, which are
- * letters that draw blank; and the characters Markdown or HTML renderers act on, which
- * could turn a value into a tag, emphasis, code or (the parentheses) the target of a link
- * or image. Brackets stay literal: JSON arrays are everywhere in an argument list, and
- * `[text]` without a `(target)` renders as plain text. A bare URL stays literal too: the
- * clients that autolink it make the person click, and escaping `:` and `/` would make
- * every URL argument unreadable.
+ * reorder text; the default-ignorable code points (the grapheme joiner, the variation
+ * selectors and the Hangul fillers draw nothing or blank); and the characters Markdown or HTML renderers act on, which could turn a value into a tag,
+ * emphasis, code or (the parentheses) the target of a link or image. Other combining marks
+ * stay literal because they are real text in many scripts, and a value is cut to
+ * {@link MAX_VALUE_CHARS} anyway. Brackets stay literal: JSON arrays are everywhere in an
+ * argument list, and `[text]` without a `(target)` renders as plain text. So do `_` and
+ * bare URLs: escaping `_` would garble every snake_case tool and argument name, and a link
+ * the client autolinks still needs a click from the person.
  */
-const ESCAPED = /[\p{C}\p{M}\p{Z}<>&_`*~()\u115F\u1160\u3164\uFFA0]/gu;
+const ESCAPED = /[\p{C}\p{Default_Ignorable_Code_Point}\p{Z}<>&`*~()]/gu;
 
 const BACKSLASH = String.fromCodePoint(0x5c);
 

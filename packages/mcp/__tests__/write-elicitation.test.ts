@@ -37,6 +37,8 @@ const FUNCTIONS: FunctionDescriptor[] = [
     },
 ];
 
+type FetchLike = (input: Request | string | URL, init?: RequestInit) => Promise<Response>;
+
 /** A deployment double that records what ran. `getAuthToken` and `url` are what the digest path keys on. */
 const mockClient = (token: string | null = "admin-token") => {
     const action = vi.fn<(...call: unknown[]) => Promise<{ ran: string }>>(async () => {
@@ -260,10 +262,13 @@ describe("the approval prompt", () => {
     };
 
     it("states the operation, target, shard key and the size of each argument, with a destructive marker", () => {
-        expect.assertions(6);
+        expect.assertions(8);
 
-        const prompt = renderWritePrompt({ ...write, args: { rows: [1, 2, 3], text: "hi" }, shardKey: "tenant-a" });
+        const prompt = renderWritePrompt({ ...write, args: { room_id: "r1", rows: [1, 2, 3], text: "hi" }, shardKey: "tenant-a" });
 
+        // Names the person recognises stay readable: snake_case is not markup.
+        expect(prompt).toContain('Tool: "lunora_run_mutation"');
+        expect(prompt).toContain('"room_id" (string of 2 chars): "r1"');
         expect(prompt).toContain("[DESTRUCTIVE] MUTATION");
         expect(prompt).toContain('Function: "messages:send"');
         expect(prompt).toContain('Shard key: "tenant-a"');
@@ -306,17 +311,18 @@ describe("the approval prompt", () => {
         expect(prompt).toContain(String.raw`\udb40\udc41`);
     });
 
-    it("escapes combining marks, variation selectors, blank-drawing fillers and underscore emphasis", () => {
-        expect.assertions(5);
+    it("escapes the combining marks that draw nothing and the blank-drawing fillers, and keeps real combining text", () => {
+        expect.assertions(6);
 
-        const prompt = renderWritePrompt({ ...write, args: { _name_: "a\u034Fb\uFE0Fc\u3164d\u0336e __bold__" } });
+        const prompt = renderWritePrompt({ ...write, args: { note: "a\u034Fb\uFE0Fc\u3164d\u{E0100}e caf\u0065\u0301" } });
 
-        // One code point per check: a combining mark inside a character class is what lint rejects, and what this test is about.
-        expect(["\u034F", "\uFE0F", "\u3164", "\u0336", "_"].some((character) => prompt.includes(character))).toBe(false);
+        // One code point per check: a combining mark inside a character class is what lint rejects.
+        expect(["\u034F", "\uFE0F", "\u3164", "\u{E0100}"].some((character) => prompt.includes(character))).toBe(false);
         expect(prompt).toContain(String.raw`\u034f`);
         expect(prompt).toContain(String.raw`\ufe0f`);
         expect(prompt).toContain(String.raw`\u3164`);
-        expect(prompt).toContain(String.raw`\u005f\u005fbold\u005f\u005f`);
+        expect(prompt).toContain(String.raw`\udb40\udd00`);
+        expect(prompt).toContain("caf\u0065\u0301");
     });
 
     it("says PARTIAL VIEW whenever something was cut, so a clipped argument is never taken for the whole", () => {
@@ -564,7 +570,7 @@ describe("elicitation on the other servers", () => {
         expect.assertions(5);
 
         const calls: string[] = [];
-        const fetch = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async (_input, init) => {
+        const fetch = vi.fn<FetchLike>(async (_input, init) => {
             const sent: unknown = init?.body;
 
             calls.push((JSON.parse(typeof sent === "string" ? sent : "{}") as { functionPath: string }).functionPath);
@@ -592,10 +598,36 @@ describe("elicitation on the other servers", () => {
         await declined.client.close();
     });
 
+    it("per-function server: a valid digest with confirmed: true cannot skip the prompt", async () => {
+        expect.assertions(4);
+
+        const calls: unknown[] = [];
+        const fetch = vi.fn<FetchLike>(async (_input, init) => {
+            calls.push(init?.body);
+
+            return Response.json({ result: { id: "m1" } });
+        });
+        const spec = { methods: [method("messages:send", "mutation", { args: { text: { type: "string" } }, argsRequired: true })], openrpc: "1.3.2" };
+        const options = { allowWrites: true, fetch, openRpcSpec: spec, token: "t", url: "https://app.example" };
+        const proposal = await connect(await createFunctionMcpServer(options), {});
+        const proposed = await proposal.client.callTool({ arguments: { args: { text: "hi" } }, name: "messages_send" });
+        const { actionDigest } = JSON.parse(resultText(proposed)) as { actionDigest: string };
+        const declined = await connect(await createFunctionMcpServer({ ...options, elicitWrites: true }), { elicitation: {} }, "decline");
+        const result = await declined.client.callTool({ arguments: { actionDigest, args: { text: "hi" }, confirmed: true }, name: "messages_send" });
+
+        expect(result.isError).toBe(true);
+        expect(declined.prompts).toHaveLength(1);
+        expect(calls).toEqual([]);
+        expect(actionDigest).toMatch(/^\d+\./u);
+
+        await proposal.client.close();
+        await declined.client.close();
+    });
+
     it("per-function server: a server with no token refuses before the person is asked and runs nothing", async () => {
         expect.assertions(3);
 
-        const fetch = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () => Response.json({ result: { id: "m1" } }));
+        const fetch = vi.fn<FetchLike>(async () => Response.json({ result: { id: "m1" } }));
         const spec = { methods: [method("messages:send", "mutation", { args: { text: { type: "string" } }, argsRequired: true })], openrpc: "1.3.2" };
         const server = await createFunctionMcpServer({ allowWrites: true, elicitWrites: true, fetch, openRpcSpec: spec, url: "https://app.example" });
         const { client, prompts } = await connect(server, { elicitation: {} });

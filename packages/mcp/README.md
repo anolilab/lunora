@@ -105,9 +105,10 @@ later, and two identical calls ask twice.
 
 Everything the model controls in the prompt is shown as JSON, clipped to 160
 characters per value and 12 arguments (what is cut is counted, never dropped
-silently) and escaped: control, bidi and zero-width characters, combining marks,
-`<`, `>`, `&`, `_`, backticks, `*`, `~` and parentheses become `\uXXXX`, so a value
-cannot hide text, forge a line or become markup. A clipped view is a real limit:
+silently) and escaped: control, bidi and zero-width characters, the grapheme joiner
+and variation selectors, blank-drawing fillers, `<`, `>`, `&`, backticks, `*`, `~`
+and parentheses become `\uXXXX`, so a value cannot hide text, forge a line or
+become markup. A clipped view is a real limit:
 for a very large argument the person sees a preview and its size, not the whole
 value, and when anything was cut the prompt says `PARTIAL VIEW` and that the write
 runs with the full arguments.
