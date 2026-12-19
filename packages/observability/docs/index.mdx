@@ -19,17 +19,18 @@ import { recordFunctionMetric, readFunctionMetrics } from "@lunora/observability
 
 ## What it provides
 
-| Area            | What it does                                                                                    |
-| --------------- | ----------------------------------------------------------------------------------------------- |
-| Logs            | `LogBuffer` ring + durable request log; `ctx.log` lines and synthetic sources                   |
-| Traces          | `SpanBuffer` + `foldTraces`: groups spans by trace, nests by parent, offsets from the root      |
-| Metrics         | `MetricBuffer` for the live readout, `metric-history` for the durable minute-bucketed series    |
-| Function stats  | `function-metrics`: durable per-function counters, latency, conflicts, and scan attribution     |
-| Query insights  | `query-metrics`: normalized statements, slow-query buckets                                      |
-| Issues          | error grouping over `@lunora/fingerprint`, plus triage state                                    |
-| Issue explainer | `explainIssue`: grounds a folded issue in the error catalog, optionally rewritten by Workers AI |
-| Auth & security | `auth-metrics`, `security-audit`                                                                |
-| Correlation     | `database-telemetry`, `storage-correlation`, `trace-context`                                    |
+| Area            | What it does                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------- |
+| Logs            | `LogBuffer` ring + durable request log; `ctx.log` lines and synthetic sources                           |
+| Traces          | `SpanBuffer` + `foldTraces`: groups spans by trace, nests by parent, offsets from the root              |
+| Metrics         | `MetricBuffer` for the live readout, `metric-history` for the durable minute-bucketed series            |
+| Function stats  | `function-metrics`: durable per-function counters, latency, conflicts, and scan attribution             |
+| Query insights  | `query-metrics`: normalized statements, slow-query buckets                                              |
+| Issues          | error grouping over `@lunora/fingerprint`, plus triage state                                            |
+| Issue explainer | `explainIssue`: grounds a folded issue in the error catalog, optionally rewritten by Workers AI         |
+| Alerts          | `evaluateAlerts`: new/regressed issue, error-rate and p95 latency rules, with a retried delivery outbox |
+| Auth & security | `auth-metrics`, `security-audit`                                                                        |
+| Correlation     | `database-telemetry`, `storage-correlation`, `trace-context`                                            |
 
 ## API
 
@@ -121,6 +122,50 @@ Read the durable per-minute series for `ctx.metrics.*`. Each bucket is 60 second
 **Type:** `(sql: SqlExec, options?: ReadIssuesOptions) => ErrorIssue[]`
 
 Read the error issues that the request log groups by fingerprint.
+
+### `evaluateAlerts(sql, rules, now)` and `deliverPendingAlerts(sql, send, now)`
+
+**Type:** `(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number) => AlertFiring[]`
+
+Alert rules over data the shard already records. Call `validateAlertRules` once
+when the rules load, then `evaluateAlerts` from a periodic background tick, not
+from a request. It is a plain read of error issues, the minute buckets behind
+function metrics and the request log, and with no rules it runs no SQL. Each firing
+is written to a durable outbox and returned.
+
+There are three rule kinds, each with a `name` and a `severity`
+(`low | medium | high | critical`):
+
+- `issue` fires for an error issue that is new, or that regressed after someone
+  resolved it. It never fires for an ignored issue. Issues that already exist at
+  the rule's first evaluation are recorded without a notification, so adding the
+  rule does not announce the backlog.
+- `errorRate` fires when failed calls divided by calls over the last `windowMs` is
+  at least `threshold` (a fraction in `(0, 1]`). The window must hold `minCalls`
+  calls (default 10), so one failure in a quiet minute is not a 100% error rate.
+- `latencyP95` fires when the 95th percentile of handler duration over the last
+  `windowMs` is at least `thresholdMs`, with the same `minCalls` floor. The sample is
+  the request log, so a busy window is limited by its retention.
+
+`errorRate` and `latencyP95` take an optional `path` to watch one function. One
+incident notifies once. A metric rule repeats only after `cooldownMs` (default one
+hour) while the breach lasts and nobody acknowledged it. When the breach ends the
+incident is marked `cleared` and keeps its last notification time, so a rate that
+hovers at the threshold does not notify on every crossing; the next breach notifies
+once the cooldown has passed since the last notification, or at once when a person
+had resolved the incident. `setAlertStatus` acknowledges,
+resolves or reopens an incident; for an `issue` rule it also changes the issue's
+triage state, so a later error regresses it and fires again.
+
+`deliverPendingAlerts` sends the due outbox rows through your `send` function. A
+`send` that throws is contained: the row is retried after 30 seconds, doubling up
+to 30 minutes, and parked after 8 attempts (`requeueParkedAlertDeliveries` puts
+parked rows back). It never throws for a sender failure, so it cannot fail a
+request or the tick that calls it. `readAlertStates` and `readAlertDeliveries`
+list the incidents and the recent firings.
+
+Each shard evaluates its own data, so one incident that spans several shards
+notifies once per shard.
 
 ### `explainIssue(binding, args, options?)`
 

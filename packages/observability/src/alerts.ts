@@ -1,0 +1,695 @@
+/**
+ * Alert rules over data the shard already records: error Issues, the minute
+ * buckets behind function metrics, and the request log.
+ *
+ * Evaluation is a pure read of those tables plus a write of its own two small
+ * ones, called with an injected `now` from a periodic background tick. Nothing
+ * here runs on a request or on the metric flush, so a shard with no rules (or
+ * rules that never match) pays nothing per request. A firing is written to a
+ * durable outbox; {@link deliverPendingAlerts} sends it through a caller-supplied
+ * sender, retrying with backoff, so a notification outage never reaches a caller.
+ *
+ * Each shard evaluates its own data: one incident seen by N shards notifies N
+ * times. Reserved `__lunora` tables, so the data browser hides them.
+ */
+import { LunoraError } from "@lunora/errors";
+import type { SqlExec } from "@lunora/shard-engine";
+
+import { ensureFunctionMetricsTables, FUNCTION_METRICS_BUCKET_MS, FUNCTION_METRICS_BUCKETS_TABLE } from "./function-metrics";
+import type { IssueSeverity } from "./issue-state";
+import { readIssueStates, upsertIssueState } from "./issue-state";
+import { ensureRequestLogTable, readErrorIssues, REQUEST_LOG_TABLE } from "./request-log";
+import { runSql } from "./run-sql";
+
+/** First evaluation time of each rule; issues present then are recorded silently. */
+const ALERT_RULES_TABLE = "__lunora_alert_rules__";
+
+/** One row per `(rule, subject)` incident: what was last notified and whether a person has dealt with it. */
+const ALERT_STATE_TABLE = "__lunora_alert_state__";
+
+/** Durable outbox of firings awaiting (or past) delivery. */
+const ALERT_DELIVERIES_TABLE = "__lunora_alert_deliveries__";
+
+/** Default minimum calls a window needs before a rate or latency rule may fire. */
+const DEFAULT_MIN_CALLS = 10;
+
+/** Default time before a still-firing metric rule reminds again. */
+const DEFAULT_COOLDOWN_MS = 3_600_000;
+
+/** Delivery attempts before a firing is parked instead of retried. */
+const ALERT_DELIVERY_MAX_ATTEMPTS = 8;
+
+/** First retry delay; doubles per attempt up to {@link ALERT_DELIVERY_MAX_DELAY_MS}. */
+const ALERT_DELIVERY_BASE_DELAY_MS = 30_000;
+
+/** Ceiling on the retry delay. */
+const ALERT_DELIVERY_MAX_DELAY_MS = 1_800_000;
+
+/** Most recent outbox rows kept; older ones are trimmed on each firing. */
+const ALERT_DELIVERIES_RETENTION = 500;
+
+/** Rows one {@link deliverPendingAlerts} pass attempts, so a backlog drains across ticks. */
+const ALERT_DELIVERY_BATCH = 20;
+
+const LATENCY_PERCENTILE = 0.95;
+
+/** Fields every rule carries. */
+interface AlertRuleBase {
+    /** Longest gap between reminders while a metric breach lasts and nobody acknowledged it. Ignored by `issue` rules. */
+    cooldownMs?: number;
+    /** Unique name; the stable key of the rule's state. */
+    name: string;
+    severity: IssueSeverity;
+}
+
+/** Fires for an error Issue that is new, or that regressed after a person resolved it. Never for an ignored Issue. */
+interface IssueAlertRule extends AlertRuleBase {
+    kind: "issue";
+}
+
+/** Fires when errors / calls over the last `windowMs` is at least `threshold`. */
+interface ErrorRateAlertRule extends AlertRuleBase {
+    kind: "errorRate";
+    /** Calls the window must hold before the rule may fire, so one failure in a quiet minute is not 100%. Default 10. */
+    minCalls?: number;
+    /** Scope to one `<file>:<function>` path; absent means every function together. */
+    path?: string;
+    /** Fraction in (0, 1], e.g. `0.1` for 10%. */
+    threshold: number;
+    /** Window length; at least one minute, the metric bucket width. */
+    windowMs: number;
+}
+
+/** Fires when the 95th percentile of handler duration over the last `windowMs` is at least `thresholdMs`. */
+interface LatencyAlertRule extends AlertRuleBase {
+    kind: "latencyP95";
+    /** Calls the window must hold before the rule may fire. Default 10. */
+    minCalls?: number;
+    /** Scope to one `<file>:<function>` path; absent means every function together. */
+    path?: string;
+    thresholdMs: number;
+    /** Window length. The sample is the request log, so a busy window is bounded by its retention. */
+    windowMs: number;
+}
+
+type AlertRule = ErrorRateAlertRule | IssueAlertRule | LatencyAlertRule;
+
+/** Why a rule fired. */
+type AlertFiringReason = "breach" | "new" | "regressed" | "reminder";
+
+/** One notification-worthy event, as stored in the outbox and handed to a sender. */
+interface AlertFiring {
+    /** What the rule saw, one line. */
+    detail: string;
+    /** Epoch ms the rule fired. */
+    firedAt: number;
+    kind: AlertRule["kind"];
+    reason: AlertFiringReason;
+    ruleName: string;
+    severity: IssueSeverity;
+    /** The Issue hash, the function path, or `*` for a rule over every function. */
+    subject: string;
+    /** Headline for a notification. */
+    title: string;
+}
+
+/**
+ * State of one incident. `firing` is active, `acked` is active but silenced, `resolved` was closed by a
+ * person, and `cleared` was closed because the breach ended (kept so a breach that flaps does not
+ * notify on every crossing).
+ */
+type AlertStatus = "acked" | "cleared" | "firing" | "resolved";
+
+/** The persisted state of one `(rule, subject)` incident. */
+interface AlertState {
+    firedCount: number;
+    firstFiredAt: number;
+    lastNotifiedAt: number;
+    ruleName: string;
+    status: AlertStatus;
+    subject: string;
+    updatedAt: number;
+    updatedBy?: string;
+}
+
+/** One outbox row. */
+interface AlertDelivery {
+    attempts: number;
+    deliveredAt?: number;
+    firing: AlertFiring;
+    lastError?: string;
+    nextAttemptAt: number;
+    /** Retries exhausted; {@link requeueParkedAlertDeliveries} puts it back. */
+    parked: boolean;
+    seq: number;
+}
+
+/** Outcome counts of one {@link deliverPendingAlerts} pass. */
+interface AlertDeliveryReport {
+    delivered: number;
+    failed: number;
+    parked: number;
+}
+
+const ALERT_STATUSES: ReadonlyArray<AlertStatus> = ["acked", "cleared", "firing", "resolved"];
+
+// SQL NULL is the correct bind for an absent column; the codebase otherwise avoids `null`.
+// eslint-disable-next-line unicorn/no-null -- see above
+const SQL_NULL = null;
+
+/** Finite and above zero; `NaN` and `Infinity` are refused too, which a `<= 0` check would let through. */
+const isPositive = (value: number): boolean => Number.isFinite(value) && value > 0;
+
+/** What is wrong with one rule's numbers, or `undefined` when they are usable. */
+const ruleProblem = (rule: AlertRule): string | undefined => {
+    if (rule.cooldownMs !== undefined && !isPositive(rule.cooldownMs)) {
+        return "`cooldownMs` must be positive";
+    }
+
+    if (rule.kind === "issue") {
+        return undefined;
+    }
+
+    if (!Number.isFinite(rule.windowMs) || rule.windowMs < FUNCTION_METRICS_BUCKET_MS) {
+        return `\`windowMs\` must be at least ${String(FUNCTION_METRICS_BUCKET_MS)}`;
+    }
+
+    if (rule.minCalls !== undefined && (!Number.isFinite(rule.minCalls) || rule.minCalls < 1)) {
+        return "`minCalls` must be at least 1";
+    }
+
+    if (rule.kind === "errorRate") {
+        return isPositive(rule.threshold) && rule.threshold <= 1 ? undefined : "`threshold` must be in (0, 1]";
+    }
+
+    return isPositive(rule.thresholdMs) ? undefined : "`thresholdMs` must be positive";
+};
+
+/**
+ * Check a rule list: unique names, positive windows and thresholds. Throws on the
+ * first problem so a bad definition fails when the app loads, not when it should
+ * have alerted.
+ */
+const validateAlertRules = (rules: ReadonlyArray<AlertRule>): void => {
+    const seen = new Set<string>();
+
+    for (const rule of rules) {
+        if (rule.name.length === 0) {
+            throw new LunoraError("VALIDATION_ERROR", "alert rule: `name` must not be empty");
+        }
+
+        if (seen.has(rule.name)) {
+            throw new LunoraError("VALIDATION_ERROR", `alert rule "${rule.name}": the name is used twice`);
+        }
+
+        seen.add(rule.name);
+
+        const problem = ruleProblem(rule);
+
+        if (problem !== undefined) {
+            throw new LunoraError("VALIDATION_ERROR", `alert rule "${rule.name}": ${problem}`);
+        }
+    }
+};
+
+/** Create the alert tables. Idempotent. */
+const ensureAlertTables = (sql: SqlExec): void => {
+    runSql(sql, `CREATE TABLE IF NOT EXISTS "${ALERT_RULES_TABLE}" (rule_name TEXT PRIMARY KEY, baselined_at REAL NOT NULL)`);
+    runSql(
+        sql,
+        `CREATE TABLE IF NOT EXISTS "${ALERT_STATE_TABLE}" (
+            rule_name TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            status TEXT NOT NULL,
+            first_fired_at REAL NOT NULL,
+            last_notified_at REAL NOT NULL,
+            fired_count INTEGER NOT NULL,
+            updated_at REAL NOT NULL,
+            updated_by TEXT,
+            PRIMARY KEY (rule_name, subject)
+        )`,
+    );
+    runSql(
+        sql,
+        `CREATE TABLE IF NOT EXISTS "${ALERT_DELIVERIES_TABLE}" (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            payload TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            next_attempt_at REAL NOT NULL,
+            delivered_at REAL,
+            last_error TEXT,
+            parked INTEGER NOT NULL DEFAULT 0
+        )`,
+    );
+};
+
+interface AlertStateRow {
+    fired_count: number;
+    first_fired_at: number;
+    last_notified_at: number;
+    rule_name: string;
+    status: string;
+    subject: string;
+    updated_at: number;
+    updated_by: null | string;
+}
+
+const hydrateState = (row: AlertStateRow): AlertState => {
+    return {
+        firedCount: row.fired_count,
+        firstFiredAt: row.first_fired_at,
+        lastNotifiedAt: row.last_notified_at,
+        ruleName: row.rule_name,
+        status: row.status as AlertStatus,
+        subject: row.subject,
+        updatedAt: row.updated_at,
+        ...(row.updated_by === null ? {} : { updatedBy: row.updated_by }),
+    };
+};
+
+const STATE_COLUMNS = "rule_name, subject, status, first_fired_at, last_notified_at, fired_count, updated_at, updated_by";
+
+const readState = (sql: SqlExec, ruleName: string, subject: string): AlertState | undefined => {
+    const [row] = runSql<AlertStateRow>(
+        sql,
+        `SELECT ${STATE_COLUMNS} FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND subject = ?`,
+        ruleName,
+        subject,
+    ).toArray();
+
+    return row === undefined ? undefined : hydrateState(row);
+};
+
+/** Every incident row of one rule, keyed by subject, in a single read. */
+const readRuleStates = (sql: SqlExec, ruleName: string): Map<string, AlertState> =>
+    new Map(
+        runSql<AlertStateRow>(sql, `SELECT ${STATE_COLUMNS} FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ?`, ruleName)
+            .toArray()
+            .map((row) => [row.subject, hydrateState(row)]),
+    );
+
+/** Record that `firing` was notified: open or refresh its incident row and queue the delivery. */
+const recordFiring = (sql: SqlExec, firing: AlertFiring, existing: AlertState | undefined): void => {
+    runSql(
+        sql,
+        `INSERT INTO "${ALERT_STATE_TABLE}" (${STATE_COLUMNS}) VALUES (?, ?, 'firing', ?, ?, 1, ?, ?)
+         ON CONFLICT(rule_name, subject) DO UPDATE SET
+            status = 'firing', last_notified_at = excluded.last_notified_at, fired_count = fired_count + 1, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+        firing.ruleName,
+        firing.subject,
+        existing?.firstFiredAt ?? firing.firedAt,
+        firing.firedAt,
+        firing.firedAt,
+        SQL_NULL,
+    );
+
+    runSql(sql, `INSERT INTO "${ALERT_DELIVERIES_TABLE}" (payload, next_attempt_at) VALUES (?, ?)`, JSON.stringify(firing), firing.firedAt);
+    runSql(sql, `DELETE FROM "${ALERT_DELIVERIES_TABLE}" WHERE seq <= (SELECT MAX(seq) - ? FROM "${ALERT_DELIVERIES_TABLE}")`, ALERT_DELIVERIES_RETENTION);
+};
+
+/** Record an Issue seen at a rule's first evaluation without notifying. */
+const recordBaselineIssue = (sql: SqlExec, ruleName: string, hash: string, now: number): void => {
+    runSql(
+        sql,
+        `INSERT OR IGNORE INTO "${ALERT_STATE_TABLE}" (${STATE_COLUMNS}) VALUES (?, ?, 'acked', ?, ?, 0, ?, 'baseline')`,
+        ruleName,
+        hash,
+        now,
+        now,
+        now,
+    );
+};
+
+/**
+ * Whether an open Issue is news. No incident row means a new Issue (or a resolved one that errored
+ * since). With a row, only a resolve made after the last notification, followed by an error, is a
+ * regression; the same Issue erroring again is the incident already announced.
+ */
+const issueFiringReason = (existing: AlertState | undefined, resolvedBefore: boolean, stateUpdatedAt: number | undefined): AlertFiringReason | undefined => {
+    if (existing === undefined) {
+        return resolvedBefore ? "regressed" : "new";
+    }
+
+    return resolvedBefore && stateUpdatedAt !== undefined && stateUpdatedAt > existing.lastNotifiedAt ? "regressed" : undefined;
+};
+
+const evaluateIssueRule = (sql: SqlExec, rule: IssueAlertRule, now: number, firings: AlertFiring[]): void => {
+    const [baseline] = runSql<{ baselined_at: number }>(sql, `SELECT baselined_at FROM "${ALERT_RULES_TABLE}" WHERE rule_name = ?`, rule.name).toArray();
+    const isBaseline = baseline === undefined;
+
+    if (isBaseline) {
+        runSql(sql, `INSERT INTO "${ALERT_RULES_TABLE}" (rule_name, baselined_at) VALUES (?, ?)`, rule.name, now);
+    }
+
+    // `readErrorIssues` folds the triage state in and reopens a resolved Issue that has errored since,
+    // so an `ignored` Issue is the only one filtered out here.
+    const issues = readErrorIssues(sql).filter((issue) => issue.status === "open");
+    const states = readRuleStates(sql, rule.name);
+    const persisted = readIssueStates(
+        sql,
+        issues.map((issue) => issue.hash),
+    );
+
+    for (const issue of issues) {
+        const existing = states.get(issue.hash);
+        const resolvedBefore = persisted.get(issue.hash)?.status === "resolved";
+
+        if (existing === undefined && isBaseline) {
+            recordBaselineIssue(sql, rule.name, issue.hash, now);
+
+            continue;
+        }
+
+        const reason = issueFiringReason(existing, resolvedBefore, issue.stateUpdatedAt);
+
+        if (reason !== undefined) {
+            const firing: AlertFiring = {
+                detail: `${issue.culprit}: ${issue.sampleMessage}`,
+                firedAt: now,
+                kind: "issue",
+                reason,
+                ruleName: rule.name,
+                severity: rule.severity,
+                subject: issue.hash,
+                title: reason === "regressed" ? `Regressed: ${issue.title}` : `New error: ${issue.title}`,
+            };
+
+            recordFiring(sql, firing, existing);
+            firings.push(firing);
+        }
+    }
+};
+
+interface MetricObservation {
+    breached: boolean;
+    detail: string;
+}
+
+const scopeName = (path: string | undefined): string => path ?? "all functions";
+
+const windowLabel = (windowMs: number): string => `${String(Math.round(windowMs / 60_000))}m`;
+
+const observeErrorRate = (sql: SqlExec, rule: ErrorRateAlertRule, now: number): MetricObservation => {
+    ensureFunctionMetricsTables(sql);
+
+    // Whole buckets only: the one holding `now - windowMs` is included, so the window is never shorter than asked.
+    const from = Math.floor((now - rule.windowMs) / FUNCTION_METRICS_BUCKET_MS) * FUNCTION_METRICS_BUCKET_MS;
+    const scoped = rule.path !== undefined;
+    const row = runSql<{ calls: null | number; errors: null | number }>(
+        sql,
+        `SELECT SUM(calls) AS calls, SUM(errors) AS errors FROM "${FUNCTION_METRICS_BUCKETS_TABLE}" WHERE bucket_ms >= ?${scoped ? " AND path = ?" : ""}`,
+        ...(scoped ? [from, rule.path] : [from]),
+    ).one();
+    const calls = row.calls ?? 0;
+    const rate = calls === 0 ? 0 : (row.errors ?? 0) / calls;
+
+    return {
+        breached: calls >= (rule.minCalls ?? DEFAULT_MIN_CALLS) && rate >= rule.threshold,
+        detail: `${(rate * 100).toFixed(1)}% of ${String(calls)} calls to ${scopeName(rule.path)} failed in the last ${windowLabel(rule.windowMs)} (threshold ${(rule.threshold * 100).toFixed(1)}%)`,
+    };
+};
+
+const observeLatency = (sql: SqlExec, rule: LatencyAlertRule, now: number): MetricObservation => {
+    ensureRequestLogTable(sql);
+
+    const scoped = rule.path !== undefined;
+    const where = `ts >= ?${scoped ? " AND function_path = ?" : ""}`;
+    const parameters = scoped ? [now - rule.windowMs, rule.path] : [now - rule.windowMs];
+    const { n: calls } = runSql<{ n: number }>(sql, `SELECT COUNT(*) AS n FROM "${REQUEST_LOG_TABLE}" WHERE ${where}`, ...parameters).one();
+    const label = `p95 of ${scopeName(rule.path)} over the last ${windowLabel(rule.windowMs)}`;
+
+    if (calls < (rule.minCalls ?? DEFAULT_MIN_CALLS)) {
+        return { breached: false, detail: `${label}: only ${String(calls)} calls` };
+    }
+
+    // Nearest-rank percentile, picked in SQL so the rows never leave storage.
+    const { duration_ms: p95 } = runSql<{ duration_ms: number }>(
+        sql,
+        `SELECT duration_ms FROM "${REQUEST_LOG_TABLE}" WHERE ${where} ORDER BY duration_ms ASC LIMIT 1 OFFSET ?`,
+        ...parameters,
+        Math.ceil(LATENCY_PERCENTILE * calls) - 1,
+    ).one();
+
+    return { breached: p95 >= rule.thresholdMs, detail: `${label} is ${p95.toFixed(0)} ms (threshold ${String(rule.thresholdMs)} ms, ${String(calls)} calls)` };
+};
+
+/**
+ * The breach ended. An incident nobody resolved is kept as `cleared`, with its last notification time,
+ * so a rate hovering at the threshold cannot notify on every crossing; one a person resolved starts
+ * over, so the next breach is news at once.
+ */
+const closeIncident = (sql: SqlExec, ruleName: string, subject: string, existing: AlertState | undefined, now: number): void => {
+    if (existing === undefined || existing.status === "cleared") {
+        return;
+    }
+
+    if (existing.status === "resolved") {
+        runSql(sql, `DELETE FROM "${ALERT_STATE_TABLE}" WHERE rule_name = ? AND subject = ?`, ruleName, subject);
+    } else {
+        runSql(sql, `UPDATE "${ALERT_STATE_TABLE}" SET status = 'cleared', updated_at = ? WHERE rule_name = ? AND subject = ?`, now, ruleName, subject);
+    }
+};
+
+/** Whether a breach is news: it starts an incident, repeats one after its cooldown, or re-opens a cleared one past the cooldown. */
+const metricFiringReason = (existing: AlertState | undefined, now: number, cooldownMs: number): AlertFiringReason | undefined => {
+    if (existing === undefined) {
+        return "breach";
+    }
+
+    const quiet = now - existing.lastNotifiedAt < cooldownMs;
+
+    if (existing.status === "cleared") {
+        return quiet ? undefined : "breach";
+    }
+
+    return existing.status === "firing" && !quiet ? "reminder" : undefined;
+};
+
+const evaluateMetricRule = (sql: SqlExec, rule: ErrorRateAlertRule | LatencyAlertRule, now: number, firings: AlertFiring[]): void => {
+    const observation = rule.kind === "errorRate" ? observeErrorRate(sql, rule, now) : observeLatency(sql, rule, now);
+    const subject = rule.path ?? "*";
+    const existing = readState(sql, rule.name, subject);
+
+    if (!observation.breached) {
+        closeIncident(sql, rule.name, subject, existing, now);
+
+        return;
+    }
+
+    const reason = metricFiringReason(existing, now, rule.cooldownMs ?? DEFAULT_COOLDOWN_MS);
+
+    if (reason === undefined) {
+        return;
+    }
+
+    const firing: AlertFiring = {
+        detail: observation.detail,
+        firedAt: now,
+        kind: rule.kind,
+        reason,
+        ruleName: rule.name,
+        severity: rule.severity,
+        subject,
+        title: `${rule.kind === "errorRate" ? "Error rate" : "Latency"} alert: ${rule.name}`,
+    };
+
+    // A breach that follows a clear is a new incident: its first-fired time starts over.
+    recordFiring(sql, firing, existing?.status === "cleared" ? undefined : existing);
+    firings.push(firing);
+};
+
+/**
+ * Evaluate every rule at `now`, queueing each firing in the outbox and returning
+ * them. Meant for a periodic background tick, after buffered metrics were
+ * flushed so the error-rate denominator is current. With no rules it runs no SQL.
+ *
+ * An `issue` rule fires once per new Issue and once per regression; a metric rule
+ * fires when a breach starts and again only after its cooldown while the breach
+ * lasts and is neither acknowledged nor resolved. The first evaluation of an
+ * `issue` rule records the Issues that already exist without notifying.
+ */
+const evaluateAlerts = (sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number): AlertFiring[] => {
+    if (rules.length === 0) {
+        return [];
+    }
+
+    ensureAlertTables(sql);
+
+    const firings: AlertFiring[] = [];
+
+    for (const rule of rules) {
+        if (rule.kind === "issue") {
+            evaluateIssueRule(sql, rule, now, firings);
+        } else {
+            evaluateMetricRule(sql, rule, now, firings);
+        }
+    }
+
+    return firings;
+};
+
+/**
+ * Acknowledge, resolve or reopen one incident. Resolving or reopening an `issue`
+ * rule's incident also moves the Issue's triage state, so the Issues panel and
+ * the alert agree and a later error regresses it. Returns whether the incident
+ * (or, for an Issue, its triage state) was known.
+ */
+const setAlertStatus = (sql: SqlExec, rule: AlertRule, subject: string, status: Exclude<AlertStatus, "cleared">, now: number, updatedBy?: string): boolean => {
+    ensureAlertTables(sql);
+
+    const existing = readState(sql, rule.name, subject);
+
+    if (existing !== undefined) {
+        runSql(
+            sql,
+            `UPDATE "${ALERT_STATE_TABLE}" SET status = ?, updated_at = ?, updated_by = ? WHERE rule_name = ? AND subject = ?`,
+            status,
+            now,
+            updatedBy ?? SQL_NULL,
+            rule.name,
+            subject,
+        );
+    }
+
+    if (rule.kind === "issue" && status !== "acked") {
+        upsertIssueState(sql, subject, { status: status === "resolved" ? "resolved" : "open" }, now, updatedBy);
+
+        return true;
+    }
+
+    return existing !== undefined;
+};
+
+/** Every incident the rules have notified, whatever its status; the issues recorded silently at a baseline are left out. */
+const readAlertStates = (sql: SqlExec): AlertState[] => {
+    ensureAlertTables(sql);
+
+    return runSql<AlertStateRow>(sql, `SELECT ${STATE_COLUMNS} FROM "${ALERT_STATE_TABLE}" WHERE fired_count > 0 ORDER BY updated_at DESC`)
+        .toArray()
+        .map((row) => hydrateState(row));
+};
+
+interface AlertDeliveryRow {
+    attempts: number;
+    delivered_at: null | number;
+    last_error: null | string;
+    next_attempt_at: number;
+    parked: number;
+    payload: string;
+    seq: number;
+}
+
+const hydrateDelivery = (row: AlertDeliveryRow): AlertDelivery => {
+    return {
+        attempts: row.attempts,
+        ...(row.delivered_at === null ? {} : { deliveredAt: row.delivered_at }),
+        firing: JSON.parse(row.payload) as AlertFiring,
+        ...(row.last_error === null ? {} : { lastError: row.last_error }),
+        nextAttemptAt: row.next_attempt_at,
+        parked: row.parked === 1,
+        seq: row.seq,
+    };
+};
+
+const DELIVERY_COLUMNS = "seq, payload, attempts, next_attempt_at, delivered_at, last_error, parked";
+
+/** The most recent firings, newest first, with their delivery state. */
+const readAlertDeliveries = (sql: SqlExec, limit = 50): AlertDelivery[] => {
+    ensureAlertTables(sql);
+
+    return runSql<AlertDeliveryRow>(
+        sql,
+        `SELECT ${DELIVERY_COLUMNS} FROM "${ALERT_DELIVERIES_TABLE}" ORDER BY seq DESC LIMIT ?`,
+        Math.max(1, Math.min(limit, 500)),
+    )
+        .toArray()
+        .map((row) => hydrateDelivery(row));
+};
+
+/**
+ * Send the outbox rows that are due through `send`. A rejected or throwing `send`
+ * is contained: the row is retried after an exponential backoff (30 s, doubling,
+ * capped at 30 min) and parked after 8 attempts. Never throws for a sender failure,
+ * so it is safe on a tick that must not fail anything else.
+ */
+const deliverPendingAlerts = async (sql: SqlExec, send: (firing: AlertFiring) => Promise<void> | void, now: number): Promise<AlertDeliveryReport> => {
+    ensureAlertTables(sql);
+
+    const due = runSql<AlertDeliveryRow>(
+        sql,
+        `SELECT ${DELIVERY_COLUMNS} FROM "${ALERT_DELIVERIES_TABLE}" WHERE delivered_at IS NULL AND parked = 0 AND next_attempt_at <= ? ORDER BY seq ASC LIMIT ?`,
+        now,
+        ALERT_DELIVERY_BATCH,
+    ).toArray();
+    const report: AlertDeliveryReport = { delivered: 0, failed: 0, parked: 0 };
+
+    for (const row of due) {
+        try {
+            // eslint-disable-next-line no-await-in-loop -- in order, one at a time: a sink that is down is not hit by a burst
+            await send(JSON.parse(row.payload) as AlertFiring);
+            runSql(
+                sql,
+                `UPDATE "${ALERT_DELIVERIES_TABLE}" SET delivered_at = ?, attempts = attempts + 1, last_error = ? WHERE seq = ?`,
+                now,
+                SQL_NULL,
+                row.seq,
+            );
+            report.delivered += 1;
+        } catch (error) {
+            const attempts = row.attempts + 1;
+            const exhausted = attempts >= ALERT_DELIVERY_MAX_ATTEMPTS;
+            const delay = Math.min(ALERT_DELIVERY_MAX_DELAY_MS, ALERT_DELIVERY_BASE_DELAY_MS * 2 ** (attempts - 1));
+
+            runSql(
+                sql,
+                `UPDATE "${ALERT_DELIVERIES_TABLE}" SET attempts = ?, next_attempt_at = ?, last_error = ?, parked = ? WHERE seq = ?`,
+                attempts,
+                now + delay,
+                error instanceof Error ? error.message : String(error),
+                exhausted ? 1 : 0,
+                row.seq,
+            );
+            report.failed += 1;
+            report.parked += exhausted ? 1 : 0;
+        }
+    }
+
+    return report;
+};
+
+/** Put every parked firing back in the queue with a fresh attempt budget. Returns how many. */
+const requeueParkedAlertDeliveries = (sql: SqlExec, now: number): number => {
+    ensureAlertTables(sql);
+
+    const [{ n }] = runSql<{ n: number }>(sql, `SELECT COUNT(*) AS n FROM "${ALERT_DELIVERIES_TABLE}" WHERE parked = 1`).toArray() as [{ n: number }];
+
+    runSql(sql, `UPDATE "${ALERT_DELIVERIES_TABLE}" SET parked = 0, attempts = 0, next_attempt_at = ? WHERE parked = 1`, now);
+
+    return n;
+};
+
+export {
+    ALERT_DELIVERIES_TABLE,
+    ALERT_RULES_TABLE,
+    ALERT_STATE_TABLE,
+    ALERT_STATUSES,
+    deliverPendingAlerts,
+    evaluateAlerts,
+    readAlertDeliveries,
+    readAlertStates,
+    requeueParkedAlertDeliveries,
+    setAlertStatus,
+    validateAlertRules,
+};
+export type {
+    AlertDelivery,
+    AlertDeliveryReport,
+    AlertFiring,
+    AlertFiringReason,
+    AlertRule,
+    AlertState,
+    AlertStatus,
+    ErrorRateAlertRule,
+    IssueAlertRule,
+    LatencyAlertRule,
+};
