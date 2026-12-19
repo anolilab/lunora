@@ -15,7 +15,7 @@
 import type { LiveTopicRef } from "../../../shared/live-stream";
 import { liveConnectPath } from "../../../shared/live-stream";
 import { joinUrl, withQuery } from "./client-urls";
-import type { ConnectLiveStreamOptions, LiveStream, LiveStreamSubscribeError } from "./live-stream";
+import type { ConnectLiveStreamOptions, LiveStream, LiveStreamGap, LiveStreamSubscribeError } from "./live-stream";
 import { connectLiveStream } from "./live-stream";
 
 /** Options for {@link subscribeLiveTopic}. */
@@ -24,6 +24,12 @@ interface SubscribeLiveTopicOptions extends ConnectLiveStreamOptions {
     onError?: (error: LiveStreamSubscribeError) => void;
     /** Called for every event on `topic`. */
     onEvent?: (payload: unknown) => void;
+
+    /**
+     * Called when `topic` keeps its recent messages and could not replay what this subscription missed (it was away longer
+     * than the topic keeps). Refetch the state the topic describes; live delivery continues from the newest message.
+     */
+    onGap?: (gap: LiveStreamGap) => void;
 
     /**
      * Partitions the shared connection. A cookie-authenticated stream is bound to the session that opened it, so
@@ -106,7 +112,13 @@ const subscribeLiveTopic = (options: SubscribeLiveTopicOptions): (() => void) =>
     // The topic itself is the id: it joins same-topic subscribers into ONE shard-side subscription (the
     // client merges handlers per id), instead of one per mounted hook against the shard's subscription
     // limit. A prefix would push a 256-character topic past the shard's 256-character id limit.
-    const unsubscribe = held.stream.subscribe({ id: options.topic, onError: options.onError, onEvent: options.onEvent, topic: options.topic });
+    const unsubscribe = held.stream.subscribe({
+        id: options.topic,
+        onError: options.onError,
+        onEvent: options.onEvent,
+        onGap: options.onGap,
+        topic: options.topic,
+    });
     let released = false;
 
     return () => {

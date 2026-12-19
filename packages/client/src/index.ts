@@ -29,7 +29,7 @@ export {
 } from "./errors";
 export type { HttpStreamOptions } from "./http-stream";
 export { httpStream } from "./http-stream";
-export type { ConnectLiveStreamOptions, LiveStream, LiveStreamEvent, LiveStreamSubscribeError, LiveStreamSubscribeOptions } from "./live-stream";
+export type { ConnectLiveStreamOptions, LiveStream, LiveStreamEvent, LiveStreamGap, LiveStreamSubscribeError, LiveStreamSubscribeOptions } from "./live-stream";
 export { connectLiveStream } from "./live-stream";
 export type { LiveTopicOptions, LiveTopicRef, SubscribeLiveTopicOptions } from "./live-topic";
 export { liveTopicSubscription, subscribeLiveTopic } from "./live-topic";

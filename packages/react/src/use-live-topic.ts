@@ -81,6 +81,9 @@ function useLiveTopic<Payload>(topic: LiveTopicRef<Payload>, options: UseLiveTop
                 setState({ error: undefined, fetch: configuredFetch, key: connectionKey, lastEvent: payload });
                 latestRef.current.onEvent?.(payload);
             },
+            onGap: (gap) => {
+                latestRef.current.onGap?.(gap);
+            },
         });
 
         return () => {

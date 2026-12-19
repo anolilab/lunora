@@ -1020,11 +1020,18 @@ export interface ServerLiveMessage {
     type: "live";
 }
 
-/** The error a WebSocket live subscription's `onError` receives: a grant the shard refused (`status` 403, 409, 429…) or ended (`code` `"REVOKED"`). */
+/**
+ * The error a WebSocket live subscription's `onError` receives: a grant the shard refused (`status` 403, 409, 429…) or ended
+ * (`code` `"REVOKED"`), or a topic that keeps its recent messages (`code` `"LIVE_RETENTION_SSE_ONLY"`).
+ */
 export interface LiveSocketSubscribeError {
-    /** `"REVOKED"` when the server ended a grant that was open (`ctx.live.revoke`), with `status` `403`. Absent on a refusal at subscribe time. */
-    code?: "REVOKED";
-    /** The reason the server gave for a revocation, when it gave one. */
+    /**
+     * `"REVOKED"` when the server ended a grant that was open (`ctx.live.revoke`), with `status` `403`.
+     * `"LIVE_RETENTION_SSE_ONLY"` when the topic keeps its recent messages, which an SSE connection replays and a socket cannot, with `status` `400`.
+     * Absent on any other refusal at subscribe time.
+     */
+    code?: "LIVE_RETENTION_SSE_ONLY" | "REVOKED";
+    /** The reason the server gave for a revocation, or what to follow a retained topic with instead, when it gave one. */
     message?: string;
     status: number;
     topic: string;

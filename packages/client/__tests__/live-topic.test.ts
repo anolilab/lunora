@@ -48,6 +48,36 @@ describe(subscribeLiveTopic, () => {
         vi.useRealTimers();
     });
 
+    it("hands a gap the topic reports to the subscription's onGap", async () => {
+        expect.hasAssertions();
+
+        const gapFrame = `event: gap\ndata: ${JSON.stringify({ latest: 9, topic: "feed" })}\n\n`;
+        const ownFetch = vi.fn<typeof fetch>((input) => {
+            if (/\/connect(?:\?|$)/u.test(urlOf(input))) {
+                return Promise.resolve(
+                    new Response(
+                        new ReadableStream<Uint8Array>({
+                            start: (controller) => {
+                                controller.enqueue(new TextEncoder().encode(gapFrame));
+                            },
+                        }),
+                        { headers: { "x-lunora-live-connection": "c1" } },
+                    ),
+                );
+            }
+
+            return Promise.resolve(Response.json({ ok: true }));
+        });
+        const onGap = vi.fn<(gap: { topic: string }) => void>();
+        const unsubscribe = subscribeLiveTopic({ fetch: ownFetch, onGap, topic: "feed", url: "https://x/live/posts/connect" });
+
+        await vi.waitFor(() => {
+            expect(onGap).toHaveBeenCalledWith({ topic: "feed" });
+        });
+
+        unsubscribe();
+    });
+
     it("connects through the client's configured fetch instead of the global one", async () => {
         expect.assertions(2);
 

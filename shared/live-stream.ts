@@ -59,6 +59,19 @@ export const encodeLiveRevokedFrame = (revocation: LiveRevocation): string => `e
  */
 export const liveSubscriptionKey = (stream: string, topic: string): string => JSON.stringify([stream, topic]);
 
+/** The `(stream, topic)` a {@link liveSubscriptionKey} names, or `undefined` for a string that is not one. */
+export const parseLiveSubscriptionKey = (key: string): undefined | { stream: string; topic: string } => {
+    try {
+        const parsed: unknown = JSON.parse(key);
+
+        return Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === "string" && typeof parsed[1] === "string"
+            ? { stream: parsed[0], topic: parsed[1] }
+            : undefined;
+    } catch {
+        return undefined;
+    }
+};
+
 /**
  * Response header carrying the server-minted connection id on a live SSE
  * response. The client echoes it on every control request so a subscribe is
@@ -68,6 +81,62 @@ export const LIVE_CONNECTION_HEADER = "x-lunora-live-connection";
 
 /** SSE `event:` name for a delivered live payload. */
 export const LIVE_EVENT_NAME = "live";
+
+/** SSE `event:` name telling a subscriber its cursor fell outside what a retained topic still holds. */
+export const LIVE_GAP_EVENT_NAME = "gap";
+
+/** SSE `event:` name closing a retained topic's replay: the topic's newest position, so a quiet topic still hands the client a cursor. */
+export const LIVE_SYNCED_EVENT_NAME = "synced";
+
+/** The `code` of the refusal a WebSocket grant gets for a topic that keeps messages: replay is an SSE feature. */
+export const LIVE_RETENTION_SSE_ONLY_CODE = "LIVE_RETENTION_SSE_ONLY";
+
+/**
+ * Hard ceiling on the messages one retained topic keeps. A topic holds its log in the shard's SQLite beside
+ * the app's data, so "as many as asked" would let one declaration take the shard's storage.
+ */
+export const MAX_LIVE_RETAIN_MESSAGES = 1000;
+
+/** Hard ceiling on how long a retained message is kept: seven days. */
+export const MAX_LIVE_RETAIN_AGE_MS: number = 7 * 24 * 60 * 60 * 1000;
+
+/** A topic's retention as declared: both bounds are optional, and an omitted one is its ceiling. */
+export interface LiveTopicRetention {
+    /** How long a message is kept, in milliseconds. A positive integer up to {@link MAX_LIVE_RETAIN_AGE_MS}. */
+    maxAgeMs?: number;
+    /** How many messages are kept. A positive integer up to {@link MAX_LIVE_RETAIN_MESSAGES}. */
+    maxMessages?: number;
+}
+
+/** A topic's retention with both bounds settled. */
+export interface ResolvedLiveRetention {
+    maxAgeMs: number;
+    maxMessages: number;
+}
+
+/** Settle a declared retention: an omitted bound takes its ceiling. The declaration is validated elsewhere. */
+export const resolveLiveRetention = (retain: LiveTopicRetention): ResolvedLiveRetention => {
+    return { maxAgeMs: retain.maxAgeMs ?? MAX_LIVE_RETAIN_AGE_MS, maxMessages: retain.maxMessages ?? MAX_LIVE_RETAIN_MESSAGES };
+};
+
+/**
+ * Why a declared retention is unusable, or `undefined` when it is fine. Each bound must be a positive
+ * integer within its ceiling: zero keeps nothing, and a fraction or a ceiling-breaker is a typo.
+ */
+export const liveRetentionProblem = (retain: LiveTopicRetention): string | undefined => {
+    for (const [field, ceiling] of [
+        ["maxMessages", MAX_LIVE_RETAIN_MESSAGES],
+        ["maxAgeMs", MAX_LIVE_RETAIN_AGE_MS],
+    ] as const) {
+        const value = retain[field];
+
+        if (value !== undefined && (!Number.isSafeInteger(value) || value < 1 || value > ceiling)) {
+            return `retain.${field} must be a whole number from 1 to ${String(ceiling)}`;
+        }
+    }
+
+    return undefined;
+};
 
 /**
  * Headers on a live SSE response. The same uncacheable set the typed `.stream()`
@@ -85,9 +154,19 @@ export const LIVE_SSE_HEADERS: Record<string, string> = {
  * topic rides alongside it so the client can route one multiplexed stream to the
  * right subscription. The payload is embedded verbatim — re-parsing it here
  * would only risk a lossy round-trip.
+ *
+ * A retained topic's frame also carries `seq`, its position in the topic's log: the cursor a client
+ * sends back to resume. A topic that keeps nothing writes the frame without it, byte for byte as before.
  */
-export const encodeLiveFrame = (topic: string, dataJson: string): string =>
-    `event: ${LIVE_EVENT_NAME}\ndata: {"topic":${JSON.stringify(topic)},"data":${dataJson}}\n\n`;
+export const encodeLiveFrame = (topic: string, dataJson: string, seq?: number): string =>
+    `event: ${LIVE_EVENT_NAME}\ndata: {"topic":${JSON.stringify(topic)},${seq === undefined ? "" : `"seq":${String(seq)},`}"data":${dataJson}}\n\n`;
+
+/** Format the signal that `topic`'s cursor fell outside what it still holds. `latest` is the newest position, the cursor to continue from. */
+export const encodeLiveGapFrame = (topic: string, latest: number): string => `event: ${LIVE_GAP_EVENT_NAME}\ndata: ${JSON.stringify({ latest, topic })}\n\n`;
+
+/** Format the end of a retained topic's replay: `latest` is the newest position, which a topic with nothing to replay still reports. */
+export const encodeLiveSyncedFrame = (topic: string, latest: number): string =>
+    `event: ${LIVE_SYNCED_EVENT_NAME}\ndata: ${JSON.stringify({ latest, topic })}\n\n`;
 
 /**
  * The whisper-topic prefix a `defineRoom` lives under. A server publish may not name a room

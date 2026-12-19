@@ -229,6 +229,12 @@ them during component init (Angular: or pass `client` and `destroyRef`). Pass
   `sessionKey` share a single connection; the last to unmount closes it. On a
   cookie-authenticated stream pass `sessionKey` (the user id), or the connection
   outlives a sign-out and keeps the previous user's topics.
+- A topic is fire-and-forget unless it declares `retain: { maxMessages?, maxAgeMs? }` (capped at 1000
+  messages and 7 days). A subscriber that joins late or reconnects then gets the retained messages after its
+  position, in order, with no gap or repeat; a position older than the window gets `onGap` (refetch state)
+  instead of a partial replay. `onSubscribe` still gates it, but per topic: every retained message goes to
+  anyone it admits, so use `retain` only on a topic keyed by what is read (`post:<id>`). SSE only: a
+  WebSocket grant for a retained topic is refused with `LIVE_RETENTION_SSE_ONLY`.
 - Publish from server code with `ctx.live.publish(live.posts.post({ postId }), payload)`:
   the ref names the stream, the payload is typed, and the shard refuses a payload the
   topic's validator rejects (`BAD_REQUEST`). Topic names and key fields are plain

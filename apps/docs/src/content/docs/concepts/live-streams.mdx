@@ -142,10 +142,87 @@ A topic is at most 256 characters once encoded, which percent-encoding makes lon
 the raw key, so bound your key validators (`v.string().max(64)`). A payload is at most
 4096 bytes once it is JSON-encoded. A topic starting with `room:` or `__lunora_socket__:` is reserved and
 refused with `FORBIDDEN_TOPIC`. A refused publish rejects, so the caller sees the
-error. A publish to a topic nobody follows does nothing.
+error. A publish to a topic nobody follows does nothing, unless the topic
+[keeps its recent messages](#keep-recent-messages).
 
 A retried action publishes again, so a subscriber can see the same event twice.
 Put an id in the payload if duplicates matter.
+
+## Keep recent messages
+
+A topic is fire-and-forget by default: a subscriber sees what is published while it is
+connected, and nothing from before. A page that opens late, or reconnects after a dropped
+connection, misses events. Declare `retain` on a topic to keep its recent messages in the
+shard's own SQLite and catch such a subscriber up:
+
+```ts
+export const posts = defineLiveStream({
+    id: "posts",
+    topics: {
+        post: {
+            key: { postId: v.id("posts") },
+            payload: v.object({ event: v.literal("comment_added"), commentId: v.id("comments") }),
+            // Keep the newest 200 comments events, none older than an hour.
+            retain: { maxMessages: 200, maxAgeMs: 60 * 60 * 1000 },
+        },
+    },
+    onSubscribe: async ({ ctx, key }) => await ctx.runQuery(api.posts.canRead, { postId: key.postId }),
+});
+```
+
+Both bounds are optional and both are capped: at most **1000** messages and **7 days**. An
+omitted bound takes its cap, and a value that is not a whole number from 1 up to the cap makes
+`defineLiveStream` throw. A topic with no `retain` is unchanged and stores nothing.
+
+What a subscriber receives on joining:
+
+- **A new subscriber** gets the retained messages, oldest first, then continues live. A
+  connection queues about 256 KiB, so a topic whose window is larger than that sends the newest
+  messages that fit, ending at the newest one.
+- **A reconnecting subscriber** gets only the messages after the last one it saw. The client
+  tracks that position per topic and sends it on every resubscribe, so there is nothing to
+  wire up.
+- **Nothing is missed or repeated at the handoff.** A message published while a subscriber is
+  joining is either part of the replay or delivered live, never both and never neither. The
+  client also drops any message at or below its position.
+- **A subscriber that was away too long is told.** If its position is older than what the topic
+  still holds (the window moved on, or the messages expired), newer than anything published,
+  or what it missed would be too large for one connection to queue, it gets a `gap` instead of
+  a partial replay. Pass `onGap` to refetch the state the topic describes;
+  live delivery continues from the topic's newest message.
+
+```tsx
+useLiveTopic(live.posts.post({ postId }), {
+    onEvent: (payload) => apply(payload),
+    onGap: () => refetchComments(postId),
+});
+```
+
+`onGap` is an option on `useLiveTopic`, `createLiveTopic`, `liveTopic`, `subscribeLiveTopic` and
+`connectLiveStream`'s `subscribe`.
+
+Three limits to design around:
+
+- **Replay is not a second authorizer.** `onSubscribe` runs first, as it does for live
+  delivery, and a subscribe it denies never reaches the shard, cursor or not. But it decides
+  per topic, once, when the subscriber connects. Every retained message of a topic is replayed
+  to anyone `onSubscribe` admits, **including messages published before that caller had
+  access**. Keep history only on a topic where admission means access to all of it, such as one
+  keyed by the thing being read (`post:<id>`). A topic that mixes audiences, or whose past must
+  not reach a newly added member, must not set `retain`.
+- **SSE only.** A WebSocket grant for a retained topic (`LunoraClient.subscribeLiveTopic`) is
+  refused with `LIVE_RETENTION_SSE_ONLY`, because replay is written to an SSE connection.
+  Follow it with `connectLiveStream` or a framework hook. The socket's `onError` receives
+  `{ status: 400, code: "LIVE_RETENTION_SSE_ONLY", message }`.
+- **A publish that cannot be stored fails.** The message is written before it is delivered,
+  so a storage error rejects the publish and nobody receives it.
+
+Messages are stored per shard, like subscribers, and a position is meaningful only on the
+shard that issued it. Replay never serves a message past its age or count bound. A publish
+prunes the topic it wrote to and removes a bounded number of expired messages from others, so
+cost per publish stays flat; the rows of a topic that goes quiet stay on disk, unread, until a
+later retained publish on the shard removes them. The bounds apply per topic, so a shard holds
+at most the cap for each retained topic that published in the last seven days.
 
 ## End a user's subscriptions
 
@@ -225,6 +302,7 @@ connection closes after the last one unmounts.
 
 `lastEvent` is `undefined` until the first event arrives. `error` is set when the
 shard refuses the subscription. The second argument takes `onEvent`, `onError`,
+`onGap` (a topic that [keeps messages](#keep-recent-messages) could not catch you up),
 `shardKey` (follow a `.shardBy` shard, and publish to the same one), `sessionKey`
 (see the limits below), and the transport tuning `headers`, `withCredentials`,
 `retryDelay` and `maxDelayMs`. Svelte and Angular read the client when you call
@@ -307,6 +385,10 @@ of a live event.
 - **There is no cross-shard fan-out.** A publish to a shard reaches only the
   subscribers connected to that shard. A publisher that names the wrong shard reaches
   no subscriber.
+- **A topic keeps history only if it asks to.** Without [`retain`](#keep-recent-messages), a
+  subscriber sees nothing published before it connected, and nothing published while it was
+  disconnected. With it, the shard keeps at most 1000 messages for 7 days per topic and replays
+  them to a subscriber that joins or reconnects.
 - **A scheduled job reaches only its own shard.** Its publish runs in-process on the
   shard the job runs on. It cannot reach subscribers on another shard.
 
@@ -322,6 +404,12 @@ omits `ctx.live` on a target that rates live streams `unsupported`.
 | Node                         | emulated      | Served in one process, so there is no cross-process fan-out. No keepalive comment is sent, so a reverse proxy that closes idle streams will drop one. A scheduled job's publish is not exercised on this host. |
 
 The matrix is `PlatformCapabilities` in `@lunora/platform`, the `liveStreams` entry.
+
+Retention is part of `liveStreams`, not a capability of its own. It stores messages through the
+shard's SQLite, which every target that serves live streams already has, so a target that rates
+`liveStreams` `native` or `emulated` keeps retained topics the same way. The retained-topic
+tests run on the Cloudflare shard and the Node host; the celld conformance run does not cover
+retention yet.
 
 ## React Native
 

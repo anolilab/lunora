@@ -495,6 +495,7 @@ export const DOC_TOPICS: ReadonlyArray<{
         headings: [
             "Declare the stream",
             "Publish",
+            "Keep recent messages",
             "End a user's subscriptions",
             "Follow a topic in the browser",
             "Authorization",

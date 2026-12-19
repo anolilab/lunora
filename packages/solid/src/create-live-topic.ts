@@ -78,6 +78,9 @@ const createLiveTopic = <Payload>(
                     setError(() => undefined);
                     resolveSubscription().onEvent?.(payload);
                 },
+                onGap: (gap) => {
+                    resolveSubscription().onGap?.(gap);
+                },
             });
         },
     );

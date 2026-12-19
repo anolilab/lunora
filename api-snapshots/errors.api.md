@@ -972,6 +972,10 @@ const ERROR_CATALOG: {
         readonly status: 404;
         readonly title: "Live connection not found";
     };
+    readonly LIVE_RETENTION_SSE_ONLY: {
+        readonly status: 400;
+        readonly title: "Retained live topic needs an SSE connection";
+    };
     readonly LIVE_REVOKE_INCOMPLETE: {
         readonly status: 502;
         readonly title: "Live revoke did not reach every relay";

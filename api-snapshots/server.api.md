@@ -1361,6 +1361,7 @@ interface LiveStream<Topics extends LiveTopics = LiveTopics> {
     control: LunoraRouteHandler;
     controlPath: string;
     id: string;
+    retention: (topic: string) => ResolvedLiveRetention | undefined;
     readonly topics: Topics;
     validatePublish: (topic: string, payload: unknown) => unknown;
 }
@@ -1411,6 +1412,7 @@ type LiveSubscribeOptions<Topics extends LiveTopics> = {
 interface LiveTopicDeclaration {
     key?: Readonly<Record<string, Validator<string>>>;
     payload: Validator;
+    retain?: LiveTopicRetention;
 }
 ```
 
@@ -1435,6 +1437,15 @@ interface LiveTopicRef<Payload = unknown> {
     readonly __payload?: Payload;
     readonly __lunoraLive: string;
     readonly topic: string;
+}
+```
+
+### `LiveTopicRetention` (interface)
+
+```ts
+interface LiveTopicRetention {
+    maxAgeMs?: number;
+    maxMessages?: number;
 }
 ```
 
@@ -7881,6 +7892,15 @@ type RelationWriteInfoLike = KeyedRelationWriteInfoLike | ThroughRelationWriteIn
 
 ```ts
 type RelationWriteInfosLike = Readonly<Record<string, RelationWriteInfoLike>>;
+```
+
+### `ResolvedLiveRetention` (interface)
+
+```ts
+interface ResolvedLiveRetention {
+    maxAgeMs: number;
+    maxMessages: number;
+}
 ```
 
 ### `RestCachePolicy` (interface)

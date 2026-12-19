@@ -98,6 +98,7 @@ export type {
     LiveTopicKey,
     LiveTopicPayload,
     LiveTopicRef,
+    LiveTopicRetention,
     LiveTopics,
 } from "./live-stream";
 export { defineLiveStream, liveStreamRouter } from "./live-stream";

@@ -77,6 +77,8 @@ describe("admin introspection guards", () => {
                 "__cdc_log",
                 "__idempotency",
                 "__stream_runs",
+                "__live_topic_log",
+                "__live_topic_heads",
                 "posts__agg_n",
                 "posts__rank_r",
                 "posts__geo_g",
@@ -86,7 +88,7 @@ describe("admin introspection guards", () => {
                 "a__b",
             ];
 
-            expect(names.filter((name) => isInternalTableName(name))).toStrictEqual(names.slice(0, 9));
+            expect(names.filter((name) => isInternalTableName(name))).toStrictEqual(names.slice(0, 11));
         });
     });
 

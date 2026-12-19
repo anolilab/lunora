@@ -9,14 +9,14 @@ import { useLunora } from "./lunora-provider";
 import onScopeDisposeOrWarn from "./scope-dispose";
 
 /** The connection-level fields: every {@link LiveTopicOptions} field except the two callbacks. */
-type ConnectionFields = Omit<LiveTopicOptions, "onError" | "onEvent">;
+type ConnectionFields = Omit<LiveTopicOptions, "onError" | "onEvent" | "onGap">;
 
 /**
  * Options for {@link useLiveTopic}. Each connection field may be a plain value, a
  * `ref`, or a getter, so a reactive `shardKey` or `headers` re-subscribes. The callbacks
  * are plain functions: a getter would be called by `toValue`, so they are never wrapped.
  */
-type UseLiveTopicOptions<Payload = unknown> = Pick<LiveTopicOptions<Payload>, "onError" | "onEvent"> & {
+type UseLiveTopicOptions<Payload = unknown> = Pick<LiveTopicOptions<Payload>, "onError" | "onEvent" | "onGap"> & {
     [K in keyof ConnectionFields]: MaybeRefOrGetter<ConnectionFields[K]>;
 };
 
@@ -32,7 +32,7 @@ const resolveConnection = (options: UseLiveTopicOptions<never>): ConnectionField
     const connection: Record<string, unknown> = {};
 
     for (const [field, value] of Object.entries(options)) {
-        if (field !== "onError" && field !== "onEvent") {
+        if (field !== "onError" && field !== "onEvent" && field !== "onGap") {
             connection[field] = toValue(value as MaybeRefOrGetter<unknown>);
         }
     }
@@ -85,6 +85,9 @@ const useLiveTopic = <Payload>(topic: MaybeRefOrGetter<LiveTopicRef<Payload>>, o
                         lastEvent.value = payload as Payload;
                         error.value = undefined;
                         options.onEvent?.(payload as Payload);
+                    },
+                    onGap: (gap) => {
+                        options.onGap?.(gap);
                     },
                 });
 

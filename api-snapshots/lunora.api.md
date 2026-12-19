@@ -541,6 +541,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
+### `LiveTopicRetention` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
 ### `LiveTopics` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
@@ -2084,6 +2088,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `LiveStreamEvent` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `LiveStreamGap` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
@@ -6436,6 +6444,10 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 Re-exported from `@lunora/server` — signature tracked at its source.
 
 ### `LiveTopicRef` (interface)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `LiveTopicRetention` (interface)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

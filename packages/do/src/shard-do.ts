@@ -202,6 +202,7 @@ import {
     listAdminTokens,
     listReactorStates,
     listTables,
+    LiveTopicLog,
     MAX_PAGE_SIZE,
     mergeChangedKeys,
     migrateClientWatermark,
@@ -310,19 +311,23 @@ import { evictOldestEntry } from "../../../shared/evict-oldest";
 import { decodeIdentityExpiryHeader, decodeUserIdHeader, dropExpiredCredentialSocket, isIdentityExpired } from "../../../shared/identity-header";
 import { jsonResponse } from "../../../shared/json-response";
 import { recordRuntimeEnvironment } from "../../../shared/jurisdiction-pin";
-import type { LiveRevocation } from "../../../shared/live-stream";
+import type { LiveRevocation, ResolvedLiveRetention } from "../../../shared/live-stream";
 import {
     encodeLiveFrame,
+    encodeLiveGapFrame,
     encodeLiveRevokedFrame,
+    encodeLiveSyncedFrame,
     LIVE_CONNECT_PATH,
     LIVE_CONNECTION_HEADER,
     LIVE_CONTROL_PATH,
     LIVE_PUBLISH_PATH,
+    LIVE_RETENTION_SSE_ONLY_CODE,
     LIVE_REVOKE_PATH,
     LIVE_REVOKED_FRAME_TYPE,
     LIVE_SSE_HEADERS,
     liveSubscriptionKey,
     MAX_LIVE_CONTROL_KEY_LENGTH,
+    parseLiveSubscriptionKey,
     ROOM_TOPIC_PREFIX,
     SOCKET_TOPIC_PREFIX,
 } from "../../../shared/live-stream";
@@ -2077,10 +2082,17 @@ const takeToken = (ws: ShardSocketLike, buckets: WeakMap<ShardSocketLike, { last
  */
 /** What the shard needs of a declared live stream: the publish check `defineLiveStream` exposes. */
 interface LiveStreamDeclaration {
+    /**
+     * The retention the wire topic declares, or `undefined` when it keeps nothing. Optional so a shard built
+     * around a declaration that predates retention keeps every topic fire-and-forget.
+     */
+    retention?: (topic: string) => ResolvedLiveRetention | undefined;
     validatePublish: (topic: string, payload: unknown) => unknown;
 }
 
 interface LiveSubscriber {
+    /** Bytes the response can still queue before the reader is too far behind; a replay that would not fit becomes a gap. */
+    capacity: () => number;
     /** Ends the SSE response; used when the identity behind the connection expires. */
     close: () => void;
     enqueue: (chunk: Uint8Array) => void;
@@ -2093,15 +2105,33 @@ interface LiveSubscriber {
     userId: string;
 }
 
+/** The newest of `frames`, in order, that together with `reserved` more bytes fit in `capacity`. */
+const newestFitting = (frames: Uint8Array[], reserved: number, capacity: number): Uint8Array[] => {
+    let total = reserved;
+    let start = frames.length;
+
+    while (start > 0 && total + (frames[start - 1]?.byteLength ?? 0) <= capacity) {
+        start -= 1;
+        total += frames[start]?.byteLength ?? 0;
+    }
+
+    return frames.slice(start);
+};
+
 /** A validated live control request, or the 400/404 response that refuses it. */
-type LiveControlRead = { response: Response } | { action: unknown; connectionId: string; key: string; subscriptionId: string };
+type LiveControlRead =
+    | { response: Response }
+    | { action: unknown; connectionId: string; key: string; since: number | undefined; stream: string; subscriptionId: string; topic: string };
+
+/** Whether `value` can be a retained topic's position: a non-negative whole number a client was handed by the shard. */
+const isLiveCursor = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 /**
  * Read and validate a live subscribe/unsubscribe body. The connection lookup is
  * left to the caller; an absent id comes back as `""`, which matches no connection.
  */
 const readLiveControl = async (request: Request): Promise<LiveControlRead> => {
-    let body: { action?: unknown; connectionId?: unknown; stream?: unknown; subscriptionId?: unknown; topic?: unknown };
+    let body: { action?: unknown; connectionId?: unknown; since?: unknown; stream?: unknown; subscriptionId?: unknown; topic?: unknown };
 
     try {
         body = await request.json();
@@ -2136,11 +2166,22 @@ const readLiveControl = async (request: Request): Promise<LiveControlRead> => {
         };
     }
 
+    // The cursor a retained topic resumes from. A value that is not a position is refused rather than read as "no cursor",
+    // which would replay the whole window to a client that believes it is resuming.
+    const since = isLiveCursor(body.since) ? body.since : undefined;
+
+    if (body.since !== undefined && since === undefined) {
+        return { response: jsonResponse({ error: { code: "BAD_REQUEST", message: "since must be a non-negative integer" } }, 400) };
+    }
+
     return {
         action: body.action,
         connectionId: typeof body.connectionId === "string" ? body.connectionId : "",
         key: liveSubscriptionKey(stream, topic),
+        since,
+        stream,
         subscriptionId,
+        topic,
     };
 };
 
@@ -3421,6 +3462,9 @@ abstract class ShardDO {
      * hot object; shard by `?shard=<key>` when throughput matters.
      */
     private readonly liveSubscribers = new Map<string, LiveSubscriber>();
+
+    /** The messages of the live topics that declare `retain`. Touches SQL only for such a topic, so a shard without one pays nothing. */
+    private readonly liveTopicLog = new LiveTopicLog({ sql: () => this.sql as SqlExec });
 
     /** The keepalive timer for open live streams. Runs only while at least one is open. */
     private liveKeepalive: ReturnType<typeof setInterval> | undefined;
@@ -7200,7 +7244,22 @@ abstract class ShardDO {
             throw new LunoraError("PAYLOAD_TOO_LARGE", `a publish may be at most ${String(ShardDO.MAX_WHISPER_BYTES)} bytes`, { status: 413 });
         }
 
-        return this.broadcastLiveTopic(stream, topic, dataJson);
+        // Stored before it is delivered, in the same synchronous step: a subscribe lands wholly before this (and replays the
+        // message) or wholly after (and receives it live), and a failed write fails the publish with nothing delivered.
+        const retention = this.liveRetention(stream, topic);
+        const seq = retention === undefined ? undefined : this.liveTopicLog.append(liveSubscriptionKey(stream, topic), dataJson, retention);
+
+        return this.broadcastLiveTopic(stream, topic, dataJson, seq);
+    }
+
+    /**
+     * The retention `stream` declares for `topic`, or `undefined` when it keeps nothing. Reads only streams
+     * already loaded: callers on the async paths await {@link ShardDO.loadLiveStream} first.
+     */
+    protected liveRetention(stream: string, topic: string): ResolvedLiveRetention | undefined {
+        const declared = this.liveStreams();
+
+        return declared !== undefined && Object.hasOwn(declared, stream) ? declared[stream]?.retention?.(topic) : undefined;
     }
 
     /**
@@ -21543,6 +21602,7 @@ abstract class ShardDO {
         const encoder = new TextEncoder();
         const connectionId = crypto.randomUUID();
         const subscriber: LiveSubscriber = {
+            capacity: () => 0,
             close: () => {
                 /* replaced below once the stream controller exists */
             },
@@ -21573,6 +21633,7 @@ abstract class ShardDO {
                     endStream();
                 },
                 start: (controller) => {
+                    subscriber.capacity = () => controller.desiredSize ?? 0;
                     subscriber.close = () => {
                         try {
                             controller.close();
@@ -21642,12 +21703,21 @@ abstract class ShardDO {
             return parsed.response;
         }
 
-        const { action, connectionId, key, subscriptionId } = parsed;
+        const { action, connectionId, key, since, stream, subscriptionId, topic } = parsed;
 
         // `reauth` reaches the socket path only from the worker's re-auth route, which forwards the verified claims.
         if (action === "reauth") {
             return jsonResponse({ error: { code: "BAD_REQUEST", message: "action must be subscribe or unsubscribe" } }, 400);
         }
+
+        // A shard that woke for this subscribe does not hold the stream's declaration yet, so it cannot tell whether the topic
+        // keeps messages. Loaded before the synchronous block below, so the grant, the replay and the registration stay one step.
+        const loading = action === "subscribe" ? this.loadLiveStream(stream) : undefined;
+
+        if (loading !== undefined) {
+            await loading;
+        }
+
         // Connection ids are random per DO instance, and the grant lands only in the map or socket
         // list of the DO that receives the call. The server routes connect and control to the same
         // shard (`shard` query param and `shardKey` body field both feed `fetchShard`). If a control
@@ -21681,6 +21751,9 @@ abstract class ShardDO {
                 return refusal;
             }
 
+            // Caught up before the grant is recorded, so a log that cannot be read fails the subscribe instead of leaving a
+            // registered subscription that was never caught up.
+            this.catchUpLiveSubscriber(subscriber, { key, since, stream, topic });
             subscriber.subscriptions.set(subscriptionId, key);
 
             return jsonResponse({ ok: true });
@@ -21697,6 +21770,83 @@ abstract class ShardDO {
         }
 
         return jsonResponse({ error: { code: "BAD_REQUEST", message: "action must be subscribe or unsubscribe" } }, 400);
+    }
+
+    /**
+     * Replay a retained topic to a connection that is about to follow it. A topic that keeps nothing, and one the connection
+     * already follows (this id again, or another id on it), replay nothing: the client dispatches by topic, so the first
+     * subscription's replay already reached every handler.
+     */
+    private catchUpLiveSubscriber(subscriber: LiveSubscriber, call: { key: string; since: number | undefined; stream: string; topic: string }): void {
+        const retention = this.liveRetention(call.stream, call.topic);
+
+        if (retention !== undefined && ![...subscriber.subscriptions.values()].includes(call.key)) {
+            this.replayLiveTopic(subscriber, call.topic, call.key, call.since, retention);
+        }
+    }
+
+    /**
+     * Catch a connection up on a retained topic it has just been subscribed to, from the position `since` or from the
+     * start of the window. Runs in the same synchronous step that registered the subscription, so a publish cannot fall
+     * between the replay and the live stream: it lands before (and is replayed, not delivered) or after (and is delivered,
+     * not replayed).
+     *
+     * Authorization is not decided here. The worker's `onSubscribe` admitted this caller to the topic before the control
+     * call reached the shard, and the topic's whole retained history goes to whoever it admits.
+     *
+     * Overrunning the connection's queue closes the connection, so a replay is sized to it first. A subscriber with a cursor
+     * gets all of what it missed or a gap: a delta that does not fit is a gap, since a client acting on a partial history would
+     * miss messages without knowing. A subscriber with no cursor asked for "what is retained", and gets the newest of it that
+     * fits. A cursor the log cannot continue from is a gap too, and a client told of one refetches state.
+     */
+    private replayLiveTopic(subscriber: LiveSubscriber, topic: string, key: string, since: number | undefined, retention: ResolvedLiveRetention): void {
+        const encoder = new TextEncoder();
+        const replay = this.liveTopicLog.read(key, since, retention);
+
+        if (replay.outcome === "ok") {
+            const synced = encoder.encode(encodeLiveSyncedFrame(topic, replay.latest));
+            const all = replay.messages.map((message) => encoder.encode(encodeLiveFrame(topic, message.dataJson, message.seq)));
+            const frames = since === undefined ? newestFitting(all, synced.byteLength, subscriber.capacity()) : all;
+
+            if (frames.reduce((total, frame) => total + frame.byteLength, synced.byteLength) <= subscriber.capacity()) {
+                for (const frame of frames) {
+                    subscriber.enqueue(frame);
+                }
+
+                subscriber.enqueue(synced);
+
+                return;
+            }
+        }
+
+        subscriber.enqueue(encoder.encode(encodeLiveGapFrame(topic, replay.latest)));
+    }
+
+    /**
+     * The refusal a WebSocket grant gets for a topic that keeps its recent messages, or `undefined` for one that does not.
+     * Replay is written to an SSE connection; a socket, which may be held by a relay, has neither the replay nor a cursor.
+     * Loads the stream first, since a shard that woke for this call (a relay included) does not hold its declaration yet.
+     */
+    private async refuseRetainedGrant(action: unknown, key: string): Promise<Response | undefined> {
+        const target = action === "subscribe" ? parseLiveSubscriptionKey(key) : undefined;
+
+        if (target === undefined) {
+            return undefined;
+        }
+
+        await this.loadLiveStream(target.stream);
+
+        return this.liveRetention(target.stream, target.topic) === undefined
+            ? undefined
+            : jsonResponse(
+                  {
+                      error: {
+                          code: LIVE_RETENTION_SSE_ONLY_CODE,
+                          message: `"${target.topic}" keeps its recent messages, and replay is served over SSE only: follow it with connectLiveStream or subscribeLiveTopic, not a WebSocket grant`,
+                      },
+                  },
+                  400,
+              );
     }
 
     /**
@@ -21742,6 +21892,14 @@ abstract class ShardDO {
 
         if (action === "reauth") {
             return this.reauthenticateSocket(ws, call);
+        }
+
+        // Only now that the socket is found: a call for a connection this DO does not hold must still answer 404, which the
+        // client reads as "reconnect", not as a refusal it would treat as final.
+        const retained = await this.refuseRetainedGrant(action, key);
+
+        if (retained !== undefined) {
+            return retained;
         }
 
         const attachment = this.readAttachment(ws);
@@ -21977,10 +22135,12 @@ abstract class ShardDO {
      * `dataJson` is the already-serialized, wire-encoded payload (the producer
      * encodes once so a `bigint`/`Uint8Array` survives the hop). The caller has
      * checked the size bound.
+     * `seq` is the message's position in a retained topic's log, which an SSE frame carries so the client can resume from it. A
+     * WebSocket frame never does: a retained topic is refused a socket grant.
      * @returns the number of LOCAL SSE connections and WebSocket members the frame was written to
      */
-    private broadcastLiveTopic(stream: string, topic: string, dataJson: string): number {
-        const liveFrame = encodeLiveFrame(topic, dataJson);
+    private broadcastLiveTopic(stream: string, topic: string, dataJson: string, seq?: number): number {
+        const liveFrame = encodeLiveFrame(topic, dataJson, seq);
         const key = liveSubscriptionKey(stream, topic);
         const bytes = new TextEncoder().encode(liveFrame);
         let delivered = 0;

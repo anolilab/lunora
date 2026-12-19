@@ -505,7 +505,7 @@ interface UseInfiniteQueryResult<T> {
 ### `UseLiveTopicOptions` (type)
 
 ```ts
-type UseLiveTopicOptions<Payload = unknown> = Pick<LiveTopicOptions<Payload>, "onError" | "onEvent"> & {
+type UseLiveTopicOptions<Payload = unknown> = Pick<LiveTopicOptions<Payload>, "onError" | "onEvent" | "onGap"> & {
     [K in keyof ConnectionFields]: MaybeRefOrGetter<ConnectionFields[K]>;
 };
 ```
@@ -1114,7 +1114,7 @@ type AgentTokenStreamReference = FunctionReference<"stream", {
 ### `ConnectionFields` (type)
 
 ```ts
-type ConnectionFields = Omit<LiveTopicOptions, "onError" | "onEvent">;
+type ConnectionFields = Omit<LiveTopicOptions, "onError" | "onEvent" | "onGap">;
 ```
 
 ### `CreateMicrophone` (type)
