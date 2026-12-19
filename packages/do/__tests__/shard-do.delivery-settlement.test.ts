@@ -44,6 +44,7 @@ const clientState = (): SubscriptionState => {
         id: "view",
         lastValue: ["before"],
         optimisticLayers: [],
+        provenanceCallbacks: new Set(),
         serverBase: ["before"],
         valueReceived: false,
         wireArgs: {},

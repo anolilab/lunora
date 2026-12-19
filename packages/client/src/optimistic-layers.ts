@@ -1,3 +1,4 @@
+import { provenanceOf } from "./query-provenance";
 import type { OptimisticLayer, SubscriptionState } from "./subscription";
 
 /**
@@ -80,6 +81,31 @@ const heldValueNotification = (state: SubscriptionState): (() => void) => {
     };
 };
 
+/** Tell `state`'s provenance listeners where its value now comes from, if that moved since they last heard. */
+const emitProvenance = (state: SubscriptionState): void => {
+    const next = provenanceOf(state);
+
+    if (next === state.provenance) {
+        return;
+    }
+
+    // eslint-disable-next-line no-param-reassign -- in-place update of the shared subscription state
+    state.provenance = next;
+
+    for (const callback of state.provenanceCallbacks) {
+        // A listener that moved it on has already told every listener, this one included.
+        if (state.provenance !== next) {
+            return;
+        }
+
+        try {
+            callback(next);
+        } catch {
+            /* user callback threw — ignore */
+        }
+    }
+};
+
 /** Run `notify` now, or with the rest of the batch when inside {@link withDeferredNotifications}. */
 export const deferNotification = (notify: () => void): void => {
     if (deferredNotifications === undefined) {
@@ -87,6 +113,16 @@ export const deferNotification = (notify: () => void): void => {
     } else {
         deferredNotifications.add(notify);
     }
+};
+
+/**
+ * Emit `state`'s provenance now, or after the value notifications of the batch when inside
+ * {@link withDeferredNotifications}, so no listener sees `complete` beside the value that preceded it.
+ */
+export const notifyProvenance = (state: SubscriptionState): void => {
+    deferNotification(() => {
+        emitProvenance(state);
+    });
 };
 
 /** The latest acknowledgement, sampled by a poll before it sends. */
@@ -182,6 +218,8 @@ export const withDeferredNotifications = (apply: () => void, live: () => boolean
  */
 export const refoldSubscription = (state: SubscriptionState, base: unknown): void => {
     notifySubscription(state, foldOptimistic(base, state.optimisticLayers));
+    // After the value, and not conditional on it moving: a frame equal to the cached value changes where the value came from only.
+    notifyProvenance(state);
 };
 
 /** The settle handle returned by {@link applyOptimisticLayer}. */

@@ -2219,6 +2219,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `QueuedMutation` (interface)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
@@ -2732,6 +2736,10 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 Re-exported from `@lunora/client` — signature tracked at its source.
 
 ### `LunoraQueryOptions` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `QueryProvenance` (type)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 

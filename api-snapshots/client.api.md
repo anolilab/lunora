@@ -668,6 +668,7 @@ class LunoraClient {
         present: boolean;
         value: unknown;
     };
+    peekQueryProvenance(functionPath: string, args: Record<string, unknown>, shardKey?: string): QueryProvenance;
     query<F extends FunctionReference>(function_: F, args: ArgsOf<F>, options?: {
         shardKey?: string;
         signal?: AbortSignal;
@@ -701,6 +702,7 @@ class LunoraClient {
     subscribe<F extends FunctionReference>(function_: F, args: ArgsOf<F>, callback: (data: ReturnOf<F>) => void, options?: {
         onCheckpoint?: (watermark: SyncWatermark) => void;
         onError?: SubscriptionErrorCallback;
+        onProvenance?: (provenance: QueryProvenance) => void;
         shardKey?: string;
         signal?: AbortSignal;
     }): Unsubscribe;
@@ -1025,6 +1027,19 @@ interface QueryCacheAdapter {
     put: (key: string, entry: CachedQuery) => Promise<void>;
     remove: (key: string) => Promise<void>;
 }
+```
+
+### `QueryProvenance` (type)
+
+```ts
+type QueryProvenance = {
+    readonly status: "loading";
+} | {
+    readonly cachedAt?: number;
+    readonly status: "cached";
+} | {
+    readonly status: "complete";
+};
 ```
 
 ### `QueuedMutation` (interface)
@@ -1410,8 +1425,10 @@ interface SubscriptionState {
     readonly argsKey: string;
     awaitingSnapshot?: boolean;
     baseIncomplete?: boolean;
+    cachedAt?: number;
     readonly callbacks: Set<SubscriptionCallback>;
     readonly checkpointCallbacks: Set<(watermark: SyncWatermark) => void>;
+    confirmed?: boolean;
     readonly errorCallbacks: Set<SubscriptionErrorCallback>;
     readonly fn: FunctionReference;
     readonly id: string;
@@ -1421,6 +1438,8 @@ interface SubscriptionState {
     pendingDeltaRun?: {
         payload: unknown;
     };
+    provenance?: QueryProvenance;
+    readonly provenanceCallbacks: Set<(provenance: QueryProvenance) => void>;
     refusal?: SubscriptionError;
     retirements?: number;
     serverBase: unknown;
@@ -2459,6 +2478,10 @@ interface LunoraQueryOptions<F extends FunctionReference> {
 }
 ```
 
+### `QueryProvenance` (type)
+
+Re-exported from `@lunora/client` — signature tracked in that section.
+
 ### `QuerySubscriptionOptions` (interface)
 
 ```ts
@@ -2473,6 +2496,7 @@ interface QuerySubscriptionOptions {
 interface QuerySubscriptionSinks<T> {
     onData: (value: T) => void;
     onError?: (error: SubscriptionError) => void;
+    onProvenance?: (provenance: QueryProvenance) => void;
     onReset?: () => void;
 }
 ```

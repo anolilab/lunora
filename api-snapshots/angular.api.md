@@ -190,6 +190,10 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `LiveQueryProvenanceOptions` (type)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
 ### `LiveTopicOptions` (interface)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
@@ -355,6 +359,10 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
 ### `liveQuery` (const)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `liveQueryProvenance` (const)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 

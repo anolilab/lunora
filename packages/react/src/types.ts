@@ -12,6 +12,10 @@ export interface UseQueryOptions {
     shardKey?: string;
 }
 
+export interface UseQueryProvenanceOptions {
+    shardKey?: string;
+}
+
 export interface UseMutationCallOptions<TCurrent = unknown, TValue = unknown, TArgs = unknown> {
     /**
      * Refuse rather than queue this write when the connection is down; see

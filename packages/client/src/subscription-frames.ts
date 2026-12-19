@@ -42,6 +42,7 @@ export const commitDataFrame = (state: SubscriptionState, payload: unknown, posi
     /* eslint-disable no-param-reassign -- commit the shared subscription state in place */
     state.serverBase = payload;
     state.serverBaseCommitted = true;
+    state.confirmed = true;
     state.awaitingSnapshot = false;
     state.baseIncomplete = false;
     state.serverClaims = position.claims;

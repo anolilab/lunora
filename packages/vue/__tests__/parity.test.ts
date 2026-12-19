@@ -1,13 +1,15 @@
 import type { LunoraClient } from "@lunora/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createApp, effectScope } from "vue";
+import { createApp, effectScope, nextTick, ref as vueRef } from "vue";
 
 import type { AdapterDriver, Mounted } from "../../client/__tests__/lib/adapter-scenarios";
 import { PRESENCE, scenarios } from "../../client/__tests__/lib/adapter-scenarios";
+import { createProvenanceFixture, QUERY } from "../../client/__tests__/lib/provenance-fixture";
 import { LUNORA_INJECTION_KEY } from "../src/lunora-provider";
 import { useMutation } from "../src/use-mutation";
 import { usePresence } from "../src/use-presence";
 import { useQuery } from "../src/use-query";
+import useQueryProvenance from "../src/use-query-provenance";
 import { useSubscription } from "../src/use-subscription";
 
 // Same harness as `fake-client.ts`: a throwaway app supplies `runWithContext` so `useLunora()` resolves without a DOM,
@@ -50,6 +52,12 @@ const driver: AdapterDriver = {
 
             return () => present.value;
         }),
+    provenance: (client, ref, args) =>
+        mount(client, () => {
+            const provenance = useQueryProvenance(ref, args);
+
+            return () => provenance.value;
+        }),
     query: (client, ref, args, options) =>
         mount(client, () => {
             const data = useQuery(ref, args, options);
@@ -78,5 +86,34 @@ describe("@lunora/vue behavioural parity", () => {
         expect.hasAssertions();
 
         await run(driver);
+    });
+
+    it("provenance goes back to loading when a reactive arg changes, until the client answers for the new args", async () => {
+        expect.hasAssertions();
+
+        const fixture = createProvenanceFixture();
+        const client = fixture.makeClient();
+        const channel = vueRef("a");
+        const mounted = mount(client, () => {
+            const provenance = useQueryProvenance(QUERY, () => {
+                return { channel: channel.value };
+            });
+
+            return () => provenance.value;
+        });
+
+        fixture.open();
+        fixture.answer(["a rows"]);
+
+        expect(mounted.current()).toStrictEqual({ status: "complete" });
+
+        channel.value = "b";
+
+        await nextTick();
+
+        expect(mounted.current()).toStrictEqual({ status: "loading" });
+
+        mounted.dispose();
+        client.close();
     });
 });

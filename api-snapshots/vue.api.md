@@ -576,6 +576,14 @@ interface UseQueryOptions {
 }
 ```
 
+### `UseQueryProvenanceOptions` (interface)
+
+```ts
+interface UseQueryProvenanceOptions {
+    shardKey?: string;
+}
+```
+
 ### `UseRateLimitOptions` (interface)
 
 ```ts
@@ -824,6 +832,12 @@ const usePresence: <H extends HeartbeatReference, L extends ListPresentReference
 
 ```ts
 const useQuery: <F extends FunctionReference>(function_: F, args: MaybeRefOrGetter<ArgsOf<F> | "skip">, options?: UseQueryOptions) => Ref<ReturnOf<F> | undefined>;
+```
+
+### `useQueryProvenance` (const)
+
+```ts
+const useQueryProvenance: <F extends FunctionReference>(function_: F, args: MaybeRefOrGetter<ArgsOf<F> | "skip">, options?: UseQueryProvenanceOptions) => Ref<QueryProvenance>;
 ```
 
 ### `useRateLimit` (const)

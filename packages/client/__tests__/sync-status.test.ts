@@ -109,7 +109,7 @@ describe("sync status", () => {
     it("tells a follower tab's listeners when its first value arrives, since it sees no acknowledgement", () => {
         expect.assertions(1);
 
-        const state = { callbacks: new Set(), optimisticLayers: [], serverBase: undefined } as unknown as SubscriptionState;
+        const state = { callbacks: new Set(), optimisticLayers: [], provenanceCallbacks: new Set(), serverBase: undefined } as unknown as SubscriptionState;
         const emitConnectionStatus = vi.fn<() => void>();
         const host = {
             dropCacheSeed: () => undefined,

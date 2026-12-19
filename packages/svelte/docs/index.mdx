@@ -52,6 +52,7 @@ required to build or use it.
 | `setLunoraClient`  | function | Publish the shared `LunoraClient` on Svelte context. Call once high in the tree.           |
 | `getLunoraClient`  | function | Read the `LunoraClient` from context. Throws if none was set.                              |
 | `query`            | function | Live query as a readable store (`$store`). Sharing one store shares one subscription.      |
+| `queryProvenance`  | function | Where a live query's value came from, as a store: `loading`, `cached` or `complete`.       |
 | `mutation`         | function | Optimistic mutation handle: `{ data, error, pending, mutate, reset }` stores.              |
 | `action`           | function | Action handle: `{ data, error, pending, call, reset }` stores. No optimistic options.      |
 | `hydratePreloaded` | function | Seed a readable store synchronously from an SSR `Preloaded` token, then attach the socket. |
@@ -129,6 +130,29 @@ query(client, api.messages.list, { channelId });
 `options` accepts `{ shardKey }` to route to a specific shard when the target
 function is `.shardBy(...)`-partitioned, and `{ onError }`, a callback invoked
 when the underlying subscription reports an error.
+
+## `queryProvenance(fn, args, options?)`
+
+Reports where the value of a live query comes from, as a readable store:
+`{ status: "loading" }` when the client holds none, `{ status: "cached", cachedAt }`
+for a saved copy from the durable read cache that no server frame has confirmed
+(`cachedAt` is in epoch milliseconds), and `{ status: "complete" }` once a server
+frame answered this session. It takes the same arguments as `query` (an optional
+explicit client first, and `args` may be a `Readable`), joins the subscription
+`query` opened for the same `(fn, args, shardKey)`, and goes back to `loading` when
+the args change.
+
+```svelte
+<script lang="ts">
+    const messages = query(api.messages.list, { channelId });
+    const provenance = queryProvenance(api.messages.list, { channelId });
+</script>
+
+{#if $provenance.status === "cached"}<p>Showing a saved copy</p>{/if}
+```
+
+The status describes the value, not the connection: it stays `complete` across a
+reconnect. See [Saved data and live data](/docs/concepts/offline-first#saved-data-and-live-data).
 
 ## `mutation(fn)`
 

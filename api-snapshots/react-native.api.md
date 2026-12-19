@@ -407,6 +407,10 @@ Re-exported from `@lunora/react` — signature tracked at its source.
 
 Re-exported from `@lunora/react` — signature tracked at its source.
 
+### `UseQueryProvenanceOptions` (interface)
+
+Re-exported from `@lunora/react` — signature tracked at its source.
+
 ### `UseRateLimitOptions` (interface)
 
 Re-exported from `@lunora/react` — signature tracked at its source.
@@ -632,6 +636,10 @@ Re-exported from `@lunora/react` — signature tracked at its source.
 Re-exported from `@lunora/react` — signature tracked at its source.
 
 ### `useQuery` (const)
+
+Re-exported from `@lunora/react` — signature tracked at its source.
+
+### `useQueryProvenance` (const)
 
 Re-exported from `@lunora/react` — signature tracked at its source.
 

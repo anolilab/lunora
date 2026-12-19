@@ -13,6 +13,12 @@ export interface UseQueryOptions {
     shardKey?: string;
 }
 
+/** Options for `useQueryProvenance`. */
+export interface UseQueryProvenanceOptions {
+    /** Route to a specific shard when the target function is `.shardBy(...)`-partitioned. */
+    shardKey?: string;
+}
+
 export {
     type ArgsOf,
     type FunctionReference,
