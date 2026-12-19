@@ -36,6 +36,8 @@ interface AlertsRunnerHost {
     active: () => boolean;
     /** Arm the shared poll alarm to wake at `atMs`. */
     armAt: (atMs: number) => Promise<void>;
+    /** An evaluation or a delivery attempt changed what Studio shows, so a live subscription should re-read. */
+    changed: () => void;
     /** The app's declared rules and channels, or `undefined` when it declares none. */
     definition: () => AlertsDefinition | undefined;
     /** Write the buffered metrics and request log, so the evaluator reads current rows. */
@@ -171,10 +173,18 @@ class AlertsRunner {
                 // Flushing marks the shard active; this tick is the answer to that, so it is cleared after.
                 this.host.flush();
                 this.dirty = false;
-                evaluateAlerts(sql, rules, now);
+
+                if (evaluateAlerts(sql, rules, now).length > 0) {
+                    this.host.changed();
+                }
             }
 
-            await deliverPendingAlerts(sql, async (firing) => this.send(firing), now);
+            const report = await deliverPendingAlerts(sql, async (firing) => this.send(firing), now);
+
+            if (report.delivered + report.failed > 0) {
+                this.host.changed();
+            }
+
             this.nextDeliveryAt = nextAlertDeliveryAt(sql);
             this.polled = true;
         } finally {

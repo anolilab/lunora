@@ -1,0 +1,181 @@
+import { LunoraProvider } from "@lunora/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import AlertsPanel from "../../../src/features/alerts/alerts-panel";
+import type { AlertDelivery, AlertRule, AlertsResult, AlertState } from "../../../src/lib/admin";
+import { ADMIN_FUNCTIONS } from "../../../src/lib/admin";
+import type { MockClientHooks } from "../../mock-client";
+import { createMockClient } from "../../mock-client";
+
+const T0 = 1_700_000_000_000;
+
+const errorRate: AlertRule = { kind: "errorRate", name: "error-spike", severity: "critical", threshold: 0.1, windowMs: 300_000 };
+const issues: AlertRule = { channels: ["ops"], kind: "issue", name: "new-errors", severity: "high" };
+
+const state = (overrides: Partial<AlertState> = {}): AlertState => {
+    return { firedCount: 1, firstFiredAt: T0, lastNotifiedAt: T0, ruleName: "error-spike", status: "firing", subject: "*", updatedAt: T0, ...overrides };
+};
+
+const delivery = (overrides: Partial<AlertDelivery> = {}): AlertDelivery => {
+    return {
+        attempts: 1,
+        deliveredAt: T0,
+        firing: {
+            detail: "12.0% of 40 calls to all functions failed in the last 5m",
+            firedAt: T0,
+            kind: "errorRate",
+            reason: "breach",
+            ruleName: "error-spike",
+            severity: "critical",
+            subject: "*",
+            title: "Error rate alert: error-spike",
+        },
+        nextAttemptAt: T0,
+        parked: false,
+        seq: 1,
+        ...overrides,
+    };
+};
+
+/** A mock whose `getAlerts` returns `result`, and whose `setAlertState` resolves. */
+const createClient = (result: AlertsResult): MockClientHooks =>
+    createMockClient({
+        query: (reference): unknown => (reference === ADMIN_FUNCTIONS.getAlerts ? result : { state: {} }),
+    });
+
+const renderPanel = (mock: MockClientHooks) => (
+    <LunoraProvider client={mock.asClient}>
+        <AlertsPanel />
+    </LunoraProvider>
+);
+
+describe("alertsPanel", () => {
+    it("lists the rules with what each watches and which channels carry it", async () => {
+        expect.assertions(4);
+
+        render(renderPanel(createClient({ deliveries: [], rules: [errorRate, issues], states: [] })));
+
+        const rule = await screen.findByTestId("alerts-rule-error-spike");
+
+        expect(rule.textContent).toContain("critical");
+        expect(rule.textContent).toContain("≥ 10% errors in 5m");
+        // A rule with no `channels` list uses every channel.
+        expect(rule.textContent).toContain("all");
+        expect(screen.getByTestId("alerts-rule-new-errors").textContent).toContain("ops");
+    });
+
+    it("shows an empty state when the app declares no rules", async () => {
+        expect.assertions(1);
+
+        render(renderPanel(createClient({ deliveries: [], rules: [], states: [] })));
+
+        const empty = await screen.findByTestId("alerts-empty");
+
+        expect(empty.textContent).toContain("No alert rules declared");
+    });
+
+    it("lists the incidents and the recent firings with their delivery state", async () => {
+        expect.assertions(4);
+
+        render(
+            renderPanel(
+                createClient({
+                    deliveries: [
+                        delivery({ seq: 3 }),
+                        delivery({ attempts: 2, deliveredAt: undefined, lastError: "HTTP 503", seq: 2 }),
+                        delivery({ attempts: 8, deliveredAt: undefined, parked: true, seq: 1 }),
+                    ],
+                    rules: [errorRate],
+                    states: [state()],
+                }),
+            ),
+        );
+
+        const status = await screen.findByTestId("alerts-status-error-spike-*");
+
+        expect(status.textContent).toBe("firing");
+        expect(screen.getByTestId("alerts-delivery-state-3").textContent).toBe("delivered");
+        expect(screen.getByTestId("alerts-delivery-state-2").textContent).toBe("retrying");
+        expect(screen.getByTestId("alerts-delivery-state-1").textContent).toBe("parked");
+    });
+
+    it("acknowledges a firing incident through setAlertState with its rule and subject", async () => {
+        expect.assertions(1);
+
+        const mock = createClient({ deliveries: [], rules: [errorRate], states: [state()] });
+
+        render(renderPanel(mock));
+        fireEvent.click(await screen.findByTestId("alerts-ack-error-spike-*"));
+
+        await waitFor(() => {
+            expect(mock.query).toHaveBeenCalledWith(
+                expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.setAlertState }),
+                { rule: "error-spike", status: "acked", subject: "*" },
+                expect.anything(),
+            );
+        });
+    });
+
+    it("resolves an incident, and reopens a resolved one", async () => {
+        expect.assertions(2);
+
+        const mock = createClient({
+            deliveries: [],
+            rules: [errorRate, issues],
+            states: [state(), state({ ruleName: "new-errors", status: "resolved", subject: "deadbeefcafe0001" })],
+        });
+
+        render(renderPanel(mock));
+        fireEvent.click(await screen.findByTestId("alerts-resolve-error-spike-*"));
+        fireEvent.click(await screen.findByTestId("alerts-reopen-new-errors-deadbeefcafe0001"));
+
+        await waitFor(() => {
+            expect(mock.query).toHaveBeenCalledWith(
+                expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.setAlertState }),
+                { rule: "error-spike", status: "resolved", subject: "*" },
+                expect.anything(),
+            );
+        });
+        await waitFor(() => {
+            expect(mock.query).toHaveBeenCalledWith(
+                expect.objectContaining({ __lunoraRef: ADMIN_FUNCTIONS.setAlertState }),
+                { rule: "new-errors", status: "firing", subject: "deadbeefcafe0001" },
+                expect.anything(),
+            );
+        });
+    });
+
+    it("offers no action on an incident whose rule was removed, and says so", async () => {
+        expect.assertions(3);
+
+        render(renderPanel(createClient({ deliveries: [], rules: [issues], states: [state({ ruleName: "gone" })] })));
+
+        const row = await screen.findByTestId("alerts-incident-gone-*");
+
+        expect(row.textContent).toContain("Rule removed");
+        expect(screen.queryByTestId("alerts-ack-gone-*")).toBeNull();
+        expect(screen.queryByTestId("alerts-resolve-gone-*")).toBeNull();
+    });
+
+    it("shows a refused write inline on its row", async () => {
+        expect.assertions(1);
+
+        const mock = createMockClient({
+            query: (reference): unknown => {
+                if (reference === ADMIN_FUNCTIONS.getAlerts) {
+                    return { deliveries: [], rules: [errorRate], states: [state()] };
+                }
+
+                throw new Error("admin token required");
+            },
+        });
+
+        render(renderPanel(mock));
+        fireEvent.click(await screen.findByTestId("alerts-ack-error-spike-*"));
+
+        const failure = await screen.findByTestId("alerts-action-error-error-spike-*");
+
+        expect(failure.textContent).toContain("admin token required");
+    });
+});

@@ -45,11 +45,16 @@ describe("alerts alarm tier", () => {
         };
     };
 
+    let changes: number;
+
     const makeRunner = (definitionValue: AlertsDefinition | undefined, notify: AlertNotifyLike | undefined, armed: number[] = []) =>
         new AlertsRunner({
             active: () => true,
             armAt: async (at) => {
                 armed.push(at);
+            },
+            changed: () => {
+                changes += 1;
             },
             definition: () => definitionValue,
             flush: () => {},
@@ -66,11 +71,39 @@ describe("alerts alarm tier", () => {
     beforeEach(() => {
         harness = createSqliteExec();
         clock = T0;
+        changes = 0;
         statements = [];
     });
 
     afterEach(() => {
         harness.close();
+    });
+
+    it("tells a live reader only when a tick fired or attempted something", async () => {
+        expect.assertions(3);
+
+        const { notify } = notifyFake();
+        const runner = makeRunner(definition([errorRate]), notify);
+
+        // The instance's first tick finds nothing to fire or send.
+        await runner.poll();
+
+        expect(changes).toBe(0);
+
+        failedCalls();
+        runner.markActive();
+        clock = T0 + ALERTS_TICK_INTERVAL_MS;
+        await runner.poll();
+
+        // One change for the firing and one for its delivery attempt.
+        expect(changes).toBeGreaterThan(0);
+
+        const settled = changes;
+
+        clock += 10 * MINUTE;
+        await runner.poll();
+
+        expect(changes).toBe(settled);
     });
 
     it("arms one evaluation a bucket after activity and delivers the firing through the channel", async () => {

@@ -28,6 +28,7 @@ import type {
     TraceAnchor,
 } from "@lunora/observability";
 import {
+    ALERT_STATE_TABLE,
     appendRequestLogRows,
     applyHostRootSpan,
     buildRequestLogRow,
@@ -52,6 +53,7 @@ import {
     MetricBuffer,
     NO_SENSITIVE_SCOPE,
     parseLogArgs,
+    readAlertStates,
     readErrorIssues,
     readFunctionMetricBuckets,
     readFunctionMetricIndexHits,
@@ -65,6 +67,7 @@ import {
     resolveTraceAnchor,
     sensitiveNames,
     sensitiveValues,
+    setAlertStatus,
     SpanBuffer,
     upsertIssueState,
 } from "@lunora/observability";
@@ -347,6 +350,7 @@ import { adminSocketBinding, verifyWsAdminToken } from "../../../shared/ws-admin
 import {
     ADMIN_WILDCARD,
     batchedTableLookup,
+    readAdminAlerts,
     readAdminAuditLog,
     readAdminDurableSignal,
     readAdminFacetColumn,
@@ -379,6 +383,7 @@ import {
     cdcSuffix,
     dispatchSpanKey,
     extractBearerToken,
+    parseAlertStateArguments,
     parseApplyCdcArgs,
     parseAssigneeArgument,
     parseBaselineSeqHeader,
@@ -3661,6 +3666,9 @@ abstract class ShardDO {
     private readonly alertsRunner = new AlertsRunner({
         active: () => this.replica === undefined && this.remoteData === undefined,
         armAt: async (atMs) => this.scheduleBootstrapPoll(atMs),
+        changed: () => {
+            this.recordChangedTable(ALERT_STATE_TABLE);
+        },
         definition: () => this.alertsDefinition(),
         flush: () => {
             this.functionMetrics.flushUnwrittenMetrics();
@@ -13112,6 +13120,45 @@ abstract class ShardDO {
     }
 
     /**
+     * `__lunora_admin__:setAlertState` — acknowledge, resolve or reopen one alert incident.
+     *
+     * Resolving or reopening an `issue` rule's incident moves the Issue's triage state with it, so the
+     * Issues panel and the alert agree (see {@link setAlertStatus}); this is the one write that touches
+     * both tables, and both are marked changed so a live Alerts or Issues view re-reads. The rule is
+     * looked up by name in the app's declaration: a rule removed since the incident was notified
+     * answers 404, as does an incident this shard never notified (a baseline row is not one). Admin-gated
+     * by `handleAdminRpc`'s caller like the Issue triage writes.
+     */
+    private async handleSetAlertState(args: Record<string, unknown>): Promise<Response> {
+        const { rule: ruleName, status, subject, updatedBy } = parseAlertStateArguments(args);
+        const rule = this.alertsDefinition()?.rules.find((candidate) => candidate.name === ruleName);
+
+        if (rule === undefined) {
+            throw new LunoraError("NOT_FOUND", `setAlertState: no alert rule named "${ruleName}" is declared`);
+        }
+
+        const sql = this.shardHost.sql as unknown as SqlExec;
+        const known = (): boolean => readAlertStates(sql).some((state) => state.ruleName === ruleName && state.subject === subject);
+
+        if (!known()) {
+            throw new LunoraError("NOT_FOUND", `setAlertState: rule "${ruleName}" has no notified incident for "${subject}"`);
+        }
+
+        setAlertStatus(sql, rule, subject, status, Date.now(), updatedBy);
+        this.recordChangedTable(ALERT_STATE_TABLE);
+
+        if (rule.kind === "issue") {
+            this.recordChangedTable(ISSUE_STATE_TABLE);
+        }
+
+        await this.flushChangedTables();
+
+        this.recordAudit(args, "setAlertState", { detail: { rule: ruleName, status, subject } });
+
+        return adminResponse({ state: readAlertStates(sql).find((state) => state.ruleName === ruleName && state.subject === subject) });
+    }
+
+    /**
      * `__lunora_admin__:backfillSearch` — index the rows that predate this
      * shard's `.searchIndex()` declarations, `maxPages` pages at a time.
      *
@@ -14088,6 +14135,7 @@ abstract class ShardDO {
             [ADMIN_FUNCTIONS.sendQueueMessage]: (args) => this.handleSendQueueMessage(args),
             [ADMIN_FUNCTIONS.sendTestMail]: (args) => this.handleSendTestMail(args),
             [ADMIN_FUNCTIONS.sendWorkflowEvent]: (args) => this.handleSendWorkflowEvent(args),
+            [ADMIN_FUNCTIONS.setAlertState]: (args) => this.handleSetAlertState(args),
             [ADMIN_FUNCTIONS.verifyAdminToken]: (args) => this.handleVerifyAdminToken(args),
         };
     }
@@ -15011,6 +15059,10 @@ abstract class ShardDO {
     private readAdminWildcardOp(functionPath: string): unknown {
         if (functionPath === ADMIN_FUNCTIONS.listTables) {
             return listTables(this.shardHost.sql);
+        }
+
+        if (functionPath === ADMIN_FUNCTIONS.getAlerts) {
+            return readAdminAlerts(this.shardHost.sql, this.alertsDefinition()?.rules ?? []);
         }
 
         if (functionPath === ADMIN_FUNCTIONS.getMetrics) {

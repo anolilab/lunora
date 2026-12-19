@@ -42,6 +42,7 @@ const ADMIN_FUNCTIONS: {
     readonly facetColumn: "__lunora_admin__:facetColumn";
     readonly findRelated: "__lunora_admin__:findRelated";
     readonly getAdvisories: "__lunora_admin__:getAdvisories";
+    readonly getAlerts: "__lunora_admin__:getAlerts";
     readonly getAuditLog: "__lunora_admin__:getAuditLog";
     readonly getAuthMetrics: "__lunora_admin__:getAuthMetrics";
     readonly getCapturedMail: "__lunora_admin__:getCapturedMail";
@@ -106,6 +107,7 @@ const ADMIN_FUNCTIONS: {
     readonly sendQueueMessage: "__lunora_admin__:sendQueueMessage";
     readonly sendTestMail: "__lunora_admin__:sendTestMail";
     readonly sendWorkflowEvent: "__lunora_admin__:sendWorkflowEvent";
+    readonly setAlertState: "__lunora_admin__:setAlertState";
     readonly setIssueSeverity: "__lunora_admin__:setIssueSeverity";
     readonly storageOrphans: "__lunora_admin__:storageOrphans";
     readonly storageReferences: "__lunora_admin__:storageReferences";

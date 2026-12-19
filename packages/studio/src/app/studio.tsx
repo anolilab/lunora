@@ -129,6 +129,7 @@ const ReactorsPanel = lazy(() => import("../features/reactors/reactors-panel"));
 const FunctionRunner = lazyNamed(() => import("../features/functions/function-runner"), "FunctionRunner");
 const FunctionStatsPanel = lazyNamed(() => import("../features/functions/function-stats"), "FunctionStatsPanel");
 const IssuesPanel = lazy(() => import("../features/issues/issues-panel"));
+const AlertsPanel = lazy(() => import("../features/alerts/alerts-panel"));
 const AuditPanel = lazyNamed(() => import("../features/logs/audit-panel"), "AuditPanel");
 const LogDrainsPanel = lazy(() => import("../features/logs/log-drains-panel"));
 // `logs-panel` re-exports several types alongside the component, which trips the
@@ -386,6 +387,9 @@ const TAB_ICONS: Record<StudioTab, ReactNode> = {
     health: <path d="M3 12h4l2 6 4-14 2 8h6" />,
     home: <path d="M3 11.5 12 4l9 7.5M5 10v9a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1v-9" />,
     insights: <path d="M12 3a6 6 0 0 0-3.6 10.8c.5.4.8.9.9 1.5l.2 1.2h5l.2-1.2c.1-.6.4-1.1.9-1.5A6 6 0 0 0 12 3ZM9.5 20.5h5M10 18h4" />,
+    alerts: (
+        <path d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 0 0-4-5.7V5a2 2 0 1 0-4 0v.3A6 6 0 0 0 6 11v3.2a2 2 0 0 1-.6 1.4L4 17h5m6 0v1a3 3 0 1 1-6 0v-1m6 0H9M12 8.5v2.5m0 2v.01" />
+    ),
     issues: <path d="M10.3 4.3 2.5 18a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 4.3a2 2 0 0 0-3.4 0ZM12 9v4m0 3v.01" />,
     kv: <path d="M5 5h14v4H5V5Zm0 5h14v4H5v-4Zm0 5h14v4H5v-4Z" />,
     logs: <path d="M5 6h14M5 10h14M5 14h9M5 18h11" />,
@@ -437,6 +441,7 @@ const NAV_GROUPS: readonly [NavGroup, ...NavGroup[]] = [
         key: "observability",
         tabs: [
             "issues",
+            "alerts",
             "logs",
             "traces",
             "evals",
@@ -518,6 +523,7 @@ const TABS = exhaustiveRouteTabs([
     "permissions",
     "insights",
     "issues",
+    "alerts",
     "logs",
     "traces",
     "evals",
@@ -1075,6 +1081,7 @@ const buildRouter = ({
         home: <HomePanel initialShardKey={initialShardKey} />,
         insights: <InsightsPanel initialShardKey={initialShardKey} />,
         issues: <IssuesPanel initialShardKey={initialShardKey} />,
+        alerts: <AlertsPanel initialShardKey={initialShardKey} />,
         logs: <LogsPanel initialShardKey={initialShardKey} />,
         traces: <TracesPanel initialShardKey={initialShardKey} />,
         evals: <EvalsPanel initialShardKey={initialShardKey} />,

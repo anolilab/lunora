@@ -23,6 +23,7 @@ export type {
     AlertFiring,
     AlertFiringReason,
     AlertRule,
+    AlertsResult,
     AlertState,
     AlertStatus,
     ErrorRateAlertRule,

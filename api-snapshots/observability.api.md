@@ -185,6 +185,16 @@ interface AlertsDefinition extends AlertsConfig {
 }
 ```
 
+### `AlertsResult` (interface)
+
+```ts
+interface AlertsResult {
+    deliveries: AlertDelivery[];
+    rules: AlertRule[];
+    states: AlertState[];
+}
+```
+
 ### `AppendRequestLogEntry` (interface)
 
 ```ts

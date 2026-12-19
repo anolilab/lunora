@@ -246,6 +246,7 @@ describe("remoteDataVerdict", () => {
             "sendQueueMessage",
             "sendTestMail",
             "sendWorkflowEvent",
+            "setAlertState",
             "setIssueSeverity",
             "writeRow",
         ]);

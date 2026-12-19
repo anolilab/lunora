@@ -158,6 +158,13 @@ interface AlertDelivery {
     seq: number;
 }
 
+/** What Studio and the MCP read tool show: the declared rules, every notified incident and the recent firings. */
+interface AlertsResult {
+    deliveries: AlertDelivery[];
+    rules: AlertRule[];
+    states: AlertState[];
+}
+
 /** Outcome counts of one {@link deliverPendingAlerts} pass. */
 interface AlertDeliveryReport {
     delivered: number;
@@ -756,6 +763,7 @@ export type {
     AlertFiring,
     AlertFiringReason,
     AlertRule,
+    AlertsResult,
     AlertState,
     AlertStatus,
     ErrorRateAlertRule,

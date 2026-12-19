@@ -81,7 +81,7 @@ Configuration comes from the environment, so the spawn config stays a plain
 - `LUNORA_MCP_ALLOW_WRITES` (optional): set to `1`/`true`/`yes`/`on` to expose
   the mutation/action run tools. Default: **read-only** (writes disabled).
 - `LUNORA_MCP_ALLOW_OBSERVABILITY` (optional): set to `1`/`true`/`yes`/`on` to
-  expose the six `lunora_get_*` observability tools. Default: **disabled**.
+  expose the seven `lunora_get_*` observability tools. Default: **disabled**.
   They are read-only, but what they return — production log lines, request
   metadata, grouped error messages — is user data that lands in the model's
   context and therefore at its provider, so holding the admin bearer (which
@@ -139,6 +139,7 @@ a call against a client.
 | `lunora_agent_status`         | `threadKey`                                                                            | Polls a running agent by `threadKey` and returns its answer once finished. **Requires agents enabled.**                                                                                                                                                                   |
 | `lunora_get_logs`             | `limit?`, `level?`, `shardKey?`                                                        | Recent `ctx.log.*` lines from the deployment. **Requires observability enabled.**                                                                                                                                                                                         |
 | `lunora_get_issues`           | `limit?`, `status?`, `shardKey?`                                                       | Grouped error Issues with their fingerprints and messages. **Requires observability enabled.**                                                                                                                                                                            |
+| `lunora_get_alerts`           | `limit?`, `status?`, `shardKey?`                                                       | Alert rules, notified incidents and the delivery state of each firing, to find out whether anyone was told. **Requires observability enabled.**                                                                                                                           |
 | `lunora_get_advisories`       | `limit?`, `shardKey?`                                                                  | Advisor findings for the running deployment. **Requires observability enabled.**                                                                                                                                                                                          |
 | `lunora_get_query_insights`   | `limit?`, `range?`, `shardKey?`                                                        | Slow/frequent query insights over a recent window. **Requires observability enabled.**                                                                                                                                                                                    |
 | `lunora_get_migration_status` | `shardKey?`                                                                            | Applied and pending migrations for a shard. **Requires observability enabled.**                                                                                                                                                                                           |
@@ -148,7 +149,7 @@ a call against a client.
 <Callout type="warn">
     The default surface is **read-only and non-privileged**: only the introspection tools, `lunora_run_query` and `lunora_explain_error` are exposed. Three
     separate gates hold the rest back, and each of them both hides the tools from the advertised list *and* refuses them at dispatch. `lunora_run_mutation` and
-    `lunora_run_action` need `LUNORA_MCP_ALLOW_WRITES` (or `allowWrites: true`). The six `lunora_get_*` tools need `LUNORA_MCP_ALLOW_OBSERVABILITY` (or
+    `lunora_run_action` need `LUNORA_MCP_ALLOW_WRITES` (or `allowWrites: true`). The seven `lunora_get_*` tools need `LUNORA_MCP_ALLOW_OBSERVABILITY` (or
     `allowObservability: true`) — they are read-only, but they return production log lines, request metadata and grouped error messages, all of which land in
     the model's context and therefore at its provider. `lunora_find_related` has its own gate, `LUNORA_MCP_ALLOW_DATA_READS` (or `allowDataReads: true`),
     deliberately NOT folded into the observability one: it returns raw table rows read through the deployment's admin writer with RLS policies and column masks
@@ -492,7 +493,7 @@ flow, and no `LunoraClient` holding the admin bearer is ever constructed for it.
 
 The tools that return raw table rows (`lunora_find_related`) and the ones that
 return logs, request metadata, and grouped errors (`lunora_get_logs`,
-`lunora_get_issues`, `lunora_get_advisories`, `lunora_get_query_insights`,
+`lunora_get_issues`, `lunora_get_alerts`, `lunora_get_advisories`, `lunora_get_query_insights`,
 `lunora_get_migration_status`) need two more scopes on the token:
 `lunora:data-read` for the first group and `lunora:observability` for the
 second. A token without the scope does not see those tools in `tools/list`, and

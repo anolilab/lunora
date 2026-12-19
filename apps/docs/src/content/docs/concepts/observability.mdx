@@ -1034,6 +1034,11 @@ attempts. Delivery is at-least-once: when one of several channels refuses, the r
 again. The webhook channel carries an `idempotency-key` header (shard, rule, subject, time and channel) so a
 receiver can drop the repeat.
 
+The Studio's **Alerts** page (under Observability) lists the rules, the incidents they notified and the recent
+deliveries, and acknowledges, resolves or reopens an incident; the `lunora_get_alerts` tool gives an agent the
+same readout behind the MCP observability opt-in. Resolving an incident from an `issue` rule also resolves that
+issue, so a later error regresses it and notifies again.
+
 <Callout type="info">
     Each shard evaluates its own data, so one incident that spans N shards notifies N times. An app with one Durable Object, the default, sends one
     notification.
