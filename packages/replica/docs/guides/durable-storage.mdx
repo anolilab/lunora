@@ -42,6 +42,15 @@ refetch, never the session.
 or a second `open` of the same name) that is still the writer can write its rows back, so sign-out
 should reach every open session of that identity.
 
+## With `LunoraClient`
+
+`storage.connect(host, { tables?, version? })` is what `LunoraClient`'s `localReplica` option calls. The
+returned `ClientReplica` opens the replica for the identity the client holds, erases it on sign-out or a
+user switch (the next file opens only after the last one is gone), holds frames that arrive before it is
+open and applies the latest per query once it is, and keeps the write role with the cross-tab leader.
+`localQuery` throws `LocalReplicaNotReadyError` while no replica is open for the current identity. See
+[Local replica](/docs/concepts/local-replica).
+
 ## Why a snapshot and not an OPFS database
 
 The SQLite builds that talk to OPFS directly (the OPFS VFS of `@sqlite.org/sqlite-wasm`) run only in a

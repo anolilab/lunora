@@ -1,5 +1,6 @@
 import type { SqliteAdapter } from "../adapters/types";
 import type { LocalMirror, LocalMirrorOptions } from "../local-mirror";
+import type { ClientReplica, ClientReplicaHost } from "./client-replica";
 
 /**
  * Where a database's bytes live between sessions. One named blob per partition
@@ -103,6 +104,12 @@ export interface ReplicaSession {
  * @experimental
  */
 export interface ReplicaStorage {
+    /**
+     * Wire this storage into a client: the object `LunoraClient`'s `localReplica` option calls to feed the replica,
+     * partition it by the client's identity, erase it on sign-out and leave the writing to the cross-tab leader.
+     */
+    connect: (host: ClientReplicaHost, options?: { tables?: ReplicaOpenOptions["tables"]; version?: string }) => ClientReplica;
+
     /**
      * Open the replica of `identity` (`null` is the signed-out partition),
      * reading what an earlier session persisted. Two identities never share a

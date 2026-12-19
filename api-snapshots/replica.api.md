@@ -329,6 +329,49 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `ClientReplica` (class)
+
+```ts
+class ClientReplica {
+    #private;
+    constructor(open: (identity: string | null, options: ReplicaOpenOptions) => Promise<ReplicaSession>, host: ClientReplicaHost, options?: {
+        tables?: ReplicaOpenOptions["tables"];
+        version?: string;
+    });
+    register(key: string, functionRef: {
+        __lunoraRef: string;
+    }, confirmedValue?: unknown): void;
+    release(key: string): void;
+    confirmed(key: string, value: unknown): void;
+    reconcile(): void;
+    setWriter(writer: boolean): void;
+    query<T>(sql: string, params?: ReadonlyArray<unknown>): T[];
+    whenReady(): Promise<void>;
+    flush(): Promise<void>;
+    subscribe(listener: () => void): () => void;
+    close(): Promise<void>;
+}
+```
+
+### `ClientReplicaHost` (interface)
+
+```ts
+interface ClientReplicaHost {
+    identity: () => string | null | undefined;
+    isWriter: () => boolean;
+}
+```
+
+### `LocalReplicaNotReadyError` (class)
+
+```ts
+class LocalReplicaNotReadyError extends Error {
+    constructor(message: string, options?: {
+        cause?: unknown;
+    });
+}
+```
+
 ### `OpfsDirectory` (interface)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
