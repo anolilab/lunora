@@ -111,6 +111,19 @@ describe("runShardMigrations — a declared rename", () => {
         expect(indexNames("memos").filter((name) => name.startsWith("notes"))).toHaveLength(0);
     });
 
+    it("drops the old-named indexes of a table renamed on a database that predates the index ledger", async () => {
+        expect.assertions(2);
+
+        await seed();
+        // A shard last woken before the ledger existed: its framework indexes are not recorded anywhere.
+        harness.sql.exec(`DROP TABLE __lunora_framework_indexes`);
+
+        runShardMigrations(harness.sql, afterBoth);
+
+        expect(indexNames("memos").filter((name) => name.startsWith("notes"))).toHaveLength(0);
+        expect(indexNames("memos")).toStrictEqual(expect.arrayContaining(["memos__by_creation", "memos_by_text"]));
+    });
+
     it("is idempotent: the hint left in the schema does nothing on the next cold start", async () => {
         expect.assertions(3);
 
