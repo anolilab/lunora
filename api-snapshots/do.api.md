@@ -627,6 +627,12 @@ abstract class ShardDO {
         shardKey?: string;
         stream: string;
     }): Promise<number>;
+    protected revokeLiveFromAction(topic: string, options: {
+        reason?: string;
+        shardKey?: string;
+        stream: string;
+        userId: string;
+    }): Promise<number>;
     protected shardRegistry(): undefined | {
         namespace: unknown;
         shardedTables: ReadonlySet<string>;

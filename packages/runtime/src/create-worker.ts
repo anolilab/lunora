@@ -29,7 +29,7 @@ import {
     isIdentityExpired,
 } from "../../../shared/identity-header";
 import { recordRuntimeEnvironment, resolveJurisdiction } from "../../../shared/jurisdiction-pin";
-import { LIVE_PUBLISH_PATH } from "../../../shared/live-stream";
+import { LIVE_PUBLISH_PATH, LIVE_REVOKE_PATH } from "../../../shared/live-stream";
 import { ORIGIN_PAYWALL_APPLIED, ORIGIN_PAYWALL_HEADER } from "../../../shared/origin-paywall";
 import { buildTraceparent, otlpRandomHex } from "../../../shared/otlp";
 import { CF_RAY_HEADER, parseRayId } from "../../../shared/ray-id";
@@ -209,7 +209,7 @@ interface HttpActionContext {
      * `@lunora/server`'s `LivePublisher`. Present on every worker; built with
      * `liveStreams: false` (a target that does not serve live streams), its `publish` rejects.
      */
-    live?: { publish: (topic: LiveTopicRefLike, payload: unknown, options?: { shardKey?: string }) => Promise<void> };
+    live?: QueueLivePublisherLike;
 
     runAction: <R>(reference: unknown, args?: Record<string, unknown>) => Promise<R>;
     runMutation: <R>(reference: unknown, args?: Record<string, unknown>) => Promise<R>;
@@ -797,6 +797,7 @@ type QueueConsumerHandler = (
  */
 interface QueueLivePublisherLike {
     publish: (topic: LiveTopicRefLike, payload: unknown, options?: { shardKey?: string }) => Promise<void>;
+    revoke: (topic: LiveTopicRefLike, options: { reason?: string; shardKey?: string; userId: string }) => Promise<number>;
 }
 
 /** The live topic reference a publish is addressed with: `_generated/live.ts` hands it out, and the stream id rides in it. */
@@ -817,16 +818,16 @@ const QUEUE_LIVE_ORIGIN = "https://queue.lunora.internal";
  * calls `publish` still type-checks and runs, and the call rejects with a clear error instead of forwarding to a shard this target does
  * not serve.
  */
-const unsupportedLivePublisher = (): { publish: () => Promise<never> } => {
-    return {
-        publish: () =>
-            Promise.reject(
-                new LunoraError("ctx.live.publish is unavailable: this worker does not serve live streams", {
-                    code: "LIVE_STREAMS_UNSUPPORTED",
-                    status: 501,
-                }),
-            ),
-    };
+const unsupportedLivePublisher = (): { publish: () => Promise<never>; revoke: () => Promise<never> } => {
+    const unsupported = (method: string) => () =>
+        Promise.reject(
+            new LunoraError(`ctx.live.${method} is unavailable: this worker does not serve live streams`, {
+                code: "LIVE_STREAMS_UNSUPPORTED",
+                status: 501,
+            }),
+        );
+
+    return { publish: unsupported("publish"), revoke: unsupported("revoke") };
 };
 
 /**
@@ -837,8 +838,8 @@ const unsupportedLivePublisher = (): { publish: () => Promise<never> } => {
  * not the shard's error shape keeps `INTERNAL`, but at the HTTP status when that
  * is an error (a platform 413 or 429 HTML page), else 500.
  */
-const shardPublishRefusal = async (response: Response, topic: string): Promise<LunoraError> => {
-    const fallback = new LunoraError(`ctx.live.publish to "${topic}" failed with HTTP ${String(response.status)}`, {
+const shardPublishRefusal = async (response: Response, topic: string, method: "publish" | "revoke" = "publish"): Promise<LunoraError> => {
+    const fallback = new LunoraError(`ctx.live.${method} to "${topic}" failed with HTTP ${String(response.status)}`, {
         code: "INTERNAL",
         status: response.status >= 400 ? response.status : 500,
     });
@@ -857,7 +858,7 @@ const shardPublishRefusal = async (response: Response, topic: string): Promise<L
         return fallback;
     }
 
-    return new LunoraError(typeof error.message === "string" ? error.message : `ctx.live.publish to "${topic}" was refused`, {
+    return new LunoraError(typeof error.message === "string" ? error.message : `ctx.live.${method} to "${topic}" was refused`, {
         code: error.code,
         status: response.status,
     });
@@ -3985,6 +3986,27 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
      * refused or failed forward throws, so the caller sees the error rather than a
      * silent drop.
      */
+    const forwardLiveToShard = async (
+        origin: string,
+        path: string,
+        body: Record<string, unknown>,
+        shardKey: string,
+        caller: "trusted" | { identity: ResolvedIdentity | null },
+    ): Promise<Response> => {
+        if (caller === "trusted") {
+            // eslint-disable-next-line unicorn/no-null -- the anonymous identity sentinel is `null`, matching the identity contract
+            await assertShardAuthorized(null, shardKey, true);
+        } else if (shardKey !== defaultShard) {
+            await assertShardAuthorized(caller.identity, shardKey);
+        }
+
+        return forwardToShard(
+            shardDO,
+            shardKey,
+            new Request(new URL(path, origin), { body: JSON.stringify(body), headers: { "content-type": "application/json" }, method: "POST" }),
+        );
+    };
+
     const publishLiveToShard = async (
         origin: string,
         ref: LiveTopicRefLike,
@@ -3993,29 +4015,49 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
         caller: "trusted" | { identity: ResolvedIdentity | null },
     ): Promise<void> => {
         const { __lunoraLive: stream, topic } = ref;
-        const shardKey = publishOptions?.shardKey ?? defaultShard;
-
-        if (caller === "trusted") {
-            // eslint-disable-next-line unicorn/no-null -- the anonymous identity sentinel is `null`, matching the identity contract
-            await assertShardAuthorized(null, shardKey, true);
-        } else if (shardKey !== defaultShard) {
-            await assertShardAuthorized(caller.identity, shardKey);
-        }
-
-        const response = await forwardToShard(
-            shardDO,
-            shardKey,
-            new Request(new URL(LIVE_PUBLISH_PATH, origin), {
-                // eslint-disable-next-line unicorn/no-null -- an omitted publish payload is delivered as an explicit JSON null
-                body: JSON.stringify({ data: encodeWire(payload ?? null), stream, topic }),
-                headers: { "content-type": "application/json" },
-                method: "POST",
-            }),
+        const response = await forwardLiveToShard(
+            origin,
+            LIVE_PUBLISH_PATH,
+            // eslint-disable-next-line unicorn/no-null -- an omitted publish payload is delivered as an explicit JSON null
+            { data: encodeWire(payload ?? null), stream, topic },
+            publishOptions?.shardKey ?? defaultShard,
+            caller,
         );
 
         if (!response.ok) {
             throw await shardPublishRefusal(response, topic);
         }
+    };
+
+    /**
+     * `ctx.live.revoke` as the Worker forwards it to a shard: the same shard authorization as a publish
+     * (see {@link publishLiveToShard}), then the shard ends `userId`'s subscriptions to the topic. A
+     * refused or failed forward throws, so the caller never takes a dropped revoke for a done one.
+     * @returns the number of subscriptions the shard ended
+     */
+    const revokeLiveOnShard = async (
+        origin: string,
+        ref: LiveTopicRefLike,
+        revokeOptions: { reason?: string; shardKey?: string; userId: string },
+        caller: "trusted" | { identity: ResolvedIdentity | null },
+    ): Promise<number> => {
+        const { __lunoraLive: stream, topic } = ref;
+        const { reason, shardKey, userId } = revokeOptions;
+        const response = await forwardLiveToShard(
+            origin,
+            LIVE_REVOKE_PATH,
+            { ...(reason === undefined ? {} : { reason }), stream, topic, userId },
+            shardKey ?? defaultShard,
+            caller,
+        );
+
+        if (!response.ok) {
+            throw await shardPublishRefusal(response, topic, "revoke");
+        }
+
+        const answer: { revoked?: unknown } = await response.json();
+
+        return typeof answer.revoked === "number" ? answer.revoked : 0;
     };
 
     /**
@@ -5502,6 +5544,8 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                     : {
                           publish: (topic: LiveTopicRefLike, payload: unknown, publishOptions?: { shardKey?: string }) =>
                               publishLiveToShard(request.url, topic, payload, publishOptions, { identity }),
+                          revoke: (topic: LiveTopicRefLike, revokeOptions: { reason?: string; shardKey?: string; userId: string }) =>
+                              revokeLiveOnShard(request.url, topic, revokeOptions, { identity }),
                       },
             runAction: run,
             runMutation: run,
@@ -7515,6 +7559,7 @@ const buildWorker = (options: WorkerOptions, requestEnv?: unknown): LunoraWorker
                         ? unsupportedLivePublisher()
                         : {
                               publish: (topic, payload, publishOptions) => publishLiveToShard(QUEUE_LIVE_ORIGIN, topic, payload, publishOptions, "trusted"),
+                              revoke: (topic, revokeOptions) => revokeLiveOnShard(QUEUE_LIVE_ORIGIN, topic, revokeOptions, "trusted"),
                           };
 
                 await options.queue?.(

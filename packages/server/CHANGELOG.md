@@ -1,3 +1,7 @@
+## @lunora/server [1.0.0-alpha.304](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.303...@lunora/server@1.0.0-alpha.304) (2026-12-19)
+
+- feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)
+
 ## @lunora/server [1.0.0-alpha.303](https://github.com/anolilab/lunora/compare/@lunora/server@1.0.0-alpha.302...@lunora/server@1.0.0-alpha.303) (2026-12-17)
 
 - feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)

@@ -22,8 +22,10 @@
 
 import { decodeWire } from "@lunora/wire";
 
-import { LIVE_CONNECTION_HEADER, LIVE_EVENT_NAME } from "../../../shared/live-stream";
+import type { LiveRevocation } from "../../../shared/live-stream";
+import { LIVE_CONNECTION_HEADER, LIVE_EVENT_NAME, LIVE_REVOKED_CODE, LIVE_REVOKED_EVENT_NAME } from "../../../shared/live-stream";
 import { RESUBSCRIBE_CONCURRENCY, SOCKET_STABLE_MS } from "./client-tuning";
+import onNetworkWake from "./network-wake";
 import { createReconnect } from "./reconnect";
 import readOrIdle from "./stream-idle";
 
@@ -61,7 +63,12 @@ interface LiveStreamEvent {
 /** Options for {@link LiveStream.subscribe}. */
 /** A subscribe the shard refused for good: a reconnect would only be refused again. */
 interface LiveStreamSubscribeError {
-    /** Set when the cause is not an HTTP refusal (`status` is `0`): what went wrong and how to fix it. */
+    /**
+     * `"REVOKED"` when the server ended a subscription that was open (`ctx.live.revoke`), with `status` `403`. Absent on a
+     * refusal at subscribe time. A revoked subscription is not resubscribed: following the topic again is the caller's call.
+     */
+    code?: "REVOKED";
+    /** Set when the cause is not an HTTP refusal (`status` is `0`): what went wrong and how to fix it. For a revocation, the reason the server gave, if any. */
     message?: string;
     /** The HTTP status of the refusal, e.g. 403, 409 or 429; `0` when the runtime cannot stream (see `message`). */
     status: number;
@@ -179,6 +186,8 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
     let stableTimer: ReturnType<typeof setTimeout> | undefined;
     let closed = false;
     let idCounter = 0;
+    /** Set only while the loop sleeps between attempts, so a wake during a live connection or a connect does nothing. */
+    let wakeBackoff: (() => void) | undefined;
 
     /** A generated id that no active subscription holds, so a caller's own `live-N` id is never overwritten. */
     const nextGeneratedId = (): string => {
@@ -298,8 +307,63 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
         }
     };
 
+    /** Drop a subscription the shard refused for good, and tell the callers that asked for it. */
+    const refuse = (subscriptionId: string, entry: LiveSubscription, status: number, message?: string, code?: typeof LIVE_REVOKED_CODE): void => {
+        if (subscriptions.get(subscriptionId) !== entry) {
+            return;
+        }
+
+        subscriptions.delete(subscriptionId);
+
+        for (const listener of entry.errors) {
+            try {
+                listener({
+                    ...(code === undefined ? {} : { code }),
+                    ...(message === undefined ? {} : { message }),
+                    status,
+                    subscriptionId,
+                    topic: entry.topic,
+                });
+            } catch {
+                // A user callback threw; the other listeners and the remaining registrations still run.
+            }
+        }
+    };
+
+    /**
+     * The shard ended some of this connection's subscriptions: drop each as a final 403 refusal (no resubscribe, so no
+     * reconnect loop). Matched by id AND topic, so an id the caller has since reused for another topic is left alone.
+     */
+    const handleRevoked = (data: string): void => {
+        let revocation: Partial<LiveRevocation>;
+
+        try {
+            revocation = JSON.parse(data) as Partial<LiveRevocation>;
+        } catch {
+            return;
+        }
+
+        if (!Array.isArray(revocation.subscriptionIds) || typeof revocation.topic !== "string") {
+            return;
+        }
+
+        for (const id of revocation.subscriptionIds) {
+            const entry = subscriptions.get(id);
+
+            if (entry?.topic === revocation.topic) {
+                refuse(id, entry, 403, typeof revocation.reason === "string" ? revocation.reason : undefined, LIVE_REVOKED_CODE);
+            }
+        }
+    };
+
     const handleBlock = (block: string): void => {
         const parsed = parseBlock(block);
+
+        if (parsed?.event === LIVE_REVOKED_EVENT_NAME) {
+            handleRevoked(parsed.data);
+
+            return;
+        }
 
         if (parsed?.event !== LIVE_EVENT_NAME) {
             return;
@@ -311,23 +375,6 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             dispatch(frame.topic, decodeWire(frame.data));
         } catch {
             // A malformed frame is dropped rather than tearing the stream down.
-        }
-    };
-
-    /** Drop a subscription the shard refused for good, and tell the callers that asked for it. */
-    const refuse = (subscriptionId: string, entry: LiveSubscription, status: number, message?: string): void => {
-        if (subscriptions.get(subscriptionId) !== entry) {
-            return;
-        }
-
-        subscriptions.delete(subscriptionId);
-
-        for (const listener of entry.errors) {
-            try {
-                listener({ ...(message === undefined ? {} : { message }), status, subscriptionId, topic: entry.topic });
-            } catch {
-                // A user callback threw; the other listeners and the remaining registrations still run.
-            }
         }
     };
 
@@ -557,17 +604,35 @@ const connectLiveStream = (url: string, options: ConnectLiveStreamOptions = {}):
             const delay = reconnect.next();
 
             // eslint-disable-next-line no-await-in-loop -- deliberate backoff between reconnect attempts
-            await new Promise((resolve) => {
-                setTimeout(resolve, delay);
+            await new Promise<void>((resolve) => {
+                const timer = setTimeout(() => {
+                    wakeBackoff = undefined;
+                    resolve();
+                }, delay);
+
+                // The network is back, or the tab is visible again: a wait armed before that says nothing about now.
+                wakeBackoff = (): void => {
+                    clearTimeout(timer);
+                    wakeBackoff = undefined;
+                    reconnect.reset();
+                    resolve();
+                };
             });
         }
     };
 
-    run().catch(() => undefined);
+    const releaseWake = onNetworkWake(() => {
+        wakeBackoff?.();
+    });
+
+    run()
+        .finally(releaseWake)
+        .catch(() => undefined);
 
     return {
         close: () => {
             closed = true;
+            releaseWake();
             aborter?.abort();
 
             for (const abort of controlAborters) {

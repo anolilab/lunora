@@ -104,7 +104,9 @@ export default defineConfig({
         },
         "lint:types": {
             cache: true,
-            dependsOn: ["^build", "default", "^public"],
+            // `codegen` (self) first: the apps and examples import their own gitignored `lunora/_generated`,
+            // so a type check on a fresh checkout has nothing to resolve until codegen has written it.
+            dependsOn: ["codegen", "^build", "default", "^public"],
         },
         test: {
             cache: true,

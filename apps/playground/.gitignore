@@ -2,9 +2,6 @@
 .vite/
 dist/
 
-# Lunora codegen output (regenerated on each build)
-lunora/_generated/
-
 # Wrangler state
 .wrangler/
 .dev.vars

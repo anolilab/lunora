@@ -81,7 +81,24 @@ describe("config-fingerprint", () => {
 
             // Nothing in a fresh dir -> every part absent.
             expect(fingerprint).toContain(nul);
-            expect(fingerprint).toBe(`absent${nul}absent`);
+            expect(fingerprint).toBe(`absent${nul}absent${nul}absent`);
+        });
+
+        it("moves when the named worker config is created or edited", () => {
+            expect.assertions(2);
+
+            const named = join(workdir, "wrangler.cloudflare.jsonc");
+            const missing = computeConfigFingerprint(workdir, named);
+
+            writeFileSync(named, `{ "name": "app", "queues": { "producers": [{ "binding": "Q", "queue": "jobs" }] } }`, "utf8");
+
+            const present = computeConfigFingerprint(workdir, named);
+
+            expect(present).not.toBe(missing);
+
+            writeFileSync(named, `{ "name": "app", "queues": { "producers": [{ "binding": "Q", "queue": "jobs-renamed" }] } }`, "utf8");
+
+            expect(computeConfigFingerprint(workdir, named)).not.toBe(present);
         });
 
         it("moves when lunora.config.ts changes, so the watcher is not inert", () => {

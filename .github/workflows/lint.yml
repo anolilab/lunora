@@ -650,16 +650,15 @@
     # build with nothing ever comparing. The diff is whole-tree, not scoped to today's
     # output paths, so a generator added later is covered without touching this job.
     #
-    # The sweep now includes `lunora codegen` for the 13 examples that commit a
-    # `lunora/_generated` tree (all 13 had drifted). That runs the built CLI, so this
-    # job builds first — same `build:packages` step and 30-minute budget as the
-    # api-surface job. The codegen sweep itself is ~50s on top of the build.
+    # `lunora codegen` is not swept: the apps' and examples' `lunora/_generated` trees are
+    # gitignored and rebuilt by the `codegen` target. The same script fails if one is
+    # committed again. None of the generators load a package's `dist/`, so there is no build.
     "generated-files":
         "name": "Lint (generated files)"
         "if": "needs.files-changed.outputs.generated_files == 'true'"
         "needs": "files-changed"
         "runs-on": "ubuntu-latest"
-        "timeout-minutes": 30
+        "timeout-minutes": 15
         "steps":
             - "name": "Harden Runner"
               "uses": "step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43" # v2.22.3
@@ -681,11 +680,6 @@
                   "enable-vis-cache": "true"
                   "run-npm-audit": "false"
                   "run-signatures-audit": "false"
-
-            # `lunora codegen` runs from packages/lunora/dist/bin.mjs, so the CLI and
-            # everything it loads (@lunora/codegen and its deps) must be built first.
-            - "name": "Build packages"
-              "run": "pnpm run build:packages"
 
             - "name": "Regenerate generated files and diff"
               "run": "pnpm run lint:generated"

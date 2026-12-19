@@ -2777,6 +2777,7 @@ interface AlchemyTranslation {
 ```ts
 interface AssertWranglerOptions {
     cache?: DiscoveryCache;
+    celldDev?: boolean;
     configPath?: string;
     includeLocalEnv?: boolean;
     localConfigPath?: string;
@@ -3702,6 +3703,7 @@ interface WranglerObservabilityTraces {
 ```ts
 interface WranglerProjectValidationOptions {
     cache?: DiscoveryCache;
+    celldDev?: boolean;
     configPath?: string;
     environment?: string;
     includeLocalEnv?: boolean;
@@ -4009,7 +4011,7 @@ const withheldBindings: (config: RemoteOnlyBindings | undefined, hasCredentials:
 ### `wranglerCodegenInputs` (const)
 
 ```ts
-const wranglerCodegenInputs: (projectRoot: string, target?: string) => WranglerCodegenInputs;
+const wranglerCodegenInputs: (projectRoot: string, target?: string, configPath?: string) => WranglerCodegenInputs;
 ```
 
 ### `wranglerDefaultConfig` (const)
@@ -4051,6 +4053,7 @@ interface LocalEndpointContext {
     readonly apiSpec?: CodegenOptions["apiSpec"];
     readonly lazyFunctions?: CodegenOptions["lazyFunctions"];
     readonly schemaDirectory?: string;
+    readonly workerConfigPath?: string;
 }
 ```
 
@@ -4101,6 +4104,7 @@ interface PolicyScaffoldRequest {
     readonly method: string;
     readonly projectRoot: string;
     readonly schemaDirectory?: string;
+    readonly workerConfigPath?: string;
 }
 ```
 
@@ -4159,6 +4163,7 @@ interface SchemaEditRequest {
     readonly method: string;
     readonly projectRoot: string;
     readonly schemaDirectory?: string;
+    readonly workerConfigPath?: string;
 }
 ```
 

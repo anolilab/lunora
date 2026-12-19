@@ -147,6 +147,56 @@ error. A publish to a topic nobody follows does nothing.
 A retried action publishes again, so a subscriber can see the same event twice.
 Put an id in the payload if duplicates matter.
 
+## End a user's subscriptions
+
+`onSubscribe` runs once, when a subscription is made. When a user loses access
+afterwards (removed from a project, a role revoked), their open subscriptions keep
+receiving events until the client closes. End them with `ctx.live.revoke`:
+
+```ts
+// An action or HTTP action, after the membership removal has committed
+const ended = await ctx.live.revoke(live.posts.post({ postId }), {
+    userId: removedUserId,
+    reason: "removed from the project",
+});
+```
+
+`revoke` resolves with the number of subscriptions it ended, `0` when the user had
+none. It ends them on every transport the shard serves:
+
+- An SSE connection is sent a `revoked` event and stays open for the user's other
+  topics. A WebSocket subscription made with `LunoraClient.subscribeLiveTopic` has its
+  grant removed and is sent a `live_revoked` frame. A socket held by a relay is
+  reached through the owner, which asks every relay that holds a grant. If one does
+  not confirm, the revoke rejects with `LIVE_REVOKE_INCOMPLETE` (502) after the
+  shard's own subscriptions have already ended. Run it again; it is idempotent.
+- The subscriber's `onError` receives `{ status: 403, code: "REVOKED", message: reason }`
+  once, and the client does not resubscribe. Following the topic again is the
+  caller's decision, and it runs `onSubscribe` again.
+- A publish after the revoke does not reach the revoked subscription.
+
+Four things to know:
+
+- **Call it after the change commits.** `ctx.live` is absent for a query or mutation.
+  A mutation that removes a member schedules the revoke with
+  `ctx.scheduler.runAfter(0, internal.x.revokeMember, args)`: the job is held until the
+  commit, so a rolled-back removal revokes nothing.
+- **A subscribe racing the revoke can land after it.** Revoke ends the subscriptions
+  open now; it does not block new ones. The next reconnect runs `onSubscribe` again,
+  so `onSubscribe` must read the current membership and deny.
+- **It is per shard**, like a publish. A user subscribed on several shards needs one
+  call per shard, with `{ shardKey }`. An action revokes on the shard it runs on, and
+  naming another shard is refused. An HTTP action may not name a shard the caller
+  cannot address, and a queue consumer is not checked, so do not take a `shardKey`
+  from a message body without checking it yourself.
+- **`userId` is required and must not be empty.** It is the id `onSubscribe` saw as
+  `ctx.auth.userId`. A subscription made anonymously has no user to revoke, and the
+  shard answers `BAD_REQUEST` rather than end every anonymous subscription. The `reason`
+  is at most 256 characters and is shown to the subscriber.
+
+An older client does not know the `revoked` event and drops it. Its subscription stays
+registered locally, but the shard sends it nothing, and its next reconnect is denied.
+
 ## Follow a topic in the browser
 
 Each framework package exports a hook that follows one topic. Pass it the reference:
@@ -231,7 +281,7 @@ Read this before you ship a stream.
   literal `true` allows. Any other return value denies, and so does a throw.
   `allowAnonymousControl` does not bypass the handler.
 - **A subscription is authorized once.** It is not re-checked while the connection
-  stays open. A credential with an expiry ends the stream at that expiry. A cookie
+  stays open; end one by hand with [`ctx.live.revoke`](#end-a-users-subscriptions). A credential with an expiry ends the stream at that expiry. A cookie
   session with no expiry keeps receiving until the connection closes, and a shared
   `subscribeLiveTopic` connection stays open as long as any subscriber is mounted,
   so it outlives a sign-out or an account switch. Pass `sessionKey` (a user id, say)
@@ -268,7 +318,7 @@ omits `ctx.live` on a target that rates live streams `unsupported`.
 | Target                       | `liveStreams` | Notes                                                                                                                                                                                                          |
 | ---------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Cloudflare (Durable Objects) | native        | The shard streams the SSE response. Quiet streams get keepalive comments.                                                                                                                                      |
-| celld                        | native        | Verified by the celld conformance run, which connects, subscribes, publishes and reads the frame back.                                                                                                         |
+| celld                        | native        | Verified by the celld conformance run, which connects, subscribes, publishes, revokes and reads the frames back.                                                                                               |
 | Node                         | emulated      | Served in one process, so there is no cross-process fan-out. No keepalive comment is sent, so a reverse proxy that closes idle streams will drop one. A scheduled job's publish is not exercised on this host. |
 
 The matrix is `PlatformCapabilities` in `@lunora/platform`, the `liveStreams` entry.

@@ -494,7 +494,7 @@ class LunoraContainer<Env = unknown> extends Container<Env> {
             return;
         }
 
-        const envelope = emitContainerLifecycle(this.lunoraName, this.instanceId(), "stop", "hard timeout reached");
+        const envelope = emitContainerLifecycle(this.lunoraName, this.instanceId(), "stopping", "hard timeout reached");
 
         this.surfaceInStudioLogs(envelope);
         this.noteStopCause("hard timeout");

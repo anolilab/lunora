@@ -1,3 +1,7 @@
+## @lunora/codegen [1.0.0-alpha.482](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.481...@lunora/codegen@1.0.0-alpha.482) (2026-12-19)
+
+- feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)
+
 ## @lunora/codegen [1.0.0-alpha.481](https://github.com/anolilab/lunora/compare/@lunora/codegen@1.0.0-alpha.480...@lunora/codegen@1.0.0-alpha.481) (2026-12-18)
 
 - feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)

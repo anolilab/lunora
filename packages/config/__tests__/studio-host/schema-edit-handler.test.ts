@@ -115,6 +115,35 @@ describe("handleSchemaEditRequest", () => {
         expect(existsSync(join(projectRoot, "lunora", "_generated", "openrpc.json"))).toBe(true);
     });
 
+    it("regenerates from the wrangler config the dev worker runs, not the project's own", () => {
+        expect.assertions(2);
+
+        writeSchema(SCHEMA);
+        writeFileSync(
+            join(projectRoot, "wrangler.jsonc"),
+            `{ "name": "app", "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs" }] } }`,
+            "utf8",
+        );
+        mkdirSync(join(projectRoot, "worker"), { recursive: true });
+        writeFileSync(
+            join(projectRoot, "worker", "wrangler.jsonc"),
+            `{ "name": "app", "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs-renamed" }] } }`,
+            "utf8",
+        );
+
+        const result = handleSchemaEditRequest({
+            body: { column: "due", kind: "addOptionalColumn", table: "todos", validator: "v.number()" },
+            method: "POST",
+            projectRoot,
+            workerConfigPath: join(projectRoot, "worker", "wrangler.jsonc"),
+        });
+
+        expect(result.status).toBe(200);
+        expect(vi.mocked(runCodegen)).toHaveBeenLastCalledWith(
+            expect.objectContaining({ wranglerQueueProducers: [{ binding: "QUEUE_JOBS", queue: "jobs-renamed" }] }),
+        );
+    });
+
     it("writes the source but skips codegen when the codegen switch is off", () => {
         expect.assertions(3);
 

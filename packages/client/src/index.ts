@@ -104,6 +104,7 @@ export type {
     KvKeyListResult,
     KvNamespaceSummary,
     KvValueResult,
+    LiveSocketSubscribeError,
     LunoraClientOptions,
     OfflineQueueOptions,
     OnlineOnlyOption,

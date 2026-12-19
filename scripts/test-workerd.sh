@@ -102,6 +102,18 @@ for package in "${packages[@]}"; do
     echo
     echo "==> ${name} (workerd)"
 
+    # An app's or example's `lunora/_generated` is gitignored and its suites import it. This runs the
+    # package script, not vis, so the `codegen` dependency vis adds to `test` does not apply here.
+    case "${package}" in
+        apps/* | examples/*)
+            if ! pnpm --filter "${name}" run --if-present codegen; then
+                echo "FAIL  ${name} (codegen)"
+                failed+=("${package}")
+                continue
+            fi
+            ;;
+    esac
+
     if LUNORA_WORKERD_TESTS=1 pnpm --filter "${name}" run test --project workerd; then
         echo "PASS  ${name}"
     else

@@ -1214,7 +1214,7 @@ overrides:
 packageExtensionsChecksum: sha256-EChhAQXD/a53igqWJYuXGGZ5U8gMFGk0wOiVhLZA3W4=
 
 patchedDependencies:
-  '@cloudflare/containers@0.3.7': 8ca3df4c873451e338a4f41b8af65d2929f6d860099ee284102689c15da9752a
+  '@cloudflare/containers@0.3.7': 479ef77acfff30884138d4c20f7166392cd930cc16fd6bdf6bdae24ad7cd788e
   '@cloudflare/workers-types@5.20261129.1': 8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd
   '@visulima/vis@6.6.0': 894c9fa1641911a2028aba8be11623f27f0aff11598b381b1579f655f863dcae
   gray-matter@4.0.3: 6867093d18e007f9f610b1c4c6871b64734503b546ffcd3bc7a3675dd11f2188
@@ -2602,6 +2602,37 @@ importers:
       '@types/react-dom':
         specifier: catalog:frontend
         version: 19.3.0(@types/react@19.3.3)
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vite:
+        specifier: catalog:vite
+        version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)
+      vitest:
+        specifier: catalog:test
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(happy-dom@21.0.4)(jsdom@31.0.1(@noble/hashes@2.4.0))(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
+      wrangler:
+        specifier: catalog:cloudflare
+        version: 4.169.1(@cloudflare/workers-types@5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd))(@types/node@26.6.11)(vitest@5.1.2)
+
+  examples/live-query-bench:
+    dependencies:
+      lunorash:
+        specifier: workspace:*
+        version: link:../../packages/lunora
+      ws:
+        specifier: catalog:tooling
+        version: 8.23.1
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: catalog:cloudflare
+        version: 5.20261129.1(patch_hash=8021a4f413efee616dc635774eb8de08b099ae88e2be64c2c54e7a92e84f67cd)
+      '@lunora/testing':
+        specifier: workspace:*
+        version: link:../../packages/testing
+      '@types/node':
+        specifier: catalog:types
+        version: 26.6.11
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -4111,7 +4142,7 @@ importers:
     devDependencies:
       '@cloudflare/containers':
         specifier: catalog:cloudflare
-        version: 0.3.7(patch_hash=8ca3df4c873451e338a4f41b8af65d2929f6d860099ee284102689c15da9752a)
+        version: 0.3.7(patch_hash=479ef77acfff30884138d4c20f7166392cd930cc16fd6bdf6bdae24ad7cd788e)
       '@cloudflare/vitest-plugin':
         specifier: catalog:cloudflare
         version: 1.10.1(@types/node@26.6.11)(vitest@5.1.2)
@@ -27420,7 +27451,7 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@cloudflare/containers@0.3.7(patch_hash=8ca3df4c873451e338a4f41b8af65d2929f6d860099ee284102689c15da9752a)': {}
+  '@cloudflare/containers@0.3.7(patch_hash=479ef77acfff30884138d4c20f7166392cd930cc16fd6bdf6bdae24ad7cd788e)': {}
 
   '@cloudflare/flagship@0.7.0(@openfeature/server-sdk@1.23.0(@openfeature/core@1.12.0))(@openfeature/web-sdk@1.10.0(@openfeature/core@1.12.0))':
     dependencies:

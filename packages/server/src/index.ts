@@ -59,6 +59,7 @@ export type {
     HttpStreamHandlerOptions,
     LivePublisher,
     LivePublishOptions,
+    LiveRevokeOptions,
     LunoraHttpApp,
     LunoraHttpEnv,
     LunoraRouteHandler,

@@ -34,6 +34,46 @@ const unusedFactories = {
     },
 } as unknown as Factories;
 
+/**
+ * Follow an open SSE body: `received()` is everything read so far, `frameArrived(marker)` waits for a marker to
+ * appear in it, and `close()` cancels the body and waits for the read loop to end.
+ */
+const followSse = (
+    body: ReadableStream<Uint8Array> | null,
+): { close: () => Promise<void>; frameArrived: (marker: string) => Promise<void>; received: () => string } => {
+    const reader = (body ?? new ReadableStream<Uint8Array>()).getReader();
+    const decoder = new TextDecoder();
+    let received = "";
+
+    const draining = (async (): Promise<void> => {
+        for (;;) {
+            // eslint-disable-next-line no-await-in-loop -- each chunk is decoded before the next read
+            const { done, value } = await reader.read();
+
+            if (done) {
+                return;
+            }
+
+            received += decoder.decode(value, { stream: true });
+        }
+    })();
+
+    return {
+        close: async () => {
+            await reader.cancel();
+            await draining;
+        },
+        frameArrived: async (marker) => {
+            await pollUntil(
+                async () => received,
+                (text) => text.includes(marker),
+                { deadlineMs: 5000, intervalMs: 25 },
+            );
+        },
+        received: () => received,
+    };
+};
+
 /** One `celld dev` node for the whole file, serving `tck-worker.ts`. */
 const fleet = { node: undefined as CelldDev | undefined, origin: "" };
 
@@ -270,22 +310,7 @@ describe("celld conformance run", () => {
 
             expect(connectionId).toMatch(/^[0-9a-f-]{36}$/u);
 
-            const reader = (connect.body ?? new ReadableStream<Uint8Array>()).getReader();
-            const decoder = new TextDecoder();
-            let received = "";
-
-            const draining = (async (): Promise<void> => {
-                for (;;) {
-                    // eslint-disable-next-line no-await-in-loop -- each chunk is decoded before the next read
-                    const { done, value } = await reader.read();
-
-                    if (done) {
-                        return;
-                    }
-
-                    received += decoder.decode(value, { stream: true });
-                }
-            })();
+            const stream = followSse(connect.body);
 
             const control = async (body: Record<string, string>): Promise<Response> =>
                 fetch(`${fleet.origin}/live/tck-feed/control`, {
@@ -301,14 +326,6 @@ describe("celld conformance run", () => {
                     method: "POST",
                 });
 
-            const frameArrived = async (marker: string): Promise<void> => {
-                await pollUntil(
-                    async () => received,
-                    (text) => text.includes(marker),
-                    { deadlineMs: 5000, intervalMs: 25 },
-                );
-            };
-
             try {
                 const subscribed = await control({ action: "subscribe", subscriptionId: "s1", topic: "tck:a" });
 
@@ -317,9 +334,9 @@ describe("celld conformance run", () => {
 
                 await expect(publish("tck:a", { n: 1 })).resolves.toHaveProperty("status", 200);
 
-                await frameArrived('event: live\ndata: {"topic":"tck:a","data":{"n":1}}\n\n');
+                await stream.frameArrived('event: live\ndata: {"topic":"tck:a","data":{"n":1}}\n\n');
 
-                expect(received).toContain('event: live\ndata: {"topic":"tck:a","data":{"n":1}}\n\n');
+                expect(stream.received()).toContain('event: live\ndata: {"topic":"tck:a","data":{"n":1}}\n\n');
 
                 // Unsubscribing s1 must stop tck:a. The sentinel on tck:b arrives
                 // after the late publish on tck:a, so its frame proves the late one
@@ -328,13 +345,52 @@ describe("celld conformance run", () => {
 
                 await publish("tck:a", { n: 2 });
                 await publish("tck:b", { n: 3 });
-                await frameArrived('data: {"topic":"tck:b","data":{"n":3}}');
+                await stream.frameArrived('data: {"topic":"tck:b","data":{"n":3}}');
 
-                expect(received).not.toContain('"topic":"tck:a","data":{"n":2}');
-                expect(received).toContain('event: live\ndata: {"topic":"tck:b","data":{"n":3}}\n\n');
+                expect(stream.received()).not.toContain('"topic":"tck:a","data":{"n":2}');
+                expect(stream.received()).toContain('event: live\ndata: {"topic":"tck:b","data":{"n":3}}\n\n');
             } finally {
-                await reader.cancel();
-                await draining;
+                await stream.close();
+            }
+        });
+
+        // `ctx.live.revoke` ends one user's open subscription to a topic through the same
+        // shard handlers, tells the connection, and leaves the connection's other topics open.
+        it("ends a user's subscription on revoke and keeps the stream open for its other topics", async () => {
+            expect.assertions(4);
+
+            const caller = { "x-tck-user": "u1" };
+            const connect = await fetch(`${fleet.origin}/live/tck-feed/connect`, { headers: caller });
+            const connectionId = connect.headers.get("x-lunora-live-connection") ?? "";
+            const stream = followSse(connect.body);
+
+            const post = async (path: string, body: Record<string, unknown>): Promise<Response> =>
+                fetch(`${fleet.origin}${path}`, {
+                    body: JSON.stringify(body),
+                    headers: { ...caller, "content-type": "application/json" },
+                    method: "POST",
+                });
+
+            try {
+                await post("/live/tck-feed/control", { action: "subscribe", connectionId, subscriptionId: "s1", topic: "tck:a" });
+                await post("/live/tck-feed/control", { action: "subscribe", connectionId, subscriptionId: "s2", topic: "tck:b" });
+
+                const revoked = await post("/tck-live/revoke", { reason: "removed", topic: "tck:a", userId: "u1" });
+
+                expect(revoked.status).toBe(200);
+                await expect(revoked.json()).resolves.toStrictEqual({ revoked: 1 });
+
+                await stream.frameArrived('event: revoked\ndata: {"reason":"removed","subscriptionIds":["s1"],"topic":"tck:a"}\n\n');
+
+                // The sentinel on tck:b arrives after the late publish on tck:a, so its frame proves the late one was dispatched and is absent.
+                await post("/tck-live/publish", { data: { n: 2 }, topic: "tck:a" });
+                await post("/tck-live/publish", { data: { n: 3 }, topic: "tck:b" });
+                await stream.frameArrived('data: {"topic":"tck:b","data":{"n":3}}');
+
+                expect(stream.received()).not.toContain('"topic":"tck:a","data":{"n":2}');
+                expect(stream.received()).toContain('event: live\ndata: {"topic":"tck:b","data":{"n":3}}\n\n');
+            } finally {
+                await stream.close();
             }
         });
     });

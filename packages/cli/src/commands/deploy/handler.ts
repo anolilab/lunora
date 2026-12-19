@@ -1597,17 +1597,6 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
         return abortResult(preflightError);
     }
 
-    // The build half of the pre-deploy gates. The read-only checks already ran in
-    // the shared pipeline; this pushes container images, so it no-ops on a dry
-    // run (enforced inside `buildContainerImages`).
-    // railpack builds and pushes to the Cloudflare registry; celld builds each
-    // container from its Dockerfile itself during `celld deploy`.
-    const buildError = driver.toolchain?.prebuildsContainerImages === true ? await buildContainerImages(cwd, options) : undefined;
-
-    if (buildError !== undefined) {
-        return abortResult(buildError);
-    }
-
     // Non-blocking secret-drift reminder: `wrangler deploy` never pushes
     // `.dev.vars` values, so an edited `.dev.vars` would otherwise leave the
     // deployed worker with stale/missing secrets silently (Supabase #45242).
@@ -1629,6 +1618,9 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
     // A missing required secret aborts rather than shipping a worker that will
     // crash; a terminal deploy first offers to generate + push the mintable ones.
     // Runs on `--dry-run` too, read-only, for the reason the Artifacts lookup does.
+    // It comes before the image build because the build pushes to the registry and
+    // a missing secret is usually known already: failing after the push leaves an
+    // image behind for a deploy that was never going to ship.
     const { error: secretAbort, mintedSecretsFile } = await offerMissingSecrets(cwd, options, interactive, driver);
 
     if (secretAbort !== undefined) {
@@ -1639,6 +1631,18 @@ const executeDeploy = async (input: DeployCommandOptions): Promise<DeployCommand
         // push) — carry it through so the caller's `error` path doesn't drop
         // the one place that value is now recoverable.
         return { code: EXIT_CODE.USAGE, descriptor: undefined, error: secretAbort, mintedSecretsFile, validation };
+    }
+
+    // The build half of the pre-deploy gates. The read-only checks already ran in
+    // the shared pipeline; this pushes container images, so it no-ops on a dry
+    // run (enforced inside `buildContainerImages`).
+    // railpack builds and pushes to the Cloudflare registry; celld builds each
+    // container from its Dockerfile itself during `celld deploy`.
+    const buildError = driver.toolchain?.prebuildsContainerImages === true ? await buildContainerImages(cwd, options) : undefined;
+
+    if (buildError !== undefined) {
+        // Secrets minted above are already recorded; the caller's error path must not drop that file.
+        return abortResult(buildError, { mintedSecretsFile });
     }
 
     const spawner = options.spawner ?? defaultSpawner;

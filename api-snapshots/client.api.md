@@ -491,6 +491,17 @@ Re-exported from `@lunora/runtime` — signature tracked at its source.
 
 Re-exported from `@lunora/runtime` — signature tracked at its source.
 
+### `LiveSocketSubscribeError` (interface)
+
+```ts
+interface LiveSocketSubscribeError {
+    code?: "REVOKED";
+    message?: string;
+    status: number;
+    topic: string;
+}
+```
+
 ### `LiveStream` (interface)
 
 ```ts
@@ -516,6 +527,7 @@ interface LiveStreamEvent {
 
 ```ts
 interface LiveStreamSubscribeError {
+    code?: "REVOKED";
     message?: string;
     status: number;
     subscriptionId: string;
@@ -596,10 +608,7 @@ class LunoraClient {
         shardKey?: string;
     }): Unsubscribe;
     subscribeLiveTopic(options: {
-        onError?: (error: {
-            status: number;
-            topic: string;
-        }) => void;
+        onError?: (error: LiveSocketSubscribeError) => void;
         onEvent: (payload: unknown) => void;
         shardKey?: string;
         stream: string;
@@ -1233,7 +1242,7 @@ interface SchedulerStatus {
 ### `ServerMessage` (type)
 
 ```ts
-type ServerMessage = ServerAckMessage | ServerBatchMessage | ServerChunkMessage | ServerCompleteMessage | ServerDataMessage | ServerErrorMessage | ServerIdentityMessage | ServerLiveMessage | ServerPokeEndMessage | ServerPokePartMessage | ServerPokeStartMessage | ServerResumeMessage | ServerSettledMessage | ServerWhisperMessage | ServerWhisperSubscribedMessage;
+type ServerMessage = ServerAckMessage | ServerBatchMessage | ServerChunkMessage | ServerCompleteMessage | ServerDataMessage | ServerErrorMessage | ServerIdentityMessage | ServerLiveMessage | ServerLiveRevokedMessage | ServerPokeEndMessage | ServerPokePartMessage | ServerPokeStartMessage | ServerResumeMessage | ServerSettledMessage | ServerWhisperMessage | ServerWhisperSubscribedMessage;
 ```
 
 ### `ServerPokeEndMessage` (interface)
@@ -3075,6 +3084,18 @@ interface ServerLiveMessage {
     stream: string;
     topic: string;
     type: "live";
+}
+```
+
+### `ServerLiveRevokedMessage` (interface)
+
+```ts
+interface ServerLiveRevokedMessage {
+    reason?: string;
+    stream: string;
+    subscriptionIds: string[];
+    topic: string;
+    type: "live_revoked";
 }
 ```
 

@@ -1,0 +1,48 @@
+{
+  "migrationIds": [],
+  "tables": {
+    "scores": {
+      "commitOrdered": false,
+      "fields": {
+        "league": {
+          "kind": "string",
+          "nullable": false,
+          "optional": false,
+          "unique": false
+        },
+        "playerId": {
+          "kind": "string",
+          "nullable": false,
+          "optional": false,
+          "unique": false
+        },
+        "score": {
+          "kind": "number",
+          "nullable": false,
+          "optional": false,
+          "unique": false
+        }
+      },
+      "indexes": {
+        "by_league_player": {
+          "fields": [
+            "league",
+            "playerId"
+          ],
+          "unique": true
+        },
+        "by_league_score": {
+          "fields": [
+            "league",
+            "score"
+          ],
+          "unique": false
+        }
+      },
+      "memory": false,
+      "relations": {},
+      "shardMode": "shardBy:league"
+    }
+  },
+  "version": 1
+}

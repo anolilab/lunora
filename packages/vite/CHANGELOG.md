@@ -1,3 +1,7 @@
+## @lunora/vite [1.0.0-alpha.444](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.443...@lunora/vite@1.0.0-alpha.444) (2026-12-18)
+
+- fix(vite): read codegen inputs from the named config, skip it under celld (#1913)
+
 ## @lunora/vite [1.0.0-alpha.443](https://github.com/anolilab/lunora/compare/@lunora/vite@1.0.0-alpha.442...@lunora/vite@1.0.0-alpha.443) (2026-12-17)
 
 - feat(cli): commit lunora dev mutations to deployed shards under --allow-remote-writes (#1930)

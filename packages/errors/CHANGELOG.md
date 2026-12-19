@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.107](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.106...@lunora/errors@1.0.0-alpha.107) (2026-12-19)
+
+- feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)
+
 ## @lunora/errors [1.0.0-alpha.106](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.105...@lunora/errors@1.0.0-alpha.106) (2026-12-18)
 
 - fix(errors): warn on a custom code with no status (#1947)

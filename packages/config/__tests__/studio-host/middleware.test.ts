@@ -2,7 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 
+import { runCodegen } from "@lunora/codegen";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createStudioMiddleware, isNonLoopbackHost, requestPathname, STUDIO_PATH, studioMountPath } from "../../src/studio-host/middleware";
@@ -28,6 +30,12 @@ vi.mock(import("../../src/studio-host/assets"), async (importOriginal) => {
         },
         studioAssetsStamp: () => 1,
     };
+});
+
+vi.mock(import("@lunora/codegen"), async (importOriginal) => {
+    const actual = await importOriginal();
+
+    return { ...actual, runCodegen: vi.fn<typeof actual.runCodegen>(actual.runCodegen) };
 });
 
 /** Set to hold the skill probe of the next render until the test releases it. */
@@ -359,6 +367,46 @@ describe("createStudioMiddleware assets and endpoints", () => {
 
         expect(captured.status()).toBe(403);
         expect(captured.body()).toContain("cross-origin");
+    });
+
+    it("regenerates a studio schema edit from the wrangler config the dev worker runs", async () => {
+        expect.assertions(2);
+
+        const root = projectRoot();
+
+        mkdirSync(join(root, "lunora"), { recursive: true });
+        writeFileSync(
+            join(root, "lunora", "schema.ts"),
+            `import { defineSchema, defineTable, v } from "@lunora/server";\n\nexport default defineSchema({ todos: defineTable({ text: v.string() }) });\n`,
+            "utf8",
+        );
+        writeFileSync(join(root, "wrangler.jsonc"), `{ "name": "app", "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs" }] } }`, "utf8");
+        writeFileSync(
+            join(root, "wrangler.worker.jsonc"),
+            `{ "name": "app", "queues": { "producers": [{ "binding": "QUEUE_JOBS", "queue": "jobs-renamed" }] } }`,
+            "utf8",
+        );
+
+        const middleware = createStudioMiddleware({ isNonLoopbackBind: false, projectRoot: root, workerConfigPath: join(root, "wrangler.worker.jsonc") });
+        const captured = capture();
+        const body = Readable.from([Buffer.from(JSON.stringify({ column: "due", kind: "addOptionalColumn", table: "todos", validator: "v.number()" }))]);
+
+        middleware(
+            Object.assign(body, {
+                headers: { "content-type": "application/json", host: "localhost:3000", "sec-fetch-site": "same-origin" },
+                method: "POST",
+                socket: { remoteAddress: "127.0.0.1" },
+                url: "/__lunora/schema-edit",
+            }) as unknown as IncomingMessage,
+            captured.response,
+            vi.fn<() => void>(),
+        );
+        await captured.ended;
+
+        expect(captured.status()).toBe(200);
+        expect(vi.mocked(runCodegen)).toHaveBeenLastCalledWith(
+            expect.objectContaining({ wranglerQueueProducers: [{ binding: "QUEUE_JOBS", queue: "jobs-renamed" }] }),
+        );
     });
 });
 

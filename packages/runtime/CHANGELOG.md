@@ -1,3 +1,7 @@
+## @lunora/runtime [1.0.0-alpha.322](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.321...@lunora/runtime@1.0.0-alpha.322) (2026-12-19)
+
+- feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)
+
 ## @lunora/runtime [1.0.0-alpha.321](https://github.com/anolilab/lunora/compare/@lunora/runtime@1.0.0-alpha.320...@lunora/runtime@1.0.0-alpha.321) (2026-12-18)
 
 - feat(cloudflare-access): sign Access visitors in across the browser and server (#1940)

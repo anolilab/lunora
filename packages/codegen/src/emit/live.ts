@@ -65,8 +65,8 @@ ${imports.join("\n")}
 
 /**
  * A typed reference to each declared live topic, grouped by the stream's export name:
- * \`live.posts.post({ postId })\`. Pass one to \`ctx.live.publish(ref, payload)\` on the server, or to a
- * live-topic hook in the browser. A reference is plain data and carries no server code.
+ * \`live.posts.post({ postId })\`. Pass one to \`ctx.live.publish(ref, payload)\` or \`ctx.live.revoke(ref, { userId })\`
+ * on the server, or to a live-topic hook in the browser. A reference is plain data and carries no server code.
  */
 export const live = {
 ${members.join("\n")}

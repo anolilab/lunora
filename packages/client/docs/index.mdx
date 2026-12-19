@@ -76,7 +76,10 @@ both the encode and decode sides, so the sender sees it at the call site.
 Reconnect uses exponential backoff with equal jitter (`reconnect` option): the
 delay doubles per attempt from `initialDelayMs` (default 250 ms) up to
 `maxDelayMs` (default 30 s), and each attempt then picks uniformly from
-`[delay/2, delay]` (`jitter`, on by default). The client
+`[delay/2, delay]` (`jitter`, on by default). A shard socket, a route or
+scheduled-jobs socket, or a live stream that is waiting out its delay retries at
+once, from the shortest delay, when the browser fires `online` or a hidden tab
+becomes visible again. The client
 keeps a per-session monotonic bookmark in `BookmarkStorage` (in-memory by
 default), sent on the `x-d1-bookmark` request header of each HTTP RPC and
 refreshed from the response, so D1 reads are read-your-writes consistent across

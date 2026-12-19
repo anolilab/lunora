@@ -372,6 +372,13 @@ wrong columns. Dropping the old table drops its indexes; the runtime re-creates
 every index the schema declares on its next request.
 
 <Callout type="warn">
+    Do not use this rebuild on a table that another table `REFERENCES` (a Better Auth `user` table, or a foreign key you declared by hand). Lunora's own tables
+    carry no SQL foreign keys, so the recipe is safe for them. On a referenced table, `DROP TABLE` can delete the child rows of an `ON DELETE CASCADE` key, or
+    fail the commit when child rows exist. A migration file may not switch off foreign-key enforcement (`PRAGMA foreign_keys` is refused), and deferring the
+    check does not rescue a referenced parent. Copy the children out first, or add a new column instead of rebuilding.
+</Callout>
+
+<Callout type="warn">
     A hand-edited migration file that is only committed and deployed runs nowhere. The runtime will silently add a fresh empty column where your file intended a
     backfilled one, and the deploy stays green.
 </Callout>

@@ -4,6 +4,7 @@ import { decodeWire, encodeWire, stableWireKey } from "@lunora/wire";
 import { MAX_BATCH_ENTRIES } from "../../../shared/batch-wire";
 import { evictOldestEntry } from "../../../shared/evict-oldest";
 import { encodeExpectedSubjectHeader, EXPECT_SUBJECT_HEADER } from "../../../shared/identity-header";
+import { LIVE_REVOKED_CODE } from "../../../shared/live-stream";
 import { PAGE_DELTA_CAPABILITY } from "../../../shared/page-result";
 import { REFRESH_BATCH_CAPABILITY } from "../../../shared/refresh-batch";
 import { onSessionChanged, sessionSourceDeclared } from "../../../shared/session-change";
@@ -54,6 +55,7 @@ import type { OptimisticUpdate } from "./local-store";
 import { createLocalStore } from "./local-store";
 import type { ManagedSocketOptions } from "./managed-socket";
 import { openManagedSocket, stopHeartbeat } from "./managed-socket";
+import onNetworkWake from "./network-wake";
 import type { QueuedMutation } from "./offline-queue";
 import { nextId, OfflineQueue } from "./offline-queue";
 import type { OptimisticLayerHandle } from "./optimistic-layers";
@@ -124,6 +126,7 @@ import type {
     HttpStreamArgsOf,
     HttpStreamChunkOf,
     HttpStreamRef,
+    LiveSocketSubscribeError,
     LunoraClientOptions,
     OnlineOnlyOption,
     OutboxSink,
@@ -137,6 +140,7 @@ import type {
     ServerErrorMessage,
     ServerIdentityMessage,
     ServerLiveMessage,
+    ServerLiveRevokedMessage,
     ServerMessage,
     ServerPokeEndMessage,
     ServerResumeMessage,
@@ -983,6 +987,9 @@ class LunoraClient {
     /** Removes the visibility listener on close (see `installHiddenRelease`). */
     private releaseHiddenListener: (() => void) | undefined;
 
+    /** Removes the `online` / visible listeners on close (see `installWakeListeners`). */
+    private releaseWakeListeners: (() => void) | undefined;
+
     /** `releaseHiddenAfterMs`: how long a tab stays hidden before its sockets are released; `undefined` = never. */
     private readonly releaseHiddenAfterMs: number | undefined;
 
@@ -1311,7 +1318,7 @@ class LunoraClient {
         Map<
             string,
             {
-                onError?: (error: { status: number; topic: string }) => void;
+                onError?: (error: LiveSocketSubscribeError) => void;
                 onEvent: (payload: unknown) => void;
                 release: () => void;
                 stream: string;
@@ -1372,6 +1379,9 @@ class LunoraClient {
      * reconnects under the current credential. Run when the credential changes.
      */
     private readonly supplementaryBounces = new Set<() => void>();
+
+    /** Cuts short the pending reconnect of each supplementary socket; see `wakeConnections`. */
+    private readonly supplementaryWakes = new Set<() => void>();
 
     /**
      * The in-flight offline-queue replay per shard (`connectionKey`), while one
@@ -1540,6 +1550,7 @@ class LunoraClient {
 
         this.installPageHideFlush();
         this.installHiddenRelease();
+        this.installWakeListeners();
 
         if (this.queryCache) {
             // Load the durable read cache into `hydratedQueryCache` so the first
@@ -2445,10 +2456,14 @@ class LunoraClient {
      * A control call that fails is not retried here, so a failed grant delivers nothing. A refusal
      * (a 4xx other than 404 and 401) is final: the local grant is dropped, so a later subscribe can
      * be tried again, and `onError` is called with the status. A transient failure keeps the grant.
+     *
+     * The server can also end an open grant (`ctx.live.revoke`): the shard sends a `live_revoked`
+     * frame, the grant and its join are dropped, and `onError` is called once with status `403` and
+     * `code: "REVOKED"`. The grant is not re-issued on a reconnect.
      * @returns an unsubscribe function that revokes the grant and leaves the topic
      */
     public subscribeLiveTopic(options: {
-        onError?: (error: { status: number; topic: string }) => void;
+        onError?: (error: LiveSocketSubscribeError) => void;
         onEvent: (payload: unknown) => void;
         shardKey?: string;
         stream: string;
@@ -4180,6 +4195,9 @@ class LunoraClient {
         this.releaseHiddenListener?.();
         this.releaseHiddenListener = undefined;
 
+        this.releaseWakeListeners?.();
+        this.releaseWakeListeners = undefined;
+
         // Release multi-tab outbox leadership so another tab can take over.
         this.outboxLeaderRelease?.();
         this.outboxLeaderRelease = undefined;
@@ -4205,6 +4223,7 @@ class LunoraClient {
 
         this.adminSocketTeardowns.clear();
         this.supplementaryBounces.clear();
+        this.supplementaryWakes.clear();
 
         // Rate-limit retry flushes are the one timer that outlives the socket
         // teardown above (they fire against an open connection, not a reconnect).
@@ -4543,6 +4562,50 @@ class LunoraClient {
         };
 
         this.scheduleHiddenRelease();
+    }
+
+    /**
+     * Retry a shard socket that is waiting out its reconnect backoff as soon as the network returns (`online`) or the
+     * tab becomes visible. The backoff grows to 30 s, and a laptop that was asleep or a phone that was offline comes
+     * back to a timer armed against a connection that no longer says anything about the network now. Browser
+     * lifecycle events only: a runtime without a `document` installs nothing.
+     */
+    private installWakeListeners(): void {
+        this.releaseWakeListeners = onNetworkWake(() => {
+            this.wakeConnections();
+        });
+    }
+
+    /**
+     * Cut short the backoff of every shard and supplementary socket that is waiting to reconnect, and start over from
+     * the shortest delay. Only a connection with a timer armed is touched: an open or connecting socket is already doing what a
+     * wake would ask for, and a parked one is reopened by {@link resumeParkedSockets}.
+     */
+    private wakeConnections(): void {
+        if (this.closed) {
+            return;
+        }
+
+        // A cross-tab follower owns no shard socket, but it can own a route or scheduled-jobs socket, so only the shard
+        // loop is leader-only.
+        if (this.tabCoordinator === undefined || this.tabCoordinator.isLeader()) {
+            for (const conn of this.connections.values()) {
+                // `ensureSocket` leaves an earlier timer armed, so a socket a subscribe has since started is `connecting`
+                // with a timer still set: resetting its backoff would shorten the next retry for nothing.
+                if (conn.wsState !== "idle" || conn.reconnectTimer === undefined || conn.parked === true) {
+                    continue;
+                }
+
+                clearTimeout(conn.reconnectTimer);
+                conn.reconnectTimer = undefined;
+                conn.reconnect.reset();
+                this.ensureSocket(conn.shardKey);
+            }
+        }
+
+        for (const wake of this.supplementaryWakes) {
+            wake();
+        }
     }
 
     /** Arm the release for a hidden tab; a no-op when the option is off, the tab is visible, or one is armed. */
@@ -6521,8 +6584,11 @@ class LunoraClient {
                 return;
             }
 
-            // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: the reconnect re-enters `connect`, declared just below with `openWith` in scope
-            timer = setTimeout(connect, reconnect.next());
+            timer = setTimeout(() => {
+                timer = undefined;
+                // eslint-disable-next-line @typescript-eslint/no-use-before-define -- mutual recursion: the reconnect re-enters `connect`, declared just below with `openWith` in scope
+                connect();
+            }, reconnect.next());
         };
 
         const openWith = (token: string | undefined): void => {
@@ -6687,13 +6753,27 @@ class LunoraClient {
             scheduleReconnect();
         };
 
+        // `timer` is set only while a reconnect waits, so an open or connecting channel is left alone.
+        const wake = (): void => {
+            if (closed || this.closed || timer === undefined) {
+                return;
+            }
+
+            clearTimeout(timer);
+            timer = undefined;
+            reconnect.reset();
+            connect();
+        };
+
         this.supplementaryBounces.add(bounce);
+        this.supplementaryWakes.add(wake);
 
         return {
             close: () => {
                 teardown();
                 this.adminSocketTeardowns.delete(teardown);
                 this.supplementaryBounces.delete(bounce);
+                this.supplementaryWakes.delete(wake);
             },
             resetBackoff: () => {
                 reconnect.reset();
@@ -8168,6 +8248,11 @@ class LunoraClient {
 
                 break;
             }
+            case "live_revoked": {
+                this.dispatchLiveRevoked(message, shardKey);
+
+                break;
+            }
             case "pokeEnd": {
                 this.withFrameClaims(shardKey, () => {
                     this.handlePokeEnd(message, shardKey);
@@ -9397,6 +9482,53 @@ class LunoraClient {
             } catch {
                 /* user callback threw — ignore */
             }
+        }
+    }
+
+    /**
+     * End the live grants the shard revoked, as a final 403 `REVOKED` refusal. Matched by id, stream and
+     * topic, so an id the caller has since reused for another topic is left alone. The frame arrives on the
+     * socket that holds the grant, so unlike {@link refuseLiveGrant} there is no connection id to compare.
+     */
+    private dispatchLiveRevoked(message: ServerLiveRevokedMessage, shardKey?: string): void {
+        const key = connectionKey(shardKey);
+        const grants = this.liveSocketGrants.get(key);
+
+        if (grants === undefined || !Array.isArray(message.subscriptionIds)) {
+            return;
+        }
+
+        for (const subscriptionId of message.subscriptionIds) {
+            // An `onError` that closed the client has already ended every grant: the rest of this frame's callbacks stay silent.
+            if (this.closed) {
+                return;
+            }
+
+            const grant = grants.get(subscriptionId);
+
+            if (grant?.stream !== message.stream || grant.topic !== message.topic) {
+                continue;
+            }
+
+            grants.delete(subscriptionId);
+            // The grant is final, so its join goes too: an idle socket with a no-op membership would otherwise stay open.
+            grant.release();
+
+            try {
+                grant.onError?.({
+                    code: LIVE_REVOKED_CODE,
+                    ...(typeof message.reason === "string" ? { message: message.reason } : {}),
+                    status: 403,
+                    topic: grant.topic,
+                });
+            } catch {
+                /* user callback threw — the other grants in this frame still end */
+            }
+        }
+
+        // An `onError` that unsubscribed and followed another topic on this shard replaced the (then empty) map: that one stays.
+        if (grants.size === 0 && this.liveSocketGrants.get(key) === grants) {
+            this.liveSocketGrants.delete(key);
         }
     }
 

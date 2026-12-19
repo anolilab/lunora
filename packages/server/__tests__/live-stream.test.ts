@@ -298,6 +298,23 @@ describe("defineLiveStream", () => {
         expect(calls).toHaveLength(0);
     });
 
+    it("refuses revoke on the public control route, so a browser cannot end another user's subscriptions", async () => {
+        expect.assertions(2);
+
+        const calls: ShardCall[] = [];
+        const stream = defineLiveStream({ topics, allowAnonymousControl: true, id: "posts" });
+        const context = makeContext(calls);
+
+        const response = await dispatch(stream.control, context, "POST", "/live/posts/control", {
+            action: "revoke",
+            topic: "feed",
+            userId: "someone-else",
+        });
+
+        expect(response.status).toBe(400);
+        expect(calls).toHaveLength(0);
+    });
+
     it("stamps the control body with this stream's id, ignoring any stream the browser names", async () => {
         expect.assertions(1);
 
@@ -533,7 +550,7 @@ describe("ctx.live.publish types", () => {
 
         const ref = { __lunoraLive: "posts", topic: "post:1" } as LiveTopicRef<{ text: string }>;
         const publish = vi.fn<HttpActionContext["live"]["publish"]>(() => Promise.resolve());
-        const live: HttpActionContext["live"] = { publish };
+        const live: HttpActionContext["live"] = { publish, revoke: vi.fn<HttpActionContext["live"]["revoke"]>(() => Promise.resolve(0)) };
 
         await live.publish(ref, { text: "hi" });
         // @ts-expect-error -- `text` is declared a string
@@ -542,6 +559,24 @@ describe("ctx.live.publish types", () => {
         await live.publish(ref, { text: "hi" }, { stream: "posts" });
 
         expect(publish).toHaveBeenCalledTimes(3);
+    });
+});
+
+describe("ctx.live.revoke types", () => {
+    it("needs a user, resolves a count, and takes a ref of any payload type", async () => {
+        expect.assertions(2);
+
+        const ref = { __lunoraLive: "posts", topic: "post:1" } as LiveTopicRef<{ text: string }>;
+        const revoke = vi.fn<HttpActionContext["live"]["revoke"]>(() => Promise.resolve(2));
+        const live: HttpActionContext["live"] = { publish: vi.fn<HttpActionContext["live"]["publish"]>(() => Promise.resolve()), revoke };
+
+        const ended = await live.revoke(ref, { reason: "removed from the project", shardKey: "org-1", userId: "u1" });
+
+        // @ts-expect-error -- a revoke names whose subscriptions end: `userId` is required
+        await live.revoke(ref, { reason: "removed" });
+
+        expect(ended).toBe(2);
+        expect(revoke).toHaveBeenCalledTimes(2);
     });
 });
 

@@ -1,3 +1,7 @@
+## @lunora/do [1.0.0-alpha.327](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.326...@lunora/do@1.0.0-alpha.327) (2026-12-19)
+
+- feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)
+
 ## @lunora/do [1.0.0-alpha.326](https://github.com/anolilab/lunora/compare/@lunora/do@1.0.0-alpha.325...@lunora/do@1.0.0-alpha.326) (2026-12-18)
 
 - fix(container): log routine container stops at info, keep crashes at error (#1961)

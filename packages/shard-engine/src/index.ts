@@ -371,6 +371,7 @@ export {
     runRowValidators,
 } from "./relations";
 export type {
+    LiveRevokeCall,
     LiveSocketControlCall,
     OwnerRelayFrame,
     PromotionState,

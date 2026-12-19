@@ -27,7 +27,7 @@ every layer its kind of change touches has passed.
 - **SQL, storage, or a Durable Object:** `pnpm run test:workerd`. The local
   unit run uses `node:sqlite`, which accepts SQL that workerd rejects.
 - **A public export, config key, or generated file:** `api:check` against a
-  fresh build, and the golden fixtures and `_generated/` output it changes.
+  fresh build, and the golden fixtures it changes. An app's or example's own `_generated/` is gitignored, so there is nothing to regenerate by hand.
 - **A `package.json`:** `lint:package-json`. No other gate reads key order.
 - **A template or the scaffold:** `test:templates`.
 - **The public surface of a non-JS SDK:** `bash sdks/run-all.sh`.

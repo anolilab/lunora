@@ -240,6 +240,13 @@ them during component init (Angular: or pass `client` and `destroyRef`). Pass
   mutation `ctx.scheduler.runAfter(0, internal.x.publish, args)`: it is held until
   the commit, so a rolled-back write sends nothing. If the page already has a
   `useQuery` over those rows, skip the event.
+- A subscription is authorized once, at subscribe. To end a user's open subscriptions
+  when they lose access, call `ctx.live.revoke(live.posts.post({ postId }), { userId, reason })`
+  from an action or HTTP action AFTER the removal commits (not from a mutation: schedule it
+  with `ctx.scheduler.runAfter(0, ...)`). It resolves with the number ended, works over SSE and
+  WebSocket, is per shard (pass `{ shardKey }`), and the subscriber's `onError` gets
+  `{ status: 403, code: "REVOKED" }` once with no resubscribe. A subscribe racing the revoke can
+  land after it, so `onSubscribe` must also deny on the next reconnect.
 - Without `onSubscribe` every subscribe is DENIED (unless `allowAnonymousControl`
   admits anonymous callers). Only a literal `true` allows.
 - Delivery is at least once (a retried action publishes again) and shard-local

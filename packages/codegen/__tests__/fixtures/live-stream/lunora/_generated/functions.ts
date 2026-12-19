@@ -68,6 +68,7 @@ const presentFunctions = (table: Record<string, RegisteredLunoraFunction>): Reco
 export const LUNORA_FUNCTIONS: Record<string, RegisteredLunoraFunction> = presentFunctions({
     "live:announce": lunora_live_0.announce as unknown as RegisteredLunoraFunction,
     "live:announceBroken": lunora_live_0.announceBroken as unknown as RegisteredLunoraFunction,
+    "live:removeMember": lunora_live_0.removeMember as unknown as RegisteredLunoraFunction,
 });
 
 /**
@@ -80,6 +81,12 @@ if (typeof source !== "object" || source === null || Array.isArray(source)) retu
 if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
 if (typeof source["text"] !== "string") return DEFER;
 return { "text": source["text"] };
+});
+if (lunora_live_0.removeMember !== undefined) installCompiledValidatorMap(lunora_live_0.removeMember.args, (source) => {
+if (typeof source !== "object" || source === null || Array.isArray(source)) return DEFER;
+if (Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) return DEFER;
+if (typeof source["userId"] !== "string") return DEFER;
+return { "userId": source["userId"] };
 });
 
 /**
@@ -138,6 +145,7 @@ export interface Caller {
     live: {
         announce: (args: { text: string }) => Promise<void>;
         announceBroken: (args?: {}) => Promise<void>;
+        removeMember: (args: { userId: string }) => Promise<number>;
     };
 }
 
@@ -181,6 +189,7 @@ export const createCaller = (context: CallerCtx): Caller => ({
     live: {
         announce: (args) => callRegistered(context, "live:announce", args),
         announceBroken: (args) => callRegistered(context, "live:announceBroken", args),
+        removeMember: (args) => callRegistered(context, "live:removeMember", args),
     },
 });
 
