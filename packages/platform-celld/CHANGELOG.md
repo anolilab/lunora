@@ -1,3 +1,7 @@
+## @lunora/platform-celld [1.0.0-alpha.47](https://github.com/anolilab/lunora/compare/@lunora/platform-celld@1.0.0-alpha.46...@lunora/platform-celld@1.0.0-alpha.47) (2026-12-19)
+
+- feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)
+
 ## @lunora/platform-celld [1.0.0-alpha.46](https://github.com/anolilab/lunora/compare/@lunora/platform-celld@1.0.0-alpha.45...@lunora/platform-celld@1.0.0-alpha.46) (2026-12-18)
 
 - feat(bindings): read many KV keys in one operation with ctx.kv.getMany (#1942)

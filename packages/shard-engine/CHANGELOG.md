@@ -1,3 +1,7 @@
+## @lunora/shard-engine [1.0.0-alpha.233](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.232...@lunora/shard-engine@1.0.0-alpha.233) (2026-12-19)
+
+- feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)
+
 ## @lunora/shard-engine [1.0.0-alpha.232](https://github.com/anolilab/lunora/compare/@lunora/shard-engine@1.0.0-alpha.231...@lunora/shard-engine@1.0.0-alpha.232) (2026-12-18)
 
 - feat(runtime): let a named token open the live connection (#1950)

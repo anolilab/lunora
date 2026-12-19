@@ -1,3 +1,7 @@
+## @lunora/platform-node [1.0.0-alpha.239](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.238...@lunora/platform-node@1.0.0-alpha.239) (2026-12-19)
+
+- feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)
+
 ## @lunora/platform-node [1.0.0-alpha.238](https://github.com/anolilab/lunora/compare/@lunora/platform-node@1.0.0-alpha.237...@lunora/platform-node@1.0.0-alpha.238) (2026-12-16)
 
 - feat(server): add typed application events (#1898)
