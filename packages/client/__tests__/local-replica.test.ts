@@ -30,11 +30,10 @@ const fakeStorage = (behaviour: { register?: LocalReplicaPort["register"] } = {}
     const port: Fakes = {
         close: vi.fn<LocalReplicaPort["close"]>(),
         confirmed: vi.fn<LocalReplicaPort["confirmed"]>(),
+        identityRetired: vi.fn<LocalReplicaPort["identityRetired"]>(),
         query: vi.fn<LocalReplicaPort["query"]>(() => [{ answer: 42 }] as never),
-        reconcile: vi.fn<LocalReplicaPort["reconcile"]>(),
         register: vi.fn<LocalReplicaPort["register"]>(behaviour.register),
         release: vi.fn<LocalReplicaPort["release"]>(),
-        setWriter: vi.fn<LocalReplicaPort["setWriter"]>(),
         subscribe: vi.fn<LocalReplicaPort["subscribe"]>(() => () => undefined),
         whenReady: vi.fn<LocalReplicaPort["whenReady"]>(async () => undefined),
     };
@@ -140,7 +139,7 @@ describe("localReplica option absent", () => {
 
 describe("localReplica port", () => {
     it("connects once with the tables and the persistence version, and the host answers for the client", () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         const fake = fakeStorage();
         const { client } = newClient(fake.storage, { persistenceVersion: "7" });
@@ -148,12 +147,13 @@ describe("localReplica port", () => {
         expect(fake.connected).toHaveLength(1);
         expect(fake.connected[0]?.options).toStrictEqual({ tables: { fn_todos_list: { primaryKey: "id" } }, version: "7" });
         // No auth in play: signed out is an identity of its own, and this client is its own writer.
-        expect(hostOf(fake).identity()).toBeNull();
+        expect(hostOf(fake).fingerprint()).toBeNull();
+        expect(hostOf(fake).unresolved()).toBe(false);
         expect(hostOf(fake).isWriter()).toBe(true);
 
         client.setAuthToken("tok-a", "user-a");
 
-        expect(hostOf(fake).identity()).toBe("subj:user-a");
+        expect(hostOf(fake).fingerprint()).toBe("subj:user-a");
     });
 
     it("reports the identity as unknown while a `null` fingerprint may still become a user", () => {
@@ -164,14 +164,15 @@ describe("localReplica port", () => {
 
         client.expectIdentityResolution();
 
-        expect(hostOf(fake).identity()).toBeUndefined();
+        expect(hostOf(fake).unresolved()).toBe(true);
 
         client.setAuthToken("tok-a", "user-a");
 
-        expect(hostOf(fake).identity()).toBe("subj:user-a");
+        // A named user is an identity whatever may still be in flight.
+        expect(hostOf(fake).fingerprint()).toBe("subj:user-a");
     });
 
-    it("asks the replica to reconcile after every setAuthToken, which is the only way the identity changes", () => {
+    it("retires the replica of the previous identity when the client retires it, whichever route led there", () => {
         expect.assertions(2);
 
         const { port, storage } = fakeStorage();
@@ -179,11 +180,11 @@ describe("localReplica port", () => {
 
         client.setAuthToken("tok-a", "user-a");
 
-        expect(port.reconcile).toHaveBeenCalledTimes(1);
+        expect(port.identityRetired).not.toHaveBeenCalled();
 
-        client.setAuthToken(null, null);
+        client.setAuthToken("tok-b", "user-b");
 
-        expect(port.reconcile).toHaveBeenCalledTimes(2);
+        expect(port.identityRetired).toHaveBeenCalledTimes(1);
     });
 
     it("registers a mirrored query before the subscription exists, so a refusal changes nothing", () => {
@@ -259,8 +260,8 @@ describe("localReplica port", () => {
         expect(port.confirmed).toHaveBeenCalledWith(expect.any(String), [{ id: "1" }, { id: "2" }]);
     });
 
-    it("tells the replica when this tab leads, and is not the writer until it does", async () => {
-        expect.assertions(3);
+    it("answers for the cross-tab role: not the writer until this tab leads", async () => {
+        expect.assertions(2);
 
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
 
@@ -273,7 +274,6 @@ describe("localReplica port", () => {
         // No other tab answers the claim, so this one takes the lead.
         await vi.advanceTimersByTimeAsync(60_000);
 
-        expect(fake.port.setWriter).toHaveBeenCalledWith(true);
         expect(hostOf(fake).isWriter()).toBe(true);
     });
 

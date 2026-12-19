@@ -416,10 +416,12 @@ export type WsTokenProvider = () => Promise<string | undefined> | string | undef
 
 /** What the client lends a local replica: the identity it advertises and whether this tab persists. */
 export interface LocalReplicaHost {
-    /** The identity the client holds now (`null` is signed out), or `undefined` while a `null` may still become a user. */
-    identity: () => string | null | undefined;
+    /** The identity the client holds now: a fingerprint, or `null` for signed out. */
+    fingerprint: () => string | null;
     /** Whether this tab writes the replica back: the cross-tab leader, or any tab when tabs are not coordinated. */
     isWriter: () => boolean;
+    /** Whether the identity may still change by an answer in flight: a `null` fingerprint is then not yet "signed out". */
+    unresolved: () => boolean;
 }
 
 /**
@@ -431,13 +433,12 @@ export interface LocalReplicaPort {
     close: () => void;
     /** The server confirmed `value` as the full result of `key`. */
     confirmed: (key: string, value: unknown) => void;
+    /** The identity the client held was retired (sign-out, user switch, or a claims change): erase its replica and open the next. */
+    identityRetired: () => void;
     query: <T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>) => T[];
-    /** The client's identity may have changed (it calls this after every `setAuthToken`): erase the previous identity's replica and open the next. */
-    reconcile: () => void;
     /** Opt `key` in; throws when it would share a table with a different argument set. `confirmedValue` is the value the query already holds. */
     register: (key: string, functionRef: { __lunoraRef: string }, confirmedValue?: unknown) => void;
     release: (key: string) => void;
-    setWriter: (writer: boolean) => void;
     subscribe: (listener: () => void) => () => void;
     whenReady: () => Promise<void>;
 }
@@ -583,7 +584,7 @@ export interface LunoraClientOptions {
     /**
      * A local SQLite replica of the queries that opt in with `subscribe(..., { mirror: true })`, kept per
      * signed-in identity and readable with `LunoraClient.localQuery` while offline. Omit it and the
-     * client behaves, and weighs, exactly as before.
+     * client behaves as before, and imports nothing of the replica.
      *
      * The replica shows **confirmed server state only**: an optimistic write appears in it after the
      * server frame that confirms it, so a write lags in `localQuery` by a round trip (and, offline, until

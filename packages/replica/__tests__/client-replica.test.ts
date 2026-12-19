@@ -77,8 +77,9 @@ const loggedStore = (inner: ByteStore = memoryByteStore()) => {
 
 const hostFor = (overrides: Partial<ClientReplicaHost> = {}): ClientReplicaHost => {
     return {
-        identity: () => "subj:a",
+        fingerprint: () => "subj:a",
         isWriter: () => true,
+        unresolved: () => false,
         ...overrides,
     };
 };
@@ -90,7 +91,7 @@ describe("clientReplica", () => {
         expect.assertions(3);
 
         let current: string | null | undefined = "subj:a";
-        const replica = connect(loggedStore().store, hostFor({ identity: () => current }));
+        const replica = connect(loggedStore().store, hostFor({ fingerprint: () => current ?? null, unresolved: () => current === undefined }));
 
         replica.reconcile();
         await replica.whenReady();
@@ -110,30 +111,32 @@ describe("clientReplica", () => {
         await replica.close();
     });
 
-    it("opens as a writer only when the host says so, and forwards a role change to the open session", async () => {
+    it("opens as a writer only when the host says so, and follows the role as it moves between tabs", async () => {
         expect.assertions(3);
 
+        let writer = false;
         const { log, store } = loggedStore();
-        const replica = connect(store, hostFor({ isWriter: () => false }));
+        const replica = connect(store, hostFor({ isWriter: () => writer }));
 
-        replica.reconcile();
+        replica.register("k", LIST);
         await replica.whenReady();
         await replica.flush();
 
         // A non-writer does not even write the fresh file.
         expect(log.filter((entry) => entry.startsWith("write"))).toStrictEqual([]);
 
-        replica.setWriter(true);
+        // This tab became the leader: the next frame is the moment it learns it, and it persists what it holds.
+        writer = true;
+        replica.confirmed("k", [{ id: "1" }]);
         await replica.flush();
 
         expect(log.filter((entry) => entry.startsWith("write"))).toStrictEqual([`write ${fileOf("subj:a")}`]);
 
-        replica.setWriter(false);
-        replica.register("k", LIST);
-        replica.confirmed("k", [{ id: "1" }]);
+        // Demoted again: the next frame is not written.
+        writer = false;
+        replica.confirmed("k", [{ id: "1" }, { id: "2" }]);
         await replica.flush();
 
-        // Demoted again: the change is not written.
         expect(log.filter((entry) => entry.startsWith("write"))).toHaveLength(1);
 
         await replica.close();
@@ -145,7 +148,7 @@ describe("clientReplica", () => {
         let id: string | null = "subj:a";
         const { hold, inner, log, reached, store } = loggedStore();
         const release = hold("read");
-        const replica = connect(store, hostFor({ identity: () => id }));
+        const replica = connect(store, hostFor({ fingerprint: () => id }));
 
         replica.reconcile();
         // Alice's file is being opened (and held) before the identity moves.
@@ -169,7 +172,7 @@ describe("clientReplica", () => {
 
         const { hold, log, reached, store } = loggedStore();
         let current: string | null = "subj:a";
-        const replica = connect(store, hostFor({ identity: () => current }));
+        const replica = connect(store, hostFor({ fingerprint: () => current }));
 
         replica.reconcile();
         await replica.whenReady();
@@ -205,7 +208,7 @@ describe("clientReplica", () => {
     it("rejects whenReady once closed", async () => {
         expect.assertions(1);
 
-        const replica = connect(loggedStore().store, hostFor({ identity: () => undefined }));
+        const replica = connect(loggedStore().store, hostFor({ fingerprint: () => null, unresolved: () => true }));
         const pending = replica.whenReady();
 
         await replica.close();
@@ -363,5 +366,66 @@ describe("clientReplica frames and listeners", () => {
 
         // Flushing a replica with nothing open resolves.
         await expect(replica.flush()).resolves.toBeUndefined();
+    });
+});
+
+describe("clientReplica identity edges", () => {
+    it("opens once a frame arrives for an identity that settled without a setAuthToken", async () => {
+        expect.assertions(3);
+
+        let current: string | null | undefined;
+        const replica = connect(loggedStore().store, hostFor({ fingerprint: () => current ?? null, unresolved: () => current === undefined }));
+        const waiting = replica.whenReady();
+
+        replica.register("k", LIST);
+        // The open attempt queued at construction has run and found the identity unknown.
+        await Promise.resolve();
+
+        // A session probe answered "nobody": the identity is known, and nothing called reconcile.
+        current = null;
+        replica.confirmed("k", [{ id: "1" }]);
+
+        await waiting;
+
+        expect(replica.query("SELECT id FROM fn_todos_list")).toStrictEqual([{ id: "1" }]);
+
+        // A read re-checks too.
+        const second = connect(loggedStore().store, hostFor({ fingerprint: () => current ?? null, unresolved: () => current === undefined }));
+
+        current = undefined;
+        second.register("k", LIST);
+        current = "subj:a";
+
+        expect(() => second.query("SELECT 1")).toThrow(LocalReplicaNotReadyError);
+
+        await second.whenReady();
+
+        expect(second.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+
+        await replica.close();
+        await second.close();
+    });
+
+    it("erases the replica of a user whose claims changed, though the identity is the same", async () => {
+        expect.assertions(3);
+
+        const { log, reached, store } = loggedStore();
+        const replica = connect(store, hostFor());
+
+        replica.register("k", LIST);
+        await replica.whenReady();
+        replica.confirmed("k", [{ id: "1" }]);
+        await replica.flush();
+
+        replica.identityRetired();
+        await reached(`remove ${fileOf("subj:a")}`);
+        await replica.whenReady();
+
+        // The rows read under the old claims are gone from memory and from disk, and the file is read again afterwards.
+        expect(replica.query("SELECT name FROM sqlite_master WHERE name = 'fn_todos_list'")).toStrictEqual([]);
+        expect(log.filter((entry) => entry.startsWith("read"))).toHaveLength(2);
+        expect(log.lastIndexOf(`read ${fileOf("subj:a")}`)).toBeGreaterThan(log.indexOf(`remove ${fileOf("subj:a")}`));
+
+        await replica.close();
     });
 });

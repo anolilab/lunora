@@ -3,11 +3,14 @@ import type { ReplicaOpenOptions, ReplicaSession } from "./types";
 
 /** What a client lends its replica: its identity, its writer role and its app version. */
 interface ClientReplicaHost {
-    /** The identity the client holds now (`null` is signed out), or `undefined` while a `null` may still become a user. */
-    identity: () => string | null | undefined;
+    /** The identity the client holds now: a fingerprint, or `null` for signed out. */
+    fingerprint: () => string | null;
 
     /** Whether this tab persists: the cross-tab leader, or any tab when tabs are not coordinated. */
     isWriter: () => boolean;
+
+    /** Whether the identity may still change by an answer in flight: a `null` fingerprint is then not yet "signed out". */
+    unresolved: () => boolean;
 }
 
 interface Registration {
@@ -45,6 +48,8 @@ class ClientReplica {
     #opening: { generation: number; identity: string | null } | undefined;
     #generation = 0;
     #failure: Error | undefined;
+    /** The identity whose open failed: asked again only once the identity changes or is retired, not on every frame. */
+    #failedFor: string | null | undefined;
     #closed = false;
 
     public constructor(
@@ -108,6 +113,9 @@ class ClientReplica {
 
     /** The server confirmed `value` as the full result of `key`. */
     public confirmed(key: string, value: unknown): void {
+        // The identity may have settled without a `setAuthToken` (a session probe that answered); a frame is the signal.
+        this.reconcile();
+
         const registration = this.#registrations.get(key);
 
         if (registration === undefined || value === undefined || this.#closed || this.#failure !== undefined) {
@@ -115,6 +123,8 @@ class ClientReplica {
         }
 
         if (registration.sink !== undefined && this.#readable()) {
+            // The write role is the cross-tab leader's, which moves between tabs: asked again on every frame.
+            this.#session?.session.setWriter(this.#host.isWriter());
             registration.sink.apply(value);
 
             return;
@@ -126,21 +136,25 @@ class ClientReplica {
 
     /**
      * Bring the replica in line with the identity the client holds now: nothing while it is unknown, nothing when the
-     * open (or opening) session is already its own, otherwise erase the previous identity's replica and open the next. The
-     * client calls this after every `setAuthToken`, which is the only way its identity changes.
+     * open (or opening) session is already its own, otherwise erase the previous identity's replica and open the next. It
+     * runs when the client is built, and again on a frame, a read or a wait, so an identity that settles by any route is picked up.
      */
     public reconcile(): void {
         if (this.#closed) {
             return;
         }
 
-        const id = this.#host.identity();
+        const id = this.#identity();
 
         if (id === undefined) {
             return;
         }
 
         if (this.#session?.identity === id || (this.#opening?.identity === id && this.#opening.generation === this.#generation)) {
+            return;
+        }
+
+        if (this.#failure !== undefined && this.#failedFor === id) {
             return;
         }
 
@@ -156,8 +170,15 @@ class ClientReplica {
         this.#chain = this.#chain.then(async () => this.#run(generation, id));
     }
 
-    public setWriter(writer: boolean): void {
-        this.#session?.session.setWriter(writer);
+    /**
+     * The identity the client held was retired (a sign-out, a user switch, or a change of the same user's claims, which
+     * changes what rows they may read): erase its replica and open the next one.
+     */
+    public identityRetired(): void {
+        this.#failure = undefined;
+        this.#pending.clear();
+        this.#discard(true);
+        this.reconcile();
     }
 
     /** Run `sql` against the replica of the identity the client holds now. */
@@ -167,6 +188,8 @@ class ClientReplica {
         }
 
         if (!this.#readable() || this.#session === undefined) {
+            this.reconcile();
+
             throw new LocalReplicaNotReadyError("@lunora/replica: the local replica is not ready; await `whenLocalReady()` first");
         }
 
@@ -230,9 +253,16 @@ class ClientReplica {
         await current?.session.close().catch(() => undefined);
     }
 
+    /** The identity the client holds now, or `undefined` while a `null` fingerprint may still become a user. */
+    #identity(): string | null | undefined {
+        const id = this.#host.fingerprint();
+
+        return id === null && this.#host.unresolved() ? undefined : id;
+    }
+
     /** The open session is for the identity the client holds now, and that identity is known. */
     #readable(): boolean {
-        const id = this.#host.identity();
+        const id = this.#identity();
 
         return id !== undefined && this.#session !== undefined && this.#session.identity === id;
     }
@@ -340,6 +370,7 @@ class ClientReplica {
             if (generation === this.#generation) {
                 this.#opening = undefined;
                 this.#failure = error instanceof Error ? error : new Error(String(error));
+                this.#failedFor = identity;
                 this.#pending.clear();
 
                 for (const waiter of this.#waiters.splice(0)) {

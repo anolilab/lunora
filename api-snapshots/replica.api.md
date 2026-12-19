@@ -344,7 +344,7 @@ class ClientReplica {
     release(key: string): void;
     confirmed(key: string, value: unknown): void;
     reconcile(): void;
-    setWriter(writer: boolean): void;
+    identityRetired(): void;
     query<T>(sql: string, params?: ReadonlyArray<unknown>): T[];
     whenReady(): Promise<void>;
     flush(): Promise<void>;
@@ -357,8 +357,9 @@ class ClientReplica {
 
 ```ts
 interface ClientReplicaHost {
-    identity: () => string | null | undefined;
+    fingerprint: () => string | null;
     isWriter: () => boolean;
+    unresolved: () => boolean;
 }
 ```
 

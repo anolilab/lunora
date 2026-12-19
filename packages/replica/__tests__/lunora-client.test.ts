@@ -486,10 +486,11 @@ describe("localReplica", () => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
 
         const replica = recorder();
-        const { client } = newClient(replica, { crossTabSync: true });
+        const { client, sockets } = newClient(replica, { crossTabSync: true });
 
         track(client);
         client.setAuthToken("tok-a", "user-a");
+        client.subscribe(LIST, {}, () => undefined, { mirror: true });
 
         await vi.advanceTimersByTimeAsync(0);
         await client.whenLocalReady();
@@ -498,8 +499,9 @@ describe("localReplica", () => {
         // Opened while another tab might lead: this one does not write, not even the fresh file.
         expect(replica.log.filter((entry) => entry.startsWith("write"))).toStrictEqual([]);
 
-        // No other tab answers the claim, so this one takes the lead and persists from then on.
+        // No other tab answers the claim, so this one takes the lead, opens its socket and persists the first frame.
         await vi.advanceTimersByTimeAsync(60_000);
+        serverSends(sockets.at(-1) as HarnessSocket, [{ id: "1", title: "one" }]);
         await replica.replicas[0]?.flush();
 
         expect(replica.log.filter((entry) => entry.startsWith("write"))).toStrictEqual([`write ${fileOf("subj:user-a")}`]);

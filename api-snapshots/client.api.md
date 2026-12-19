@@ -569,8 +569,9 @@ interface LiveTopicRef<Payload = unknown> {
 
 ```ts
 interface LocalReplicaHost {
-    identity: () => string | null | undefined;
+    fingerprint: () => string | null;
     isWriter: () => boolean;
+    unresolved: () => boolean;
 }
 ```
 
@@ -591,13 +592,12 @@ interface LocalReplicaOptions {
 interface LocalReplicaPort {
     close: () => void;
     confirmed: (key: string, value: unknown) => void;
+    identityRetired: () => void;
     query: <T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>) => T[];
-    reconcile: () => void;
     register: (key: string, functionRef: {
         __lunoraRef: string;
     }, confirmedValue?: unknown) => void;
     release: (key: string) => void;
-    setWriter: (writer: boolean) => void;
     subscribe: (listener: () => void) => () => void;
     whenReady: () => Promise<void>;
 }

@@ -1513,12 +1513,9 @@ class LunoraClient {
         if (options.localReplica) {
             this.replica = options.localReplica.storage.connect(
                 {
-                    // `undefined` while a `null` fingerprint may still become a user: the same gate the read cache uses.
-                    identity: () => {
-                        const id = this.identityFingerprint();
-
-                        return id === null && this.identityUnresolved() ? undefined : id;
-                    },
+                    // A `null` fingerprint is an identity only once nothing can still name a user: the same gate the read cache uses.
+                    fingerprint: () => this.identityFingerprint(),
+                    unresolved: () => this.identityUnresolved(),
                     isWriter: () => this.tabCoordinator?.isLeader() ?? true,
                 },
                 { tables: options.localReplica.tables, version: options.persistenceVersion },
@@ -1776,9 +1773,6 @@ class LunoraClient {
         if (verdictInputsChanged && this.offlineQueue.size > 0 && isLiveStatus(this.computeStatus())) {
             this.flushAllOfflineQueues();
         }
-
-        // A first answer names the identity without retiring one: the replica for it opens here.
-        this.replica?.reconcile();
     }
 
     public getAuthToken(): string | null {
@@ -4220,7 +4214,7 @@ class LunoraClient {
      * @experimental
      */
     public localQuery<T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>): T[] {
-        return this.requireReplica().query<T>(sql, params);
+        return this.replicaPort().query<T>(sql, params);
     }
 
     /**
@@ -4229,7 +4223,7 @@ class LunoraClient {
      * @experimental
      */
     public subscribeLocal(listener: () => void): Unsubscribe {
-        return this.requireReplica().subscribe(listener);
+        return this.replicaPort().subscribe(listener);
     }
 
     /**
@@ -4240,7 +4234,7 @@ class LunoraClient {
      * @experimental
      */
     public whenLocalReady(): Promise<void> {
-        return this.requireReplica().whenReady();
+        return this.replicaPort().whenReady();
     }
 
     public close(): void {
@@ -4968,12 +4962,9 @@ class LunoraClient {
             channelName,
             onBecomeLeader: () => {
                 onBecomeLeader(leadership);
-                // The leader is the one tab that writes the replica back.
-                this.replica?.setWriter(true);
             },
             onStopBeingLeader: () => {
                 onStopBeingLeader(leadership);
-                this.replica?.setWriter(false);
             },
             onConnectionStatus: (status, identity, shards) => {
                 onLeaderStatus(leadership, status, identity, shards);
@@ -9706,9 +9697,9 @@ class LunoraClient {
     // `null` is the distinct "signed out" identity (separate from `undefined`,
     // which means "not stamped / hydrated"); the two must not be conflated.
 
-    private requireReplica(): LocalReplicaPort {
+    private replicaPort(): LocalReplicaPort {
         if (!this.replica) {
-            throw new TypeError("LunoraClient: no `localReplica` option");
+            throw new TypeError("no `localReplica` option");
         }
 
         return this.replica;
@@ -9721,7 +9712,7 @@ class LunoraClient {
      */
     private mirrorSubscription(mirror: boolean | undefined, key: string, functionRef: FunctionReference, state: SubscriptionState | undefined): void {
         if (mirror) {
-            this.requireReplica().register(key, functionRef, state?.serverBase);
+            this.replicaPort().register(key, functionRef, state?.serverBase);
         }
     }
 
@@ -10461,6 +10452,7 @@ class LunoraClient {
 
         // Last: a listener reads the retired state (every value blanked).
         this.retiredIdentities += 1;
+        this.replica?.identityRetired();
         this.identityChangeListeners.emit();
     }
 

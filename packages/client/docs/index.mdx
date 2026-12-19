@@ -347,8 +347,7 @@ only required field. These fields set the defaults the client uses:
   otherwise none. `false` turns the cache off.
 - `offlineQueue`: queue limits. `maxItems` **defaults to** 1000.
 - `localReplica`: `{ storage, tables? }`, a SQLite copy of the queries opted in with `subscribe(..., { mirror: true })`,
-  read with `localQuery(sql, params)` and `subscribeLocal(listener)`. **Default:** none; the client then neither
-  carries nor loads any of it. See [Local replica](/docs/concepts/local-replica).
+  read with `localQuery(sql, params)` and `subscribeLocal(listener)`. **Default:** none; the client then runs none of it. See [Local replica](/docs/concepts/local-replica).
 - `connectTimeoutMs`: **Default:** 10 000 ms.
 - `rpcTimeoutMs`: **Default:** 30 000 ms.
 - `heartbeatIntervalMs`: **Default:** 30 000 ms.

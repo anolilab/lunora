@@ -2103,6 +2103,22 @@ Re-exported from `@lunora/client` — signature tracked at its source.
 
 Re-exported from `@lunora/client` — signature tracked at its source.
 
+### `LocalReplicaHost` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `LocalReplicaOptions` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `LocalReplicaPort` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
+### `LocalReplicaStorage` (interface)
+
+Re-exported from `@lunora/client` — signature tracked at its source.
+
 ### `LunoraClient` (class)
 
 Re-exported from `@lunora/client` — signature tracked at its source.
