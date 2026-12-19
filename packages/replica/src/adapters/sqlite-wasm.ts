@@ -108,19 +108,26 @@ export const createSqliteWasmEngine = (sqlite3: SqliteWasmModule): SnapshotEngin
             const database = new sqlite3.oo1.DB(":memory:", "c");
 
             if (bytes !== undefined) {
-                // The heap block is handed to SQLite, which frees it when the database closes.
-                const memory = sqlite3.wasm.allocFromTypedArray(bytes);
+                try {
+                    // The heap block is handed to SQLite, which frees it when the database closes: on a failure too, so it is
+                    // not released here.
+                    const memory = sqlite3.wasm.allocFromTypedArray(bytes);
 
-                database.checkRc(
-                    sqlite3.capi.sqlite3_deserialize(
-                        database.pointer,
-                        "main",
-                        memory,
-                        bytes.length,
-                        bytes.length,
-                        sqlite3.capi.SQLITE_DESERIALIZE_FREEONCLOSE + sqlite3.capi.SQLITE_DESERIALIZE_RESIZEABLE,
-                    ),
-                );
+                    database.checkRc(
+                        sqlite3.capi.sqlite3_deserialize(
+                            database.pointer,
+                            "main",
+                            memory,
+                            bytes.length,
+                            bytes.length,
+                            sqlite3.capi.SQLITE_DESERIALIZE_FREEONCLOSE + sqlite3.capi.SQLITE_DESERIALIZE_RESIZEABLE,
+                        ),
+                    );
+                } catch (error) {
+                    database.close();
+
+                    throw error;
+                }
             }
 
             return { adapter: createSqliteWasmAdapter(database), export: () => sqlite3.capi.sqlite3_js_db_export(database.pointer) };
