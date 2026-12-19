@@ -1,5 +1,9 @@
 PRIVACY_TOMBSTONE_SECRET=change-me-locally
 PRIVACY_FILE_SECRET=change-me-locally
+# The c15t consent API under /c15t. Both are optional: without CONSENT_API_KEY the keyed routes answer 401, and
+# without CONSENT_IDENTITY_KEY a subject can be linked only with the API key.
+CONSENT_API_KEY=change-me-locally
+CONSENT_IDENTITY_KEY=change-me-locally-at-least-32-bytes-long
 AUTH_SECRET="replace-with-openssl-rand-hex-32"
 # The Worker's public origin. A workflow calls back into Lunora functions through it, so an export or an erasure
 # fails with a clear message without it. Deploys set it with `wrangler secret put LUNORA_ORIGIN_URL`.

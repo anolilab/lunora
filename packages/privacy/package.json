@@ -46,6 +46,10 @@
             "types": "./dist/de.d.ts",
             "import": "./dist/de.mjs"
         },
+        "./consent": {
+            "types": "./dist/consent.d.ts",
+            "import": "./dist/consent.mjs"
+        },
         "./workflow": {
             "types": "./dist/workflow.d.ts",
             "import": "./dist/workflow.mjs"
@@ -65,11 +69,14 @@
         "test:coverage": "vitest run --coverage"
     },
     "dependencies": {
+        "@c15t/schema": "catalog:consent",
+        "@c15t/translations": "catalog:consent",
         "@cantoo/pdf-lib": "catalog:privacy",
         "@lunora/errors": ">=1.0.0-alpha.51 <2.0.0-0",
         "@lunora/server": "^1.0.0-alpha.291",
         "@lunora/wire": "^1.0.0-alpha.7",
-        "fflate": "catalog:privacy"
+        "fflate": "catalog:privacy",
+        "valibot": "catalog:consent"
     },
     "devDependencies": {
         "@cloudflare/vitest-plugin": "catalog:cloudflare",

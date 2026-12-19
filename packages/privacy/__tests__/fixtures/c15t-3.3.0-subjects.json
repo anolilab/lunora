@@ -1,0 +1,1056 @@
+{
+    "source": "plans/695-fixtures/docs-client-3.3.0.json (POST /c15t/subjects exchanges)",
+    "exchanges": [
+        {
+            "index": 1,
+            "scenario": "first-visit-accept-all",
+            "body": {
+                "consentAction": "all",
+                "domain": "127.0.0.1",
+                "givenAt": 1796032032137,
+                "metadata": {
+                    "timeToDecisionMs": 65
+                },
+                "model": "opt-in",
+                "preferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "subjectId": "sub_111DBpU3qTwNhVRnMW6WhBTAAw",
+                "type": "cookie_banner",
+                "uiSource": "banner",
+                "choice": {
+                    "categories": {
+                        "experience": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032032137,
+                            "value": true
+                        },
+                        "functionality": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032032137,
+                            "value": true
+                        },
+                        "marketing": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032032137,
+                            "value": true
+                        },
+                        "measurement": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032032137,
+                            "value": true
+                        }
+                    },
+                    "version": 3
+                },
+                "country": "GB",
+                "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                "gpc": false,
+                "language": "en",
+                "policyId": "europe_opt_in",
+                "region": null
+            },
+            "status": 200,
+            "response": {
+                "appliedPreferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "consentId": "cns_111DBpU3w3eU6Y8uPBc8dECHGP",
+                "domain": "127.0.0.1",
+                "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                "givenAt": "2026-11-30T09:47:12.137Z",
+                "metadata": {
+                    "timeToDecisionMs": 65
+                },
+                "ok": true,
+                "subjectId": "sub_111DBpU3qTwNhVRnMW6WhBTAAw",
+                "type": "cookie_banner",
+                "uiSource": "banner"
+            }
+        },
+        {
+            "index": 4,
+            "scenario": "first-visit-reject-all",
+            "body": {
+                "consentAction": "necessary",
+                "domain": "127.0.0.1",
+                "givenAt": 1796032032907,
+                "metadata": {
+                    "timeToDecisionMs": 43
+                },
+                "model": "opt-in",
+                "preferences": {
+                    "necessary": true,
+                    "functionality": false,
+                    "experience": false,
+                    "measurement": false,
+                    "marketing": false
+                },
+                "subjectId": "sub_111DBpU4yQezzUhDKrHMEkzMKx",
+                "type": "cookie_banner",
+                "uiSource": "banner",
+                "choice": {
+                    "categories": {
+                        "experience": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032032907,
+                            "value": false
+                        },
+                        "functionality": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032032907,
+                            "value": false
+                        },
+                        "marketing": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032032907,
+                            "value": false
+                        },
+                        "measurement": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032032907,
+                            "value": false
+                        }
+                    },
+                    "version": 3
+                },
+                "country": "GB",
+                "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                "gpc": false,
+                "language": "en",
+                "policyId": "europe_opt_in",
+                "region": null
+            },
+            "status": 200,
+            "response": {
+                "appliedPreferences": {
+                    "necessary": true,
+                    "functionality": false,
+                    "experience": false,
+                    "measurement": false,
+                    "marketing": false
+                },
+                "consentId": "cns_111DBpU538pkxDhet8QL4WVTEn",
+                "domain": "127.0.0.1",
+                "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                "givenAt": "2026-11-30T09:47:12.907Z",
+                "metadata": {
+                    "timeToDecisionMs": 43
+                },
+                "ok": true,
+                "subjectId": "sub_111DBpU4yQezzUhDKrHMEkzMKx",
+                "type": "cookie_banner",
+                "uiSource": "banner"
+            }
+        },
+        {
+            "index": 6,
+            "scenario": "first-visit-customize-save",
+            "body": {
+                "consentAction": "custom",
+                "domain": "127.0.0.1",
+                "givenAt": 1796032033358,
+                "metadata": {
+                    "timeToDecisionMs": 269
+                },
+                "model": "opt-in",
+                "preferences": {
+                    "necessary": true,
+                    "functionality": false,
+                    "experience": false,
+                    "measurement": false,
+                    "marketing": true
+                },
+                "subjectId": "sub_111DBpU5Ea4XixPL1kNqbknpJy",
+                "type": "cookie_banner",
+                "uiSource": "dialog",
+                "choice": {
+                    "categories": {
+                        "functionality": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033358,
+                            "value": false
+                        },
+                        "measurement": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033358,
+                            "value": false
+                        },
+                        "experience": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033358,
+                            "value": false
+                        },
+                        "marketing": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033358,
+                            "value": true
+                        }
+                    },
+                    "version": 3
+                },
+                "country": "GB",
+                "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                "gpc": false,
+                "language": "en",
+                "policyId": "europe_opt_in",
+                "region": null
+            },
+            "status": 200,
+            "response": {
+                "appliedPreferences": {
+                    "necessary": true,
+                    "functionality": false,
+                    "experience": false,
+                    "measurement": false,
+                    "marketing": true
+                },
+                "consentId": "cns_111DBpU5giHpySa3wf9iE1Dotv",
+                "domain": "127.0.0.1",
+                "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                "givenAt": "2026-11-30T09:47:13.358Z",
+                "metadata": {
+                    "timeToDecisionMs": 269
+                },
+                "ok": true,
+                "subjectId": "sub_111DBpU5Ea4XixPL1kNqbknpJy",
+                "type": "cookie_banner",
+                "uiSource": "dialog"
+            }
+        },
+        {
+            "index": 8,
+            "scenario": "returning-withdraw-reject-all",
+            "body": {
+                "consentAction": "all",
+                "domain": "127.0.0.1",
+                "givenAt": 1796032033532,
+                "metadata": {
+                    "timeToDecisionMs": 46
+                },
+                "model": "opt-in",
+                "preferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "subjectId": "sub_111DBpU5sFLebiPCNekaG6EdQ3",
+                "type": "cookie_banner",
+                "uiSource": "banner",
+                "choice": {
+                    "categories": {
+                        "experience": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033532,
+                            "value": true
+                        },
+                        "functionality": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033532,
+                            "value": true
+                        },
+                        "marketing": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033532,
+                            "value": true
+                        },
+                        "measurement": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033532,
+                            "value": true
+                        }
+                    },
+                    "version": 3
+                },
+                "country": "GB",
+                "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                "gpc": false,
+                "language": "en",
+                "policyId": "europe_opt_in",
+                "region": null
+            },
+            "status": 200,
+            "response": {
+                "appliedPreferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "consentId": "cns_111DBpU5wDACy7Zwk76uXhXSxW",
+                "domain": "127.0.0.1",
+                "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                "givenAt": "2026-11-30T09:47:13.532Z",
+                "metadata": {
+                    "timeToDecisionMs": 46
+                },
+                "ok": true,
+                "subjectId": "sub_111DBpU5sFLebiPCNekaG6EdQ3",
+                "type": "cookie_banner",
+                "uiSource": "banner"
+            }
+        },
+        {
+            "index": 9,
+            "scenario": "returning-withdraw-reject-all",
+            "body": {
+                "consentAction": "necessary",
+                "domain": "127.0.0.1",
+                "givenAt": 1796032033631,
+                "metadata": {
+                    "timeToDecisionMs": 34
+                },
+                "model": "opt-in",
+                "preferences": {
+                    "necessary": true,
+                    "functionality": false,
+                    "experience": false,
+                    "measurement": false,
+                    "marketing": false
+                },
+                "subjectId": "sub_111DBpU5sFLebiPCNekaG6EdQ3",
+                "type": "cookie_banner",
+                "uiSource": "dialog",
+                "choice": {
+                    "categories": {
+                        "experience": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033631,
+                            "value": false
+                        },
+                        "functionality": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033631,
+                            "value": false
+                        },
+                        "marketing": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033631,
+                            "value": false
+                        },
+                        "measurement": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033631,
+                            "value": false
+                        }
+                    },
+                    "version": 3
+                },
+                "country": "GB",
+                "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                "gpc": false,
+                "language": "en",
+                "policyId": "europe_opt_in",
+                "region": null
+            },
+            "status": 200,
+            "response": {
+                "appliedPreferences": {
+                    "necessary": true,
+                    "functionality": false,
+                    "experience": false,
+                    "measurement": false,
+                    "marketing": false
+                },
+                "consentId": "cns_111DBpU65RUWvHtkYwn9WBnHXv",
+                "domain": "127.0.0.1",
+                "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                "givenAt": "2026-11-30T09:47:13.631Z",
+                "metadata": {
+                    "timeToDecisionMs": 34
+                },
+                "ok": true,
+                "subjectId": "sub_111DBpU5sFLebiPCNekaG6EdQ3",
+                "type": "cookie_banner",
+                "uiSource": "dialog"
+            }
+        },
+        {
+            "index": 11,
+            "scenario": "gpc-accept-all",
+            "body": {
+                "consentAction": "all",
+                "domain": "127.0.0.1",
+                "givenAt": 1796032033801,
+                "metadata": {
+                    "timeToDecisionMs": 36
+                },
+                "model": "opt-in",
+                "preferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "subjectId": "sub_111DBpU6GHMQ8NyAQjdj73nHFy",
+                "type": "cookie_banner",
+                "uiSource": "banner",
+                "choice": {
+                    "categories": {
+                        "experience": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033801,
+                            "value": true
+                        },
+                        "functionality": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033801,
+                            "value": true
+                        },
+                        "marketing": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033801,
+                            "value": true
+                        },
+                        "measurement": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033801,
+                            "value": true
+                        }
+                    },
+                    "version": 3
+                },
+                "country": "GB",
+                "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                "gpc": true,
+                "language": "en",
+                "policyId": "europe_opt_in",
+                "region": null
+            },
+            "status": 200,
+            "response": {
+                "appliedPreferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "consentId": "cns_111DBpU6KcZ6M7posEtUJ9eUVf",
+                "domain": "127.0.0.1",
+                "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                "givenAt": "2026-11-30T09:47:13.801Z",
+                "metadata": {
+                    "timeToDecisionMs": 36
+                },
+                "ok": true,
+                "subjectId": "sub_111DBpU6GHMQ8NyAQjdj73nHFy",
+                "type": "cookie_banner",
+                "uiSource": "banner"
+            }
+        },
+        {
+            "index": 13,
+            "scenario": "locale-de-DE-accept-all",
+            "body": {
+                "consentAction": "all",
+                "domain": "127.0.0.1",
+                "givenAt": 1796032033986,
+                "metadata": {
+                    "timeToDecisionMs": 47
+                },
+                "model": "opt-in",
+                "preferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "subjectId": "sub_111DBpU6Wv3FeyGBVXkYAoRWWq",
+                "type": "cookie_banner",
+                "uiSource": "banner",
+                "choice": {
+                    "categories": {
+                        "experience": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033986,
+                            "value": true
+                        },
+                        "functionality": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033986,
+                            "value": true
+                        },
+                        "marketing": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033986,
+                            "value": true
+                        },
+                        "measurement": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032033986,
+                            "value": true
+                        }
+                    },
+                    "version": 3
+                },
+                "country": "GB",
+                "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                "gpc": false,
+                "language": "de",
+                "policyId": "europe_opt_in",
+                "region": null
+            },
+            "status": 200,
+            "response": {
+                "appliedPreferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "consentId": "cns_111DBpU6b4PtdpamY8ebhrCxNz",
+                "domain": "127.0.0.1",
+                "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                "givenAt": "2026-11-30T09:47:13.986Z",
+                "metadata": {
+                    "timeToDecisionMs": 47
+                },
+                "ok": true,
+                "subjectId": "sub_111DBpU6Wv3FeyGBVXkYAoRWWq",
+                "type": "cookie_banner",
+                "uiSource": "banner"
+            }
+        },
+        {
+            "index": 15,
+            "scenario": "locale-fr-FR-accept-all",
+            "body": {
+                "consentAction": "all",
+                "domain": "127.0.0.1",
+                "givenAt": 1796032034186,
+                "metadata": {
+                    "timeToDecisionMs": 42
+                },
+                "model": "opt-in",
+                "preferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "subjectId": "sub_111DBpU6p8CsEx7Jsq5U7LPK11",
+                "type": "cookie_banner",
+                "uiSource": "banner",
+                "choice": {
+                    "categories": {
+                        "experience": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034186,
+                            "value": true
+                        },
+                        "functionality": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034186,
+                            "value": true
+                        },
+                        "marketing": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034186,
+                            "value": true
+                        },
+                        "measurement": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034186,
+                            "value": true
+                        }
+                    },
+                    "version": 3
+                },
+                "country": "GB",
+                "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                "gpc": false,
+                "language": "fr",
+                "policyId": "europe_opt_in",
+                "region": null
+            },
+            "status": 200,
+            "response": {
+                "appliedPreferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "consentId": "cns_111DBpU6shnw6ihUNdwid92g9E",
+                "domain": "127.0.0.1",
+                "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                "givenAt": "2026-11-30T09:47:14.186Z",
+                "metadata": {
+                    "timeToDecisionMs": 42
+                },
+                "ok": true,
+                "subjectId": "sub_111DBpU6p8CsEx7Jsq5U7LPK11",
+                "type": "cookie_banner",
+                "uiSource": "banner"
+            }
+        },
+        {
+            "index": 17,
+            "scenario": "identity-link-after-accept",
+            "body": {
+                "consentAction": "all",
+                "domain": "127.0.0.1",
+                "givenAt": 1796032034383,
+                "metadata": {
+                    "timeToDecisionMs": 39
+                },
+                "model": "opt-in",
+                "preferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "subjectId": "sub_111DBpU76mfJ7CRgFipokXZAae",
+                "type": "cookie_banner",
+                "uiSource": "banner",
+                "choice": {
+                    "categories": {
+                        "experience": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034383,
+                            "value": true
+                        },
+                        "functionality": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034383,
+                            "value": true
+                        },
+                        "marketing": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034383,
+                            "value": true
+                        },
+                        "measurement": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034383,
+                            "value": true
+                        }
+                    },
+                    "version": 3
+                },
+                "country": "GB",
+                "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                "gpc": false,
+                "language": "en",
+                "policyId": "europe_opt_in",
+                "region": null
+            },
+            "status": 200,
+            "response": {
+                "appliedPreferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "consentId": "cns_111DBpU7A6pM3AHjsMKa6DniTn",
+                "domain": "127.0.0.1",
+                "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                "givenAt": "2026-11-30T09:47:14.383Z",
+                "metadata": {
+                    "timeToDecisionMs": 39
+                },
+                "ok": true,
+                "subjectId": "sub_111DBpU76mfJ7CRgFipokXZAae",
+                "type": "cookie_banner",
+                "uiSource": "banner"
+            }
+        },
+        {
+            "index": 21,
+            "scenario": "experiment-wall-accept-all",
+            "body": {
+                "consentAction": "all",
+                "domain": "127.0.0.1",
+                "givenAt": 1796032034622,
+                "metadata": {
+                    "timeToDecisionMs": 43,
+                    "experiment": {
+                        "acknowledgedDiagnostics": false,
+                        "arm": "wall",
+                        "assignedBy": "host",
+                        "id": "banner-shape"
+                    }
+                },
+                "model": "opt-in",
+                "preferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "subjectId": "sub_111DBpU7Rgvk6682aPwcYXZNUz",
+                "type": "cookie_banner",
+                "uiSource": "banner",
+                "choice": {
+                    "categories": {
+                        "experience": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034622,
+                            "value": true
+                        },
+                        "functionality": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034622,
+                            "value": true
+                        },
+                        "marketing": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034622,
+                            "value": true
+                        },
+                        "measurement": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034622,
+                            "value": true
+                        }
+                    },
+                    "version": 3
+                },
+                "country": "GB",
+                "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                "gpc": false,
+                "language": "en",
+                "policyId": "europe_opt_in",
+                "region": null
+            },
+            "status": 200,
+            "response": {
+                "appliedPreferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "consentId": "cns_111DBpU7VyJPrk1GGpLg3s2ew5",
+                "domain": "127.0.0.1",
+                "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                "givenAt": "2026-11-30T09:47:14.622Z",
+                "metadata": {
+                    "timeToDecisionMs": 43,
+                    "experiment": {
+                        "acknowledgedDiagnostics": false,
+                        "arm": "wall",
+                        "assignedBy": "host",
+                        "id": "banner-shape"
+                    }
+                },
+                "ok": true,
+                "subjectId": "sub_111DBpU7Rgvk6682aPwcYXZNUz",
+                "type": "cookie_banner",
+                "uiSource": "banner"
+            }
+        },
+        {
+            "index": 23,
+            "scenario": "storage-accept-reload",
+            "body": {
+                "consentAction": "all",
+                "domain": "127.0.0.1",
+                "givenAt": 1796032034815,
+                "metadata": {
+                    "timeToDecisionMs": 49
+                },
+                "model": "opt-in",
+                "preferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "subjectId": "sub_111DBpU7huis4vsRw1YoEB5sX6",
+                "type": "cookie_banner",
+                "uiSource": "banner",
+                "choice": {
+                    "categories": {
+                        "experience": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034815,
+                            "value": true
+                        },
+                        "functionality": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034815,
+                            "value": true
+                        },
+                        "marketing": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034815,
+                            "value": true
+                        },
+                        "measurement": {
+                            "basis": {
+                                "fingerprint": "a35ac43b3d435b98441c5c39ccb3879d59d813fd9185d5fa9e3cfc08385412a9",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032034815,
+                            "value": true
+                        }
+                    },
+                    "version": 3
+                },
+                "country": "GB",
+                "fingerprint": "8aca68633714c54fb0a96eaee313aa415ae0a3137e56764cf629a20793b2f969",
+                "gpc": false,
+                "language": "en",
+                "policyId": "europe_opt_in",
+                "region": null
+            },
+            "status": 200,
+            "response": {
+                "appliedPreferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": true,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "consentId": "cns_111DBpU7n5jYbagY57a492ujYr",
+                "domain": "127.0.0.1",
+                "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                "givenAt": "2026-11-30T09:47:14.815Z",
+                "metadata": {
+                    "timeToDecisionMs": 49
+                },
+                "ok": true,
+                "subjectId": "sub_111DBpU7huis4vsRw1YoEB5sX6",
+                "type": "cookie_banner",
+                "uiSource": "banner"
+            }
+        },
+        {
+            "index": 26,
+            "scenario": "iab-accept-all",
+            "body": {
+                "consentAction": "custom",
+                "domain": "127.0.0.1",
+                "givenAt": 1796032037998,
+                "model": "iab",
+                "preferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": false,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "subjectId": "sub_111DBpUBt3HmxBwE7c6JDpM1Sc",
+                "tcString": "CQuf10AQuf10ATSADBENC7FkAPPAAELAACiQF5wAoAAgAEAvMC84AIC8wAAA.IF5wAoAAgAEAvMAA.YAAAAAAAAAAA",
+                "type": "cookie_banner",
+                "uiSource": "none",
+                "choice": {
+                    "categories": {
+                        "experience": {
+                            "basis": {
+                                "fingerprint": "7e5fef2ff86cf36fa0b09daf324fe70a2c956e4470b986382baf3f911fbb051e",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032037998,
+                            "value": false
+                        },
+                        "functionality": {
+                            "basis": {
+                                "fingerprint": "7e5fef2ff86cf36fa0b09daf324fe70a2c956e4470b986382baf3f911fbb051e",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032037998,
+                            "value": true
+                        },
+                        "marketing": {
+                            "basis": {
+                                "fingerprint": "7e5fef2ff86cf36fa0b09daf324fe70a2c956e4470b986382baf3f911fbb051e",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032037998,
+                            "value": true
+                        },
+                        "measurement": {
+                            "basis": {
+                                "fingerprint": "7e5fef2ff86cf36fa0b09daf324fe70a2c956e4470b986382baf3f911fbb051e",
+                                "kind": "choice-v1"
+                            },
+                            "confirmedAt": 1796032037998,
+                            "value": true
+                        }
+                    },
+                    "version": 3
+                },
+                "country": "DE",
+                "fingerprint": "cbbf5d147ac468a745e188b4e4681e60a04debcbad2d0d5bc0fc618c31b06dae",
+                "gpc": false,
+                "language": "en",
+                "policyId": "europe_iab",
+                "region": null
+            },
+            "status": 200,
+            "response": {
+                "appliedPreferences": {
+                    "necessary": true,
+                    "functionality": true,
+                    "experience": false,
+                    "measurement": true,
+                    "marketing": true
+                },
+                "consentId": "cns_111DBpUCMCvSaXL5c33p8299Sn",
+                "domain": "127.0.0.1",
+                "domainId": "dom_111111115jWtrfT99iGcVyRjb",
+                "givenAt": "2026-11-30T09:47:17.998Z",
+                "ok": true,
+                "subjectId": "sub_111DBpUBt3HmxBwE7c6JDpM1Sc",
+                "type": "cookie_banner",
+                "uiSource": "none"
+            }
+        }
+    ]
+}

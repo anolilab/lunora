@@ -1,0 +1,18 @@
+{
+    "name": "consent-c15t-capture",
+    "private": true,
+    "type": "module",
+    "dependencies": {
+        "@c15t/backend": "3.3.0",
+        "@c15t/core": "3.3.0",
+        "@c15t/iab": "3.3.0",
+        "@c15t/react": "3.3.0",
+        "@effect/sql-sqlite-node": "4.0.0",
+        "effect": "4.0.0",
+        "esbuild": "0.28.2",
+        "jose": "6.2.3",
+        "playwright-core": "1.57.0",
+        "react": "18.3.1",
+        "react-dom": "18.3.1"
+    }
+}
