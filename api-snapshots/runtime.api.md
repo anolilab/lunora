@@ -1143,11 +1143,7 @@ interface HttpActionContext {
         method?: string;
     }) => Promise<Response>;
     forShard: (shardKey: string) => Pick<HttpActionContext, "runAction" | "runMutation" | "runQuery">;
-    live?: {
-        publish: (topic: LiveTopicRefLike, payload: unknown, options?: {
-            shardKey?: string;
-        }) => Promise<void>;
-    };
+    live?: QueueLivePublisherLike;
     runAction: <R>(reference: unknown, args?: Record<string, unknown>) => Promise<R>;
     runMutation: <R>(reference: unknown, args?: Record<string, unknown>) => Promise<R>;
     runQuery: <R>(reference: unknown, args?: Record<string, unknown>) => Promise<R>;
@@ -3464,6 +3460,11 @@ interface QueueLivePublisherLike {
     publish: (topic: LiveTopicRefLike, payload: unknown, options?: {
         shardKey?: string;
     }) => Promise<void>;
+    revoke: (topic: LiveTopicRefLike, options: {
+        reason?: string;
+        shardKey?: string;
+        userId: string;
+    }) => Promise<number>;
 }
 ```
 

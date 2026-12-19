@@ -130,6 +130,11 @@ interface ActionCtx {
         publish: <Payload>(topic: LiveTopicRef<Payload>, payload: NoInfer<Payload>, options?: {
             shardKey?: string;
         }) => Promise<void>;
+        revoke: (topic: LiveTopicRef, options: {
+            reason?: string;
+            shardKey?: string;
+            userId: string;
+        }) => Promise<number>;
     };
     readonly log: LunoraLogger;
     readonly meta?: Readonly<Record<string, unknown>>;
@@ -1318,6 +1323,17 @@ interface LivePublishOptions {
 ```ts
 interface LivePublisher {
     publish: <Payload>(topic: LiveTopicRef<Payload>, payload: NoInfer<Payload>, options?: LivePublishOptions) => Promise<void>;
+    revoke: (topic: LiveTopicRef, options: LiveRevokeOptions) => Promise<number>;
+}
+```
+
+### `LiveRevokeOptions` (interface)
+
+```ts
+interface LiveRevokeOptions {
+    reason?: string;
+    shardKey?: string;
+    userId: string;
 }
 ```
 

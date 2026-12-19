@@ -36,6 +36,15 @@ export const announceBroken = internalAction.input({}).action(async ({ ctx }) =>
     await ctx.live.publish(live.feed.news(), { text: 1 });
 });
 
+// A member removal's follow-up job: ends the removed user's open subscriptions on this shard once the removal has committed.
+export const removeMember = internalAction.input({ userId: v.string() }).action(async ({ args, ctx }) => {
+    if (!ctx.live) {
+        throw new Error("ctx.live is not wired on this shard");
+    }
+
+    return ctx.live.revoke(live.feed.news(), { reason: "removed from the project", userId: args.userId });
+});
+
 // Compile-time checks that run under `lint:types`: the generated references refuse a payload or key the stream never declared.
 export const typeChecks = async (ctx: NonNullable<ActionCtx["live"]>): Promise<void> => {
     await ctx.publish(live.feed.item({ id: "n1" as never, kind: "a" }), { done: true });
@@ -49,4 +58,11 @@ export const typeChecks = async (ctx: NonNullable<ActionCtx["live"]>): Promise<v
     live.feed.item({ id: "n1", kind: "a" });
     // @ts-expect-error -- a keyless topic takes no key
     live.feed.news({ id: "x" });
+
+    const ended: number = await ctx.revoke(live.feed.item({ id: "n1" as never, kind: "a" }), { userId: "u1" });
+
+    // @ts-expect-error -- a revoke names whose subscriptions end
+    await ctx.revoke(live.feed.news(), {});
+
+    void ended;
 };

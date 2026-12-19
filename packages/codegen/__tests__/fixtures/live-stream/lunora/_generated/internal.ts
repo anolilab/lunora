@@ -8,6 +8,7 @@ export interface InternalApiTypes {
     live: {
         announce: FunctionReference<"action", { text: string }, void>;
         announceBroken: FunctionReference<"action", {}, void>;
+        removeMember: FunctionReference<"action", { userId: string }, number>;
     };
 }
 
@@ -15,5 +16,6 @@ export const internal: InternalApiTypes = {
     live: {
         announce: { __lunoraRef: "live:announce" },
         announceBroken: { __lunoraRef: "live:announceBroken" },
+        removeMember: { __lunoraRef: "live:removeMember" },
     },
 };

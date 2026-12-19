@@ -57,12 +57,56 @@ describe("queue ctx.live.publish", () => {
                     publish: async (topic, payload, options) => {
                         published.push({ options, payload, topic });
                     },
+                    revoke: () => Promise.resolve(0),
                 },
             },
         );
 
         expect(published).toHaveLength(1);
         expect(published[0]).toEqual({ options: undefined, payload: { event: "digest_ready" }, topic: { __lunoraLive: "posts", topic: "post:1" } });
+    });
+
+    it("hands the handler a revoke that forwards the topic and the user, and resolves the count the shard ended", async () => {
+        expect.assertions(2);
+
+        const revoked: unknown[] = [];
+        const counts: (number | undefined)[] = [];
+        const q = defineQueue<{ postId: string; userId: string }>({
+            handler: async (context, b) => {
+                await Promise.all(
+                    b.messages.map(async (m) => {
+                        counts.push(
+                            await context.live?.revoke(
+                                { __lunoraLive: "posts", topic: `post:${m.body.postId}` },
+                                { reason: "left the project", shardKey: "org-1", userId: m.body.userId },
+                            ),
+                        );
+                        m.ack();
+                    }),
+                );
+            },
+        });
+
+        await dispatchQueueBatch(
+            batch("revoke", [message({ postId: "1", userId: "u1" })]),
+            { revoke: { definition: q, exportName: "revoke" } },
+            {
+                env: {},
+                live: {
+                    publish: () => Promise.resolve(),
+                    revoke: async (topic, options) => {
+                        revoked.push({ options, topic });
+
+                        return 2;
+                    },
+                },
+            },
+        );
+
+        expect(revoked).toEqual([
+            { options: { reason: "left the project", shardKey: "org-1", userId: "u1" }, topic: { __lunoraLive: "posts", topic: "post:1" } },
+        ]);
+        expect(counts).toEqual([2]);
     });
 
     it("leaves ctx.live absent when the runtime supplies no publisher", async () => {

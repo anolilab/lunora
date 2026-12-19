@@ -1372,3 +1372,146 @@ describe("connectLiveStream", () => {
         live.close();
     });
 });
+
+const revokedFrame = (revocation: unknown): string => `event: revoked\ndata: ${JSON.stringify(revocation)}\n\n`;
+
+describe("connectLiveStream revocation", () => {
+    it("reports a revoked subscription once as a 403 REVOKED with the server's reason, and stops delivering to it", async () => {
+        expect.assertions(3);
+
+        const { fetchImpl, streams } = setup();
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+
+        await live.ready;
+
+        const errors: LiveStreamSubscribeError[] = [];
+        const received: unknown[] = [];
+
+        live.subscribe({ id: "s1", onError: (error) => errors.push(error), onEvent: (payload) => received.push(payload), topic: "feed" });
+
+        const [stream] = streams;
+
+        stream?.send(revokedFrame({ reason: "removed from the project", subscriptionIds: ["s1"], topic: "feed" }));
+        // A duplicate frame, and an event the subscription would have heard: both land after the revoke.
+        stream?.send(revokedFrame({ reason: "removed from the project", subscriptionIds: ["s1"], topic: "feed" }));
+        stream?.send(liveFrame("feed", { text: "late" }));
+
+        await vi.waitFor(() => {
+            if (errors.length === 0) {
+                throw new Error("revocation not reported yet");
+            }
+        });
+        await flush();
+
+        expect(errors).toEqual([{ code: "REVOKED", message: "removed from the project", status: 403, subscriptionId: "s1", topic: "feed" }]);
+        expect(received).toEqual([]);
+
+        // A `LiveStreamSubscribeError` for a revocation has no `message` when the server gave no reason.
+        live.subscribe({ id: "s2", onError: (error) => errors.push(error), topic: "other" });
+        stream?.send(revokedFrame({ subscriptionIds: ["s2"], topic: "other" }));
+
+        await vi.waitFor(() => {
+            if (errors.length === 1) {
+                throw new Error("second revocation not reported yet");
+            }
+        });
+
+        expect(errors[1]).toEqual({ code: "REVOKED", status: 403, subscriptionId: "s2", topic: "other" });
+    });
+
+    it("leaves the connection's other subscriptions, and an id reused for another topic, alone", async () => {
+        expect.assertions(3);
+
+        const { fetchImpl, streams } = setup();
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+
+        await live.ready;
+
+        const errors: LiveStreamSubscribeError[] = [];
+        const received: unknown[] = [];
+
+        live.subscribe({ id: "s1", onError: (error) => errors.push(error), topic: "feed" });
+        live.subscribe({ id: "s2", onError: (error) => errors.push(error), onEvent: (payload) => received.push(payload), topic: "other" });
+
+        const [stream] = streams;
+
+        // `s2` follows `other`, not `feed`: a frame naming the wrong topic for an id must not end it.
+        stream?.send(revokedFrame({ subscriptionIds: ["s1", "s2"], topic: "feed" }));
+        stream?.send(liveFrame("other", { text: "kept" }));
+
+        await vi.waitFor(() => {
+            if (received.length === 0) {
+                throw new Error("event not delivered yet");
+            }
+        });
+
+        expect(errors.map((error) => error.subscriptionId)).toEqual(["s1"]);
+        expect(received).toEqual([{ text: "kept" }]);
+        expect(live.connectionId).toBe("c1");
+    });
+
+    it("ignores a malformed revoked frame", async () => {
+        expect.assertions(2);
+
+        const { fetchImpl, streams } = setup();
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl });
+
+        await live.ready;
+
+        const errors: LiveStreamSubscribeError[] = [];
+        const received: unknown[] = [];
+
+        live.subscribe({ id: "s1", onError: (error) => errors.push(error), onEvent: (payload) => received.push(payload), topic: "feed" });
+
+        const [stream] = streams;
+
+        stream?.send("event: revoked\ndata: not json\n\n");
+        stream?.send(revokedFrame({ subscriptionIds: "s1", topic: "feed" }));
+        stream?.send(revokedFrame({ subscriptionIds: ["s1"] }));
+        stream?.send(liveFrame("feed", { text: "still-subscribed" }));
+
+        await vi.waitFor(() => {
+            if (received.length === 0) {
+                throw new Error("event not delivered yet");
+            }
+        });
+
+        expect(errors).toEqual([]);
+        expect(received).toEqual([{ text: "still-subscribed" }]);
+    });
+
+    it("does not resubscribe a revoked topic when the stream reconnects, while the other topics are registered again", async () => {
+        expect.assertions(2);
+
+        const { controls, fetchImpl, streams, untilControl } = setup();
+        const live = connectLiveStream("https://x/live/posts/connect", { fetch: fetchImpl, retryDelay: 1 });
+
+        await live.ready;
+
+        const errors: LiveStreamSubscribeError[] = [];
+
+        live.subscribe({ id: "s1", onError: (error) => errors.push(error), topic: "feed" });
+        live.subscribe({ id: "s2", topic: "other" });
+
+        const [first] = streams;
+
+        first?.send(revokedFrame({ subscriptionIds: ["s1"], topic: "feed" }));
+
+        await vi.waitFor(() => {
+            if (errors.length === 0) {
+                throw new Error("revocation not reported yet");
+            }
+        });
+
+        const registeredAgain = untilControl((call) => call.connectionId === "c2" && call.topic === "other");
+
+        first?.end();
+        await registeredAgain;
+
+        // The reconnect registered what is still followed, and nothing for the revoked topic: no loop of subscribe, revoke, subscribe.
+        expect(controls.filter((call) => call.connectionId === "c2").map((call) => call.topic)).toEqual(["other"]);
+        expect(errors).toHaveLength(1);
+
+        live.close();
+    });
+});

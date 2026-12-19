@@ -96,6 +96,12 @@ export interface QueueRunContext {
  */
 export interface QueueLivePublisher {
     publish: <Payload>(topic: QueueLiveTopicRef<Payload>, payload: NoInfer<Payload>, options?: { shardKey?: string }) => Promise<void>;
+
+    /**
+     * End `options.userId`'s open subscriptions to the topic on the shard the call names; resolves with how many ended.
+     * A consumer is trusted worker code: a `shardKey` taken from a message body must be checked before it is passed.
+     */
+    revoke: (topic: QueueLiveTopicRef, options: { reason?: string; shardKey?: string; userId: string }) => Promise<number>;
 }
 
 /**

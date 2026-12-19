@@ -525,9 +525,10 @@ export interface PlatformCapabilities {
         keyValueStore?: Capability;
 
         /**
-         * Live topic streams — `defineLiveStream` and `ctx.live.publish`. The shard
-         * DO serves one long-lived SSE response per connection and fans publishes
-         * out to its subscribers. A host that cannot serve that connect route
+         * Live topic streams — `defineLiveStream`, `ctx.live.publish` and
+         * `ctx.live.revoke`. The shard DO serves one long-lived SSE response per
+         * connection, fans publishes out to its subscribers, and ends a user's open
+         * subscriptions on a revoke. A host that cannot serve that connect route
          * rates this `unsupported`: codegen then refuses a declared `defineLiveStream`
          * and withholds `ctx.live` from the worker's HTTP context.
          */

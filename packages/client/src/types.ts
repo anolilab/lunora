@@ -1020,6 +1020,30 @@ export interface ServerLiveMessage {
     type: "live";
 }
 
+/** The error a WebSocket live subscription's `onError` receives: a grant the shard refused (`status` 403, 409, 429…) or ended (`code` `"REVOKED"`). */
+export interface LiveSocketSubscribeError {
+    /** `"REVOKED"` when the server ended a grant that was open (`ctx.live.revoke`), with `status` `403`. Absent on a refusal at subscribe time. */
+    code?: "REVOKED";
+    /** The reason the server gave for a revocation, when it gave one. */
+    message?: string;
+    status: number;
+    topic: string;
+}
+
+/**
+ * The shard ended some of this socket's live grants (`ctx.live.revoke`). Server-only, like
+ * {@link ServerLiveMessage}. `subscriptionIds` are the ids the client posted its grants under; a
+ * client matches them by id, stream and topic. An older client drops the unknown frame, and its
+ * next reconnect re-asks `onSubscribe`.
+ */
+export interface ServerLiveRevokedMessage {
+    reason?: string;
+    stream: string;
+    subscriptionIds: string[];
+    topic: string;
+    type: "live_revoked";
+}
+
 /**
  * The user the shard authenticated this socket as, sent in reply to every
  * `connect` frame. `subject` is the resolved user id, or `null` when the socket
@@ -1153,6 +1177,7 @@ export type ServerMessage =
     | ServerErrorMessage
     | ServerIdentityMessage
     | ServerLiveMessage
+    | ServerLiveRevokedMessage
     | ServerPokeEndMessage
     | ServerPokePartMessage
     | ServerPokeStartMessage

@@ -4,6 +4,7 @@ import { decodeWire, encodeWire, stableWireKey } from "@lunora/wire";
 import { MAX_BATCH_ENTRIES } from "../../../shared/batch-wire";
 import { evictOldestEntry } from "../../../shared/evict-oldest";
 import { encodeExpectedSubjectHeader, EXPECT_SUBJECT_HEADER } from "../../../shared/identity-header";
+import { LIVE_REVOKED_CODE } from "../../../shared/live-stream";
 import { PAGE_DELTA_CAPABILITY } from "../../../shared/page-result";
 import { REFRESH_BATCH_CAPABILITY } from "../../../shared/refresh-batch";
 import { onSessionChanged, sessionSourceDeclared } from "../../../shared/session-change";
@@ -125,6 +126,7 @@ import type {
     HttpStreamArgsOf,
     HttpStreamChunkOf,
     HttpStreamRef,
+    LiveSocketSubscribeError,
     LunoraClientOptions,
     OnlineOnlyOption,
     OutboxSink,
@@ -138,6 +140,7 @@ import type {
     ServerErrorMessage,
     ServerIdentityMessage,
     ServerLiveMessage,
+    ServerLiveRevokedMessage,
     ServerMessage,
     ServerPokeEndMessage,
     ServerResumeMessage,
@@ -1315,7 +1318,7 @@ class LunoraClient {
         Map<
             string,
             {
-                onError?: (error: { status: number; topic: string }) => void;
+                onError?: (error: LiveSocketSubscribeError) => void;
                 onEvent: (payload: unknown) => void;
                 release: () => void;
                 stream: string;
@@ -2453,10 +2456,14 @@ class LunoraClient {
      * A control call that fails is not retried here, so a failed grant delivers nothing. A refusal
      * (a 4xx other than 404 and 401) is final: the local grant is dropped, so a later subscribe can
      * be tried again, and `onError` is called with the status. A transient failure keeps the grant.
+     *
+     * The server can also end an open grant (`ctx.live.revoke`): the shard sends a `live_revoked`
+     * frame, the grant and its join are dropped, and `onError` is called once with status `403` and
+     * `code: "REVOKED"`. The grant is not re-issued on a reconnect.
      * @returns an unsubscribe function that revokes the grant and leaves the topic
      */
     public subscribeLiveTopic(options: {
-        onError?: (error: { status: number; topic: string }) => void;
+        onError?: (error: LiveSocketSubscribeError) => void;
         onEvent: (payload: unknown) => void;
         shardKey?: string;
         stream: string;
@@ -8241,6 +8248,11 @@ class LunoraClient {
 
                 break;
             }
+            case "live_revoked": {
+                this.dispatchLiveRevoked(message, shardKey);
+
+                break;
+            }
             case "pokeEnd": {
                 this.withFrameClaims(shardKey, () => {
                     this.handlePokeEnd(message, shardKey);
@@ -9470,6 +9482,53 @@ class LunoraClient {
             } catch {
                 /* user callback threw — ignore */
             }
+        }
+    }
+
+    /**
+     * End the live grants the shard revoked, as a final 403 `REVOKED` refusal. Matched by id, stream and
+     * topic, so an id the caller has since reused for another topic is left alone. The frame arrives on the
+     * socket that holds the grant, so unlike {@link refuseLiveGrant} there is no connection id to compare.
+     */
+    private dispatchLiveRevoked(message: ServerLiveRevokedMessage, shardKey?: string): void {
+        const key = connectionKey(shardKey);
+        const grants = this.liveSocketGrants.get(key);
+
+        if (grants === undefined || !Array.isArray(message.subscriptionIds)) {
+            return;
+        }
+
+        for (const subscriptionId of message.subscriptionIds) {
+            // An `onError` that closed the client has already ended every grant: the rest of this frame's callbacks stay silent.
+            if (this.closed) {
+                return;
+            }
+
+            const grant = grants.get(subscriptionId);
+
+            if (grant?.stream !== message.stream || grant.topic !== message.topic) {
+                continue;
+            }
+
+            grants.delete(subscriptionId);
+            // The grant is final, so its join goes too: an idle socket with a no-op membership would otherwise stay open.
+            grant.release();
+
+            try {
+                grant.onError?.({
+                    code: LIVE_REVOKED_CODE,
+                    ...(typeof message.reason === "string" ? { message: message.reason } : {}),
+                    status: 403,
+                    topic: grant.topic,
+                });
+            } catch {
+                /* user callback threw — the other grants in this frame still end */
+            }
+        }
+
+        // An `onError` that unsubscribed and followed another topic on this shard replaced the (then empty) map: that one stays.
+        if (grants.size === 0 && this.liveSocketGrants.get(key) === grants) {
+            this.liveSocketGrants.delete(key);
         }
     }
 

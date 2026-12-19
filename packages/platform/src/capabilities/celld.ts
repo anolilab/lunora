@@ -266,7 +266,7 @@ const CELLD_CAPABILITIES: PlatformCapabilities = {
         },
         liveStreams: {
             level: "native",
-            note: "Rated from the celld TCK leg `serves connect, subscribe, publish and unsubscribe from the real ShardDO` (packages/platform-celld/__tests__/celld/celld-tck.test.ts), which runs defineLiveStream connect and control and ctx.live.publish through the shard's own handlers on a live celld binary, and reads the SSE frame back",
+            note: "Rated from the celld TCK leg `serves connect, subscribe, publish and unsubscribe from the real ShardDO` (packages/platform-celld/__tests__/celld/celld-tck.test.ts), which runs defineLiveStream connect and control and ctx.live.publish through the shard's own handlers on a live celld binary, and reads the SSE frame back. ctx.live.revoke runs through the same handlers (celld TCK leg `ends a user's subscription on revoke and keeps the stream open for its other topics`), so an SSE revocation and the WebSocket and relay paths rest on the ShardDO code the other targets run",
         },
         workerLoaders: {
             level: "native",

@@ -9,8 +9,8 @@
  * runtime dependency edge this avoids.
  *
  * A live stream lets server code publish an arbitrary event to a named topic
- * (`ctx.live.publish`) and lets a browser follow several topics over ONE
- * Server-Sent Events connection. The subscriber registry IS the shard Durable
+ * (`ctx.live.publish`), end a user's open subscriptions to it (`ctx.live.revoke`),
+ * and lets a browser follow several topics over ONE Server-Sent Events connection. The subscriber registry IS the shard Durable
  * Object. A live event also reaches a WebSocket whisper member of the same topic
  * that holds a live grant for the publishing stream (`deliverLiveLocal`). The
  * grant comes only from the control route, after `onSubscribe`. SSE connections
@@ -27,6 +27,29 @@ export const LIVE_CONTROL_PATH = "/_lunora/live/control";
 
 /** Internal shard DO path for a server publish (`POST`). Only `ctx.live.publish` reaches it; `defineLiveStream` never mounts it. */
 export const LIVE_PUBLISH_PATH = "/_lunora/live/publish";
+
+/** Internal shard DO path for a server revoke (`POST`). Only `ctx.live.revoke` reaches it; `defineLiveStream` never mounts it. */
+export const LIVE_REVOKE_PATH = "/_lunora/live/revoke";
+
+/** SSE `event:` name for a revocation: the shard ended some of the connection's subscriptions. */
+export const LIVE_REVOKED_EVENT_NAME = "revoked";
+
+/** `type` of the WebSocket frame that announces a revocation, the counterpart of {@link LIVE_REVOKED_EVENT_NAME}. */
+export const LIVE_REVOKED_FRAME_TYPE = "live_revoked";
+
+/** The `code` a client's subscribe error carries when the server ended the subscription. */
+export const LIVE_REVOKED_CODE = "REVOKED";
+
+/** What a revocation tells the client: the topic and the subscription ids the shard ended on that connection. */
+export interface LiveRevocation {
+    /** Why the access ended, when the server said. Shown to the subscriber's `onError` as its message. */
+    reason?: string;
+    subscriptionIds: string[];
+    topic: string;
+}
+
+/** Format one revocation as an SSE frame. The connection stays open: only the named subscriptions end. */
+export const encodeLiveRevokedFrame = (revocation: LiveRevocation): string => `event: ${LIVE_REVOKED_EVENT_NAME}\ndata: ${JSON.stringify(revocation)}\n\n`;
 
 /**
  * The key a live subscription is held under on the shard. It is scoped by the

@@ -144,6 +144,11 @@ class EmittedShardContract extends ShardDO {
         return this.publishLiveFromAction(topic, payload, { stream: "s" });
     }
 
+    /** The emitted `ctx.live.revoke` (same facade) awaits this; protected for the same reason as {@link publishFromActionContract}. */
+    protected revokeFromActionContract(topic: string, userId: string): Promise<number> {
+        return this.revokeLiveFromAction(topic, { stream: "s", userId });
+    }
+
     /**
      * The emitted `liveStreams()` override (declared streams only) returns the `defineLiveStream`
      * values keyed by id; the base checks each publish against them.

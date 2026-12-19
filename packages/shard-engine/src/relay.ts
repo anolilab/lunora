@@ -336,6 +336,22 @@ interface RelayLiveFrame {
     type: "relay_live_frame";
 }
 
+/**
+ * A server revoke the relay applies to its own sockets: every grant `userId` holds for `key` ends. One user may hold sockets on
+ * several relays, so the owner sends this to each and adds up the answers (see `OwnerRelay.forwardLiveRevoke`).
+ */
+interface RelayLiveRevoke {
+    key: string;
+    reason?: string;
+    stream: string;
+    topic: string;
+    type: "relay_live_revoke";
+    userId: string;
+}
+
+/** The arguments of one revoke: what a DO needs to end `userId`'s grants for `key` on its own sockets. */
+type LiveRevokeCall = Omit<RelayLiveRevoke, "type">;
+
 /** Internal owner↔relay control messages (plan 075). NOT the public client protocol — the app never sees these. */
 type OwnerRelayFrame =
     | RelayAttach
@@ -343,6 +359,7 @@ type OwnerRelayFrame =
     | RelayFrame
     | RelayLiveControl
     | RelayLiveFrame
+    | RelayLiveRevoke
     | RelayRoomEvent
     | RelayShapePoke
     | RelayShapeSubscribe
@@ -350,6 +367,7 @@ type OwnerRelayFrame =
 
 export { clampPromotionThresholds, DEFAULT_PROMOTION_THRESHOLDS, nextPromotionState, relayCountFor, relayProxyKey, shapeRoutingKey };
 export type {
+    LiveRevokeCall,
     LiveSocketControlCall,
     OwnerRelayFrame,
     PromotionState,
@@ -359,6 +377,7 @@ export type {
     RelayFrame,
     RelayLiveControl,
     RelayLiveFrame,
+    RelayLiveRevoke,
     RelayRoomEvent,
     RelayRoomVerdict,
     RelayShapePoke,

@@ -77,7 +77,7 @@ const createState = (): unknown => {
  * fails rather than hangs if none does. A wiring break surfaces as a timeout here
  * instead of a test that waits out vitest's own limit.
  */
-const nextLiveFrame = async (response: Response, timeoutMs = 2000): Promise<string> => {
+const nextLiveFrame = async (response: Response, timeoutMs = 2000, event = "live"): Promise<string> => {
     const { body } = response;
 
     if (body === null) {
@@ -100,7 +100,7 @@ const nextLiveFrame = async (response: Response, timeoutMs = 2000): Promise<stri
 
             text += decoder.decode(value, { stream: true });
 
-            const index = text.indexOf("event: live\n");
+            const index = text.indexOf(`event: ${event}\n`);
 
             if (index !== -1) {
                 return text.slice(index, text.indexOf("\n\n", index));
@@ -215,5 +215,37 @@ describe("live-stream fixture: a scheduled job's ctx.live.publish", () => {
         expect(dispatched.status).toBe(400);
         await expect(dispatched.text()).resolves.toContain("BAD_REQUEST");
         await expect(nextLiveFrame(connect, 300)).rejects.toThrow(/no live frame/u);
+    });
+
+    it("ends the named user's subscription when a job revokes it, and reports the count the shard ended", async () => {
+        expect.assertions(4);
+
+        const ShardClass = createShardDO({});
+        const shard = new (ShardClass as unknown as new (state: unknown, env: unknown) => LiveShard)(createState(), {});
+        const connect = await shard.fetch(new Request("https://shard.internal/_lunora/live/connect", { headers: { "x-lunora-userid": "u1" }, method: "GET" }));
+        const connectionId = connect.headers.get("x-lunora-live-connection");
+
+        const subscribed = await shard.fetch(
+            new Request("https://shard.internal/_lunora/live/control", {
+                body: JSON.stringify({ action: "subscribe", connectionId, stream: "feed", subscriptionId: "s1", topic: "news" }),
+                headers: { "x-lunora-userid": "u1" },
+                method: "POST",
+            }),
+        );
+
+        expect(subscribed.status).toBe(200);
+
+        const dispatched = await shard.fetch(
+            new Request("https://shard.internal/rpc", {
+                body: JSON.stringify({ args: { userId: "u1" }, functionPath: "live:removeMember" }),
+                headers: { "content-type": "application/json", "x-lunora-mutation-id": "job-3", "x-lunora-system": "1" },
+                method: "POST",
+            }),
+        );
+
+        expect(dispatched.status).toBe(200);
+        await expect(dispatched.text()).resolves.toContain("1");
+        // The frame names the subscription the shard ended and carries the job's reason.
+        await expect(nextLiveFrame(connect, 2000, "revoked")).resolves.toContain('"subscriptionIds":["s1"]');
     });
 });
