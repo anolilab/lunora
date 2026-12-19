@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { LunoraPayment } from "@lunora/payment";
 import { ModuleKind, ModuleResolutionKind, Project, ScriptTarget, ts } from "ts-morph";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -26,6 +27,29 @@ const here = dirname(fileURLToPath(import.meta.url));
 const fixtureRoot = join(here, "fixtures", "simple");
 const expectedDirectory = join(fixtureRoot, "expected", "_generated");
 const SCHEMA_NOT_FOUND_RE = /schema\.ts not found/u;
+
+type CallableKey = { [K in keyof LunoraPayment]: LunoraPayment[K] extends (...args: never[]) => unknown ? K : never }[keyof LunoraPayment];
+
+// Fails to type-check when a method is added to or removed from `LunoraPayment`.
+const PAYMENT_METHODS = {
+    attach: true,
+    cancelPayment: true,
+    cancelSubscription: true,
+    capturePayment: true,
+    check: true,
+    createCheckout: true,
+    createPortalSession: true,
+    getSubscriptionStatus: true,
+    handleWebhook: true,
+    listBalances: true,
+    listSubscriptions: true,
+    refundPayment: true,
+    resumeSubscription: true,
+    scoped: true,
+    settlePendingRefund: true,
+    track: true,
+    updateSubscription: true,
+} satisfies Record<CallableKey, true>;
 
 /**
  * Slice a single `export interface <Name> ... { ... }` block out of emitted
@@ -1150,6 +1174,25 @@ export const mySubs = action({ args: { reference: v.string() }, handler: async (
             expect(result.generated.shard).toContain("get payments(): LunoraPayment {");
             expect(result.generated.shard).toContain("paymentStub");
             expect(result.generated.server).toContain('readonly payments: import("@lunora/payment").LunoraPayment;');
+        });
+
+        // The emitter's `PAYMENT_METHODS` hand-mirrors `LunoraPayment`, and the stub's `as unknown` cast hides a missing member.
+        it("stubs exactly the callable members of LunoraPayment", () => {
+            expect.assertions(1);
+
+            writeFileSync(
+                join(workdir, "lunora", "billing.ts"),
+                `import { action, v } from "@lunora/server";
+export const mySubs = action({ args: { reference: v.string() }, handler: async (ctx, { reference }) => ctx.payments.listSubscriptions(reference) });
+`,
+                "utf8",
+            );
+
+            const { shard } = runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] }).generated;
+            const stub = shard.slice(shard.indexOf("const paymentStub"), shard.indexOf("} as unknown as LunoraPayment;"));
+            const stubbed = [...stub.matchAll(/^ {4}(\w+): /gm)].map((match) => match[1] ?? "");
+
+            expect(stubbed.toSorted((a, b) => a.localeCompare(b))).toStrictEqual(Object.keys(PAYMENT_METHODS).toSorted((a, b) => a.localeCompare(b)));
         });
 
         it("wires ctx.kv end-to-end (every ctx) when a query reads ctx.kv", () => {
@@ -3390,7 +3433,7 @@ export const probeListed = query.input({}).query(async () => "x");
         it("keeps the type-check finding out of the generated shard while still returning it", () => {
             expect.assertions(2);
 
-            // `_generated/shard.ts` is committed for the examples, and this
+            // `_generated/shard.ts` is committed for the golden fixtures, and this
             // finding describes the machine codegen ran on — so regenerating
             // against a cold `dist/` must not write it into a tracked file.
             // Asserted on the output rather than by sharing the name constant
