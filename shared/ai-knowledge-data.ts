@@ -521,6 +521,12 @@ export const DOC_TOPICS: ReadonlyArray<{
         title: "Local-first sync",
     },
     {
+        headings: ["Turn it on", "What the replica shows", "Per user", "Several tabs", "Platforms", "Security", "Limits"],
+        id: "concepts/local-replica",
+        summary: "Keep a SQLite copy of chosen queries on the device and read it with SQL, offline, per signed-in user.",
+        title: "Local replica",
+    },
+    {
         headings: ["Strategies", "Roles and bypass", "What's masked, what isn't", "Sensitive arguments", "Tooling", "See also"],
         id: "concepts/masking",
         summary: "Column-level redaction on the read path — the companion to row-level security.",
