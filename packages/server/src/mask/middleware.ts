@@ -58,10 +58,11 @@
  * rows are sorted by distance from the caller's own query point, which lets a
  * point/radius sweep trilaterate the hidden coordinate — the same shape of
  * oracle, over a `v.geoPoint()` column instead of a scalar), are all closed
- * by `assertIndexDeclarationAllowed`, which needs `MaskOptions.indexFields`
- * (build it with the exported `indexFieldsFromSchema(schema)`: `mask(policies,
- * { indexFields: indexFieldsFromSchema(schema) })`). An index the map does
- * not declare (no map, a partial one, or one built from an older schema) cannot be
+ * by `assertIndexDeclarationAllowed`, which reads an index→fields map. The
+ * engine's writer publishes one derived from its own schema
+ * (`DatabaseWriterLike.indexFields`), so an app passes nothing; `MaskOptions.indexFields`
+ * (`indexFieldsFromSchema(schema)`, or a hand-written map) overrides it. An index
+ * the map does not declare (a writer without a map, or a partial override) cannot be
  * told from a harmless one, so the guard REFUSES every such index, geo and rank
  * read of a masked table. A keyset cursor (`continueCursor` /
  * `splitCursor`, a rank key) is the base64 of the sort-key values, so an
@@ -193,6 +194,7 @@ interface TableReaderLike {
  */
 interface MaskDatabase {
     aggregate: (tableName: string, options: AggregateArgs) => Promise<null | number>;
+
     count: (tableName: string, whereOrArgs?: unknown) => Promise<number>;
     delete: (table: string, id: string) => Promise<void>;
     deleteMany: (table: string, ids: ReadonlyArray<string>, options?: { limit?: number }) => Promise<{ deleted: number }>;
@@ -203,6 +205,13 @@ interface MaskDatabase {
     findMany: (tableName: string, args?: QueryArgs) => Promise<QueryPage>;
     get: (table: string, id: string) => Promise<Record<string, unknown> | null>;
     groupBy: (tableName: string, options: GroupByArgs) => Promise<ReadonlyArray<{ key: Record<string, unknown>; value: null | number }>>;
+
+    /**
+     * The index→declared-fields map the engine derives from its schema (see `@lunora/shard-engine`'s
+     * `DatabaseWriterLike.indexFields`). `mask()` reads it when `MaskOptions.indexFields` is absent; a writer that
+     * lacks it leaves every index read of a masked table refused.
+     */
+    readonly indexFields?: IndexFieldsByTable;
     insert: (tableName: string, document: Record<string, unknown>) => Promise<string>;
     insertMany: (
         tableName: string,
@@ -554,9 +563,9 @@ const wrapDatabase = <Context>(
      * trilaterates a masked `v.geoPoint()` column to geohash precision.
      *
      * Unlike `assertIndexFieldsAllowed`, this guards the index's DECLARED fields —
-     * it needs `indexFields`, the per-table, per-KIND index→fields map an app
-     * supplies via `mask(policies, { indexFields: indexFieldsFromSchema(schema) })`
-     * ({@link MaskOptions.indexFields}). The caller passes its own `kind` — one of
+     * it needs `indexFields`, the per-table, per-KIND index→fields map: the one the
+     * engine's writer derives from its schema, or the app's
+     * {@link MaskOptions.indexFields} override. The caller passes its own `kind` — one of
      * `"index" | "geo" | "rank"`, the same vocabulary `@lunora/shard-engine`'s
      * `IndexUseHook` already uses — because the engine resolves `withIndex` /
      * `withGeoIndex` / rank reads in THREE SEPARATE namespaces
@@ -566,8 +575,8 @@ const wrapDatabase = <Context>(
      * another's for a colliding name — checking the wrong index's fields instead
      * of refusing the read — which is exactly the bug this kind parameter
      * closes. Fails CLOSED whenever the map has no entry for the
-     * table/kind/index being read — `indexFields` omitted, partial, or built from an
-     * older schema — because an index it cannot see the fields of is one it cannot
+     * table/kind/index being read — no map on the writer, or a partial override —
+     * because an index it cannot see the fields of is one it cannot
      * clear (an index name that does not exist errors downstream anyway, so refusing
      * it here costs nothing). A KNOWN index (of the CALLER'S kind) whose declared
      * fields intersect the masked column set throws.
@@ -642,12 +651,12 @@ const wrapDatabase = <Context>(
             // `document`'s location masked to `null`, and still receive the EXACT
             // haversine distance from their probe point to the hidden coordinate.
             // Three such probes trilaterate the masked point exactly. This module
-            // has no schema → geo-index-field map to prove the queried index isn't
+            // cannot tell from a geo read's callback whether the queried index is
             // built over a masked column, so — like a throwing `MaskFn` — it fails
             // closed: `distanceMeters` is withheld on every row returned by a
             // masked table's `collectWithScores()`, regardless of which column is
             // masked. The `withGeoIndex` declaration guard refuses the read when
-            // `MaskOptions.indexFields` proves the geo field itself is masked; this
+            // the index map proves the geo field itself is masked; this
             // null-out is the always-on floor for the reads that guard lets through.
             // We don't throw here outright: this wrapper can't tell whether the geo
             // field specifically is masked vs. some unrelated masked column on the
@@ -1227,7 +1236,10 @@ const mask = <Context extends MaskContextIn = MaskContextIn>(
             return next();
         }
 
-        const wrapped = wrapDatabase<Context>(context.db, perTable, maskContext, options.indexFields);
+        // An explicit map REPLACES the writer's, never merges with it: a partial override must keep refusing the
+        // indexes it omits. Read per request, because a stacked mask or an RLS wrapper hands this one a copy of the
+        // writer, and the copy still carries the engine's map.
+        const wrapped = wrapDatabase<Context>(context.db, perTable, maskContext, options.indexFields ?? context.db.indexFields);
         const extension: Record<string, unknown> = { db: wrapped };
         const { orm } = context as { orm?: unknown };
 

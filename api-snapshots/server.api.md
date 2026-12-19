@@ -7494,6 +7494,7 @@ interface MaskDatabase {
         key: Record<string, unknown>;
         value: null | number;
     }>>;
+    readonly indexFields?: IndexFieldsByTable;
     insert: (tableName: string, document: Record<string, unknown>) => Promise<string>;
     insertMany: (tableName: string, documents: ReadonlyArray<Record<string, unknown>>, options?: {
         limit?: number;

@@ -1,13 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
 
 import type { SqlExec } from "@lunora/shard-engine";
+import { createShardCtxDb, runShardMigrations } from "@lunora/shard-engine";
 import { v } from "@lunora/values";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import type { FacadeWriterLike } from "../src/facade";
 import { createInProcessRuntime, resolveInProcessIdentity } from "../src/in-process";
 import type { MaskOptions, MaskPolicies, Middleware } from "../src/index";
-import { indexFieldsFromSchema, initLunora, mask } from "../src/index";
+import { definePolicy, indexFieldsFromSchema, initLunora, mask, rls } from "../src/index";
 import { defineSchema, defineTable } from "../src/schema";
 
 /**
@@ -17,6 +18,10 @@ import { defineSchema, defineTable } from "../src/schema";
  * so a read ordered by an index over a masked column returned that value in `continueCursor` / `splitCursor` while
  * every row cell was nulled, and `rankPageRows` returned it in `key.sortValues`. A cursor built from a guess also
  * seeks by the hidden value, so rewriting the output cannot close it: the read is refused instead.
+ *
+ * The engine's writer publishes the index→fields map it derives from its schema, so none of these tests pass
+ * `indexFields`; `MaskOptions.indexFields` is an override, exercised below, and a writer with no map is the
+ * fail-closed case.
  */
 const schema = defineSchema({
     notes: defineTable({ title: v.string() }).index("by_title", ["title"]),
@@ -131,7 +136,7 @@ describe("mask — a masked column's raw value cannot leave through a cursor or 
         ]);
     });
 
-    describe("without indexFields every index read of a masked table is refused", () => {
+    describe("without indexFields the writer's derived map refuses every index over a masked column", () => {
         it("a bare index over the masked column", async () => {
             expect.assertions(1);
 
@@ -208,22 +213,217 @@ describe("mask — a masked column's raw value cannot leave through a cursor or 
             await expect(asQuery(undefined, async (db) => db.rankPageRows("users", "by_ssn_rank", { take: 2 }))).rejects.toMatchObject(refused);
         });
 
-        it("an index on an unmasked column too, because the guard cannot tell without the map", async () => {
+        it("names the masked column the index would order by", async () => {
             expect.assertions(1);
 
-            await expect(asQuery(undefined, async (db) => db.query("users").withIndex("by_name").paginate({ numItems: 2 }))).rejects.toMatchObject(refused);
-        });
-
-        it("the refusal tells the developer how to fix it", async () => {
-            expect.assertions(1);
-
-            await expect(asQuery(undefined, async (db) => db.query("users").withIndex("by_name").paginate({ numItems: 2 }))).rejects.toThrow(
-                "indexFieldsFromSchema(schema)",
+            await expect(asQuery(undefined, async (db) => db.query("users").withIndex("by_dept_ssn").paginate({ numItems: 2 }))).rejects.toThrow(
+                'would order rows by masked column "ssn"',
             );
         });
     });
 
-    describe("with indexFields", () => {
+    describe("without indexFields an index over unmasked columns is derived harmless", () => {
+        it("pages an unmasked index to the end, and no cursor carries a raw value", async () => {
+            expect.assertions(4);
+
+            const first = await asQuery(undefined, async (db) => db.query("users").withIndex("by_name").paginate({ numItems: 2 }));
+            const second = await asQuery(undefined, async (db) =>
+                db.query("users").withIndex("by_name").paginate({ cursor: first.continueCursor, numItems: 2 }),
+            );
+
+            expect(first.page.map((row) => row["ssn"])).toStrictEqual([null, null]);
+            expect(second.page.map((row) => row["name"])).toStrictEqual(["user-2", "user-3"]);
+            expect(second.isDone).toBe(true);
+            expect(leakedFrom(first)).toStrictEqual([]);
+        });
+
+        it("an index range over an unmasked column pages without indexFields", async () => {
+            expect.assertions(1);
+
+            const page = await asQuery(undefined, async (db) =>
+                db
+                    .query("users")
+                    .withIndex("by_name", (q) => q.eq("name", "user-1"))
+                    .paginate({ numItems: 2 }),
+            );
+
+            expect(page.page.map((row) => row["name"])).toStrictEqual(["user-1"]);
+        });
+
+        it("still derives the map when an rls() and a second mask() sit around it", async () => {
+            expect.assertions(3);
+
+            const open = definePolicy({
+                on: "read",
+                table: "users",
+                when: () => {
+                    return {};
+                },
+            });
+            const stacked = async (second: MaskPolicies<any>, body: (db: Db) => Promise<Page>): Promise<Page> =>
+                lunora.query
+                    .use(rls([open] as never))
+                    .use(maskForTest({ users: { ssn: "redact" } }))
+                    .use(maskForTest(second))
+                    .query(async ({ ctx }) => body(ctx.db as unknown as Db))
+                    .handler(
+                        {
+                            auth: {
+                                getIdentity: async () => {
+                                    return { roles: [], userId: "u1" };
+                                },
+                                userId: "u1",
+                            },
+                            db: raw,
+                        } satisfies TestContext,
+                        {},
+                    );
+
+            await expect(
+                stacked({ notes: { title: "redact" } }, async (db) => db.query("users").withIndex("by_ssn").paginate({ numItems: 2 })),
+            ).rejects.toThrow('would order rows by masked column "ssn"');
+            await expect(
+                stacked({ users: { name: "redact" } }, async (db) => db.query("users").withIndex("by_name").paginate({ numItems: 2 })),
+            ).rejects.toThrow('would order rows by masked column "name"');
+
+            const page = await stacked({ notes: { title: "redact" } }, async (db) => db.query("users").withIndex("by_name").paginate({ numItems: 2 }));
+
+            expect(leakedFrom(page)).toStrictEqual([]);
+        });
+    });
+
+    describe("a .global() table is checked against the same derived map", () => {
+        const globalSchema = defineSchema({
+            profiles: defineTable({ name: v.string(), ssn: v.string() }).index("by_name", ["name"]).index("by_ssn", ["ssn"]).global(),
+        });
+
+        /** The D1 side: only `query()` is reached, and it hands back the unmasked row a real D1 reader would. */
+        const globalReader = {
+            order: () => globalReader,
+            paginate: async () => {
+                return { continueCursor: null, isDone: true, page: [{ _id: "p1", name: "ada", ssn: "111-11-1111" }] };
+            },
+            withIndex: () => globalReader,
+        };
+
+        const asGlobalQuery = async <Result>(body: (db: Db) => Promise<Result>): Promise<Result> => {
+            const sql = nodeSqlExec();
+
+            runShardMigrations(sql, globalSchema as never);
+
+            const writer = createShardCtxDb({ globalDb: { query: () => globalReader } as never, schema: globalSchema as never, sql });
+
+            return lunora.query
+                .use(maskForTest({ profiles: { ssn: "redact" } }))
+                .query(async ({ ctx }) => body(ctx.db as unknown as Db))
+                .handler(
+                    {
+                        auth: {
+                            getIdentity: async () => {
+                                return { roles: [], userId: "u1" };
+                            },
+                            userId: "u1",
+                        },
+                        db: writer,
+                    },
+                    {},
+                );
+        };
+
+        it("refuses an index over the masked column, naming it", async () => {
+            expect.assertions(1);
+
+            await expect(asGlobalQuery(async (db) => db.query("profiles").withIndex("by_ssn").paginate({ numItems: 2 }))).rejects.toThrow(
+                'would order rows by masked column "ssn"',
+            );
+        });
+
+        it("reads an index over unmasked columns and masks the row", async () => {
+            expect.assertions(1);
+
+            const page = await asGlobalQuery(async (db) => db.query("profiles").withIndex("by_name").paginate({ numItems: 2 }));
+
+            expect(page.page).toStrictEqual([{ _id: "p1", name: "ada", ssn: null }]);
+        });
+    });
+
+    describe("a writer that publishes no index map still fails closed", () => {
+        /** `raw` with its derived map hidden, as a writer built without a schema in hand would be. */
+        const withoutMap = (): FacadeWriterLike =>
+            new Proxy(raw, {
+                get: (target, property, receiver) => (property === "indexFields" ? undefined : Reflect.get(target, property, receiver)),
+                getOwnPropertyDescriptor: (target, property) => (property === "indexFields" ? undefined : Reflect.getOwnPropertyDescriptor(target, property)),
+                has: (target, property) => property !== "indexFields" && Reflect.has(target, property),
+                ownKeys: (target) => Reflect.ownKeys(target).filter((key) => key !== "indexFields"),
+            });
+
+        const asQueryWithoutMap = async <Result>(body: (db: Db) => Promise<Result>): Promise<Result> =>
+            lunora.query
+                .use(maskForTest({ users: { ssn: "redact" } }))
+                .query(async ({ ctx }) => body(ctx.db as unknown as Db))
+                .handler(
+                    {
+                        auth: {
+                            getIdentity: async () => {
+                                return { roles: [], userId: "u1" };
+                            },
+                            userId: "u1",
+                        },
+                        db: withoutMap(),
+                    } satisfies TestContext,
+                    {},
+                );
+
+        it("an index over the masked column", async () => {
+            expect.assertions(1);
+
+            await expect(asQueryWithoutMap(async (db) => db.query("users").withIndex("by_ssn").paginate({ numItems: 2 }))).rejects.toMatchObject(refused);
+        });
+
+        it("an index on an unmasked column too, because the guard cannot tell without a map", async () => {
+            expect.assertions(1);
+
+            await expect(asQueryWithoutMap(async (db) => db.query("users").withIndex("by_name").paginate({ numItems: 2 }))).rejects.toMatchObject(refused);
+        });
+
+        it("rankPageRows, whose sort keys are the raw values", async () => {
+            expect.assertions(1);
+
+            await expect(asQueryWithoutMap(async (db) => db.rankPageRows("users", "by_ssn_rank", { take: 2 }))).rejects.toMatchObject(refused);
+        });
+
+        it("the refusal tells the developer how to supply a map", async () => {
+            expect.assertions(1);
+
+            await expect(asQueryWithoutMap(async (db) => db.query("users").withIndex("by_name").paginate({ numItems: 2 }))).rejects.toThrow(
+                "indexFieldsFromSchema(schema)",
+            );
+        });
+
+        it("an explicit indexFields supplies the map the writer lacks", async () => {
+            expect.assertions(1);
+
+            const page = await lunora.query
+                .use(maskForTest({ users: { ssn: "redact" } }, withIndexFields))
+                .query(async ({ ctx }) => (ctx.db as unknown as Db).query("users").withIndex("by_name").paginate({ numItems: 2 }))
+                .handler(
+                    {
+                        auth: {
+                            getIdentity: async () => {
+                                return { roles: [], userId: "u1" };
+                            },
+                            userId: "u1",
+                        },
+                        db: withoutMap(),
+                    } satisfies TestContext,
+                    {},
+                );
+
+            expect(leakedFrom(page)).toStrictEqual([]);
+        });
+    });
+
+    describe("an explicit indexFields overrides the writer's map", () => {
         it("refuses an index the supplied map does not list, because the map cannot clear it", async () => {
             expect.assertions(1);
 
@@ -310,7 +510,7 @@ describe("mask — a masked column's raw value cannot leave through a cursor or 
     });
 
     describe("reads that never touched the masked column are unaffected", () => {
-        it("the default creation-order read pages without indexFields", async () => {
+        it("the default creation-order read pages", async () => {
             expect.assertions(2);
 
             const page = await asQuery(undefined, async (db) => db.query("users").paginate({ numItems: 2 }));

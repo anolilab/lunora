@@ -96,33 +96,24 @@ export type MaskPolicies<Context = unknown> = Record<string, MaskColumns<Context
  * The verdict is compared to `true`, never evaluated for truthiness: returning
  * a claim (`auth.identity?.role`) rather than a decision is a DENIAL here, not
  * an unmasked read.
- * - `indexFields` is what lets a masked table be read through an index at all: it closes the
- * bare-index-scan / rank / geo position oracle and the page-cursor leak (see the `mask/middleware`
+ * - `indexFields` overrides the index→fields map `mask()` reads from the engine's writer, which derives it from
+ * the app's own schema. Omit it: reads through an index of a masked table are checked against that map, which
+ * closes the bare-index-scan / rank / geo position oracle and the page-cursor leak (see the `mask/middleware`
  * module docblock's "Residual read-position oracles" section).
  */
 export interface MaskOptions<Context = unknown> {
     readonly bypass?: (context: MaskContext<Context>) => boolean;
 
     /**
-     * Per-table, per-KIND index→declared-fields map (regular index `fields`
-     * under `index`; rank index `sortBy` ∪ `partitionBy` under `rank`; geo
-     * index `field` under `geo`). Supplied to close the bare-index-scan /
-     * rank / geo position oracle: a `withIndex(name)` with no range callback,
-     * a `rank`/`rankPage`/`rankBefore` read, or a `withGeoIndex` read, over an
-     * index whose DECLARED fields (for that read's own kind) intersect a
-     * masked column, is rejected. Kept per kind — rather than one flat
-     * name→fields map — because the engine resolves `withIndex` /
-     * `withGeoIndex` / rank reads in three separate namespaces, so the same
-     * index name can legally denote a different index per kind; a flat map
-     * would let one kind's fields shadow another's for a colliding name.
-     * Required to read a masked table through ANY index, and it must declare
-     * that index: a `withIndex` / `withGeoIndex` / rank read of a masked table
-     * whose index the map does not list (no map, a partial one, or one built
-     * from an older schema) throws `MASK_UNSUPPORTED`, because a page cursor or
-     * rank key over a masked column carries its raw value (and a forged cursor
-     * seeks by it). Reads of a table with no mask policy are unaffected. Build it with
-     * `indexFieldsFromSchema` (exported from `@lunora/server`):
-     * `mask(policies, { indexFields: indexFieldsFromSchema(schema) })`.
+     * Overrides the per-table, per-KIND index→declared-fields map (regular index `fields` under `index`; rank index
+     * `sortBy` ∪ `partitionBy` under `rank`; geo index `field` under `geo`) that `mask()` otherwise reads from the
+     * engine's writer, which derives it from the app's schema. Leave it out unless the writer cannot supply one: a
+     * `withIndex` / `withGeoIndex` / rank read of a masked table is refused with `MASK_UNSUPPORTED` when the index is
+     * not in the map in force, or is over a masked column, because a page cursor or rank key over a masked column
+     * carries its raw value (and a forged cursor seeks by it). A supplied map is used as it stands, never merged with
+     * the writer's, so a partial one refuses the indexes it omits. Reads of a table with no mask policy are
+     * unaffected. `indexFieldsFromSchema(schema)` (exported from `@lunora/server`) builds the same map the writer
+     * derives.
      */
     readonly indexFields?: IndexFieldsByTable;
     readonly roles?: ReadonlyArray<Role>;

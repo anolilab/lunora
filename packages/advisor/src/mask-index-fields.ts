@@ -1,7 +1,7 @@
 /**
  * One `.use(mask(policies, options))` call, reduced to the facts the
  * `mask_index_fields_undeclared` lint needs: which tables the policy masks and
- * what the call's `indexFields` option declares. Produced by the codegen
+ * what the call's `indexFields` override declares. Produced by the codegen
  * feeder; runtime callers don't supply it, so the lint finds nothing there.
  */
 export interface AdvisorMaskIndexFields {
@@ -21,9 +21,9 @@ export interface AdvisorMaskIndexFields {
     /**
      * How the call supplies `indexFields`:
      *
-     * - `"absent"`: no options argument, or an options literal with no `indexFields` key.
-     * - `"schema"`: `indexFields: indexFieldsFromSchema(...)`, complete by construction.
-     * - `"literal"`: a hand-written map; {@link AdvisorMaskIndexFields.declared} lists it.
+     * - `"absent"`: no options argument, or an options literal with no `indexFields` key; `mask()` derives the map, so the lint is silent.
+     * - `"schema"`: `indexFields: indexFieldsFromSchema(...)`, complete by construction; silent.
+     * - `"literal"`: a hand-written override; {@link AdvisorMaskIndexFields.declared} lists it, and the lint compares it to the schema.
      * - `"unknown"`: an identifier, shorthand, spread, computed key or any other expression the feeder cannot read; the lint stays silent rather than guess.
      */
     source: "absent" | "literal" | "schema" | "unknown";
