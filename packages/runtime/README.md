@@ -90,19 +90,23 @@ export { ShardDO };
 
 ### Workers Cache
 
-When `cache: { enabled: true }` is present in `wrangler.jsonc` and `compatibility_date >= "2026-05-01"`, the runtime forwards the Worker's `ExecutionContext.cache` into the **HTTP action** context as `ctx.cache`. This lets you purge cache by tag from an `httpRouter()` handler:
+When `cache: { enabled: true }` is present in `wrangler.jsonc` and `compatibility_date >= "2026-05-01"`, the runtime forwards the Worker's `ExecutionContext.cache` into the **HTTP action** context as `ctx.cache`. This lets you purge cache by tag from an `httpRouter()` handler. Gate the route with your own admin rule; the sign-in check below is the minimum, and a rejected purge resolves with `success: false` instead of throwing:
 
 ```ts
 app.post(
     "/admin/refresh-products",
     httpAction(async (ctx) => {
+        if (ctx.auth.userId === null) {
+            return new Response("Sign in to refresh the cache", { status: 401 });
+        }
+
         if (!ctx.cache) {
             return new Response("Workers Cache is not enabled in wrangler.jsonc", { status: 501 });
         }
 
-        await ctx.cache.purge({ tags: ["products"] });
+        const result = await ctx.cache.purge({ tags: ["products"] });
 
-        return Response.json({ ok: true });
+        return Response.json({ ok: result.success }, { status: result.success ? 200 : 502 });
     }),
 );
 ```

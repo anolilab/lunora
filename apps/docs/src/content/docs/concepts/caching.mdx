@@ -28,6 +28,12 @@ Add the `cache` block to `wrangler.jsonc`:
 
 When `cache.enabled` is `true`, the dev server (`lunora dev` or the Vite plugin) and the CLI (`lunora prepare` / `lunora deploy`) automatically bump `compatibility_date` to at least `2026-05-01` if it is lower. You do not need to know or set the date manually. Lunora reconciles it for you and preserves the comments and formatting in `wrangler.jsonc`.
 
+<Callout type="warn">
+    While `cache.enabled` is on, every request to the Worker is billed at the standard Workers request rate, static asset requests included, which are free
+    otherwise. A cache hit costs no CPU time. Read [Cloudflare's Workers Cache page](https://developers.cloudflare.com/workers/cache/) before turning it on for
+    an app that serves mostly static files.
+</Callout>
+
 You can also enable cache for one named export, with `exports[name].cache.enabled`:
 
 ```jsonc
@@ -119,7 +125,7 @@ path if it needs edge hits for those visitors.
 
 ## Programmatic cache purging
 
-`ctx.cache` is built by the Worker, so it reaches **HTTP action handlers only** — the ones mounted on `httpRouter()`. Purge by tag, or purge everything:
+`ctx.cache` is built by the Worker, so it reaches **HTTP action handlers only** — the ones mounted on `httpRouter()`. The following handler purges every cached response tagged `products` for a signed-in caller. Replace the sign-in check with your own admin rule: a route you mount is reachable by anyone unless you gate it, and the cache call is not scoped to the caller.
 
 ```ts title="lunora/http.ts"
 import { httpAction, httpRouter } from "lunorash/server";
@@ -129,29 +135,78 @@ const app = httpRouter();
 app.post(
     "/admin/refresh-products",
     httpAction(async (ctx) => {
+        if (ctx.auth.userId === null) {
+            return new Response("Sign in to refresh the cache", { status: 401 });
+        }
+
         if (!ctx.cache) {
             return new Response("Workers Cache is not enabled in wrangler.jsonc", { status: 501 });
         }
 
-        await ctx.cache.purge({ tags: ["products"] });
+        const result = await ctx.cache.purge({ tags: ["products"] });
 
-        return Response.json({ ok: true });
+        return Response.json({ ok: result.success }, { status: result.success ? 200 : 502 });
     }),
 );
 
 export default app;
 ```
 
-`ctx.cache.purge` accepts:
+`ctx.cache.purge` and `ctx.cache.invalidate` accept the same selectors:
 
-- `tags?: string[]` purges every cached response whose `Cache-Tag` matches any listed tag.
-- `purgeEverything?: boolean` wipes the entire cache for this worker.
+- `tags?: string[]` selects every cached response whose `Cache-Tag` matches any listed tag.
+- `pathPrefixes?: string[]` selects every cached response under a path prefix, such as `/blog/`. A prefix has no scheme, host, query or fragment.
+- `purgeEverything?: boolean` selects the entire cache for this worker. It stands alone: do not pair it with `tags` or `pathPrefixes`.
+
+`purge` deletes what it selects, so the next request runs the Worker. `invalidate` keeps the entries but marks them stale: the next request revalidates against the Worker, which can answer `304` when nothing changed, so send an `ETag` or `Last-Modified`. Use `invalidate` where a page may be shown briefly stale and a burst of requests should not all run the Worker, and `purge` where a stale page is wrong.
+
+Both calls resolve with `{ success, errors }`. When Cloudflare rejects a call, for example because it is rate limited, they resolve with `success: false` instead of throwing, so check it before you answer. The following handler marks every page under `/blog/` and every response tagged `posts` stale, and reports a rejected call:
+
+```ts title="lunora/http.ts"
+app.post(
+    "/admin/refresh-blog",
+    httpAction(async (ctx) => {
+        if (ctx.auth.userId === null) {
+            return new Response("Sign in to refresh the cache", { status: 401 });
+        }
+
+        if (!ctx.cache) {
+            return new Response("Workers Cache is not enabled in wrangler.jsonc", { status: 501 });
+        }
+
+        const result = await ctx.cache.invalidate({ pathPrefixes: ["/blog/"], tags: ["posts"] });
+
+        return Response.json({ ok: result.success }, { status: result.success ? 200 : 503 });
+    }),
+);
+```
+
+Both act on Workers Cache. The colo entry that a [REST endpoint with a `cache` policy](/docs/concepts/rest-api#caching) writes itself with the Cache API is a separate store, and Cloudflare's purge documentation does not say it covers those entries, so do not rely on `purge` or `invalidate` to refresh a REST response before its `maxAge` runs out.
+
+Both reach every data centre. A purge is scoped to the Worker that owns the cache, so it cannot clear another Worker's responses, and a tag shared by two entrypoints has to be purged from each.
 
 ## Why only HTTP actions?
 
 Queries, mutations, and RPC actions all run inside the **Durable Object**, where the Cloudflare cache binding does not exist — `ctx.cache` is `undefined` for every one of them, which is why the example above branches on it. Only an HTTP action's context is built in the **Worker** itself, alongside the fetch handler, so only it can reach `ExecutionContext.cache`.
 
 So a mutation cannot purge, and there is no ctx hop that gets it one: `MutationCtx` has no `runAction`, and an action reached through `ctx.runMutation`/`ctx.runAction` runs on the caller's DO context, without a `cache`. Drive the write from an HTTP route instead — call the mutation with `ctx.runMutation`, then purge in the same handler once it returns.
+
+## Frameworks: prerendering, edge rules and revalidation
+
+A prerendered page is a static asset, so only `_headers` and `_redirects` apply to it, as described under [Static assets](/docs/concepts/security#static-assets). A response the Worker produces (a server-rendered page, an API route) ignores both files and is cached by Workers Cache, from the `Cache-Control` and `Cache-Tag` it carries. So a framework that renders on demand gets its revalidation from the `purge` and `invalidate` calls above, in an HTTP action that runs after the write.
+
+`lunora deploy` reads `_headers` and `_redirects` in the built assets after the client build and the codegen hooks, and stops when one is over Cloudflare's limits. See [limits on `_headers` and `_redirects`](/docs/deployment#limits-on-_headers-and-_redirects).
+
+| Framework                                                                                          | Prerendering                                                                                                                                                                                                      | Where `_headers` / `_redirects` live                                                                                                                                                   | Revalidating a server-rendered response                                                                                    |
+| -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| [Astro](https://docs.astro.build/en/guides/on-demand-rendering/)                                   | The Lunora template sets `output: "server"`, so a route renders on demand unless it sets `export const prerender = true`. With Astro's default output, every route prerenders unless it sets `prerender = false`. | `public/`, copied to the build output.                                                                                                                                                 | The adapter has none. Set `Cache-Control` and `Cache-Tag` on the response, and use Workers Cache.                          |
+| [SvelteKit](https://svelte.dev/docs/kit/adapter-cloudflare)                                        | Per route, `export const prerender = true`.                                                                                                                                                                       | The project root. The adapter reads both files there, merges the headers with its own rules for immutable assets, and fails the build when they sit in `static/`.                      | The adapter has none. Use Workers Cache.                                                                                   |
+| [Nuxt, Analog](https://nitro.build/deploy/providers/cloudflare)                                    | Nitro's `prerender` and `routeRules`.                                                                                                                                                                             | `public/_headers` is kept, and a `headers` rule in `routeRules` is added to it. They reach static files only. A `redirect` rule is handled by the Worker, not written to `_redirects`. | Nitro's own `cache` and `swr` rules, stored in memory per isolate unless you configure a storage driver, or Workers Cache. |
+| [Next.js](https://opennext.js.org/cloudflare/caching)                                              | Per route, as in Next.                                                                                                                                                                                            | `public/`.                                                                                                                                                                             | OpenNext has its own incremental cache (R2, KV or static assets) and tag cache, separate from Workers Cache.               |
+| [TanStack Start](https://tanstack.com/start/latest/docs/framework/react/guide/static-prerendering) | `prerender` in the Vite plugin options, off by default.                                                                                                                                                           | `public/`.                                                                                                                                                                             | The framework has none. Use Workers Cache.                                                                                 |
+| React with Rspack                                                                                  | None.                                                                                                                                                                                                             | The assets directory the build writes.                                                                                                                                                 | Use Workers Cache.                                                                                                         |
+
+In the Next.js template the pages render in the OpenNext Worker, which is a different Worker from the one that runs your Lunora HTTP actions. A purge is scoped to the Worker that owns the cache, so `ctx.cache` there cannot clear those pages, and `lunora deploy` does not check that Worker's `public/_headers`. Use OpenNext's own cache for them. The `vinext` templates have their own cache handler and `revalidateTag`; see its documentation. The `standalone` template has no static assets, so none of this applies to it.
 
 ## Memoizing an expensive action result
 

@@ -73,7 +73,11 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
-### `CachePurge` (interface)
+### `CachePurge` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `CachePurgeOptions` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -5967,7 +5971,11 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
-### `CachePurge` (interface)
+### `CachePurge` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `CachePurgeOptions` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
@@ -9029,7 +9037,11 @@ Re-exported from `@lunora/server` — signature tracked at its source.
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 
-### `CachePurge` (interface)
+### `CachePurge` (type)
+
+Re-exported from `@lunora/server` — signature tracked at its source.
+
+### `CachePurgeOptions` (type)
 
 Re-exported from `@lunora/server` — signature tracked at its source.
 

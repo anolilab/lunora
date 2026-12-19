@@ -128,7 +128,7 @@ export const getProduct = httpRoute
     });
 ```
 
-**Purge cache by tag** from an HTTP action handler:
+**Purge cache by tag** from an HTTP action handler. Gate the route with your own admin rule: the sign-in check below is the minimum.
 
 ```ts
 import { httpAction, httpRouter } from "@lunora/server";
@@ -138,18 +138,22 @@ export const app = httpRouter();
 app.post(
     "/admin/refresh-products",
     httpAction(async (ctx) => {
+        if (ctx.auth.userId === null) {
+            return new Response("Sign in to refresh the cache", { status: 401 });
+        }
+
         if (!ctx.cache) {
             return new Response("Workers Cache is not enabled in wrangler.jsonc", { status: 501 });
         }
 
-        await ctx.cache.purge({ tags: ["products"] });
+        const result = await ctx.cache.purge({ tags: ["products"] });
 
-        return Response.json({ ok: true });
+        return Response.json({ ok: result.success }, { status: result.success ? 200 : 502 });
     }),
 );
 ```
 
-The `ctx.cache.purge` API accepts `{ tags?: string[]; purgeEverything?: boolean }`. Only **HTTP action** handlers expose `ctx.cache`: the Worker holds the cache binding and builds `HttpActionCtx`. Queries, mutations, and actions reached over RPC all run inside the Durable Object, where `ctx.cache` is `undefined`.
+`ctx.cache.purge` deletes cached responses and `ctx.cache.invalidate` marks them stale so the next request revalidates. Both accept `{ tags?: string[]; pathPrefixes?: string[]; purgeEverything?: boolean }` (`purgeEverything` alone) and resolve with `{ success, errors }`. Only **HTTP action** handlers expose `ctx.cache`: the Worker holds the cache binding and builds `HttpActionCtx`. Queries, mutations, and actions reached over RPC all run inside the Durable Object, where `ctx.cache` is `undefined`.
 
 ## Related
 

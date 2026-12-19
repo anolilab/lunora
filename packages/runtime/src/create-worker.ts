@@ -18,7 +18,7 @@ import { DISPATCH_CLAIM_CEILING_MS, DISPATCH_DECLINED_HEADER } from "../../../sh
 import { isDuplicateInstanceError } from "../../../shared/duplicate-instance";
 import { decodeErrorDetail, describeError, describeInternal, ERROR_DETAIL_HEADER, WANT_ERROR_DETAIL_HEADER } from "../../../shared/error-detail";
 import { evictOldestEntry } from "../../../shared/evict-oldest";
-import type { ExecutionContextLike } from "../../../shared/execution-context";
+import type { ExecutionContextLike, WorkersCacheLike } from "../../../shared/execution-context";
 import { NOOP_EXECUTION_CONTEXT } from "../../../shared/execution-context";
 import {
     decodeExpectedSubjectHeader,
@@ -179,7 +179,7 @@ const ROUTE_BODY_BUDGETS: Record<string, number> = {
  */
 interface HttpActionContext {
     auth: { getIdentity: () => Promise<Record<string, unknown> | null>; userId: null | string };
-    cache?: { purge: (options: { purgeEverything?: boolean; tags?: string[] }) => Promise<unknown> };
+    cache?: WorkersCacheLike;
     fetch: typeof globalThis.fetch;
 
     /**

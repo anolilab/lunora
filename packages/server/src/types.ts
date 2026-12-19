@@ -5,6 +5,7 @@
 import type { SearchLanguage, SearchStrategy } from "@lunora/search-core";
 import type { Id, Infer, InferValidatorMap, InferValidatorMapInput, Validator, ValidatorMap } from "@lunora/values";
 
+import type { WorkersCacheLike, WorkersCacheSelector } from "../../../shared/execution-context";
 import type { LiveTopicRef } from "../../../shared/live-stream";
 import type { RestCachePolicy } from "../../../shared/rest-surface";
 import type { MutationStorage, ReadOnlyStorage, Storage, StorageMetadata } from "./storage/context";
@@ -1888,18 +1889,19 @@ interface Workflows {
 
 // --- Workers Cache (action-only) --------------------------------------------
 
+/** What a purge or an invalidation selects; see {@link WorkersCacheSelector}. */
+type CachePurgeOptions = WorkersCacheSelector;
+
 /**
- * Programmatic cache purge surface exposed on {@link ActionCtx}. Actions run
- * in the Worker (not the DO), so they can reach the Worker's `ctx.cache.purge`.
+ * Programmatic cache surface exposed on {@link ActionCtx}. HTTP actions run in
+ * the Worker (not the DO), so they can reach the Worker's `ctx.cache`.
  * Queries and mutations do not expose this — they run inside the Durable Object.
+ *
+ * `purge` deletes the selected responses; `invalidate` marks them stale so the next
+ * request revalidates. Both resolve with a result whose `success` is `false` when
+ * Cloudflare rejects the call (a rate limit, for one), so check it.
  */
-interface CachePurge {
-    /**
-     * Purge cached responses matching the given tags, or everything when
-     * `purgeEverything` is true. Only available in action handlers.
-     */
-    purge: (options: { purgeEverything?: boolean; tags?: string[] }) => Promise<unknown>;
-}
+type CachePurge = WorkersCacheLike;
 
 // --- Secrets Store (core built-in) -------------------------------------------
 
@@ -2932,6 +2934,7 @@ export type {
     ArgsValidator,
     AuthState,
     CachePurge,
+    CachePurgeOptions,
     DatabaseReader,
     DatabaseWriter,
     DurableObjectJurisdiction,

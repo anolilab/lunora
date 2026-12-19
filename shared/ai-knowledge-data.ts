@@ -194,6 +194,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "Declarative cache headers on httpRoute",
             "Programmatic cache purging",
             "Why only HTTP actions?",
+            "Frameworks: prerendering, edge rules and revalidation",
             "Memoizing an expensive action result",
             "Scaffolding cache-aware routes",
             "Best practices",

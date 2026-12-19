@@ -28,9 +28,7 @@ export interface ExecutionContextLike {
      * authorized this caller" signal — see {@link AccessContextLike}.
      */
     access?: AccessContextLike;
-    cache?: {
-        purge: (options: { purgeEverything?: boolean; tags?: string[] }) => Promise<unknown>;
-    };
+    cache?: WorkersCacheLike;
     /**
      * Loopback bindings to the Worker's own top-level exports — where Cloudflare
      * exposes the workflows and agents declared in wrangler `exports`, keyed by
@@ -39,6 +37,33 @@ export interface ExecutionContextLike {
     exports?: unknown;
     passThroughOnException?: () => void;
     waitUntil?: (promise: Promise<unknown>) => void;
+}
+
+/**
+ * What a purge or an invalidation selects: `purgeEverything: true` on its own, or either or both of `tags` and `pathPrefixes`.
+ * Cloudflare treats `purgeEverything` as exclusive, so do not pair it with the other two.
+ */
+export interface WorkersCacheSelector {
+    /** Path prefixes without scheme, host, query or fragment: `/blog/` selects every cached page under it. */
+    pathPrefixes?: string[];
+    purgeEverything?: boolean;
+    /** Values of the `Cache-Tag` response header. */
+    tags?: string[];
+}
+
+/** What a purge or an invalidation resolves with. A rejected call (a rate limit, for one) resolves with `success: false` instead of throwing. */
+export interface WorkersCacheResult {
+    errors: { code: number; message: string }[];
+    success: boolean;
+}
+
+/**
+ * The Worker's own cache handle, `ExecutionContext.cache`. `purge` deletes the matching entries, so the next request runs the
+ * Worker; `invalidate` marks them stale, so the next request revalidates against the Worker, which can answer `304`.
+ */
+export interface WorkersCacheLike {
+    invalidate: (selector: WorkersCacheSelector) => Promise<WorkersCacheResult>;
+    purge: (selector: WorkersCacheSelector) => Promise<WorkersCacheResult>;
 }
 
 /**

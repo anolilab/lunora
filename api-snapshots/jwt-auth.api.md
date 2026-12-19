@@ -209,12 +209,7 @@ interface AccessIdentityLike {
 ```ts
 interface ExecutionContextLike {
     access?: AccessContextLike;
-    cache?: {
-        purge: (options: {
-            purgeEverything?: boolean;
-            tags?: string[];
-        }) => Promise<unknown>;
-    };
+    cache?: WorkersCacheLike;
     exports?: unknown;
     passThroughOnException?: () => void;
     waitUntil?: (promise: Promise<unknown>) => void;
@@ -255,5 +250,36 @@ type PresetOverrides = Pick<JwtIdentityResolverOptions, "claims" | "clockToleran
 interface VerifiedJwtOf<Claims> {
     expired: boolean;
     payload: Claims;
+}
+```
+
+### `WorkersCacheLike` (interface)
+
+```ts
+interface WorkersCacheLike {
+    invalidate: (selector: WorkersCacheSelector) => Promise<WorkersCacheResult>;
+    purge: (selector: WorkersCacheSelector) => Promise<WorkersCacheResult>;
+}
+```
+
+### `WorkersCacheResult` (interface)
+
+```ts
+interface WorkersCacheResult {
+    errors: {
+        code: number;
+        message: string;
+    }[];
+    success: boolean;
+}
+```
+
+### `WorkersCacheSelector` (interface)
+
+```ts
+interface WorkersCacheSelector {
+    pathPrefixes?: string[];
+    purgeEverything?: boolean;
+    tags?: string[];
 }
 ```

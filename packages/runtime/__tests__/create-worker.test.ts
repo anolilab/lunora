@@ -1,8 +1,9 @@
 import { LunoraError } from "@lunora/errors";
 import { decodeWire, encodeWire } from "@lunora/wire";
 import { Hono } from "hono";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
+import type { WorkersCacheLike } from "../../../shared/execution-context";
 import { decodeIdentityHeader } from "../../../shared/identity-header";
 import type { ExecutionContextLike, FrameworkWorkerOptions, HttpActionContext, HttpRouterLike, Route } from "../src/create-worker";
 import { composeWorker, createLunoraHandler, createWorker, withFrameworkWorker } from "../src/create-worker";
@@ -3227,16 +3228,24 @@ describe("createWorker — HTTP actions", () => {
     });
 
     it("exposes ctx.cache on c.var.lunora.cache for HTTP action handlers", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const purgedTags: string[] = [];
+        const invalidated: unknown[] = [];
         const fakeCacheContext: ExecutionContextLike = {
             ...fakeContext,
             cache: {
-                purge: async (options: { purgeEverything?: boolean; tags?: string[] }) => {
-                    if (options.tags) {
-                        purgedTags.push(...options.tags);
+                invalidate: async (selector) => {
+                    invalidated.push(selector);
+
+                    return { errors: [], success: true };
+                },
+                purge: async (selector) => {
+                    if (selector.tags) {
+                        purgedTags.push(...selector.tags);
                     }
+
+                    return { errors: [], success: true };
                 },
             },
         };
@@ -3245,6 +3254,7 @@ describe("createWorker — HTTP actions", () => {
             httpRouter: honoApp((app) =>
                 app.post("/purge", async (c) => {
                     await c.var.lunora.cache!.purge({ tags: ["products", "users"] });
+                    await c.var.lunora.cache!.invalidate({ pathPrefixes: ["/blog/"], tags: ["posts"] });
 
                     return new Response("ok");
                 }),
@@ -3257,6 +3267,10 @@ describe("createWorker — HTTP actions", () => {
         expect(res.status).toBe(200);
         await expect(res.text()).resolves.toBe("ok");
         expect(purgedTags).toEqual(["products", "users"]);
+        expect(invalidated).toEqual([{ pathPrefixes: ["/blog/"], tags: ["posts"] }]);
+
+        // Compile-time only: the Worker's own cache handle must stay assignable to the shape `ctx.cache` declares, which the fake above cannot check.
+        expectTypeOf<CacheContext>().toExtend<WorkersCacheLike>();
     });
 
     it("the internal RPC path is never shadowed by a catch-all router", async () => {
