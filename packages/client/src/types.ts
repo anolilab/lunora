@@ -414,6 +414,48 @@ export interface QueryCacheAdapter {
  */
 export type WsTokenProvider = () => Promise<string | undefined> | string | undefined;
 
+/** What the client lends a local replica: the identity it advertises and whether this tab persists. */
+export interface LocalReplicaHost {
+    /** The identity the client holds now (`null` is signed out), or `undefined` while a `null` may still become a user. */
+    identity: () => string | null | undefined;
+    /** Whether this tab writes the replica back: the cross-tab leader, or any tab when tabs are not coordinated. */
+    isWriter: () => boolean;
+}
+
+/**
+ * The client's end of a local replica, returned by {@link LocalReplicaStorage.connect}. Declared structurally so
+ * `@lunora/client` never imports `@lunora/replica`, whose `ClientReplica` fits it.
+ */
+export interface LocalReplicaPort {
+    /** Persist what is pending and close; the file is kept. The client does not wait for it. */
+    close: () => void;
+    /** The server confirmed `value` as the full result of `key`. */
+    confirmed: (key: string, value: unknown) => void;
+    query: <T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>) => T[];
+    /** The client's identity may have changed (it calls this after every `setAuthToken`): erase the previous identity's replica and open the next. */
+    reconcile: () => void;
+    /** Opt `key` in; throws when it would share a table with a different argument set. `confirmedValue` is the value the query already holds. */
+    register: (key: string, functionRef: { __lunoraRef: string }, confirmedValue?: unknown) => void;
+    release: (key: string) => void;
+    setWriter: (writer: boolean) => void;
+    subscribe: (listener: () => void) => () => void;
+    whenReady: () => Promise<void>;
+}
+
+/** Durable storage for the local replica, partitioned by identity: what `createSnapshotStorage` from `@lunora/replica/storage` returns. */
+export interface LocalReplicaStorage {
+    connect: (host: LocalReplicaHost, options?: { tables?: Record<string, { primaryKey?: string }>; version?: string }) => LocalReplicaPort;
+}
+
+/** {@link LunoraClientOptions.localReplica}. */
+export interface LocalReplicaOptions {
+    /** Where the replica lives: a `createSnapshotStorage(...)` from `@lunora/replica/storage`. */
+    storage: LocalReplicaStorage;
+
+    /** Primary-key column of a mirrored table, when it is not `id`. Keys are the `fn_<function>` table names. */
+    tables?: Record<string, { primaryKey?: string }>;
+}
+
 export interface LunoraClientOptions {
     /**
      * Base path the worker mounts better-auth at, used by the client's
@@ -537,6 +579,19 @@ export interface LunoraClientOptions {
      * Requires `queryCache` to be set (not `false`); silently ignored otherwise.
      */
     hydrateOnStart?: boolean;
+
+    /**
+     * A local SQLite replica of the queries that opt in with `subscribe(..., { mirror: true })`, kept per
+     * signed-in identity and readable with `LunoraClient.localQuery` while offline. Omit it and the
+     * client behaves, and weighs, exactly as before.
+     *
+     * The replica shows **confirmed server state only**: an optimistic write appears in it after the
+     * server frame that confirms it, so a write lags in `localQuery` by a round trip (and, offline, until
+     * reconnect). It is plain SQLite on the device and is not encrypted. The option is rejected inside a
+     * Cloudflare Worker, which is not a client target.
+     * @experimental
+     */
+    localReplica?: LocalReplicaOptions;
 
     offlineQueue?: OfflineQueueOptions;
 

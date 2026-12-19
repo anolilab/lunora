@@ -65,7 +65,10 @@ export interface TabLeadershipHost {
 
     /** Tear down and forget every shard connection this tab holds. */
     closeConnections: () => void;
+
     computeStatus: () => ConnectionStatus;
+    /** `state` just committed a confirmed value: the local replica takes it if the query is mirrored. */
+    confirmed: (state: SubscriptionState) => void;
 
     /** Forget the cached seed for `key`, since the frame about to land replaces it. */
     dropCacheSeed: (key: string) => void;
@@ -256,6 +259,7 @@ export const onFollowerSubscriptionData = (
 
     state.valueReceived = true;
     commitDataFrame(state, data, cursor === undefined ? { claims } : { claims, cursor, epoch });
+    host.confirmed(state);
     state.refusal = undefined;
 
     if (cursor !== undefined) {

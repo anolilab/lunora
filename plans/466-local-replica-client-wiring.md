@@ -1,7 +1,8 @@
 # Plan 466 — Wire `@lunora/replica` into every client: a persisted, reactive local SQLite read path
 
 **Baseline:** `d8a41fe8d` (origin/alpha, 2026-10-10)
-**Status:** PLANNED (no code written). Phase 0 needs decisions from the maintainer before Phase 1 starts.
+**Status:** IN PROGRESS. Phase 0 decided (below). Phases 1 and 2 are implemented on `feat/replica-durable-storage` and
+`feat/replica-client-wiring`; Phases 3 to 5 are not started.
 
 ## 0. Headline finding
 
@@ -46,21 +47,21 @@ facts shape the plan:
 
 ## 2. Phase 0 — decisions (maintainer)
 
-| #   | Question                                                                                                                         | Recommendation                                                                                                                                                                    |
-| --- | -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | Tier: optional peer plus dynamic import, or graduate `replica` first?                                                            | Optional peer. Graduation is a later plan.                                                                                                                                        |
-| D2  | Relationship to `@lunora/db` (TanStack DB collections, in-memory): keep them separate, or back the collections with the replica? | Keep separate in v1. `@lunora/db` stays the reactive collection layer and the replica is an opt-in read store. Revisit after measurement.                                         |
-| D3  | Do replica reads include unconfirmed optimistic writes?                                                                          | v1: confirmed server state only. Writes appear after the frame that confirms them. Document the lag. Folding optimistic layers into SQL rows is a separate, larger plan.          |
-| D4  | Multi-tab: one writer (cross-tab leader) or one replica per tab?                                                                 | One writer, the leader tab, using `cross-tab.ts`. Other tabs read the same OPFS file. If OPFS locking makes that impractical, fall back to a per-tab in-memory mirror and say so. |
-| D5  | Sync granularity: full frames (current `subscribeToMirror`) or delta frames with cursors (protocol §5.4)?                        | v1: full frames, which are already correct. Delta-based catch-up is Phase 5 and only if measurement shows full-frame diffing is too slow.                                         |
-| D6  | Which framework clients are in scope for v1?                                                                                     | All of them, per the request, but react first. Order below.                                                                                                                       |
+| #   | Question                                                                                                                         | Decision                                                                                                                                                                                                                                                                |
+| --- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Tier: optional peer plus dynamic import, or graduate `replica` first?                                                            | Decided: optional peer; `replica` stays experimental. The client declares `@lunora/replica` as an optional peer and never imports it: the app builds its storage and hands it over. A dynamic `import()` inside the client was measured and costs as much as it defers. |
+| D2  | Relationship to `@lunora/db` (TanStack DB collections, in-memory): keep them separate, or back the collections with the replica? | Decided: keep separate in v1. `@lunora/db` stays the reactive collection layer and the replica is an opt-in read store. Revisit after measurement.                                                                                                                      |
+| D3  | Do replica reads include unconfirmed optimistic writes?                                                                          | Decided: confirmed server state only. Writes appear after the frame that confirms them. The lag is documented on the Local replica page.                                                                                                                                |
+| D4  | Multi-tab: one writer (cross-tab leader) or one replica per tab?                                                                 | Decided: one writer, the leader tab. Fallback taken: the OPFS SQLite builds run only in a Worker and `localQuery` is synchronous, so each tab keeps its own in-memory copy fed by the frames it receives, and only the leader writes the snapshot back.                 |
+| D5  | Sync granularity: full frames (current `subscribeToMirror`) or delta frames with cursors (protocol §5.4)?                        | Decided: full frames. Delta-based catch-up is Phase 5 and only if measurement shows full-frame diffing is too slow.                                                                                                                                                     |
+| D6  | Which framework clients are in scope for v1?                                                                                     | Decided: all of them, react first. Phases 3 and 4 are not started; the client API (`localQuery`, `subscribeLocal`) is what they build on.                                                                                                                               |
 
 ## 3. Phases
 
 **Phase 1 — durable storage adapters (`@lunora/replica`).**
 
-- Browser: a sqlite-wasm adapter using the OPFS VFS, with a fallback to sql.js plus an IndexedDB
-  snapshot when OPFS is unavailable. Node: better-sqlite3 on a file path.
+- Browser: an in-memory SQLite (sqlite-wasm or sql.js) written back, whole, to OPFS or IndexedDB. Node:
+  better-sqlite3 written back to a file. The OPFS VFS is not used: it runs only in a Worker.
 - React Native: sql.js on a file path, or a documented native module if sql.js is too slow.
 - A storage contract: `open(identity)`, `close()`, `destroy()`. `destroy()` is what sign-out calls.
 - Schema-version reconciliation already exists (`local-mirror.ts:424`, `#reconcileSchemaVersion`).

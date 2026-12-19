@@ -22,6 +22,7 @@
         "concepts/reactors",
         "concepts/offline-first",
         "concepts/local-first",
+        "concepts/local-replica",
         "---Functions---",
         "concepts/actions",
         "concepts/internal-functions",

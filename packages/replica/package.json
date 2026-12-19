@@ -87,6 +87,7 @@
         "@cloudflare/vitest-plugin": "catalog:cloudflare",
         "@cloudflare/workers-types": "catalog:cloudflare",
         "@codspeed/vitest-plugin": "catalog:test",
+        "@lunora/client": "^1.0.0-alpha.322",
         "@lunora/server": "^1.0.0-alpha.291",
         "@testing-library/dom": "catalog:frontend",
         "@testing-library/react": "catalog:frontend",

@@ -127,6 +127,7 @@ import type {
     HttpStreamChunkOf,
     HttpStreamRef,
     LiveSocketSubscribeError,
+    LocalReplicaPort,
     LunoraClientOptions,
     OnlineOnlyOption,
     OutboxSink,
@@ -1293,6 +1294,9 @@ class LunoraClient {
     /** Subscribers to offline-queued mutation verdicts (see `onMutationSettled`). */
     private readonly mutationSettledListeners = new Listeners<MutationSettledEvent>();
 
+    /** The local SQLite replica; `undefined` unless `localReplica` was passed. */
+    private replica: LocalReplicaPort | undefined;
+
     /** Subscribers to the offline-queue pending-count (see `onPendingChange`). */
     private readonly pendingChangeListeners = new Listeners<number>();
 
@@ -1504,6 +1508,21 @@ class LunoraClient {
             this.tabCoordinator.start();
         } else {
             this.tabCoordinator = undefined;
+        }
+
+        if (options.localReplica) {
+            this.replica = options.localReplica.storage.connect(
+                {
+                    // `undefined` while a `null` fingerprint may still become a user: the same gate the read cache uses.
+                    identity: () => {
+                        const id = this.identityFingerprint();
+
+                        return id === null && this.identityUnresolved() ? undefined : id;
+                    },
+                    isWriter: () => this.tabCoordinator?.isLeader() ?? true,
+                },
+                { tables: options.localReplica.tables, version: options.persistenceVersion },
+            );
         }
 
         // `whenReady()` resolved immediately when no durable cache needs loading
@@ -1757,6 +1776,9 @@ class LunoraClient {
         if (verdictInputsChanged && this.offlineQueue.size > 0 && isLiveStatus(this.computeStatus())) {
             this.flushAllOfflineQueues();
         }
+
+        // A first answer names the identity without retiring one: the replica for it opens here.
+        this.replica?.reconcile();
     }
 
     public getAuthToken(): string | null {
@@ -3645,7 +3667,17 @@ class LunoraClient {
         function_: F,
         args: ArgsOf<F>,
         callback: (data: ReturnOf<F>) => void,
-        options: { onCheckpoint?: (watermark: SyncWatermark) => void; onError?: SubscriptionErrorCallback; shardKey?: string; signal?: AbortSignal } = {},
+        options: {
+            /**
+             * Mirror this query's confirmed result into the local replica (`localReplica` option) so `localQuery` can
+             * read it with SQL. One argument set per function: the replica keeps one table per function.
+             */
+            mirror?: boolean;
+            onCheckpoint?: (watermark: SyncWatermark) => void;
+            onError?: SubscriptionErrorCallback;
+            shardKey?: string;
+            signal?: AbortSignal;
+        } = {},
     ): Unsubscribe {
         this.assertOpen();
 
@@ -3666,6 +3698,8 @@ class LunoraClient {
         const key = SubscriptionRegistry.key(function_.__lunoraRef, argsRecord, options.shardKey);
 
         let state = this.subscriptions.get(key);
+
+        this.mirrorSubscription(options.mirror, key, function_, state);
 
         // Wrap, never register the caller's own function: `callbacks` is a Set,
         // so two consumers that pass the SAME reference (a module-level handler,
@@ -3776,6 +3810,7 @@ class LunoraClient {
             if (subscriptionState.callbacks.size === 0) {
                 this.sendOrQueueUnsubscribe(subscriptionState.shardKey, subscriptionState.id, "unsubscribe");
                 this.returnCacheSeed(SubscriptionRegistry.keyOf(subscriptionState));
+                this.replica?.release(SubscriptionRegistry.keyOf(subscriptionState));
                 this.subscriptions.remove(subscriptionState);
                 this.cancelSubscriptionRetry(subscriptionState.id);
 
@@ -4173,6 +4208,41 @@ class LunoraClient {
         return decodeWire(parsed.result);
     }
 
+    /**
+     * Run SQL against the local replica (see {@link LunoraClientOptions.localReplica}) and return the rows,
+     * synchronously. Rows are what the server has **confirmed** for the queries opted in with
+     * `subscribe(..., { mirror: true })`: an optimistic write shows up after the frame that confirms it,
+     * and a write made offline not until reconnect.
+     *
+     * Throws `LocalReplicaNotReadyError` (from `@lunora/replica/storage`) until the replica for the current identity is open (await
+     * {@link whenLocalReady}), and again between a sign-out and the next identity settling, so a user
+     * never reads another user's rows. Tables are named `fn_<function path with / : . as _>`.
+     * @experimental
+     */
+    public localQuery<T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>): T[] {
+        return this.requireReplica().query<T>(sql, params);
+    }
+
+    /**
+     * Run `listener` after every change to the local replica's rows and when the replica opens or closes;
+     * re-read with {@link localQuery}. Returns an unsubscribe function.
+     * @experimental
+     */
+    public subscribeLocal(listener: () => void): Unsubscribe {
+        return this.requireReplica().subscribe(listener);
+    }
+
+    /**
+     * Resolves once the local replica for the current identity is open and holds what an earlier session
+     * persisted, so {@link localQuery} answers from a cold start with no network. Rejects when storage fails
+     * to open or the client closes. Waits while the identity is still unknown (a cookie session that has
+     * not been resolved, with no network): a replica cannot be opened for nobody in particular.
+     * @experimental
+     */
+    public whenLocalReady(): Promise<void> {
+        return this.requireReplica().whenReady();
+    }
+
     public close(): void {
         this.closed = true;
 
@@ -4188,6 +4258,8 @@ class LunoraClient {
 
         this.releaseSessionChangeListener?.();
         this.releaseSessionChangeListener = undefined;
+
+        this.replica?.close();
 
         this.releasePageHideFlush?.();
         this.releasePageHideFlush = undefined;
@@ -4887,15 +4959,21 @@ class LunoraClient {
                 this.settleAwaitedAnswer(state, readable);
             },
             subscription: (key) => this.subscriptions.get(key),
+            confirmed: (state) => {
+                this.replica?.confirmed(SubscriptionRegistry.keyOf(state), state.serverBase);
+            },
         };
 
         return new TabCoordinator({
             channelName,
             onBecomeLeader: () => {
                 onBecomeLeader(leadership);
+                // The leader is the one tab that writes the replica back.
+                this.replica?.setWriter(true);
             },
             onStopBeingLeader: () => {
                 onStopBeingLeader(leadership);
+                this.replica?.setWriter(false);
             },
             onConnectionStatus: (status, identity, shards) => {
                 onLeaderStatus(leadership, status, identity, shards);
@@ -8780,6 +8858,7 @@ class LunoraClient {
         const firstPolledValue = snapshotMark !== undefined && !state.valueReceived;
 
         commitDataFrame(state, payload, { claims: this.frameClaims, cursor: message.cursor, epoch: message.epoch });
+        this.replica?.confirmed(SubscriptionRegistry.keyOf(state), state.serverBase);
         // A value has landed, so the refusal a late subscriber would be handed is no longer the answer.
         state.refusal = undefined;
 
@@ -9626,6 +9705,25 @@ class LunoraClient {
      */
     // `null` is the distinct "signed out" identity (separate from `undefined`,
     // which means "not stamped / hydrated"); the two must not be conflated.
+
+    private requireReplica(): LocalReplicaPort {
+        if (!this.replica) {
+            throw new TypeError("LunoraClient: no `localReplica` option");
+        }
+
+        return this.replica;
+    }
+
+    /**
+     * `subscribe(..., { mirror: true })`: opt the query into the replica, which refuses it when the option is absent or the
+     * function is already mirrored with other arguments. Run before the subscription is created, so a refusal changes nothing.
+     * A query already holding a confirmed value hands it over now.
+     */
+    private mirrorSubscription(mirror: boolean | undefined, key: string, functionRef: FunctionReference, state: SubscriptionState | undefined): void {
+        if (mirror) {
+            this.requireReplica().register(key, functionRef, state?.serverBase);
+        }
+    }
 
     private identityFingerprint(): string | null {
         // The subject `setAuthToken` was given is the identity, so a same-user token refresh keeps the same fingerprint and

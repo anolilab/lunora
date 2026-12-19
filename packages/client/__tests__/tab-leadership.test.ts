@@ -26,6 +26,7 @@ const fakeHost = (overrides: Partial<TabLeadershipHost> = {}, mirror: Partial<Le
         clientIdentifier: vi.fn<() => string>(() => "client-a"),
         closeConnections: vi.fn<() => void>(),
         computeStatus: vi.fn<() => ConnectionStatus>(() => "connected"),
+        confirmed: vi.fn<(state: SubscriptionState) => void>(),
         dropCacheSeed: vi.fn<(key: string) => void>(),
         emitConnectionStatus: vi.fn<() => void>(),
         ensureSocket: vi.fn<(shardKey: string | undefined) => void>(),
@@ -299,6 +300,19 @@ describe("onFollowerSubscriptionData", () => {
         expect(state.serverBase).toStrictEqual([{ id: "a" }]);
         expect(state.serverCursor).toBe(5);
         expect(seen).toStrictEqual([[{ id: "a" }]]);
+    });
+
+    it("hands the value the leader relayed to the host as confirmed, so a follower's local replica can take it", () => {
+        expect.assertions(2);
+
+        const state = liveSubscription();
+        const { host } = fakeHost({ subscription: () => state });
+
+        onFollowerSubscriptionData(host, "s1", [{ id: "a" }], 5, "e1", "subj:a");
+
+        expect(host.confirmed).toHaveBeenCalledTimes(1);
+        // The host reads the committed base off the state, so the state must already hold the relayed value.
+        expect(vi.mocked(host.confirmed).mock.calls[0]?.[0].serverBase).toStrictEqual([{ id: "a" }]);
     });
 
     it("keeps the leader's claims fingerprint with the cursor it commits, so a promoted follower can still resume", () => {

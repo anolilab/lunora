@@ -565,6 +565,57 @@ interface LiveTopicRef<Payload = unknown> {
 }
 ```
 
+### `LocalReplicaHost` (interface)
+
+```ts
+interface LocalReplicaHost {
+    identity: () => string | null | undefined;
+    isWriter: () => boolean;
+}
+```
+
+### `LocalReplicaOptions` (interface)
+
+```ts
+interface LocalReplicaOptions {
+    storage: LocalReplicaStorage;
+    tables?: Record<string, {
+        primaryKey?: string;
+    }>;
+}
+```
+
+### `LocalReplicaPort` (interface)
+
+```ts
+interface LocalReplicaPort {
+    close: () => void;
+    confirmed: (key: string, value: unknown) => void;
+    query: <T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>) => T[];
+    reconcile: () => void;
+    register: (key: string, functionRef: {
+        __lunoraRef: string;
+    }, confirmedValue?: unknown) => void;
+    release: (key: string) => void;
+    setWriter: (writer: boolean) => void;
+    subscribe: (listener: () => void) => () => void;
+    whenReady: () => Promise<void>;
+}
+```
+
+### `LocalReplicaStorage` (interface)
+
+```ts
+interface LocalReplicaStorage {
+    connect: (host: LocalReplicaHost, options?: {
+        tables?: Record<string, {
+            primaryKey?: string;
+        }>;
+        version?: string;
+    }) => LocalReplicaPort;
+}
+```
+
 ### `LunoraClient` (class)
 
 ```ts
@@ -699,6 +750,7 @@ class LunoraClient {
         shardKey?: string;
     }): void;
     subscribe<F extends FunctionReference>(function_: F, args: ArgsOf<F>, callback: (data: ReturnOf<F>) => void, options?: {
+        mirror?: boolean;
         onCheckpoint?: (watermark: SyncWatermark) => void;
         onError?: SubscriptionErrorCallback;
         shardKey?: string;
@@ -727,6 +779,9 @@ class LunoraClient {
         shardKey?: string;
         signal?: AbortSignal;
     }): Promise<unknown>;
+    localQuery<T = Record<string, unknown>>(sql: string, params?: ReadonlyArray<unknown>): T[];
+    subscribeLocal(listener: () => void): Unsubscribe;
+    whenLocalReady(): Promise<void>;
     close(): void;
 }
 ```
@@ -758,6 +813,7 @@ interface LunoraClientOptions {
     fetch?: typeof fetch;
     heartbeatIntervalMs?: number;
     hydrateOnStart?: boolean;
+    localReplica?: LocalReplicaOptions;
     offlineQueue?: OfflineQueueOptions;
     outbox?: OutboxSink;
     persistence?: false | PersistenceAdapter;
