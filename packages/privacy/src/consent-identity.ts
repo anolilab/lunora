@@ -5,6 +5,8 @@
  */
 import { LunoraError } from "@lunora/errors";
 
+import { constantTimeEqual } from "../../../shared/constant-time-equal";
+
 interface IdentityClaims {
     /** The identity provider that authenticated the user, when the token names one. */
     readonly idp?: string;
@@ -29,23 +31,6 @@ const base64UrlToBytes = (value: string): Uint8Array<ArrayBuffer> => {
         .padEnd(Math.ceil(value.length / 4) * 4, "=");
 
     return Uint8Array.from(atob(padded), (character) => character.codePointAt(0) ?? 0);
-};
-
-/** Compares two byte strings without stopping at the first difference, so timing does not reveal a prefix match. */
-const constantTimeEqual = (left: Uint8Array, right: Uint8Array): boolean => {
-    if (left.byteLength !== right.byteLength) {
-        return false;
-    }
-
-    let equal = true;
-
-    for (let index = 0; index < left.byteLength; index += 1) {
-        if (left[index] !== right[index]) {
-            equal = false;
-        }
-    }
-
-    return equal;
 };
 
 /**
@@ -116,7 +101,7 @@ const bearerMatches = (authorization: null | string, configured: string | undefi
         return false;
     }
 
-    return constantTimeEqual(encoder.encode(authorization.slice("Bearer ".length)), encoder.encode(configured));
+    return constantTimeEqual(authorization.slice("Bearer ".length), configured);
 };
 
 export type { IdentityVerifier };
