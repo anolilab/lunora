@@ -493,6 +493,10 @@ const namedAdminFrameAllowed = (envelope: SubscriptionEnvelope): boolean => {
     );
 };
 
+/** The inbound frames that start server work (a handshake, a query run, a shape or stream open), and so draw from the per-socket frame bucket. */
+const isMeteredFrame = (envelope: SubscriptionEnvelope): boolean =>
+    envelope.type === "connect" || envelope.type === "subscribe" || envelope.type === "shape_subscribe" || envelope.type === "stream";
+
 /** An upgrade carrying an admin signal that no credential here accepted. */
 const refusesUnacceptedSignal = (request: Request, admitted: boolean): boolean => !admitted && request.headers.has(ADMIN_SIGNAL_HEADER);
 
@@ -8736,14 +8740,10 @@ abstract class ShardDO {
         // never refused: a refused one would leave a subscription held that the client believes is gone, and
         // a flood of them is bounded because each is only useful after a subscribe that paid a token. A pending
         // socket is not metered: its first frame proves the credential or closes it.
-        if (
-            inboundAttachment.authenticated !== false &&
-            (envelope.type === "connect" || envelope.type === "subscribe" || envelope.type === "shape_subscribe" || envelope.type === "stream") &&
-            !this.allowSubscribeFrame(ws)
-        ) {
+        if (inboundAttachment.authenticated !== false && isMeteredFrame(envelope) && !this.allowMeteredFrame(ws)) {
             this.sendSubscriptionError(
                 ws,
-                (envelope as { id?: string }).id ?? "",
+                envelope.id,
                 "TOO_MANY_REQUESTS",
                 `this socket is sending ${envelope.type} frames faster than ${String(ShardDO.FRAME_RATE_PER_SEC)} per second; retry shortly`,
                 undefined,
@@ -20597,8 +20597,8 @@ abstract class ShardDO {
         return takeToken(ws, this.roomJoinBuckets, ShardDO.WHISPER_RATE_BURST, ShardDO.WHISPER_RATE_PER_SEC);
     }
 
-    /** Admission for a `connect`, `subscribe`, `shape_subscribe` or `stream` frame, from its own per-socket bucket. */
-    private allowSubscribeFrame(ws: ShardSocketLike): boolean {
+    /** Admission for a frame {@link isMeteredFrame} names, from its own per-socket bucket. */
+    private allowMeteredFrame(ws: ShardSocketLike): boolean {
         return takeToken(ws, this.frameBuckets, ShardDO.FRAME_RATE_BURST, ShardDO.FRAME_RATE_PER_SEC);
     }
 

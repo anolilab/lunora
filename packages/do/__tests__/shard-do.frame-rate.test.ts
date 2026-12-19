@@ -74,6 +74,7 @@ const refusals = (ws: FakeSocket): Frame[] => ws.frames.filter((frame) => frame.
 
 const BURST = (ShardDO as unknown as { FRAME_RATE_BURST: number }).FRAME_RATE_BURST;
 const PER_SEC = (ShardDO as unknown as { FRAME_RATE_PER_SEC: number }).FRAME_RATE_PER_SEC;
+const RETRY_AFTER_MS = (ShardDO as unknown as { FRAME_RATE_RETRY_AFTER_MS: number }).FRAME_RATE_RETRY_AFTER_MS;
 
 describe("subscribe-frame rate limit", () => {
     afterEach(() => {
@@ -103,7 +104,7 @@ describe("subscribe-frame rate limit", () => {
     });
 
     it("refuses a subscribe/unsubscribe flood with a typed error that names the frame", async () => {
-        expect.assertions(5);
+        expect.assertions(6);
 
         vi.useFakeTimers({ toFake: ["Date"] });
         vi.setSystemTime(1_700_000_000_000);
@@ -124,7 +125,9 @@ describe("subscribe-frame rate limit", () => {
         expect(refused[0]?.type).toBe("error");
         expect(refused[0]?.id).toBe(`sub_${String(BURST)}`);
         expect(refused[0]?.error?.code).toBe("TOO_MANY_REQUESTS");
-        expect(refused[0]?.error?.retryAfterMs).toBeGreaterThan(0);
+        expect(refused[0]?.error?.retryAfterMs).toBe(RETRY_AFTER_MS);
+        // Every unsubscribe is acknowledged, and a refused subscribe is not: it never ran.
+        expect(ws.frames.filter((frame) => frame.type === "ack")).toHaveLength(BURST * 2 + 20);
     });
 
     it("never refuses an unsubscribe, so a throttled socket can still let go of what it holds", async () => {
@@ -169,10 +172,10 @@ describe("subscribe-frame rate limit", () => {
 
         expect(refusals(ws)).toHaveLength(1);
 
-        // Two seconds of refill is `2 * PER_SEC` tokens.
-        vi.setSystemTime(1_700_000_002_000);
+        // One second of refill is `PER_SEC` tokens, well short of the burst, so a reset to full would admit more.
+        vi.setSystemTime(1_700_000_001_000);
 
-        for (let index = 0; index < 2 * PER_SEC; index += 1) {
+        for (let index = 0; index < PER_SEC; index += 1) {
             // eslint-disable-next-line no-await-in-loop -- frames arrive in order on one socket
             await subscribe(shard, ws, "same");
         }
@@ -267,10 +270,11 @@ describe("subscribe-frame rate limit", () => {
         const ws = new FakeSocket({ authenticated: false, pendingSince: Date.now(), subs: {} });
         const shard = makeShard([ws]);
 
-        // Every frame here is a refusal of the pending socket; none is the rate-limit answer.
+        // `connect` is the one frame a pending socket may send, so it is the one that reaches the gate; the
+        // credential check answers each, never the rate-limit refusal.
         for (let index = 0; index < BURST + 5; index += 1) {
             // eslint-disable-next-line no-await-in-loop -- frames arrive in order on one socket
-            await subscribe(shard, ws, `sub_${String(index)}`);
+            await send(shard, ws, { id: `connect_${String(index)}`, type: "connect" });
         }
 
         expect(refusals(ws)).toHaveLength(0);
