@@ -20,6 +20,9 @@ import { join } from "node:path";
 import { activeWranglerEnvironment } from "@lunora/config";
 import { DEV_VARS_FILE, parseDevVariableEntries } from "@lunora/config/cli";
 
+import type { AccessOAuthDeps } from "./access-oauth";
+import { resolveAccessToken } from "./access-oauth";
+
 /** The `.dev.vars` key holding the worker's admin bearer. */
 const ADMIN_TOKEN_KEY = "LUNORA_ADMIN_TOKEN";
 
@@ -27,7 +30,7 @@ const ADMIN_TOKEN_KEY = "LUNORA_ADMIN_TOKEN";
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
 
 /** Where a resolved token came from — reported so `--verbose` output can say which file is in play. */
-type AdminTokenSource = "dev-vars" | "env" | "flag";
+type AdminTokenSource = "access" | "dev-vars" | "env" | "flag";
 
 interface ResolveAdminTokenInputs {
     /** Project root holding `.dev.vars`. */
@@ -121,13 +124,39 @@ const resolveAdminBearer = ({ cwd, token, url }: ResolveAdminTokenInputs): Resol
  */
 const targetsRemoteWorker = ({ prod, url }: { prod?: boolean; url?: string }): boolean => prod === true || url === "" || !isLoopbackTarget(url);
 
+/**
+ * Resolves the admin credential: the {@link resolveAdminBearer} result, then, for a deployed `https:` target
+ * with no explicit token, the Cloudflare Access sign-in stored by `lunora access login`, renewed from its
+ * refresh token when it has lapsed.
+ *
+ * The OAuth token travels in the same `Authorization: Bearer` header as the
+ * admin token, so it is a fallback, never an addition: a static admin token
+ * (flag, env) always wins. It is never read for a loopback target, where the
+ * `.dev.vars` token is the credential.
+ */
+const resolveAdminCredential = async (inputs: ResolveAdminTokenInputs, deps?: AccessOAuthDeps): Promise<ResolvedAdminToken> => {
+    const bearer = resolveAdminBearer(inputs);
+
+    if (bearer.token !== undefined || inputs.url === undefined || isLoopbackTarget(inputs.url)) {
+        return bearer;
+    }
+
+    const token = await resolveAccessToken(inputs.url, deps);
+
+    return token === undefined ? {} : { source: "access", token };
+};
+
 /** Human-readable origin for a resolved token, for `info`-level output. */
 const describeAdminTokenSource = (source: AdminTokenSource | undefined): string => {
     if (source === "flag") {
         return "--token";
     }
 
+    if (source === "access") {
+        return "lunora access login";
+    }
+
     return source === "env" ? ADMIN_TOKEN_KEY : DEV_VARS_FILE;
 };
 
-export { describeAdminTokenSource, isLoopbackTarget, readDevVariablesToken, resolveAdminBearer, targetsRemoteWorker };
+export { describeAdminTokenSource, isLoopbackTarget, readDevVariablesToken, resolveAdminBearer, resolveAdminCredential, targetsRemoteWorker };

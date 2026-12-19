@@ -54,6 +54,19 @@ Either way the resolver is **fail-closed → anonymous**: no identity, or a toke
 
 Both paths produce the same claim shape, so nothing downstream — `ctx.auth`, `ctx.access`, the mapped RLS roles, your RLS policies — branches on how the caller was authenticated. The one wire difference is group membership, which the platform may emit as `{ id, name }` objects; those are normalized to their names to match the JWT's `string[]`.
 
+### Command-line clients (OAuth device flow)
+
+An Access application with Managed OAuth turned on lets a non-browser client sign in without a service token. With **Allow device authorization** also on (self-hosted and MCP server applications only; off by default), a CLI running somewhere with no browser, such as an SSH session or a container, shows a URL and a short code, and the user approves it in a browser on another device (RFC 8628). `lunora access login` is that client for the Lunora CLI.
+
+Nothing changes in your Worker. The client sends an opaque `oauth:` bearer token, which Access resolves to the user and turns into the same signed `Cf-Access-Jwt-Assertion` your origin already receives for a browser, so `createAccessResolver({ teamDomain, aud })` and `accessAdminGate` verify it as they do any other assertion and the claims have the same shape. The resolver never sees the bearer itself, and the token is not a JWT you can decode.
+
+Two things differ from a browser sign-in:
+
+- Access evaluates device-posture and source-IP policies against the browser that approves the code, not the machine running the client. A policy that checks the network the CLI runs on does not apply to it.
+- The access token is short-lived (15 minutes by default) and renewed from a refresh token whose lifetime is the application's grant session duration. Access re-checks the user against the policy on each renewal.
+
+This applies to a hostname-scoped application, which stamps the assertion. Cloudflare documents the device flow for self-hosted and MCP server applications and does not describe it for a policy attached to the Worker itself, so do not rely on it there.
+
 ### Testing locally
 
 `wrangler dev` (and the Vite plugin) simulate a Worker-scoped Access identity from a `wrangler.jsonc` block, which reaches `ctx.auth` and `ctx.access` exactly like the deployed identity does:

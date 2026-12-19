@@ -9,7 +9,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolveSchemaDirectory } from "@lunora/config";
 import { join } from "@visulima/path";
 
-import { resolveAdminBearer, targetsRemoteWorker } from "../../util/admin-token";
+import { resolveAdminCredential, targetsRemoteWorker } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import { EXIT_CODE, exitCodeForStatus } from "../../util/exit-code";
 import type { Logger } from "../../util/logger";
@@ -139,17 +139,22 @@ const runVerb = (dryRun: boolean, recordOnly: boolean): string => {
  * The admin target for the request, or the refusal that stops it before anything is sent. A remote target needs
  * `--yes` for a run that writes; a dry run writes nothing and needs no confirmation.
  */
-const resolveSqlTarget = (options: MigrateSqlCommandOptions, cwd: string, dryRun: boolean): { baseUrl: string; token: string } | MigrateSqlCommandResult => {
+const resolveSqlTarget = async (
+    options: MigrateSqlCommandOptions,
+    cwd: string,
+    dryRun: boolean,
+): Promise<{ baseUrl: string; token: string } | MigrateSqlCommandResult> => {
     const baseUrl = resolveAdminBaseUrl(options.url, options.logger, options.cwd);
 
     if (baseUrl === undefined) {
         return { code: EXIT_CODE.USAGE, files: [] };
     }
 
-    const { token } = resolveAdminBearer({ cwd, token: options.token, url: baseUrl });
+    const { token } = await resolveAdminCredential({ cwd, token: options.token, url: baseUrl });
 
     if (!token) {
-        const error = "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)";
+        const error =
+            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`";
 
         options.logger.error(error);
 
@@ -393,7 +398,7 @@ const runMigrateSqlCommand = async (options: MigrateSqlCommandOptions): Promise<
         return { code: 0, files: [] };
     }
 
-    const target = resolveSqlTarget(options, cwd, dryRun);
+    const target = await resolveSqlTarget(options, cwd, dryRun);
 
     if ("code" in target) {
         return target;

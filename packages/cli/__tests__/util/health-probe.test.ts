@@ -1,7 +1,14 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 
 import type { HealthFetch } from "../../src/util/health-probe";
 import { HEALTH_PATH, HEALTH_READY_PATH, joinHealthUrl, probeHealth } from "../../src/util/health-probe";
+
+// The probe reads the sign-in `lunora access login` stored; point it at an empty config home so no test depends on the developer's own.
+vi.stubEnv("XDG_CONFIG_HOME", mkdtempSync(join(tmpdir(), "lunora-probe-config-")));
 
 /** No real waiting between retries — the delay is injected in every test here. */
 const noSleep = async (): Promise<void> => {};
@@ -415,5 +422,152 @@ describe("probeHealth", () => {
             expect(result.error).toContain("CF_ACCESS_CLIENT_SECRET contains a character an HTTP header cannot carry");
             expect(result.error).not.toContain("s3cret-value");
         });
+    });
+});
+
+describe("probeHealth with a stored Access sign-in", () => {
+    const ok = async (): Promise<Awaited<ReturnType<HealthFetch>>> => {
+        return { headers: new Headers(), ok: true, status: 200 };
+    };
+
+    it("sends the sign-in as a bearer when no service token is set", async () => {
+        expect.assertions(2);
+
+        const fetchImpl = vi.fn<HealthFetch>(ok);
+        const result = await probeHealth({ baseUrl: "https://app.example.com", env: {}, fetchImpl, resolveOAuthToken: async () => "oauth:abc" });
+
+        expect(result.error).toBeUndefined();
+        expect(fetchImpl.mock.calls[0]?.[1].headers).toStrictEqual({ authorization: "Bearer oauth:abc" });
+    });
+
+    it("lets a service token win and does not ask for the sign-in", async () => {
+        expect.assertions(2);
+
+        const fetchImpl = vi.fn<HealthFetch>(ok);
+        const resolveOAuthToken = vi.fn<NonNullable<Parameters<typeof probeHealth>[0]["resolveOAuthToken"]>>(async () => "oauth:abc");
+
+        await probeHealth({
+            baseUrl: "https://app.example.com",
+            env: { CF_ACCESS_CLIENT_ID: "id", CF_ACCESS_CLIENT_SECRET: "secret" },
+            fetchImpl,
+            resolveOAuthToken,
+        });
+
+        expect(fetchImpl.mock.calls[0]?.[1].headers).toStrictEqual({ "CF-Access-Client-Id": "id", "CF-Access-Client-Secret": "secret" });
+        expect(resolveOAuthToken).not.toHaveBeenCalled();
+    });
+
+    it("never sends the sign-in over plain http", async () => {
+        expect.assertions(1);
+
+        const fetchImpl = vi.fn<HealthFetch>(ok);
+
+        await probeHealth({ baseUrl: "http://app.example.com", env: {}, fetchImpl, resolveOAuthToken: async () => "oauth:abc" });
+
+        expect(fetchImpl.mock.calls[0]?.[1].headers).toStrictEqual({});
+    });
+
+    it("does not send a token a header cannot carry", async () => {
+        expect.assertions(1);
+
+        const fetchImpl = vi.fn<HealthFetch>(ok);
+
+        await probeHealth({ baseUrl: "https://app.example.com", env: {}, fetchImpl, resolveOAuthToken: async () => "oauth:abc\r\nx-evil: 1" });
+
+        expect(fetchImpl.mock.calls[0]?.[1].headers).toStrictEqual({});
+    });
+
+    it("tells a refused sign-in to log in again, and names no secret", async () => {
+        expect.assertions(3);
+
+        const fetchImpl = vi.fn<HealthFetch>(async () => {
+            return { headers: new Headers(), ok: false, status: 401 };
+        });
+        const result = await probeHealth({ baseUrl: "https://app.example.com", env: {}, fetchImpl, resolveOAuthToken: async () => "oauth:abc" });
+
+        expect(result.error).toContain("lunora access login https://app.example.com");
+        expect(result.error).toContain("sign-in sent");
+        expect(result.error).not.toContain("oauth:abc");
+    });
+
+    it("points an unauthenticated 401 at the login command", async () => {
+        expect.assertions(1);
+
+        const fetchImpl = vi.fn<HealthFetch>(async () => {
+            return { headers: new Headers(), ok: false, status: 401 };
+        });
+        const result = await probeHealth({ baseUrl: "https://app.example.com", env: {}, fetchImpl, resolveOAuthToken: async () => undefined });
+
+        expect(result.error).toContain("lunora access login https://app.example.com --client-id");
+    });
+
+    it("names the stored sign-in, not a service token, when Access redirects it to its login", async () => {
+        expect.assertions(2);
+
+        const fetchImpl = vi.fn<HealthFetch>(async () => {
+            return {
+                headers: new Headers({ location: "https://team.cloudflareaccess.com/cdn-cgi/access/login" }),
+                ok: false,
+                status: 302,
+            };
+        });
+        const result = await probeHealth({ baseUrl: "https://app.example.com", env: {}, fetchImpl, resolveOAuthToken: async () => "oauth:abc" });
+
+        expect(result.error).toContain("refused the stored sign-in");
+        expect(result.error).not.toContain("CF_ACCESS_CLIENT_ID");
+    });
+
+    it("does not suggest a login the CLI would refuse for an http probe URL", async () => {
+        expect.assertions(1);
+
+        const fetchImpl = vi.fn<HealthFetch>(async () => {
+            return { headers: new Headers(), ok: false, status: 401 };
+        });
+        const result = await probeHealth({ baseUrl: "http://app.example.com", env: {}, fetchImpl, resolveOAuthToken: async () => undefined });
+
+        expect(result.error).not.toContain("lunora access login");
+    });
+
+    it("looks the sign-in up before the probe's deadline starts", async () => {
+        expect.assertions(2);
+
+        let clock = 0;
+        // The readiness route 404s on an older deployment, and the probe only falls through to the next path while it has time left.
+        const fetchImpl = vi.fn<HealthFetch>(async (url) => {
+            return {
+                headers: new Headers(),
+                ok: !url.endsWith(HEALTH_READY_PATH),
+                status: url.endsWith(HEALTH_READY_PATH) ? 404 : 200,
+            };
+        });
+        const slowRenewal = async (): Promise<string> => {
+            clock += 60_000;
+
+            return "oauth:abc";
+        };
+        const result = await probeHealth({
+            baseUrl: "https://app.example.com",
+            deadlineMs: 10_000,
+            env: {},
+            fetchImpl,
+            now: () => clock,
+            paths: [HEALTH_READY_PATH, HEALTH_PATH],
+            resolveOAuthToken: slowRenewal,
+        });
+
+        expect(result.error).toBeUndefined();
+        expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not follow a redirect that would carry the bearer elsewhere, nor print its destination", async () => {
+        expect.assertions(2);
+
+        const fetchImpl = vi.fn<HealthFetch>(async () => {
+            return { headers: new Headers({ location: "https://evil.example/?t=oauth:abc" }), ok: false, status: 302 };
+        });
+        const result = await probeHealth({ baseUrl: "https://app.example.com", env: {}, fetchImpl, resolveOAuthToken: async () => "oauth:abc" });
+
+        expect(fetchImpl).toHaveBeenCalledTimes(1);
+        expect(result.error).not.toContain("evil.example");
     });
 });

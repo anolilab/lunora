@@ -43,7 +43,7 @@ import { Project } from "ts-morph";
 
 import { DEFAULT_GLOBAL_DATABASE } from "../../../../../shared/global-database";
 import { REPROJECTION_MIGRATION_PREFIX, reprojectionMigrationTable } from "../../../../../shared/reprojection-id";
-import { resolveAdminBearer, targetsRemoteWorker } from "../../util/admin-token";
+import { resolveAdminCredential, targetsRemoteWorker } from "../../util/admin-token";
 import { adminFetch, normalizeAdminBaseUrl, resolveAdminBaseUrl } from "../../util/admin-url";
 import { acquirePidLock } from "../../util/checkout-lock";
 import type { Refusal } from "../../util/exit-code";
@@ -699,7 +699,7 @@ const resolveValidatedTable = (cwd: string, options: MigrateDataCommandOptions):
  * Validate the guards (`--prod`/`--yes`), token, target table, and fetch impl
  * for a data migration. Returns `undefined` after logging when any check fails.
  */
-const resolveMigrateDataRequest = (options: MigrateDataCommandOptions): MigrateDataRequest | Refusal => {
+const resolveMigrateDataRequest = async (options: MigrateDataCommandOptions): Promise<MigrateDataRequest | Refusal> => {
     const cwd = options.cwd ?? process.cwd();
 
     if (options.prod && options.url === undefined) {
@@ -729,10 +729,12 @@ const resolveMigrateDataRequest = (options: MigrateDataCommandOptions): MigrateD
     // made `migrate up/down/status` the one admin command that still demanded a
     // flag against the local worker, where `lunora dev` has already written the
     // token into `.dev.vars`.
-    const { token } = resolveAdminBearer({ cwd, token: options.token, url: baseUrl });
+    const { token } = await resolveAdminCredential({ cwd, token: options.token, url: baseUrl });
 
     if (!token) {
-        options.logger.error("admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)");
+        options.logger.error(
+            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`",
+        );
 
         return { refused: EXIT_CODE.AUTH };
     }
@@ -821,7 +823,7 @@ const buildMigrateArgs = (options: MigrateDataCommandOptions): Record<string, un
  * every live shard of that table and rolls up the per-shard outcomes.
  */
 const runMigrateDataCommand = async (options: MigrateDataCommandOptions): Promise<MigrateDataCommandResult> => {
-    const request = resolveMigrateDataRequest(options);
+    const request = await resolveMigrateDataRequest(options);
 
     if (isRefusal(request)) {
         // `resolveMigrateDataRequest` logged the reason; its code says which kind.

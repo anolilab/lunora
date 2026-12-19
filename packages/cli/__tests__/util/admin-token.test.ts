@@ -1,10 +1,11 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { resolveAdminBearer } from "../../src/util/admin-token";
+import { storePath } from "../../src/util/access-oauth";
+import { resolveAdminBearer, resolveAdminCredential } from "../../src/util/admin-token";
 
 /** A project root whose `.dev.vars` holds `token`, or none at all when omitted. */
 const projectWith = (token?: string): string => {
@@ -86,5 +87,88 @@ describe("resolveAdminBearer", () => {
         expect.assertions(1);
 
         expect(resolveAdminBearer({ cwd: projectWith("") })).toStrictEqual({});
+    });
+});
+
+describe("resolveAdminCredential", () => {
+    const original = process.env["LUNORA_ADMIN_TOKEN"];
+    const remote = "https://app.example.com";
+
+    beforeEach(() => {
+        delete process.env["LUNORA_ADMIN_TOKEN"];
+    });
+
+    afterEach(() => {
+        if (original === undefined) {
+            delete process.env["LUNORA_ADMIN_TOKEN"];
+        } else {
+            process.env["LUNORA_ADMIN_TOKEN"] = original;
+        }
+    });
+
+    /** An XDG config home whose store holds a still-valid sign-in for `origin`. */
+    const configWithSignIn = (origin: string): Record<string, string> => {
+        const home = mkdtempSync(join(tmpdir(), "lunora-admin-credential-"));
+        const env = { XDG_CONFIG_HOME: home };
+
+        mkdirSync(dirname(storePath(env)), { recursive: true });
+        writeFileSync(
+            storePath(env),
+            JSON.stringify({
+                [origin]: {
+                    accessToken: "oauth:stored",
+                    clientId: "cid",
+                    expiresAt: Date.now() + 600_000,
+                    tokenEndpoint: "https://team.cloudflareaccess.com/token",
+                },
+            }),
+            "utf8",
+        );
+
+        return env;
+    };
+
+    it("falls back to the stored Access sign-in for a deployed https worker", async () => {
+        expect.assertions(1);
+
+        await expect(resolveAdminCredential({ cwd: projectWith(), url: remote }, { env: configWithSignIn(remote) })).resolves.toStrictEqual({
+            source: "access",
+            token: "oauth:stored",
+        });
+    });
+
+    it("lets an explicit token win over the stored sign-in", async () => {
+        expect.assertions(1);
+
+        await expect(resolveAdminCredential({ cwd: projectWith(), token: "from-flag", url: remote }, { env: configWithSignIn(remote) })).resolves.toStrictEqual(
+            {
+                source: "flag",
+                token: "from-flag",
+            },
+        );
+    });
+
+    it("never sends the stored sign-in to a different origin", async () => {
+        expect.assertions(1);
+
+        const env = configWithSignIn(remote);
+
+        await expect(resolveAdminCredential({ cwd: projectWith(), url: "https://other.example.com" }, { env })).resolves.toStrictEqual({});
+    });
+
+    it("never sends a sign-in over http, even one stored under that http origin", async () => {
+        expect.assertions(1);
+
+        await expect(
+            resolveAdminCredential({ cwd: projectWith(), url: "http://app.example.com" }, { env: configWithSignIn("http://app.example.com") }),
+        ).resolves.toStrictEqual({});
+    });
+
+    it("does not read the stored sign-in for a loopback worker, whose credential is .dev.vars", async () => {
+        expect.assertions(1);
+
+        await expect(
+            resolveAdminCredential({ cwd: projectWith(), url: "https://localhost:8787" }, { env: configWithSignIn("https://localhost:8787") }),
+        ).resolves.toStrictEqual({});
     });
 });

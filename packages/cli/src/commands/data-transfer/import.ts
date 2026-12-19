@@ -10,7 +10,7 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 
 import { createExportEndTracker } from "../../../../../shared/export-end";
-import { resolveAdminBearer, targetsRemoteWorker } from "../../util/admin-token";
+import { resolveAdminCredential, targetsRemoteWorker } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { Refusal } from "../../util/exit-code";
 import { EXIT_CODE, isRefusal } from "../../util/exit-code";
@@ -233,10 +233,12 @@ const resolveImportRequest = async (options: ImportCommandOptions): Promise<Impo
         return { refused: EXIT_CODE.USAGE };
     }
 
-    const { token } = resolveAdminBearer({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
+    const { token } = await resolveAdminCredential({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
 
     if (!token) {
-        options.logger.error("admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)");
+        options.logger.error(
+            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`",
+        );
 
         return { refused: EXIT_CODE.AUTH };
     }

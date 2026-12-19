@@ -12,7 +12,7 @@ import { rename, unlink } from "node:fs/promises";
 import { LunoraError } from "@lunora/errors";
 
 import { exportEndRows } from "../../../../../shared/export-end";
-import { resolveAdminBearer } from "../../util/admin-token";
+import { resolveAdminCredential } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { Refusal } from "../../util/exit-code";
 import { EXIT_CODE, exitCodeForStatus, isRefusal } from "../../util/exit-code";
@@ -318,7 +318,7 @@ interface ExportRequest {
  */
 const EXPORT_MISSING_URL = "--prod needs a Worker url (refusing to export from the implicit localhost worker)";
 
-const resolveExportRequest = (options: ExportCommandOptions): ExportRequest | Refusal => {
+const resolveExportRequest = async (options: ExportCommandOptions): Promise<ExportRequest | Refusal> => {
     if (options.prod && options.url === undefined) {
         options.logger.error(options.missingUrlHint ?? EXPORT_MISSING_URL);
 
@@ -336,10 +336,12 @@ const resolveExportRequest = (options: ExportCommandOptions): ExportRequest | Re
         return { refused: EXIT_CODE.USAGE };
     }
 
-    const { token } = resolveAdminBearer({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
+    const { token } = await resolveAdminCredential({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
 
     if (!token) {
-        options.logger.error("admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)");
+        options.logger.error(
+            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`",
+        );
 
         return { refused: EXIT_CODE.AUTH };
     }
@@ -365,7 +367,7 @@ const runExportCommand = async (options: ExportCommandOptions): Promise<ExportCo
     }
 
     const { destination } = resolvedOutput;
-    const request = resolveExportRequest(options);
+    const request = await resolveExportRequest(options);
 
     if (isRefusal(request)) {
         // `resolveExportRequest` logged the reason; its code says which kind, and a missing --prod url keeps its hint.

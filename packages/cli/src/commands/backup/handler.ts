@@ -28,7 +28,7 @@ import { isInteractive, promptYesNo } from "@lunora/config/cli";
 import type { BackupManifestEntry, BackupRetentionPreview, PrunedBackups } from "@lunora/runtime";
 import { backupObjectKeyOfManifest } from "@lunora/runtime";
 
-import { resolveAdminBearer, targetsRemoteWorker } from "../../util/admin-token";
+import { resolveAdminCredential, targetsRemoteWorker } from "../../util/admin-token";
 import { adminFetch, resolveAdminBaseUrl } from "../../util/admin-url";
 import type { CommandHandler } from "../../util/command";
 import { defineHandler } from "../../util/command";
@@ -391,7 +391,7 @@ interface PitrRequest {
 }
 
 /** Validate the guards and resolve the token / URL / fetch for a `pitr` call. Logs and returns `undefined` on any failure. */
-const resolvePitrRequest = (options: BackupCommandOptions): PitrRequest | Refusal => {
+const resolvePitrRequest = async (options: BackupCommandOptions): Promise<PitrRequest | Refusal> => {
     if (options.prod && options.url === undefined) {
         options.logger.error("--prod needs --url or a project linked to production with `lunora link` (refusing to target the implicit localhost worker)");
 
@@ -424,10 +424,12 @@ const resolvePitrRequest = (options: BackupCommandOptions): PitrRequest | Refusa
     // Through the shared resolver, like this file's other two admin paths, and
     // after `baseUrl` because the `.dev.vars` fallback is loopback-gated. `pitr`
     // was the one leg still reading `--token`/the environment only.
-    const { token } = resolveAdminBearer({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
+    const { token } = await resolveAdminCredential({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
 
     if (!token) {
-        options.logger.error("admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)");
+        options.logger.error(
+            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`",
+        );
 
         return { refused: EXIT_CODE.AUTH };
     }
@@ -457,7 +459,7 @@ const buildPitrArgs = (options: BackupCommandOptions, isRestore: boolean): Recor
 };
 
 const runBackupPitr = async (options: BackupCommandOptions): Promise<BackupCommandResult> => {
-    const request = resolvePitrRequest(options);
+    const request = await resolvePitrRequest(options);
 
     if (isRefusal(request)) {
         // The resolver logged the reason; its code says which kind it was.
@@ -491,7 +493,7 @@ const runBackupPitr = async (options: BackupCommandOptions): Promise<BackupComma
  * operator unable to say which copy of a snapshot they are about to restore.
  * `undefined` means the target could not be resolved and the reason is logged.
  */
-const resolveDestination = (options: BackupCommandOptions, cwd: string): BackupDestination | Refusal => {
+const resolveDestination = async (options: BackupCommandOptions, cwd: string): Promise<BackupDestination | Refusal> => {
     if (options.bucket === undefined) {
         // `--prefix` selects a key prefix INSIDE an R2 bucket; a local directory
         // has no such thing. Refused rather than ignored, exactly as `retention`
@@ -521,10 +523,12 @@ const resolveDestination = (options: BackupCommandOptions, cwd: string): BackupD
         return { refused: EXIT_CODE.USAGE };
     }
 
-    const { token } = resolveAdminBearer({ cwd, token: options.token, url: baseUrl });
+    const { token } = await resolveAdminCredential({ cwd, token: options.token, url: baseUrl });
 
     if (!token) {
-        options.logger.error("admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)");
+        options.logger.error(
+            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`",
+        );
 
         return { refused: EXIT_CODE.AUTH };
     }
@@ -544,7 +548,7 @@ const resolveDestination = (options: BackupCommandOptions, cwd: string): BackupD
  * Resolve the admin bearer + base URL for the two worker-answered backup verbs
  * (`retention`, `prune`). Logs and returns `undefined` on any failure.
  */
-const resolveBackupAdminRequest = (options: BackupCommandOptions): { baseUrl: string; fetchImpl: FetchLike; token: string } | Refusal => {
+const resolveBackupAdminRequest = async (options: BackupCommandOptions): Promise<{ baseUrl: string; fetchImpl: FetchLike; token: string } | Refusal> => {
     // `--bucket` / `--prefix` / `--dir` choose a destination for the snapshot
     // verbs; these two ask the worker about its own configured store, so a
     // destination flag would be silently ignored. On the command with no undo,
@@ -581,10 +585,12 @@ const resolveBackupAdminRequest = (options: BackupCommandOptions): { baseUrl: st
     // The same resolution `backup list --bucket` uses, so one command does not
     // have two token stories: against a local dev worker `list` reads
     // `.dev.vars` and these would have failed without a flag.
-    const { token } = resolveAdminBearer({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
+    const { token } = await resolveAdminCredential({ cwd: options.cwd ?? process.cwd(), token: options.token, url: baseUrl });
 
     if (!token) {
-        options.logger.error("admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only)");
+        options.logger.error(
+            "admin token required — pass --token, set LUNORA_ADMIN_TOKEN, or add it to .dev.vars (local targets only); behind Cloudflare Access, `lunora access login <url> --client-id <id>`",
+        );
 
         return { refused: EXIT_CODE.AUTH };
     }
@@ -615,7 +621,7 @@ const reportSelection = (options: BackupCommandOptions, preview: BackupRetention
  * because eligibility turns on a marker the CLI cannot see from a listing.
  */
 const runBackupRetention = async (options: BackupCommandOptions): Promise<BackupCommandResult> => {
-    const request = resolveBackupAdminRequest(options);
+    const request = await resolveBackupAdminRequest(options);
 
     if (isRefusal(request)) {
         // The resolver logged the reason; its code says which kind it was.
@@ -699,7 +705,7 @@ const reportPruneResult = (options: BackupCommandOptions, result: PrunedBackups)
  * prevent — so a script says `--yes` and means it.
  */
 const runBackupPrune = async (options: BackupCommandOptions): Promise<BackupCommandResult> => {
-    const request = resolveBackupAdminRequest(options);
+    const request = await resolveBackupAdminRequest(options);
 
     if (isRefusal(request)) {
         // The resolver logged the reason; its code says which kind it was.
@@ -805,7 +811,7 @@ const dispatchBackupSubcommand = async (options: BackupCommandOptions, cwd: stri
             return unreachable;
         }
 
-        const destination = resolveDestination(options, cwd);
+        const destination = await resolveDestination(options, cwd);
 
         if (isRefusal(destination)) {
             // The resolver logged the reason; its code says which kind it was.
