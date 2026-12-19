@@ -4,7 +4,7 @@
  * Everything the calling model controls (function path, argument names and values,
  * shard key, idempotency key) is untrusted here: the model, or text it was shown,
  * chose it, and the client renders this message for a human. Each such value goes
- * through {@link show}, which clips it and escapes what could change how the
+ * through {@link render}, which clips it and escapes what could change how the
  * client draws the line. The fixed wording around it is ours.
  */
 
@@ -30,12 +30,16 @@ const MAX_ARGS_SHOWN = 12;
 /**
  * What is escaped as `\uXXXX`: control, format (bidi overrides, zero-width), separator
  * (other than a plain space), private-use and unassigned characters, which can hide or
- * reorder text, and the characters Markdown or HTML renderers act on, which could turn
- * a value into a tag, emphasis, code or (the parentheses) the target of a link or image.
- * Brackets stay literal: JSON arrays are everywhere in an argument list, and `[text]`
- * without a `(target)` renders as plain text.
+ * reorder text; combining marks, which include variation selectors and the grapheme
+ * joiner and can be stacked to overdraw neighbouring text; the Hangul fillers, which are
+ * letters that draw blank; and the characters Markdown or HTML renderers act on, which
+ * could turn a value into a tag, emphasis, code or (the parentheses) the target of a link
+ * or image. Brackets stay literal: JSON arrays are everywhere in an argument list, and
+ * `[text]` without a `(target)` renders as plain text. A bare URL stays literal too: the
+ * clients that autolink it make the person click, and escaping `:` and `/` would make
+ * every URL argument unreadable.
  */
-const ESCAPED = /[\p{C}\p{Z}<>&`*~()]/gu;
+const ESCAPED = /[\p{C}\p{M}\p{Z}<>&_`*~()\u115F\u1160\u3164\uFFA0]/gu;
 
 const BACKSLASH = String.fromCodePoint(0x5c);
 
@@ -69,8 +73,8 @@ const clip = (text: string, max: number): { shown: string; total: number } => {
     return { shown, total };
 };
 
-/** `value` as one escaped JSON line, cut to `max` code points with the cut stated. */
-const show = (value: unknown, max: number): string => {
+/** `value` as one escaped JSON line, cut to `max` code points with the cut stated; `cut` says whether it was. */
+const render = (value: unknown, max: number): { cut: boolean; text: string } => {
     let text: string;
 
     try {
@@ -86,7 +90,7 @@ const show = (value: unknown, max: number): string => {
     const { shown, total } = clip(text, max);
     const escaped = shown.replaceAll(ESCAPED, escapeChar);
 
-    return total > max ? `${escaped} [+${String(total - max)} chars not shown]` : escaped;
+    return total > max ? { cut: true, text: `${escaped} [+${String(total - max)} chars not shown]` } : { cut: false, text: escaped };
 };
 
 /** The size of a value, so a human sees "an array of 400 rows" even when the rows are cut. */
@@ -118,6 +122,14 @@ const OPERATION: Record<WritePromptInput["kind"], string> = {
  */
 const renderWritePrompt = (write: WritePromptInput): string => {
     const names = Object.keys(write.args);
+    let partial = names.length > MAX_ARGS_SHOWN;
+    const show = (value: unknown, max: number): string => {
+        const { cut, text } = render(value, max);
+
+        partial ||= cut;
+
+        return text;
+    };
     const lines = [
         "An AI agent asks to run a write on your Lunora deployment.",
         `[DESTRUCTIVE] ${OPERATION[write.kind]}`,
@@ -133,6 +145,11 @@ const renderWritePrompt = (write: WritePromptInput): string => {
 
     if (names.length > MAX_ARGS_SHOWN) {
         lines.push(`[+${String(names.length - MAX_ARGS_SHOWN)} more arguments not shown]`);
+    }
+
+    // The write runs with the whole value, so a partial view must say so where the person decides.
+    if (partial) {
+        lines.push("PARTIAL VIEW: the write runs with the full arguments, including what is not shown above. Decline if you cannot judge it from this.");
     }
 
     lines.push("Accept to run this write once. Decline or cancel to run nothing.");

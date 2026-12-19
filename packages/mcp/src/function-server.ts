@@ -14,7 +14,7 @@ import { errorFromThrown, errorResult, jsonResultReplacer, ok, okStructured } fr
 import type { ToolResult } from "./tool-types";
 import { readArgumentsBag } from "./tools";
 import type { HumanApproval } from "./write-confirmation";
-import { readConfirmation, screenWriteConfirmation } from "./write-confirmation";
+import { askPersonToApprove, readConfirmation, screenWriteConfirmation } from "./write-confirmation";
 
 /**
  * Serve a developer's own Lunora app over MCP: one tool per query, mutation,
@@ -139,15 +139,18 @@ const runWrite = async (
     coerceArgs(route.argsSchema, rawArgs);
 
     const confirmation = readConfirmation(input);
-    const gate = await screenWriteConfirmation(
-        client,
-        { args: rawArgs, functionPath: route.path, idempotencyKey: confirmation.idempotencyKey, kind, shardKey, tool },
-        confirmation,
-        route.sensitiveArgs,
-        // The function is named by the tool, so the second call resends only what the input carries.
-        ["args", "shardKey", "idempotencyKey"],
-        approve,
-    );
+    const proposal = { args: rawArgs, functionPath: route.path, idempotencyKey: confirmation.idempotencyKey, kind, shardKey, tool };
+    const gate =
+        approve === undefined
+            ? await screenWriteConfirmation(
+                  client,
+                  proposal,
+                  confirmation,
+                  route.sensitiveArgs,
+                  // The function is named by the tool, so the second call resends only what the input carries.
+                  ["args", "shardKey", "idempotencyKey"],
+              )
+            : await askPersonToApprove(client, proposal, route.sensitiveArgs, approve);
 
     if (gate !== undefined) {
         return gate;

@@ -105,10 +105,12 @@ later, and two identical calls ask twice.
 
 Everything the model controls in the prompt is shown as JSON, clipped to 160
 characters per value and 12 arguments (what is cut is counted, never dropped
-silently) and escaped: control, bidi and zero-width characters, `<`, `>`, `&`,
-backticks, `*`, `~` and parentheses become `\uXXXX`, so a value cannot hide text,
-forge a line or become a tag or link. A clipped view is a real limit: for a very
-large argument the person sees a preview and its size, not the whole value.
+silently) and escaped: control, bidi and zero-width characters, combining marks,
+`<`, `>`, `&`, `_`, backticks, `*`, `~` and parentheses become `\uXXXX`, so a value
+cannot hide text, forge a line or become markup. A clipped view is a real limit:
+for a very large argument the person sees a preview and its size, not the whole
+value, and when anything was cut the prompt says `PARTIAL VIEW` and that the write
+runs with the full arguments.
 
 Elicitation changes how an allowed write is **confirmed**, never what is allowed:
 `allowWrites`, the token scopes and the function allowlist run first. Pass
@@ -306,7 +308,7 @@ Requirements and behaviour:
 - **One tool per query, mutation, action and stream.** Internal functions are not listed. The tool name is the function path with non-identifier characters replaced by `_` (`billing/invoices:create` → `billing_invoices_create`). Construction rejects if two functions map to one name or a name exceeds 64 characters.
 - **The MCP SDK loads on first use.** `createFunctionMcpServer`, `createToolServer` and the docs and local servers are async: they `import()` `@modelcontextprotocol/sdk` when the first server is built, so a Worker that mounts MCP does not evaluate the SDK at startup. `createPaidMcpServer` stays synchronous (register tools at module scope as before); its `fetchHandler` loads the SDK on the first request.
 - **Descriptions come from the doc comment** above `export const name = query(…)`. A function without one gets a generated sentence.
-- **Writes are off by default.** With `allowWrites: false`, mutation and action tools are not listed and a direct call is refused. With it on, each write is confirmed as in [Write confirmation](#write-confirmation): the person is asked through the client when it supports elicitation, else the two-step digest handshake runs. The digest is keyed by `token`, so writes need one. A write tool has no `outputSchema`, because a digest call's first result is a proposal rather than the function's result.
+- **Writes are off by default.** With `allowWrites: false`, mutation and action tools are not listed and a direct call is refused. With it on, each write is confirmed as in [Write confirmation](#write-confirmation): the person is asked through the client when it supports elicitation, else the two-step digest handshake runs. Writes need a `token` on either path: the digest is keyed by it, and a write without one is refused before the person is asked. A write tool has no `outputSchema`, because a digest call's first result is a proposal rather than the function's result.
 - **Arguments are decoded.** A `v.bigint()` argument arrives as a decimal string and is converted back to a `bigint`; a `v.bytes()` argument arrives as base64 and is converted to an `ArrayBuffer`. A nullable or union argument is decoded through the one branch the value fits: its JSON type, its `const`, the `const` properties of an object (a discriminator), and the carrier of a string (a decimal for `v.bigint()`, canonical base64 for `v.bytes()`). A value that still fits several branches (`v.union(v.string(), v.bigint())` with `"5"`) is sent as it is, because picking one would guess. A decimal string whose length is a multiple of four is also canonical base64, so a `v.bigint()`-or-`v.bytes()` union leaves it as it is.
 - **Results match `.output()`.** A declared object output is returned as `structuredContent` and checked against the `outputSchema`. A non-object output is wrapped as `{ result }`, because MCP requires an object root. `result` is not required in that wrapper, since a handler whose output is optional returns `undefined`, which arrives as an empty object. An object output that returns `undefined` is sent as `{}`, and its `outputSchema` admits the empty object, because the document does not say whether an output can be absent. The same schema therefore accepts `{}` for a required object output too. A function with no `.output()` has no `outputSchema`.
 - **A changed document is announced on the next request.** `openRpcSpec` may be a function that returns the document, and it is read on each `tools/list` and `tools/call`. The tools are rebuilt, and the client is told its tool list changed, when a request finds the document different. A host that wants the change announced before any request has to make a request itself, or watch the file as `lunora mcp serve --functions` does.

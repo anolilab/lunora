@@ -118,8 +118,10 @@ interface McpAccessTokenClaims {
  */
 type McpAuthProtect = (handler: (request: Request, claims: McpAccessTokenClaims) => Promise<Response>) => McpFetchHandler;
 
-/** Server options, or a function deriving them from the request's verified claims. */
-type AuthedMcpServerOptions = ((claims: McpAccessTokenClaims) => LunoraMcpServerOptions | Promise<LunoraMcpServerOptions>) | LunoraMcpServerOptions;
+/** Server options, or a function deriving them from the request's verified claims. No `elicitWrites`: a stateless request has no session to ask. */
+type AuthedMcpServerOptions =
+    | ((claims: McpAccessTokenClaims) => Omit<LunoraMcpServerOptions, "elicitWrites"> | Promise<Omit<LunoraMcpServerOptions, "elicitWrites">>)
+    | Omit<LunoraMcpServerOptions, "elicitWrites">;
 
 interface AuthedMcpFetchHandlerOptions {
     /**

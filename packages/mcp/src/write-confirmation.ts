@@ -153,6 +153,32 @@ const CONFIRMATION_TTL_MS: number = REVIEW_WINDOW_MS;
 const DIGEST_SEPARATOR = ".";
 
 /**
+ * The deployment's bearer, or a refusal. Refused rather than defaulted. `?? ""` made a
+ * tokenless client sign with a key that is a public constant — every input to it is then
+ * knowable, so anyone could mint a digest that verifies and the handshake would still LOOK
+ * like it was working. A tokenless server cannot run a write anyway (`assertRunnable` reads
+ * admin-gated routes), so refusing costs nothing real and removes a silent downgrade of the
+ * only secret in the key.
+ *
+ * Asking the person does not need the bearer, but the refusal stays on that path too: a
+ * per-function server with no token answered `UNAUTHORIZED` to every write, and elicitation
+ * adds a way to confirm a write, so it must not let an accepted prompt run one the server
+ * refused.
+ */
+const requireToken = (client: LunoraClient): string => {
+    const token = client.getAuthToken();
+
+    if (token === null || token === "") {
+        throw new LunoraError(
+            "UNAUTHORIZED",
+            "write confirmation needs a bearer token for this deployment: it is the secret half of the digest key, and without it a digest would be forgeable by anyone.",
+        );
+    }
+
+    return token;
+};
+
+/**
  * The signing secret: this deployment's identity.
  *
  * The URL names WHICH deployment a digest is good for (one minted against
@@ -163,24 +189,7 @@ const DIGEST_SEPARATOR = ".";
  * never discloses its key, so returning the digest to the model discloses
  * nothing about the token.
  */
-const digestSecret = (client: LunoraClient): string => {
-    const token = client.getAuthToken();
-
-    // Refused rather than defaulted. `?? ""` made a tokenless client sign with a
-    // key that is a public constant — every input to it is then knowable, so
-    // anyone could mint a digest that verifies and the handshake would still
-    // LOOK like it was working. A tokenless server cannot run a write anyway
-    // (`assertRunnable` reads admin-gated routes), so refusing costs nothing
-    // real and removes a silent downgrade of the only secret in the key.
-    if (token === null || token === "") {
-        throw new LunoraError(
-            "UNAUTHORIZED",
-            "write confirmation needs a bearer token for this deployment: it is the secret half of the digest key, and without it a digest would be forgeable by anyone.",
-        );
-    }
-
-    return `${DIGEST_DOMAIN}\u0000${client.url}\u0000${token}`;
-};
+const digestSecret = (client: LunoraClient): string => `${DIGEST_DOMAIN}\u0000${client.url}\u0000${requireToken(client)}`;
 
 /**
  * The exact bytes a digest signs. Sorted-key JSON at every depth, so
@@ -346,13 +355,21 @@ const actionRequired = (
  * Ask the person to approve `proposal` and map their answer: `undefined` (run it)
  * only for an explicit accept. Decline, cancel, and any failure to ask all refuse
  * with nothing written — a prompt that errored or timed out is not a yes, and it
- * must not fall back to a digest the model could supply itself.
+ * must not fall back to a digest the model could supply itself. A tokenless client
+ * throws before the person is asked ({@link requireToken}).
  *
  * The person sees {@link displayedProposal}, so a `v.sensitive` value is masked
  * here as it is in the digest proposal. What runs afterwards is `proposal`
  * itself, held in this call: there is no token to edit or replay.
  */
-const askPerson = async (proposal: ProposedWrite, sensitiveArgs: ReadonlyArray<string>, approve: HumanApproval): Promise<ToolResult | undefined> => {
+const askPersonToApprove = async (
+    client: LunoraClient,
+    proposal: ProposedWrite,
+    sensitiveArgs: ReadonlyArray<string>,
+    approve: HumanApproval,
+): Promise<ToolResult | undefined> => {
+    requireToken(client);
+
     let answer: Awaited<ReturnType<HumanApproval>>;
 
     try {
@@ -395,8 +412,8 @@ const askPerson = async (proposal: ProposedWrite, sensitiveArgs: ReadonlyArray<s
  * confirmation was accepted. The refusal names the window instead, so the client
  * goes back through its own review.
  *
- * With `approve` the person is asked instead and the digest is not consulted
- * ({@link askPerson}).
+ * A write confirmed by asking the person never comes through here: the caller
+ * branches to {@link askPersonToApprove}, which does not consult the digest.
  */
 const screenWriteConfirmation = async (
     client: LunoraClient,
@@ -404,12 +421,7 @@ const screenWriteConfirmation = async (
     confirmation: WriteConfirmation,
     sensitiveArgs: ReadonlyArray<string> = [],
     resend: ReadonlyArray<string> = GENERIC_RESEND_FIELDS,
-    approve?: HumanApproval,
 ): Promise<ToolResult | undefined> => {
-    if (approve !== undefined) {
-        return askPerson(proposal, sensitiveArgs, approve);
-    }
-
     if (!confirmation.confirmed || confirmation.actionDigest === undefined) {
         return actionRequired(proposal, await computeActionDigest(client, proposal), sensitiveArgs, resend);
     }
@@ -434,4 +446,4 @@ const screenWriteConfirmation = async (
 };
 
 export type { HumanApproval };
-export { CONFIRMATION_TTL_MS, readConfirmation, screenWriteConfirmation, WRITE_CONFIRMATION_PROPERTIES };
+export { askPersonToApprove, CONFIRMATION_TTL_MS, readConfirmation, screenWriteConfirmation, WRITE_CONFIRMATION_PROPERTIES };

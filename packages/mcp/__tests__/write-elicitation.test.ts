@@ -1,5 +1,5 @@
 import type { FunctionDescriptor } from "@lunora/client";
-import type { LunoraAdminClient } from "@lunora/client/admin";
+import { LunoraAdminClient } from "@lunora/client/admin";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -11,6 +11,7 @@ import type { ElicitingServer } from "../src/elicitation";
 import { humanApprovalFor } from "../src/elicitation";
 import { createFunctionMcpServer } from "../src/function-server";
 import { createMcpFetchHandler } from "../src/http";
+import { createLocalMcpServer } from "../src/local";
 import { createLunoraMcpServer } from "../src/server";
 import { callTool } from "../src/tools";
 import { CONFIRMATION_TTL_MS } from "../src/write-confirmation";
@@ -37,7 +38,7 @@ const FUNCTIONS: FunctionDescriptor[] = [
 ];
 
 /** A deployment double that records what ran. `getAuthToken` and `url` are what the digest path keys on. */
-const mockClient = () => {
+const mockClient = (token: string | null = "admin-token") => {
     const action = vi.fn<(...call: unknown[]) => Promise<{ ran: string }>>(async () => {
         return { ran: "action" };
     });
@@ -46,7 +47,7 @@ const mockClient = () => {
     });
     const client = {
         action,
-        getAuthToken: () => "admin-token",
+        getAuthToken: () => token,
         listFunctions: vi.fn<() => Promise<FunctionDescriptor[]>>(async () => FUNCTIONS),
         mutation,
         url: "https://app.example.workers.dev",
@@ -223,6 +224,19 @@ describe("a write confirmed by asking the person (callTool)", () => {
         expect(mock.mutation).not.toHaveBeenCalled();
     });
 
+    it("refuses a tokenless write before asking the person, as the digest path does", async () => {
+        expect.assertions(4);
+
+        const mock = mockClient(null);
+        const approve = vi.fn<() => Promise<"accept">>(async () => "accept");
+        const result = await callTool(mock.client, "lunora_run_mutation", SEND, true, false, false, approve);
+
+        expect(result.isError).toBe(true);
+        expect(result.structuredContent).toMatchObject({ code: "UNAUTHORIZED" });
+        expect(approve).not.toHaveBeenCalled();
+        expect(mock.mutation).not.toHaveBeenCalled();
+    });
+
     it("keeps the digest handshake when no approval is supplied", async () => {
         expect.assertions(3);
 
@@ -290,6 +304,34 @@ describe("the approval prompt", () => {
         expect(prompt).toContain(String.raw`\u202e`);
         expect(prompt).toContain(String.raw`\u200b`);
         expect(prompt).toContain(String.raw`\udb40\udc41`);
+    });
+
+    it("escapes combining marks, variation selectors, blank-drawing fillers and underscore emphasis", () => {
+        expect.assertions(5);
+
+        const prompt = renderWritePrompt({ ...write, args: { _name_: "a\u034Fb\uFE0Fc\u3164d\u0336e __bold__" } });
+
+        // One code point per check: a combining mark inside a character class is what lint rejects, and what this test is about.
+        expect(["\u034F", "\uFE0F", "\u3164", "\u0336", "_"].some((character) => prompt.includes(character))).toBe(false);
+        expect(prompt).toContain(String.raw`\u034f`);
+        expect(prompt).toContain(String.raw`\ufe0f`);
+        expect(prompt).toContain(String.raw`\u3164`);
+        expect(prompt).toContain(String.raw`\u005f\u005fbold\u005f\u005f`);
+    });
+
+    it("says PARTIAL VIEW whenever something was cut, so a clipped argument is never taken for the whole", () => {
+        expect.assertions(5);
+
+        const nested = { user: { bio: "a".repeat(150), role: "admin" } };
+        const manyArgs = Object.fromEntries(Array.from({ length: 13 }, (_unused, index) => [`arg${String(index)}`, index]));
+
+        expect(renderWritePrompt({ ...write, args: nested })).toContain("PARTIAL VIEW");
+        expect(renderWritePrompt({ ...write, args: manyArgs })).toContain("PARTIAL VIEW");
+        expect(renderWritePrompt({ ...write, functionPath: "f".repeat(200) })).toContain("PARTIAL VIEW");
+        expect(renderWritePrompt({ ...write, args: { text: "hi" } })).not.toContain("PARTIAL VIEW");
+        expect(
+            renderWritePrompt({ ...write, args: Object.fromEntries(Array.from({ length: 12 }, (_unused, index) => [`a${String(index)}`, index])) }),
+        ).not.toContain("PARTIAL VIEW");
     });
 
     it("cuts a long value and says how much was cut, and counts arguments past the display limit", () => {
@@ -549,6 +591,51 @@ describe("elicitation on the other servers", () => {
         await accepted.client.close();
         await declined.client.close();
     });
+
+    it("per-function server: a server with no token refuses before the person is asked and runs nothing", async () => {
+        expect.assertions(3);
+
+        const fetch = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>(async () => Response.json({ result: { id: "m1" } }));
+        const spec = { methods: [method("messages:send", "mutation", { args: { text: { type: "string" } }, argsRequired: true })], openrpc: "1.3.2" };
+        const server = await createFunctionMcpServer({ allowWrites: true, elicitWrites: true, fetch, openRpcSpec: spec, url: "https://app.example" });
+        const { client, prompts } = await connect(server, { elicitation: {} });
+        const refused = await client.callTool({ arguments: { args: { text: "hi" } }, name: "messages_send" });
+
+        expect(refused.isError).toBe(true);
+        expect(prompts).toEqual([]);
+        expect(fetch).not.toHaveBeenCalled();
+
+        await client.close();
+    });
+
+    it("local server: forwards the approval to the deployment write tools, and keeps the digest without the option", async () => {
+        expect.assertions(5);
+
+        const listFunctions = vi.spyOn(LunoraAdminClient.prototype, "listFunctions").mockResolvedValue(FUNCTIONS);
+        const mutation = vi.spyOn(LunoraAdminClient.prototype, "mutation").mockResolvedValue({ id: "m1" });
+        const deployment = { token: "admin-token", url: "https://app.example.workers.dev" };
+
+        try {
+            const elicits = await connect(await createLocalMcpServer({ allowWrites: true, deployment, docs: false, elicitWrites: true }), { elicitation: {} });
+            const ran = await elicits.client.callTool({ arguments: SEND, name: "lunora_run_mutation" });
+
+            expect(ran.isError ?? false).toBe(false);
+            expect(elicits.prompts).toHaveLength(1);
+            expect(mutation).toHaveBeenCalledTimes(1);
+
+            const digest = await connect(await createLocalMcpServer({ allowWrites: true, deployment, docs: false }), { elicitation: {} });
+            const proposed = await digest.client.callTool({ arguments: SEND, name: "lunora_run_mutation" });
+
+            expect(resultText(proposed)).toContain("action_required");
+            expect(mutation).toHaveBeenCalledTimes(1);
+
+            await elicits.client.close();
+            await digest.client.close();
+        } finally {
+            listFunctions.mockRestore();
+            mutation.mockRestore();
+        }
+    });
 });
 
 describe("stateless HTTP", () => {
@@ -559,11 +646,13 @@ describe("stateless HTTP", () => {
             method: "POST",
         });
 
-    it("keeps the digest handshake even when the option is set and the client declared elicitation", async () => {
+    // A per-request server never sees `initialize`, so it has no client capabilities to ask with: this documents the
+    // transport's limit. The option itself is refused at compile time (`Omit<…, "elicitWrites">`), not tested here.
+    it("keeps the digest handshake even when the client declared elicitation", async () => {
         expect.assertions(4);
 
         const mock = mockClient();
-        const handle = createMcpFetchHandler({ allowWrites: true, client: mock.client, elicitWrites: true });
+        const handle = createMcpFetchHandler({ allowWrites: true, client: mock.client });
         const initialize = await handle(
             post({
                 id: 1,

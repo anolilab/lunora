@@ -672,7 +672,7 @@ interface AuthedMcpFetchHandlerOptions {
 ### `AuthedMcpServerOptions` (type)
 
 ```ts
-type AuthedMcpServerOptions = ((claims: McpAccessTokenClaims) => LunoraMcpServerOptions | Promise<LunoraMcpServerOptions>) | LunoraMcpServerOptions;
+type AuthedMcpServerOptions = ((claims: McpAccessTokenClaims) => Omit<LunoraMcpServerOptions, "elicitWrites"> | Promise<Omit<LunoraMcpServerOptions, "elicitWrites">>) | Omit<LunoraMcpServerOptions, "elicitWrites">;
 ```
 
 ### `CallAgentToolOptions` (interface)
@@ -718,7 +718,7 @@ Re-exported from `@lunora/mcp` — signature tracked in that section.
 ### `McpFetchHandlerOptions` (interface)
 
 ```ts
-interface McpFetchHandlerOptions extends LunoraMcpServerOptions {
+interface McpFetchHandlerOptions extends Omit<LunoraMcpServerOptions, "elicitWrites"> {
     maxRequestBytes?: number;
 }
 ```

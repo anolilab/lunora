@@ -213,10 +213,11 @@ identical calls ask twice.
 
 Values the model controls are shown as JSON, clipped to 160 characters per value
 and 12 arguments (what is cut is counted, not dropped silently), and escaped:
-control, bidi and zero-width characters, `<`, `>`, `&`, backticks, `*`, `~` and
-parentheses become `\uXXXX`, so a value cannot hide text, forge a line or become a
-tag or link. For a very large argument the person sees a preview and its size, not
-the whole value.
+control, bidi and zero-width characters, combining marks, `<`, `>`, `&`, `_`,
+backticks, `*`, `~` and parentheses become `\uXXXX`, so a value cannot hide text,
+forge a line or become markup. For a very large argument the person sees a preview
+and its size, not the whole value; when anything was cut the prompt says
+`PARTIAL VIEW` and that the write runs with the full arguments.
 
 Elicitation changes how an allowed write is **confirmed**, never what is allowed:
 `allowWrites`, the token scopes and the function allowlist run first. Pass
@@ -386,8 +387,8 @@ export default {
 - **Writes are off by default.** With `allowWrites: false` the mutation and action
   tools are not listed and a direct call is refused. With it on, each write is
   [confirmed](#write-confirmation): the person is asked through the client when it
-  supports elicitation, else the digest handshake runs, and the digest is keyed by
-  `token`, so writes need one.
+  supports elicitation, else the digest handshake runs. Writes need a `token` on either
+  path: the digest is keyed by it, and a write without one is refused before the person is asked.
 - **Streams** are read-only tools that run to completion and return every chunk, capped
   at 10,000 chunks or 16 MiB of collected JSON.
 - **Stdio.** `connectFunctionStdio(options)` (from `@lunora/mcp` or `@lunora/mcp/node`)
