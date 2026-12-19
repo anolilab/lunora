@@ -250,17 +250,25 @@ Every place a table can live honours the declaration:
 
 Both names present is refused, never merged: a table or column that already exists
 under the new name stops the rename with an error naming both. A `.renamedFrom()`
-whose old name is already gone changes nothing, so you can delete the call once every
-database has moved; until then each provisioning pass of a `.global()` table spends one
-failed probe on it. The deploy gate reads a rename as one safe change, not a breaking
+whose old name is already gone changes nothing. On a `.global()` table you can delete
+the call once every database has moved; until then each provisioning pass spends one
+failed probe on it. On a root or `.shardBy()` table keep the call: nothing tells you
+that every Durable Object has woken since the release, and one that slept through it
+still holds the old name, which a later release without the hint would leave behind
+(and the table or column would start empty beside it). For the same reason do not
+chain a second rename of the same table or column onto a shard until every shard has
+run the first. The deploy gate reads a rename as one safe change, not a breaking
 removal plus addition. The hint names a top-level column; one inside a `v.object`
 member is not read.
 
 A rename cannot be rolled back by redeploying the old code: the data already sits
 under the new name, and rows the old code writes land under the old one. Roll
-forward, or declare the reverse rename. A refused rename (both names present) stops
-a Durable Object from booting until the conflict is resolved or the hint is
-removed.
+forward, or declare the reverse rename. The same applies during a gradual rollout: a
+worker still running the old code that provisions a `.global()` table after the new
+code renamed it creates the old name again, empty, and every later start then
+refuses because both names exist. Deploy a rename to all workers at once, not as a
+slow rollout. A refused rename (both names present) stops a Durable Object from
+booting until the conflict is resolved or the hint is removed.
 
 `defineSchema` refuses a rename it cannot honour, at module load: a table with a
 search, aggregate, rank or geo index, a vector index or a `.source()`, and a column

@@ -63,7 +63,7 @@ import type { Validator } from "@lunora/values";
 
 import composeMiddleware from "./builder/compose-middleware";
 import type { Middleware } from "./builder/types";
-import { validateGlobalVectors, validateIndexFields, validateTableModes } from "./schema";
+import { validateGlobalVectors, validateIndexFields, validateRenames, validateTableModes } from "./schema";
 import validateThroughRelations from "./schema-through";
 import type {
     AggregateIndexDefinition,
@@ -577,6 +577,7 @@ export const mergeSchemaExtension = <T extends Record<string, TableDefinition>, 
     validateIndexFields(merged);
     validateTableModes(merged);
     validateGlobalVectors(merged, mergedVectorIndexes);
+    validateRenames(merged, mergedVectorIndexes);
     validateThroughRelations(merged);
 
     return {

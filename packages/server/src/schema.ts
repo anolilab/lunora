@@ -320,10 +320,11 @@ interface TableBuilder<Shape extends Record<string, Validator> = Record<string, 
 
     /**
      * Declare that this table was stored as `oldName` before. The next migration renames it in place
-     * (`ALTER TABLE … RENAME TO`, indexes and companion tables included) instead of dropping `oldName`
+     * (`ALTER TABLE … RENAME TO`, rows and indexes included) instead of dropping `oldName`
      * and creating this table empty. Nothing infers a rename: without this call a changed table name is
-     * a drop plus a create. Delete the call once every database has migrated; it does nothing once
-     * `oldName` is gone.
+     * a drop plus a create. Once `oldName` is gone it does nothing. On a `.global()` table you can delete
+     * the call when every database has migrated; on any other table keep it, since a Durable Object that
+     * slept through the release still holds `oldName` when it next wakes.
      *
      * Refused by `defineSchema`, with a message naming the declaration, on a table that has a search,
      * aggregate, rank or geo index, a vector index or a `.source()`: their companion tables are keyed on
@@ -1678,6 +1679,10 @@ const companionColumns = (table: TableDefinition): ReadonlyMap<string, string> =
         claim(`rank index "${index.name}"`, [...index.sortBy.map((key) => key.field), ...(index.partitionBy ?? []), ...Object.keys(index.where ?? {})]);
     }
 
+    for (const index of table.vectorIndexes) {
+        claim(`vector index "${index.name}"`, [index.field, ...(index.metadata ?? [])]);
+    }
+
     // The first owner to claim a field is the one the message names.
     const used = new Map<string, string>();
 
@@ -1712,7 +1717,7 @@ const tableRenameBlocker = (tableName: string, table: TableDefinition, vectorInd
         return "an external .source()";
     }
 
-    return Object.values(vectorIndexes).some((index) => index.table === tableName) ? "a vector index" : undefined;
+    return table.vectorIndexes.length > 0 || Object.values(vectorIndexes).some((index) => index.table === tableName) ? "a vector index" : undefined;
 };
 
 /** What is wrong with one column's `.renamedFrom(source)` before companions are considered, or `undefined` when it is sound. */
@@ -1731,6 +1736,11 @@ const columnRenameConflict = (
 
     if (source in table.shape) {
         return `${subject}, but "${source}" is still a column of "${tableName}". A rename needs the old column gone from the schema; to keep both, drop the .renamedFrom().`;
+    }
+
+    // SQL column names compare case-insensitively, so the probe for "is the new name taken" finds the old column itself.
+    if (table.shardMode.kind === "global" && source.toLowerCase() === column.toLowerCase()) {
+        return `${subject}, which differs from the new name only by letter case. A global table's column names compare case-insensitively, so there is nothing to move: remove the call.`;
     }
 
     const other = claimedBy.get(source);
@@ -1780,7 +1790,7 @@ const validateColumnRenames = (tableName: string, table: TableDefinition): void 
  * renamed. Failing here, at module load, is the point: the alternative is a rename that moves the base
  * table and leaves a companion behind, found on the first query after the deploy.
  */
-const validateRenames = (tables: Record<string, TableDefinition>, vectorIndexes: Record<string, VectorIndexDefinition> = {}): void => {
+const validateRenames = (tables: Record<string, TableDefinition>, vectorIndexes: Record<string, VectorIndexDefinition>): void => {
     const tableSources = new Map<string, string>();
 
     for (const [tableName, table] of Object.entries(tables)) {
@@ -1796,6 +1806,14 @@ const validateRenames = (tables: Record<string, TableDefinition>, vectorIndexes:
             throw new LunoraError(
                 "VALIDATION_ERROR",
                 `defineSchema: table "${tableName}" is declared .renamedFrom("${source}"), the name it already has. Remove the call.`,
+            );
+        }
+
+        // SQLite, which backs every Durable Object table and D1, treats the two names as one table and cannot rename it to itself.
+        if (source.toLowerCase() === tableName.toLowerCase()) {
+            throw new LunoraError(
+                "VALIDATION_ERROR",
+                `defineSchema: table "${tableName}" is declared .renamedFrom("${source}"), which differs from the new name only by letter case. SQL table names compare case-insensitively, so there is nothing to move: remove the call.`,
             );
         }
 
@@ -1842,7 +1860,6 @@ const validateTableModes = (tables: Record<string, TableDefinition>): void => {
     validateGlobalBigint(tables);
     validateGlobalTtl(tables);
     validateMemoryTables(tables);
-    validateRenames(tables);
 };
 
 const defineSchema = <T extends Record<string, TableDefinition>>(
@@ -1879,6 +1896,7 @@ export {
     indexFieldsFromSchema,
     validateGlobalVectors,
     validateIndexFields,
+    validateRenames,
     validateTableModes,
 };
 

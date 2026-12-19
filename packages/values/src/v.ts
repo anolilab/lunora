@@ -227,8 +227,9 @@ interface ColumnValidator<TSelect, TInsert, TInput = TSelect> extends Column<TSe
     /**
      * Declare that this column was stored as `oldName` before. The next migration renames it in place
      * (`ALTER TABLE … RENAME COLUMN`, or a rewrite of the stored key on a Durable Object table) and keeps its
-     * data, instead of dropping `oldName` and adding this column empty. Delete the call once every database
-     * has migrated; it does nothing once `oldName` is gone.
+     * data, instead of dropping `oldName` and adding this column empty. Once `oldName` is gone it does nothing.
+     * On a `.global()` table you can delete the call when every database has migrated; on any other table keep
+     * it, since a Durable Object that slept through the release still holds `oldName` when it next wakes.
      */
     renamedFrom: (oldName: string) => ColumnValidator<TSelect, TInsert, TInput>;
 

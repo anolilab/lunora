@@ -1,7 +1,11 @@
 import { v } from "@lunora/values";
 import { describe, expect, it } from "vitest";
 
-import { defineSchema, defineTable } from "../src/schema";
+import { defineSchemaExtension } from "../src/plugin";
+import { defineSchema, defineTable, defineVectorIndex } from "../src/schema";
+
+const embed = (): ReadonlyArray<number> => [0];
+const vectorize = { dimensions: 1, embed, index: "notes_bio", metric: "cosine" } as const;
 
 /**
  * `.renamedFrom("old")` is a declaration the migration planners read; `defineSchema` is where a declaration they cannot
@@ -87,10 +91,64 @@ describe("defineSchema — declared renames", () => {
         ["a search index", () => defineTable({ title: v.string() }).renamedFrom("old").searchIndex("by_title", { field: "title" })],
         ["an aggregate index", () => defineTable({ title: v.string() }).renamedFrom("old").aggregateIndex("total")],
         ["a geo index", () => defineTable({ at: v.geoPoint() }).renamedFrom("old").geoIndex("by_at", { field: "at" })],
+        [
+            "a rank index",
+            () =>
+                defineTable({ score: v.number() })
+                    .renamedFrom("old")
+                    .rankIndex("by_score", { sortBy: [{ field: "score" }] }),
+        ],
+        ["an external source", () => defineTable({ body: v.string() }).renamedFrom("old").source({ binding: "DOCS", query: "select 1" })],
+        ["an inline vector index", () => defineTable({ bio: v.string() }).renamedFrom("old").vectorize("bio", vectorize)],
     ])("refuses a table rename on a table with %s, whose companion tables are keyed on the table name", (_name, make) => {
         expect.assertions(1);
 
         expect(() => defineSchema({ notes: make() })).toThrow(/not renamed in place/u);
+    });
+
+    it("refuses a table rename on a table a standalone vector index reads", () => {
+        expect.assertions(1);
+
+        expect(() =>
+            defineSchema(
+                { notes: defineTable({ bio: v.string() }).renamedFrom("old") },
+                { notes_bio: defineVectorIndex({ dimensions: 1, embed, metric: "cosine", source: { select: (row) => String(row["bio"]), table: "notes" } }) },
+            ),
+        ).toThrow(/it has a vector index/u);
+    });
+
+    it("refuses to rename a column an inline vector index embeds", () => {
+        expect.assertions(1);
+
+        expect(() => defineSchema({ notes: defineTable({ bio: v.string().renamedFrom("about") }).vectorize("bio", vectorize) })).toThrow(
+            /vector index "[^"]+" is built on it/u,
+        );
+    });
+
+    it("holds an extension's table to the same rule, so a plugin cannot sneak a rename past the vector check", () => {
+        expect.assertions(1);
+
+        const extension = defineSchemaExtension("kit", {
+            tables: { notes: defineTable({ bio: v.string() }).renamedFrom("old") },
+            vectorIndexes: {
+                bio: defineVectorIndex({ dimensions: 1, embed, metric: "cosine", source: { select: (row) => String(row["bio"]), table: "notes" } }),
+            },
+        });
+
+        expect(() => defineSchema({ todos: defineTable({ title: v.string() }) }).extend(extension)).toThrow(/it has a vector index/u);
+    });
+
+    it("refuses a table renamed from a name that differs only by case, which SQLite cannot rename", () => {
+        expect.assertions(1);
+
+        expect(() => defineSchema({ Notes: defineTable({ text: v.string() }).renamedFrom("notes") })).toThrow(/only by letter case/u);
+    });
+
+    it("refuses a global column renamed from a name that differs only by case, and lets a Durable Object column do it", () => {
+        expect.assertions(2);
+
+        expect(() => defineSchema({ prefs: defineTable({ Theme: v.string().renamedFrom("theme") }).global() })).toThrow(/only by letter case/u);
+        expect(() => defineSchema({ prefs: defineTable({ Theme: v.string().renamedFrom("theme") }) })).not.toThrow();
     });
 
     it("refuses to rename a column a search index is built on", () => {

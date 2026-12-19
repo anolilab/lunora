@@ -1406,7 +1406,7 @@ const applyDeclaredRenames = (baseline: SchemaSnapshot, current: SchemaSnapshot)
                 remediation: "none",
                 scope: "table",
                 severity: "safe",
-                summary: `renamed table ${source} to ${name} — its rows, indexes and companion tables move in place`,
+                summary: `renamed table ${source} to ${name} — its rows and indexes move in place`,
                 table: name,
                 type: "renamedTable",
             });
