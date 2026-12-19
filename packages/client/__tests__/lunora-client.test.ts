@@ -6252,6 +6252,43 @@ describe("lunoraClient", () => {
                 client.close();
             });
 
+            it("keeps a topic the app followed from inside the revoke's onError", async () => {
+                expect.assertions(1);
+
+                const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({ ok: true })));
+                const client = new LunoraClient({ fetch: fetchMock, url: "https://app.example", WebSocket: createMockWebSocket() });
+                const followed: unknown[] = [];
+                const unsubscribe = client.subscribeLiveTopic({
+                    onError: () => {
+                        // Drop the revoked topic and move to another one on the same shard.
+                        unsubscribe();
+                        client.subscribeLiveTopic({ onEvent: (payload) => followed.push(payload), stream: "posts", topic: "post:2" });
+                    },
+                    onEvent: () => undefined,
+                    stream: "posts",
+                    topic: "post:1",
+                });
+
+                const socket = latestSocket();
+
+                socket.open();
+                socket.receive({ connectionId: "ws-1", subject: null, type: "identity", whisperAck: true });
+                ackJoin(socket, "post:1");
+
+                await vi.waitFor(() => {
+                    if (liveControlBodies(fetchMock).length === 0) {
+                        throw new Error("grant not sent after the join ack");
+                    }
+                });
+
+                socket.receive({ stream: "posts", subscriptionIds: ["ws-live-1"], topic: "post:1", type: "live_revoked" });
+                socket.receive({ data: { title: "next" }, stream: "posts", topic: "post:2", type: "live" });
+
+                expect(followed).toStrictEqual([{ title: "next" }]);
+
+                client.close();
+            });
+
             it("ignores a revocation naming another stream, another topic, or an id it does not hold", async () => {
                 expect.assertions(2);
 

@@ -1800,8 +1800,10 @@ class OwnerRelay extends RelayLink {
 
         const answer = this.requestRelayMessage(relayName(this.roleId.ownerKey, index), { control, type: "relay_live_control" })
             .then((response) => {
-                // Only a subscribe stores a grant: an OK unsubscribe is no proof the relay holds one.
-                if (subscribing && response?.ok === true) {
+                // Only a subscribe stores a grant: an OK unsubscribe is no proof the relay holds one. No answer at all is an
+                // unknown outcome, not a refusal: the relay may have stored the grant and lost only its reply, so it stays a
+                // holder candidate, or a revoke would report success without ever asking the relay that still serves the user.
+                if (subscribing && (response === undefined || response.ok)) {
                     this.recordLiveGrantRelay(index);
                 }
 

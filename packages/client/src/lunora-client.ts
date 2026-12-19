@@ -9448,7 +9448,8 @@ class LunoraClient {
             }
         }
 
-        if (grants.size === 0) {
+        // An `onError` that unsubscribed and followed another topic on this shard replaced the (then empty) map: that one stays.
+        if (grants.size === 0 && this.liveSocketGrants.get(key) === grants) {
             this.liveSocketGrants.delete(key);
         }
     }

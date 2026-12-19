@@ -1810,6 +1810,23 @@ describe("relay hub", () => {
 
                 await expect(revoking).resolves.toBe(1);
             });
+
+            it("still asks a relay whose first grant was stored but whose answer never reached the owner", async () => {
+                expect.assertions(2);
+
+                const relays = new Map<number, RelayDouble>([[0, { down: false, posts: [], revoked: 1 }]]);
+                const owner = ownerOf(relays);
+
+                await attach(owner, 0);
+
+                // The relay stores the grant, but the owner sees only a dropped request.
+                relayAt(relays, 0).down = true;
+                await owner.forwardLiveControl({ action: "subscribe", callerId: "u1", connectionId: "c-alice", key: "k1", subscriptionId: "s1" });
+                relayAt(relays, 0).down = false;
+
+                await expect(owner.forwardLiveRevoke(revokeCall)).resolves.toBe(1);
+                expect(revokesIn(relayAt(relays, 0))).toHaveLength(1);
+            });
         });
 
         it("refuses a subscribe that the owner sent before an unsubscribe the relay already applied", async () => {
