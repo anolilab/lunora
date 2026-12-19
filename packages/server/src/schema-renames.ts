@@ -8,6 +8,9 @@ import type { Validator } from "@lunora/values";
 
 import type { TableDefinition, VectorIndexDefinition } from "./types";
 
+/** A Durable Object table or a D1 `.global()` one; a Hyperdrive table lives in Postgres or MySQL. */
+const isSqliteBacked = (table: TableDefinition): boolean => table.shardMode.kind !== "global" || (table.shardMode.backend ?? "d1") === "d1";
+
 /** The field a column-declared `.renamedFrom("old")` names, read off the validator or the `v.optional` it wraps. */
 const columnRenameSource = (validator: Validator): string | undefined => {
     const meta = (validator as { _meta?: { column?: { renamedFrom?: string }; inner?: Validator } })._meta;
@@ -106,9 +109,9 @@ const columnRenameConflict = (
         return `${subject}, but "${source}" is still a column of "${tableName}". A rename needs the old column gone from the schema; to keep both, drop the .renamedFrom().`;
     }
 
-    // SQL column names compare case-insensitively, so the probe for "is the new name taken" finds the old column itself.
-    if (table.shardMode.kind === "global" && source.toLowerCase() === column.toLowerCase()) {
-        return `${subject}, which differs from the new name only by letter case. A global table's column names compare case-insensitively, so there is nothing to move: remove the call.`;
+    // SQLite compares column names case-insensitively, so the probe for "is the new name taken" finds the old column itself.
+    if (table.shardMode.kind === "global" && isSqliteBacked(table) && source.toLowerCase() === column.toLowerCase()) {
+        return `${subject}, which differs from the new name only by letter case. A D1 table's column names compare case-insensitively, so there is nothing to move: remove the call.`;
     }
 
     const other = claimedBy.get(source);
@@ -177,8 +180,8 @@ const validateRenames = (tables: Record<string, TableDefinition>, vectorIndexes:
             );
         }
 
-        // SQLite, which backs every Durable Object table and D1, treats the two names as one table and cannot rename it to itself.
-        if (source.toLowerCase() === tableName.toLowerCase()) {
+        // SQLite treats the two names as one table and cannot rename it to itself. A Postgres table is quoted, so there it is a real rename.
+        if (isSqliteBacked(table) && source.toLowerCase() === tableName.toLowerCase()) {
             throw new LunoraError(
                 "VALIDATION_ERROR",
                 `defineSchema: table "${tableName}" is declared .renamedFrom("${source}"), which differs from the new name only by letter case. SQL table names compare case-insensitively, so there is nothing to move: remove the call.`,

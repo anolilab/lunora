@@ -144,11 +144,24 @@ describe("defineSchema — declared renames", () => {
         expect(() => defineSchema({ Notes: defineTable({ text: v.string() }).renamedFrom("notes") })).toThrow(/only by letter case/u);
     });
 
-    it("refuses a global column renamed from a name that differs only by case, and lets a Durable Object column do it", () => {
+    it("refuses a D1 column renamed from a name that differs only by case, and lets a Durable Object column do it", () => {
         expect.assertions(2);
 
         expect(() => defineSchema({ prefs: defineTable({ Theme: v.string().renamedFrom("theme") }).global() })).toThrow(/only by letter case/u);
         expect(() => defineSchema({ prefs: defineTable({ Theme: v.string().renamedFrom("theme") }) })).not.toThrow();
+    });
+
+    it("lets a Hyperdrive table change case, since a quoted Postgres name is a different name", () => {
+        expect.assertions(2);
+
+        expect(() =>
+            defineSchema({
+                Prefs: defineTable({ Theme: v.string().renamedFrom("theme") })
+                    .renamedFrom("prefs")
+                    .global({ backend: "hyperdrive" }),
+            }),
+        ).not.toThrow();
+        expect(() => defineSchema({ Prefs: defineTable({ theme: v.string() }).renamedFrom("prefs").global() })).toThrow(/only by letter case/u);
     });
 
     it("refuses to rename a column a search index is built on", () => {
