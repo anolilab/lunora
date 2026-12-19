@@ -596,6 +596,7 @@ const runCodegenUnmemoized = (options: CodegenOptions): CodegenResult => {
                   containers,
                   crons,
                   functions,
+                  hasNotify,
                   modules,
                   mutators,
                   queues,

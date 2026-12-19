@@ -3,12 +3,6 @@
  * feeder from `lunora/alerts.ts`. Absent for runtime callers, where the lint finds nothing.
  */
 
-/** One channel the app's `defineAlerts` declares. */
-export interface AdvisorAlertChannel {
-    kind: "chat" | "webhook";
-    name: string;
-}
-
 /** One rule, with only what a reference check needs. */
 export interface AdvisorAlertRule {
     /** Channel names the rule lists, when it lists any. */
@@ -22,7 +16,8 @@ export interface AdvisorAlertRule {
 
 /** The app's `defineAlerts` declaration. */
 export interface AdvisorAlerts {
-    channels: AdvisorAlertChannel[];
+    /** The declared channel names, or `undefined` when they are not a static literal, so no channel is claimed missing. */
+    channels: string[] | undefined;
     /** Lunora-relative file, without `.ts`. */
     file: string;
     /** Every `<file>:<function>` path the app registers, which a scoped rule must name one of. */

@@ -141,7 +141,7 @@ export type { AdvisorAdminRoute } from "./admin-routes";
 export type { AnalyticsMetricsOptions, AnalyticsMetricsSource, AnalyticsRuntimeMetrics } from "./ae-metrics";
 export type { AdvisorAiRawRun } from "./ai-raw-runs";
 export type { AdvisorAiToolSideEffect } from "./ai-tool-side-effects";
-export type { AdvisorAlertChannel, AdvisorAlertRule, AdvisorAlerts } from "./alerts";
+export type { AdvisorAlertRule, AdvisorAlerts } from "./alerts";
 export type { AdvisorArgumentDerivedFetch } from "./argument-derived-fetches";
 export type { AdvisorArgumentValidator } from "./argument-validators";
 export type { AdvisorAuthConfig } from "./auth-config";

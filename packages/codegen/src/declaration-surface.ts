@@ -39,7 +39,7 @@ import { assertRequiredPackages } from "./assert-required-packages";
 import type { CapabilityKey } from "./capabilities";
 import { usedCapabilities } from "./capabilities";
 import { discoverAgents } from "./discover/agents";
-import { ALERTS_FILENAME } from "./discover/alerts";
+import { declaresAlerts } from "./discover/alerts";
 import { declaresRootModule, defaultExportDeclaration } from "./discover/ast";
 import type { AuthClaim } from "./discover/auth-claims";
 import discoverAuthClaims from "./discover/auth-claims";
@@ -426,7 +426,7 @@ const buildDeclarationSurface = (options: DeclarationSurfaceOptions): Declaratio
         usage: featureUsage,
     });
 
-    const hasAlerts = declaresRootModule(lunoraDirectory, ALERTS_FILENAME);
+    const hasAlerts = declaresAlerts(project, lunoraDirectory);
     const hasFlags = declaresRootModule(lunoraDirectory, "flags.ts");
     const hasNotify = declaresRootModule(lunoraDirectory, "notify.ts");
 

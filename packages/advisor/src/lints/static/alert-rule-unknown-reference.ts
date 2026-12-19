@@ -30,14 +30,14 @@ const alertRuleUnknownReference: Lint = {
         }
 
         const known = new Set(alerts.functionPaths);
-        const declared = new Set(alerts.channels.map((channel) => channel.name));
+        const declared = alerts.channels === undefined ? undefined : new Set(alerts.channels);
         const findings: Finding[] = [];
 
         const report = (cacheKey: string, detail: string, line: number): void => {
             findings.push(emit(alertRuleUnknownReference, { cacheKey, detail, metadata: { ...declarationSiteFields({ file: alerts.file, line }) } }));
         };
 
-        if (!alerts.hasNotify && alerts.channels.length > 0) {
+        if (!alerts.hasNotify && alerts.channels !== undefined && alerts.channels.length > 0) {
             report(
                 "alert_rule_unknown_reference:notify",
                 "`defineAlerts` declares channels but the app has no `lunora/notify.ts`, so every alert delivery fails and is parked.",
@@ -55,7 +55,7 @@ const alertRuleUnknownReference: Lint = {
             }
 
             for (const channel of rule.channels ?? []) {
-                if (!declared.has(channel)) {
+                if (declared !== undefined && !declared.has(channel)) {
                     report(
                         `alert_rule_unknown_reference:${rule.name}:channel:${channel}`,
                         `Alert rule "${rule.name}" lists the channel "${channel}", which \`defineAlerts\` does not declare.`,

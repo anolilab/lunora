@@ -51,15 +51,6 @@ interface AdvisorAiToolSideEffect {
 }
 ```
 
-### `AdvisorAlertChannel` (interface)
-
-```ts
-interface AdvisorAlertChannel {
-    kind: "chat" | "webhook";
-    name: string;
-}
-```
-
 ### `AdvisorAlertRule` (interface)
 
 ```ts
@@ -75,7 +66,7 @@ interface AdvisorAlertRule {
 
 ```ts
 interface AdvisorAlerts {
-    channels: AdvisorAlertChannel[];
+    channels: string[] | undefined;
     file: string;
     functionPaths: string[];
     hasNotify: boolean;

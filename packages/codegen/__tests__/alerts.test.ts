@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, it } from "vitest";
 
 import type { CodegenResult } from "../src/index";
 import { runCodegen } from "../src/index";
@@ -42,12 +42,11 @@ describe("alerts fixture", () => {
     });
 
     it("hands the declaration and the notify facade to the alert tier", () => {
-        expect.assertions(4);
+        expect.assertions(3);
 
-        // Compile-checked: the emitted overrides must fit the base class, and the config needs no alert option.
-        const config: ShardConfig = {};
+        // Compile-checked only: naming the type pulls the emitted overrides into the program, where they must fit the base class.
+        expectTypeOf<ShardConfig>().toBeObject();
 
-        expect(Object.keys(config)).toHaveLength(0);
         expect(generated.shard).toContain('import alertsConfig from "../alerts.js";');
         expect(generated.shard).toContain("protected override alertsDefinition() {");
         expect(generated.shard).toContain("this.alertNotifyFacade ??= createNotify(notifyConfig,");
@@ -88,6 +87,38 @@ describe("alerts gating", () => {
         expect(shard).toContain('import alertsConfig from "../alerts.js";');
     }, 300_000);
 
+    it("does not wire a lunora/alerts.ts that is a function module with no defineAlerts default export", () => {
+        expect.assertions(3);
+
+        writeFileSync(
+            join(workdir, "lunora", "alerts.ts"),
+            'import { query } from "./_generated/server.js";\n\nexport const list = query.input({}).query(async () => []);\n',
+            "utf8",
+        );
+
+        const { shard } = runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] }).generated;
+
+        expect(shard).not.toContain("alertsConfig");
+        expect(shard).not.toContain("alertsDefinition");
+        // The functions it declares stay ordinary procedures.
+        expect(runCodegen({ lint: false, projectRoot: workdir, wranglerQueueProducers: [] }).generated.api).toContain("alerts");
+    }, 300_000);
+
+    it("does not wire an alerts.ts that codegen.exclude names", () => {
+        expect.assertions(2);
+
+        const alertsPath = join(workdir, "lunora", "alerts.ts");
+
+        // A rule the lint would flag, so an excluded file that is still linted shows up as a finding.
+        writeFileSync(alertsPath, readFileSync(alertsPath, "utf8").replace('path: "posts:list"', 'path: "posts:lst"'), "utf8");
+        writeFileSync(join(workdir, "lunora.config.ts"), 'export default { codegen: { exclude: ["alerts.ts"] } };\n', "utf8");
+
+        const result = runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] });
+
+        expect(result.generated.shard).not.toContain("alertsConfig");
+        expect(result.advisories.filter((finding) => finding.name === "alert_rule_unknown_reference")).toHaveLength(0);
+    }, 300_000);
+
     it("overrides only the definition when the app has no lunora/notify.ts", () => {
         expect.assertions(2);
 
@@ -120,6 +151,42 @@ describe("alerts gating", () => {
             "alert_rule_unknown_reference:slow-list:path",
         ]);
         expect(findings.every((finding) => finding.metadata?.["file"] === "alerts")).toBe(true);
+    }, 300_000);
+
+    it("makes no channel claim when the channels are not written as an object literal", () => {
+        expect.assertions(1);
+
+        const alertsPath = join(workdir, "lunora", "alerts.ts");
+
+        writeFileSync(
+            alertsPath,
+            readFileSync(alertsPath, "utf8")
+                .replace("export default", 'const CHANNELS = { ops: { kind: "chat" } } as const;\n\nexport default')
+                .replace('channels: { ops: { kind: "chat" } }', "channels: CHANNELS"),
+            "utf8",
+        );
+
+        expect(
+            runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] }).advisories.filter((finding) => finding.name === "alert_rule_unknown_reference"),
+        ).toHaveLength(0);
+    }, 300_000);
+
+    it("accepts a rule scoped to a custom mutator", () => {
+        expect.assertions(1);
+
+        writeFileSync(
+            join(workdir, "lunora", "mutators.ts"),
+            'import { defineMutator, v } from "@lunora/server";\n\nexport const addPost = defineMutator({\n    args: { title: v.string() },\n    server: async (_ctx, args) => args,\n    client: (_tx, _args) => {},\n});\n',
+            "utf8",
+        );
+
+        const alertsPath = join(workdir, "lunora", "alerts.ts");
+
+        writeFileSync(alertsPath, readFileSync(alertsPath, "utf8").replace('path: "posts:list"', 'path: "mutators:addPost"'), "utf8");
+
+        expect(
+            runCodegen({ projectRoot: workdir, wranglerQueueProducers: [] }).advisories.filter((finding) => finding.name === "alert_rule_unknown_reference"),
+        ).toHaveLength(0);
     }, 300_000);
 
     it("resolves a rule's path through the runtime namespace of a nested function file", () => {

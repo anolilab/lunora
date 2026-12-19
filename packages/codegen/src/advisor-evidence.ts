@@ -71,6 +71,7 @@ export interface AdvisorEvidenceInputs {
     containers: Surface["containers"];
     crons: Surface["crons"];
     functions: ReadonlyArray<FunctionIR>;
+    hasNotify: Surface["hasNotify"];
     modules: ReadonlyArray<ModuleIR>;
     mutators: ReadonlyArray<MutatorIR>;
     queues: Surface["queues"];
@@ -83,7 +84,7 @@ export interface AdvisorEvidenceInputs {
 
 /** Gather the advisor's evidence for one project, with every discovery pass the lints read. */
 export const advisorEvidenceOf = (project: Project, lunoraDirectory: string, inputs: AdvisorEvidenceInputs): LintContext => {
-    const { callSites, containers, crons, functions, modules, mutators, queues, schema, shapes, topics, wranglerVariables, workflows } = inputs;
+    const { callSites, containers, crons, functions, hasNotify, modules, mutators, queues, schema, shapes, topics, wranglerVariables, workflows } = inputs;
 
     const discoveredAlerts = discoverAlerts(project, lunoraDirectory);
     const notifyConfig = discoverNotifyConfig(project, lunoraDirectory);
@@ -95,8 +96,9 @@ export const advisorEvidenceOf = (project: Project, lunoraDirectory: string, inp
                 ? undefined
                 : {
                       ...discoveredAlerts,
-                      functionPaths: functions.map((definition) => `${sanitizeNamespace(definition.filePath)}:${definition.exportName}`),
-                      hasNotify: notifyConfig !== undefined,
+                      // Custom mutators register under the same key as ordinary procedures, and dispatch records metrics for both.
+                      functionPaths: [...functions, ...mutators].map((definition) => `${sanitizeNamespace(definition.filePath)}:${definition.exportName}`),
+                      hasNotify,
                   },
         aiRawRuns: discoverAiRawRuns(project, lunoraDirectory),
         aiToolSideEffects: discoverAiToolSideEffects(project, lunoraDirectory),

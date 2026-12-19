@@ -9,7 +9,7 @@ import alertRuleUnknownReference from "../src/lints/static/alert-rule-unknown-re
 const schema = fromServerSchema(defineSchema({ posts: defineTable({ title: v.string() }) }));
 
 const alerts = (parts: Partial<AdvisorAlerts>): AdvisorAlerts => {
-    return { channels: [{ kind: "chat", name: "ops" }], file: "alerts", functionPaths: ["posts:list"], hasNotify: true, rules: [], ...parts };
+    return { channels: ["ops"], file: "alerts", functionPaths: ["posts:list"], hasNotify: true, rules: [], ...parts };
 };
 
 const run = (value: AdvisorAlerts | undefined) => alertRuleUnknownReference.run({ alerts: value, schema } satisfies LintContext);
@@ -45,6 +45,11 @@ describe("alert_rule_unknown_reference", () => {
 
         expect(findings).toHaveLength(1);
         expect(findings[0]?.detail).toContain('"pager"');
+    });
+
+    it("makes no channel claim when the channels are not a static literal", () => {
+        expect.assertions(1);
+        expect(run(alerts({ channels: undefined, hasNotify: false, rules: [{ channels: ["pager"], line: 5, name: "errors" }] }))).toHaveLength(0);
     });
 
     it("flags declared channels with no notify config", () => {
