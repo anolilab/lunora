@@ -483,6 +483,33 @@ describe("snapshot storage edges", () => {
         expect(session.mirror).toBeDefined();
     });
 
+    it("removes the file even when the write in flight fails", async () => {
+        expect.assertions(2);
+
+        const inner = memoryByteStore();
+        let fail: (() => void) | undefined;
+        const gate = new Promise<void>((_resolve, reject) => {
+            fail = () => {
+                reject(new Error("disk full"));
+            };
+        });
+        const failing: ByteStore = {
+            ...inner,
+            write: async () => gate,
+        };
+        const session = await createSnapshotStorage({ engine: createSqlJsEngine(SQL), store: failing }).open("subj:a");
+
+        await inner.write("lunora-replica-u-subj%3Aa.sqlite", new Uint8Array([1]));
+        await Promise.resolve();
+
+        const destroyed = session.destroy();
+
+        fail?.();
+
+        await expect(destroyed).resolves.toBeUndefined();
+        await expect(inner.read("lunora-replica-u-subj%3Aa.sqlite")).resolves.toBeUndefined();
+    });
+
     it("discards a valid SQLite file that carries no mirror stamp", async () => {
         expect.assertions(1);
 
@@ -631,6 +658,59 @@ describe("byte stores", () => {
         } as unknown as IDBFactory;
 
         await expect(indexedDbByteStore({ factory }).write("x", new Uint8Array([1]))).rejects.toBeInstanceOf(Error);
+    });
+
+    it("opfsByteStore aborts the swap file and surfaces the write failure even when the abort fails", async () => {
+        expect.assertions(2);
+
+        const abort = vi.fn<() => Promise<void>>(async () => {
+            throw new Error("abort failed");
+        });
+        const store = opfsByteStore({
+            directory: async () => ({
+                getFileHandle: async () => ({
+                    createWritable: async () => ({
+                        abort,
+                        close: async () => undefined,
+                        write: async () => {
+                            throw new Error("disk full");
+                        },
+                    }),
+                    getFile: async () => ({ arrayBuffer: async () => new ArrayBuffer(0) }),
+                }),
+                removeEntry: async () => undefined,
+            }),
+        });
+
+        await expect(store.write("x", new Uint8Array([1]))).rejects.toThrow("disk full");
+        expect(abort).toHaveBeenCalledTimes(1);
+    });
+
+    it("indexedDbByteStore releases its connection for another tab's upgrade and reopens on the next call", async () => {
+        expect.assertions(2);
+
+        const real = new IDBFactory();
+        // No version: after the upgrade below the database is at version 2, and a reopen at 1 would be refused.
+        const open = vi.fn<(name: string) => IDBOpenDBRequest>((name) => real.open(name));
+        const store = indexedDbByteStore({ factory: { open } as unknown as IDBFactory });
+
+        await store.write("x", new Uint8Array([7]));
+
+        // The upgrade stays blocked until every open connection closes, so it only completes if the store let go.
+        await new Promise<void>((resolve, reject) => {
+            const upgrade = real.open("lunora-replica", 2);
+
+            upgrade.addEventListener("success", () => {
+                upgrade.result.close();
+                resolve();
+            });
+            upgrade.addEventListener("error", () => {
+                reject(upgrade.error ?? new Error("upgrade failed"));
+            });
+        });
+
+        expect([...((await store.read("x")) ?? [])]).toStrictEqual([7]);
+        expect(open).toHaveBeenCalledTimes(2);
     });
 
     it("indexedDbByteStore.remove of a missing record is not an error", async () => {

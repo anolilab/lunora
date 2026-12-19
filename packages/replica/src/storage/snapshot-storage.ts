@@ -152,8 +152,9 @@ const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteSto
                     ended = true;
 
                     while (writing !== undefined) {
+                        // `drain` records a failed write instead of throwing it, so this never rejects.
                         // eslint-disable-next-line no-await-in-loop -- a write in flight must land before the file is removed, or it would recreate it
-                        await writing.catch(() => undefined);
+                        await writing;
                     }
 
                     mirror.close();
