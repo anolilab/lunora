@@ -217,7 +217,6 @@ interface AuthClient {
             type: "email-verification" | "forget-password" | "sign-in";
         }) => Promise<AuthResponse<{ success?: boolean }>>;
     };
-    forgetPassword: (input: { email: string; redirectTo?: string }) => Promise<AuthResponse<{ status?: boolean }>>;
     getSession: () => Promise<AuthResponse<SessionData>>;
     /** The `username` plugin's availability probe. */
     isUsernameAvailable: (input: { username: string }) => Promise<AuthResponse<{ available?: boolean }>>;
@@ -274,6 +273,8 @@ interface AuthClient {
         sendOtp: (input: { phoneNumber: string }) => Promise<AuthResponse<{ code?: string; message?: string }>>;
         verify: (input: { code: string; disableSession?: boolean; phoneNumber: string; updatePhoneNumber?: boolean }) => Promise<AuthResponse<SessionData>>;
     };
+    /** Core password reset by link: better-auth's `/request-password-reset` (the older `/forget-password` is gone, and a call to it answers 404). */
+    requestPasswordReset: (input: { email: string; redirectTo?: string }) => Promise<AuthResponse<{ status?: boolean }>>;
     resetPassword: (input: { newPassword: string; token?: string }) => Promise<AuthResponse<{ status?: boolean }>>;
     revokeOtherSessions: () => Promise<AuthResponse<{ status?: boolean }>>;
     revokeSession: (input: { token: string }) => Promise<AuthResponse<{ status?: boolean }>>;

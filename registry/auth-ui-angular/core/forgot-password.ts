@@ -46,7 +46,7 @@ const createForgotPasswordController = (context: ControllerContext, options: For
             }
 
             assertOk(
-                await context_.authClient.forgetPassword({
+                await context_.authClient.requestPasswordReset({
                     email,
                     redirectTo: options.resetPath ?? viewHref(context_, "resetPassword"),
                 }),

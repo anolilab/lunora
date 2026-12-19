@@ -683,26 +683,26 @@ describe("password policy", () => {
 describe("forgot-password transport", () => {
     const build = async (method?: "link" | "otp") => {
         const { createForgotPasswordController, resolveContext } = await import("../../src/core");
-        const forgetPassword = vi.fn(() => Promise.resolve({ data: {}, error: null }));
+        const requestPasswordReset = vi.fn(() => Promise.resolve({ data: {}, error: null }));
         const sendVerificationOtp = vi.fn(() => Promise.resolve({ data: {}, error: null }));
         const context = resolveContext({
-            authClient: { emailOtp: { sendVerificationOtp }, forgetPassword, getSession: vi.fn() } as never,
+            authClient: { emailOtp: { sendVerificationOtp }, getSession: vi.fn(), requestPasswordReset } as never,
             forgotPassword: method === undefined ? undefined : { method },
             nav: { navigate: vi.fn(), replace: vi.fn() },
         });
 
-        return { controller: createForgotPasswordController(context), forgetPassword, sendVerificationOtp };
+        return { controller: createForgotPasswordController(context), requestPasswordReset, sendVerificationOtp };
     };
 
     it("mails a link by default", async () => {
         expect.assertions(2);
 
-        const { controller, forgetPassword, sendVerificationOtp } = await build();
+        const { controller, requestPasswordReset, sendVerificationOtp } = await build();
 
         controller.actions.setField("email", "ada@example.com");
         await controller.actions.submit();
 
-        expect(forgetPassword).toHaveBeenCalledTimes(1);
+        expect(requestPasswordReset).toHaveBeenCalledTimes(1);
         expect(sendVerificationOtp).not.toHaveBeenCalled();
     });
 
@@ -711,13 +711,13 @@ describe("forgot-password transport", () => {
 
         // Calling /request-password-reset in an OTP-configured app answers
         // "Reset password isn't enabled", which names neither cause nor fix.
-        const { controller, forgetPassword, sendVerificationOtp } = await build("otp");
+        const { controller, requestPasswordReset, sendVerificationOtp } = await build("otp");
 
         controller.actions.setField("email", "ada@example.com");
         await controller.actions.submit();
 
         expect(sendVerificationOtp).toHaveBeenCalledWith({ email: "ada@example.com", type: "forget-password" });
-        expect(forgetPassword).not.toHaveBeenCalled();
+        expect(requestPasswordReset).not.toHaveBeenCalled();
     });
 });
 

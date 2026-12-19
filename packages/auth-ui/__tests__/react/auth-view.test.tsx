@@ -11,7 +11,7 @@ const renderView = (view?: string, base?: string): void => {
     const nav = { navigate: vi.fn(), replace: vi.fn() };
     const client = {
         emailOtp: { sendVerificationOtp: vi.fn(() => ok()) },
-        forgetPassword: vi.fn(() => ok()),
+        requestPasswordReset: vi.fn(() => ok()),
         resetPassword: vi.fn(() => ok()),
         signIn: {
             email: vi.fn(() => ok({ user: { email: "a@b.co" } })),

@@ -24,7 +24,7 @@ const fail = (message: string, code?: string): Promise<AuthResponse<never>> => P
 const stubClient = (overrides: Partial<Record<string, unknown>> = {}): AuthClient => {
     const base = {
         emailOtp: { sendVerificationOtp: vi.fn(() => ok({ success: true })) },
-        forgetPassword: vi.fn(() => ok({ status: true })),
+        requestPasswordReset: vi.fn(() => ok({ status: true })),
         resetPassword: vi.fn(() => ok({ status: true })),
         signIn: {
             email: vi.fn(() => ok({ user: { email: "a@b.co" } })),
@@ -225,7 +225,9 @@ describe(createForgotPasswordController, () => {
 
         expect(controller.getState().status).toBe("success");
         expect(controller.getState().successMessage).toContain("reset");
-        expect(client.forgetPassword as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(expect.objectContaining({ email: "a@b.co", redirectTo: "/reset" }));
+        expect(client.requestPasswordReset as ReturnType<typeof vi.fn>).toHaveBeenCalledWith(
+            expect.objectContaining({ email: "a@b.co", redirectTo: "/reset" }),
+        );
     });
 });
 
@@ -681,7 +683,7 @@ describe("captcha re-arm", () => {
     it("resets the widget after a successful resendable request, so the resend asks again", async () => {
         const { api, view } = await mountSolvedWidget();
         const client = stubClient({
-            forgetPassword: vi.fn(() => {
+            requestPasswordReset: vi.fn(() => {
                 captchaHeaders();
 
                 return ok({ status: true });
@@ -750,7 +752,7 @@ describe("captcha re-arm", () => {
         // Form A's request carries token A and stays pending.
         let finish: () => void = () => {};
         const client = stubClient({
-            forgetPassword: vi.fn(() => {
+            requestPasswordReset: vi.fn(() => {
                 captchaHeaders();
 
                 return new Promise((resolve) => {
@@ -791,7 +793,7 @@ describe("captcha re-arm", () => {
 
         // B's token goes out with A's form, which fails; the failure resets the widget that spent it.
         const client = stubClient({
-            forgetPassword: vi.fn(() => {
+            requestPasswordReset: vi.fn(() => {
                 captchaHeaders();
 
                 return fail("Something went wrong");
@@ -817,7 +819,7 @@ describe("captcha re-arm", () => {
 
         let finish: () => void = () => {};
         const client = stubClient({
-            forgetPassword: vi.fn(() => {
+            requestPasswordReset: vi.fn(() => {
                 captchaHeaders();
 
                 return new Promise((resolve) => {
@@ -852,7 +854,7 @@ describe("captcha re-arm", () => {
         });
 
         const client = stubClient({
-            forgetPassword: vi.fn(() => {
+            requestPasswordReset: vi.fn(() => {
                 captchaHeaders();
 
                 return ok({ status: true });
@@ -925,13 +927,13 @@ describe("resend cooldown", () => {
         await controller.actions.submit();
         await controller.actions.submit();
 
-        expect(client.forgetPassword as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+        expect(client.requestPasswordReset as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
         expect(controller.getState().resendAvailableAt).toBe(Date.now() + 30_000);
 
         vi.advanceTimersByTime(30_000);
         await controller.actions.submit();
 
-        expect(client.forgetPassword as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(2);
+        expect(client.requestPasswordReset as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(2);
     });
 
     it("refuses a second one-time code within the cooldown, even from the request step again", async () => {
@@ -971,7 +973,7 @@ describe("resend cooldown", () => {
 
         await forgot.actions.submit();
 
-        expect(client.forgetPassword as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(2);
+        expect(client.requestPasswordReset as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(2);
 
         const otp = createEmailOtpController(makeContext(client).context);
 
@@ -1008,7 +1010,7 @@ describe("resend cooldown", () => {
                 };
             });
 
-        const forgotClient = stubClient({ forgetPassword: vi.fn(() => pending({ status: true })) });
+        const forgotClient = stubClient({ requestPasswordReset: vi.fn(() => pending({ status: true })) });
         const forgot = createForgotPasswordController(makeContext(forgotClient).context);
 
         forgot.actions.setField("email", "typo@b.co");

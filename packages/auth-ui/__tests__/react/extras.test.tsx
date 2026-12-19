@@ -361,10 +361,10 @@ describe("resend cooldown", () => {
     it("disables the send button with a countdown after a successful send", async () => {
         expect.assertions(3);
 
-        const forgetPassword = vi.fn(async () => {
+        const requestPasswordReset = vi.fn(async () => {
             return { data: { status: true }, error: null };
         });
-        const authClient = { forgetPassword, getSession: vi.fn() } as unknown as AuthClient;
+        const authClient = { getSession: vi.fn(), requestPasswordReset } as unknown as AuthClient;
 
         render(
             <AuthUIProvider authClient={authClient} discover={false} nav={{ navigate: vi.fn(), replace: vi.fn() }}>
@@ -378,10 +378,10 @@ describe("resend cooldown", () => {
         const button = await screen.findByRole("button", { name: COOLDOWN_LABEL });
 
         expect(button).toHaveProperty("disabled", true);
-        expect(forgetPassword).toHaveBeenCalledTimes(1);
+        expect(requestPasswordReset).toHaveBeenCalledTimes(1);
 
         fireEvent.click(button);
 
-        expect(forgetPassword).toHaveBeenCalledTimes(1);
+        expect(requestPasswordReset).toHaveBeenCalledTimes(1);
     });
 });
