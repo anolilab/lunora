@@ -127,11 +127,13 @@ Read the error issues that the request log groups by fingerprint.
 
 **Type:** `(sql: SqlExec, rules: ReadonlyArray<AlertRule>, now: number) => AlertFiring[]`
 
-Alert rules over data the shard already records. Call `validateAlertRules` once
-when the rules load, then `evaluateAlerts` from a periodic background tick, not
-from a request. It is a plain read of error issues, the minute buckets behind
-function metrics and the request log, and with no rules it runs no SQL. Each firing
-is written to a durable outbox and returned.
+Alert rules over data the shard already records. An app declares them with
+`defineAlerts` (below) and the shard runs these functions on its background alarm,
+delivering through `ctx.notify`; see [Alerts](/docs/concepts/observability#alerts).
+`validateAlertRules` checks the list when it loads, and `evaluateAlerts` never runs
+on a request. It is a plain read of error issues, the minute buckets behind function
+metrics and the request log, and with no rules it runs no SQL. Each firing is
+written to a durable outbox and returned.
 
 There are three rule kinds, each with a `name` and a `severity`
 (`low | medium | high | critical`):
@@ -170,9 +172,6 @@ list the incidents and the recent firings.
 Each shard evaluates its own data, so one incident that spans several shards
 notifies once per shard.
 
-Apps do not call these functions. They declare the rules with `defineAlerts` in
-`lunora/alerts.ts`, and the shard evaluates them on its background alarm and
-delivers through `ctx.notify`; see [Alerts](/docs/concepts/observability#alerts).
 `registerAlertRules(sql, rules, now)` records when each `issue` rule came to exist,
 so a shard calls it once as it starts. Without it the rule is registered at its
 first evaluation, and a fresh shard's first error, already logged by then, would

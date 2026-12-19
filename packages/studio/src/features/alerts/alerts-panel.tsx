@@ -12,9 +12,10 @@ import { useAdminQuery } from "../../hooks/use-admin-query";
 import { useShardKey } from "../../hooks/use-shard-key";
 import useStudioClient from "../../hooks/use-studio-client";
 import { useT } from "../../i18n/i18n-context";
-import type { AlertDelivery, AlertRule, AlertsResult, AlertState, AlertStatus, IssueSeverity, SettableAlertStatus } from "../../lib/admin";
+import type { AlertDelivery, AlertRule, AlertsResult, AlertState, AlertStatus, SettableAlertStatus } from "../../lib/admin";
 import { ADMIN_FUNCTIONS } from "../../lib/admin";
 import { adminRef, callOptions, errorMessage, fireAndForget, formatTimestamp } from "../../lib/internal";
+import { severityVariant } from "../../lib/severity";
 
 interface AlertsPanelProps {
     /** Shard key the panel reads from. Defaults to the root shard. */
@@ -34,19 +35,6 @@ const alertsOf = (result: AlertsResult | undefined): AlertsResult => {
         rules: Array.isArray(result?.rules) ? result.rules : [],
         states: Array.isArray(result?.states) ? result.states : [],
     };
-};
-
-/** Badge variant per severity — critical and high escalate, medium and low stay quiet. */
-const severityVariant = (severity: IssueSeverity): "destructive" | "info" | "secondary" | "warning" => {
-    if (severity === "critical") {
-        return "destructive";
-    }
-
-    if (severity === "high") {
-        return "warning";
-    }
-
-    return severity === "medium" ? "info" : "secondary";
 };
 
 /** Badge variant per incident state: firing is urgent, acknowledged is being handled, resolved and cleared are calm. */
@@ -241,18 +229,19 @@ const AlertsPanel = ({ initialShardKey }: AlertsPanelProps): ReactElement => {
                                                         <TableCell className="font-mono text-xs">
                                                             {state.ruleName}
                                                             {!actionable && <span className="ms-2 text-muted-foreground">({t("Rule removed")})</span>}
-                                                        </TableCell>
-                                                        <TableCell className="max-w-64 truncate font-mono text-xs text-muted-foreground" title={state.subject}>
-                                                            {state.subject}
+                                                            {/* Outside the subject cell: that one truncates, and a refused write's reason must stay readable. */}
                                                             {rowError !== undefined && (
                                                                 <span
-                                                                    className="block text-destructive"
+                                                                    className="block font-sans text-destructive"
                                                                     data-testid={`alerts-action-error-${state.ruleName}-${state.subject}`}
                                                                     role="alert"
                                                                 >
                                                                     {rowError}
                                                                 </span>
                                                             )}
+                                                        </TableCell>
+                                                        <TableCell className="max-w-64 truncate font-mono text-xs text-muted-foreground" title={state.subject}>
+                                                            {state.subject}
                                                         </TableCell>
                                                         <TableCell>
                                                             <Badge

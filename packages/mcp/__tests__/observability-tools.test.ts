@@ -362,6 +362,7 @@ describe("the remaining reads", () => {
         const states = [
             { firedCount: 2, ruleName: "error-spike", status: "firing", subject: "*" },
             { firedCount: 1, ruleName: "new-errors", status: "resolved", subject: "deadbeefcafe0001" },
+            { firedCount: 3, ruleName: "slow-list", status: "firing", subject: "posts:list" },
         ];
         const deliveries = [
             { attempts: 1, seq: 2 },
@@ -372,9 +373,9 @@ describe("the remaining reads", () => {
         const firing = await callTool(mock.asClient, "lunora_get_alerts", { limit: 1, status: "firing" }, false, true);
 
         expect(mock.query).toHaveBeenCalledWith({ __lunoraRef: ADMIN_FUNCTIONS.getAlerts }, {}, { shardKey: "org-1" });
-        expect(all.structuredContent).toStrictEqual({ deliveries, incidents: states, rules: [{ name: "error-spike" }], total: 2 });
-        // The status filter narrows the incidents; the total still says how many matched before `limit`.
-        expect(firing.structuredContent).toMatchObject({ deliveries: [deliveries[0]], incidents: [states[0]], total: 1 });
+        expect(all.structuredContent).toStrictEqual({ deliveries, incidents: states, rules: [{ name: "error-spike" }], total: 3 });
+        // The status filter narrows the incidents to two, `limit` cuts them to one, and the total still says how many matched.
+        expect(firing.structuredContent).toMatchObject({ deliveries: [deliveries[0]], incidents: [states[0]], total: 2 });
     });
 
     it("lunora_get_schedule_outbox forwards the limit and shard to the outbox read", async () => {

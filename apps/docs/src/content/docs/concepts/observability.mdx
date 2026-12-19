@@ -1009,19 +1009,20 @@ Apps that depend on the `lunorash` umbrella import `defineAlerts` from `lunorash
 sends through the `ctx.notify` setup in [`lunora/notify.ts`](/docs/concepts/notifications), so the chat
 service, the destination guard and the webhook defaults are the ones you already configured. `defineNotify`
 still requires a push channel (`webPush` or `fcm`) today, so an app that only wants chat alerts configures one
-there too. A rule
-with no `channels` list uses every channel. `defineAlerts` rejects a duplicate rule name, a window under one
-minute, or a channel a rule names but the file does not declare, when the app loads. The
-`alert_rule_unknown_reference` advisor lint reports the same mistakes, plus a rule scoped to a function path
-that does not exist, at codegen time.
+there too. A rule with no `channels` list uses every channel. `defineAlerts` rejects a duplicate rule name, a
+window under one minute, or a channel a rule names but the file does not declare, when the app loads. At codegen
+time the `alert_rule_unknown_reference` advisor lint reports a rule scoped to a function path that does not
+exist, a channel a rule lists that `defineAlerts` does not declare, and declared channels with no
+`lunora/notify.ts` to send through. A `lunora/alerts.ts` whose default export is not a `defineAlerts(...)` call is
+an ordinary function module and is not wired.
 
 **When rules run.** Nothing is added to a request. A metric flush marks the shard as active and arms the
 shared background alarm one minute out; that tick writes the buffered metrics and request log, evaluates the
 rules and sends what is due. A shard with no activity and nothing waiting to be delivered arms nothing and
 runs no SQL. Starting a shard that has rules creates the alert tables once and records when each `issue` rule
-began; a shard without rules does neither. A container crash or an error that arrives with no metric flush
-does not wake an idle shard, so it is picked up by the next tick that activity arms. A rule that is still breached when traffic stops stays `firing` until the next tick that
-activity arms; that tick is also the one that notices the breach ended.
+began; a shard without rules does neither. Work that arrives with no metric flush, such as a container crash,
+does not wake an idle shard: the next tick that activity arms picks it up, and that tick is also the one that
+notices a breach has ended. A rule still breached when traffic stops stays `firing` until then.
 
 **One incident, one notification.** An `issue` rule fires once for a new error issue and once more if it
 comes back after someone resolved it. Issues that already exist when a shard first learns about the rule are

@@ -180,7 +180,7 @@ const ALERTS_OUTPUT_SCHEMA: ToolInputSchema = {
         },
         incidents: { description: "Incidents the rules notified, newest first: { ruleName, subject, status, firedCount, lastNotifiedAt, … }.", type: "array" },
         rules: { description: "The alert rules the app declares in lunora/alerts.ts.", type: "array" },
-        total: { description: "Incidents available before `status` and `limit` narrowed them.", type: "number" },
+        total: { description: "Incidents matching `status`, before `limit` cut the list.", type: "number" },
     },
     required: ["deliveries", "incidents", "rules", "total"],
     type: "object",
