@@ -1,3 +1,7 @@
+## @lunora/errors [1.0.0-alpha.108](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.107...@lunora/errors@1.0.0-alpha.108) (2026-12-19)
+
+- feat(privacy): add a c15t-compatible consent API (#1768)
+
 ## @lunora/errors [1.0.0-alpha.107](https://github.com/anolilab/lunora/compare/@lunora/errors@1.0.0-alpha.106...@lunora/errors@1.0.0-alpha.107) (2026-12-19)
 
 - feat(live)!: add ctx.live.revoke to end a user's open subscriptions (#1968)
