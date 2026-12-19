@@ -141,7 +141,9 @@ export const SchemaEditorOverlay = ({ onApplied, tableNames }: SchemaEditorOverl
         setMode("destructive");
         setResult({
             kind: "needs-migration",
-            message: t("This edit changes stored data and must go through a migration. Review the migration before applying."),
+            message: t(
+                "This edit changes stored data and must go through a migration. A rename is declared with .renamedFrom() in lunora/schema.ts, and `lunora migrate generate` then moves the data in place.",
+            ),
         });
     };
 

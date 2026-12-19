@@ -125,6 +125,9 @@ type Infer<V> = V extends StandardSchemaV1 ? StandardSchemaV1.InferOutput<V> : n
  */
 type InferInput<V> = V extends StandardSchemaV1 ? StandardSchemaV1.InferInput<V> : never;
 
+/** A bare identifier, the only form `.renamedFrom()` accepts: the name lands in generated SQL. */
+const RENAME_SOURCE_PATTERN = /^[A-Za-z_$][\w$]*$/u;
+
 /**
  * Column constraints/defaults collected from the `v.*` modifier chain used
  * inside `defineTable`. Inert in argument position. Persisted on the
@@ -139,6 +142,13 @@ interface ColumnMeta {
     notNull: boolean;
     /** `.$onUpdateFn(fn)` — recomputed on every patch/replace. */
     onUpdateFn?: () => unknown;
+
+    /**
+     * `.renamedFrom("old")` — this column is the one stored as `old` before the rename. Read only by the
+     * migration planners, which move the data in place instead of dropping `old` and adding this column
+     * empty. A declaration, never a guess: nothing infers a rename from a drop plus an add.
+     */
+    renamedFrom?: string;
 
     /**
      * `.serverDefault(fn)` — a SERVER-trusted value factory. Unlike
@@ -213,6 +223,14 @@ interface ColumnValidator<TSelect, TInsert, TInput = TSelect> extends Column<TSe
     meta: (options: MetaOptions) => ColumnValidator<TSelect, TInsert, TInput>;
     /** Allow SQL NULL — widens the select type to `T | null`. */
     nullable: () => ColumnValidator<null | TSelect, null | TInsert, null | TInput>;
+
+    /**
+     * Declare that this column was stored as `oldName` before. The next migration renames it in place
+     * (`ALTER TABLE … RENAME COLUMN`, or a rewrite of the stored key on a Durable Object table) and keeps its
+     * data, instead of dropping `oldName` and adding this column empty. Delete the call once every database
+     * has migrated; it does nothing once `oldName` is gone.
+     */
+    renamedFrom: (oldName: string) => ColumnValidator<TSelect, TInsert, TInput>;
 
     /**
      * Stamp this column SERVER-side from the request auth on every write,
@@ -405,6 +423,7 @@ interface InternalColumnValidator<T> extends InternalValidator<T> {
     defaultNow: () => InternalColumnValidator<T>;
     meta: (options: MetaOptions) => InternalColumnValidator<T>;
     nullable: () => InternalColumnValidator<null | T>;
+    renamedFrom: (oldName: string) => InternalColumnValidator<T>;
     serverDefault: (function_: (context: ServerDefaultContext) => T) => InternalColumnValidator<T>;
     unique: () => InternalColumnValidator<T>;
 }
@@ -603,6 +622,15 @@ const createValidator = <T>(
     validator.default = (value) => rebuild({ defaultValue: value });
     validator.defaultNow = () => rebuild({ defaultFn: () => Date.now() });
     validator.unique = () => rebuild({ unique: true });
+    validator.renamedFrom = (oldName) => {
+        // Checked here, not only at migration time: a hint that is not a bare column name would only fail when
+        // the rename is planned, on some other machine, long after the line that wrote it.
+        if (typeof oldName !== "string" || !RENAME_SOURCE_PATTERN.test(oldName)) {
+            throw new TypeError(`renamedFrom: expected the previous column name as a bare identifier, got ${JSON.stringify(oldName)}`);
+        }
+
+        return rebuild({ renamedFrom: oldName });
+    };
     validator.$defaultFn = (function_) => rebuild({ defaultFn: function_ });
     validator.$onUpdateFn = (function_) => rebuild({ onUpdateFn: function_ });
     validator.serverDefault = (function_) => rebuild({ serverDefault: function_ });

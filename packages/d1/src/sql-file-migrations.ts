@@ -42,6 +42,12 @@ const LEADING_TRIVIA_RE = new RegExp(String.raw`^${GAP_OPT}`, "u");
 const SCHEMA_PREFIX = String.raw`(?:(?:${IDENTIFIER})${GAP_OPT}\.${GAP_OPT})?`;
 const ADD_COLUMN_RE = new RegExp(String.raw`^ALTER${GAP}TABLE${GAP}${SCHEMA_PREFIX}(${IDENTIFIER})${GAP}ADD${GAP}(?:COLUMN${GAP})?(${IDENTIFIER})`, "iu");
 
+const RENAME_COLUMN_RE = new RegExp(
+    String.raw`^ALTER${GAP}TABLE${GAP}${SCHEMA_PREFIX}(${IDENTIFIER})${GAP}RENAME${GAP}COLUMN${GAP}(${IDENTIFIER})${GAP}TO${GAP}(${IDENTIFIER})`,
+    "iu",
+);
+const RENAME_TABLE_RE = new RegExp(String.raw`^ALTER${GAP}TABLE${GAP}${SCHEMA_PREFIX}(${IDENTIFIER})${GAP}RENAME${GAP}TO${GAP}(${IDENTIFIER})`, "iu");
+
 /**
  * A statement that creates, drops or renames a table, or drops a column: the catalog read before it is stale after it.
  * A `CREATE TABLE IF NOT EXISTS` on a table that exists changes nothing, so it does not match.
@@ -376,15 +382,49 @@ const presenceChange = (statementText: string): PresenceChange | undefined => {
     return dropped === undefined ? undefined : { column: foldIdentifier(dropped.column), present: false, table: foldIdentifier(dropped.table) };
 };
 
+const tableExists = async (client: D1Client, table: string): Promise<boolean> => {
+    const rows = await d1Drizzle(client).all<{ name: string }>(sql`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${table} COLLATE NOCASE`);
+
+    return rows.length > 0;
+};
+
 /**
- * Whether a statement adds a column the table already has, so the file can leave it out. A table an earlier statement of this
- * file, or an earlier file in the run, changed is read as stale, unless that run's column change says otherwise.
+ * Whether a rename has already happened: the worker renames a `.global()` table or column in place the first time it
+ * touches it (the schema's `.renamedFrom()`), so a file applied after that finds nothing left to rename. Read from the
+ * catalog, never guessed: the statement is skipped only when the old name is gone AND the new one is there.
+ */
+const isRenameAlreadyDone = async (client: D1Client, statementText: string): Promise<boolean> => {
+    const body = bodyOf(statementText);
+    const column = RENAME_COLUMN_RE.exec(body);
+
+    if (column !== null) {
+        const table = unquoteIdentifier(column[1] ?? "");
+
+        return (
+            (await columnExists(client, table, unquoteIdentifier(column[3] ?? ""))) && !(await columnExists(client, table, unquoteIdentifier(column[2] ?? "")))
+        );
+    }
+
+    const renamed = RENAME_TABLE_RE.exec(body);
+
+    if (renamed === null) {
+        return false;
+    }
+
+    return (await tableExists(client, unquoteIdentifier(renamed[2] ?? ""))) && !(await tableExists(client, unquoteIdentifier(renamed[1] ?? "")));
+};
+
+/**
+ * Whether a statement adds a column the table already has, or renames something already renamed, so the file can leave it
+ * out. A table an earlier statement of this file, or an earlier file in the run, changed is read as stale, unless that
+ * run's column change says otherwise.
  */
 const isAlreadyPresent = async (client: D1Client, statementText: string, changed: ReadonlySet<string>, prior: RunSchema): Promise<boolean> => {
     const added = addedColumn(statementText);
 
     if (added === undefined) {
-        return false;
+        // Only while no earlier statement of the run has changed the catalog this read would see.
+        return changed.size === 0 && prior.stale.size === 0 && (await isRenameAlreadyDone(client, statementText));
     }
 
     const table = foldIdentifier(added.table);

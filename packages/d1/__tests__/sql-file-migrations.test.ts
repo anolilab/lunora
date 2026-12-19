@@ -1243,4 +1243,58 @@ INSERT INTO posts (id) VALUES (1);`;
 
         sqlite.close();
     });
+
+    it("skips a RENAME the runtime already performed from the schema's declaration, and still records the file", async () => {
+        expect.assertions(4);
+
+        const sqlite = new DatabaseSync(":memory:");
+        const database = createSqliteDatabase(sqlite);
+        const file = `-- lunora:allow-destructive\nALTER TABLE "emails" RENAME TO "messages";\n-- lunora:allow-destructive\nALTER TABLE "messages" RENAME COLUMN "subject" TO "title";`;
+
+        await applySqlMigrationFiles(database, [{ name: "create.sql", sql: CREATE_FILE }]);
+        // The worker renames a declared table and column on first use, before this file is applied.
+        sqlite.exec(`ALTER TABLE "emails" RENAME TO "messages"`);
+        sqlite.exec(`ALTER TABLE "messages" RENAME COLUMN "subject" TO "title"`);
+
+        const result = await applySqlMigrationFiles(database, [{ name: "rename.sql", sql: file }], { confirmDestructive: true });
+
+        expect(result.files[0]?.skipped).toEqual([
+            `-- lunora:allow-destructive\nALTER TABLE "emails" RENAME TO "messages"`,
+            `-- lunora:allow-destructive\nALTER TABLE "messages" RENAME COLUMN "subject" TO "title"`,
+        ]);
+        expect(result.files[0]?.state).toBe("ran");
+        expect(trackedNames(sqlite)).toContain("rename.sql");
+        expect(tables(sqlite)).toContain("messages");
+
+        sqlite.close();
+    });
+
+    it("runs a RENAME whose old name is still there", async () => {
+        expect.assertions(3);
+
+        const sqlite = new DatabaseSync(":memory:");
+        const database = createSqliteDatabase(sqlite);
+
+        await applySqlMigrationFiles(database, [{ name: "create.sql", sql: CREATE_FILE }]);
+        sqlite.prepare(`INSERT INTO "emails" ("_id", "subject") VALUES ('e1', 'hello')`).run();
+
+        const result = await applySqlMigrationFiles(
+            database,
+            [{ name: "rename.sql", sql: `-- lunora:allow-destructive\nALTER TABLE "emails" RENAME COLUMN "subject" TO "title";` }],
+            { confirmDestructive: true },
+        );
+
+        expect(result.files[0]?.skipped).toEqual([]);
+        expect(
+            sqlite
+                .prepare(`SELECT "title" FROM "emails"`)
+                .all()
+                .map((row) => {
+                    return { ...row };
+                }),
+        ).toEqual([{ title: "hello" }]);
+        expect(trackedNames(sqlite)).toContain("rename.sql");
+
+        sqlite.close();
+    });
 });

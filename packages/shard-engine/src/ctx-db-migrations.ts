@@ -35,6 +35,7 @@ import { migrateRelayShapes } from "./ctx-db-relay-shapes";
 import { migrateScheduleOutbox } from "./ctx-db-schedule-outbox";
 import { migrateSearchState } from "./ctx-db-search-state";
 import { migrateShapePokeCursor } from "./ctx-db-shape-poke-cursor";
+import { applyShardRenames } from "./declared-renames";
 import { runAll, runDrizzle } from "./do-exec";
 import { DOC_COLUMN, geoTableName, isFtsAvailable, tableColumns } from "./do-sql";
 import { AGG_COUNT, AGG_KEY, AGG_VALUE, createIndexSql, jsonPathSql } from "./do-sql-drizzle";
@@ -780,11 +781,16 @@ export const runShardMigrations = (
         recordSchemaVersion(sql, options.schemaSnapshot.hash, options.schemaSnapshot.json);
     }
 
+    const shardTableEntries = Object.entries(schema.tables).filter(([, definition]) => definition.shardMode?.kind !== "global");
+
+    // Before the catalog is read and before any table is created: a declared rename has to move the old name first,
+    // or the new one is created empty beside it.
+    applyShardRenames(sql, shardTableEntries);
+
     // Read `sqlite_master` once for the pass so per-index shape checks,
     // uniqueness guards, and ledger adoption do not scan the catalog O(indexes)
     // times on every cold start.
     const migrationCatalog = loadMigrationCatalog(sql);
-    const shardTableEntries = Object.entries(schema.tables).filter(([, definition]) => definition.shardMode?.kind !== "global");
 
     // Before any table: the search backfill records its progress here, and it
     // runs inside the per-table pass below.

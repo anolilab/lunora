@@ -52,6 +52,9 @@ import type {
  */
 const MAX_SEARCH_FILTER_FIELDS = 16;
 
+/** A bare identifier, the only form `.renamedFrom()` accepts: the name lands in generated SQL. */
+const RENAME_SOURCE_PATTERN = /^[A-Za-z_$][\w$]*$/u;
+
 /** Options for `.vectorize(field, opts)` (DSL Shape A). */
 interface VectorizeOptions<Shape extends Record<string, Validator> = Record<string, Validator>> {
     dimensions: number;
@@ -311,8 +314,22 @@ interface TableBuilder<Shape extends Record<string, Validator> = Record<string, 
      * `rank(row)` / `rankPage()` reads in O(log n). See {@link RankIndexDefinition}.
      */
     rankIndex: (name: string, options: InlineRankIndexOptions<Shape>) => TableBuilder<Shape>;
+
     /** Declare relations to other tables, loaded via `findMany({ with })`. */
     relations: (build: (r: RelationBuilder) => Record<string, RelationDefinition>) => TableBuilder<Shape>;
+
+    /**
+     * Declare that this table was stored as `oldName` before. The next migration renames it in place
+     * (`ALTER TABLE … RENAME TO`, indexes and companion tables included) instead of dropping `oldName`
+     * and creating this table empty. Nothing infers a rename: without this call a changed table name is
+     * a drop plus a create. Delete the call once every database has migrated; it does nothing once
+     * `oldName` is gone.
+     *
+     * Refused by `defineSchema`, with a message naming the declaration, on a table that has a search,
+     * aggregate, rank or geo index, a vector index or a `.source()`: their companion tables are keyed on
+     * the table name and are not renamed in place.
+     */
+    renamedFrom: (oldName: string) => TableBuilder<Shape>;
 
     /**
      * Add a full-text search index over `field`, queried with
@@ -502,6 +519,7 @@ const defineTable = <Shape extends Record<string, Validator>>(inputShape: Shape)
     let dropsStalePatches = false;
     let isExternallyManaged = false;
     let isMemory = false;
+    let renamedFromTable: string | undefined;
     let isPublic = false;
     let ownerField: string | undefined;
     let softDelete: { field: string } | undefined;
@@ -638,6 +656,18 @@ const defineTable = <Shape extends Record<string, Validator>>(inputShape: Shape)
             isPublic = true;
 
             return builder;
+        },
+        renamedFrom(oldName) {
+            if (typeof oldName !== "string" || !RENAME_SOURCE_PATTERN.test(oldName)) {
+                throw new TypeError(`renamedFrom: expected the previous table name as a bare identifier, got ${JSON.stringify(oldName)}`);
+            }
+
+            renamedFromTable = oldName;
+
+            return builder;
+        },
+        get renamedFromTable() {
+            return renamedFromTable;
         },
         rankIndex(name, options) {
             rankIndexes.push({
@@ -1609,6 +1639,195 @@ const validateCommitOrdered = (tables: Record<string, TableDefinition>): void =>
     }
 };
 
+/** The field a column-declared `.renamedFrom("old")` names, read off the validator or the `v.optional` it wraps. */
+const columnRenameSource = (validator: Validator): string | undefined => {
+    const meta = (validator as { _meta?: { column?: { renamedFrom?: string }; inner?: Validator } })._meta;
+    const inner = meta?.inner === undefined ? undefined : columnRenameSource(meta.inner);
+
+    return meta?.column?.renamedFrom ?? inner;
+};
+
+/**
+ * Columns a table's companion structures are keyed on. Renaming one in place would leave the
+ * companion (a full-text shadow table, an aggregate or rank companion, a geohash table) describing a field
+ * that no longer exists, so a declaration that renames one is refused instead of half-applied.
+ */
+const companionColumns = (table: TableDefinition): ReadonlyMap<string, string> => {
+    const claims: (readonly [field: string, owner: string])[] = [];
+    const claim = (owner: string, fields: ReadonlyArray<string | undefined>): void => {
+        for (const field of fields) {
+            if (field !== undefined) {
+                claims.push([field, owner]);
+            }
+        }
+    };
+
+    for (const index of table.searchIndexes) {
+        claim(`search index "${index.name}"`, [index.field, ...(index.filterFields ?? [])]);
+    }
+
+    for (const index of table.geoIndexes) {
+        claim(`geo index "${index.name}"`, [index.field]);
+    }
+
+    for (const index of table.aggregateIndexes) {
+        claim(`aggregate index "${index.name}"`, [index.field, ...(index.by ?? []), ...Object.keys(index.where ?? {})]);
+    }
+
+    for (const index of table.rankIndexes) {
+        claim(`rank index "${index.name}"`, [...index.sortBy.map((key) => key.field), ...(index.partitionBy ?? []), ...Object.keys(index.where ?? {})]);
+    }
+
+    // The first owner to claim a field is the one the message names.
+    const used = new Map<string, string>();
+
+    for (const [field, owner] of claims) {
+        if (!used.has(field)) {
+            used.set(field, owner);
+        }
+    }
+
+    return used;
+};
+
+/** What a Durable Object table holds that keys a companion on the table name, or `undefined` when a rename moves everything. */
+const tableRenameBlocker = (tableName: string, table: TableDefinition, vectorIndexes: Record<string, VectorIndexDefinition>): string | undefined => {
+    if (table.searchIndexes.length > 0) {
+        return "a search index";
+    }
+
+    if (table.aggregateIndexes.length > 0) {
+        return "an aggregate index";
+    }
+
+    if (table.rankIndexes.length > 0) {
+        return "a rank index";
+    }
+
+    if (table.geoIndexes.length > 0) {
+        return "a geo index";
+    }
+
+    if (table.externalSource !== undefined) {
+        return "an external .source()";
+    }
+
+    return Object.values(vectorIndexes).some((index) => index.table === tableName) ? "a vector index" : undefined;
+};
+
+/** What is wrong with one column's `.renamedFrom(source)` before companions are considered, or `undefined` when it is sound. */
+const columnRenameConflict = (
+    tableName: string,
+    column: string,
+    source: string,
+    table: TableDefinition,
+    claimedBy: ReadonlyMap<string, string>,
+): string | undefined => {
+    const subject = `defineSchema: ${tableName}.${column} is declared .renamedFrom("${source}")`;
+
+    if (source === column) {
+        return `${subject}, the name it already has. Remove the call.`;
+    }
+
+    if (source in table.shape) {
+        return `${subject}, but "${source}" is still a column of "${tableName}". A rename needs the old column gone from the schema; to keep both, drop the .renamedFrom().`;
+    }
+
+    const other = claimedBy.get(source);
+
+    return other === undefined
+        ? undefined
+        : `defineSchema: ${tableName}.${other} and ${tableName}.${column} are both declared .renamedFrom("${source}"). One column can only be renamed to one name.`;
+};
+
+const validateColumnRenames = (tableName: string, table: TableDefinition): void => {
+    const sources = new Map<string, string>();
+    // Built only once a column actually declares a rename, so a table that declares none is never read for it.
+    let companions: ReadonlyMap<string, string> | undefined;
+
+    for (const [column, validator] of Object.entries(table.shape)) {
+        const source = columnRenameSource(validator);
+
+        if (source === undefined) {
+            continue;
+        }
+
+        const conflict = columnRenameConflict(tableName, column, source, table, sources);
+
+        if (conflict !== undefined) {
+            throw new LunoraError("VALIDATION_ERROR", conflict);
+        }
+
+        sources.set(source, column);
+
+        companions ??= companionColumns(table);
+
+        const owner = companions.get(column);
+
+        if (owner !== undefined) {
+            throw new LunoraError(
+                "VALIDATION_ERROR",
+                `defineSchema: ${tableName}.${column} is declared .renamedFrom("${source}"), but ${owner} is built on it and cannot be renamed in place. Rename the column in two releases: add the new column and index, copy the data with defineMigration, then drop the old ones.`,
+            );
+        }
+    }
+};
+
+/**
+ * Reject a `.renamedFrom()` the migration planners cannot honour: a name that is already taken, two
+ * declarations claiming one source, or a Durable Object table whose companion structures (search,
+ * aggregate, rank and geo indexes, a vector index, an external source) are keyed on the name being
+ * renamed. Failing here, at module load, is the point: the alternative is a rename that moves the base
+ * table and leaves a companion behind, found on the first query after the deploy.
+ */
+const validateRenames = (tables: Record<string, TableDefinition>, vectorIndexes: Record<string, VectorIndexDefinition> = {}): void => {
+    const tableSources = new Map<string, string>();
+
+    for (const [tableName, table] of Object.entries(tables)) {
+        validateColumnRenames(tableName, table);
+
+        const source = table.renamedFromTable;
+
+        if (source === undefined) {
+            continue;
+        }
+
+        if (source === tableName) {
+            throw new LunoraError(
+                "VALIDATION_ERROR",
+                `defineSchema: table "${tableName}" is declared .renamedFrom("${source}"), the name it already has. Remove the call.`,
+            );
+        }
+
+        if (source in tables) {
+            throw new LunoraError(
+                "VALIDATION_ERROR",
+                `defineSchema: table "${tableName}" is declared .renamedFrom("${source}"), but "${source}" is still a table of this schema. A rename needs the old table gone from the schema; to keep both, drop the .renamedFrom().`,
+            );
+        }
+
+        const other = tableSources.get(source);
+
+        if (other !== undefined) {
+            throw new LunoraError(
+                "VALIDATION_ERROR",
+                `defineSchema: tables "${other}" and "${tableName}" are both declared .renamedFrom("${source}"). One table can only be renamed to one name.`,
+            );
+        }
+
+        tableSources.set(source, tableName);
+
+        const blocker = tableRenameBlocker(tableName, table, vectorIndexes);
+
+        if (blocker !== undefined) {
+            throw new LunoraError(
+                "VALIDATION_ERROR",
+                `defineSchema: table "${tableName}" is declared .renamedFrom("${source}"), but it has ${blocker}, whose companion tables are keyed on the table name and are not renamed in place. Rename the table in two releases: create the new table, copy the rows with defineMigration, then drop the old one.`,
+            );
+        }
+    }
+};
+
 /**
  * The per-table mode conflicts: each rejects a combination (`.global()` with
  * `.ttl()`, `.commitOrdered()`, `.dropStalePatches()`, a `v.bigint()` column;
@@ -1623,6 +1842,7 @@ const validateTableModes = (tables: Record<string, TableDefinition>): void => {
     validateGlobalBigint(tables);
     validateGlobalTtl(tables);
     validateMemoryTables(tables);
+    validateRenames(tables);
 };
 
 const defineSchema = <T extends Record<string, TableDefinition>>(
@@ -1636,6 +1856,7 @@ const defineSchema = <T extends Record<string, TableDefinition>>(
     validateExternalSources(tables);
     validateTableModes(tables);
     validateGlobalVectors(tables, vectorIndexes);
+    validateRenames(tables, vectorIndexes);
     validateIndexFields(tables);
     validateThroughRelations(tables);
 
