@@ -295,7 +295,7 @@ const handleSseFrame = (frame: SseFrame, handle: UntypedHandle): boolean => {
 
 /** Callbacks the pump raises as it reads frames, so the caller can track the resume point and reconnect state. */
 interface SseFrameObservers {
-    /** A frame arrived intact — proof the transport is alive, so a reconnecting caller can reset its backoff. */
+    /** A frame with an event, data or id arrived — the stream is progressing, so a reconnecting caller can reset its backoff. Comment-only keepalives do not count. */
     onFrame?: () => void;
     /** A frame carried an `id:` — the position a reconnect should resume from. */
     onId?: (id: string) => void;
@@ -349,10 +349,14 @@ const createSseFrameBuffer = (
 
         buffer = buffer.slice(separatorIndex + 2);
 
-        // Report the frame before dispatching it: even a keepalive with no
-        // data proves the transport works, and an `id:` sets the resume point
-        // before the dispatch that may end the stream.
-        observers.onFrame?.();
+        // Report the frame before dispatching it. A keepalive comment is skipped: it proves the
+        // connection is open, not that the stream makes progress, and a route that is cut after every
+        // keepalive would otherwise zero the reconnect ceiling each time and reopen for ever.
+        if (frame.data !== "" || frame.event !== "" || frame.id !== undefined) {
+            observers.onFrame?.();
+        }
+
+        // An `id:` sets the resume point before the dispatch that may end the stream.
 
         if (frame.id !== undefined) {
             observers.onId?.(frame.id);
@@ -721,7 +725,7 @@ const httpStream = <Ref extends HttpStreamRef>(
     // bounds the DELAY only); reset alongside the calculator on a live frame.
     let attempt = 0;
 
-    /** Reset the reconnect state after a frame proves the transport is alive. */
+    /** Reset the reconnect state once a frame shows the stream progressing. */
     const onFrame = (): void => {
         reconnectCalculator.reset();
         attempt = 0;

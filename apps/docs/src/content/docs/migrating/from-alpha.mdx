@@ -446,7 +446,8 @@ The full text is in [Hand-written clients](/docs/concepts/data-residency#hand-wr
 `client.httpStream`, the standalone `httpStream` and `useHttpStream` used to wait on a
 silent connection for ever, because `idleTimeoutMs` defaulted to `0`. It now defaults to
 75 seconds, and a connection that delivers nothing for that long fails with `STREAM_IDLE`
-(or reopens, with `reconnect: true`). Its `data.retryable` is `true`. A `.stream()` route
+(the standalone `httpStream` reopens it instead when given `reconnect: true`). Its
+`data.retryable` is `true`. A `.stream()` route
 now writes a `:ka` comment every 25 seconds while its handler works, so only a dead connection
 goes quiet that long.
 

@@ -248,8 +248,6 @@ describe("httpRoute stream() mid-stream cancel", () => {
 });
 
 describe("httpRoute stream() keepalive", () => {
-    // The reader's idle bound is derived from these same values, so the pair cannot drift apart.
-    const KEEPALIVE_MS = SSE_KEEPALIVE_MS;
     const decoder = new TextDecoder();
 
     afterEach(() => {
@@ -278,7 +276,7 @@ describe("httpRoute stream() keepalive", () => {
 
         const firstRead = reader.read();
 
-        await vi.advanceTimersByTimeAsync(KEEPALIVE_MS);
+        await vi.advanceTimersByTimeAsync(SSE_KEEPALIVE_MS);
 
         const first = await firstRead;
 
@@ -286,7 +284,7 @@ describe("httpRoute stream() keepalive", () => {
 
         const secondRead = reader.read();
 
-        await vi.advanceTimersByTimeAsync(KEEPALIVE_MS);
+        await vi.advanceTimersByTimeAsync(SSE_KEEPALIVE_MS);
 
         const second = await secondRead;
 
@@ -376,8 +374,8 @@ describe("httpRoute stream() keepalive", () => {
         expect(vi.getTimerCount()).toBe(1);
 
         controller.abort();
-        await vi.advanceTimersByTimeAsync(KEEPALIVE_MS * 2);
 
+        // No tick runs in between, so only the abort listener can have cleared the timer.
         expect(vi.getTimerCount()).toBe(0);
 
         await response.body!.cancel();

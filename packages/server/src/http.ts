@@ -1022,23 +1022,15 @@ const buildStreamHandler =
                 // A handler may stay silent for as long as it works, which a reader cannot tell
                 // from a dead connection; the comment frame is the proof of life its idle bound
                 // reads. It carries no id or data, so replay and `Last-Event-ID` never see it.
+                const keepaliveFrame = encoder.encode(SSE_KEEPALIVE_FRAME);
                 const keepalive = setInterval(() => {
-                    if (ac.signal.aborted) {
-                        clearInterval(keepalive);
-
-                        return;
-                    }
-
-                    try {
-                        controller.enqueue(encoder.encode(SSE_KEEPALIVE_FRAME));
-                    } catch {
-                        // The stream was closed or errored under us; nobody is left to read a frame.
-                        clearInterval(keepalive);
-                    }
+                    controller.enqueue(keepaliveFrame);
                 }, SSE_KEEPALIVE_MS);
 
                 // A handler that ignores `signal` never leaves the loop below, so `finally` alone
-                // would leave this timer running after a disconnect.
+                // would leave this timer running after a disconnect. Every abort path (consumer
+                // cancel, request abort) runs this listener synchronously, so a tick never sees a
+                // closed controller.
                 ac.signal.addEventListener(
                     "abort",
                     () => {

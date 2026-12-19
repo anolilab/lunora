@@ -175,9 +175,10 @@ a connection that died.
 delivers nothing, keepalive comments included, for `idleTimeoutMs` (75 seconds by
 default) fails with `STREAM_IDLE`. Its `data.retryable` is `true`, and a server's
 own failure arrives as an `event: error` frame with the code the handler threw
-instead. With `reconnect: true` the stream reopens and replays the last id. Pass
-`idleTimeoutMs: 0` to turn the bound off for a route behind a proxy that does not
-forward comment frames.
+instead. The standalone `httpStream` also takes `reconnect: true`, which reopens a stalled
+stream and replays the last id; the client method and the hook do not, so a failed hook
+stays in `error` until its arguments change or it remounts. Pass `idleTimeoutMs: 0` to
+turn the bound off for a route behind a proxy that does not forward comment frames.
 
 ## How routes mount in the worker
 
