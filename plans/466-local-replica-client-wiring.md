@@ -2,7 +2,8 @@
 
 **Baseline:** `d8a41fe8d` (origin/alpha, 2026-10-10)
 **Status:** IN PROGRESS. Phase 0 decided (below). Phases 1 and 2 are implemented on `feat/replica-durable-storage` and
-`feat/replica-client-wiring`; Phases 3 to 5 are not started.
+`feat/replica-client-wiring`; Phases 3 to 5 are not started. The owner accepted a size cost for the
+client's delegating glue (D7): about 0.3 KiB gzip with the option absent, and the `client-size.json` allowance rose to match.
 
 ## 0. Headline finding
 
@@ -47,14 +48,15 @@ facts shape the plan:
 
 ## 2. Phase 0 — decisions (maintainer)
 
-| #   | Question                                                                                                                         | Decision                                                                                                                                                                                                                                                                |
-| --- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1  | Tier: optional peer plus dynamic import, or graduate `replica` first?                                                            | Decided: optional peer; `replica` stays experimental. The client declares `@lunora/replica` as an optional peer and never imports it: the app builds its storage and hands it over. A dynamic `import()` inside the client was measured and costs as much as it defers. |
-| D2  | Relationship to `@lunora/db` (TanStack DB collections, in-memory): keep them separate, or back the collections with the replica? | Decided: keep separate in v1. `@lunora/db` stays the reactive collection layer and the replica is an opt-in read store. Revisit after measurement.                                                                                                                      |
-| D3  | Do replica reads include unconfirmed optimistic writes?                                                                          | Decided: confirmed server state only. Writes appear after the frame that confirms them. The lag is documented on the Local replica page.                                                                                                                                |
-| D4  | Multi-tab: one writer (cross-tab leader) or one replica per tab?                                                                 | Decided: one writer, the leader tab. Fallback taken: the OPFS SQLite builds run only in a Worker and `localQuery` is synchronous, so each tab keeps its own in-memory copy fed by the frames it receives, and only the leader writes the snapshot back.                 |
-| D5  | Sync granularity: full frames (current `subscribeToMirror`) or delta frames with cursors (protocol §5.4)?                        | Decided: full frames. Delta-based catch-up is Phase 5 and only if measurement shows full-frame diffing is too slow.                                                                                                                                                     |
-| D6  | Which framework clients are in scope for v1?                                                                                     | Decided: all of them, react first. Phases 3 and 4 are not started; the client API (`localQuery`, `subscribeLocal`) is what they build on.                                                                                                                               |
+| #   | Question                                                                                                                         | Decision                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| D1  | Tier: optional peer plus dynamic import, or graduate `replica` first?                                                            | Decided: optional peer; `replica` stays experimental. The client declares `@lunora/replica` as an optional peer and never imports it: the app builds its storage and hands it over. A dynamic `import()` inside the client was measured and costs as much as it defers.                                                                                                                                            |
+| D2  | Relationship to `@lunora/db` (TanStack DB collections, in-memory): keep them separate, or back the collections with the replica? | Decided: keep separate in v1. `@lunora/db` stays the reactive collection layer and the replica is an opt-in read store. Revisit after measurement.                                                                                                                                                                                                                                                                 |
+| D3  | Do replica reads include unconfirmed optimistic writes?                                                                          | Decided: confirmed server state only. Writes appear after the frame that confirms them. The lag is documented on the Local replica page.                                                                                                                                                                                                                                                                           |
+| D4  | Multi-tab: one writer (cross-tab leader) or one replica per tab?                                                                 | Decided: one writer, the leader tab. Fallback taken: the OPFS SQLite builds run only in a Worker and `localQuery` is synchronous, so each tab keeps its own in-memory copy fed by the frames it receives, and only the leader writes the snapshot back.                                                                                                                                                            |
+| D5  | Sync granularity: full frames (current `subscribeToMirror`) or delta frames with cursors (protocol §5.4)?                        | Decided: full frames. Delta-based catch-up is Phase 5 and only if measurement shows full-frame diffing is too slow.                                                                                                                                                                                                                                                                                                |
+| D6  | Which framework clients are in scope for v1?                                                                                     | Decided: all of them, react first. Phases 3 and 4 are not started; the client API (`localQuery`, `subscribeLocal`) is what they build on.                                                                                                                                                                                                                                                                          |
+| D7  | Option shape and its size cost: keep `localReplica` on the client options, or move it behind a factory from a subpath?           | Decided: keep `localReplica` on the client options. The client holds a structural port and delegates to `@lunora/replica/storage`. The owner accepted the glue's cost: the option-absent bundle grows by 0.26 to 0.29 KiB gzip (864 bytes minified) on the production build, first estimated at 0.2 KiB. The `client-size.json` allowance rose from 1024 to 1344 bytes, which leaves at least 0.3 KiB of headroom. |
 
 ## 3. Phases
 
@@ -173,7 +175,9 @@ shard code changes, per the repo's gotcha list.
 
 ## 6. Size and performance budgets
 
-- The client bundle size with `localReplica` absent must not change beyond noise. Assert it in CI.
+- The client bundle size with `localReplica` absent was to stay unchanged beyond noise, asserted by
+  `client-size:check` (no reference app passes the option). The delegating glue costs about 0.3 KiB
+  gzip, which the owner accepted (D7); the gate's allowance covers it, and any further growth fails it.
 - Hydrating 10k rows and first `localQuery` should be measured and recorded in the PR. The target is
   set in Phase 0, not guessed here.
 
@@ -189,6 +193,7 @@ shard code changes, per the repo's gotcha list.
 ## 8. Exit criteria
 
 - Phase 2 e2e scenarios 1–5 pass in CI, and each has been shown to fail when its feature is broken.
-- The client bundle with the option absent is unchanged within noise.
+- The client bundle with the option absent grows by no more than the accepted glue cost (D7, about
+  0.3 KiB gzip), and `client-size:check` passes with its raised allowance.
 - Every framework client exposes the same `source` semantics, with a parity test.
 - The replica's experimental status is unchanged or deliberately graduated, per D1.

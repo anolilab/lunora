@@ -1,5 +1,5 @@
 {
-    "allowanceBytes": 1024,
+    "allowanceBytes": 1344,
     "apps": {
         "angular": {
             "brotliBytes": 42474,
