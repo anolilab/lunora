@@ -51,7 +51,6 @@ export const createQueryProvenance = <F extends FunctionReference>(
         },
     };
 
-    // No reset to `loading` before attaching: it replays the client's answer for the new args.
     trackedArgsEffect(resolveArgs, (current) => createQuerySubscription<F>(client, function_, current, sinks, { shardKey: options.shardKey }));
 
     return provenance;

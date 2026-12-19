@@ -61,7 +61,6 @@ export function queryProvenance<F extends FunctionReference>(
         }
 
         const open = (resolved: ArgsOf<F> | "skip"): Unsubscribe =>
-            // No reset to `loading` first: attaching replays the client's answer for the new args.
             createQuerySubscription<F>(
                 client,
                 functionRef,

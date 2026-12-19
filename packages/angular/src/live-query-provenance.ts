@@ -45,7 +45,6 @@ export const liveQueryProvenance = <F extends FunctionReference>(
     const provenance = signal<QueryProvenance>(LOADING);
 
     const open = (currentArgs: ArgsOf<F> | "skip", registerCleanup: (unsubscribe: () => void) => void): void => {
-        // No reset to `loading` first: attaching replays the client's answer for the new args.
         registerCleanup(
             createQuerySubscription<F>(
                 client,

@@ -44,8 +44,6 @@ const useQueryProvenance = <F extends FunctionReference>(
                 return;
             }
 
-            // No reset to `loading` first: attaching replays the client's answer for the new args, so a
-            // second, equal-status notification would only wake every reader twice.
             onCleanup(
                 createQuerySubscription(
                     client,
