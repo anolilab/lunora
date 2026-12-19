@@ -719,6 +719,7 @@ class LunoraClient {
     }): StreamIterable<ReturnOf<F>>;
     httpStream<Ref extends HttpStreamRef>(route: Ref, args?: HttpStreamArgsOf<Ref>, options?: {
         headers?: Record<string, string>;
+        idleTimeoutMs?: number;
         maxBuffer?: number;
         signal?: AbortSignal;
     }): StreamIterable<HttpStreamChunkOf<Ref>>;

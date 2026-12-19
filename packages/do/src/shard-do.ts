@@ -339,6 +339,7 @@ import { parseReplicaName } from "../../../shared/replica-name";
 import { SAMPLE_ERRORS_HEADER } from "../../../shared/sampling";
 import { IDENTITY_CHANGED_CLOSE_REASON, IDENTITY_STALE_CLOSE_CODE, SOCKET_REAUTH_PATH, SOCKET_REVALIDATE_MS } from "../../../shared/socket-reauth";
 import type { SpanEvent, SpanHandle } from "../../../shared/span-event";
+import { SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS } from "../../../shared/sse";
 import { SCHEDULED_FOR_HEADER } from "../../../shared/system-dispatch-headers";
 import { resolveWorkflowHandle } from "../../../shared/workflow-binding";
 import { adminSocketBinding, verifyWsAdminToken } from "../../../shared/ws-admin-token";
@@ -2543,7 +2544,7 @@ abstract class ShardDO {
      * silent connection would otherwise close a quiet stream, and the client would reconnect and
      * resubscribe for no reason.
      */
-    protected static readonly LIVE_KEEPALIVE_MS = 25_000;
+    protected static readonly LIVE_KEEPALIVE_MS: number = SSE_KEEPALIVE_MS;
 
     /**
      * Live SSE connections one caller may hold on a shard: one user id, or, for an anonymous
@@ -21464,7 +21465,7 @@ abstract class ShardDO {
             return;
         }
 
-        const keepalive = new TextEncoder().encode(":ka\n\n");
+        const keepalive = new TextEncoder().encode(SSE_KEEPALIVE_FRAME);
 
         this.liveKeepalive = setInterval(() => {
             if (this.liveSubscribers.size === 0) {

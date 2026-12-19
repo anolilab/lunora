@@ -31,6 +31,7 @@
 import { getCatalogEntry, HTTP_STREAM_NO_BODY_HINT, LunoraError } from "@lunora/errors";
 import { decodeWire } from "@lunora/wire";
 
+import { SSE_IDLE_TIMEOUT_MS } from "../../../shared/sse";
 import frameDocumentationUrlOption from "./frame-documentation-url";
 import frameHintOption from "./frame-hint";
 import { createReconnect } from "./reconnect";
@@ -79,10 +80,12 @@ interface HttpStreamOptions {
     /**
      * Treat a connection that delivers nothing — no chunk, no keepalive comment —
      * for this many milliseconds as dead: it is cancelled, then reconnected with
-     * {@link HttpStreamOptions.reconnect} or failed with `STREAM_IDLE`. Off by
-     * default, because a route may be silent for as long as its handler works
-     * (a model thinking); set it to a few multiples of the route's keepalive
-     * interval when the route sends one.
+     * {@link HttpStreamOptions.reconnect} or failed with a retryable `STREAM_IDLE`
+     * (`error.data.retryable`), which a server-sent `event: error` never carries.
+     * Defaults to `75000`: a `.stream()` route writes a `:ka` comment every 25s while its
+     * handler works, so only a connection that stopped delivering goes quiet that long. Set `0`
+     * to disable the bound for a route that does not send the keepalive — a server that predates
+     * it, or a proxy in front that does not forward comment frames.
      *
      * Measured per streamed read, so it needs a `fetch` that exposes
      * `response.body`. A runtime whose `fetch` delivers no body stream (React
@@ -821,7 +824,7 @@ const httpStream = <Ref extends HttpStreamRef>(
                 return outcomeOf(await pumpBufferedSseBody(response, handle as UntypedHandle, observers, attemptAbort));
             }
 
-            return outcomeOf(await pumpSseBody(response.body, handle as UntypedHandle, observers, attemptAbort, options.idleTimeoutMs));
+            return outcomeOf(await pumpSseBody(response.body, handle as UntypedHandle, observers, attemptAbort, options.idleTimeoutMs ?? SSE_IDLE_TIMEOUT_MS));
         } catch (error: unknown) {
             // A consumer cancel (or external abort) rejects the in-flight read
             // with an AbortError — the iterator is already closing.

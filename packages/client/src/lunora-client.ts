@@ -4043,11 +4043,15 @@ class LunoraClient {
      * returned iterable (or aborting `options.signal`) aborts the fetch, which
      * the server handler observes via its `signal`. The client's bearer token
      * (when set) rides as an `authorization` header.
+     *
+     * A connection that delivers nothing, keepalive comments included, for
+     * `options.idleTimeoutMs` (default 75s) fails with a retryable `STREAM_IDLE`;
+     * `0` disables the bound.
      */
     public httpStream<Ref extends HttpStreamRef>(
         route: Ref,
         args?: HttpStreamArgsOf<Ref>,
-        options: { headers?: Record<string, string>; maxBuffer?: number; signal?: AbortSignal } = {},
+        options: { headers?: Record<string, string>; idleTimeoutMs?: number; maxBuffer?: number; signal?: AbortSignal } = {},
     ): StreamIterable<HttpStreamChunkOf<Ref>> {
         if (this.closed) {
             throw new LunoraError("CLIENT_CLOSED", "LunoraClient is closed");
@@ -4066,6 +4070,7 @@ class LunoraClient {
             baseUrl: this.url,
             fetch: this.fetchImpl,
             headers,
+            idleTimeoutMs: options.idleTimeoutMs,
             maxBuffer: options.maxBuffer,
             signal: options.signal,
         });

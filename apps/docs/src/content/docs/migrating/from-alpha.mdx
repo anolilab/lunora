@@ -441,6 +441,22 @@ token through the upgraded worker. Do not copy token rows across: their revocati
 would not come with them.
 The full text is in [Hand-written clients](/docs/concepts/data-residency#hand-written-clients).
 
+### `@lunora/client`: HTTP route streams fail after 75 seconds of silence
+
+`client.httpStream`, the standalone `httpStream` and `useHttpStream` used to wait on a
+silent connection for ever, because `idleTimeoutMs` defaulted to `0`. It now defaults to
+75 seconds, and a connection that delivers nothing for that long fails with `STREAM_IDLE`
+(or reopens, with `reconnect: true`). Its `data.retryable` is `true`. A `.stream()` route
+now writes a `:ka` comment every 25 seconds while its handler works, so only a dead connection
+goes quiet that long.
+
+A client on this version reading a worker that predates the keepalive fails a route that stays
+silent for 75 seconds, and so does a proxy in front of the route that drops comment frames.
+A client reading a stream through `fetch` without `response.body` (React Native's) is not affected.
+
+**Migration:** upgrade the worker with the client. For a route that cannot send the keepalive,
+pass `idleTimeoutMs: 0` to `client.httpStream` or `useHttpStream` to keep the old behaviour.
+
 ## Recommended (non-breaking) follow-ups
 
 - **Enforce ephemeral WS admin tokens.** The worker can now reject the raw

@@ -15,9 +15,14 @@ interface MockEntry {
     onCancel: ReturnType<typeof vi.fn>;
 }
 
-const buildClientWithHttpStream = (): { client: LunoraClient; opened: MockEntry[]; openStream: () => MockEntry } => {
+const buildClientWithHttpStream = (): {
+    client: LunoraClient;
+    opened: MockEntry[];
+    openStream: () => MockEntry;
+    optionsSeen: () => unknown[];
+} => {
     const opened: MockEntry[] = [];
-    const httpStreamFunction = vi.fn<(route: HttpStreamRef, args: unknown) => StreamIterable<unknown>>((_route: HttpStreamRef, _args: unknown) => {
+    const httpStreamFunction = vi.fn<(route: HttpStreamRef, args: unknown, options: unknown) => StreamIterable<unknown>>((_route, _args, _options) => {
         const onCancel = vi.fn<() => void>();
         const { handle, iterable } = createStream<unknown>({ onCancel });
         const entry: MockEntry = { handle, iterable, onCancel };
@@ -41,6 +46,7 @@ const buildClientWithHttpStream = (): { client: LunoraClient; opened: MockEntry[
 
             return entry;
         },
+        optionsSeen: () => httpStreamFunction.mock.calls.map((call) => call[2]),
     };
 };
 
@@ -168,6 +174,41 @@ describe("useHttpStream", () => {
         });
 
         expect(screen.getByTestId("error").textContent).toBe("not allowed");
+    });
+
+    it("forwards idleTimeoutMs to client.httpStream and reopens the stream when it changes", async () => {
+        expect.hasAssertions();
+
+        const { client, opened, optionsSeen } = buildClientWithHttpStream();
+        const Idle = ({ idleTimeoutMs }: { idleTimeoutMs: number }): ReactElement => {
+            useHttpStream(tokensRef, {}, { idleTimeoutMs });
+
+            return <span />;
+        };
+
+        const view = render(
+            <LunoraProvider client={client}>
+                <Idle idleTimeoutMs={1000} />
+            </LunoraProvider>,
+        );
+
+        await waitFor(() => {
+            expect(opened).toHaveLength(1);
+        });
+
+        expect(optionsSeen()[0]).toStrictEqual({ idleTimeoutMs: 1000, maxBuffer: undefined });
+
+        view.rerender(
+            <LunoraProvider client={client}>
+                <Idle idleTimeoutMs={0} />
+            </LunoraProvider>,
+        );
+
+        await waitFor(() => {
+            expect(opened).toHaveLength(2);
+        });
+
+        expect(optionsSeen()[1]).toStrictEqual({ idleTimeoutMs: 0, maxBuffer: undefined });
     });
 
     it("keys on wire-typed search params — a bigint must not throw out of render", async () => {

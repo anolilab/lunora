@@ -1,6 +1,7 @@
 import { resolveHint } from "@lunora/errors";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS } from "../../../shared/sse";
 import type { HttpActionCtx as HttpActionContext, LunoraRouteHandler } from "../src/index";
 import { httpRoute, httpRouter, lastEventId, LunoraError, sseEvent, v } from "../src/index";
 
@@ -243,6 +244,162 @@ describe("httpRoute stream() mid-stream cancel", () => {
         errors.mockRestore();
 
         expect(errors).not.toHaveBeenCalled();
+    });
+});
+
+describe("httpRoute stream() keepalive", () => {
+    // The reader's idle bound is derived from these same values, so the pair cannot drift apart.
+    const KEEPALIVE_MS = SSE_KEEPALIVE_MS;
+    const decoder = new TextDecoder();
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    /** A handler that stays silent until `gate` settles and never looks at its abort signal. */
+    const silentRoute = (gate: Promise<void>) =>
+        httpRoute.get("/api/ticks").stream(async function* ticksGen() {
+            await gate;
+            yield { tick: 1 };
+        });
+
+    it("writes a comment frame every interval while the handler is silent, then the real frames in order", async () => {
+        expect.assertions(4);
+
+        vi.useFakeTimers();
+
+        let release = (): void => undefined;
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+
+        const response = await dispatch(silentRoute(gate), "GET", "/api/ticks", new Request("https://x/api/ticks"));
+        const reader = response.body!.getReader();
+
+        const firstRead = reader.read();
+
+        await vi.advanceTimersByTimeAsync(KEEPALIVE_MS);
+
+        const first = await firstRead;
+
+        expect(decoder.decode(first.value)).toBe(SSE_KEEPALIVE_FRAME);
+
+        const secondRead = reader.read();
+
+        await vi.advanceTimersByTimeAsync(KEEPALIVE_MS);
+
+        const second = await secondRead;
+
+        expect(decoder.decode(second.value)).toBe(SSE_KEEPALIVE_FRAME);
+
+        release();
+
+        let tail = "";
+
+        for (;;) {
+            // eslint-disable-next-line no-await-in-loop -- reads of one body are sequential by nature
+            const { done, value } = await reader.read();
+
+            if (done) {
+                break;
+            }
+
+            tail += decoder.decode(value);
+        }
+
+        // The comment carries no `id:`/`data:`, so replay and `Last-Event-ID` only ever see the real frames.
+        const { events } = await readSse(new Response(tail));
+
+        expect(events.map((event) => event.event)).toStrictEqual(["message", "complete"]);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("emits no frame at all before the first interval, so a fast handler is untouched", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers();
+
+        const route = httpRoute.get("/api/ticks").stream(async function* ticksGen() {
+            yield { tick: 1 };
+            yield { tick: 2 };
+        });
+
+        const response = await dispatch(route, "GET", "/api/ticks", new Request("https://x/api/ticks"));
+        const { events, raw } = await readSse(response);
+
+        expect(raw).not.toContain(SSE_KEEPALIVE_FRAME);
+        expect(events.map((event) => event.event)).toStrictEqual(["message", "message", "complete"]);
+    });
+
+    it("stops the timer when the consumer cancels, even though the handler never yields or looks at its signal", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers();
+
+        const response = await dispatch(
+            silentRoute(
+                new Promise<void>(() => {
+                    /* never settles: a handler that ignores `signal` */
+                }),
+            ),
+            "GET",
+            "/api/ticks",
+            new Request("https://x/api/ticks"),
+        );
+        const reader = response.body!.getReader();
+
+        expect(vi.getTimerCount()).toBe(1);
+
+        await reader.cancel();
+
+        // The handler is still parked in its `for await`, so only the abort listener can have cleared it.
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("stops the timer when the request is aborted", async () => {
+        expect.assertions(2);
+
+        vi.useFakeTimers();
+
+        const controller = new AbortController();
+        const response = await dispatch(
+            silentRoute(
+                new Promise<void>(() => {
+                    /* never settles */
+                }),
+            ),
+            "GET",
+            "/api/ticks",
+            new Request("https://x/api/ticks", { signal: controller.signal }),
+        );
+
+        expect(vi.getTimerCount()).toBe(1);
+
+        controller.abort();
+        await vi.advanceTimersByTimeAsync(KEEPALIVE_MS * 2);
+
+        expect(vi.getTimerCount()).toBe(0);
+
+        await response.body!.cancel();
+    });
+
+    it("stops the timer when the handler throws", async () => {
+        expect.assertions(1);
+
+        vi.useFakeTimers();
+
+        const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const route = httpRoute.get("/api/ticks").stream(async function* ticksGen() {
+            yield { tick: 1 };
+
+            throw new Error("boom");
+        });
+
+        await readSse(await dispatch(route, "GET", "/api/ticks", new Request("https://x/api/ticks")));
+
+        errors.mockRestore();
+
+        expect(vi.getTimerCount()).toBe(0);
     });
 });
 

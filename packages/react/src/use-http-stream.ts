@@ -24,6 +24,12 @@ interface UseHttpStreamResult<T> {
  * Options accepted by {@link useHttpStream}.
  */
 interface UseHttpStreamOptions {
+    /**
+     * Forwarded to `client.httpStream()` — fails the stream with a retryable `STREAM_IDLE` (`status`
+     * becomes `"error"`) after this many ms with nothing delivered, keepalives included. Defaults to
+     * 75000; `0` disables the bound.
+     */
+    idleTimeoutMs?: number;
     /** Forwarded to `client.httpStream()` — caps the in-flight chunk buffer. */
     maxBuffer?: number;
 }
@@ -73,7 +79,10 @@ const useHttpStream = <Ref extends HttpStreamRef>(
         dispatch({ type: "reset" });
         dispatch({ type: "start" });
 
-        const { cancel, cleanup } = consumeStream(client.httpStream(route, args, { maxBuffer: options.maxBuffer }), dispatch);
+        const { cancel, cleanup } = consumeStream(
+            client.httpStream(route, args, { idleTimeoutMs: options.idleTimeoutMs, maxBuffer: options.maxBuffer }),
+            dispatch,
+        );
 
         cancelRef.current = cancel;
 
@@ -82,7 +91,7 @@ const useHttpStream = <Ref extends HttpStreamRef>(
             cancelRef.current = undefined;
         };
         // react-doctor-disable-next-line react-doctor/exhaustive-deps -- intentional: the stream re-opens on the route's stable `method`/`path` and the serialized args (a content hash) rather than the raw `route`/`args` object identity, so a caller recreating them with the same value doesn't tear down and re-open the stream. `client` is provider-stable.
-    }, [client, route.method, route.path, serialized, skipped, options.maxBuffer]);
+    }, [client, route.method, route.path, serialized, skipped, options.idleTimeoutMs, options.maxBuffer]);
 
     return {
         cancel: () => {
