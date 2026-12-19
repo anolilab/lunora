@@ -137,6 +137,7 @@ interface CachedQuery {
     claims?: string;
     credential?: string;
     identity: string | null;
+    sealed?: SealedEnvelope;
     serverCursor?: number;
     serverEpoch?: string;
     ts: number;
@@ -578,6 +579,7 @@ class LunoraClient {
     setAuthToken(token: string | null, subject: string | null): void;
     getAuthToken(): string | null;
     writeVersionStamp(): string | undefined;
+    persistenceEncryption(): PersistenceEncryption | undefined;
     isPersistedVersionStale(stamped: string | undefined): boolean;
     currentIdentity(): string | null;
     writeIdentityStamp(): string | null;
@@ -757,6 +759,7 @@ interface LunoraClientOptions {
     connectionContext?: Record<string, unknown>;
     connectTimeoutMs?: number;
     crossTabSync?: boolean;
+    encryption?: PersistenceEncryption;
     fetch?: typeof fetch;
     heartbeatIntervalMs?: number;
     hydrateOnStart?: boolean;
@@ -966,6 +969,7 @@ interface PersistedMutation {
     functionPath: string;
     id: string;
     identity?: string | null;
+    sealed?: SealedEnvelope;
     shardKey?: string;
     version?: string;
 }
@@ -980,6 +984,14 @@ interface PersistenceAdapter {
     load: () => Promise<PersistedMutation[]>;
     remove: (id: string) => Promise<void>;
     replace: (mutation: PersistedMutation) => Promise<void>;
+}
+```
+
+### `PersistenceEncryption` (interface)
+
+```ts
+interface PersistenceEncryption {
+    getKey: () => CryptoKey | Promise<CryptoKey>;
 }
 ```
 
@@ -1239,6 +1251,22 @@ interface SchedulerStatus {
     backlog: number;
     inFlight: number;
     pools: SchedulerPoolStatus[];
+}
+```
+
+### `SealScope` (type)
+
+```ts
+type SealScope = "mutation" | "outbox" | "query";
+```
+
+### `SealedEnvelope` (interface)
+
+```ts
+interface SealedEnvelope {
+    ct: string;
+    fmt: string;
+    iv: string;
 }
 ```
 
@@ -1757,6 +1785,12 @@ const isRateLimitedError: (error: unknown) => error is Error & {
 };
 ```
 
+### `isSealedEnvelope` (const)
+
+```ts
+const isSealedEnvelope: (value: unknown) => value is SealedEnvelope;
+```
+
 ### `isUnauthorizedError` (const)
 
 ```ts
@@ -1780,6 +1814,12 @@ const liveTopicSubscription: <Payload>(client: {
 const maxSeq: (messages: ReadonlyArray<{
     seq: number;
 }>) => number;
+```
+
+### `openText` (const)
+
+```ts
+const openText: (key: CryptoKey, envelope: SealedEnvelope, scope: SealScope, storageKey: string, version: string | undefined) => Promise<string>;
 ```
 
 ### `preloadQuery` (const)
@@ -1806,6 +1846,18 @@ const queryCacheKey: (functionPath: string, argsKey: string, shardKey?: string) 
 
 ```ts
 const reconcileOptimistic: (optimistic: ReadonlyArray<OptimisticMessage>, durable: ReadonlyArray<ReconcileDurableMessage>) => OptimisticMessage[];
+```
+
+### `resolveEncryptionKey` (const)
+
+```ts
+const resolveEncryptionKey: (encryption: PersistenceEncryption) => Promise<CryptoKey>;
+```
+
+### `sealText` (const)
+
+```ts
+const sealText: (key: CryptoKey, plaintext: string, scope: SealScope, storageKey: string, version: string | undefined) => Promise<SealedEnvelope>;
 ```
 
 ### `setAuthTokenProvider` (const)
@@ -2948,6 +3000,7 @@ type NullableTimestamp = null | number | string;
 
 ```ts
 interface OfflineQueueDeps {
+    encryption?: PersistenceEncryption;
     onEvict?: EvictHandler;
     onReplayingChange?: () => void;
     onSizeChange?: (size: number) => void;

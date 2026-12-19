@@ -36,6 +36,7 @@ const makeClient = (mutation: () => Promise<unknown> = async () => "server-id") 
         // Version gating is off in these fixtures: nothing is stamped and nothing is stale.
         isPersistedVersionStale: () => false,
         mutation: mutationMock,
+        persistenceEncryption: () => undefined,
         // Mirrors `LunoraClient.replayIdentityVerdict`. Both stamp and current are
         // the signed-out sentinel here, so every replay is a "match", carrying the
         // credential it was judged under (`{ judged }` stands in for the opaque one).

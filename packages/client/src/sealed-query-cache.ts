@@ -1,0 +1,67 @@
+import { encodeWire, parseWire } from "@lunora/wire";
+
+import { digestStorageKey, isSealedEnvelope, openText, resolveEncryptionKey, sealText } from "./record-cipher";
+import type { PersistenceEncryption, QueryCacheAdapter, StoredQuery } from "./types";
+
+/**
+ * Wrap a {@link QueryCacheAdapter} so every row it stores is sealed.
+ *
+ * What stays readable beside the envelope: `ts` (the adapters' LRU index orders by it) and `version`
+ * (the stale-version gate runs on it, and it is bound into the authenticated data). The row's key is a
+ * SHA-256 digest of the real one, which spells out the function path and arguments; the real key and
+ * the whole entry are inside the ciphertext. Each row is sealed once, when its value advances: a flush
+ * that touches one query leaves the other sealed rows exactly as they are stored.
+ *
+ * `load()` returns only rows that opened, and removes the rest from the store: a row that does not
+ * authenticate (rotated key, another user's key, tampering) and a plaintext row from before encryption
+ * was on. Both are a cache miss, which the live subscription refills.
+ */
+const sealQueryCache = (adapter: QueryCacheAdapter, encryption: PersistenceEncryption | undefined): QueryCacheAdapter => {
+    if (!encryption) {
+        return adapter;
+    }
+
+    return {
+        clear: async () => adapter.clear(),
+        load: async () => {
+            const rows = await adapter.load();
+            let key: Promise<CryptoKey> | undefined;
+            const opened = await Promise.all(
+                rows.map(async (row): Promise<StoredQuery | undefined> => {
+                    try {
+                        if (!isSealedEnvelope(row.sealed)) {
+                            throw new Error("not sealed");
+                        }
+
+                        key ??= resolveEncryptionKey(encryption);
+
+                        return parseWire(await openText(await key, row.sealed, "query", row.key, row.version)) as StoredQuery;
+                    } catch {
+                        adapter.remove(row.key).catch(() => undefined);
+
+                        return undefined;
+                    }
+                }),
+            );
+
+            return opened.filter((row) => row !== undefined);
+        },
+        put: async (storageKey, entry) => {
+            const key = await resolveEncryptionKey(encryption);
+            const digest = await digestStorageKey(storageKey);
+            const { ts, version } = entry;
+
+            await adapter.put(digest, {
+                // eslint-disable-next-line unicorn/no-null -- `CachedQuery.identity` is `string | null`; this placeholder names nobody, the real one is inside the ciphertext
+                identity: null,
+                sealed: await sealText(key, JSON.stringify(encodeWire({ ...entry, key: storageKey })), "query", digest, version),
+                ts,
+                value: undefined,
+                ...(version === undefined ? {} : { version }),
+            });
+        },
+        remove: async (storageKey) => adapter.remove(await digestStorageKey(storageKey)),
+    };
+};
+
+export default sealQueryCache;

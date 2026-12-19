@@ -82,7 +82,7 @@ to branch on, see [Error handling](/docs/concepts/error-handling).
 
 ## Error codes
 
-All 259 codes Lunora publishes, generated from the catalog the runtime, CLI, overlay, Studio and client SDK all read.
+All 260 codes Lunora publishes, generated from the catalog the runtime, CLI, overlay, Studio and client SDK all read.
 Every heading is an anchor, so `/docs/errors#conflict` links straight to one.
 
 ### `ADMIN_FORBIDDEN`
@@ -791,6 +791,12 @@ An applied SQL migration is never re-run, so the runner stopped before applying 
 
 - If several matches are legitimate, use `.first()` (take one) or `.collect()` (take all) instead.
 - Otherwise tighten the query (e.g. filter on a unique/indexed field) so it can only match one row.
+
+### `OFFLINE_DECRYPT_FAILED`
+
+`409` — Offline write dropped, stored record could not be decrypted
+
+A write queued offline sat in storage under the client's `encryption` option, and the key it returned now could not open it, so the write was dropped instead of replayed. It was never sent. The usual causes are a rotated key, a different user's key on a shared device profile, a record altered on disk, and a write stored before `encryption` was turned on (or sealed, with the option since turned off). The key provider rejecting counts too, so a keystore that is locked at boot drops every queued write. `client.onMutationSettled` (and `@lunora/db`'s `onWriteRejected` for its outbox) reports each one, with an empty function path and arguments because they were inside the ciphertext, so tell the user and offer to re-enter the change. See [offline-first](/docs/concepts/offline-first).
 
 ### `OFFLINE_IDENTITY_CHANGED`
 

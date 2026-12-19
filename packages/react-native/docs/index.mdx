@@ -77,6 +77,16 @@ plus two React-Native conveniences:
 An explicit `persistence`, `queryCache`, `fetch`, or `WebSocket` takes precedence
 over the convenience derived from `storage` / `getAuthHeaders`.
 
+### Encrypting what `storage` holds
+
+`encryption: { getKey }` (a `LunoraClientOptions` field, so it passes straight through) seals the
+offline queue and the read cache in `storage` with AES-GCM under a key your app supplies; see
+[Encrypting what is stored](/docs/concepts/offline-first#encrypting-what-is-stored). It needs
+`crypto.subtle` with AES-GCM and SHA-256, and **Hermes does not ship it**. Install a Web Crypto
+implementation that provides both before constructing the client; without one, `createLunoraClient`
+throws at construction rather than writing anything in the clear. Keep the key itself in the platform
+keystore (Keychain / Keystore), not in `AsyncStorage` next to the data it protects.
+
 ## Hooks & provider
 
 Re-exported verbatim from [`@lunora/react`](/docs/packages/react): `LunoraProvider`,

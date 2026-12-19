@@ -630,6 +630,7 @@ export const DOC_TOPICS: ReadonlyArray<{
             "Passing the adapters explicitly",
             "What gets persisted",
             "Surviving a breaking deploy",
+            "Encrypting what is stored",
             "Multiple tabs",
             "Sync status",
             "Connection status UI",

@@ -6,6 +6,7 @@ import type { OfflineConfig, OfflineExecutor, OfflineTransaction, StorageDiagnos
 import { NonRetriableError, startOfflineExecutor } from "@tanstack/offline-transactions";
 
 import { lunoraCollectionOptions, scopedShardKey } from "./collection-options";
+import createEncryptedOutboxStorage from "./encrypted-storage";
 import type { OutboxMutationMetadata, Row, WriteProvenance } from "./internals";
 import {
     assertSecureRandom,
@@ -286,7 +287,9 @@ interface WriteRejectedEvent {
      * `FORBIDDEN`), `UNKNOWN_MUTATION_FN` when the write referenced a collection
      * that no longer exists (removed in a deploy), or `OFFLINE_VERSION_STALE` when it was
      * queued under a different client `persistenceVersion` (an unstamped write counts, once
-     * the client gates by version). Mirrors the client's
+     * the client gates by version), or `OFFLINE_DECRYPT_FAILED` when a stored write could not be
+     * decrypted with the client's `encryption` key (then `collection` is the storage key, `tx:<id>`,
+     * since the name is unreadable, and `row` is absent). Mirrors the client's
      * `MutationSettledEvent.code` so a consumer can branch on the verdict.
      */
     code?: string;
@@ -674,10 +677,28 @@ const defineCollections = <D extends Record<string, AnyDef>>(client: LunoraClien
     // `collections` surface.
     const outboxCarrier = createOutboxCarrier();
 
+    // With a key provider every persisted row is sealed. Without one `storage` stays unset, so the
+    // executor keeps choosing and probing its own store exactly as before.
+    const encryption = client.persistenceEncryption();
+    const encryptedStorage = encryption
+        ? createEncryptedOutboxStorage({
+              encryption,
+              onStorageFailure: options.onStorageFailure,
+              // The collection name is inside the ciphertext, so the storage key (`tx:<id>`) stands in for it.
+              onUnreadable: (storageKey) => {
+                  reportWriteRejected(options, {
+                      code: "OFFLINE_DECRYPT_FAILED",
+                      collection: storageKey,
+                      error: new Error("offline write dropped: its stored record could not be decrypted"),
+                  });
+              },
+          })
+        : undefined;
     const executor = startOfflineExecutor({
         collections: { ...collections, [OUTBOX_MUTATION_FN_NAME]: outboxCarrier },
         mutationFns,
         onlineDetector: createOptimisticOnlineDetector(),
+        ...(encryptedStorage ? { storage: encryptedStorage } : {}),
         ...(options.onLeadershipChange ? { onLeadershipChange: options.onLeadershipChange } : {}),
         ...(options.onStorageFailure ? { onStorageFailure: options.onStorageFailure } : {}),
         // A persisted write whose target collection was removed/renamed in a deploy

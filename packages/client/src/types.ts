@@ -142,6 +142,36 @@ export interface OfflineQueueOptions {
  * `resolve`/`reject` callbacks of an in-flight `QueuedMutation` are *not*
  * persisted — a restored mutation is replayed with no original awaiter.
  */
+
+/**
+ * Encryption for persisted records ({@link LunoraClientOptions.encryption}). The app owns the key:
+ * where it comes from (a passkey-wrapped key, a platform keystore, a key derived from a user secret)
+ * is its decision, and so is rotating or discarding it.
+ */
+export interface PersistenceEncryption {
+    /**
+     * Resolve the AES-GCM `CryptoKey` (usages `encrypt` and `decrypt`). Called once per hydrate and once
+     * per persisted write, never cached by the client, so a rotated key takes effect on the next write.
+     * A rejection, or a key that does not open a stored record, drops that record. Return a key that is
+     * specific to the signed-in user when several people share a device profile, so a previous user's
+     * leftovers fail to open.
+     */
+    getKey: () => CryptoKey | Promise<CryptoKey>;
+}
+
+/**
+ * One AES-GCM sealed record. The ciphertext is bound, through the authenticated data, to its storage
+ * key, its store and its `persistenceVersion`, so it opens only where and as it was written.
+ */
+export interface SealedEnvelope {
+    /** Ciphertext with the 128-bit tag appended, base64. */
+    ct: string;
+    /** Format marker, `lunora.enc.v1`. */
+    fmt: string;
+    /** The fresh random 96-bit IV of this write, base64. */
+    iv: string;
+}
+
 export interface PersistedMutation {
     args: Record<string, unknown>;
 
@@ -180,6 +210,14 @@ export interface PersistedMutation {
      * the ambient identity for back-compat.
      */
     identity?: string | null;
+
+    /**
+     * Set only by the encryption layer ({@link LunoraClientOptions.encryption}). The sensitive fields
+     * (function path, arguments, shard key, identity, client id, baseline) are inside it, and
+     * `functionPath` / `args` here are empty placeholders. An adapter stores it verbatim and keeps
+     * `id` and `version` readable.
+     */
+    sealed?: SealedEnvelope;
     shardKey?: string;
 
     /**
@@ -363,6 +401,13 @@ export interface CachedQuery {
     identity: string | null;
 
     /**
+     * Set only by the encryption layer ({@link LunoraClientOptions.encryption}): the whole entry is
+     * inside it, and `identity` / `value` here are placeholders. `ts` and `version` stay readable for
+     * the LRU index and the version gate.
+     */
+    sealed?: SealedEnvelope;
+
+    /**
      * The `cursor` high-watermark this value reflects, replayed as `sinceSeq`
      * on reconnect so the server can resume instead of re-snapshotting. Absent
      * when the value predates CDC / no cursor was advertised.
@@ -518,6 +563,24 @@ export interface LunoraClientOptions {
      * use shapes, whispers, streams, or connection context.
      */
     crossTabSync?: boolean;
+
+    /**
+     * Encrypt what the client persists: the offline write queue, the read cache, and the
+     * `@lunora/db` outbox when `defineCollections` is given this client. Opt-in; omitted, records
+     * are stored as before.
+     *
+     * The app supplies the key (see {@link PersistenceEncryption}); the framework never generates,
+     * stores or derives one. With it set, a record that cannot be decrypted (a rotated key, another
+     * user's key, tampering) or that was written before encryption was on is dropped, never replayed,
+     * and a queued write settles as `rejected` with the code `OFFLINE_DECRYPT_FAILED` on
+     * `onMutationSettled` (and on `onWriteRejected` for the `@lunora/db` outbox); a cached read is
+     * simply not hydrated. A write the key cannot seal is not written at all.
+     *
+     * Protects against reading the device profile off disk. It does not protect against code running
+     * in the page or app, which can call `getKey` itself. The replica SQLite mirror is not encrypted.
+     * Needs `crypto.subtle` with AES-GCM and SHA-256, which React Native's Hermes does not ship.
+     */
+    encryption?: PersistenceEncryption;
 
     fetch?: typeof fetch;
 
