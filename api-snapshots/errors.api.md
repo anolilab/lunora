@@ -288,6 +288,10 @@ const ERROR_CATALOG: {
         readonly status: 403;
         readonly title: "Recent sign-in required";
     };
+    readonly INPUT_VALIDATION_FAILED: {
+        readonly status: 400;
+        readonly title: "Input validation failed";
+    };
     readonly EMAIL_DOMAIN_BLOCKED: {
         readonly status: 400;
         readonly title: "Email domain not allowed";
