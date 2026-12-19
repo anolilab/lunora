@@ -246,7 +246,9 @@ Every place a table can live honours the declaration:
   name. A column is rewritten in every row's stored document, once, in one statement:
   that is O(rows) on that shard, and a marker row makes every later start a single
   lookup. Rows and live subscribers are not notified, so deploy a rename with the
-  client change that uses the new name.
+  client change that uses the new name. An app that wires `.shardRegistry(...)`
+  registers each `.shardBy()` table by name, so after a table rename a shard key is
+  listed for cross-shard reads of the new name only once it has written to it again.
 
 Both names present is refused, never merged: a table or column that already exists
 under the new name stops the rename with an error naming both. A `.renamedFrom()`

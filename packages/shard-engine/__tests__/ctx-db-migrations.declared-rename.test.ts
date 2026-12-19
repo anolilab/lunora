@@ -95,6 +95,49 @@ describe("runShardMigrations — a declared rename", () => {
         expect(harness.sql.exec<{ doc: string }>(`SELECT __doc__ AS doc FROM notes WHERE id = ?`, id).toArray()[0]?.doc).not.toContain('"body"');
     });
 
+    it("moves a projected field's original value with the field, so a bigint survives a column rename exactly", async () => {
+        expect.assertions(3);
+
+        const exact = 2n ** 80n + 1n;
+        const wallet: SchemaLike = { tables: { wallets: { indexes: [], shape: { balance: { kind: "bigint" } } } } };
+        const renamed: SchemaLike = {
+            tables: { wallets: { indexes: [], shape: { funds: { _meta: { column: { renamedFrom: "balance" } }, kind: "bigint" } } } },
+        };
+
+        runShardMigrations(harness.sql, wallet);
+
+        const id = await createShardContextDatabase({ clock, schema: wallet, sql: harness.sql }).insert("wallets", { balance: exact });
+
+        runShardMigrations(harness.sql, renamed);
+
+        const document = await createShardContextDatabase({ clock, schema: renamed, sql: harness.sql }).get("wallets", id);
+
+        expect(document).toMatchObject({ funds: exact });
+        expect(document).not.toHaveProperty("balance");
+        expect(harness.sql.exec<{ doc: string }>(`SELECT __doc__ AS doc FROM wallets WHERE id = ?`, id).toArray()[0]?.doc).not.toContain('"balance"');
+    });
+
+    it("renames a column whose new name differs from the old only by case, since JSON keys are case-sensitive", async () => {
+        expect.assertions(2);
+
+        const id = await seed();
+        const afterCase: SchemaLike = {
+            tables: {
+                notes: {
+                    indexes: [],
+                    shape: { Body: string({ renamedFrom: "body" }), tags: { _meta: { column: { notNull: true } }, kind: "array" } },
+                },
+            },
+        };
+
+        runShardMigrations(harness.sql, afterCase);
+
+        const document = await createShardContextDatabase({ clock, schema: afterCase, sql: harness.sql }).get("notes", id);
+
+        expect(document).toMatchObject({ Body: "written before the rename" });
+        expect(document).not.toHaveProperty("body");
+    });
+
     it("renames a table in place: every row survives, the old table is gone, and its indexes move to the new name", async () => {
         expect.assertions(5);
 
