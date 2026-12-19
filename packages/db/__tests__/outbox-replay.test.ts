@@ -863,6 +863,27 @@ describe("durable outbox lifecycle (unified outbox)", () => {
         expect(event.row?._id).toBe(id);
     });
 
+    it("drops a stale queued collection write before the identity verdict, even when nobody is signed in yet", { timeout: 10_000 }, async () => {
+        // Judged by identity first, this write would be held as "unknown" and sit in the queue forever.
+        const id = await strandWrite("alice", undefined, "v1");
+
+        const { client, mutation } = makeClient({ identity: null, version: "v2" });
+        const onWriteRejected = vi.fn<(event: { code?: string; collection: string; error: Error; row?: { _id: string } }) => void>();
+        const database = buildWritableReload(client, { onWriteRejected });
+
+        await database.executor.waitForInit();
+
+        await vi.waitFor(
+            () => {
+                expect(database.pendingCount()).toBe(0);
+            },
+            { timeout: 8000 },
+        );
+
+        expect(mutation).not.toHaveBeenCalled();
+        expect(onWriteRejected.mock.calls.map(([event]) => [event.code, event.row?._id])).toStrictEqual([["OFFLINE_VERSION_STALE", id]]);
+    });
+
     it("drops a queued collection write that carries no stamp once the client gates by version", { timeout: 10_000 }, async () => {
         // Queued by a client that did not gate, replayed by one that does.
         await strandWrite("alice");
