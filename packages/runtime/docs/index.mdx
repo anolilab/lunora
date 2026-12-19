@@ -588,7 +588,12 @@ createWorker({
     queryCoordinator,
     exportCursorStore: createKvCursorStore(env.CDC_CURSORS),
     exportSinks: {
-        warehouse: webhookExportSink({ name: "warehouse", url: env.WAREHOUSE_URL }),
+        warehouse: webhookExportSink({
+            name: "warehouse",
+            url: env.WAREHOUSE_URL,
+            secret: env.WAREHOUSE_SIGNING_SECRET, // sign deliveries; verify with `verifyWebhookSignature`
+            filter: { tables: ["orders"], actions: ["insert", "update"] },
+        }),
         archive: r2Sink({ name: "archive", bucket: env.CDC_BUCKET, prefix: "cdc" }),
     },
 });
@@ -1012,11 +1017,54 @@ Validates a custom sink's `name` and `deliver` and returns it. It throws when
 
 #### `webhookExportSink(config)`
 
-**Type:** `(config: { fetchImpl?: FetchLike; headers?: Record<string, string>; name: string; url: string }) => ExportSink`
+**Type:** `(config: WebhookExportSinkConfig) => ExportSink`, where the config is
+`{ fetchImpl?, filter?: { actions?: ("insert" | "update" | "delete")[]; tables?: string[] }, headers?, name, now?, secret?, url }`.
 
 POSTs each shard's changes as an NDJSON body to `url`. A non-2xx response counts
 as a failure. The headers `x-lunora-sink`, `x-lunora-shard` and `x-lunora-cursor`
 let the receiver deduplicate a replayed batch.
+
+With `secret`, each attempt also sends `x-lunora-timestamp` (unix seconds, fresh
+per attempt), `x-lunora-signature` (`v1=` plus the hex HMAC-SHA256 of
+`<timestamp>.<body>`) and `x-lunora-delivery-id` (`<sink>:<shard>:<cursor>`,
+stable across retries). Without it the headers are unchanged. An empty `secret`
+throws, but an `undefined` one (an unset environment variable) sends unsigned
+deliveries without any error, so check the binding exists. The shard, cursor and delivery-id headers are not part of the signed
+payload, so deduplicate on authenticated content.
+
+With `filter`, a change is delivered only when it matches every list you give.
+A batch where nothing matches sends no request and counts as acknowledged, so the
+cursor still moves past the filtered-out changes (they still count in the tap's
+`delivered` total). An empty list throws. A change
+whose op the tap does not recognise (reported as `upsert`) matches when `insert`
+or `update` is listed.
+
+#### `verifyWebhookSignature(options)`
+
+**Type:** `(options: { body: string; now?: () => number; secret: string; signature: string; timestamp: string; toleranceSeconds?: number }) => Promise<boolean>`
+
+Checks a delivery from a signing `webhookExportSink`, in a Lunora app or any
+receiver with Web Crypto. Pass the raw request body and the `x-lunora-signature`
+and `x-lunora-timestamp` header values. It resolves `true` only when the
+timestamp is within `toleranceSeconds` of now (in the past or the future) and the
+signature matches, compared in constant time. Malformed input resolves `false`.
+It throws for an empty `secret` or a negative tolerance.
+
+**Default:** `toleranceSeconds` is `300`.
+
+A receiver that does not use Lunora can do the same in any language: compute the
+hex HMAC-SHA256 of `<x-lunora-timestamp>.<raw body>` with the shared secret,
+compare it in constant time with the part of `x-lunora-signature` after `v1=`,
+and reject a timestamp more than a few minutes from now.
+
+```ts
+const ok = await verifyWebhookSignature({
+    body: await request.text(),
+    secret: env.WEBHOOK_SECRET,
+    signature: request.headers.get("x-lunora-signature") ?? "",
+    timestamp: request.headers.get("x-lunora-timestamp") ?? "",
+});
+```
 
 #### `r2Sink(config)`
 

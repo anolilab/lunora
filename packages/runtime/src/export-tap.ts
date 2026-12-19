@@ -20,6 +20,8 @@
  * un-advanced so the next pass re-delivers, while other shards (and the shard's
  * own writes) proceed unaffected.
  */
+import { constantTimeEqual } from "../../../shared/constant-time-equal";
+import { importHmacKey } from "../../../shared/hmac-key";
 import { shardCdcPageSize } from "./connector-cdc";
 import { toPortableDocument } from "./portable-json";
 import type { QueryCoordinator } from "./query-coordinator";
@@ -80,7 +82,7 @@ interface ExportTapFailure {
 interface ExportTapResult {
     /** The persisted per-shard cursor map after this pass. */
     cursors: Record<string, number>;
-    /** Total changes acknowledged by the sink this pass. */
+    /** Total changes handed to a sink and acknowledged this pass. A sink that filters changes out still acknowledges them, so they count here. */
     delivered: number;
     /** Shards left un-advanced (retry pending). Their presence does not stall other shards or the shard's writes. */
     failures: ReadonlyArray<ExportTapFailure>;
@@ -303,25 +305,178 @@ const encodeNdjson = (changes: ReadonlyArray<ExportChange>): string => `${change
 /** `fetch`-like signature so the webhook sink is testable without a real network. */
 type FetchLike = (input: string, init: { body: string; headers: Record<string, string>; method: string }) => Promise<{ ok: boolean; status: number }>;
 
+/** Data-change actions a webhook sink can subscribe to. */
+type WebhookExportAction = "delete" | "insert" | "update";
+
+/** Subset of the change feed a webhook sink delivers. A change must satisfy every list that is given. */
+interface WebhookExportFilter {
+    actions?: ReadonlyArray<WebhookExportAction>;
+    tables?: ReadonlyArray<string>;
+}
+
+/** Config for {@link webhookExportSink}. */
+interface WebhookExportSinkConfig {
+    fetchImpl?: FetchLike;
+    /** Subscribe to a subset of tables and actions; filtered-out changes still advance the shard cursor. */
+    filter?: WebhookExportFilter;
+    headers?: Record<string, string>;
+    name: string;
+    /** Injected clock (ms since epoch) for the signing timestamp; tests only. */
+    now?: () => number;
+    /** Signs every delivery (HMAC-SHA256) so the receiver can authenticate the sender and reject a replay. */
+    secret?: string;
+    url: string;
+}
+
+const textEncoder = new TextEncoder();
+
+/** Lowercase hex HMAC-SHA256 of `${timestamp}.${body}`; the signed payload shared by signing and verification. */
+const signPayload = async (secret: string, timestamp: string, body: string): Promise<string> => {
+    const key = await importHmacKey(secret);
+    const mac = await crypto.subtle.sign("HMAC", key, textEncoder.encode(`${timestamp}.${body}`));
+
+    return [...new Uint8Array(mac)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+};
+
+const SIGNATURE_VERSION_PREFIX = "v1=";
+const DEFAULT_TOLERANCE_SECONDS = 300;
+const TIMESTAMP_PATTERN = /^\d{1,15}$/u;
+
+/** Input to {@link verifyWebhookSignature}: the raw request body and the two signing headers, as received. */
+interface VerifyWebhookSignatureOptions {
+    /** The raw request body, byte for byte as received (not re-serialised). */
+    body: string;
+    /** Injected clock (ms since epoch); tests only. */
+    now?: () => number;
+    secret: string;
+    /** The `x-lunora-signature` header value. */
+    signature: string;
+    /** The `x-lunora-timestamp` header value (unix seconds). */
+    timestamp: string;
+    /** Maximum age (and clock skew into the future) of the timestamp, in seconds. Defaults to `300`. */
+    toleranceSeconds?: number;
+}
+
+/**
+ * Verify a delivery signed by {@link webhookExportSink}. Resolves `true` only when
+ * the timestamp is inside the tolerance window (so a captured request cannot be
+ * replayed later) and the HMAC over `<timestamp>.<body>` matches, compared in
+ * constant time. Malformed input (a bad timestamp or signature) resolves `false`;
+ * only a misconfigured call (an empty `secret`, a negative tolerance) throws.
+ */
+const verifyWebhookSignature = async (options: VerifyWebhookSignatureOptions): Promise<boolean> => {
+    const { body, now = Date.now, secret, signature, timestamp, toleranceSeconds = DEFAULT_TOLERANCE_SECONDS } = options;
+
+    if (secret.length === 0 || !Number.isFinite(toleranceSeconds) || toleranceSeconds < 0) {
+        throw new TypeError("verifyWebhookSignature: `secret` must be non-empty and `toleranceSeconds` a non-negative number");
+    }
+
+    // Digits only: `Number("0x10")`, `"1e3"` and `" 5 "` would otherwise parse into a timestamp the sender never wrote.
+    if (!TIMESTAMP_PATTERN.test(timestamp)) {
+        return false;
+    }
+
+    if (Math.abs(now() / 1000 - Number(timestamp)) > toleranceSeconds) {
+        return false;
+    }
+
+    const provided = signature.startsWith(SIGNATURE_VERSION_PREFIX) ? signature.slice(SIGNATURE_VERSION_PREFIX.length) : signature;
+
+    return constantTimeEqual(await signPayload(secret, timestamp, body), provided.toLowerCase());
+};
+
+const WEBHOOK_ACTIONS: ReadonlySet<string> = new Set<WebhookExportAction>(["delete", "insert", "update"]);
+
+/** Reject filter shapes that would silently subscribe to nothing. */
+const assertWebhookFilter = (filter: WebhookExportFilter): void => {
+    for (const [key, values] of [
+        ["tables", filter.tables],
+        ["actions", filter.actions],
+    ] as const) {
+        if (values?.length === 0) {
+            throw new Error(`webhookExportSink: \`filter.${key}\` must not be empty (it would deliver nothing); omit it to receive everything`);
+        }
+    }
+
+    for (const action of filter.actions ?? []) {
+        if (!WEBHOOK_ACTIONS.has(action)) {
+            throw new Error(`webhookExportSink: unknown \`filter.actions\` entry "${action}"`);
+        }
+    }
+};
+
+/**
+ * Whether a change passes the filter. The tap maps an op it does not recognise to
+ * `upsert`, which may be either an insert or an update, so it passes whenever one
+ * of those two is subscribed.
+ */
+const matchesWebhookFilter = (change: ExportChange, filter: WebhookExportFilter): boolean => {
+    if (filter.tables && !filter.tables.includes(change.table)) {
+        return false;
+    }
+
+    if (!filter.actions) {
+        return true;
+    }
+
+    return change.op === "upsert" ? filter.actions.includes("insert") || filter.actions.includes("update") : filter.actions.includes(change.op);
+};
+
 /**
  * Built-in webhook sink: POST the shard's changes as an NDJSON body to `url`. A
  * non-2xx response rejects, so the tap retries + applies backpressure. Idempotency
  * headers (`x-lunora-sink`, `x-lunora-shard`, `x-lunora-cursor`) let the receiver
  * dedupe an at-least-once replay.
+ *
+ * With `secret`, each attempt also carries `x-lunora-timestamp`,
+ * `x-lunora-signature` (`v1=<hex HMAC-SHA256 of "<timestamp>.<body>">`) and a
+ * `x-lunora-delivery-id` that is stable across retries; verify with
+ * {@link verifyWebhookSignature}. The shard, cursor and delivery-id headers sit
+ * outside the signed payload, so dedupe on authenticated content. With `filter`, a
+ * batch whose changes are all filtered out sends no request and resolves, which
+ * advances the cursor past them.
  */
-const webhookExportSink = (config: { fetchImpl?: FetchLike; headers?: Record<string, string>; name: string; url: string }): ExportSink => {
+const webhookExportSink = (config: WebhookExportSinkConfig): ExportSink => {
     const fetchImpl: FetchLike = config.fetchImpl ?? ((input, init) => fetch(input, init));
+    const { filter, secret } = config;
+    const now = config.now ?? Date.now;
+
+    if (secret?.length === 0) {
+        throw new Error(`webhookExportSink "${config.name}": \`secret\` must be a non-empty string when provided`);
+    }
+
+    if (filter) {
+        assertWebhookFilter(filter);
+    }
 
     return defineExportSink({
         deliver: async (batch) => {
+            const changes = filter ? batch.changes.filter((change) => matchesWebhookFilter(change, filter)) : batch.changes;
+
+            if (changes.length === 0) {
+                return;
+            }
+
+            const body = encodeNdjson(changes);
+            const signingHeaders: Record<string, string> = {};
+
+            if (secret !== undefined) {
+                const timestamp = String(Math.floor(now() / 1000));
+
+                signingHeaders["x-lunora-delivery-id"] = `${batch.sink}:${batch.shardKey}:${String(batch.cursor)}`;
+                signingHeaders["x-lunora-signature"] = `${SIGNATURE_VERSION_PREFIX}${await signPayload(secret, timestamp, body)}`;
+                signingHeaders["x-lunora-timestamp"] = timestamp;
+            }
+
             const response = await fetchImpl(config.url, {
-                body: encodeNdjson(batch.changes),
+                body,
                 headers: {
                     "content-type": "application/x-ndjson",
                     "x-lunora-cursor": String(batch.cursor),
                     "x-lunora-shard": batch.shardKey,
                     "x-lunora-sink": batch.sink,
                     ...config.headers,
+                    ...signingHeaders,
                 },
                 method: "POST",
             });
@@ -419,5 +574,17 @@ const createKvCursorStore = (kv: KvLike, options?: { keyPrefix?: string }): Expo
     };
 };
 
-export type { ExportBatch, ExportChange, ExportCursorStore, ExportSink, ExportTapFailure, ExportTapResult, RunExportTapOptions };
-export { createKvCursorStore, createMemoryCursorStore, defineExportSink, r2Sink, runExportTap, sanitizeChange, webhookExportSink };
+export type {
+    ExportBatch,
+    ExportChange,
+    ExportCursorStore,
+    ExportSink,
+    ExportTapFailure,
+    ExportTapResult,
+    RunExportTapOptions,
+    VerifyWebhookSignatureOptions,
+    WebhookExportAction,
+    WebhookExportFilter,
+    WebhookExportSinkConfig,
+};
+export { createKvCursorStore, createMemoryCursorStore, defineExportSink, r2Sink, runExportTap, sanitizeChange, verifyWebhookSignature, webhookExportSink };

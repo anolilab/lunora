@@ -2506,6 +2506,48 @@ interface VectorQueryMatch {
 }
 ```
 
+### `VerifyWebhookSignatureOptions` (interface)
+
+```ts
+interface VerifyWebhookSignatureOptions {
+    body: string;
+    now?: () => number;
+    secret: string;
+    signature: string;
+    timestamp: string;
+    toleranceSeconds?: number;
+}
+```
+
+### `WebhookExportAction` (type)
+
+```ts
+type WebhookExportAction = "delete" | "insert" | "update";
+```
+
+### `WebhookExportFilter` (interface)
+
+```ts
+interface WebhookExportFilter {
+    actions?: ReadonlyArray<WebhookExportAction>;
+    tables?: ReadonlyArray<string>;
+}
+```
+
+### `WebhookExportSinkConfig` (interface)
+
+```ts
+interface WebhookExportSinkConfig {
+    fetchImpl?: FetchLike;
+    filter?: WebhookExportFilter;
+    headers?: Record<string, string>;
+    name: string;
+    now?: () => number;
+    secret?: string;
+    url: string;
+}
+```
+
 ### `WebhookSinkOptions` (interface)
 
 ```ts
@@ -3000,15 +3042,16 @@ const toErrorResponse: (error: unknown) => Response;
 const toFivetranResponse: (page: ConnectorSyncPage, primaryKey?: Record<string, string> | string) => FivetranResponse;
 ```
 
+### `verifyWebhookSignature` (const)
+
+```ts
+const verifyWebhookSignature: (options: VerifyWebhookSignatureOptions) => Promise<boolean>;
+```
+
 ### `webhookExportSink` (const)
 
 ```ts
-const webhookExportSink: (config: {
-    fetchImpl?: FetchLike;
-    headers?: Record<string, string>;
-    name: string;
-    url: string;
-}) => ExportSink;
+const webhookExportSink: (config: WebhookExportSinkConfig) => ExportSink;
 ```
 
 ### `webhookSink` (const)
