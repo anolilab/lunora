@@ -1,0 +1,183 @@
+import { LocalMirror } from "../local-mirror";
+import { createMirrorFrameSink } from "../subscribe-mirror";
+import type { ByteStore, ReplicaOpenOptions, ReplicaSession, ReplicaStorage, SnapshotDatabase, SnapshotEngine } from "./types";
+
+/** File name of an identity's partition. `encodeURIComponent` keeps it valid on a file system and in OPFS. */
+const partitionName = (identity: string | null): string => `lunora-replica-${identity === null ? "anon" : `u-${encodeURIComponent(identity)}`}.sqlite`;
+
+/** The stamp a persisted database was written under, or `undefined` when it has none (a fresh or foreign file). */
+const storedStamp = (database: SnapshotDatabase): string | undefined => {
+    try {
+        return database.adapter.query<{ value: string }>("SELECT value FROM __lunora_mirror_meta WHERE key = 'stamp'")[0]?.value;
+    } catch {
+        return undefined;
+    }
+};
+
+/**
+ * Open the engine on what the store holds, or on nothing when there is no file or
+ * it is not a database any more (truncated by a crashed write, or foreign bytes).
+ * A bad file costs a refetch, never the session.
+ */
+const openDatabase = async (engine: SnapshotEngine, bytes: Uint8Array | undefined): Promise<{ database: SnapshotDatabase; fresh: boolean }> => {
+    if (bytes !== undefined) {
+        try {
+            const database = await engine.open(bytes);
+
+            // sql.js and better-sqlite3 open lazily: foreign bytes only fail at the first statement, so probe here.
+            database.adapter.query("SELECT count(*) FROM sqlite_master");
+
+            return { database, fresh: false };
+        } catch {
+            // Fall through to an empty database; the next write replaces the unreadable file.
+        }
+    }
+
+    return { database: await engine.open(), fresh: true };
+};
+
+/**
+ * Create a {@link ReplicaStorage} that keeps each identity's database as one blob
+ * in a {@link ByteStore} and runs it in memory through a {@link SnapshotEngine}.
+ *
+ * Reads are synchronous against the in-memory database, which is why this is not
+ * a SQLite VFS on OPFS: those are reachable only from a Worker. The cost is that
+ * every write persists the **whole** database, coalesced to one write per burst of
+ * changes, and that only the session marked `writer` persists. With several tabs
+ * open, the cross-tab leader is that writer and the others read their own copy,
+ * which they keep current from the frames they receive.
+ *
+ * The persisted file is plain SQLite, not encrypted.
+ * @param options The engine that opens databases and the store that holds their bytes.
+ * @param options.engine The SQLite engine (`createSqlJsEngine`, `createBetterSqlite3Engine`, `createSqliteWasmEngine`).
+ * @param options.store Where the bytes live (`memoryByteStore`, `opfsByteStore`, `indexedDbByteStore`, `fileByteStore`).
+ * @experimental
+ */
+const createSnapshotStorage = (options: { engine: SnapshotEngine; store: ByteStore }): ReplicaStorage => {
+    const { engine, store } = options;
+
+    return {
+        async open(identity: string | null, openOptions: ReplicaOpenOptions = {}): Promise<ReplicaSession> {
+            const name = partitionName(identity);
+            const { database, fresh } = await openDatabase(engine, await store.read(name));
+            const stamp = JSON.stringify({ identity, version: openOptions.version });
+            // A file under another stamp is emptied by the mirror below; the emptied file is then written back, so the old
+            // rows do not stay on disk until some later change happens to rewrite it.
+            const stale = fresh || storedStamp(database) !== stamp;
+            // The stamp ties the file to its owner and to the app build: a file for another identity, or one written by
+            // another `version`, is dropped by the mirror on open instead of being read.
+            const mirror = new LocalMirror({ db: database.adapter, stamp, tables: openOptions.tables });
+
+            let writer = openOptions.writer ?? true;
+            let dirty = stale;
+            let failure: Error | undefined;
+            let ended = false;
+            let writing: Promise<void> | undefined;
+
+            // One write in flight at a time; changes that land meanwhile ride the next lap, so a burst of frames is one
+            // write of the final state and the store never sees two writes of one name overlap.
+            const drain = async (): Promise<void> => {
+                while (dirty && writer && !ended) {
+                    dirty = false;
+
+                    try {
+                        // eslint-disable-next-line no-await-in-loop -- sequential by design: each lap exports the state after the previous write
+                        await store.write(name, database.export());
+                    } catch (error) {
+                        // Kept for `flush` to report; the next change retries, a persistent failure does not spin.
+                        dirty = true;
+                        failure = error instanceof Error ? error : new Error(String(error));
+
+                        return;
+                    }
+                }
+            };
+
+            const schedule = (): void => {
+                if (writing !== undefined || !writer || ended) {
+                    return;
+                }
+
+                // A microtask later, so every change of the current task is in the export.
+                writing = Promise.resolve()
+                    .then(drain)
+                    .finally(() => {
+                        writing = undefined;
+
+                        // A change that landed while the last write finished.
+                        if (dirty && failure === undefined) {
+                            schedule();
+                        }
+                    });
+            };
+
+            const flush = async (): Promise<void> => {
+                schedule();
+
+                // Re-read `writing` each lap: the `finally` above may start the next one.
+                while (writing !== undefined) {
+                    // eslint-disable-next-line no-await-in-loop -- waits for the chain of coalesced writes to run dry
+                    await writing;
+                }
+
+                if (failure !== undefined) {
+                    const error = failure;
+
+                    failure = undefined;
+
+                    throw error;
+                }
+            };
+
+            mirror.onChange(() => {
+                dirty = true;
+                failure = undefined;
+                schedule();
+            });
+
+            if (dirty) {
+                schedule();
+            }
+
+            const close = async (): Promise<void> => {
+                try {
+                    await flush();
+                } finally {
+                    ended = true;
+                    mirror.close();
+                }
+            };
+
+            return {
+                close,
+                async destroy(): Promise<void> {
+                    ended = true;
+
+                    while (writing !== undefined) {
+                        // eslint-disable-next-line no-await-in-loop -- a write in flight must land before the file is removed, or it would recreate it
+                        await writing.catch(() => undefined);
+                    }
+
+                    mirror.close();
+                    await store.remove(name);
+                },
+                flush,
+                frameSink: (functionRef) => createMirrorFrameSink(mirror, functionRef),
+                mirror,
+                setWriter(next: boolean): void {
+                    const wasWriter = writer;
+
+                    writer = next;
+
+                    // A tab that just became the writer persists what it already holds.
+                    if (next && !wasWriter) {
+                        dirty = true;
+                        schedule();
+                    }
+                },
+            };
+        },
+    };
+};
+
+export { createSnapshotStorage };

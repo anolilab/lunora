@@ -56,6 +56,14 @@
             "types": "./dist/adapters/sqlite-wasm.d.ts",
             "import": "./dist/adapters/sqlite-wasm.mjs"
         },
+        "./storage": {
+            "types": "./dist/storage/index.d.ts",
+            "import": "./dist/storage/index.mjs"
+        },
+        "./storage/node": {
+            "types": "./dist/storage/node.d.ts",
+            "import": "./dist/storage/node.mjs"
+        },
         "./package.json": "./package.json"
     },
     "publishConfig": {
@@ -88,6 +96,7 @@
         "@visulima/packem": "catalog:build",
         "@vitest/coverage-v8": "catalog:test",
         "esbuild": "catalog:build",
+        "fake-indexeddb": "catalog:test",
         "jsdom": "catalog:frontend",
         "react": "catalog:frontend",
         "react-dom": "catalog:frontend",

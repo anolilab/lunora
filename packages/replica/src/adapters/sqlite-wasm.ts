@@ -1,5 +1,20 @@
+import type { SnapshotEngine } from "../storage/types";
 import { narrowSafeIntegers } from "./int64";
 import type { SqliteAdapter } from "./types";
+
+/** The slice of an initialised `@sqlite.org/sqlite-wasm` module the snapshot engine uses. */
+interface SqliteWasmModule {
+    capi: {
+        sqlite3_deserialize: (database: number, schema: string, memory: number, length: number, capacity: number, flags: number) => number;
+        sqlite3_js_db_export: (database: number) => Uint8Array;
+        SQLITE_DESERIALIZE_FREEONCLOSE: number;
+        SQLITE_DESERIALIZE_RESIZEABLE: number;
+    };
+    oo1: {
+        DB: new (filename?: string, flags?: string) => Parameters<typeof createSqliteWasmAdapter>[0] & { checkRc: (code: number) => void; pointer: number };
+    };
+    wasm: { allocFromTypedArray: (bytes: Uint8Array) => number };
+}
 
 /**
  * Create a {@link SqliteAdapter} backed by the [official SQLite Wasm](https://www.npmjs.com/package/@sqlite.org/sqlite-wasm)
@@ -52,7 +67,13 @@ export const createSqliteWasmAdapter = (database: {
             // own (`bigIntEnabled`), so there is no per-call flag to set here —
             // only the same narrowing the other two adapters apply, so all
             // three agree on when a column is a `number` and when it is wide.
-            return narrowSafeIntegers<T>(rows ?? []);
+            // The real driver builds each row on a null-prototype object; a plain one is what the other adapters hand back
+            // and what a caller's `hasOwnProperty` / `toStrictEqual` expects.
+            return narrowSafeIntegers<T>(
+                (rows ?? []).map((row) => {
+                    return { ...row };
+                }),
+            );
         },
 
         transaction(function_: () => void): void {
@@ -68,6 +89,41 @@ export const createSqliteWasmAdapter = (database: {
 
         close(): void {
             database.close();
+        },
+    };
+};
+
+/**
+ * A {@link SnapshotEngine} over the official SQLite Wasm build, for
+ * `createSnapshotStorage`. Each open is an in-memory `oo1.DB`, restored from the
+ * stored bytes with `sqlite3_deserialize` and saved with `sqlite3_js_db_export`.
+ * The OPFS VFS of that build is not used: it runs only in a Worker, and a
+ * synchronous `localQuery` cannot wait on one.
+ * @param sqlite3 The initialised module (`await sqlite3InitModule()`).
+ * @experimental
+ */
+export const createSqliteWasmEngine = (sqlite3: SqliteWasmModule): SnapshotEngine => {
+    return {
+        open(bytes) {
+            const database = new sqlite3.oo1.DB(":memory:", "c");
+
+            if (bytes !== undefined) {
+                // The heap block is handed to SQLite, which frees it when the database closes.
+                const memory = sqlite3.wasm.allocFromTypedArray(bytes);
+
+                database.checkRc(
+                    sqlite3.capi.sqlite3_deserialize(
+                        database.pointer,
+                        "main",
+                        memory,
+                        bytes.length,
+                        bytes.length,
+                        sqlite3.capi.SQLITE_DESERIALIZE_FREEONCLOSE + sqlite3.capi.SQLITE_DESERIALIZE_RESIZEABLE,
+                    ),
+                );
+            }
+
+            return { adapter: createSqliteWasmAdapter(database), export: () => sqlite3.capi.sqlite3_js_db_export(database.pointer) };
         },
     };
 };

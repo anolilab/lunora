@@ -8,6 +8,7 @@ declare module "sql.js" {
     interface SqlJsDatabase {
         close: () => void;
         exec: (sql: string, params?: unknown[], config?: { useBigInt?: boolean }) => { columns: string[]; values: unknown[][] }[];
+        export: () => Uint8Array;
         run: (sql: string, params?: unknown[]) => void;
     }
 
@@ -29,13 +30,15 @@ declare module "better-sqlite3" {
     }
 
     class Database {
-        public constructor(path: string, options?: Record<string, unknown>);
+        public constructor(source: Buffer | string, options?: Record<string, unknown>);
 
         public close(): void;
 
         public exec(sql: string): void;
 
         public prepare(sql: string): Statement;
+
+        public serialize(): Buffer;
 
         public transaction(function_: () => void): () => void;
     }

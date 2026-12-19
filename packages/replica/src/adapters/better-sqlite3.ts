@@ -1,3 +1,4 @@
+import type { SnapshotEngine } from "../storage/types";
 import { narrowSafeIntegers } from "./int64";
 import type { SqliteAdapter } from "./types";
 
@@ -55,6 +56,28 @@ export const createBetterSqlite3Adapter = (database: {
 
         close(): void {
             database.close();
+        },
+    };
+};
+
+/**
+ * A {@link SnapshotEngine} over better-sqlite3, for `createSnapshotStorage`: each
+ * open builds an in-memory database from the stored bytes, and `export` is
+ * `serialize()`.
+ * @param Database The better-sqlite3 `Database` constructor.
+ * @experimental
+ */
+export const createBetterSqlite3Engine = (
+    Database: new (source: Buffer | string) => Parameters<typeof createBetterSqlite3Adapter>[0] & { serialize: () => Uint8Array },
+): SnapshotEngine => {
+    return {
+        open(bytes) {
+            const database = new Database(bytes === undefined ? ":memory:" : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+
+            return {
+                adapter: createBetterSqlite3Adapter(database), // A plain `Uint8Array`: a Node `Buffer` is a view whose `slice` shares memory and whose `.buffer` may be a pooled block.
+                export: () => new Uint8Array(database.serialize()),
+            };
         },
     };
 };

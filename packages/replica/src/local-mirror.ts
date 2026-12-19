@@ -39,6 +39,15 @@ interface LocalMirrorOptions {
     readonly maxEventLogEntries?: number;
 
     /**
+     * Opaque label the persisted database was written under (an app version, an
+     * identity, or both). When the database already holds a different stamp every
+     * mirrored table is dropped and the new stamp stored, so a file written by an
+     * older app build — or for another user — is discarded rather than read.
+     * Omit it for a database that is not persisted.
+     */
+    readonly stamp?: string;
+
+    /**
      * Table schemas the mirror should manage.
      *
      * On first use the mirror creates any missing tables automatically
@@ -68,6 +77,7 @@ const ensureMetaTable = (database: SqliteAdapter): void => {
 };
 
 const SCHEMA_VERSION_META_KEY = "schema_version";
+const STAMP_META_KEY = "stamp";
 
 /**
  * Bump this when a change to `#ensureTableSchema`'s type-mapping makes
@@ -230,7 +240,7 @@ class LocalMirror {
         this.#eventLog = new EventLog({ maxEntries: options.maxEventLogEntries ?? DEFAULT_MAX_EVENT_LOG_ENTRIES });
 
         ensureMetaTable(this.#db);
-        this.#reconcileSchemaVersion();
+        this.#reconcileSchemaVersion(options.stamp);
     }
 
     /**
@@ -421,11 +431,13 @@ class LocalMirror {
      * version stored) both take the drop path once; a mirror already on the
      * current version returns immediately without touching any table.
      */
-    #reconcileSchemaVersion(): void {
+    #reconcileSchemaVersion(stamp: string | undefined): void {
         const rows = this.#db.query<{ key: string; value: string }>(`SELECT key, value FROM ${MIRROR_META_TABLE}`);
         const stored = rows.find((row) => row.key === SCHEMA_VERSION_META_KEY)?.value;
+        const storedStamp = rows.find((row) => row.key === STAMP_META_KEY)?.value;
 
-        if (stored === String(MIRROR_SCHEMA_VERSION)) {
+        // A stamp is only compared when the caller supplies one: an in-memory mirror has nothing persisted to be stale.
+        if (stored === String(MIRROR_SCHEMA_VERSION) && (stamp === undefined || storedStamp === stamp)) {
             return;
         }
 
@@ -437,6 +449,10 @@ class LocalMirror {
             }
 
             this.#db.exec(`INSERT OR REPLACE INTO ${MIRROR_META_TABLE} (key, value) VALUES (?, ?)`, [SCHEMA_VERSION_META_KEY, String(MIRROR_SCHEMA_VERSION)]);
+
+            if (stamp !== undefined) {
+                this.#db.exec(`INSERT OR REPLACE INTO ${MIRROR_META_TABLE} (key, value) VALUES (?, ?)`, [STAMP_META_KEY, stamp]);
+            }
         });
     }
 

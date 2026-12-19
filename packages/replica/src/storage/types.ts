@@ -1,0 +1,112 @@
+import type { SqliteAdapter } from "../adapters/types";
+import type { LocalMirror, LocalMirrorOptions } from "../local-mirror";
+
+/**
+ * Where a database's bytes live between sessions. One named blob per partition
+ * (identity): the browser byte stores keep it in OPFS or IndexedDB, the Node one
+ * in a file, and a React Native app supplies its own over its file-system module.
+ * @experimental
+ */
+export interface ByteStore {
+    /** Bytes stored under `name`, or `undefined` when there are none. */
+    read: (name: string) => Promise<Uint8Array | undefined>;
+
+    /** Delete `name`; a missing name is not an error. */
+    remove: (name: string) => Promise<void>;
+
+    /** Replace `name` with `bytes` in one step, so a reader never sees half a write. */
+    write: (name: string, bytes: Uint8Array) => Promise<void>;
+}
+
+/**
+ * One open in-memory SQLite database that can serialise itself. Each tab holds
+ * its own: the OPFS-backed SQLite VFSes are reachable only from a Worker, and a
+ * synchronous `query` on the main thread cannot wait on one.
+ * @experimental
+ */
+export interface SnapshotDatabase {
+    adapter: SqliteAdapter;
+
+    /** The whole database file as bytes. */
+    export: () => Uint8Array;
+}
+
+/**
+ * A SQLite engine that opens a {@link SnapshotDatabase}, empty or from the bytes
+ * of an earlier {@link SnapshotDatabase.export}.
+ * @experimental
+ */
+export interface SnapshotEngine {
+    open: (bytes?: Uint8Array) => Promise<SnapshotDatabase> | SnapshotDatabase;
+}
+
+/**
+ * Options for {@link ReplicaStorage.open}.
+ * @experimental
+ */
+export interface ReplicaOpenOptions {
+    /** Mirrored table definitions, passed to the {@link LocalMirror}. */
+    tables?: LocalMirrorOptions["tables"];
+
+    /**
+     * The app's persistence version. A database written under a different one is
+     * dropped rather than read, so a build that changed what it mirrors never
+     * serves rows shaped by the old build.
+     */
+    version?: string;
+
+    /**
+     * Whether this session writes the database back. Exactly one session per
+     * origin should: the cross-tab leader. Defaults to `true`; change it later
+     * with {@link ReplicaSession.setWriter}.
+     */
+    writer?: boolean;
+}
+
+/**
+ * One identity's open replica: the {@link LocalMirror} plus the means to write it
+ * to storage and to erase it.
+ * @experimental
+ */
+export interface ReplicaSession {
+    /** Flush if this session is the writer, then close the database. */
+    close: () => Promise<void>;
+
+    /**
+     * Delete the persisted database and close the session. This is what sign-out
+     * and a user switch call. Never throws for a missing file.
+     */
+    destroy: () => Promise<void>;
+
+    /** Resolves once everything this session changed so far has been written. */
+    flush: () => Promise<void>;
+
+    /**
+     * The write side of one mirrored query: feed each full result frame to
+     * `apply`, call `dispose` when the query stops.
+     */
+    frameSink: (functionRef: { __lunoraRef: string }) => { apply: (data: unknown) => void; dispose: () => void };
+
+    readonly mirror: LocalMirror;
+
+    /**
+     * Start or stop writing the database back. Turning it on writes the current
+     * state at once, so a tab that just became the leader persists what it
+     * received as a follower.
+     */
+    setWriter: (writer: boolean) => void;
+}
+
+/**
+ * Durable storage for the local replica, partitioned by identity. Build one with
+ * `createSnapshotStorage`.
+ * @experimental
+ */
+export interface ReplicaStorage {
+    /**
+     * Open the replica of `identity` (`null` is the signed-out partition),
+     * reading what an earlier session persisted. Two identities never share a
+     * database.
+     */
+    open: (identity: string | null, options?: ReplicaOpenOptions) => Promise<ReplicaSession>;
+}

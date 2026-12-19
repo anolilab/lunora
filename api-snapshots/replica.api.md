@@ -215,11 +215,27 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `createBetterSqlite3Engine` (const)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `createMirrorFrameSink` (const)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
 ### `createSqlJsAdapter` (const)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `createSqlJsEngine` (const)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
 ### `createSqliteWasmAdapter` (const)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `createSqliteWasmEngine` (const)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
@@ -273,15 +289,27 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `createBetterSqlite3Engine` (const)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
 ## `@lunora/replica/adapters/sqlite-wasm`
 
 ### `createSqliteWasmAdapter` (const)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
+### `createSqliteWasmEngine` (const)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
 ## `@lunora/replica/adapters/sqljs`
 
 ### `createSqlJsAdapter` (const)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `createSqlJsEngine` (const)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
@@ -292,5 +320,72 @@ _Tagged `@experimental` — signature not tracked; churn here does not fail the 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
 
 ### `useLocalQuery` (const)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+## `@lunora/replica/storage`
+
+### `ByteStore` (interface)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `OpfsDirectory` (interface)
+
+```ts
+interface OpfsDirectory {
+    getFileHandle: (name: string, options?: {
+        create?: boolean;
+    }) => Promise<{
+        createWritable: () => Promise<{
+            close: () => Promise<void>;
+            write: (data: Uint8Array) => Promise<void>;
+        }>;
+        getFile: () => Promise<{
+            arrayBuffer: () => Promise<ArrayBuffer>;
+        }>;
+    }>;
+    removeEntry: (name: string) => Promise<void>;
+}
+```
+
+### `ReplicaOpenOptions` (interface)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `ReplicaSession` (interface)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `ReplicaStorage` (interface)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `SnapshotDatabase` (interface)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `SnapshotEngine` (interface)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `createSnapshotStorage` (const)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `indexedDbByteStore` (const)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `memoryByteStore` (const)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+### `opfsByteStore` (const)
+
+_Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
+
+## `@lunora/replica/storage/node`
+
+### `fileByteStore` (const)
 
 _Tagged `@experimental` — signature not tracked; churn here does not fail the gate._
