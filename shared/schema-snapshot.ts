@@ -1038,6 +1038,9 @@ const diffRelations = (tableName: string, baseline: TableSnapshot, current: Tabl
     }
 };
 
+/** How a partitioned table spells its shard mode in a snapshot: `shardBy:<field>`. */
+const SHARD_BY_PREFIX = "shardBy:";
+
 /**
  * The shard mode discovery records for a `.shardBy(...)` whose argument is not a
  * string literal.
@@ -1047,7 +1050,7 @@ const diffRelations = (tableName: string, baseline: TableSnapshot, current: Tabl
  * is. See {@link shardModeChange} for why that cannot be compared as an ordinary
  * value.
  */
-const UNRESOLVED_SHARD_MODE = "shardBy:_unknown_";
+const UNRESOLVED_SHARD_MODE = `${SHARD_BY_PREFIX}_unknown_`;
 
 /** Everything a `.global()` table recorded before {@link TableSnapshot.shardMode} encoded its backend. */
 const LEGACY_GLOBAL_SHARD_MODE = "global";
@@ -1381,6 +1384,11 @@ const renameBaselineColumns = (table: TableSnapshot, columns: ReadonlyMap<string
 
     if (table.ttl !== undefined) {
         next.ttl = { ...table.ttl, field: rename(table.ttl.field) };
+    }
+
+    // The shard key is a column too, but renaming it moves no row: the shard is named by the key's value, which the rename keeps.
+    if (table.shardMode.startsWith(SHARD_BY_PREFIX)) {
+        next.shardMode = `${SHARD_BY_PREFIX}${rename(table.shardMode.slice(SHARD_BY_PREFIX.length))}`;
     }
 
     return next;

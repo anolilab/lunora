@@ -90,6 +90,18 @@ describe("deploy gate — a declared rename", () => {
         expect(changes.some((change) => change.severity === "breaking")).toBe(false);
     });
 
+    it("does not read a renamed shard-key column as a change of shard mode, since no row moves", () => {
+        expect.assertions(2);
+
+        const changes = driftOf(
+            `notes: defineTable({ orgId: v.string(), title: v.string() }).shardBy("orgId"),`,
+            `notes: defineTable({ organizationId: v.string().renamedFrom("orgId"), title: v.string() }).shardBy("organizationId"),`,
+        );
+
+        expect(types(changes)).toStrictEqual(["renamedField"]);
+        expect(changes.some((change) => change.type === "changedShardMode")).toBe(false);
+    });
+
     it("still reports a real change to the renamed column", () => {
         expect.assertions(1);
 
