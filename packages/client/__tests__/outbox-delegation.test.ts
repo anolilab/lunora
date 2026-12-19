@@ -207,6 +207,27 @@ describe("lunoraClient outbox delegation", () => {
         expect(enqueued[1]?.idempotencyKey).not.toBe(enqueued[0]?.idempotencyKey);
     });
 
+    it("stamps an outbox write with the client's persistenceVersion, and exposes the stale verdict for a sink to apply", async () => {
+        expect.assertions(4);
+
+        const { enqueued, sink } = recordingSink();
+        const client = new LunoraClient({
+            offlineQueue: { queueBeforeFirstConnect: true },
+            outbox: sink,
+            persistenceVersion: "v2",
+            url: "https://app.example",
+            WebSocket: inertWebSocket(),
+        });
+
+        await client.mutation(fnRef("messages:send"), { text: "x" });
+
+        expect(enqueued[0]?.version).toBe("v2");
+        expect(client.persistedVersion()).toBe("v2");
+        expect(client.isPersistedVersionStale("v2")).toBe(false);
+        // A different stamp, and no stamp at all, both read as stale once the client gates.
+        expect([client.isPersistedVersionStale("v1"), client.isPersistedVersionStale(undefined)]).toStrictEqual([true, true]);
+    });
+
     // A `@lunora/db` app passes a stable `clientId`, so the same id comes back after
     // every reload and in every tab. The server answers a repeated key from its
     // cache for a day: a key that recurs with the id makes a new write a no-op.

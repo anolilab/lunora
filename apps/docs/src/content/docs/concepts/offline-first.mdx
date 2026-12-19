@@ -158,6 +158,15 @@ all currently-queued offline writes (and cached reads). Enable it on a build whe
 that clean slate is acceptable (typically the same breaking deploy you're
 protecting against), not purely speculatively.
 
+Each dropped write settles as `rejected` with the code
+[`OFFLINE_VERSION_STALE`](/docs/errors#offline_version_stale) on `onMutationSettled`
+(`hadAwaiter: false`), and a `@lunora/db` outbox write drops the same way through
+`onWriteRejected`. Any difference in version counts, so a downgrade drops writes as
+well as an upgrade. The event carries the write's `functionPath`, `args` and `id` so the
+app can tell the user which change was lost. Hydrate starts in the client's constructor and
+the event is not buffered, so register `onMutationSettled` right after constructing the
+client; a listener added later misses it.
+
 ## Multiple tabs
 
 The durable outbox is shared across a profile's tabs. To avoid every tab
@@ -465,7 +474,8 @@ client.onMutationSettled((event) => {
 ```
 
 `event` carries the `functionPath`, `args`, `shardKey`, and, on rejection, the
-`code` (e.g. `CONFLICT`, [`OFFLINE_QUEUE_OVERFLOW`](/docs/errors#offline_queue_overflow), `OFFLINE_IDENTITY_CHANGED`)
+`code` (e.g. `CONFLICT`, [`OFFLINE_QUEUE_OVERFLOW`](/docs/errors#offline_queue_overflow), `OFFLINE_IDENTITY_CHANGED`,
+[`OFFLINE_VERSION_STALE`](/docs/errors#offline_version_stale))
 and `error`. Causally dependent writes that the server rejects in turn each
 surface their own event, in FIFO order. The [`@lunora/db`](/docs/packages/db)
 collection layer exposes the same idea as `onWriteRejected`.

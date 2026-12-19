@@ -283,6 +283,15 @@ export interface OutboxMutation {
      */
     onRejected?: () => void;
     shardKey?: string;
+
+    /**
+     * The client's `persistenceVersion` when the write was queued; a sink MUST persist it beside the
+     * write. Replaying a record whose version no longer matches (see
+     * `LunoraClient.isPersistedVersionStale`) would send it against a schema it was not written for,
+     * so the sink drops it and reports `OFFLINE_VERSION_STALE` instead. Absent when the client does
+     * not gate by version.
+     */
+    version?: string;
 }
 
 /**
@@ -573,6 +582,12 @@ export interface LunoraClientOptions {
      * purges all currently-queued offline writes (and cached reads) as stale. Adopt
      * it on a build where that clean slate is acceptable — typically the same
      * breaking deploy you're protecting against — not purely speculatively.
+     *
+     * Each dropped queued write settles as `rejected` with the code `OFFLINE_VERSION_STALE` on
+     * `onMutationSettled` (and on `@lunora/db`'s `onWriteRejected` for its outbox), so the app can
+     * tell the user. Hydrate starts in the constructor and the event is not buffered: register the
+     * listener right after constructing the client, or a late one misses it. A downgrade drops
+     * writes too — any difference counts.
      */
     persistenceVersion?: string;
 

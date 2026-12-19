@@ -231,6 +231,81 @@ describe("offlineQueue — persistence", () => {
         expect(restored?.identity).toBe("1:abc");
     });
 
+    it("hydrate reports each write dropped for a stale version once, with OFFLINE_VERSION_STALE, and keeps the rest", async () => {
+        expect.assertions(8);
+
+        const persistence = createInMemoryPersistence();
+
+        await persistence.append({ args: { n: 1 }, clientId: "c1", functionPath: "a:one", id: "1", shardKey: "s1", version: "v1" });
+        await persistence.append({ args: { n: 2 }, functionPath: "a:two", id: "2" });
+        await persistence.append({ args: { n: 3 }, functionPath: "a:three", id: "3", version: "v2" });
+
+        const onEvict =
+            vi.fn<
+                (
+                    entry: { args: Record<string, unknown>; clientId?: string; functionPath: string; id?: string; liveAwaiter?: boolean; shardKey?: string },
+                    error: Error & { code?: string },
+                ) => void
+            >();
+        const queue = new OfflineQueue({}, { onEvict, persistence, version: "v2" });
+
+        await queue.hydrate();
+
+        expect(onEvict.mock.calls.map(([entry]) => entry.id)).toStrictEqual(["1", "2"]);
+        expect(onEvict.mock.calls.map(([, error]) => error.code)).toStrictEqual(["OFFLINE_VERSION_STALE", "OFFLINE_VERSION_STALE"]);
+        expect(onEvict.mock.calls[0]?.[0]).toMatchObject({ args: { n: 1 }, clientId: "c1", functionPath: "a:one", shardKey: "s1" });
+        expect(onEvict.mock.calls[0]?.[0].liveAwaiter).toBeUndefined();
+        expect(queue.drain().map((item) => item.functionPath)).toStrictEqual(["a:three"]);
+        await expect(persistence.load()).resolves.toMatchObject([{ id: "3" }]);
+        expect(queue.size).toBe(0);
+        expect(onEvict).toHaveBeenCalledTimes(2);
+    });
+
+    it("hydrate reports a stale id the store returns twice as one write", async () => {
+        expect.assertions(1);
+
+        const inner = createInMemoryPersistence();
+
+        await inner.append({ args: {}, functionPath: "a", id: "1", version: "v1" });
+
+        const persistence: PersistenceAdapter = {
+            ...inner,
+            load: async () => {
+                const records = await inner.load();
+
+                return [...records, ...records];
+            },
+        };
+        const onEvict = vi.fn<() => void>();
+        const queue = new OfflineQueue({}, { onEvict, persistence, version: "v2" });
+
+        await queue.hydrate();
+
+        expect(onEvict).toHaveBeenCalledTimes(1);
+    });
+
+    it("hydrate reports nothing and replays everything when the stored version matches or gating is off", async () => {
+        expect.assertions(3);
+
+        const persistence = createInMemoryPersistence();
+
+        await persistence.append({ args: {}, functionPath: "a", id: "1", version: "v2" });
+
+        const onEvict = vi.fn<() => void>();
+        const gated = new OfflineQueue({}, { onEvict, persistence, version: "v2" });
+
+        await gated.hydrate();
+
+        expect(gated.drain().map((item) => item.functionPath)).toStrictEqual(["a"]);
+
+        const ungated = new OfflineQueue({}, { onEvict, persistence });
+
+        await ungated.hydrate();
+
+        expect(ungated.size).toBe(1);
+        expect(onEvict).not.toHaveBeenCalled();
+    });
+
     it("a legacy record without an identity hydrates with identity === undefined", async () => {
         expect.assertions(1);
 

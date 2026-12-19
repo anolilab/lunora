@@ -83,10 +83,11 @@ interface QueuedMutation<T = unknown> {
 }
 
 /**
- * Invoked when the queue itself discards an entry on overflow (capacity
- * eviction), so the client can surface the dropped write on its
- * terminal-verdict observer even when the entry has no live awaiter (a hydrated
- * record). The `error` carries the `OFFLINE_QUEUE_OVERFLOW` code.
+ * Invoked when the queue itself discards an entry — on capacity overflow
+ * (`OFFLINE_QUEUE_OVERFLOW`) or when hydrate purges a record persisted under a
+ * different `persistenceVersion` (`OFFLINE_VERSION_STALE`) — so the client can
+ * surface the dropped write on its terminal-verdict observer even when the entry
+ * has no live awaiter (a hydrated record). The `error` carries the code.
  *
  * The `sdks/*` ports deliberately do NOT mirror this shape — they return the
  * discarded entry from `enqueue`/`hydrate`/`drainConflict`/`clear` instead,
@@ -337,9 +338,11 @@ class OfflineQueue {
         }
 
         const restored: QueuedMutation[] = [];
+        const dropped: QueuedMutation[] = [];
         // Ids already queued or already restored — a Set keeps the dedupe O(n)
         // over durable stores that legitimately exceed `maxItems`.
         const seen = new Set(this.items.map((item) => item.id));
+        const droppedIds = new Set<string>();
 
         for (const mutation of persisted) {
             if (seen.has(mutation.id)) {
@@ -352,6 +355,20 @@ class OfflineQueue {
                 this.persistence.remove(mutation.id).catch((error: unknown) => {
                     reportPersistenceError(this.onPersistenceError, "remove", error, mutation.id);
                 });
+
+                // A store holding the same id twice is one write, reported once.
+                if (!droppedIds.has(mutation.id)) {
+                    droppedIds.add(mutation.id);
+                    dropped.push({
+                        args: mutation.args,
+                        clientId: mutation.clientId,
+                        functionPath: mutation.functionPath,
+                        id: mutation.id,
+                        reject: () => undefined,
+                        resolve: () => undefined,
+                        shardKey: mutation.shardKey,
+                    });
+                }
 
                 continue;
             }
@@ -373,6 +390,14 @@ class OfflineQueue {
         }
 
         this.items.unshift(...restored);
+
+        // Reported after the survivors are queued, so an observer that throws cannot cost them.
+        for (const entry of dropped) {
+            const error = new Error("offline write dropped: it was persisted under a different persistenceVersion");
+
+            (error as Error & { code?: string }).code = "OFFLINE_VERSION_STALE";
+            this.onEvict?.(entry, error);
+        }
 
         // A durable store holding more than `maxItems` records (e.g. `maxItems`
         // was lowered between sessions, or writes piled up while the app was
