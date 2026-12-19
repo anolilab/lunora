@@ -127,7 +127,9 @@ describe("mask_index_fields_undeclared", () => {
     it("keys procedures that share one mask() call apart", () => {
         expect.assertions(1);
 
-        const keys = run([call({ exportName: "listUsers", source: "literal" }), call({ exportName: "countUsers", source: "literal" })]).map((finding) => finding.cacheKey);
+        const keys = run([call({ exportName: "listUsers", source: "literal" }), call({ exportName: "countUsers", source: "literal" })]).map(
+            (finding) => finding.cacheKey,
+        );
 
         expect(new Set(keys).size).toBe(2);
     });
