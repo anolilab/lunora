@@ -3227,15 +3227,19 @@ describe("createWorker — HTTP actions", () => {
     });
 
     it("exposes ctx.cache on c.var.lunora.cache for HTTP action handlers", async () => {
-        expect.assertions(3);
+        expect.assertions(4);
 
         const purgedTags: string[] = [];
+        const invalidated: unknown[] = [];
         const fakeCacheContext: ExecutionContextLike = {
             ...fakeContext,
             cache: {
-                purge: async (options: { purgeEverything?: boolean; tags?: string[] }) => {
-                    if (options.tags) {
-                        purgedTags.push(...options.tags);
+                invalidate: async (selector) => {
+                    invalidated.push(selector);
+                },
+                purge: async (selector) => {
+                    if (selector.tags) {
+                        purgedTags.push(...selector.tags);
                     }
                 },
             },
@@ -3245,6 +3249,7 @@ describe("createWorker — HTTP actions", () => {
             httpRouter: honoApp((app) =>
                 app.post("/purge", async (c) => {
                     await c.var.lunora.cache!.purge({ tags: ["products", "users"] });
+                    await c.var.lunora.cache!.invalidate({ pathPrefixes: ["/blog/"], tags: ["posts"] });
 
                     return new Response("ok");
                 }),
@@ -3257,6 +3262,7 @@ describe("createWorker — HTTP actions", () => {
         expect(res.status).toBe(200);
         await expect(res.text()).resolves.toBe("ok");
         expect(purgedTags).toEqual(["products", "users"]);
+        expect(invalidated).toEqual([{ pathPrefixes: ["/blog/"], tags: ["posts"] }]);
     });
 
     it("the internal RPC path is never shadowed by a catch-all router", async () => {

@@ -213,10 +213,18 @@ type AuthorizeCheck<Context> = (context: Context) => boolean | Promise<boolean>;
 
 ```ts
 interface CachePurge {
-    purge: (options: {
-        purgeEverything?: boolean;
-        tags?: string[];
-    }) => Promise<unknown>;
+    invalidate: (options: CachePurgeOptions) => Promise<unknown>;
+    purge: (options: CachePurgeOptions) => Promise<unknown>;
+}
+```
+
+### `CachePurgeOptions` (interface)
+
+```ts
+interface CachePurgeOptions {
+    pathPrefixes?: string[];
+    purgeEverything?: boolean;
+    tags?: string[];
 }
 ```
 
@@ -6212,6 +6220,10 @@ Re-exported from `@lunora/server` — signature tracked in that section.
 Re-exported from `@lunora/server` — signature tracked in that section.
 
 ### `CachePurge` (interface)
+
+Re-exported from `@lunora/server` — signature tracked in that section.
+
+### `CachePurgeOptions` (interface)
 
 Re-exported from `@lunora/server` — signature tracked in that section.
 

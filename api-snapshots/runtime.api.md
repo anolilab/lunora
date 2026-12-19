@@ -718,12 +718,7 @@ interface DynamicShardRegistryOptions {
 ```ts
 interface ExecutionContextLike {
     access?: AccessContextLike;
-    cache?: {
-        purge: (options: {
-            purgeEverything?: boolean;
-            tags?: string[];
-        }) => Promise<unknown>;
-    };
+    cache?: WorkersCacheLike;
     exports?: unknown;
     passThroughOnException?: () => void;
     waitUntil?: (promise: Promise<unknown>) => void;
@@ -1130,12 +1125,7 @@ interface HttpActionContext {
         getIdentity: () => Promise<Record<string, unknown> | null>;
         userId: null | string;
     };
-    cache?: {
-        purge: (options: {
-            purgeEverything?: boolean;
-            tags?: string[];
-        }) => Promise<unknown>;
-    };
+    cache?: WorkersCacheLike;
     fetch: typeof globalThis.fetch;
     fetchShard: (shardKey: string | undefined, path: string, init?: {
         body?: string;
@@ -3811,6 +3801,25 @@ interface TailSamplerInput {
 interface TraceSamplingDecision {
     isTraced: boolean;
     keepErrors: boolean;
+}
+```
+
+### `WorkersCacheLike` (interface)
+
+```ts
+interface WorkersCacheLike {
+    invalidate: (selector: WorkersCacheSelector) => Promise<unknown>;
+    purge: (selector: WorkersCacheSelector) => Promise<unknown>;
+}
+```
+
+### `WorkersCacheSelector` (interface)
+
+```ts
+interface WorkersCacheSelector {
+    pathPrefixes?: string[];
+    purgeEverything?: boolean;
+    tags?: string[];
 }
 ```
 

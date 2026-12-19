@@ -1888,17 +1888,34 @@ interface Workflows {
 
 // --- Workers Cache (action-only) --------------------------------------------
 
+/** What a purge or an invalidation selects. Any of the three, alone or together; a response matches if it matches one. */
+interface CachePurgeOptions {
+    /** Path prefixes without scheme, host, query or fragment: `/blog/` selects every cached page under it. */
+    pathPrefixes?: string[];
+    purgeEverything?: boolean;
+
+    /** Values of the `Cache-Tag` response header. */
+    tags?: string[];
+}
+
 /**
- * Programmatic cache purge surface exposed on {@link ActionCtx}. Actions run
- * in the Worker (not the DO), so they can reach the Worker's `ctx.cache.purge`.
+ * Programmatic cache surface exposed on {@link ActionCtx}. HTTP actions run in
+ * the Worker (not the DO), so they can reach the Worker's `ctx.cache`.
  * Queries and mutations do not expose this — they run inside the Durable Object.
  */
 interface CachePurge {
     /**
-     * Purge cached responses matching the given tags, or everything when
-     * `purgeEverything` is true. Only available in action handlers.
+     * Mark the matching responses stale instead of deleting them: the next
+     * request revalidates against the Worker, which can answer `304` when
+     * nothing changed (stale-while-revalidate).
      */
-    purge: (options: { purgeEverything?: boolean; tags?: string[] }) => Promise<unknown>;
+    invalidate: (options: CachePurgeOptions) => Promise<unknown>;
+
+    /**
+     * Delete the matching responses, so the next request runs the Worker.
+     * Only available in HTTP action handlers.
+     */
+    purge: (options: CachePurgeOptions) => Promise<unknown>;
 }
 
 // --- Secrets Store (core built-in) -------------------------------------------
@@ -2932,6 +2949,7 @@ export type {
     ArgsValidator,
     AuthState,
     CachePurge,
+    CachePurgeOptions,
     DatabaseReader,
     DatabaseWriter,
     DurableObjectJurisdiction,

@@ -224,6 +224,7 @@ export type {
     ArgsValidator,
     AuthState,
     CachePurge,
+    CachePurgeOptions,
     DatabaseReader,
     DatabaseWriter,
     DurableObjectJurisdiction,

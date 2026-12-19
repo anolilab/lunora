@@ -20,6 +20,24 @@
  * at all. Callers therefore invoke them defensively (`ctx.waitUntil?.(…)`) or
  * fall back to {@link NOOP_EXECUTION_CONTEXT}.
  */
+/** What a purge or an invalidation selects. Any of the three, alone or together; a response matches if it matches one. */
+export interface WorkersCacheSelector {
+    /** Path prefixes without scheme, host, query or fragment: `/blog/` selects every cached page under it. */
+    pathPrefixes?: string[];
+    purgeEverything?: boolean;
+    /** Values of the `Cache-Tag` response header. */
+    tags?: string[];
+}
+
+/**
+ * The Worker's own cache handle, `ExecutionContext.cache`. `purge` deletes the matching entries, so the next request runs the
+ * Worker; `invalidate` marks them stale, so the next request revalidates against the Worker, which can answer `304`.
+ */
+export interface WorkersCacheLike {
+    invalidate: (selector: WorkersCacheSelector) => Promise<unknown>;
+    purge: (selector: WorkersCacheSelector) => Promise<unknown>;
+}
+
 export interface ExecutionContextLike {
     /**
      * Present only when Cloudflare Access authenticated the request against a
@@ -28,9 +46,7 @@ export interface ExecutionContextLike {
      * authorized this caller" signal — see {@link AccessContextLike}.
      */
     access?: AccessContextLike;
-    cache?: {
-        purge: (options: { purgeEverything?: boolean; tags?: string[] }) => Promise<unknown>;
-    };
+    cache?: WorkersCacheLike;
     /**
      * Loopback bindings to the Worker's own top-level exports — where Cloudflare
      * exposes the workflows and agents declared in wrangler `exports`, keyed by

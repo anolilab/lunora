@@ -72,7 +72,7 @@ const makeActionContext = (): ActionContext => {
         newId: () => "test-id",
         random: () => 0.5,
         shardKey: "__root__",
-        cache: { purge: async () => undefined },
+        cache: { invalidate: async () => undefined, purge: async () => undefined },
         secrets: { get: async () => "secret" },
         db: {} as ActionContext["db"],
         fetch: globalThis.fetch,
