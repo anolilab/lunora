@@ -421,9 +421,28 @@ const matchesWebhookFilter = (change: ExportChange, filter: WebhookExportFilter)
     return change.op === "upsert" ? filter.actions.includes("insert") || filter.actions.includes("update") : filter.actions.includes(change.op);
 };
 
-/** Canonical, order-independent text for a filter, so the same subscription always yields the same identity. */
+/**
+ * Canonical, order-independent text for a filter, so the same subscription always yields the same identity.
+ * Entries are percent-encoded (a table name may contain `,` or `;`, which would otherwise make two different
+ * subscriptions spell the same text, and a header value must stay ASCII) and sorted by code unit rather than
+ * by locale, so every runtime agrees on the order.
+ */
+const byCodeUnit = (a: string, b: string): number => {
+    if (a === b) {
+        return 0;
+    }
+
+    return a < b ? -1 : 1;
+};
+
 const webhookFilterId = (filter: WebhookExportFilter): string => {
-    const list = (values: ReadonlyArray<string> | undefined): string => (values ? values.toSorted((a, b) => a.localeCompare(b)).join(",") : "");
+    const list = (values: ReadonlyArray<string> | undefined): string =>
+        values
+            ? values
+                  .map((value) => encodeURIComponent(value))
+                  .toSorted(byCodeUnit)
+                  .join(",")
+            : "";
 
     return `tables=${list(filter.tables)};actions=${list(filter.actions)}`;
 };
@@ -489,8 +508,9 @@ const webhookExportSink = (config: WebhookExportSinkConfig): ExportSink => {
                     "x-lunora-cursor": String(batch.cursor),
                     "x-lunora-shard": batch.shardKey,
                     "x-lunora-sink": batch.sink,
-                    ...(filterId === undefined ? {} : { "x-lunora-filter": filterId }),
                     ...lowercaseKeys(config.headers),
+                    // After the custom headers: a caller-supplied header must not override the identity of the rows sent.
+                    ...(filterId === undefined ? {} : { "x-lunora-filter": filterId }),
                     ...signingHeaders,
                 },
                 method: "POST",

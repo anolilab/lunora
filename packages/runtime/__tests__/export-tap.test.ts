@@ -573,6 +573,39 @@ describe("webhookExportSink — signing, replay rejection and filters", () => {
         expect(unfiltered.headers["x-lunora-delivery-id"]).toBe("hook:s1:9");
     });
 
+    it("keeps subscriptions apart when a table name contains the separator", async () => {
+        expect.assertions(2);
+
+        const sent: Sent[] = [];
+        const fetchImpl = recordingFetch(sent);
+        const url = "https://r.example/in";
+        const batch = batchOf({ id: "a", op: "insert", seq: 1, table: "orders", ts: 1 });
+
+        await webhookExportSink({ fetchImpl, filter: { tables: ["orders", "users,widgets"] }, name: "hook", secret, url }).deliver(batch);
+        await webhookExportSink({ fetchImpl, filter: { tables: ["orders", "users", "widgets"] }, name: "hook", secret, url }).deliver(batch);
+
+        const [oneTable, twoTables] = sent as [Sent, Sent];
+
+        expect(oneTable.headers["x-lunora-filter"]).toBe("tables=orders,users%2Cwidgets;actions=");
+        expect(twoTables.headers["x-lunora-delivery-id"]).not.toBe(oneTable.headers["x-lunora-delivery-id"]);
+    });
+
+    it("lets no custom header override the filter identity, signed or not", async () => {
+        expect.assertions(2);
+
+        const sent: Sent[] = [];
+        const fetchImpl = recordingFetch(sent);
+        const url = "https://r.example/in";
+        const batch = batchOf({ id: "a", op: "insert", seq: 1, table: "orders", ts: 1 });
+        const headers = { "X-Lunora-Filter": "fixed" };
+
+        await webhookExportSink({ fetchImpl, filter: { tables: ["orders"] }, headers, name: "hook", url }).deliver(batch);
+        await webhookExportSink({ fetchImpl, filter: { tables: ["orders"] }, headers, name: "hook", secret, url }).deliver(batch);
+
+        expect(sent[0]?.headers["x-lunora-filter"]).toBe("tables=orders;actions=");
+        expect(sent[1]?.headers["x-lunora-filter"]).toBe("tables=orders;actions=");
+    });
+
     it("rejects filters that would deliver nothing or name an unknown action", () => {
         expect.assertions(3);
 

@@ -1034,8 +1034,9 @@ payload, so deduplicate on authenticated content.
 
 With `filter`, a change is delivered only when it matches every list you give.
 The same cursor under a different filter carries different rows, so the sink adds
-an `x-lunora-filter` header (for example `tables=orders;actions=delete,insert`) and
-a receiver must deduplicate on sink, shard, cursor and filter together. Changing a
+an `x-lunora-filter` header (for example `tables=orders;actions=delete,insert`, each
+entry percent-encoded and sorted, so a table name containing `,` cannot collide with
+a list). A custom `headers` entry never overrides it. A receiver must deduplicate on sink, shard, cursor and filter together. Changing a
 filter, or removing it, therefore reads as a new delivery for the cursor it resends.
 A batch where nothing matches sends no request and counts as acknowledged, so the
 cursor still moves past the filtered-out changes (they still count in the tap's
