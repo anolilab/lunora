@@ -152,4 +152,4 @@ const logUncheckedPrerequisites = (options: DeployCommandOptions, cwd: string, t
     );
 };
 
-export { accountPreflightError, builtAccountError, logUncheckedPrerequisites };
+export { accountPreflightError, appConfig, builtAccountError, logUncheckedPrerequisites };

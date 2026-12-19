@@ -890,6 +890,21 @@ on a path that reaches that directory (`/*`, `/assets/*`, `/:dir/*`, …). A
 `Cache-Control` rule for another path, such as `/img/*`, does not affect it.
 `LUNORA_SECURITY_HEADERS=off` does not affect it either.
 
+### Limits on `_headers` and `_redirects`
+
+Wrangler uploads the `_headers` and `_redirects` files at the root of your assets
+directory as they are, so your own rules, and the block above, take effect with no
+extra step. Cloudflare allows 100 `_headers` rules, and 2,000 static and 100 dynamic
+`_redirects` rules (once a rule has a splat or `:placeholder`, every later rule counts
+as dynamic, so put static rules first). A line may be 2,000 characters in `_headers`
+and 1,000 in `_redirects`.
+
+Cloudflare skips whatever is past a limit instead of failing, and Wrangler only logs a
+warning for a line that is too long. So `lunora deploy` (a dry run too) reads both files
+after the client build and stops before the upload when one is over, naming the file and
+the limit. The block Lunora writes is part of the count. The check covers the Cloudflare
+target, and each service deployed with the app.
+
 ### Studio's documents
 
 Studio's API tab and Architecture view read three generated documents: the

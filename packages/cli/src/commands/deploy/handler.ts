@@ -67,7 +67,8 @@ import snapshotWranglerConfig from "../../util/wrangler-snapshot";
 import { validateWrangler } from "../../util/wrangler-validator";
 import { clientBuildRefusal, clientBuildRuns, pluginBuildRuns, runClientBuild } from "../build/framework-build";
 import type { ExportTarget } from "../data-transfer/export-rows";
-import { accountPreflightError, builtAccountError } from "./account-preflight";
+import { accountPreflightError, appConfig, builtAccountError } from "./account-preflight";
+import assetsRulesError from "./assets-rules";
 import type { PreDeployCommand } from "./checks";
 import { checkD1Placeholder, resolveComposedWorkerEntry, runOpenShardGate, runPreDeployChecks, validateMigrateDeployPreflight } from "./checks";
 import applySuppliedD1Ids from "./d1-ids";
@@ -1125,17 +1126,30 @@ const checkServiceTargets = async (
         }
     }
 
+    const deployed = targets.map(({ config, resolved }) => {
+        return { environment: resolved ? undefined : options.env, path: config };
+    });
     const accountError = await builtAccountError(
         options,
         cwd,
         driver.id,
         targets.map(({ service }) => service.wranglerPath),
-        targets.map(({ config, resolved }) => {
-            return { environment: resolved ? undefined : options.env, path: config };
-        }),
+        deployed,
     );
 
-    return accountError === undefined ? undefined : { code: EXIT_CODE.FAILURE, error: accountError };
+    if (accountError !== undefined) {
+        return { code: EXIT_CODE.FAILURE, error: accountError };
+    }
+
+    const rulesError = driver.id === "cloudflare" ? assetsRulesError(deployed) : undefined;
+
+    if (rulesError !== undefined) {
+        options.logger.error(rulesError);
+
+        return { code: EXIT_CODE.USAGE, error: rulesError };
+    }
+
+    return undefined;
 };
 
 /**
@@ -1736,7 +1750,20 @@ const runDeployClientBuild = async (
 
     const accountError = await builtAccountError(options, projectRoot, target, servicePaths);
 
-    return accountError === undefined ? undefined : { code: EXIT_CODE.FAILURE, descriptor: undefined, error: accountError, validation: NO_VALIDATION };
+    if (accountError !== undefined) {
+        return { code: EXIT_CODE.FAILURE, descriptor: undefined, error: accountError, validation: NO_VALIDATION };
+    }
+
+    // After the build: it writes Lunora's own block into the assets' `_headers`, which counts against the same limits.
+    const rulesError = target === "cloudflare" ? assetsRulesError(appConfig(options, projectRoot)) : undefined;
+
+    if (rulesError !== undefined) {
+        logger.error(rulesError);
+
+        return { code: EXIT_CODE.USAGE, descriptor: undefined, error: rulesError, validation: NO_VALIDATION };
+    }
+
+    return undefined;
 };
 
 /** The `--env` a client build for this deploy runs with as `CLOUDFLARE_ENV`, or `undefined` when no client build runs for it. */
