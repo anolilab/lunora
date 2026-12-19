@@ -1,7 +1,7 @@
 import LocalReplicaNotReadyError from "./local-replica-not-ready-error";
 import type { ReplicaOpenOptions, ReplicaSession } from "./types";
 
-/** What a client lends its replica: its identity, its writer role and its app version. */
+/** What a client lends its replica: its identity and its writer role. */
 interface ClientReplicaHost {
     /** The identity the client holds now: a fingerprint, or `null` for signed out. */
     fingerprint: () => string | null;
@@ -159,7 +159,7 @@ class ClientReplica {
         }
 
         // Any session still open belongs to someone else.
-        this.#discard(true);
+        this.#discard();
 
         this.#generation += 1;
         this.#opening = { generation: this.#generation, identity: id };
@@ -177,7 +177,7 @@ class ClientReplica {
     public identityRetired(): void {
         this.#failure = undefined;
         this.#pending.clear();
-        this.#discard(true);
+        this.#discard();
         this.reconcile();
     }
 
@@ -267,8 +267,8 @@ class ClientReplica {
         return id !== undefined && this.#session !== undefined && this.#session.identity === id;
     }
 
-    /** Close the open session, deleting its file when `erase` is set, and forget what it was fed. */
-    #discard(erase: boolean): void {
+    /** Erase the open session's file and forget what it was fed. */
+    #discard(): void {
         const current = this.#session;
 
         // Frames held for the identity being left are not the next one's.
@@ -287,7 +287,7 @@ class ClientReplica {
 
         if (current !== undefined) {
             current.unsubscribe();
-            this.#chain = this.#chain.then(async () => ClientReplica.#retire(current.session, erase));
+            this.#chain = this.#chain.then(async () => ClientReplica.#retire(current.session, true));
             this.#notify();
         }
     }
