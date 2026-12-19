@@ -3075,6 +3075,10 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
+### `LiveStreamDeclaration` (interface)
+
+Re-exported from `@lunora/do` — signature tracked at its source.
+
 ### `MERGED_ROLES` (const)
 
 Re-exported from `@lunora/do` — signature tracked at its source.

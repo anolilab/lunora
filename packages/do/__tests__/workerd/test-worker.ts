@@ -156,6 +156,7 @@ class TestShardDO extends DurableObject<Env> {
  * `feed`, whose payload validator really parses, so a publish is checked by the same code path a generated shard runs.
  */
 const feedStream = {
+    retention: () => undefined,
     validatePublish: (topic: string, payload: unknown): unknown => {
         if (topic !== "feed") {
             throw new LunoraError("BAD_REQUEST", `"${topic}" is not a declared topic`, { status: 400 });

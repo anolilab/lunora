@@ -180,8 +180,9 @@ What a subscriber receives on joining:
   connection queues about 256 KiB, so a topic whose window is larger than that sends the newest
   messages that fit, ending at the newest one. This is the first handle on a topic on a
   connection: a handle added while that connection already follows the topic (a second hook on
-  the same topic, mounted later) receives messages from then on, because the replay already
-  went to the handlers attached at the time.
+  the same topic, mounted later, or a subscribe that reaches the shard before the previous
+  handle's unsubscribe does) receives messages from then on, because the replay already went to
+  the handlers attached at the time.
 - **A reconnecting subscriber** gets only the messages after the last one it saw. The client
   tracks that position per topic and sends it on every resubscribe, so there is nothing to
   wire up.

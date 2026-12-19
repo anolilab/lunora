@@ -424,11 +424,11 @@ const LUNORA_EVENT_LISTENERS: Readonly<Record<string, readonly string[]>> = ${re
             return { ${declaredStreams.map((stream) => `${renderObjectKey(stream.id)}: liveStream_${stream.exportName}`).join(", ")} };
         }
 `;
-    const lazyLiveStreamsOverride = `        private readonly liveStreamLoaders = new Map<string, () => Promise<{ validatePublish: (topic: string, payload: unknown) => unknown }>>([
+    const lazyLiveStreamsOverride = `        private readonly liveStreamLoaders = new Map<string, () => Promise<LiveStreamDeclaration>>([
 ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, () => import("../${stream.filePath}.js").then((module) => module.${stream.exportName})],`).join("\n")}
         ]);
 
-        private readonly loadedLiveStreams = new Map<string, { validatePublish: (topic: string, payload: unknown) => unknown }>();
+        private readonly loadedLiveStreams = new Map<string, LiveStreamDeclaration>();
 
         protected override loadLiveStream(stream: string): Promise<void> | undefined {
             const load = this.loadedLiveStreams.has(stream) ? undefined : this.liveStreamLoaders.get(stream);
@@ -450,6 +450,10 @@ ${declaredStreams.map((stream) => `            [${JSON.stringify(stream.id)}, ()
 
     if (declaredStreams.length > 0) {
         liveStreamsOverride = lazyFunctions ? lazyLiveStreamsOverride : eagerLiveStreamsOverride;
+
+        if (lazyFunctions) {
+            doTypeImports.push("LiveStreamDeclaration");
+        }
     }
     const importLines = [
         `import type { ${doTypeImports.join(", ")} } from "${base.do}";`,

@@ -4,7 +4,7 @@ import { encodeWire } from "@lunora/wire";
 import { describe, expect, it, vi } from "vitest";
 
 import { claimsFingerprint } from "../../../shared/claims-fingerprint";
-import type { ShardDOState } from "../src/shard-do";
+import type { LiveStreamDeclaration, ShardDOState } from "../src/shard-do";
 import { ShardDO } from "../src/shard-do";
 
 /**
@@ -1013,6 +1013,7 @@ class DeclaredLiveShard extends LiveShard {
     protected override liveStreams() {
         return {
             s: {
+                retention: () => undefined,
                 validatePublish: (topic: string, payload: unknown): unknown => {
                     this.validated.push({ payload, topic });
 
@@ -1133,7 +1134,7 @@ describe("shardDO live publish against declared streams", () => {
 class LazyLiveShard extends LiveShard {
     public readonly loads: string[] = [];
 
-    private readonly loaded = new Map<string, { validatePublish: (topic: string, payload: unknown) => unknown }>();
+    private readonly loaded = new Map<string, LiveStreamDeclaration>();
 
     protected override loadLiveStream(stream: string): Promise<void> | undefined {
         if (stream !== "s" || this.loaded.has(stream)) {
@@ -1143,7 +1144,7 @@ class LazyLiveShard extends LiveShard {
         this.loads.push(stream);
 
         const load = async (): Promise<void> => {
-            this.loaded.set(stream, { validatePublish: (_topic: string, payload: unknown) => payload });
+            this.loaded.set(stream, { retention: () => undefined, validatePublish: (_topic: string, payload: unknown) => payload });
         };
 
         return load();

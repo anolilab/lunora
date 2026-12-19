@@ -92,19 +92,16 @@ export const LIVE_SYNCED_EVENT_NAME = "synced";
 export const LIVE_RETENTION_SSE_ONLY_CODE = "LIVE_RETENTION_SSE_ONLY";
 
 /**
- * Hard ceiling on the messages one retained topic keeps. A topic holds its log in the shard's SQLite beside
- * the app's data, so "as many as asked" would let one declaration take the shard's storage.
+ * Hard ceiling on how long a retained message is kept: seven days. The shard's log also uses it to outlive its messages, so a
+ * subscriber away longer than any topic keeps is told it missed some.
  */
-export const MAX_LIVE_RETAIN_MESSAGES = 1000;
-
-/** Hard ceiling on how long a retained message is kept: seven days. */
 export const MAX_LIVE_RETAIN_AGE_MS: number = 7 * 24 * 60 * 60 * 1000;
 
-/** A topic's retention as declared: both bounds are optional, and an omitted one is its ceiling. */
+/** A topic's retention as declared: both bounds are optional, and an omitted one is its ceiling (1000 messages, seven days). */
 export interface LiveTopicRetention {
     /** How long a message is kept, in milliseconds. A positive integer up to {@link MAX_LIVE_RETAIN_AGE_MS}. */
     maxAgeMs?: number;
-    /** How many messages are kept. A positive integer up to {@link MAX_LIVE_RETAIN_MESSAGES}. */
+    /** How many messages are kept. A positive integer up to 1000. */
     maxMessages?: number;
 }
 
@@ -113,30 +110,6 @@ export interface ResolvedLiveRetention {
     maxAgeMs: number;
     maxMessages: number;
 }
-
-/** Settle a declared retention: an omitted bound takes its ceiling. The declaration is validated elsewhere. */
-export const resolveLiveRetention = (retain: LiveTopicRetention): ResolvedLiveRetention => {
-    return { maxAgeMs: retain.maxAgeMs ?? MAX_LIVE_RETAIN_AGE_MS, maxMessages: retain.maxMessages ?? MAX_LIVE_RETAIN_MESSAGES };
-};
-
-/**
- * Why a declared retention is unusable, or `undefined` when it is fine. Each bound must be a positive
- * integer within its ceiling: zero keeps nothing, and a fraction or a ceiling-breaker is a typo.
- */
-export const liveRetentionProblem = (retain: LiveTopicRetention): string | undefined => {
-    for (const [field, ceiling] of [
-        ["maxMessages", MAX_LIVE_RETAIN_MESSAGES],
-        ["maxAgeMs", MAX_LIVE_RETAIN_AGE_MS],
-    ] as const) {
-        const value = retain[field];
-
-        if (value !== undefined && (!Number.isSafeInteger(value) || value < 1 || value > ceiling)) {
-            return `retain.${field} must be a whole number from 1 to ${String(ceiling)}`;
-        }
-    }
-
-    return undefined;
-};
 
 /**
  * Headers on a live SSE response. The same uncacheable set the typed `.stream()`

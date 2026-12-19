@@ -122,6 +122,15 @@ Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
 Re-exported from `@lunora/shard-engine` — signature tracked at its source.
 
+### `LiveStreamDeclaration` (interface)
+
+```ts
+interface LiveStreamDeclaration {
+    retention: (topic: string) => ResolvedLiveRetention | undefined;
+    validatePublish: (topic: string, payload: unknown) => unknown;
+}
+```
+
 ### `MERGED_ROLES` (const)
 
 ```ts
@@ -1126,15 +1135,6 @@ interface EvaluationInput {
     label?: string;
     name: string;
     score: number;
-}
-```
-
-### `LiveStreamDeclaration` (interface)
-
-```ts
-interface LiveStreamDeclaration {
-    retention?: (topic: string) => ResolvedLiveRetention | undefined;
-    validatePublish: (topic: string, payload: unknown) => unknown;
 }
 ```
 

@@ -134,9 +134,8 @@ import {
     LIVE_CONTROL_PATH,
     liveConnectPath,
     liveControlPath,
-    liveRetentionProblem,
+    MAX_LIVE_RETAIN_AGE_MS,
     parseLiveTopic,
-    resolveLiveRetention,
 } from "../../../shared/live-stream";
 import type { HttpActionCtx as HttpActionContext, LunoraRouteHandler } from "./http";
 import { httpAction, httpRouter, isHttpRouter } from "./http";
@@ -260,6 +259,33 @@ const forbidden = (topic: string): Response => Response.json({ code: "FORBIDDEN_
 
 const badRequest = (message: string): Response => Response.json({ code: "BAD_REQUEST", error: message }, { status: 400 });
 
+/** Hard ceiling on the messages one retained topic keeps, so one declaration cannot take the shard's storage. */
+const MAX_LIVE_RETAIN_MESSAGES = 1000;
+
+/** Settle a declared retention: an omitted bound takes its ceiling. {@link retentionProblem} has already vetted the declaration. */
+const resolveRetention = (retain: LiveTopicRetention): ResolvedLiveRetention => {
+    return { maxAgeMs: retain.maxAgeMs ?? MAX_LIVE_RETAIN_AGE_MS, maxMessages: retain.maxMessages ?? MAX_LIVE_RETAIN_MESSAGES };
+};
+
+/**
+ * Why a declared retention is unusable, or `undefined` when it is fine. Each bound must be a positive
+ * integer within its ceiling: zero keeps nothing, and a fraction or a ceiling-breaker is a typo.
+ */
+const retentionProblem = (retain: LiveTopicRetention): string | undefined => {
+    for (const [field, ceiling] of [
+        ["maxMessages", MAX_LIVE_RETAIN_MESSAGES],
+        ["maxAgeMs", MAX_LIVE_RETAIN_AGE_MS],
+    ] as const) {
+        const value = retain[field];
+
+        if (value !== undefined && (!Number.isSafeInteger(value) || value < 1 || value > ceiling)) {
+            return `retain.${field} must be a whole number from 1 to ${String(ceiling)}`;
+        }
+    }
+
+    return undefined;
+};
+
 /** Reject a key a subscribe could never match: a field that is not an identifier, or whose value is not a string on the wire. */
 const assertKey = (id: string, name: string, key: Readonly<Record<string, Validator<string>>>): void => {
     for (const [field, validator] of Object.entries(key)) {
@@ -287,7 +313,7 @@ const assertDeclaration = (id: string, topics: LiveTopics): void => {
             throw new TypeError(`defineLiveStream("${id}"): topic name "${name}" would encode into a reserved topic prefix`);
         }
 
-        const problem = topic.retain === undefined ? undefined : liveRetentionProblem(topic.retain);
+        const problem = topic.retain === undefined ? undefined : retentionProblem(topic.retain);
 
         if (problem !== undefined) {
             throw new TypeError(`defineLiveStream("${id}"): topic "${name}": ${problem}`);
@@ -359,7 +385,7 @@ const defineLiveStream = <const Topics extends LiveTopics>(config: LiveStreamCon
     const retention = (topic: string): ResolvedLiveRetention | undefined => {
         const retain = parseTopic(topic)?.declaration.retain;
 
-        return retain === undefined ? undefined : resolveLiveRetention(retain);
+        return retain === undefined ? undefined : resolveRetention(retain);
     };
 
     const authorize = async (context: HttpActionContext, raw: string): Promise<boolean> => {

@@ -2082,11 +2082,8 @@ const takeToken = (ws: ShardSocketLike, buckets: WeakMap<ShardSocketLike, { last
  */
 /** What the shard needs of a declared live stream: the publish check `defineLiveStream` exposes. */
 interface LiveStreamDeclaration {
-    /**
-     * The retention the wire topic declares, or `undefined` when it keeps nothing. Optional because the emitted lazy
-     * override types the declarations it loads by `validatePublish` alone; a real `defineLiveStream` always has it.
-     */
-    retention?: (topic: string) => ResolvedLiveRetention | undefined;
+    /** The retention the wire topic declares, or `undefined` when it keeps nothing. */
+    retention: (topic: string) => ResolvedLiveRetention | undefined;
     validatePublish: (topic: string, payload: unknown) => unknown;
 }
 
@@ -7259,7 +7256,7 @@ abstract class ShardDO {
     protected liveRetention(stream: string, topic: string): ResolvedLiveRetention | undefined {
         const declared = this.liveStreams();
 
-        return declared !== undefined && Object.hasOwn(declared, stream) ? declared[stream]?.retention?.(topic) : undefined;
+        return declared !== undefined && Object.hasOwn(declared, stream) ? declared[stream]?.retention(topic) : undefined;
     }
 
     /**
