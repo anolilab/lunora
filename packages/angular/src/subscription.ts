@@ -30,6 +30,14 @@ export interface SubscriptionOptions {
     injector?: Injector;
 
     /**
+     * How long (ms) the query stays subscribed, holding its latest value, after the last consumer of
+     * it goes away. Attaching again inside the window shows the held value at once, as `complete`, with
+     * no new subscribe. Overrides the client's `keepWarmMs`; the longest window any consumer of the
+     * same query asked for wins. `0` unsubscribes at once.
+     */
+    keepWarmMs?: number;
+
+    /**
      * Called when the subscription errors after the initial attach. Without it,
      * a post-attach failure is dropped silently.
      */
@@ -115,7 +123,7 @@ export const subscription = <F extends FunctionReference>(
                     data.set(undefined);
                 },
             },
-            { shardKey: options.shardKey },
+            { keepWarmMs: options.keepWarmMs, shardKey: options.shardKey },
         );
 
         registerCleanup(unsubscribe);

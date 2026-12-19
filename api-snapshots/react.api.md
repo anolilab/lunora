@@ -805,6 +805,7 @@ interface UsePresenceResult<L extends ListPresentReference> {
 
 ```ts
 interface UseQueryOptions {
+    keepWarmMs?: number;
     onError?: SubscriptionErrorCallback;
     shardKey?: string;
 }

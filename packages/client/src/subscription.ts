@@ -151,6 +151,13 @@ export interface SubscriptionState {
     readonly id: string;
 
     /**
+     * How long (ms) the subscription stays open after its last consumer detaches: the longest window
+     * any consumer asked for, a consumer that named none counting as the client's default. Unset
+     * until a consumer attaches.
+     */
+    keepWarmMs?: number;
+
+    /**
      * The highest custom-mutator `mutationId` from this client the server has
      * applied, captured from the last `settled` frame (the suppressed-list-frame
      * watermark). Forwarded to {@link SubscriptionState.checkpointCallbacks}.

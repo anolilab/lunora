@@ -51,7 +51,10 @@ export const createQueryProvenance = <F extends FunctionReference>(
         },
     };
 
-    trackedArgsEffect(resolveArgs, (current) => createQuerySubscription<F>(client, function_, current, sinks, { shardKey: options.shardKey }));
+    trackedArgsEffect(resolveArgs, (current) =>
+        // `keepWarmMs: 0`: this sibling holds nothing a consumer would show, so it must not lengthen the window of the value hook it rides beside.
+        createQuerySubscription<F>(client, function_, current, sinks, { keepWarmMs: 0, shardKey: options.shardKey }),
+    );
 
     return provenance;
 };

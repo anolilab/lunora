@@ -551,6 +551,32 @@ export interface LunoraClientOptions {
      */
     hydrateOnStart?: boolean;
 
+    /**
+     * How long (ms) a live query stays subscribed, holding its latest value, after its last
+     * consumer detaches, before the client sends `unsubscribe`. A consumer that attaches again
+     * inside the window is handed the held value at once, with provenance `complete`, and no new
+     * `subscribe` frame goes out: leaving a screen and coming back no longer shows `loading` or
+     * `cached` and no longer re-seeds from the network. A per-call `keepWarmMs` on `subscribe`
+     * (and on each framework hook) overrides it, and the longest window any consumer asked for wins.
+     *
+     * Defaults to `0`, which unsubscribes at once. Each warm query keeps one of its socket's
+     * subscription slots, so the window is bounded by {@link LunoraClientOptions.maxWarmQueries}
+     * per socket, and a warm query yields its slot to a new subscribe once the socket is full.
+     * A warm query is dropped when the identity changes and when the client closes.
+     *
+     * Roughly 30000 suits an app whose users move between a few screens; it is not the default
+     * because a held subscription keeps its server work running, and an app that mounts many
+     * distinct queries should size it with that in mind.
+     */
+    keepWarmMs?: number;
+
+    /**
+     * How many warm queries ({@link LunoraClientOptions.keepWarmMs}) one shard socket holds. A
+     * query warmed past it evicts the one that has been warm the longest. Defaults to `8`; the
+     * socket allows 32 subscriptions in all, so this leaves the rest to mounted queries.
+     */
+    maxWarmQueries?: number;
+
     offlineQueue?: OfflineQueueOptions;
 
     /**
